@@ -101,13 +101,13 @@ def wideOps : List U16 :=
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
     64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16,
     154#u16, 155#u16, 157#u16, 158#u16, 181#u16, 20#u16,
-    104#u16, 105#u16, 106#u16, 107#u16, 108#u16]
+    104#u16, 105#u16, 106#u16, 107#u16, 108#u16, 115#u16]
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
-    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 181, 20, 104, 105, 106, 107, 108]
+    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 181, 20, 104, 105, 106, 107, 108, 115]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
 up to 44 that are neither a remote call, a `send` nor a BIF instruction. -/
@@ -130,7 +130,7 @@ theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := b
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
 
 theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
   have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
@@ -140,7 +140,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
     h | h | h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+    h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
@@ -203,6 +203,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
   · exact lit (x := 106#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 107#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 108#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 115#u16) (by simp [wideOps]) (by simp [h])
 
 /-- **An instruction the certified build accepts**: an admitted one, or one of `wideOps`
 with its shape. -/

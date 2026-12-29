@@ -26,7 +26,7 @@ label 0 have no edge. -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | .Cmp _ => True
-  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
+  | .TypeTest _ | .IsFunctionArity | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
   | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ => True
   | .GetException | .ReRaise => True
   | _ => False

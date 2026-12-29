@@ -703,7 +703,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 36 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 37 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -715,7 +715,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     omega
   have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 20 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
       op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 104 ∨ op.val = 105 ∨ op.val = 106 ∨ op.val = 107 ∨ op.val = 108 ∨
-      op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
+      op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 115 ∨ op.val = 129 ∨
       op.val = 136 ∨ op.val = 154 ∨ op.val = 155 ∨ op.val = 156 ∨ op.val = 157 ∨ op.val = 158 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨ op.val = 180 ∨ op.val = 181 := by
     unfold ssa.program.data_opcode at h
     rw [bif_opcode_eq, bind_ok] at h
@@ -732,7 +732,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 30
+    iterate 31
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -2027,10 +2027,10 @@ theorem cmp_row_true {vt : Slice ssa.ValType} {dsts : alloc.vec.Vec ssa.ValId} {
     · cases Result.ok_injective run
   · cases Result.ok_injective run
 
-/-- The type, arity, tagged-tuple and map-key tests the lifter emits. -/
+/-- The type, arity, function-arity, tagged-tuple and map-key tests the lifter emits. -/
 def IsTest (op : ssa.PrimOp) : Prop :=
-  (∃ t, op = .TypeTest t) ∨ (∃ n, op = .TestArity n) ∨ (∃ n a, op = .IsTaggedTuple n a) ∨
-    op = .HasMapFields
+  (∃ t, op = .TypeTest t) ∨ op = .IsFunctionArity ∨ (∃ n, op = .TestArity n) ∨
+    (∃ n a, op = .IsTaggedTuple n a) ∨ op = .HasMapFields
 
 /-- A kept comparison or test row has no exception edge and writes one `Bool` value (`refused_instr`'s
 `Cmp` and test arm, `cmp_row_ok`). -/
@@ -2038,7 +2038,7 @@ theorem kept_bool_row {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : allo
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId}
     (which : (∃ k, op = .Cmp k) ∨ IsTest op) (h : Kept core vt (.Prim d op args exc)) :
     exc = none ∧ ∃ v, d.val = [v] ∧ vt.val[v.val]? = some .Bool := by
-  rcases which with ⟨k, rfl⟩ | ⟨t, rfl⟩ | ⟨n, rfl⟩ | ⟨n, a, rfl⟩ | rfl <;>
+  rcases which with ⟨k, rfl⟩ | ⟨t, rfl⟩ | rfl | ⟨n, rfl⟩ | ⟨n, a, rfl⟩ | rfl <;>
   · unfold Kept ssa.program.refused_instr at h
     obtain ⟨b1, run, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain rfl : b1 = true := by cases b1 <;> simp_all
@@ -2129,9 +2129,10 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
   cases op
   case Cmp k => exact absurd ⟨k, rfl⟩ cmp
   case TypeTest t => exact absurd (.inl ⟨t, rfl⟩) test
-  case TestArity n => exact absurd (.inr (.inl ⟨n, rfl⟩)) test
-  case IsTaggedTuple n a => exact absurd (.inr (.inr (.inl ⟨n, a, rfl⟩))) test
-  case HasMapFields => exact absurd (.inr (.inr (.inr rfl))) test
+  case IsFunctionArity => exact absurd (.inr (.inl rfl)) test
+  case TestArity n => exact absurd (.inr (.inr (.inl ⟨n, rfl⟩))) test
+  case IsTaggedTuple n a => exact absurd (.inr (.inr (.inr (.inl ⟨n, a, rfl⟩)))) test
+  case HasMapFields => exact absurd (.inr (.inr (.inr (.inr rfl)))) test
   case MapPutAssoc =>
     refine .inr (.inr (.inr (.inl ⟨.inl rfl, ?_⟩)))
     cases exc with

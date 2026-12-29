@@ -1233,9 +1233,8 @@ fn assemble_program(
 /// (`LiftAdmit.admittedSpecs`), beside the data and test opcodes (`data_opcode`): the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `jump` 61, `call_ext_only` 78, `line` 153,
-/// and the FunT switch's `call_fun` 75 and `call_fun2` 178
-/// (`is_function2` 115 stays out, FUNT-ISFUNCTION-77-115). `move`, `make_fun3`, the switches,
-/// `apply` 112 and `apply_last` 113 are `data_opcode`s.
+/// and the FunT switch's `call_fun` 75 and `call_fun2` 178. `move`, `make_fun3`, the switches,
+/// `is_function2` 115, `apply` 112 and `apply_last` 113 are `data_opcode`s.
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
 pub const CERTIFIED_OPCODES: [u16; 17] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 75, 78, 153, 172, 178];
 
@@ -1390,7 +1389,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// or switch on terms, trim the frame, call
 /// another module, send a message, swap two registers or raise an error (`LiftAdmit.wideOps`): `move` 64, `make_fun3` 171,
 /// `select_val` 59, `select_tuple_arity` 60, the comparisons 39..=44,
-/// the type tests 45..=53, 55..=57, 77, 114, 129 and `is_map` 156, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
+/// the type tests 45..=53, 55..=57, 77, 114, 115, 129 and `is_map` 156, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
 /// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `put_map_assoc` 154, `put_map_exact` 155,
 /// `has_map_fields` 157, `get_map_elements` 158, `trim` 136, `badmatch` 72, `if_end` 73,
 /// `case_end` 74, `badrecord` 180, `update_record` 181, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8, `send` 20 and
@@ -1425,6 +1424,7 @@ fn data_opcode(op: u16) -> bool {
             || op == 112
             || op == 113
             || op == 114
+            || op == 115
             || op == 129
             || op == 136
             || op == 154
@@ -1785,6 +1785,7 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             op:
                 PrimOp::Cmp(_)
                 | PrimOp::TypeTest(_)
+                | PrimOp::IsFunctionArity
                 | PrimOp::TestArity(_)
                 | PrimOp::IsTaggedTuple { .. }
                 | PrimOp::HasMapFields,
@@ -4085,6 +4086,7 @@ mod frames_tests {
         for op in [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 156] {
             assert!(narrow_instr(&ins(op, alloc::vec![Label(3), typed()])), "{op}");
         }
+        assert!(narrow_instr(&ins(115, alloc::vec![Label(3), typed(), Unsigned(2)])));
         for op in [48, 52, 56, 57, 156] {
             assert!(!narrow_instr(&ins(op, alloc::vec![Label(0), XReg(0)])), "{op}");
         }

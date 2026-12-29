@@ -27,7 +27,7 @@ open BeamcProofs.Frontend
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape testArityShape putTupleShape)
 open private lookupOp from BeamcProofs.Frontend.DecodeShapeOps
-open private shape_LS shape_LSUA is_type_test_of from BeamcProofs.Top.LoaderShapeDecode
+open private shape_LS shape_LSS shape_LSUA is_type_test_of from BeamcProofs.Top.LoaderShapeDecode
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions
 
@@ -420,6 +420,18 @@ theorem proj_typeTest {n : Nat} (mem : n ∈ typeTestOpcodes) : ProjOk ⟨n, any
     simp only [Loader.typeTestShape, op, args]; exact finish args src
   · obtain ⟨l, s, args, src⟩ := o.ls (X := 129#u32) (by rw [op]; rfl) opInfo_129
     simp only [Loader.typeTestShape, op, args]; exact finish args src
+
+/-- `is_function2` 115 `Fail Src Arity`. -/
+theorem proj_isFunction2 : ProjOk ⟨115, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  have op115 : ins.opcode.val = 115 := op
+  have listed : ins.opcode.val ∈ Fragment.typeTestOps := by simp [op115, Fragment.typeTestOps]
+  obtain ⟨len, kinds⟩ := o.entry (X := 115#u32) (by rw [op115]; rfl) opInfo_115
+  obtain ⟨l, s, t, args, hs, ht⟩ := shape_LSS (by simpa using len) kinds
+  refine Loader.typeTest_lowers ?_ listed
+  simp only [Loader.typeTestShape, op115, args]
+  exact ⟨o.testLabel listed args, o.source s (by simp [args]) hs, o.source t (by simp [args]) ht⟩
 
 /-- `is_tagged_tuple` 159 `Fail Src Arity Atom`. -/
 theorem proj_isTaggedTuple : ProjOk ⟨159, anyShape⟩ := by

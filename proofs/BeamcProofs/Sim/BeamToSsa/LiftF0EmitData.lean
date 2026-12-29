@@ -340,4 +340,36 @@ theorem emit_isTaggedTuple {operands : beam.BeamInstr → Prop} : EmitOk ⟨159,
   have step := lift_tagged_tuple_f0 s input _ idx good _ guardRun
   forward_state <;> exact step
 
+theorem lift_function_arity_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_guard s input a 115#u16 idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_guard at run
+  reduce_at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨v, s1⟩, readRun1, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_steps s input _ idx good _ readRun1
+  try_ok v val1 else first.lifted
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨ar, s2⟩, readRun2, run⟩ := (bind_eq_ok _ _ _).mp run
+  have second := first.trans (read_steps s1 input _ idx first.1 _ readRun2)
+  try_ok ar val2 else second.lifted
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨r1, s3⟩, testRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have third := second.then_lifted (test_f0 s2 input _ _ _ idx (by trivial) second.1 _ testRun)
+  try_ok r1 _u else third
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact third
+
+theorem emit_isFunction2 {operands : beam.BeamInstr → Prop} : EmitOk ⟨115, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 115#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_function_arity_f0 s input _ idx good _ guardRun
+  forward_state <;> exact step
+
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

@@ -74,7 +74,7 @@ def ConsRow : ssa.SsaInstr → Prop
 /-- The primitives the lifter emits for `is_integer` … `is_boolean`, `test_arity`,
 `is_tagged_tuple` and `has_map_fields`. -/
 def TestOp : ssa.PrimOp → Prop
-  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
+  | .TypeTest _ | .IsFunctionArity | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
   | _ => False
 
 /-- A type, arity, tagged-tuple or map-key test with no exception edge into one unboxed `Bool`, as the lifter
