@@ -420,7 +420,7 @@ def WasHeld (R : Reads) (ar1 : Coh.Arena) (roots : Slice opt_verify.seg.Loc) (E 
 theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
     {ar1 ar2 : Coh.Arena} {st1 : Coh.MState} {v : alloc.vec.Vec (U32 × U32)}
     {carry : alloc.vec.Vec (U32 × U8 × U32)} {T : alloc.vec.Vec U32}
-    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e) (g12 : ApplyGc.FreshGrow ar1 ar2)
+    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2) (g12 : ApplyGc.FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
       ApplyGc.RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
@@ -464,7 +464,7 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
       omega
   · have ht := lane.2 e he hv2 t val hvn
     subst ht
-    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩
+    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
     · have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
       unfold Coh.GoodV at hg
       rw [(slotTree ad _ hm).2] at hg
@@ -472,6 +472,12 @@ theorem termHeld_core {Zn : Zones} {R : Reads} {roots saved : Slice opt_verify.s
       exact .inl ⟨val, hvn, hlr, .inr (.inl ⟨ad, _, hm, by rw [← hg']; exact hm8 (carry8 s8 (hcar e he)) E ρ φ hc⟩)⟩
     · rw [hn no1] at hv1; simp [isValueNode] at hv1
     · exact .inr ⟨hen, val, hvn, hlr⟩
+    · exfalso
+      obtain ⟨w', hw'⟩ := Option.isSome_iff_exists.mp (show (wArena ar1)[e.2.2.val]?.isSome by
+        rw [← Option.ne_none_iff_isSome]; intro h; rw [h] at hv1; simp at hv1)
+      have := (List.getElem?_eq_some_iff.mp hw').1
+      simp only [wArena, List.length_map] at this
+      have := (hfr no2).1; omega
 
 /-- **`HeapZone` from held terms**: what the collector did to the roots (`gImm`, `gReg`, `gSlot`: `GcSite.move`'s and
 `BarSite.move`'s clauses), the zone of the new view, and LV's tag and size facts. -/

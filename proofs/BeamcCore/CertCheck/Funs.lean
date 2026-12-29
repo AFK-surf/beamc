@@ -36660,6 +36660,74 @@ def certcheck_mach.record_moved
       0#usize
   ok { st with moved := v1, past := v }
 
+/-- [beamc_core::certcheck_mach::carry_moved_root_slots]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.carry_moved_root_slots_loop.body
+  (epoch : Std.U32) (uncarried : Slice (Std.U32 × Std.U8 × Std.U32))
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState)
+  (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState ×
+    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.Usize)
+    (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × (alloc.vec.Vec (Std.U32 ×
+    Std.U8 × Std.U32))))
+  := do
+  let i1 := Slice.len uncarried
+  if i < i1
+  then
+    let t ← Slice.index_usize uncarried i
+    let (a, _, _) := t
+    let (_, w, _) := t
+    let (_, _, v) := t
+    let (k, ar1) ← ssa_sym.sym.Arena.impl.fresh ar
+    let (ar2, st1, carry1) ←
+      if k != ssa_sym.sym.NONE
+      then
+        do
+        let (m, v1) ←
+          if k != v
+          then
+            do
+            let i2 ← epoch + 1#u32
+            let v2 ← alloc.vec.Vec.push st.moved (i2, v, k)
+            let carry2 ← alloc.vec.Vec.push carry (a, w, k)
+            ok ({ st with moved := v2 }, carry2)
+          else ok (st, carry)
+        ok (ar1, m, v1)
+      else ok (ar1, st, carry)
+    let i2 ← i + 1#usize
+    ok (cont (ar2, st1, carry1, i2))
+  else ok (done (ar, st, carry))
+
+/-- [beamc_core::certcheck_mach::carry_moved_root_slots]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.carry_moved_root_slots_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (epoch : Std.U32)
+  (uncarried : Slice (Std.U32 × Std.U8 × Std.U32))
+  (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i : Std.Usize) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × (alloc.vec.Vec (Std.U32
+    × Std.U8 × Std.U32)))
+  := do
+  loop
+    (fun (ar1, st1, carry1, i1) =>
+      certcheck_mach.carry_moved_root_slots_loop.body epoch uncarried ar1 st1
+      carry1 i1)
+    (ar, st, carry, i)
+
+/-- [beamc_core::certcheck_mach::carry_moved_root_slots]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.carry_moved_root_slots
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (epoch : Std.U32)
+  (uncarried : Slice (Std.U32 × Std.U8 × Std.U32))
+  (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × (alloc.vec.Vec (Std.U32
+    × Std.U8 × Std.U32)))
+  := do
+  certcheck_mach.carry_moved_root_slots_loop ar st epoch uncarried carry
+    0#usize
+
 /-- [beamc_core::certcheck_mach::closed_epoch]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.closed_epoch
@@ -36720,11 +36788,13 @@ def certcheck_mach.closed_epoch
 def certcheck_mach.gc_boundary_loop0.body
   (epoch : Std.U32) (root_slots : alloc.vec.Vec (Std.U32 × Std.U8))
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (ok1 : Bool)
-  (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i : Std.Usize) :
+  (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  (uncarried : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool ×
-    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × Std.Usize)
-    (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool × (alloc.vec.Vec
-    (Std.U32 × Std.U8 × Std.U32))))
+    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) × (alloc.vec.Vec (Std.U32
+    × Std.U8 × Std.U32)) × Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena ×
+    certcheck_mach.MState × Bool × (alloc.vec.Vec (Std.U32 × Std.U8 ×
+    Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))))
   := do
   let i1 := alloc.vec.Vec.len root_slots
   if i < i1
@@ -36735,40 +36805,54 @@ def certcheck_mach.gc_boundary_loop0.body
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
           Std.U8)) root_slots i
       let (a, ar1, st1) ← certcheck_mach.subst ar st addr
-      let (ar2, st2, ok2, carry1) ←
+      let (ar2, st2, ok2, carry1, uncarried1) ←
         if a = ssa_sym.sym.NONE
-        then ok (ar1, st1, false, carry)
+        then ok (ar1, st1, false, carry, uncarried)
         else
           do
           let s := alloc.vec.Vec.deref st1.unboxed
           let b ← certcheck_mach.gc_stable ar1 a epoch s
-          let (a1, b1, v) ←
+          let (a1, b1, v, v1) ←
             if b
             then
               do
               let b2 ← certcheck_mach.addr_tree ar1 a
               if b2
               then
-                let (v1, ar3) ← certcheck_mach.mem_read ar1 st1 a w
-                let (b3, v2) ←
-                  if v1 = ssa_sym.sym.NONE
-                  then ok (false, carry)
+                let (v2, ar3) ← certcheck_mach.mem_read ar1 st1 a w
+                let (b3, v3, v4) ←
+                  if v2 = ssa_sym.sym.NONE
+                  then ok (false, carry, uncarried)
                   else
                     do
-                    let b4 ← certcheck_mach.slot_carries ar3 st1 v1
-                    let v3 ←
+                    let b4 ← certcheck_mach.slot_carries ar3 st1 v2
+                    let (v5, v6) ←
                       if b4
-                      then alloc.vec.Vec.push carry (a, w, v1)
-                      else ok carry
-                    ok (ok1, v3)
-                ok (ar3, b3, v2)
-              else ok (ar1, false, carry)
-            else ok (ar1, false, carry)
-          ok (a1, st1, b1, v)
+                      then
+                        do
+                        let carry2 ← alloc.vec.Vec.push carry (a, w, v2)
+                        ok (carry2, uncarried)
+                      else
+                        do
+                        let v7 ←
+                          if w = 8#u8
+                          then
+                            do
+                            let i2 ← certcheck_mach.csr_leaf ar3 v2
+                            if i2 = ssa_sym.sym.NONE
+                            then alloc.vec.Vec.push uncarried (a, w, v2)
+                            else ok uncarried
+                          else ok uncarried
+                        ok (carry, v7)
+                    ok (ok1, v5, v6)
+                ok (ar3, b3, v3, v4)
+              else ok (ar1, false, carry, uncarried)
+            else ok (ar1, false, carry, uncarried)
+          ok (a1, st1, b1, v, v1)
       let i2 ← i + 1#usize
-      ok (cont (ar2, st2, ok2, carry1, i2))
-    else ok (done (ar, st, ok1, carry))
-  else ok (done (ar, st, ok1, carry))
+      ok (cont (ar2, st2, ok2, carry1, uncarried1, i2))
+    else ok (done (ar, st, ok1, carry, uncarried))
+  else ok (done (ar, st, ok1, carry, uncarried))
 
 /-- [beamc_core::certcheck_mach::gc_boundary]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -36777,14 +36861,17 @@ def certcheck_mach.gc_boundary_loop0.body
 def certcheck_mach.gc_boundary_loop0
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (epoch : Std.U32)
   (ok1 : Bool) (carry : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  (uncarried : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
   (root_slots : alloc.vec.Vec (Std.U32 × Std.U8)) (i : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool × (alloc.vec.Vec
-    (Std.U32 × Std.U8 × Std.U32)))
+    (Std.U32 × Std.U8 × Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U8 ×
+    Std.U32)))
   := do
   loop
-    (fun (ar1, st1, ok2, carry1, i1) => certcheck_mach.gc_boundary_loop0.body
-      epoch root_slots ar1 st1 ok2 carry1 i1)
-    (ar, st, ok1, carry, i)
+    (fun (ar1, st1, ok2, carry1, uncarried1, i1) =>
+      certcheck_mach.gc_boundary_loop0.body epoch root_slots ar1 st1 ok2 carry1
+      uncarried1 i1)
+    (ar, st, ok1, carry, uncarried, i)
 
 /-- [beamc_core::certcheck_mach::gc_boundary]: loop body 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -36957,9 +37044,10 @@ def certcheck_mach.gc_boundary
   then ok (none, ar, st)
   else
     let root_slots ← certcheck_mach.mem_locs roots
-    let (ar1, st1, ok1, carry) ←
+    let (ar1, st1, ok1, carry, uncarried) ←
       certcheck_mach.gc_boundary_loop0 ar st st.epoch true (alloc.vec.Vec.new
-        (Std.U32 × Std.U8 × Std.U32)) root_slots 0#usize
+        (Std.U32 × Std.U8 × Std.U32)) (alloc.vec.Vec.new (Std.U32 × Std.U8
+        × Std.U32)) root_slots 0#usize
     let (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7,
       v9, v10, carry1) ←
       certcheck_mach.gc_boundary_loop1 ar1 st1 entered carry 0#usize
@@ -37043,7 +37131,11 @@ def certcheck_mach.gc_boundary
     let s1 := alloc.vec.Vec.deref old
     let st3 ← certcheck_mach.record_moved st2 closed roots s1
     if ok1
-    then ok (some carry2, ar3, st3)
+    then
+      let s2 := alloc.vec.Vec.deref uncarried
+      let (ar4, st4, carry3) ←
+        certcheck_mach.carry_moved_root_slots ar3 st3 st.epoch s2 carry2
+      ok (some carry3, ar4, st4)
     else ok (none, ar3, st3)
 
 /-- [beamc_core::certcheck_mach::apply_gc]:

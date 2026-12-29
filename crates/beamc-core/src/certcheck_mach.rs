@@ -2084,6 +2084,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let mut uncarried: Vec<(u32, u8, u32)> = Vec::new();
     let root_slots = mem_locs(roots);
     let mut i = 0;
     while i < root_slots.len() && ok {
@@ -2103,6 +2104,8 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
                 ok = false;
             } else if slot_carries(ar, st, v) {
                 carry.push((a, w, v));
+            } else if w == 8 && csr_leaf(ar, v) == NONE {
+                uncarried.push((a, w, v));
             }
         }
         i += 1;
@@ -2144,6 +2147,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     gc_filter_facts(ar, st, roots, &carry);
     record_moved(st, closed, roots, &old);
     if ok {
+        carry_moved_root_slots(ar, st, epoch, &uncarried, &mut carry);
         Some(carry)
     } else {
         None
@@ -2158,6 +2162,21 @@ fn closed_epoch(st: &MState) -> Past {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: NONE, room: 0 }
     } else {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: st.heap0, room: st.room }
+    }
+}
+
+/// Give each uncarried 8-byte root stack slot a fresh node, record its name in `st.moved`
+/// for the next epoch, and carry the slot with that new name (B3).
+fn carry_moved_root_slots(ar: &mut Arena, st: &mut MState, epoch: u32, uncarried: &[(u32, u8, u32)], carry: &mut Vec<(u32, u8, u32)>) {
+    let mut i = 0;
+    while i < uncarried.len() {
+        let (a, w, v) = uncarried[i];
+        let k = ar.fresh();
+        if k != NONE && k != v {
+            st.moved.push((epoch + 1, v, k));
+            carry.push((a, w, k));
+        }
+        i += 1;
     }
 }
 
@@ -4816,7 +4835,12 @@ mod tests {
         let res = ar.fresh();
         assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert_eq!(st.epoch, 1);
-        assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
+        assert_eq!(st.mem.len(), 2);
+        assert_eq!(st.mem[0], (root, 8, v));
+        assert_eq!(st.mem[1].0, loaded);
+        assert_eq!(st.mem[1].1, 8);
+        assert_ne!(st.mem[1].2, NONE);
+        assert!(st.moved.iter().any(|&(ep, _, new)| ep == 1 && new == st.mem[1].2));
         assert_eq!(mem_read(&mut ar, &st, root, 8), v);
         let fresh_other = ar.intern(Node::Load(other, 1));
         assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
@@ -5119,10 +5143,15 @@ mod tests {
         reg_set(&mut st, 15, old);
         st.mem.push((slot, 8, old));
         // A slot both a root and saved follows the root rule: its stable word is not carried
-        // (`saved` carries no memory at all).
+        // as-is, and B3 gives the 8-byte root slot a fresh name recorded in `st.moved`.
         let mut st0 = st.clone();
         let both = Loc::Mem { addr: slot, width: 8 };
-        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true), Some(Vec::new()));
+        let carried0 = gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true).unwrap();
+        assert_eq!(carried0.len(), 1);
+        assert_eq!(carried0[0].0, slot);
+        assert_eq!(carried0[0].1, 8);
+        assert_ne!(carried0[0].2, old);
+        assert!(st0.moved.iter().any(|&(ep, o, n)| ep == 2 && o == old && n == carried0[0].2));
         let mut st1 = st.clone();
         assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -5132,7 +5161,9 @@ mod tests {
         assert_ne!(reg_get(&mut ar, &mut st, 13), old);
         assert_eq!(reg_get(&mut ar, &mut st, 14), small);
         assert_eq!(reg_get(&mut ar, &mut st, 15), old);
-        assert!(st.mem.is_empty());
+        assert_eq!(st.mem.len(), 1);
+        assert_eq!(st.mem[0].0, slot);
+        assert_ne!(st.mem[0].2, old);
     }
 
     /// A root keeps only a `Term`-lane value node: a raw-lane value (`I64C`, an `I64` `Val` not
@@ -5267,6 +5298,36 @@ mod tests {
         st2.mem.push((x6_slot, 8, v));
         assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0, true));
         assert_ne!(mem_read(&mut ar, &st2, x6_slot, 8), v);
+    }
+
+    #[test]
+    fn uncarried_root_stack_slot_gets_fresh_name_and_is_recorded() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let off = ar.imm(8);
+        let slot = ar.intern(Node::Add(sp, off));
+        let other_off = ar.imm(16);
+        let other_slot = ar.intern(Node::Add(sp, other_off));
+        let v = ar.fresh(); // not a term value, so slot_carries is false
+        let c3 = ar.intern(Node::Csr(3));
+        let mut st = MState::new();
+        st.mem.push((slot, 8, v));
+        st.mem.push((other_slot, 8, v));
+        let roots = [Loc::Mem { addr: slot, width: 8 }];
+        assert!(apply_gc(&mut ar, &mut st, &roots, &[], 0, true));
+        let k = mem_read(&mut ar, &st, slot, 8);
+        assert_ne!(k, v);
+        assert_ne!(k, NONE);
+        assert!(st.moved.iter().any(|&(ep, old, new)| ep == 1 && old == v && new == k));
+        // Non-root slot is not carried.
+        let ok = mem_read(&mut ar, &st, other_slot, 8);
+        assert_ne!(ok, v);
+        assert_ne!(ok, k);
+        // A CSR entry word in a root slot is not given a fresh name.
+        let mut st2 = MState::new();
+        st2.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st2, &roots, &[], 0, true));
+        assert!(st2.moved.is_empty());
     }
 
     /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.
