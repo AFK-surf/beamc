@@ -341,12 +341,13 @@ the results come back in, where `RtOutRun.runs_core` reads one register). -/
 theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    {σ1 σ' : State World} {tr1 : Trace}
+    {σ1 σ' : State World} {tr1 tr_s : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
     (hb : (P.X g).f.blocks.val[b]? = some sb) {ins : BeamcCore.Opt.ssa.SsaInstr} (hins : sb.instrs.val[k]? = some ins)
     (pcs : σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + k)
-    (hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ') {eC' : Nat → BitVec 64}
+    (hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr_s σ')
+    (htr_s : eraseInternalEvents tr_s = []) {eC' : Nat → BitVec 64}
     {Stack : List (Kont World) → State World → MachEv.State World → Prop} {ks : List (Kont World)}
     {σb : MachEv.State World} {ev : Trace} (hev : ev = []) (after : Stack ks σ' σb)
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
@@ -364,7 +365,7 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (Answered P mabi (P.X g) Stack ks σb ev) := by
   have F := S.fn g hg
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
-    Or.inl ⟨not_atTail hb hins pcs, ⟨[], hs1, congrArg eraseInternalEvents hev.symm⟩, after⟩
+    Or.inl ⟨not_atTail hb hins pcs, ⟨tr_s, hs1, htr_s.trans (congrArg eraseInternalEvents hev.symm)⟩, after⟩
   have bars : ∀ {pi ci ar0 w0 t}, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t →
       ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) {y psT lits ar st
         cur step op imm args ps' ar2 st2 cur2}, TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
@@ -2365,7 +2366,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           | none => rfl
           | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
+          (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -2804,7 +2805,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         | none => rfl
         | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
+        (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
           (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
         fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -3316,7 +3317,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             | none => rfl
             | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
           exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-            (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
+            (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 rfl (hev.trans htr)
               (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
             fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
               (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -3539,7 +3540,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (R.T.st k'.1).m.regs P.arch.retReg = 1 ∧
               MachEv.xArgsRepr P.arch abiReal P.prog (R.T.st k'.1) (nM.val - 1) vs ∧
               FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr_s σ' ∧
-              ProcKeep σ1 σ' ∧ tr_s = []) ∨
+              ProcKeep σ1 σ' ∧ eraseInternalEvents tr_s = []) ∨
             (∃ sbT, (P.X g).f.blocks.val[tf.val]? = some sbT ∧ sbT.params.val = [] ∧
               σ'.currentModule = σ1.currentModule ∧
               σ'.frame.point.pc = blockPc (P.X g).f (P.X g).base tf.val ∧
@@ -3547,7 +3548,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ' ∧
               (R.T.st k'.1).m.regs P.arch.retReg = 0 ∧
               FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr_s σ' ∧
-              ProcKeep σ1 σ' ∧ tr_s = [])), True := by
+              ProcKeep σ1 σ' ∧ eraseInternalEvents tr_s = [])), True := by
           have eR : (P.X g).runtime = P.runtime := (S.shared g hg).2.2.2.1
           have hs1_block : FullSsa.step (P.X g).runtime (P.X g).code σ1 =
               FullSsa.exec (P.X g).runtime (P.X g).code σ1
@@ -3588,8 +3589,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 .failed e σ1.process [] :=
               htr_nil ▸ evalMapPrim_failed (by simp) (eR.symm ▸ hvs_eq ▸ heval)
             obtain ⟨sbT, hsbT, hsbT_p, hfail_tf⟩ := hfail_some tf hflM_eq
-            let σ' := State.atPc σ1 (blockPc (P.X g).f (P.X g).base tf.val)
-            have hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' := by
+            let target := blockPc (P.X g).f (P.X g).base tf.val
+            let res_j := if target ≤ σ1.frame.point.pc then σ1.charge (P.X g).runtime 1 else ([], σ1)
+            let tr_j := res_j.1
+            let σ' := State.atPc res_j.2 target
+            have hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr_j σ' := by
               rw [hs1_block]
               unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
               cases hxt : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget (P.X g).f (P.X g).base tf with
@@ -3597,14 +3601,27 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 rw [Option.bind_some, hxt]
                 simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-                  FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc, σ']
-                by_cases hle : blockPc (P.X g).f (P.X g).base tf.val ≤ σ1.frame.point.pc
-                · sorry
+                  FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc,
+                  target, res_j, tr_j, σ']
+                by_cases hle : target ≤ σ1.frame.point.pc
+                · simp [hle]
                 · simp [hle]
               | some _ => sorry
-            exact ⟨σ', [], .inr ⟨sbT, hsbT, hsbT_p, rfl, rfl, rfl,
-              safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1), hret0, hs1,
-              { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }, rfl⟩, trivial⟩
+            have htr_j : eraseInternalEvents tr_j = [] := by
+              dsimp only [tr_j, res_j]
+              split
+              · unfold State.charge Spec.charge
+                split <;> simp [Spec.yieldTrace, eraseInternalEvents]
+              · rfl
+            have hcm' : σ'.currentModule = σ1.currentModule := by
+              dsimp only [σ', res_j, State.atPc]; split <;> rfl
+            have hrg' : σ'.frame.regs = σ1.frame.regs := by
+              dsimp only [σ', res_j, State.atPc]; split <;> rfl
+            have hpk_j : ProcKeep σ1 σ' := by
+              dsimp only [σ', res_j, State.atPc]
+              split <;> exact { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }
+            exact ⟨σ', tr_j, .inr ⟨sbT, hsbT, hsbT_p, hcm', rfl, hrg',
+              safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1), hret0, hs1, hpk_j, htr_j⟩, trivial⟩
         obtain ⟨σ', tr_s, hres_br, -⟩ := hstep_res
         have tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
             (H : BarHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2
@@ -3962,14 +3979,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
         have hpk' : ProcKeep σ1 σ' := by
           rcases hres_br with ⟨-, -, -, -, -, -, -, -, -, pk', -⟩ | ⟨-, -, -, -, -, -, -, -, -, pk', -⟩ <;> exact pk'
-        have hs1' : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' := by
-          rcases hres_br with ⟨-, -, -, -, -, -, -, -, hs1, -, rfl⟩ | ⟨-, -, -, -, -, -, -, -, hs1, -, rfl⟩ <;> exact hs1
+        have hs1' : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr_s σ' ∧ eraseInternalEvents tr_s = [] := by
+          rcases hres_br with ⟨-, -, -, -, -, -, -, -, hs1, -, htr1⟩ | ⟨-, -, -, -, -, -, -, -, hs1, -, htr1⟩ <;> exact ⟨hs1, htr1⟩
         have freeE : σ'.frame.caught = none := by
           cases hc : σ'.frame.caught with
           | none => rfl
           | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-          (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1' (hev.trans htr)
+          (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1'.1 hs1'.2 (hev.trans htr)
             (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
@@ -4221,7 +4238,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
-  exact runs_prim R0 S hg hI H run stop Q.hb Q.hk Q.pc hs1 (hev.trans htr)
+  exact runs_prim R0 S hg hI H run stop Q.hb Q.hk Q.pc hs1 rfl (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 
 end Run
