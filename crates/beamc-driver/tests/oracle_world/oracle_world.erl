@@ -154,6 +154,16 @@ s({erlang, bit_size}, [B]) -> R = erlang:bit_size(B), id(R);
 s({erlang, setelement}, [I, T, V]) -> R = erlang:setelement(I, T, V), id(R);
 s({maps, is_key}, [K, M]) -> R = maps:is_key(K, M), id(R);
 s({maps, update}, [K, V, M]) -> R = maps:update(K, V, M), id(R);
+s({erlang, 'bnot'}, [X]) -> R = erlang:'bnot'(X), id(R);
+s({erlang, 'and'}, [X, Y]) -> R = erlang:'and'(X, Y), id(R);
+s({erlang, 'or'}, [X, Y]) -> R = erlang:'or'(X, Y), id(R);
+s({erlang, 'xor'}, [X, Y]) -> R = erlang:'xor'(X, Y), id(R);
+s({erlang, float}, [X]) -> R = erlang:float(X), id(R);
+s({erlang, trunc}, [X]) -> R = erlang:trunc(X), id(R);
+s({erlang, round}, [X]) -> R = erlang:round(X), id(R);
+s({erlang, ceil}, [X]) -> R = erlang:ceil(X), id(R);
+s({erlang, floor}, [X]) -> R = erlang:floor(X), id(R);
+s({erlang, size}, [X]) -> R = erlang:size(X), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -250,6 +260,16 @@ t({erlang, bit_size}, [B]) -> erlang:bit_size(B);
 t({erlang, setelement}, [I, T, V]) -> erlang:setelement(I, T, V);
 t({maps, is_key}, [K, M]) -> maps:is_key(K, M);
 t({maps, update}, [K, V, M]) -> maps:update(K, V, M);
+t({erlang, 'bnot'}, [X]) -> erlang:'bnot'(X);
+t({erlang, 'and'}, [X, Y]) -> erlang:'and'(X, Y);
+t({erlang, 'or'}, [X, Y]) -> erlang:'or'(X, Y);
+t({erlang, 'xor'}, [X, Y]) -> erlang:'xor'(X, Y);
+t({erlang, float}, [X]) -> erlang:float(X);
+t({erlang, trunc}, [X]) -> erlang:trunc(X);
+t({erlang, round}, [X]) -> erlang:round(X);
+t({erlang, ceil}, [X]) -> erlang:ceil(X);
+t({erlang, floor}, [X]) -> erlang:floor(X);
+t({erlang, size}, [X]) -> erlang:size(X);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1063,7 +1083,17 @@ batch14_cases() ->
     bifs("erlang:bit_size/1", {erlang, bit_size}, [{bin, [<<"ab">>]}, {bits, [<<1:9>>]}, {bad, [ok]}]),
     bifs("erlang:setelement/3", {erlang, setelement}, [{mid, [2, {1, 2, 3}, 9]}, {zero, [0, {1}, 9]}, {bad, [1, ok, 9]}]),
     bifs("maps:is_key/2", {maps, is_key}, [{hit, [a, #{a => 1}]}, {miss, [z, #{a => 1}]}, {bad, [a, []]}]),
-    bifs("maps:update/3", {maps, update}, [{hit, [a, 2, #{a => 1}]}, {miss, [z, 2, #{a => 1}]}, {bad, [a, 2, []]}]).
+    bifs("maps:update/3", {maps, update}, [{hit, [a, 2, #{a => 1}]}, {miss, [z, 2, #{a => 1}]}, {bad, [a, 2, []]}]),
+    bifs("erlang:bnot/1", {erlang, 'bnot'}, [{small, [5]}, {neg, [-1]}, {bad, [ok]}]),
+    bifs("erlang:and/2", {erlang, 'and'}, [{tt, [true, true]}, {tf, [true, false]}, {bad, [1, true]}]),
+    bifs("erlang:or/2", {erlang, 'or'}, [{ff, [false, false]}, {ft, [false, true]}, {bad, [1, false]}]),
+    bifs("erlang:xor/2", {erlang, 'xor'}, [{tt, [true, true]}, {tf, [true, false]}, {bad, [1, false]}]),
+    bifs("erlang:float/1", {erlang, float}, [{int, [3]}, {flt, [1.5]}, {bad, [ok]}]),
+    bifs("erlang:trunc/1", {erlang, trunc}, [{pos, [3.7]}, {neg, [-3.7]}, {int, [5]}, {bad, [ok]}]),
+    bifs("erlang:round/1", {erlang, round}, [{pos, [3.7]}, {neg, [-3.7]}, {int, [5]}, {bad, [ok]}]),
+    bifs("erlang:ceil/1", {erlang, ceil}, [{pos, [3.2]}, {neg, [-3.2]}, {int, [5]}, {bad, [ok]}]),
+    bifs("erlang:floor/1", {erlang, floor}, [{pos, [3.7]}, {neg, [-3.7]}, {int, [5]}, {bad, [ok]}]),
+    bifs("erlang:size/1", {erlang, size}, [{tuple, [{a, b}]}, {bin, [<<"abc">>]}, {bad, [ok]}]).
 
 %% ---- send
 
