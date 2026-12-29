@@ -1366,6 +1366,75 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
     rw [hσ_j_regs]
     exact hfw _ vals σ.frame.regs σ.frame.regs w hfa
 
+/-- On a `Jump tgt args` block, `src_block` returning `(o, more)` with `o = .Edge t a` and
+`more = true` (from `left = none`) guarantees `pc.f_blocks[bi + 1] = tgt` and
+`args.len = tblk.params.len`. -/
+private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ps ps' : certcheck_mach.path_check.P}
+    {bi : Std.Usize} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, true), ar', ps', w')) :
+    ∃ (b : Std.U32) (sb : BeamcCore.Opt.ssa.SsaBlock) (t : Std.U32) (a : alloc.vec.Vec Std.U32)
+      (tblk : BeamcCore.Opt.ssa.SsaBlock) (arm : Std.U32),
+      o = .Edge t a ∧
+      pc.f_blocks.val[bi.val]? = some b ∧
+      f.blocks.val[b.val]? = some sb ∧
+      pc.f_arms.val[bi.val]? = some arm ∧
+      pc.f_blocks.val[bi.val + 1]? = some t ∧
+      f.blocks.val[t.val]? = some tblk ∧
+      a.val.length = tblk.params.val.length := by
+  unfold certcheck_mach.path_check.src_block at h
+  peel_bind h as b with hb
+  obtain ⟨hbi, hbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
+  peel_bind h as bu with hbu
+  have hbuv : bu.val = b.val := by simpa [lift] using congrArg UScalar.val (Result.ok_injective hbu).symm
+  split at h
+  · ok_inj h; simp at h
+  · peel_bind h as arm with harm
+    obtain ⟨_, harmg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
+    peel_bind h as sb with hsb
+    obtain ⟨hblt, hsbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+    peel_bind h as fr
+    peel_bind h as nfail
+    peel_bind h as ⟨ar1, ps1, work1, left⟩
+    peel_bind h as by_term
+    peel_bind h as ⟨ar2, ps2, work2, res⟩
+    peel_bind h as last_only
+    cases res with
+    | Exit _ => ok_inj h; simp at h
+    | Raise _ _ => ok_inj h; simp at h
+    | Bad _ => ok_inj h; simp at h
+    | Edge t a =>
+      dsimp only at h
+      peel_bind h as bi1 with hbi1
+      have hbi1v : bi1.val = bi.val + 1 := by
+        have hs := UScalar.add_equiv bi 1#usize
+        rw [hbi1] at hs; simp at hs; omega
+      split at h
+      · rename_i hlt1
+        split at h
+        · ok_inj h; simp at h
+        · peel_bind h as i4 with hi4
+          obtain ⟨hbi1lt, hi4g⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
+          split at h
+          · ok_inj h; simp at h
+          · rename_i heq
+            have hi4t : i4 = t := by simpa using heq
+            peel_bind h as ⟨b2, ps3⟩ with hbp
+            split at h
+            · rename_i hb2
+              subst hb2
+              ok_inj h
+              obtain ⟨tblk, htb, hlen, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
+              refine ⟨b, sb, t, a, tblk, arm, h.1.symm,
+                by rw [hbg]; exact List.getElem?_eq_getElem hbi,
+                by rw [← hbuv, hsbg]; exact List.getElem?_eq_getElem hblt,
+                by rw [harmg]; exact List.getElem?_eq_getElem (by simpa [← hbg] using hbi),
+                by rw [← hbi1v, hi4g, ← hi4t]; exact List.getElem?_eq_getElem hbi1lt,
+                htb, hlen⟩
+            · ok_inj h; simp at h
+      · ok_inj h; simp at h
+
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
