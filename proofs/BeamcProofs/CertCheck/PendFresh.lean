@@ -3366,14 +3366,14 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
     have ho0 : ar.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hge ho
     obtain ⟨nky, nsty⟩ := ih (.inr ⟨hb, hne_end⟩) ho0
     have g0 : BeamcProofs.CertCheck.Walk.Grow (x0.1, x0.2.1) (ar, st) :=
-      BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inr ⟨hb, hne_end⟩)
+      BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inr hb)
     have hfr_y : ar.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
     exact tgtEvent_noKid R gcG hfr_y hnn ho (hsrt m _ psz hw ho0) nky nsty
       (hcsr m _ psz hw (.inr hb))
       (fun step op imm args hev => hbr m ar st cur step op imm args psz ar2 st2 ps1 cur2 (hev ▸ hw) (hev ▸ ht))
       (fun step stp hstp => fun j hj a wd hl => ((hseg step.val stp hstp).2.1 j hj).2 a wd hl)
       (fun step op' imm' args' roots ⟨stp, hstp, hk⟩ a wd hm =>
-        (hseg step.val stp hstp).2.2.2.1 op' imm' args' roots hk a wd hm)
+        (hseg step.val stp hstp).2.2.2 op' imm' args' roots hk a wd hm)
       ht
 
 end BeamcProofs.CertCheck.PendFresh
