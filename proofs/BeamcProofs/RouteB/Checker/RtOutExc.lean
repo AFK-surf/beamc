@@ -1862,8 +1862,8 @@ private theorem loc_tree_ok_mem_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold opt_verify.seg.loc_tree_ok at hl
   dsimp only at hl
   split at hl
-  · have := Result.ok_injective hl; cases this
   · exact mach_tree_ok_ne_of_ge wf hl hge hnn
+  · have := Result.ok_injective hl; cases this
 
 private theorem all_trees_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {xs : Slice U32} {x : Nat}
@@ -1961,7 +1961,8 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
           subst hg'
           unfold opt_verify.seg.step_tree_ok_loop.body at hb
           dsimp only at hb; split at hb
-          · simp at hb
+          · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hb
+            cases Result.ok_injective hb
           · simp at hb)
         (by
           rintro ⟨g, idx⟩ y' hg' hb
@@ -1981,23 +1982,19 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
     refine ⟨?_, fun an wd hl => ?_⟩
     · by_cases hn : stp.writes.val[k].val = opt_verify.seg.NONE
       · rw [hn, BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact hnn.symm
-      · rcases hgk.1 hn with hmt | ⟨_, _, _, _, -, -, _, _, _⟩
+      · rcases (hgk.1 hn).1 with hmt | ⟨-, htc⟩
         · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
-            rcases hmt with hmt | hmt
-            · cases hmt with
-              | mk hnd _ _ _ _ =>
-                have h := (List.getElem?_eq_some_iff.mp hnd).1
-                simpa [wArena, List.length_map] using h
-            · cases hmt with
-              | mk hnd _ _ _ _ =>
-                have h := (List.getElem?_eq_some_iff.mp hnd).1
-                simpa [wArena, List.length_map] using h
+            cases hmt with
+            | mk hnd _ _ _ _ =>
+              have h := (List.getElem?_eq_some_iff.mp hnd).1
+              simpa [wArena, List.length_map] using h
           omega
-        · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
-            have := (List.getElem?_eq_some_iff.mp (by assumption)).1
-            simpa [wArena, List.length_map] using this
+        · obtain ⟨_, _, _, _, -, -, _, hnd, -⟩ := htc
+          have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
+            have h := (List.getElem?_eq_some_iff.mp hnd).1
+            simpa [wArena, List.length_map] using h
           omega
-    · have hmt := (hgk.2 an wd hl).2
+    · have hmt := (hgk.2 an wd hl).2.1
       have hlt : an.val < arC.nodes.val.length := by
         cases hmt with
         | mk hnd _ _ _ _ =>
@@ -4035,7 +4032,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have g34 := BeamcProofs.CertCheck.CutWalk.paired_results_grow hpr0
             have g4y := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
               (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
-            have gyar := BeamcProofs.CertCheck.CutWalk.iter_grows_v R0 _ _ a2 H.iter ha2
+            have gyar := BeamcProofs.CertCheck.Walk.iter_grows_v R0 _ _ a2 H.iter ha2
               (fun hf k hk => by cases hf)
               (fun roots kept room en arF stF hg => CutStepGlue.gcGrows.1 _ _ _ _ roots kept room en hg)
             have hoy : y.1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gyar H.facts.2.2.1
