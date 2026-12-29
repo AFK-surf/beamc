@@ -156,7 +156,7 @@ SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1",
                          "erlang:iolist_to_binary/1", "lists:keysearch/3"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
-                       "erlang:rem/2", "erlang:integer_to_list/2"),
+                       "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2"),
             "cutlate": ("erlang:length/1",)}
 # such builtins that no cutrt program calls yet, and why (cutrt.md): no admitted instruction makes a map
 NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1"}
