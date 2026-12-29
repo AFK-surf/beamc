@@ -1068,9 +1068,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
         | cons _ _ => cases x <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h)
   | CmpEq dst lhs rhs =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] at lowered
     unfold_c2f operation at lowered
     unfold_c2f valueType at lowered
     split at lowered
@@ -1078,7 +1076,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       | none => simp [hcmp] at lowered
       | some op =>
         simp [hcmp] at lowered
-        rw [← Option.some.inj lowered] at hcode
+        rw [← lowered] at hcode
         exact step_prim1 op _ dst hcode (by
           intro vs exc proc tr h
           cases hvt : X.f.val_types.val[dst.val]? with
@@ -1099,9 +1097,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     · cases lowered
   | CmpLt dst lhs rhs =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] at lowered
     unfold_c2f operation at lowered
     unfold_c2f valueType at lowered
     split at lowered
@@ -1109,7 +1105,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       | none => simp [hcmp] at lowered
       | some op =>
         simp [hcmp] at lowered
-        rw [← Option.some.inj lowered] at hcode
+        rw [← lowered] at hcode
         exact step_prim1 op _ dst hcode (by
           intro vs exc proc tr h
           cases hvt : X.f.val_types.val[dst.val]? with
@@ -1158,9 +1154,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
         simp only [State.withRegs, State.advance, RegFile.write, hr.symm, ite_false]
   | MakeFun dst id free =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] at lowered
     unfold_c2f operation at lowered
     cases hc : X.link.callee id with
     | none => simp [hc] at lowered
