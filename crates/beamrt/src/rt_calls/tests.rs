@@ -1775,8 +1775,10 @@ fn a_pending_exit_stays() {
         }
         p.mbox.peek();
         let one = Eterm::small(1).0;
+        let mut ms = Box::new([0u64; 4]);
+        let bin = heap::make_binary(p, &[1, 2, 3, 4]);
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
-        let calls: [Call; 8] = [
+        let calls: [Call; 10] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, one, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [64, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
@@ -1785,6 +1787,8 @@ fn a_pending_exit_stays() {
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
             ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),
+            ("BsStartMatch", beamrt_bs_start_match_thunk as *const (), [ms.as_mut_ptr() as u64, bin.0, 0], &[], &[]),
+            ("BsMatch", beamrt_bs_match_thunk as *const (), [ms.as_mut_ptr() as u64, crate::binary::BSM_GET_TAIL as u64, crate::binary::BSM_SIZE_ALL], &[], &[]),
         ];
         let mut stay: Vec<_> = lean_rows().into_iter().filter(|row| !row.may_exit).map(|row| row.key).collect();
         stay.sort();
@@ -1942,10 +1946,12 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         let queued = p.mbox.peek().unwrap();
         let held = p.dict.get(crate::atom!("old")).unwrap();
         let (one, big) = (Eterm::small(1).0, heap::make_bignum(p, false, &[1, 1]).0);
+        let mut ms = Box::new([0u64; 4]);
+        let bin = heap::make_binary(p, &[1, 2, 3, 4]);
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
         let sent = [Event::Sent(show(other), show(held))];
         let received = [Event::Received(show(queued))];
-        let calls: [Call; 9] = [
+        let calls: [Call; 10] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, held.0, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [100_000, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [held.0, queued.0, 0], &[], &[]),
@@ -1955,6 +1961,7 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
             ("RecvPeek", beamrt_recv_peek_thunk as *const (), [0; 3], &[], &[]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &received, &["mailbox", "mailbox_scan"]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &[]),
+            ("BsStartMatch", beamrt_bs_start_match_thunk as *const (), [ms.as_mut_ptr() as u64, bin.0, 0], &[], &[]),
         ];
         let mut keep: Vec<_> = lean_rows().into_iter().filter(|row| !row.collects).map(|row| row.key).collect();
         keep.sort();

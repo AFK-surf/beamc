@@ -60,14 +60,14 @@ theorem certifiedRtName_thirteen {nm : Str} (h : CertifiedRtName nm) :
   obtain ⟨c4, -, ha4⟩ := (bind_eq_ok _ _ _).mp ha3
   clear ha3
   obtain rfl := (Result.ok_injective ha4).symm
-  have hlt : i.val < 18 := by
+  have hlt : i.val < 20 := by
     by_contra c
-    have c' : 18 ≤ i.val := by omega
+    have c' : 20 ≤ i.val := by omega
     unfold Array.index_usize at hnt
     simp [Array.make, List.getElem?_eq_none, c'] at hnt
   unfold Array.index_usize at hnt
-  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 ∨ i.val = 16 ∨ i.val = 17 := by omega
-  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
+  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 ∨ i.val = 16 ∨ i.val = 17 ∨ i.val = 18 ∨ i.val = 19 := by omega
+  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
     simp at hadm <;> exact ⟨_, by simp, id, symbol, hid, hsym, hval⟩
 
 /-- **No op of a program whose x86-64 encoding the certified validator accepts is `CallRt rt`**, for a

@@ -41,7 +41,7 @@ theorem row_arith {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
   simp [Std.Array.make] at hmem
   unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB at hr
   rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl <;> first
+    rfl | rfl | rfl <;> first
     | exact .inl hkey.symm
     | exact .inr hkey.symm
     | (exfalso

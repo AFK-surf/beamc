@@ -2186,6 +2186,9 @@ inductive RtKind where
   | rtRecv
   /-- The primitive thunk (`CallRt Prim`): the row is the primitive's its descriptor names. -/
   | primDispatch
+  /-- Inline binary-match thunks (`CallRt BsStartMatch` / `CallRt BsMatch`, `exports.rs:2285,2299`):
+  operate on a frame `BsMatchState` slot. -/
+  | rtBs
   deriving DecidableEq
 
 /-- The `Spec*` kinds. -/
@@ -2284,13 +2287,17 @@ def entryOf : Callee → Option RtEntry
   | .rt .RecvWait => some ⟨.rt .RecvWait, .rtRecv, fpMailbox, true, [], true, true, false⟩
   -- R-RT-GetException / R-RT-ReRaise: one thunk, one row, the bound of the two.
   | .rt .Prim => some ⟨.rt .Prim, .primDispatch, fpWorld, true, excFields, false, true, true⟩
+  -- Inline binary matching (Front C `bs_match` PR 1; SF PR #2522; not admitted until PR 2 wires
+  -- `RowSem` / `CutRtOps` and `certcheck_mach`).
+  | .rt .BsStartMatch => some ⟨.rt .BsStartMatch, .rtBs, 0, false, [], false, false, false⟩
+  | .rt .BsMatch => some ⟨.rt .BsMatch, .rtBs, 0, true, [], false, false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
     .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
-    .rt .RecvRemove, .rt .RecvWait, .rt .Prim].filterMap entryOf
+    .rt .RecvRemove, .rt .RecvWait, .rt .Prim, .rt .BsStartMatch, .rt .BsMatch].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, `ApplyMfa` →
@@ -2361,6 +2368,7 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | .rt .BifSub => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .sub)
       | _ => unmodeledRow
     | .specBool => unmodeledRow
+    | .rtBs => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). Signals are the
 runtime's fetches (`Runtime.Fetches`, R-RT-FETCH). -/

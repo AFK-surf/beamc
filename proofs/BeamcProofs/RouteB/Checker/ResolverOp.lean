@@ -47,7 +47,7 @@ private def ResRow (r : BeamcCore.Verify.mach_verify.linear.table.RtEntry) : Pro
   r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver ∧ r.fail_sentinel = some 0#u64
 
 private theorem rt_entries_raw :
-    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ a.val.length = 18 ∧
+    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ a.val.length = 20 ∧
       (∀ j, j < 14 → ∃ e, a.val[j]? = some e ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa) ∧
       (∃ e, a.val[14]? = some e ∧ e.key = BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfa ∧ ResRow e) ∧
@@ -90,15 +90,15 @@ private theorem nt_self (t : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) 
     [abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq, read_discriminant,
       BeamcCore.Mach.abi_names.native_thunk.NativeThunk.read_discriminant]
 
-private theorem rt_row_at (t : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (idx : Nat) (hidx : idx < 18)
-    {a : Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 18#usize}
-    (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen : a.val.length = 18)
+private theorem rt_row_at (t : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) (idx : Nat) (hidx : idx < 20)
+    {a : Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 20#usize}
+    (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen : a.val.length = 20)
     (hne : ∀ j, j < idx → ∃ e, a.val[j]? = some e ∧ e.key ≠ t)
     (heq : ∃ e, a.val[idx]? = some e ∧ e.key = t ∧ ResRow e) :
     ∃ r, mach_verify.linear.table.rt_row t = ok (some r) ∧
       r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Resolver ∧ r.fail_sentinel = some 0#u64 := by
   obtain ⟨et, het, kt, rt⟩ := heq
-  have body : ∀ (i : Usize) e, i.val < 18 → a.val[i.val]? = some e →
+  have body : ∀ (i : Usize) e, i.val < 20 → a.val[i.val]? = some e →
       mach_verify.linear.table.rt_row_loop.body t i =
       (do
         let b ← abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq e.key t
@@ -120,7 +120,7 @@ private theorem rt_row_at (t : BeamcCore.Mach.abi_names.native_thunk.NativeThunk
   unfold mach_verify.linear.table.rt_row mach_verify.linear.table.rt_row_loop
   obtain ⟨out, run, hout⟩ := loop_run
     (fun i1 => mach_verify.linear.table.rt_row_loop.body t i1)
-    (fun i => 18 - i.val) (fun i => i.val ≤ idx) (fun r => r = some et) (by
+    (fun i => 20 - i.val) (fun i => i.val ≤ idx) (fun r => r = some et) (by
       intro i hi
       by_cases h : i.val = idx
       · left
