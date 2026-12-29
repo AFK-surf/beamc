@@ -361,15 +361,27 @@ theorem cls_reg {ep : Nat} {st : MState} {en : Bool} {roots saved : Slice Loc} {
 include pre in
 /-- A carried word's address and word. -/
 theorem cls_carry {R : Reads} {st1 : MState} {en : Bool} {roots : Slice Loc} {e : U32 × U8 × U32}
-    (homes : HomesStable ar1 st1) (no1 : ar1.overflow = false)
-    (h : CarryOK R ar1 st1 en roots e) :
+    (homes : HomesStable ar1 st1) (no1 : ar1.overflow = false) (no2 : ar2.overflow = false)
+    (h : CarryOK R ar1 st1 en roots e ar2) :
     Cls ar1 ar2 st1.epoch.val (ubS st1) e.1.val ∧ Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.2.val := by
   have preW := wArena_prefix pre
-  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩
+  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, ha, -, -, hvs⟩ | ⟨-, ha, -, -, hfr⟩
   · exact ⟨.inl ha.1, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
   · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne
     exact ⟨.inl (homes r' e.1 hm), .inr ⟨_, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW (hn no1),
       .inr (.inr ⟨_, rfl⟩)⟩⟩
+  · refine ⟨.inl ha, ?_⟩
+    rcases hvs no1 with ⟨hv, -⟩ | ⟨hs, -⟩
+    · obtain ⟨w, hw⟩ : ∃ w, (wArena ar1)[e.2.2.val]? = some w := by
+        cases hq : (wArena ar1)[e.2.2.val]? with
+        | none => rw [hq] at hv; cases hv
+        | some w => exact ⟨w, rfl⟩
+      have hvw : isValueNode w = true := by rw [hw] at hv; simpa using hv
+      exact .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hvw⟩
+    · exact .inl hs
+  · obtain ⟨-, -, f, hf⟩ := hfr no2
+    exact ⟨.inl ha.1, .inr ⟨.Fresh f, by rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hf]; rfl,
+      .inr (.inl ⟨f, rfl⟩)⟩⟩
 
 end classify
 
@@ -384,11 +396,13 @@ theorem regOK_of_mem {ar1 ar2 : Arena} {ep : Nat} {st : MState} {en : Bool}
   exact ⟨_, List.getElem_mem (hlen ▸ hj), hreg j (hlen ▸ hj) hj⟩
 
 /-- A carried word is 8 bytes wide. -/
-theorem carry8 {R : Reads} {ar : Arena} {st : MState} {en : Bool} {roots : Slice Loc}
+theorem carry8 {R : Reads} {ar ar2 : Arena} {st : MState} {en : Bool} {roots : Slice Loc}
     (w8 : Slots8 roots) {e : U32 × U8 × U32}
-    (h : CarryOK R ar st en roots e) : e.2.1 = 8#u8 := by
-  rcases h with ⟨-, -, -, ad, hm, -⟩ | ⟨h8, -⟩
+    (h : CarryOK R ar st en roots e ar2) : e.2.1 = 8#u8 := by
+  rcases h with ⟨-, -, -, ad, hm, -⟩ | ⟨h8, -⟩ | ⟨-, h8, -⟩ | ⟨h8, -⟩
   · exact w8 ad _ hm
+  · exact h8
+  · exact h8
   · exact h8
 
 theorem no_back {a b : Arena} (ov : a.overflow = true → b.overflow = true) (no : b.overflow = false) :
@@ -406,7 +420,7 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
-    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e)
+    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
     (g12 : FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
@@ -435,13 +449,13 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
       Cls ar1 ar2 st1.epoch.val (ubS st1) x.val := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs)
     · exact regCls e he
-    · exact (cls_carry pre homes no1 (hcar e he)).2
+    · exact (cls_carry pre homes no1 no (hcar e he)).2
     · exact cls_stable pre wf nf hs
   have nodeCls : ∀ x, StateNode st' x → Cls ar1 ar2 st1.epoch.val (ubS st1) x := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
     · exact regCls e he
-    · exact (cls_carry pre homes no1 (hcar e he)).1
-    · exact (cls_carry pre homes no1 (hcar e he)).2
+    · exact (cls_carry pre homes no1 no (hcar e he)).1
+    · exact (cls_carry pre homes no1 no (hcar e he)).2
     · exact heldCls _ (hG e he).2
     · have he' : e ∈ v.val := by
         have : e ∈ er.val := he
@@ -449,7 +463,7 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
       exact regCls e he'
     · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
       · exact regCls e he
-      · exact (cls_carry pre homes no1 (hcar e he)).2
+      · exact (cls_carry pre homes no1 no (hcar e he)).2
   -- the registers
   have regs : ∀ r x, RegHolds st' r x →
       (Stable (wArena ar1) ep.val (ubS st1) x ∧ R'.reg r = R.reg r ∧ RegHolds st1 r x) ∨
@@ -502,7 +516,7 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
-    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e)
+    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
     (g12 : FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
@@ -532,13 +546,13 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
       Cls ar1 ar2 st1.epoch.val (ubS st1) x.val := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs)
     · exact regCls e he
-    · exact (cls_carry pre homes no1 (hcar e he)).2
+    · exact (cls_carry pre homes no1 no (hcar e he)).2
     · exact cls_stable pre wf nf hs
   have nodeCls : ∀ x, StateNode st' x → Cls ar1 ar2 st1.epoch.val (ubS st1) x := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
     · exact regCls e he
-    · exact (cls_carry pre homes no1 (hcar e he)).1
-    · exact (cls_carry pre homes no1 (hcar e he)).2
+    · exact (cls_carry pre homes no1 no (hcar e he)).1
+    · exact (cls_carry pre homes no1 no (hcar e he)).2
     · exact heldCls _ (hG e he).2
     · have he' : e ∈ v.val := by
         have : e ∈ er.val := he
@@ -546,7 +560,7 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
       exact regCls e he'
     · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
       · exact regCls e he
-      · exact (cls_carry pre homes no1 (hcar e he)).2
+      · exact (cls_carry pre homes no1 no (hcar e he)).2
   obtain ⟨E0, fv, live', keep, hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
     memEnv, mem, region, kept', litsLive⟩ :=
     (mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw).toK hc pre wf hep
@@ -602,7 +616,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
     (c : CohAt Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
-    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e)
+    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
     (g12 : FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
@@ -678,7 +692,7 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
     {R : Reads} (ia : InArena (ar1, st1)) (homes : HomesStable ar1 st1) (no : ar2.overflow = false)
-    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e) (g12 : FreshGrow ar1 ar2)
+    (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2) (g12 : FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
       RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
@@ -713,7 +727,7 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       have := (List.getElem?_eq_some_iff.mp hw).1
       simp only [wArena, List.length_map] at this
       omega
-    rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩
+    rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, hst, -, -, hvs⟩ | ⟨-, ha, -, -, hfr⟩
     · have a1 := inA ha.1
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW hw⟩
@@ -721,6 +735,18 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       have a1 := inA (homes r' e.1 hm)
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW (hn no1)⟩
+    · have a1 := inA hst
+      simp only [wArena, List.length_map] at a1
+      have a2 : e.2.2.val < ar2.nodes.val.length := by
+        rcases hvs no1 with ⟨hv, -⟩ | ⟨hsv, -⟩
+        · cases hw : (wArena ar1)[e.2.2.val]? with
+          | none => simp [hw] at hv
+          | some w => exact inW hw
+        · have := inA hsv; simp only [wArena, List.length_map] at this; omega
+      exact ⟨by show e.1.val < ar2.nodes.val.length; omega, a2⟩
+    · have a1 := inA ha.1
+      simp only [wArena, List.length_map] at a1
+      exact ⟨by show e.1.val < ar2.nodes.val.length; omega, (hfr no).2.1⟩
   · intro t ht
     exact lt_of_lt_of_le (rb.2 t (hT t ht).1) hl
 
