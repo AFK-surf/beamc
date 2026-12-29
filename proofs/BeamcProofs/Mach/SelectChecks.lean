@@ -334,16 +334,36 @@ def heapCheckPrep (ri : mach.RegInfo) (bytes : I32) : List mach.MachOp :=
 def heapCheckExceeds (ri : mach.RegInfo) (bytes : I32) (m : MState) : Bool :=
   (m.mem.read64 (m.addr ri.ctx.val abi.CTX_OFF_HEAP_LIMIT)).ult (m.addr ri.heap.val bytes)
 
+def RetainedHeapCheck (s : mach.Sel) (words : U32) : Prop :=
+  mach.effective_heap_check_words s.f s.plan.consts.deref s.webs s.plan.box_zero_alloc.deref
+    s.no_tables s.cur_b s.cur_k words = ok words ∧ words ≠ 0#u32
+
+/-- An elided heap check (effective words = 0) skips its safepoint and emits no code. -/
+theorem sel_instr_heap_check_elided {s out : mach.Sel} {words : U32}
+    (elided : mach.effective_heap_check_words s.f s.plan.consts.deref s.webs
+      s.plan.box_zero_alloc.deref s.no_tables s.cur_b s.cur_k words = ok 0#u32)
+    (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out)) :
+    out.ops.val = s.ops.val ∧ out.cold.val = s.cold.val ∧ out.in_cold = s.in_cold := by
+  simp only [mach.sel_instr, elided, bind_ok, ite_true, mach.skip_safepoint] at run
+  obtain ⟨s3, skipRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, s1⟩, pointRun, skipRun⟩ := (bind_eq_ok _ _ _).mp skipRun
+  obtain ⟨_, _, skipRun⟩ := (bind_eq_ok _ _ _).mp skipRun
+  cases Result.ok_injective skipRun
+  cases (Prod.mk.inj (Result.ok_injective run)).2
+  have kept := safepointKeepsCode pointRun
+  exact ⟨by rw [kept.1], by rw [kept.2.2], kept.2.1⟩
+
 /-- Both streams are those of the production check. The cold call retains its
     complete setup and restore suffix, including the matching rejoin jump. -/
 theorem sel_instr_heap_check {s out : mach.Sel} {words : U32}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out)) :
+    (hot : s.in_cold = false) (retained : RetainedHeapCheck s words)
+    (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out)) :
     ∃ bytes slow back point setup restores,
       8#i32 * UScalar.hcast .I32 words = ok bytes ∧
       out.ops.val = s.ops.val ++ heapCheckPrep s.ri bytes ++ [.Jcc .Ugt slow, .Label back] ∧
       out.cold.val = s.cold.val ++ [.Label slow] ++ setup ++
         [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back] ∧ out.in_cold = false := by
-  simp only [mach.sel_instr] at run
+  simp only [mach.sel_instr, retained.1, bind_ok, ite_eq_right retained.2] at run
   have signedCast : lift (UScalar.hcast .I32 words) = ok (UScalar.hcast .I32 words) := rfl
   have wideCast : lift (UScalar.cast .U64 words) = ok (UScalar.cast .U64 words) := rfl
   simp only [signedCast, wideCast, bind_ok] at run
@@ -393,7 +413,8 @@ private theorem heapCheckCondition {ri : mach.RegInfo} {bytes : I32} {m : MState
     The caller supplies the complete code suffix, including any cold stubs. -/
 theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
     {m : MState} {tail : List mach.MachOp}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
+    (hot : s.in_cold = false) (retained : RetainedHeapCheck s words)
+    (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
     (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes)
     (entry : m.pc = s.ops.val.length)
     (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
@@ -403,7 +424,7 @@ theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
       finish.pc = out.ops.val.length ∧ finish.mem = m.mem ∧
       (∀ r, r ≠ s.ri.s0.val → r ≠ s.ri.s1.val → finish.regs r = m.regs r) ∧
       out.in_cold = false := by
-  obtain ⟨emitted, slow, back, _, _, _, amount', rows, _, outHot⟩ := sel_instr_heap_check hot run
+  obtain ⟨emitted, slow, back, _, _, _, amount', rows, _, outHot⟩ := sel_instr_heap_check hot retained run
   cases Result.ok_injective (amount'.symm.trans amount)
   let ops := heapCheckPrep s.ri bytes ++ [.Jcc .Ugt slow, .Label back]
   have valid : FragmentFallsThrough m ops := by
@@ -425,7 +446,8 @@ theorem heap_check_fast_path {s out : mach.Sel} {words : U32} {bytes : I32}
 theorem heap_check_then_instruction
     {s checked out : mach.Sel} {words : U32} {bytes : I32} {ins : ssa.SsaInstr}
     {m : MState} {ops tail : List mach.MachOp} {Q : MState → Prop}
-    (hot : s.in_cold = false) (check : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), checked))
+    (hot : s.in_cold = false) (retained : RetainedHeapCheck s words)
+    (check : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), checked))
     (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes)
     (entry : m.pc = s.ops.val.length)
     (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
@@ -440,7 +462,7 @@ theorem heap_check_then_instruction
     ∃ finish, Star (machLTS (out.ops.val ++ tail)) m [] finish ∧
       finish.pc = out.ops.val.length ∧ Q finish := by
   obtain ⟨mid, steps, atMid, mem, regs, _⟩ := heap_check_fast_path (tail := ops ++ tail)
-    hot check amount entry heap ctx s0 s1 distinct ctxPreserved enough
+    hot retained check amount entry heap ctx s0 s1 distinct ctxPreserved enough
   obtain ⟨safe, effect⟩ := body mid mem regs
   obtain ⟨finish, atFinish⟩ := fallthrough_fragment (code := checked.ops.val ++ (ops ++ tail))
     (rest := tail) (List.append_assoc _ _ _).symm atMid safe
@@ -513,7 +535,8 @@ private theorem coldCheckTaken {before prep oldCold setup restores : List mach.M
 /-- A failed heap check takes the branch to its emitted GC stub. The call
     and rejoin jump are at their concrete offsets in the combined streams. -/
 theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m : MState}
-    (hot : s.in_cold = false) (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
+    (hot : s.in_cold = false) (retained : RetainedHeapCheck s words)
+    (run : mach.sel_instr s (.HeapCheck words) = ok (.Ok (), out))
     (amount : 8#i32 * UScalar.hcast .I32 words = ok bytes) (entry : m.pc = s.ops.val.length)
     (heap : IsGpr s.ri.heap) (ctx : IsGpr s.ri.ctx) (s0 : IsGpr s.ri.s0) (s1 : IsGpr s.ri.s1)
     (distinct : s.ri.s0.val ≠ s.ri.s1.val) (ctxPreserved : s.ri.ctx.val ≠ s.ri.s0.val)
@@ -528,7 +551,7 @@ theorem heap_check_cold_path {s out : mach.Sel} {words : U32} {bytes : I32} {m :
         [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back] := by
   dsimp only
   obtain ⟨emitted, slow, back, point, setup, restores, amount', hotRows, coldRows, _⟩ :=
-    sel_instr_heap_check hot run
+    sel_instr_heap_check hot retained run
   cases Result.ok_injective (amount'.symm.trans amount)
   have valid : FragmentFallsThrough m (heapCheckPrep s.ri bytes) :=
     ⟨⟨s0, heap⟩, ⟨s1, ctx⟩, ⟨s0, s1⟩, trivial⟩

@@ -85,7 +85,7 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
     before.float before.returned literals before.ranges
   obtain ⟨values, ranges⟩ := production_rederive_ranges linked.code.original
     (linked.original.symm ▸ run.sourceAt) literals transfers before.known before.ranges run.refined
-  exact ⟨before.checks, before.readsDefined, before.known, transfers, values, ranges.1, before.unknownOnOverflow⟩
+  exact ⟨before.checks, before.readsDefined, before.known, transfers, values, ranges.1, before.unknownOnOverflow, before.rowsFit⟩
 
 /-- The same checked source activation supplies both the operand facts
 and the executable-row evidence consumed by the Fold certificate. -/

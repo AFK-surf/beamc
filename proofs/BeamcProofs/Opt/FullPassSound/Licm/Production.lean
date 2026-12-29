@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Licm
 import BeamcProofs.Opt.Extracted.Dce
+import BeamcProofs.Opt.Extracted.TrivialPhisSteps
 
 namespace BeamcProofs.Opt.FullPassSound.Licm
 
@@ -183,6 +184,11 @@ structure HoistRound (fi : Usize) (p p' : ssa.SsaProgram) (fx fx' : opt.facts.Fa
 inductive HoistRounds (fi : Usize) (p : ssa.SsaProgram) (fx : opt.facts.Facts) :
     ssa.SsaProgram → opt.facts.Facts → Prop
   | start : HoistRounds fi p fx p fx
+  | trivialPhis {before beforeFacts} {f out : ssa.SsaFunction}
+      (earlier : HoistRounds fi p fx before beforeFacts)
+      (sourceAt : before.functions.val[fi.val]? = some f)
+      (step : Extracted.TrivialPhis.Step f beforeFacts fi out) :
+      HoistRounds fi p fx { before with functions := before.functions.set fi out } beforeFacts
   | hoist {before after beforeFacts afterFacts}
       (earlier : HoistRounds fi p fx before beforeFacts)
       (round : HoistRound fi before after beforeFacts afterFacts) :
@@ -350,8 +356,50 @@ private theorem loop_round {fi : Usize} {headers : alloc.vec.Vec U32}
     cases Result.ok_injective step
     exact ⟨atGraph unchangedGraph _, Or.inl ⟨rfl, rfl⟩⟩
 
+private theorem hoistRounds_of_trivialPhis {p : ssa.SsaProgram} {fi : Usize} {fx : opt.facts.Facts}
+    {f out : ssa.SsaFunction}
+    (steps : Extracted.TrivialPhis.Steps fx fi f out)
+    (atF : p.functions.val[fi.val]? = some f) :
+    HoistRounds fi p fx { p with functions := p.functions.set fi out } fx := by
+  have helper : ∀ {a b : ssa.SsaFunction} (cur : ssa.SsaProgram),
+      HoistRounds fi p fx cur fx →
+      cur.functions.val[fi.val]? = some a →
+      Extracted.TrivialPhis.Steps fx fi a b →
+      HoistRounds fi p fx { cur with functions := cur.functions.set fi b } fx := by
+    intro a b cur prior atA st
+    induction st generalizing cur with
+    | refl x =>
+      have heq : ({ cur with functions := cur.functions.set fi x } : ssa.SsaProgram) = cur := by
+        cases cur with
+        | mk funs syms modt =>
+          congr 1
+          apply alloc.vec.Vec.ext
+          simp only [alloc.vec.Vec.set_val_eq]
+          have hi := (List.getElem?_eq_some_iff.mp atA).1
+          have hval := (List.getElem?_eq_some_iff.mp atA).2
+          rw [← hval, List.set_getElem_self hi]
+      rw [heq]
+      exact prior
+    | @step x mid y first rest ih =>
+      have nextPrior := HoistRounds.trivialPhis prior atA first
+      have nextAt : ({ cur with functions := cur.functions.set fi mid } : ssa.SsaProgram).functions.val[fi.val]? =
+          some mid := by
+        have hi := (List.getElem?_eq_some_iff.mp atA).1
+        simp [alloc.vec.Vec.set_val_eq, List.getElem?_set_self hi]
+      have res := ih { cur with functions := cur.functions.set fi mid } nextPrior nextAt
+      have setEq : ({ { cur with functions := cur.functions.set fi mid } with
+          functions := (cur.functions.set fi mid).set fi y } : ssa.SsaProgram) =
+          { cur with functions := cur.functions.set fi y } := by
+        dsimp only
+        congr 1
+        apply alloc.vec.Vec.ext
+        simp [alloc.vec.Vec.set_val_eq, List.set_set]
+      rwa [setEq] at res
+  exact helper p .start atF steps
+
 /-- Every program edit made by the extracted LICM run comes from a successful
-round of the scan, preheader and motion traversals. -/
+round of the scan, preheader and motion traversals (preceded by any trivial-phi
+elimination steps). -/
 theorem production_licm_rounds {p p' : ssa.SsaProgram} {fi : Usize}
     {fx fx' : opt.facts.Facts} {count : U32}
     (run : opt.licm.licm p fi fx = ok (count, p', fx')) :
@@ -366,17 +414,30 @@ theorem production_licm_rounds {p p' : ssa.SsaProgram} {fi : Usize}
     exact .start
   · simp only [ite_true] at run
     rw [bind_eq_ok] at run
+    obtain ⟨⟨sf1, back⟩, readMut, run⟩ := run
+    obtain ⟨hfi, sf1Eq, rfl⟩ := vidx_mut_ok _ _ _ _ readMut
+    have sf1At : p.functions.val[fi.val]? = some sf1 :=
+      List.getElem?_eq_some_iff.mpr ⟨hfi, sf1Eq.symm⟩
+    change Std.bind (opt.rewrite.eliminate_trivial_phis _ _ _) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨⟨_, sf2⟩, trivRun, run⟩ := run
+    change Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction) (p.functions.set fi sf2) fi) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨sf3, sf3Read, run⟩ := run
+    rw [bind_eq_ok] at run
     obtain ⟨graph, built, run⟩ := run
     rw [bind_eq_ok] at run
     obtain ⟨loops, natural, run⟩ := run
     rw [bind_eq_ok] at run
     obtain ⟨headers, _, run⟩ := run
+    have initRounds : HoistRounds fi p fx { p with functions := p.functions.set fi sf2 } fx :=
+      hoistRounds_of_trivialPhis (Extracted.TrivialPhis.production_steps trivRun) sf1At
     unfold opt.licm.licm_loop0 at run
     refine Extracted.loop_partial _
       (fun (current : LoopState) => HoistRounds fi p fx current.1 current.2.1 ∧ FreshGraph fi current)
       (fun output : U32 × ssa.SsaProgram × opt.facts.Facts =>
         HoistRounds fi p fx output.2.1 output.2.2) ?_ _
-        ⟨.start, fun _ => ⟨f, functionRead, built, by cases loops; exact natural⟩⟩ _ run
+        ⟨initRounds, fun _ => ⟨sf3, sf3Read, built, by cases loops; exact natural⟩⟩ _ run
     intro current checked
     constructor
     · intro output step

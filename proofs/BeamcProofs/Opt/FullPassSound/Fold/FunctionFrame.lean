@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Production
+import BeamcProofs.Opt.FullPassSound.Fold.DomBranches
 import BeamcProofs.Opt.FullPassSound.Fold.InstructionFrame
 import BeamcProofs.Opt.FullPassSound.Shared.FunctionEdit
 
@@ -117,12 +118,46 @@ theorem FoldExecution.function_edit {input output fi initial final useExec}
     (run : FoldExecution input output fi initial final useExec) :
     ∃ edit : FunctionEdit input output fi,
       edit.original = run.original ∧ FunctionShape edit.original edit.updated := by
-  obtain ⟨updated, arena, shape⟩ := run.rows.function_frame run.sourceAt
+  obtain ⟨midFn, arena, midShape⟩ := run.rows.function_frame run.sourceAt
+  have midAt : run.swept.val[fi.val]? = some midFn := by
+    rw [arena]
+    exact vector_get_set (List.getElem?_eq_some_iff.mp run.sourceAt).1
+  have midEq : run.mid = midFn := Option.some.inj (run.midAt.symm.trans midAt)
+  obtain ⟨domCodeOnly, domWidth, domRows⟩ := fold_dom_branches_spec run.domBranches
+  have shape : FunctionShape run.original run.finalFn := by
+    refine ⟨?_, domWidth.trans (midEq ▸ midShape.width), ?_⟩
+    · have h1 := domCodeOnly
+      have h2 := midShape.codeOnly
+      rw [midEq] at h1
+      generalize hr : run.original = orig at h2 ⊢
+      generalize hf : run.finalFn = fin at h1 ⊢
+      cases orig
+      cases midFn
+      cases fin
+      simp only [ssa.SsaFunction.mk.injEq, true_and] at h1 h2 ⊢
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h2
+      exact h1
+    · intro index row found
+      obtain ⟨midRow, atMid, midPres⟩ := midShape.rows found
+      rw [← midEq] at atMid
+      have bound : index < run.mid.blocks.val.length := (List.getElem?_eq_some_iff.mp atMid).1
+      have fits : index < 2 ^ UScalarTy.Usize.numBits := by
+        have hmax : Usize.max = 2 ^ UScalarTy.Usize.numBits - 1 := by
+          simp [Usize.max, Usize.numBits]
+        have hval : index < Usize.max := bound.trans_le run.mid.blocks.slice.property
+        omega
+      let idxU : Usize := UScalar.ofNatCore index fits
+      have atMidU : run.mid.blocks.val[idxU.val]? = some midRow := by
+        simpa [idxU, UScalar.ofNatCore_val_eq] using atMid
+      obtain ⟨finalRow, atFinal, hId, hParams, hInstrs, _⟩ := domRows atMidU
+      have atFinalN : run.finalFn.blocks.val[index]? = some finalRow := by
+        simpa [idxU, UScalar.ofNatCore_val_eq] using atFinal
+      exact ⟨finalRow, atFinalN, midPres.trans ⟨hId, hParams, .inl (by rw [hInstrs])⟩⟩
   let keep := fun (row _ : Nat) =>
-    decide (((updated.blocks.val[row]?.map (·.instrs.val.length)).getD 0) ≠ 0)
-  refine ⟨⟨run.original, updated, run.sourceAt, run.tables.trans ?_, shape.header, keep,
+    decide (((run.finalFn.blocks.val[row]?.map (·.instrs.val.length)).getD 0) ≠ 0)
+  refine ⟨⟨run.original, run.finalFn, run.sourceAt, run.tables.trans ?_, shape.header, keep,
     shape.width, ?_⟩, rfl, shape⟩
-  · rw [arena]
+  · rw [run.outputFunctions, arena, vector_set_twice]
   · intro row old found
     obtain ⟨new, atRow, preserves⟩ := shape.rows found
     refine ⟨new, atRow, ?_⟩

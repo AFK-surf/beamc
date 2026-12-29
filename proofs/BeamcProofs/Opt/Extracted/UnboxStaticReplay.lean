@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.UnboxIntsVerified
 import BeamcProofs.Opt.Extracted.FactStaticReplay
+import BeamcProofs.Opt.Extracted.TrivialPhis
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -54,7 +55,13 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
     (checkedFacts : opt.facts.check p w = ok facts)
     (entries : Fold.FoldExternalEntries p external)
     (static : StaticReplayProgram p) (noBitOrFix : NoBitOrFix f facts fi)
-    (callees : Fold.ContractCalleesNotApply contract p) :
+    (callees : Fold.ContractCalleesNotApply contract p)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (trivialPhis : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      stages.compared = mid → stages.comparisonFacts = midFacts →
+      ∃ floatedCode : Program,
+        CoreToFullSsa.program (funIndex := none) stages.floated external = some floatedCode ∧
+        TrivialPhis.StaticSteps fi next stages.floated stages.floatedFn stages.finalFn) :
     ProductionOptStage contract source target := by
   obtain ⟨stages⟩ := production run
   have integers := Result.ok_injective (stages.intRun.symm.trans integerRun)
@@ -79,8 +86,11 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
     rw [truncProgram]
     exact loweredMiddle
   have cmp := float_cmp_unchanged (no_comparison_of_projection truncLowered) stages.comparisonRun
-  have floatRun : opt.unbox.unbox_floats mid fi midFacts = ok (stages.nFloat, q, next) := by
-    simpa only [cmp.2.1, cmp.2.2, truncProgram, truncFacts] using stages.floatRun
+  have cmpProg : stages.compared = mid := cmp.2.1.trans truncProgram
+  have cmpFacts : stages.comparisonFacts = midFacts := cmp.2.2.trans truncFacts
+  have floatRun : opt.unbox.unbox_floats mid fi midFacts = ok (stages.nFloat, stages.floated, next) := by
+    simpa only [cmpProg, cmpFacts] using stages.floatRun
+  obtain ⟨floatedCode, floatedLowered, trivSteps⟩ := trivialPhis stages cmpProg cmpFacts
   have atSource {fn} (stored : p.functions.val[fi.val]? = some fn) : f = fn :=
     Option.some.inj (selected.symm.trans stored)
   have atMiddle {fn} (stored : mid.functions.val[fi.val]? = some fn) : middle = fn :=
@@ -96,8 +106,8 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
       (fun _ stored => atSource stored ▸ initial.instructionsFit)
       bounds wellFormed checkedFacts entries (fun runtime valid => static.runtimeInputs runtime (callees runtime valid))
       (fun _ stored => atSource stored ▸ noBitOrFix)
-  have floatStage : ProductionOptStage contract middleCode target :=
-    .ofUnboxFloatsVerified floatRun loweredMiddle after middleIndices
+  have floatStage : ProductionOptStage contract middleCode floatedCode :=
+    .ofUnboxFloatsVerified floatRun loweredMiddle floatedLowered middleIndices
       (fun _ eb stored => atMiddle stored ▸ intermediate.entryArity eb)
       (fun m n a id exported arityMatch _ stored => atMiddle stored ▸ intermediate.exportArity m n a id exported arityMatch)
       (fun _ stored => atMiddle stored ▸ intermediate.externalOutside)
@@ -105,7 +115,10 @@ theorem ProductionOptStage.ofUnboxStaticReplay {contract : ProgramPassContract}
       (fun _ stored => atMiddle stored ▸ intermediate.definitionsUnique)
       (fun _ stored => atMiddle stored ▸ middleVerified)
       (fun _ stored => atMiddle stored ▸ intermediate.instructionsFit)
+  have trivStage : ProductionOptStage contract floatedCode target :=
+    trivSteps.stage stages.floatedAt floatedLowered (stages.outEq ▸ after) outside
   exact ⟨fun runtime valid =>
-    (ProductionPipeline.single intStage |>.append (ProductionPipeline.single floatStage)).sound runtime valid⟩
+    ((ProductionPipeline.single intStage |>.append (ProductionPipeline.single floatStage)).sound runtime valid).trans
+      (trivStage.sound runtime valid)⟩
 
 end BeamcProofs.Opt.FullPassSound

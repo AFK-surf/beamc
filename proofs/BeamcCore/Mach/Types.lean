@@ -171,6 +171,9 @@ structure mach.Plan where
   small : alloc.vec.Vec Bool
   bs_raw_into : alloc.vec.Vec ssa.ValId
   unbox_noop : alloc.vec.Vec Bool
+  box_skip : alloc.vec.Vec Bool
+  box_zero_alloc : alloc.vec.Vec Bool
+  box_src : alloc.vec.Vec ssa.ValId
   raw_pos : alloc.vec.Vec Bool
   fused : alloc.vec.Vec Std.Usize
   npred : alloc.vec.Vec Std.U32

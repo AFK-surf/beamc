@@ -60,6 +60,57 @@ private theorem PeepholeSlotFact.sound {program : Program} {f : ssa.SsaFunction}
         case f64 bits => cases evaluated; trivial
       | cons second rest => cases first <;> cases evaluated
 
+private theorem PeepholeSlotFact.boxed {program : Program} {f : ssa.SsaFunction} {base index : Nat}
+    {code : ReferenceFunctionCode program f base} {runtime : Runtime World} {fi : Usize}
+    {fact : witness.ValFact} {value : FullVal} (checked : PeepholeSlotFact f index fact)
+    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (hne : fact ≠ .Any) (hterm : f.val_types.val[index]? = some .Term)
+    (observed : ReferenceSlotValues code runtime fi fi.val index value) :
+    (∀ b, value ≠ .f64 b) ∧ (∀ n, value ≠ .i64 n) := by
+  cases checked with
+  | any => exact (hne rfl).elim
+  | @floatLiteral r c blk dst bits atR atI =>
+    obtain ⟨actual, _, lowered⟩ := code.instruction_at atR atI
+    have compiled : CoreToFullSsa.instr f base code.entry.params.val
+        (.ConstFloatBits dst bits) code.link = some (.prim
+          ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))],
+            [CoreToFullSsa.slot code.entry.params.val dst], none⟩) := by
+      rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨_, rfl⟩ | ⟨hf64, _⟩
+      · exact lowered
+      · rw [hterm] at hf64; cases hf64
+    have hval := reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified)
+      fits atR atI List.mem_cons_self compiled observed
+    rw [hval]
+    exact And.intro (fun _ h => nomatch h) (fun _ h => nomatch h)
+  | @floatBox r c blk dsts args fail atR atI dst writes =>
+    obtain ⟨actual, _, lowered⟩ := code.instruction_at atR atI
+    have decoded := lowered
+    simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at decoded
+    obtain ⟨_, op, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj op
+    obtain ⟨exit, _, same⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj same
+    have compiled : CoreToFullSsa.instr f base code.entry.params.val
+        (.Prim dsts .FloatBox args fail) code.link =
+        some (.prim ⟨.floatBox, args.val.map (CoreToFullSsa.operand code.entry.params.val),
+          [CoreToFullSsa.slot code.entry.params.val dst], exit⟩) := by
+      simpa only [writes, List.map_singleton, CoreToFullSsa.resultRep] using lowered
+    have defines : dst ∈ verifierDestinations (.Prim dsts .FloatBox args fail) := by
+      simp [verifierDestinations, writes]
+    obtain ⟨_, _, _, _, consumed, _, _, _, _, _, _, evaluated⟩ :=
+      reference_slot_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified)
+        fits atR atI defines compiled rfl observed
+    cases consumed with
+    | nil => cases evaluated
+    | cons first rest =>
+      cases rest with
+      | nil =>
+        cases first <;> try solve | cases evaluated
+        case f64 bits =>
+          cases evaluated
+          exact And.intro (fun _ h => nomatch h) (fun _ h => nomatch h)
+      | cons second rest => cases first <;> cases evaluated
+
 variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
   {run : PeepholeExecution input output fi initial final}
 
@@ -164,6 +215,8 @@ theorem PeepholeStaticInput.replay {coordinates : PeepholeCoordinates run}
     rcases conversion with rfl | rfl
     · exact (input.sourceFloatTypes atRow atOpcode).1 dst (writes.symm ▸ List.mem_cons_self)
     · exact input.sourceFloatTypes atRow atOpcode dst (writes.symm ▸ List.mem_cons_self)
+  floatFailElideBoxed := fun atRow atFact hne hterm observed =>
+    (input.values atRow atFact).boxed input.verified input.codeFit hne hterm observed
   sourceFacts := {
     values := by
       intro _ _ _ _ _ atRow atFact observed

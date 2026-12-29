@@ -112,12 +112,22 @@ def boxSmallOps (word scratch : U8) (big done : U32) : List mach.MachOp :=
     .CmpRR scratch word, .Jcc .Ne big, .Shift .Shl word 4#u8,
     .AluRI .Or word 15#i32, .Label done]
 
+/-- The skipped-box plan emits nothing when the box is elided. -/
+theorem sel_instr_box_skip {s : mach.Sel} {dst src : ssa.ValId}
+    (input : mach.vtype s src = ok .I64) (output : mach.vtype s dst = ok .Term)
+    (skipped : s.plan.box_skip.index_usize (UScalar.cast .Usize dst) = ok true) :
+    mach.sel_instr s (.BoxI64 dst src) = ok (.Ok (), s) := by
+  simp [mach.sel_instr, mach.sel_box, input, output, skipped,
+    mach.require, ssa.ValType.Insts.CoreCmpPartialEqValType.eq, bind_ok,
+    core.result.Result.Insts.CoreOpsTry.branch, lift]
+
 /-- Successful production boxing retains the checked small-integer path in the
     hot stream. Emitting the bignum path changes only the cold stream. -/
 theorem sel_instr_box_i64
     {s fresh labels read out : mach.Sel} {dst src : ssa.ValId} {big join : U32}
     {place : mach.MLoc}
     (input : mach.vtype s src = ok .I64) (output : mach.vtype s dst = ok .Term)
+    (notSkipped : s.plan.box_skip.index_usize (UScalar.cast .Usize dst) = ok false)
     (bigLabel : mach.new_label s = ok (big, fresh))
     (joinLabel : mach.new_label fresh = ok (join, labels))
     (get : mach.get_into labels src s.ri.s0 = ok (.Ok (), read))
@@ -128,7 +138,7 @@ theorem sel_instr_box_i64
       ∀ m : MState, m.pc = read.ops.val.length → FragmentFallsThrough m ops →
         Star (machLTS out.ops.val) m [] (fragmentState m ops) ∧
           (fragmentState m ops).pc = out.ops.val.length := by
-  simp [mach.sel_instr, mach.sel_box, input, output, bigLabel, joinLabel, get,
+  simp [mach.sel_instr, mach.sel_box, input, output, notSkipped, bigLabel, joinLabel, get,
     mach.require, ssa.ValType.Insts.CoreCmpPartialEqValType.eq, bind_ok,
     core.result.Result.Insts.CoreOpsTry.branch, lift] at run
   obtain ⟨hot1, emit1, run⟩ := (bind_eq_ok _ _ _).mp run

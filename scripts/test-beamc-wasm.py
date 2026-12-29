@@ -305,6 +305,7 @@ SKIPS = {
             "t9a_hot_loops_have_no_main_path_calls", "t9a_mach_selects_hardware_fp_and_inline_bifs",
             "t12a_float_check_elision", "t9a_x86_sse_encodings_match_llvm", "t9a_a64_fp_encodings_and_alu_fusion",
             "t9a_a64_fusion_applies_to_real_code", "dump_task", "t11c_fpr_sets_agree",
+            "mach_element_fused_box_preserves_heap_check_for_cold_bignum",
         )
     },
     "clbg": {

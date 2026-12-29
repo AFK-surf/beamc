@@ -22,7 +22,10 @@ def plan : mach.Plan :=
     raw_pos := clear
     fused := vec [core.num.Usize.MAX, core.num.Usize.MAX, core.num.Usize.MAX]
     npred := vec [0#u32, 1#u32, 1#u32]
-    last_pred := vec [core.num.Usize.MAX, 0#usize, 0#usize] }
+    last_pred := vec [core.num.Usize.MAX, 0#usize, 0#usize]
+    box_skip := clear
+    box_zero_alloc := clear
+    box_src := vec [core.num.U32.MAX, core.num.U32.MAX, core.num.U32.MAX, core.num.U32.MAX] }
 
 theorem planRun :
     mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64 subtractProgram.literals.deref false =

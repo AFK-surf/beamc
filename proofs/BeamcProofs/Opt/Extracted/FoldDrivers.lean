@@ -41,7 +41,13 @@ theorem fold_function_updates_only_functions {p out : ssa.SsaProgram} {fi fx use
   obtain ⟨defs, _, run⟩ := run
   rw [bind_eq_ok] at run
   obtain ⟨⟨functions, final⟩, _, run⟩ := run
-  have programEq : { p with functions } = out :=
+  change Std.bind _ _ = ok (out, facts') at run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨sf1, put⟩, _, run⟩ := run
+  change Std.bind _ _ = ok (out, facts') at run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨_, sf2⟩, _, run⟩ := run
+  have programEq : { p with functions := put sf2 } = out :=
     (Prod.mk.inj (Result.ok_injective run)).1
   subst out
   rfl

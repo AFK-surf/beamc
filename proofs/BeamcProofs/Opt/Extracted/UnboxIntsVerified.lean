@@ -212,9 +212,11 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
     (hchecks : ∀ {World : Type} (runtime : Runtime World), contract runtime →
       FactSoundness.RuntimeReplayInputs p w facts runtime source)
     (noBitOrFix : ∀ f, p.functions.val[fi.val]? = some f → NoBitOrFix f facts fi)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (hmid : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∃ mid : FullSsa.Program,
+      ∃ mid floatedCode : FullSsa.Program,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) stages.ints external = some mid ∧
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.program (funIndex := none) stages.floated external = some floatedCode ∧
         UnboxScalar.NoConversion stages.ints fi stages.intFacts ∧
         UnboxScalar.NoSqrt stages.ints fi stages.intFacts ∧
         UnboxScalar.NoTrunc stages.ints fi stages.intFacts ∧
@@ -230,11 +232,12 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
           (f.blocks.val.flatMap verifierBlockDefinitions).Nodup) ∧
         (∀ f, stages.ints.functions.val[fi.val]? = some f → ssa.verify.verify_code f = ok 0#u8) ∧
         (∀ f, stages.ints.functions.val[fi.val]? = some f →
-          (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32)) :
+          (f.blocks.val.map (fun blk => blk.instrs.val.length)).sum < 2 ^ 32) ∧
+        TrivialPhis.StaticSteps fi next stages.floated stages.floatedFn stages.finalFn) :
     ProductionOptStage contract source target := by
   obtain ⟨stages⟩ := UnboxScalar.production run
-  obtain ⟨mid, hmidLink, hconv, hsqrt, htrunc,
-    midId, midEntry, midExport, midExt, midVt, midUniq, midVer, midSum⟩ := hmid stages
+  obtain ⟨mid, floatedCode, hmidLink, hfloatedLink, hconv, hsqrt, htrunc,
+    midId, midEntry, midExport, midExt, midVt, midUniq, midVer, midSum, htriv⟩ := hmid stages
   obtain ⟨_, h1, hf1⟩ := UnboxScalar.float_conv_unchanged hconv stages.conversionRun
   obtain ⟨_, h2, hf2⟩ := UnboxScalar.sqrt_unchanged (by rw [h1, hf1]; exact hsqrt) stages.squareRootRun
   obtain ⟨_, h3, hf3⟩ := UnboxScalar.trunc_unchanged (by rw [h2, hf2, h1, hf1]; exact htrunc) stages.truncRun
@@ -248,12 +251,16 @@ theorem ProductionOptStage.ofUnboxVerified {contract : ProgramPassContract}
       entryParamLenEq exportArityFi externalNoMod
       valTypesBound defsUnique hverify hinstrSumBound
       bounds hwf hcheck hclosed hchecks noBitOrFix
-  have s2 : ProductionOptStage contract mid target :=
-    .ofUnboxFloatsVerified stages.floatRun (by rw [heq]; exact hmidLink) targetLink
+  have s2 : ProductionOptStage contract mid floatedCode :=
+    .ofUnboxFloatsVerified stages.floatRun (by rw [heq]; exact hmidLink) hfloatedLink
       (by rw [heq]; exact midId) (by rw [heq]; exact midEntry)
       (by rw [heq]; exact midExport) (by rw [heq]; exact midExt)
       (by rw [heq]; exact midVt) (by rw [heq]; exact midUniq)
       (by rw [heq]; exact midVer) (by rw [heq]; exact midSum)
-  exact ⟨fun runtime hc => (ProductionPipeline.single s1 |>.append (ProductionPipeline.single s2)).sound runtime hc⟩
+  have s3 : ProductionOptStage contract floatedCode target :=
+    htriv.stage stages.floatedAt hfloatedLink (stages.outEq ▸ targetLink) outside
+  exact ⟨fun runtime hc =>
+    ((ProductionPipeline.single s1 |>.append (ProductionPipeline.single s2)).sound runtime hc).trans
+      (s3.sound runtime hc)⟩
 
 end BeamcProofs.Opt.FullPassSound

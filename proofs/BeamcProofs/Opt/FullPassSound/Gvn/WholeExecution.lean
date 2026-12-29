@@ -419,7 +419,7 @@ private theorem retained_match {linked : LinkedGvn run source target}
     MatchedMachineResult (ActivationAgreement linked.reference runtime)
       (step runtime source before) (step runtime target compared) := by
   obtain ⟨reachable, activation, masks, saved, relation⟩ := related
-  obtain ⟨block, rewrite, pre, post, operands⟩ := activation.retained_code sound relation.frame.registers retained
+  obtain ⟨block, rewrite, pre, operands, postOrFolded⟩ := activation.retained_code sound relation.frame.registers retained
   have targetModule : compared.currentModule = before.currentModule := relation.moduleAtom
   have targetPc : compared.frame.point.pc = run.pcLayout before.currentModule before.frame.point.pc :=
     congrArg Point.pc relation.point
@@ -431,8 +431,14 @@ private theorem retained_match {linked : LinkedGvn run source target}
   have sourceModule : before.currentModule = activation.originalFunction.mod_atom.val :=
     activation.history.functionRun.inModule
   rw [← sourceModule] at direct
-  rw [step, step, pre, targetModule, targetPc, post]
-  exact retained_exec_matches activation reachable saved relation noHandlers pre adequacy direct retained rewrite operands
+  rcases postOrFolded with post | ⟨condOp, yesEdge, noEdge, truth, rfl, condHolds, post⟩
+  · rw [step, step, pre, targetModule, targetPc, post]
+    exact retained_exec_matches activation reachable saved relation noHandlers pre adequacy direct retained rewrite operands
+  · rw [step, step, pre, targetModule, targetPc, post]
+    refine local_activation_match activation reachable saved noHandlers.1 pre rfl
+      (local_conditional runtime source before condOp yesEdge noEdge) ?_
+    exact relation.folded_conditional (a := source) (b := target) runtime condOp yesEdge noEdge truth rewrite condHolds
+      (fun pc _ => by rw [targetPc]; exact Compaction.jump_direction _ _ _ retained) operands
 
 theorem LinkedGvn.source_replay {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime) {before compared : State World}

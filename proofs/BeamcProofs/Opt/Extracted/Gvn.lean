@@ -56,6 +56,47 @@ theorem key_type_matches_destination {types : Slice ssa.ValType} {instr : ssa.Ss
     ∃ ty, types.val[dst.val]? = some ty ∧ opt.gvn.ty_code ty = ok key.ty := by
   have checked : opt.gvn.tc types dst = ok key.ty := by
     cases instr <;> simp only [opt.gvn.key_of, exit_code_eq, lift, bind_ok, bind_eq_ok] at numbered
+    case Prim dsts po args fail1 =>
+      cases po <;> dsimp only at numbered
+      all_goals
+        first
+        | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, dst) :=
+            Result.ok_injective numbered
+          cases impossible
+        | (cases fail1
+           · dsimp only at numbered
+             split at numbered
+             · split at numbered
+               · rw [bind_eq_ok] at numbered
+                 obtain ⟨vi, _, numbered⟩ := numbered
+                 rw [bind_eq_ok] at numbered
+                 obtain ⟨i3, read, numbered⟩ := numbered
+                 rw [bind_eq_ok] at numbered
+                 obtain ⟨_, _, numbered⟩ := numbered
+                 try simp only [lift, bind_ok, bind_eq_ok] at numbered
+                 first
+                 | (obtain ⟨_, _, packed⟩ := numbered
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective packed))
+                    exact read)
+                 | (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective numbered))
+                    exact read)
+               · cases Result.ok_injective numbered
+             · cases Result.ok_injective numbered
+           · dsimp only at numbered
+             cases Result.ok_injective numbered)
+        | (split at numbered
+           · split at numbered
+             · rw [bind_eq_ok] at numbered
+               obtain ⟨vi, _, numbered⟩ := numbered
+               rw [bind_eq_ok] at numbered
+               obtain ⟨i3, read, numbered⟩ := numbered
+               rw [bind_eq_ok] at numbered
+               obtain ⟨_, _, numbered⟩ := numbered
+               try simp only [lift, exit_code_eq, bind_ok] at numbered
+               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective numbered))
+               exact read
+             · cases Result.ok_injective numbered
+           · cases Result.ok_injective numbered)
     all_goals
       first
       | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, dst) :=
@@ -216,7 +257,10 @@ theorem gvn_program_frame {p q : ssa.SsaProgram} {fi : Std.Usize} {removed : Std
     ⟨id, modAtom, funAtom, arity, conv, params, rets, compacted, types⟩ slice) _ = _ at run
   rw [bind_eq_ok] at run
   obtain ⟨⟨updated, _⟩, _, run⟩ := run
-  exact ⟨updated, (congrArg Prod.snd (Result.ok_injective run)).symm⟩
+  change Std.bind _ _ = ok (removed, q) at run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨_, f2⟩, _, run⟩ := run
+  exact ⟨f2, (congrArg Prod.snd (Result.ok_injective run)).symm⟩
 
 theorem gvn_preserves_other_functions {p q : ssa.SsaProgram} {fi : Std.Usize} {removed : Std.U32}
     (run : opt.gvn.gvn p fi = ok (removed, q)) {index : Nat} (other : fi.val ≠ index) :

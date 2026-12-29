@@ -12236,7 +12236,8 @@ def opt.scalar_post
   let (sf1, st1) ←
     opt.rewrite.cleanup_then_schedule sf { st with gvn_removed := i2 }
   let v := index_mut_back sf1
-  let (i3, p3, fx2) ← opt.licm.licm { p2 with functions := v } i fx1
+  let (_, fx2) ← opt.fold.local_fixpoint { p2 with functions := v } i fx1
+  let (i3, p3, fx3) ← opt.licm.licm { p2 with functions := v } i fx2
   let i4 ← st1.licm_hoisted + i3
   let (sf2, index_mut_back1) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
@@ -12250,7 +12251,7 @@ def opt.scalar_post
   let (i5, sf5) ← opt.sink.sink_boxes sf4
   let i6 ← st2.boxes_sunk + i5
   let v2 := index_mut_back2 sf5
-  ok ({ p3 with functions := v2 }, fx2, { st2 with boxes_sunk := i6 })
+  ok ({ p3 with functions := v2 }, fx3, { st2 with boxes_sunk := i6 })
 
 /-- [beamc_core::opt::scalar_spec]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'

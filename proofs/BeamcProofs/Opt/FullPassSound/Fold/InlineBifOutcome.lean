@@ -154,6 +154,18 @@ theorem inlineBifOutcome_result {intrinsic : ssa.InlineBif} {arguments : List Fu
       · cases h
       · cases h
     · cases h
+  | Rem =>
+    simp only [inlineBifOutcome] at h
+    obtain ⟨x, y, rfl, ran⟩ := intBinOutcome_returned h
+    split at ran
+    · cases ran
+    · exact ⟨x, y, rfl, ‹_›, intOutcome_returned ran⟩
+  | Div =>
+    simp only [inlineBifOutcome] at h
+    obtain ⟨x, y, rfl, ran⟩ := intBinOutcome_returned h
+    split at ran
+    · cases ran
+    · exact ⟨x, y, rfl, ‹_›, intOutcome_returned ran⟩
   | Band | Bor | Bxor =>
     simp only [inlineBifOutcome] at h
     obtain ⟨x, y, rfl, ran⟩ := intBinOutcome_returned h
@@ -168,6 +180,6 @@ theorem inlineBifOutcome_result {intrinsic : ssa.InlineBif} {arguments : List Fu
     split at h
     · exact ⟨_, rfl, intOutcome_returned h⟩
     · cases h
-  | Element | Hd | Tl | Trunc | Rem | Div => trivial
+  | Element | Hd | Tl | Trunc => trivial
 
 end BeamcProofs.Opt.FullPassSound.Fold

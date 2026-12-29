@@ -348,6 +348,42 @@ private theorem eval_pure_wrapI64 (op : I64Op) (runtime : Runtime World) (caller
        | (split_ifs <;> rfl)
        | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
 
+private theorem eval_pure_isFloat (boxed : Bool) (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (args : List FullVal) :
+    Prim.eval runtime caller process (.isFloat boxed) args =
+      (pureEval (.isFloat boxed) args).at process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  all_goals (try rfl)
+  all_goals (cases a <;> (try rfl))
+
+private theorem eval_pure_floatUnbox (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (args : List FullVal) :
+    Prim.eval runtime caller process .floatUnbox args = (pureEval .floatUnbox args).at process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  all_goals (try rfl)
+  all_goals (cases a <;> (try rfl))
+
+private theorem eval_pure_floatFromTerm (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (args : List FullVal) :
+    Prim.eval runtime caller process .floatFromTerm args =
+      (pureEval .floatFromTerm args).at process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  all_goals (try rfl)
+  all_goals (cases a <;> (try rfl))
+  all_goals
+    first
+    | rfl
+    | (dsimp only [pureEval, PureOutcome.at, badarithExc]
+       first
+       | rfl
+       | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
+
 /-- A value-numberable primitive's outcome is a function of its arguments alone; it emits
 no event and leaves the process unchanged. -/
 theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runtime World)
@@ -361,6 +397,9 @@ theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runt
   case intDiv => exact eval_pure_intDiv _ runtime caller process args
   case intRem => exact eval_pure_intRem _ runtime caller process args
   case unboxI64 => exact eval_pure_unboxI64 runtime caller process args
+  case isFloat => exact eval_pure_isFloat _ runtime caller process args
+  case floatUnbox => exact eval_pure_floatUnbox runtime caller process args
+  case floatFromTerm => exact eval_pure_floatFromTerm runtime caller process args
   case checkedI64 => exact eval_pure_checkedI64 _ runtime caller process args
   case wrapI64 => exact eval_pure_wrapI64 _ runtime caller process args
   case cmpI64Lt => exact eval_pure_cmpI64Lt runtime caller process args

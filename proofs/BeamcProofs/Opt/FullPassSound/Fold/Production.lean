@@ -55,8 +55,9 @@ theorem fold_rows {atoms : alloc.vec.Vec String} {fi limit start : Usize}
       cases Result.ok_injective step
     exact ⟨advance.symm ▸ Nat.succ_le_of_lt active, advance.symm ▸ .next sweep changes⟩
 
-/-- The extracted whole invocation rederives the actual facts and drives the
-row sweep for the selected function in the original program arena. -/
+/-- The extracted whole invocation rederives the actual facts, drives the
+row sweep for the selected function in the original program arena, and then
+runs `fold_dom_branches` on the updated function. -/
 structure FoldExecution (input output : ssa.SsaProgram) (fi : Usize)
     (initial final : opt.facts.Facts) (useExec : Bool) : Type where
   original : ssa.SsaFunction
@@ -64,8 +65,15 @@ structure FoldExecution (input output : ssa.SsaProgram) (fi : Usize)
   definitions : alloc.vec.Vec opt.cfg.DefSite
   refined : opt.fold.rederive input fi initial = ok final
   defSites : opt.cfg.def_sites original = ok definitions
+  swept : Functions
   rows : RowSweep input.atom_table fi final useExec definitions 0#usize input.functions
-    original.blocks.len.val output.functions
+    original.blocks.len.val swept
+  mid : ssa.SsaFunction
+  midAt : swept.val[fi.val]? = some mid
+  domFolded : Std.U32
+  finalFn : ssa.SsaFunction
+  domBranches : opt.fold.fold_dom_branches mid = ok (domFolded, finalFn)
+  outputFunctions : output.functions = swept.set fi finalFn
   tables : output = { input with functions := output.functions }
 
 theorem fold_execution {input output : ssa.SsaProgram} {fi : Usize}
@@ -82,8 +90,16 @@ theorem fold_execution {input output : ssa.SsaProgram} {fi : Usize}
   rw [bind_eq_ok] at run
   obtain ⟨⟨updated, finalFacts⟩, iterations, run⟩ := run
   obtain ⟨rows, rfl⟩ := fold_rows (by simp) iterations
+  change Std.bind _ _ = ok (output, final) at run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨sf1, put⟩, readMid, run⟩ := run
+  obtain ⟨midInside, midEq, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ readMid
+  change Std.bind _ _ = ok (output, final) at run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨domCount, sf2⟩, domRun, run⟩ := run
   have result := Result.ok_injective run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj result
-  exact ⟨⟨original, vector_index.mp source, defs, refined, defSites, rows, rfl⟩⟩
+  exact ⟨⟨original, vector_index.mp source, defs, refined, defSites, updated, rows, sf1,
+    List.getElem?_eq_some_iff.mpr ⟨midInside, midEq.symm⟩, domCount, sf2, domRun, rfl, rfl⟩⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

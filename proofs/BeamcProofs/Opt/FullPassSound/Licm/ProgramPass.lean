@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Licm.RoundCertificate
+import BeamcProofs.Opt.Extracted.TrivialPhis
 
 namespace BeamcProofs.Opt.FullPassSound.Licm
 
@@ -148,6 +149,13 @@ the actual successful invocation. -/
 inductive CheckedHoistRounds (fi : Usize) (p : ssa.SsaProgram) (fx : opt.facts.Facts) :
     ∀ {q fx'}, HoistRounds fi p fx q fx' → Prop where
   | start : CheckedHoistRounds fi p fx .start
+  | trivialPhis {a aFacts} {f out : ssa.SsaFunction}
+      {prior : HoistRounds fi p fx a aFacts}
+      (earlier : CheckedHoistRounds fi p fx prior)
+      (sourceAt : a.functions.val[fi.val]? = some f)
+      (step : Extracted.TrivialPhis.Step f aFacts fi out)
+      (domain : Extracted.TrivialPhis.StepDomain a fi step sourceAt) :
+      CheckedHoistRounds fi p fx (.trivialPhis prior sourceAt step)
   | hoist {a b aFacts bFacts} {prior : HoistRounds fi p fx a aFacts}
       (earlier : CheckedHoistRounds fi p fx prior) (round : HoistRound fi a b aFacts bFacts)
       (domain : HoistRoundDomain round) (quiet : HoistRoundSilence round) :
@@ -162,6 +170,16 @@ theorem CheckedHoistRounds.program_pass {rounds : HoistRounds fi p fx q fx'}
   induction checked with
   | start =>
     exact ⟨external, source, identityProgramPass, entries, before, rfl⟩
+  | trivialPhis _ sourceAt step domain ih =>
+    obtain ⟨middleExternal, middle, beforePass, middleEntries, atMiddle, first⟩ := ih
+    obtain ⟨layout, target, afterPass, entriesOut, afterOut, afterApply, afterBounded, _⟩ :=
+      step.full_step (contract := fun _ => True) sourceAt domain atMiddle middleEntries
+    let combined := beforePass.thenBounded afterPass (fun _ _ _ => 0)
+      (fun runtime _ _ t s => afterBounded runtime _ _ t s)
+    refine ⟨layout.exports middleExternal, target, combined, entriesOut, afterOut, ?_⟩
+    change afterPass.apply (beforePass.apply source) = target
+    rw [first]
+    exact afterApply
   | hoist _ round domain quiet ih =>
     obtain ⟨middleExternal, middle, beforePass, middleEntries, atMiddle, first⟩ := ih
     obtain ⟨target, linked⟩ := round.reference_lowering atMiddle domain.checked domain.instructionsFit domain.rowsFit

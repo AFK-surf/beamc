@@ -223,6 +223,26 @@ private theorem peephole_instruction_emission {f g : ssa.SsaFunction} {facts lea
               cases mapped
               have prepared := step
               clear step)
+           | (have fields : ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId ×
+                ssa.FloatOp × alloc.vec.Vec ssa.ValId × Option ssa.BlockId ×
+                alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              rcases value with ⟨fn, fx, dsts, fo, args, failExit, code, origins'⟩
+              have mapped := Result.ok_injective prepared
+              clear prepared
+              cases mapped
+              have prepared := step
+              clear step)
+           | (have fields : ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId ×
+                ssa.FloatOp × alloc.vec.Vec ssa.ValId ×
+                alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              rcases value with ⟨fn, fx, dsts, fo, args, code, origins'⟩
+              have mapped := Result.ok_injective prepared
+              clear prepared
+              cases mapped
+              have prepared := step
+              clear step)
            | have arithmeticPreserved := choose_arithmetic_keeps_function step
            | clear step)
         | split at prepared

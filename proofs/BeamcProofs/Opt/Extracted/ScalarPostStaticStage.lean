@@ -72,7 +72,7 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
     ∀ run : Cleanup.ScheduledExecution phases.beforeFirst phases.firstClean,
       Cleanup.ScheduledInput phases.numbered fi run external numberedCode
   licm : replaceFunction phases.numbered fi phases.firstClean ≠ phases.hoisted →
-    StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean) phases.peeledFacts
+    StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean) phases.refreshedFacts
       (production_licm_rounds phases.licm)
   /-- The verifier facts of the second cleanup's input (the LICM output), needed when the second
   cleanup or sink changes the function; they serve both (sink through `cleanup_then_schedule_preserves`).
@@ -134,6 +134,14 @@ private theorem licm_rounds_stage {contract : ProgramPassContract}
     ∃ target, CoreToFullSsa.program (funIndex := none) q external = some target ∧ ProductionOptStage contract source target := by
   induction checked with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
+  | @trivialPhis a _ _ _ _ _ sourceAt step domain ih =>
+    obtain ⟨middle, lowered, prior⟩ := ih
+    have entries := external_entries (p := a) outside
+    obtain ⟨layout, target, _, _, afterOut, _, _, stage⟩ :=
+      step.full_step (contract := contract) sourceAt domain lowered entries
+    rw [fixed_exports outside] at afterOut
+    exact ⟨target, afterOut, ⟨fun runtime valid => (prior.sound runtime valid).trans
+      (stage.toProductionOptStage.sound runtime valid)⟩⟩
   | @hoist a _ _ _ _ _ round domain constants ih =>
     obtain ⟨middle, lowered, prior⟩ := ih
     obtain ⟨target, ⟨linked⟩⟩ :=
@@ -201,7 +209,7 @@ structure LicmOnly {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.F
   before : replaceFunction phases.numbered fi phases.firstClean = p
   after : phases.hoisted = q
   verified : StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean)
-    phases.peeledFacts (production_licm_rounds phases.licm)
+    phases.refreshedFacts (production_licm_rounds phases.licm)
 
 theorem LicmOnly.stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}

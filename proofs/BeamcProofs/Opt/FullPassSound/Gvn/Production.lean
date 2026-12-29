@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 import BeamcProofs.Opt.Extracted.Gvn
 import BeamcProofs.Opt.Nothrow.Summary
 import BeamcProofs.Opt.FullPassSound.Gvn
+import BeamcProofs.Opt.FullPassSound.Fold.DomBranches
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -18,6 +19,29 @@ private def sortedOperands (left right : ssa.ValId) : Std.U64 × Std.U64 :=
 private theorem production_sortedOperands (left right : ssa.ValId) :
     opt.gvn.ordered left right = ok (sortedOperands left right) := by
   by_cases forward : left ≤ right <;> simp [opt.gvn.ordered, sortedOperands, forward, lift]
+
+def typeTestCode : ssa.TypeTest → Std.U64
+  | .Integer => 1#u64
+  | .Float => 2#u64
+  | .Number => 3#u64
+  | .Atom => 4#u64
+  | .Pid => 5#u64
+  | .Reference => 6#u64
+  | .Port => 7#u64
+  | .Nil => 8#u64
+  | .Binary => 9#u64
+  | .Bitstring => 10#u64
+  | .List => 11#u64
+  | .NonEmptyList => 12#u64
+  | .Tuple => 13#u64
+  | .Map => 14#u64
+  | .Function => 15#u64
+  | .Boolean => 16#u64
+  | .AnyNativeRecord => 17#u64
+
+theorem production_type_test_code (t : ssa.TypeTest) :
+    opt.gvn.type_test_code t = ok (typeTestCode t) := by
+  cases t <;> rfl
 
 /-- The operation and operands of an instruction recognized by production
 GVN. Destination representation and failure destinations are handled by the
@@ -40,7 +64,91 @@ def keyOperands (i : ssa.SsaInstr) : Option (Std.U8 × Std.U64 × Std.U64) :=
   | .ConsHead _ list => some (15#u8, UScalar.cast .U64 list, 0#u64)
   | .ConsTail _ list => some (16#u8, UScalar.cast .U64 list, 0#u64)
   | .ConstLiteral _ literal => some (17#u8, UScalar.cast .U64 literal, 0#u64)
+  | .Prim dsts (.TypeTest tt) args none =>
+    if dsts.val.length = 1 then
+      match args.val with
+      | [arg] => some (18#u8, UScalar.cast .U64 arg, typeTestCode tt)
+      | _ => none
+    else none
+  | .Prim dsts (.TestArity ar) args none =>
+    if dsts.val.length = 1 then
+      match args.val with
+      | [arg] => some (19#u8, UScalar.cast .U64 arg, UScalar.cast .U64 ar)
+      | _ => none
+    else none
+  | .Prim dsts .FloatUnbox args none =>
+    if dsts.val.length = 1 then
+      match args.val with
+      | [arg] => some (20#u8, UScalar.cast .U64 arg, 0#u64)
+      | _ => none
+    else none
+  | .Prim dsts .FloatFromTerm args _ =>
+    if dsts.val.length = 1 then
+      match args.val with
+      | [arg] => some (21#u8, UScalar.cast .U64 arg, 0#u64)
+      | _ => none
+    else none
   | _ => none
+
+private theorem vec_len_eq_one_iff {α : Type} (v : alloc.vec.Vec α) :
+    v.len = 1#usize ↔ v.val.length = 1 := by
+  constructor
+  · intro h
+    have := congrArg UScalar.val h
+    simpa [alloc.vec.Vec.len] using this
+  · intro h
+    apply UScalar.eq_of_val_eq
+    simpa [alloc.vec.Vec.len] using h
+
+private theorem vec_index_zero_singleton {α : Type} {v : alloc.vec.Vec α} {x : α}
+    (hlen : v.val.length = 1)
+    (hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v 0#usize = ok x) :
+    v.val = [x] := by
+  obtain ⟨_, hval⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  cases hv : v.val with
+  | nil => simp [hv] at hlen
+  | cons a t =>
+    cases t with
+    | nil =>
+      simp only [hv, List.getElem_cons_zero] at hval
+      simp [hval]
+    | cons _ _ => simp [hv] at hlen
+
+private theorem usize_zero_add_one : (0#usize + 1#usize : Result Usize) = ok 1#usize := by
+  have h := UScalar.add_spec (x := 0#usize) (y := 1#usize) (by scalar_tac)
+  cases hadd : (0#usize + 1#usize : Result Usize) with
+  | ret r =>
+    rw [hadd] at h
+    have hv : r.val = (0#usize).val + (1#usize).val := (Aeneas.Std.WP.spec_ok r).mp h
+    exact congrArg ok (UScalar.eq_of_val_eq (by scalar_tac))
+  | vis e f =>
+    rw [hadd] at h
+    exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+  | div =>
+    rw [hadd] at h
+    exact ((Aeneas.Std.WP.spec_div).mp h).elim
+
+theorem push_all_singleton {dsts : alloc.vec.Vec ssa.ValId} {d : ssa.ValId}
+    {defs : alloc.vec.Vec ssa.ValId} (h : dsts.val = [d]) :
+    opt.ir.push_all dsts.deref defs = alloc.vec.Vec.push defs d := by
+  unfold opt.ir.push_all opt.ir.push_all_loop
+  rw [loop.eq_1]
+  have lenEq : Slice.len dsts.deref = 1#usize := by
+    apply UScalar.eq_of_val_eq
+    simpa [BeamcProofs.Ssa.deref_val, h]
+  have idx0 : Slice.index_usize dsts.deref 0#usize = ok d := by
+    simp [Slice.index_usize, BeamcProofs.Ssa.deref_val, h]
+  have lt01 : (0#usize : Usize) < 1#usize := by decide
+  have add01 : (0#usize : Usize) + 1#usize = ok 1#usize := usize_zero_add_one
+  have nlt11 : ¬ (1#usize : Usize) < 1#usize := by decide
+  simp only [opt.ir.push_all_loop.body, lenEq, lt01, ite_true, idx0, bind_ok]
+  unfold alloc.vec.Vec.push
+  dsimp only
+  split
+  · simp only [bind_ok, add01]
+    rw [loop.eq_1]
+    simp only [opt.ir.push_all_loop.body, lenEq, nlt11, ite_false, bind_ok]
+  · simp only [bind_fail]
 
 /-- A production key fixes the instruction's operation, ordered inputs and
 literal data, including for checked operations. -/
@@ -50,8 +158,43 @@ theorem production_key_components {types : Slice ssa.ValType} {instruction : ssa
     keyOperands instruction = some (key.op, key.a, key.b) ∧
       opt.gvn.tc types destination = ok key.ty := by
   cases instruction <;>
-    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands, keyOperands, lift,
-      bind_ok, bind_eq_ok] at actual ⊢
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands,
+      production_type_test_code, keyOperands, lift, bind_ok, bind_eq_ok] at actual ⊢
+  case Prim dsts po args fail1 =>
+    cases po <;> dsimp only at actual ⊢
+    all_goals
+      first
+      | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
+          Result.ok_injective actual
+        cases impossible
+      | (cases fail1 <;> dsimp only at actual ⊢
+         · split at actual
+           · split at actual
+             · rename_i hdl hal
+               rw [bind_eq_ok] at actual; obtain ⟨vi, hvi, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨i3, hi3, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨vi1, hvi1, actual⟩ := actual
+               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+               have hdl' := (vec_len_eq_one_iff dsts).mp hdl
+               have hal' := (vec_len_eq_one_iff args).mp hal
+               have hargs := vec_index_zero_singleton hal' hvi1
+               simp [hdl', hargs, hi3]
+             · cases Result.ok_injective actual
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
+      | (split at actual
+         · split at actual
+           · rename_i hdl hal
+             rw [bind_eq_ok] at actual; obtain ⟨vi, hvi, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨i3, hi3, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨vi1, hvi1, actual⟩ := actual
+             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+             have hdl' := (vec_len_eq_one_iff dsts).mp hdl
+             have hal' := (vec_len_eq_one_iff args).mp hal
+             have hargs := vec_index_zero_singleton hal' hvi1
+             simp [hdl', hargs, hi3]
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
   all_goals
     first
     | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
@@ -72,7 +215,39 @@ theorem production_key_destination {types : Slice ssa.ValType} {instruction : ss
     (actual : opt.gvn.key_of types instruction = ok (some (key, destination))) :
     opt.ir.instr_defs instruction defs = alloc.vec.Vec.push defs destination := by
   cases instruction <;>
-    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, lift, bind_ok, bind_eq_ok] at actual
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_type_test_code, lift,
+      bind_ok, bind_eq_ok] at actual
+  case Prim dsts po args fail1 =>
+    cases po <;> dsimp only at actual
+    all_goals
+      first
+      | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
+          Result.ok_injective actual
+        cases impossible
+      | (cases fail1 <;> dsimp only at actual
+         · split at actual
+           · split at actual
+             · rename_i hdl _
+               rw [bind_eq_ok] at actual; obtain ⟨vi, hvi, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+               obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+               have hdsts := vec_index_zero_singleton ((vec_len_eq_one_iff dsts).mp hdl) hvi
+               simpa only [opt.ir.instr_defs] using push_all_singleton hdsts
+             · cases Result.ok_injective actual
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
+      | (split at actual
+         · split at actual
+           · rename_i hdl _
+             rw [bind_eq_ok] at actual; obtain ⟨vi, hvi, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+             obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+             have hdsts := vec_index_zero_singleton ((vec_len_eq_one_iff dsts).mp hdl) hvi
+             simpa only [opt.ir.instr_defs] using push_all_singleton hdsts
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
   all_goals
     first
     | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
@@ -94,11 +269,13 @@ theorem production_keys_same_operands {types : Slice ssa.ValType} {first second 
     keyOperands first = keyOperands second :=
   (production_key_components left).1.trans (production_key_components right).1.symm
 
-/-- The exit component of a production key: whether a checked `Add`, `Sub`
-or `Mul` has an overflow exit, `0` for every other keyed instruction. -/
+/-- The exit component of a production key: whether a checked `Add`, `Sub`,
+`Mul`, or `FloatFromTerm` has an overflow/failure exit, `0` for every other keyed instruction. -/
 def keyExit (i : ssa.SsaInstr) : Std.U64 :=
   match i with
   | .Add _ _ _ exit | .Sub _ _ _ exit | .Mul _ _ _ exit => Extracted.Gvn.exitCode exit
+  | .Prim dsts .FloatFromTerm args exit =>
+    if dsts.val.length = 1 ∧ args.val.length = 1 then Extracted.Gvn.exitCode exit else 0#u64
   | _ => 0#u64
 
 theorem production_key_exit {types : Slice ssa.ValType} {instruction : ssa.SsaInstr}
@@ -106,8 +283,38 @@ theorem production_key_exit {types : Slice ssa.ValType} {instruction : ssa.SsaIn
     (actual : opt.gvn.key_of types instruction = ok (some (key, destination))) :
     key.c = keyExit instruction := by
   cases instruction <;>
-    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands, keyExit, lift,
-      bind_ok, bind_eq_ok] at actual ⊢
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands,
+      production_type_test_code, keyExit, lift, bind_ok, bind_eq_ok] at actual ⊢
+  case Prim dsts po args fail1 =>
+    cases po <;> dsimp only at actual ⊢
+    all_goals
+      first
+      | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
+          Result.ok_injective actual
+        cases impossible
+      | (cases fail1 <;> dsimp only at actual ⊢
+         · split at actual
+           · split at actual
+             · rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+               rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+               rfl
+             · cases Result.ok_injective actual
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
+      | (split at actual
+         · split at actual
+           · rename_i hdl hal
+             rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+             rw [bind_eq_ok] at actual; obtain ⟨_, _, actual⟩ := actual
+             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+             have hdl' := (vec_len_eq_one_iff dsts).mp hdl
+             have hal' := (vec_len_eq_one_iff args).mp hal
+             simp [hdl', hal']
+           · cases Result.ok_injective actual
+         · cases Result.ok_injective actual)
   all_goals
     first
     | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
@@ -664,7 +871,9 @@ The scan operates on the original locations. The deletion bitmap then drives
 compaction, and substitution resolves remaining uses. -/
 structure GvnExecution (input optimized : ssa.SsaProgram) (fi : Std.Usize) (removed : Std.U32) where
   original : ssa.SsaFunction
+  afterSubst : ssa.SsaFunction
   updated : ssa.SsaFunction
+  domFolded : Std.U32
   orderedBlocks : alloc.vec.Vec Std.U32
   segments : opt.cfg.SegCfg
   capacity : Std.Usize
@@ -688,7 +897,8 @@ structure GvnExecution (input optimized : ssa.SsaProgram) (fi : Std.Usize) (remo
     initialAliases 0#u32 initialMarks 0#usize = ok (scanned, aliases, removed, marks)
   compaction : opt.gvn.gvn_loop3 scanned marks 0#usize = ok compacted
   substitution : opt.rewrite.apply_subst { original with blocks := compacted } aliases.slice =
-    ok (updated, resolved)
+    ok (afterSubst, resolved)
+  domBranches : opt.fold.fold_dom_branches afterSubst = ok (domFolded, updated)
   output : optimized = { input with functions := input.functions.set fi updated }
 
 theorem production_gvn_execution {input optimized : ssa.SsaProgram} {fi : Std.Usize}
@@ -735,12 +945,15 @@ theorem production_gvn_execution {input optimized : ssa.SsaProgram} {fi : Std.Us
   simp only [alloc.vec.Vec.deref_mut, lift, bind_ok] at actual
   change Std.bind (opt.rewrite.apply_subst { original with blocks := compacted } aliases'.slice) _ = _ at actual
   rw [bind_eq_ok] at actual
-  obtain ⟨⟨updated, resolved⟩, applied, actual⟩ := actual
+  obtain ⟨⟨afterSubst, resolved⟩, applied, actual⟩ := actual
+  change Std.bind (opt.fold.fold_dom_branches afterSubst) _ = _ at actual
+  rw [bind_eq_ok] at actual
+  obtain ⟨⟨domFolded, updated⟩, domRun, actual⟩ := actual
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective actual)
-  exact ⟨⟨original, updated, rpo, segments, capacity, table, aliases, gone, substituted,
-    compacted, aliases', gone', resolved,
+  exact ⟨⟨original, afterSubst, updated, domFolded, rpo, segments, capacity, table, aliases, gone,
+    substituted, compacted, aliases', gone', resolved,
     (List.getElem?_eq_getElem inside).trans (congrArg some atFunction.symm),
-    ordered, segmented, identity, initialized, scanned, compactedOK, applied, rfl⟩⟩
+    ordered, segmented, identity, initialized, scanned, compactedOK, applied, domRun, rfl⟩⟩
 
 /-- A successful production GVN run changes the blocks at one function
 index. Its ID, module, arity, ABI and value types remain those of the input. -/
@@ -749,8 +962,16 @@ theorem production_gvn_preserves_function {input optimized : ssa.SsaProgram} {fi
     ∃ original blocks, input.functions.val[fi.val]? = some original ∧
       optimized = { input with functions := input.functions.set fi { original with blocks } } := by
   obtain ⟨execution⟩ := production_gvn_execution actual
-  obtain ⟨blocks, sameFunction⟩ := production_substitution_preserves_function execution.substitution
-  exact ⟨execution.original, blocks, execution.sourceAt, execution.output.trans
+  obtain ⟨blocks, sameSubst⟩ := production_substitution_preserves_function execution.substitution
+  have sameDom := (Fold.fold_dom_branches_spec execution.domBranches).1
+  have sameFunction : execution.updated = { execution.original with blocks := execution.updated.blocks } := by
+    cases h : execution.updated
+    rw [h] at sameDom
+    dsimp only at sameDom
+    rw [sameSubst] at sameDom
+    cases sameDom
+    rfl
+  exact ⟨execution.original, execution.updated.blocks, execution.sourceAt, execution.output.trans
     (congrArg (fun f => { input with functions := input.functions.set fi f }) sameFunction)⟩
 
 /-- Run the extracted Rust GVN and translate both programs. Builtin

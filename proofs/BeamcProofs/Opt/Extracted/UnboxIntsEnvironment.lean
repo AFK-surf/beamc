@@ -87,7 +87,8 @@ structure UnboxIntsEnv {p q : ssa.SsaProgram} {fi : Usize}
           edit.analysis.defs.val[v.val]? = some (.Param bu ku))
   hnoBitOrFix : ∀ (v : Nat) (k : opt.unbox.Kind),
     edit.analysis.kinds.val[v]? = some k →
-    (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix
+    (∀ op l r, k ≠ .BitBin op l r) ∧ (∀ op x, k ≠ .BitUn op x) ∧ k ≠ .Fix ∧
+    (∀ l r, k ≠ .Div l r) ∧ (∀ l r, k ≠ .Rem l r)
   dom : IntBoxReuseDom edit.analysis.original
   factsInd : Option (IntFactsInductive edit.analysis.original facts fi)
 

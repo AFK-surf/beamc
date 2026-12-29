@@ -26,17 +26,40 @@ private def InstructionClass (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
     .BoxI64 .. | .CmpEq .. | .CmpLt .. | .TupleGet .. => True
   | .Add dst _ _ exit | .Sub dst _ _ exit | .Mul dst _ _ exit =>
     exit = none ∧ valueType f dst = some .I64
+  | .Prim dsts op _ exit =>
+    exit = none ∧ (op = .FloatFromTerm ∨ op = .FloatUnbox) ∧ dsts.val.length = 1
   | _ => False
 
 private theorem speculatable_class {p : ssa.SsaProgram} {fi : Usize} {fx : opt.facts.Facts}
     {f : ssa.SsaFunction} {i : ssa.SsaInstr}
     (found : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) p.functions fi = ok f)
     (selected : opt.licm.speculatable p fi fx i = ok true) : InstructionClass f i := by
-  cases i <;> first
-    | exact True.intro
-    | simp [opt.licm.speculatable, found, bind_ok] at selected
-  all_goals
-    rename_i dst lhs rhs exit
+  cases i with
+  | Prim dsts op args exit =>
+    simp only [opt.licm.speculatable, found, bind_ok] at selected
+    cases op <;> try (simp at selected)
+    · cases exit with
+      | some _ => simp at selected
+      | none =>
+        dsimp only at selected
+        split at selected
+        · rename_i hlen
+          have h := congrArg UScalar.val hlen
+          simp at h
+          exact ⟨rfl, .inl rfl, h⟩
+        · simp at selected
+    · cases exit with
+      | some _ => simp at selected
+      | none =>
+        dsimp only at selected
+        split at selected
+        · rename_i hlen
+          have h := congrArg UScalar.val hlen
+          simp at h
+          exact ⟨rfl, .inr rfl, h⟩
+        · simp at selected
+  | Add dst lhs rhs exit | Sub dst lhs rhs exit | Mul dst lhs rhs exit =>
+    simp only [opt.licm.speculatable, found, bind_ok] at selected
     cases exit with
     | some fail => simp at selected
     | none =>
@@ -47,6 +70,7 @@ private theorem speculatable_class {p : ssa.SsaProgram} {fi : Usize} {fx : opt.f
       obtain ⟨fit, foundType⟩ := vidx_ok _ _ _ checked
       exact ⟨rfl, List.getElem?_eq_some_iff.mpr ⟨by simpa only [cast_usize] using fit,
         by simpa only [cast_usize] using foundType.symm⟩⟩
+  | _ => first | exact True.intro | simp [opt.licm.speculatable, found, bind_ok] at selected
 
 /-- Every production LICM candidate that the reference bridge lowers is a
 single-result replayable primitive with no explicit failure continuation. -/
@@ -150,6 +174,25 @@ private theorem replayable_of_class {f : ssa.SsaFunction} {entry : List ssa.ValI
         rw [value] at lowered
         cases Option.some.inj lowered
         exact replayable _ _ _ (.inl rfl)
+  case Prim dsts op args exit =>
+    obtain ⟨rfl, hop, hlen⟩ := selected
+    cases hdsts : dsts.val with
+    | nil => simp [hdsts] at hlen
+    | cons dst rest =>
+      cases rest with
+      | cons _ _ => simp [hdsts] at hlen
+      | nil =>
+        rcases hop with rfl | rfl
+        · change some (.prim ⟨.floatFromTerm, args.val.map (operand entry),
+            dsts.val.map (slot entry), none⟩) = some block at lowered
+          rw [hdsts] at lowered
+          cases Option.some.inj lowered
+          exact replayable _ _ _ (.inl rfl)
+        · change some (.prim ⟨.floatUnbox, args.val.map (operand entry),
+            dsts.val.map (slot entry), none⟩) = some block at lowered
+          rw [hdsts] at lowered
+          cases Option.some.inj lowered
+          exact replayable _ _ _ (.inl rfl)
 
 /-- Closure constructors are never moved by the production selector. -/
 theorem production_makeFun_not_hoisted (p : ssa.SsaProgram) (fi : Usize)

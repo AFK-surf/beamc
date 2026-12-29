@@ -14,6 +14,7 @@
 -/
 import BeamcProofs.Opt.Extracted.UnboxIntsInstrSite
 import BeamcProofs.Opt.Extracted.UnboxFloatsDriver
+import BeamcProofs.Opt.Extracted.TrivialPhis
 
 namespace BeamcProofs.Opt.Extracted.UnboxScalar
 
@@ -503,7 +504,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
           have havA := env.dom.term_arg_avail b oldBlk dst oldArgs k aS aT hold hedge hregs.reach haS
             (env.boxDef_of_kind_box haSLt hka)
           exact hregs.boxShadowInv aS aT hknA hka havA
-        | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
+        | No | Const _ | Arith _ _ _ | Div _ _ | Rem _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
           have hnbA : ∀ r0, edit.analysis.kinds.val[aS.val]? ≠ some (.Box r0) := by
             intro r0 h; rw [hka] at h; cases h
           exact hregs.shadowInv aS aT hknA hnbA hshA
@@ -570,7 +571,9 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
     | Arith _ _ _ => obtain ⟨_, _, _, _, hdefAt, _, _, _⟩ := hcls; rw [cast_usize] at hdefAt; cases Option.some.inj (hdefAt.symm.trans hdefP)
     | BitBin op l r => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).1 op l r)
     | BitUn op x => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).2.1 op x)
-    | Fix => exact absurd rfl (env.hnoBitOrFix pS.val _ hkv).2.2
+    | Fix => exact absurd rfl (env.hnoBitOrFix pS.val _ hkv).2.2.1
+    | Div l r => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).2.2.2.1 l r)
+    | Rem l r => exact absurd rfl ((env.hnoBitOrFix pS.val _ hkv).2.2.2.2 l r)
   have hparamsNodup : oldDst.params.val.Nodup :=
     (List.nodup_append.mp ((List.nodup_flatMap.mp huniq).1 oldDst (List.mem_of_getElem? holdDst))).1
   have hstepJumpAvail : ∀ v raw, IsIntBoxDef edit.analysis.original v raw →
@@ -707,7 +710,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                       hnotPar (CoreToFullSsa.slot_injective env.entry h ▸ List.mem_of_getElem? hpSAt)
                     simp only [RegFile.write, ite_eq_right (Ne.symm hneR)] at htV
                     exact hsf.rangeInv v raw a hknV hshV havV htV
-                  | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
+                  | No | Const _ | Arith _ _ _ | Div _ _ | Rem _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
                     have hnbV : ∀ r0, edit.analysis.kinds.val[v.val]? ≠ some (.Box r0) := by intro r0 h; rw [hkv] at h; cases h
                     have hneR : CoreToFullSsa.slot env.entry raw ≠ CoreToFullSsa.slot env.entry pS :=
                       env.shadow_slot_ne_orig hknV hnbV hshV hpSLt
@@ -801,7 +804,7 @@ private theorem unboxIntsRegs_edge_write (env : UnboxIntsEnv edit hpwf hsrc htgt
                       hpTNeOrig _ (env.slot_lt_orig_bound hrawLt)
                     simp only [RegFile.write, ite_eq_right (Ne.symm hneT)] at htV
                     exact hsf.rangeInv v raw a hknV hshV havV htV
-                  | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
+                  | No | Const _ | Arith _ _ _ | Div _ _ | Rem _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
                     have hnbV : ∀ r0, edit.analysis.kinds.val[v.val]? ≠ some (.Box r0) := by intro r0 h; rw [hkv] at h; cases h
                     by_cases hvEq : v = pS
                     · subst hvEq
@@ -2319,9 +2322,9 @@ theorem ProductionOptStage.ofUnboxIntsConcrete {contract : ProgramPassContract}
       (UnboxScalar.unboxInts_core_fullTraceRefines runtime run sourceLink targetLink hpwf call process hvalid hs ht).infinite)
 
 /-- **Zero-Callback Concrete Full `opt.unbox.unbox` Production Stage:**
-Composes `ProductionOptStage.ofUnboxIntsConcrete` and `ProductionOptStage.ofUnboxFloatsConcrete`
-across the full `opt.unbox.unbox` entry point (automatically discharging `NoComparison` from
-`CoreToFullSsa.program` projection). -/
+Composes `ProductionOptStage.ofUnboxIntsConcrete`, `ProductionOptStage.ofUnboxFloatsConcrete`,
+and trailing `TrivialPhis.StaticSteps.stage` across the full `opt.unbox.unbox` entry point
+(automatically discharging `NoComparison` from `CoreToFullSsa.program` projection). -/
 theorem ProductionOptStage.ofUnboxConcrete {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     {external : Exports} {source target : FullSsa.Program}
@@ -2329,16 +2332,19 @@ theorem ProductionOptStage.ofUnboxConcrete {contract : ProgramPassContract}
     (sourceLink : CoreToFullSsa.program (funIndex := none) p external = some source)
     (targetLink : CoreToFullSsa.program (funIndex := none) q external = some target)
     (hpwfInt : UnboxScalar.UnboxIntsProgramWf p fi facts external)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (hmid : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∃ mid : FullSsa.Program,
+      ∃ mid floatedCode : FullSsa.Program,
         CoreToFullSsa.program (funIndex := none) stages.ints external = some mid ∧
+        CoreToFullSsa.program (funIndex := none) stages.floated external = some floatedCode ∧
         UnboxScalar.NoConversion stages.ints fi stages.intFacts ∧
         UnboxScalar.NoSqrt stages.ints fi stages.intFacts ∧
         UnboxScalar.NoTrunc stages.ints fi stages.intFacts ∧
-        Unbox.UnboxFloatsProgramWf stages.ints fi external) :
+        Unbox.UnboxFloatsProgramWf stages.ints fi external ∧
+        TrivialPhis.StaticSteps fi next stages.floated stages.floatedFn stages.finalFn) :
     ProductionOptStage contract source target := by
   obtain ⟨stages⟩ := UnboxScalar.production run
-  obtain ⟨mid, hmidLink, hconv, hsqrt, htrunc, hpwfF⟩ := hmid stages
+  obtain ⟨mid, floatedCode, hmidLink, hfloatedLink, hconv, hsqrt, htrunc, hpwfF, htriv⟩ := hmid stages
   obtain ⟨_, h1, hf1⟩ := UnboxScalar.float_conv_unchanged hconv stages.conversionRun
   obtain ⟨_, h2, hf2⟩ := UnboxScalar.sqrt_unchanged (by rw [h1, hf1]; exact hsqrt) stages.squareRootRun
   obtain ⟨_, h3, hf3⟩ := UnboxScalar.trunc_unchanged (by rw [h2, hf2, h1, hf1]; exact htrunc) stages.truncRun
@@ -2349,8 +2355,12 @@ theorem ProductionOptStage.ofUnboxConcrete {contract : ProgramPassContract}
   have heq : stages.compared = stages.ints := h4.trans (h3.trans (h2.trans h1))
   have s1 : ProductionOptStage contract source mid :=
     .ofUnboxIntsConcrete stages.intRun sourceLink hmidLink hpwfInt
-  have s2 : ProductionOptStage contract mid target :=
-    .ofUnboxFloatsConcrete stages.floatRun (by rw [heq]; exact hmidLink) targetLink (by rw [heq]; exact hpwfF)
-  exact ⟨fun runtime hc => (ProductionPipeline.single s1 |>.append (ProductionPipeline.single s2)).sound runtime hc⟩
+  have s2 : ProductionOptStage contract mid floatedCode :=
+    .ofUnboxFloatsConcrete stages.floatRun (by rw [heq]; exact hmidLink) hfloatedLink (by rw [heq]; exact hpwfF)
+  have s3 : ProductionOptStage contract floatedCode target :=
+    htriv.stage stages.floatedAt hfloatedLink (stages.outEq ▸ targetLink) outside
+  exact ⟨fun runtime hc =>
+    ((ProductionPipeline.single s1 |>.append (ProductionPipeline.single s2)).sound runtime hc).trans
+      (s3.sound runtime hc)⟩
 
 end BeamcProofs.Opt.FullPassSound

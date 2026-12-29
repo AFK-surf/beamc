@@ -1459,6 +1459,7 @@ Literal definitions are represented by moves. Checked operations enter the
 table only through their success edges. -/
 def Prim.valueNumberable : Prim → Bool
   | .move | .add | .sub | .mul | .intDiv .. | .intRem .. | .unboxI64 |
+    .isFloat .. | .floatUnbox | .floatFromTerm |
     .checkedI64 .. | .wrapI64 .. | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm |
     .tupleGet .. | .consHead | .consTail | .fixnumChecked .. => true
   | _ => false

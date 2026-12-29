@@ -292,6 +292,10 @@ fn rem_fact(l: ValFact, r: ValFact) -> ValFact {
                 ValFact::Any
             }
         }
+        (None, Some((c, d))) if c >= 1 => match small(1 - d, d - 1) {
+            Some(f) => f,
+            None => ValFact::Any,
+        },
         _ => ValFact::Any,
     }
 }
@@ -616,6 +620,24 @@ fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
                 ValFact::Boolean
             }
         }
+        PrimOp::TestArity(ar) => {
+            if args.len() == 1 {
+                let d = match get(vals, args[0]) {
+                    ValFact::Tuple { arity } => {
+                        if arity == *ar {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    ValFact::Any => 2,
+                    _ => 0,
+                };
+                bool_fact(d)
+            } else {
+                ValFact::Boolean
+            }
+        }
         PrimOp::BsGet {
             kind: crate::ssa::BsKind::Integer,
             unit,
@@ -673,6 +695,8 @@ fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
             InlineBif::Bsr if args.len() == 2 => {
                 shift_fact(get(vals, args[0]), get(vals, args[1]), false)
             }
+            InlineBif::Div if args.len() == 2 => div_fact(get(vals, args[0]), get(vals, args[1])),
+            InlineBif::Rem if args.len() == 2 => rem_fact(get(vals, args[0]), get(vals, args[1])),
             _ => ValFact::Any,
         },
         _ => ValFact::Any,

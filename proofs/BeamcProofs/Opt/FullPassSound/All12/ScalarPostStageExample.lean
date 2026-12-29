@@ -21,11 +21,12 @@ private theorem selected_output {f : ssa.SsaFunction}
 private noncomputable def static_input {source target : Program}
     (lowerSource : CoreToFullSsa.program (funIndex := none) input external = some source)
     (lowerTarget : CoreToFullSsa.program (funIndex := none) output external = some target)
-    (phases : Execution input output 0#usize facts facts) :
+    (phases : Execution input output 0#usize facts afterFacts) :
     StaticInput phases beforeFn external := by
-  rcases phases with ⟨peeled, numbered, hoisted, localFacts, beforeFirst, firstClean, beforeSecond,
-    secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected, cleanupFirst,
-    licm, secondSelected, cleanupSecond, sinkSelected, sink, saved⟩
+  rcases phases with ⟨peeled, numbered, hoisted, localFacts, refreshed, refreshedFacts,
+    beforeFirst, firstClean, beforeSecond, secondClean, sunk, removed, moved, boxes, peephole, gvn,
+    firstSelected, cleanupFirst, localFixpoint, licm, secondSelected, cleanupSecond, sinkSelected,
+    sink, saved⟩
   obtain ⟨peeledEq, factsEq⟩ := Prod.mk.inj (Result.ok_injective (peephole.symm.trans peephole_keeps_constants))
   subst peeled localFacts
   have same : numbered = output := congrArg Prod.snd (Result.ok_injective (gvn.symm.trans removed_one))
@@ -35,7 +36,10 @@ private noncomputable def static_input {source target : Program}
   have same := (ValidatedSteps.CleansTo.fixed cleanup_core_keeps_returned_constant
     schedule_keeps_returned_constant cleanupFirst)
   subst firstClean
-  rw [kept] at licm
+  rw [kept] at localFixpoint licm
+  obtain ⟨refreshedEq, refreshedFactsEq⟩ :=
+    Prod.mk.inj (Result.ok_injective (localFixpoint.symm.trans local_fixpoint_refines_constant))
+  subst refreshed refreshedFacts
   have same : hoisted = output := congrArg (fun result => result.2.1)
     (Result.ok_injective (licm.symm.trans licm_has_no_loop))
   subst hoisted
@@ -81,7 +85,7 @@ theorem duplicate_constant_stage_with_stats (contract : ProgramPassContract) (st
 theorem duplicate_constant_stage (contract : ProgramPassContract) :
     ∃ stats finalStats source target,
       opt.OptStats.Insts.CoreDefaultDefault.default = ok stats ∧
-      opt.scalar_post input facts 0#usize stats = ok (output, facts, finalStats) ∧
+      opt.scalar_post input facts 0#usize stats = ok (output, afterFacts, finalStats) ∧
       input ≠ output ∧
       ssa.verify.verify_code beforeFn = ok 0#u8 ∧ ssa.verify.verify_code afterFn = ok 0#u8 ∧
       CoreToFullSsa.program (funIndex := none) input external = some source ∧
@@ -97,8 +101,8 @@ from its endpoints and verified input. -/
 theorem duplicate_constant_recorded_gvn (contract : ProgramPassContract) :
     ∃ stats finalStats source target,
       opt.OptStats.Insts.CoreDefaultDefault.default = ok stats ∧
-      opt.scalar_post input facts 0#usize stats = ok (output, facts, finalStats) ∧
-      (∃ phases : Execution input output 0#usize facts facts, GvnOnly phases) ∧
+      opt.scalar_post input facts 0#usize stats = ok (output, afterFacts, finalStats) ∧
+      (∃ phases : Execution input output 0#usize facts afterFacts, GvnOnly phases) ∧
       CoreToFullSsa.program (funIndex := none) input external = some source ∧
       CoreToFullSsa.program (funIndex := none) output external = some target ∧
       ProductionOptStage contract source target := by

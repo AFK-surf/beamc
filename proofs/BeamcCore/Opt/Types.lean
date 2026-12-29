@@ -738,6 +738,7 @@ inductive opt.fold.Origin where
 | FloatBoxed : ssa.ValId → opt.fold.Origin
 | FloatUnboxed : ssa.ValId → opt.fold.Origin
 | FloatLit : Std.U64 → opt.fold.Origin
+| FloatConst : Std.U64 → opt.fold.Origin
 
 /-- [beamc_core::opt::fold::PeepholeState]
     Source: 'crates/beamc-core/src/opt/fold.rs' -/
@@ -982,6 +983,8 @@ inductive opt.unbox.Kind where
 | Box : ssa.ValId → opt.unbox.Kind
 | Const : Std.I64 → opt.unbox.Kind
 | Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.unbox.Kind
+| Div : ssa.ValId → ssa.ValId → opt.unbox.Kind
+| Rem : ssa.ValId → ssa.ValId → opt.unbox.Kind
 | BitBin : ssa.IntBitOp → ssa.ValId → ssa.ValId → opt.unbox.Kind
 | BitUn : ssa.IntBitOp → ssa.ValId → opt.unbox.Kind
 | Param : opt.unbox.Kind

@@ -65,6 +65,8 @@ def Checked (f : ssa.SsaFunction) (defs : Definitions) (edges : Incoming)
   opt.util.BitSet.contains live i = ok true →
     match kinds.val[i.val]? with
     | some (.Arith _ l r) => Known live l ∧ Known live r
+    | some (.Div l r) => Known live l ∧ Known live r
+    | some (.Rem l r) => Known live l ∧ Known live r
     | some (.BitBin _ l r) => Known live l ∧ Known live r
     | some (.BitUn _ x) => Known live x
     | some .Param => ∀ block position group, defs.val[i.val]? = some (.Param block position) →
@@ -122,6 +124,34 @@ private theorem stable_step {functions : Functions} {fi nv i j : Usize} {f : ssa
     case Fix =>
       exact carry (by intro _; simp [candidateAt]) run
     case Arith op left right =>
+      simp only [lift, bind_ok] at run
+      obtain ⟨leftKnown, leftRead, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨keep, rightRead, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, _⟩, retained, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, inc, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+      obtain ⟨rfl, same, unchanged⟩ := no_clear retained
+      refine ⟨unchanged, same, add1_ok _ _ inc, ?_⟩
+      cases leftKnown
+      · cases Result.ok_injective rightRead
+      · intro _
+        simp only [candidateAt]
+        exact ⟨leftRead, rightRead⟩
+    case Div left right =>
+      simp only [lift, bind_ok] at run
+      obtain ⟨leftKnown, leftRead, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨keep, rightRead, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, _⟩, retained, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, inc, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+      obtain ⟨rfl, same, unchanged⟩ := no_clear retained
+      refine ⟨unchanged, same, add1_ok _ _ inc, ?_⟩
+      cases leftKnown
+      · cases Result.ok_injective rightRead
+      · intro _
+        simp only [candidateAt]
+        exact ⟨leftRead, rightRead⟩
+    case Rem left right =>
       simp only [lift, bind_ok] at run
       obtain ⟨leftKnown, leftRead, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨keep, rightRead, run⟩ := (bind_eq_ok _ _ _).mp run

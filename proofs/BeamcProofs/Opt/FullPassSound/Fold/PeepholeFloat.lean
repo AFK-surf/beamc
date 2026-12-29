@@ -161,9 +161,9 @@ theorem peephole_erased_float_origin {conversion : FloatConversion} {lits : Slic
     rw [bind_eq_ok] at branch
     obtain ⟨origin, readOrigin, branch⟩ := branch
     cases origin
-    all_goals try (cases Result.ok_injective branch; exact (emitted finishes).elim)
     all_goals rw [bind_eq_ok] at branch
     all_goals obtain ⟨update, written, branch⟩ := branch
+    all_goals try (rw [bind_eq_ok] at branch; obtain ⟨_, _, branch⟩ := branch)
     all_goals cases Result.ok_injective branch
     all_goals first
       | exact (emitted finishes).elim
@@ -187,19 +187,25 @@ theorem peephole_float_literal {lits : Slice ssa.LitNode}
     (origin : opt.fold.origin state.origins.deref src = ok (.FloatLit bits))
     (run : opt.fold.peephole_instr f facts fi lits (.Prim dsts op args fail) state out =
       ok (f', facts', state', out')) :
-    out'.val = out.val ++ [.ConstFloatBits dst bits] ∧ state' = state ∧ f' = f ∧ facts' = facts := by
+    out'.val = out.val ++ [.ConstFloatBits dst bits] ∧ state'.subst = state.subst ∧
+      opt.fold.set_origin state.origins dst (.FloatConst bits) = ok state'.origins ∧
+      f' = f ∧ facts' = facts := by
   rcases readsBoxed with rfl | rfl
   all_goals
     simp only [opt.fold.peephole_instr, remap, bind_ok, oneDst, oneArg, ite_true, dstAt, srcAt, origin] at run
-    change Std.bind (ok (f, facts, ssa.SsaInstr.ConstFloatBits dst bits, out,
-      state.subst, state.origins, true)) _ = _ at run
-    rw [bind_ok] at run
+    rw [bind_eq_ok] at run
+    obtain ⟨⟨f1, fx1, ins2, out1, subst, o, keep⟩, hstep1, run⟩ := run
+    rw [bind_eq_ok] at hstep1
+    obtain ⟨⟨si, v, v1, b⟩, hstep2, hstep1⟩ := hstep1
+    rw [bind_eq_ok] at hstep2
+    obtain ⟨o2, ho2, hstep2⟩ := hstep2
+    cases Result.ok_injective hstep2
+    cases Result.ok_injective hstep1
     change Std.bind (alloc.vec.Vec.push out (.ConstFloatBits dst bits)) _ = _ at run
     rw [bind_eq_ok] at run
     obtain ⟨stored, wrote, output⟩ := run
     cases Result.ok_injective output
-    cases state
-    exact ⟨push_ok _ _ _ wrote, rfl, rfl, rfl⟩
+    exact ⟨push_ok _ _ _ wrote, rfl, ho2, rfl, rfl⟩
 
 theorem float_roundtrip_values (runtime : Runtime World) (caller : Nat) (process : Process World)
     (bits : UInt64) :

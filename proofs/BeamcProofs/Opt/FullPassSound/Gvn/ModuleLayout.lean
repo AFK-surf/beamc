@@ -124,12 +124,14 @@ private theorem GvnExecution.row_captures {input optimized : ssa.SsaProgram}
     {row : Nat} {block : ssa.SsaBlock} (source : run.original.blocks.val[row]? = some block) :
     ∃ final, run.updated.blocks.val[row]? = some final ∧
       final.instrs.val.filterMap closureCapture = block.instrs.val.filterMap closureCapture := by
-  obtain ⟨scanned, compacted, final, scannedAt, shape, _, compact, finalAt, rewrite, _, _⟩ :=
+  obtain ⟨scanned, compacted, mid, final, scannedAt, shape, _, compact, _, rewrite, finalAt, _, _, finstrs, _⟩ :=
     run.final_block source
   have finalCaptures := congrArg (List.filterMap id) (rewritten_capture_map rewrite.code)
   have originalCaptures := congrArg (List.filterMap id) (scanShape_closure_captures shape scannedAt source)
   simp only [List.filterMap_map, Function.comp_def, id_eq] at finalCaptures originalCaptures
-  refine ⟨final, finalAt, finalCaptures.trans ?_⟩
+  refine ⟨final, finalAt, ?_⟩
+  rw [finstrs]
+  refine finalCaptures.trans ?_
   rw [compact.instructions, RowCompaction.compact_filterMap _ _ _ (fun col op read omitted =>
     run.marked_no_capture scannedAt read omitted)]
   exact originalCaptures

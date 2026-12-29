@@ -22,10 +22,10 @@ theorem GvnExecution.final_row_width {input optimized : ssa.SsaProgram} {fi : Us
     ∃ final, run.updated.blocks.val[row]? = some final ∧
       final.instrs.val.length =
         Compaction.position (retainedAt run.marks.val[row]?) block.instrs.val.length := by
-  obtain ⟨scanned, compacted, final, scannedAt, shape, _, compact, finalAt, rewritten, _, _⟩ :=
+  obtain ⟨scanned, compacted, mid, final, scannedAt, shape, _, compact, _, rewritten, finalAt, _, _, finstrs, _⟩ :=
     run.final_block source
   refine ⟨final, finalAt, ?_⟩
-  rw [rewritten.code.1, compact.instruction_count, scanShape_instruction_count shape scannedAt source]
+  rw [finstrs, rewritten.code.1, compact.instruction_count, scanShape_instruction_count shape scannedAt source]
 
 /-- Relative to the respective linked function entries, the actual target
 block entry is the original entry mapped by the production keep predicate. -/
@@ -71,10 +71,21 @@ theorem GvnExecution.final_retained_instruction {input optimized : ssa.SsaProgra
   | some block =>
     have atBlock : CompactedBlock run.marks.val[row]? (some scanned) (some block) := by
       simpa only [atCompacted] using compact
-    obtain ⟨final, finalAt, output⟩ := run.rewritten_blocks.2 row block atCompacted
+    obtain ⟨mid, midAt, output⟩ := run.rewritten_blocks.2 row block atCompacted
+    have rowBound : row < run.afterSubst.blocks.val.length :=
+      (List.getElem?_eq_some_iff.mp midAt).1
+    let bUsize : Usize := UScalar.ofNatCore row (by
+      have hprop := run.afterSubst.blocks.property
+      simp only [Usize.max, Usize.numBits, UScalar.max] at hprop
+      omega)
+    have hbVal : bUsize.val = row := UScalar.ofNatCore_val_eq ..
+    obtain ⟨_, _, hdom⟩ := Fold.fold_dom_branches_spec run.domBranches
+    obtain ⟨final, finalAt, _, _, finstrs, _⟩ :=
+      hdom (b := bUsize) (by simpa [hbVal] using midAt)
+    rw [hbVal] at finalAt
     have kept := (atBlock.at_retained retained).trans inputAt
     obtain ⟨rewritten, found, rewrite⟩ := output.code.2 _ instruction kept
-    exact ⟨final, rewritten, finalAt, found, rewrite⟩
+    exact ⟨final, rewritten, finalAt, by rwa [finstrs], rewrite⟩
 
 
 private theorem CompactedBlock.metadata {bitmap : Option (alloc.vec.Vec Bool)}
@@ -96,8 +107,13 @@ theorem GvnExecution.updated_fields {input optimized : ssa.SsaProgram} {fi : Usi
     (run : GvnExecution input optimized fi removed) :
     run.updated = { run.original with blocks := run.updated.blocks } := by
   obtain ⟨blocks, eq⟩ := production_substitution_preserves_function run.substitution
-  have body : run.updated.blocks = blocks := congrArg ssa.SsaFunction.blocks eq
-  rw [body, eq]
+  have sameDom := (Fold.fold_dom_branches_spec run.domBranches).1
+  cases h : run.updated
+  rw [h] at sameDom
+  dsimp only at sameDom
+  rw [eq] at sameDom
+  cases sameDom
+  rfl
 
 /-- GVN removes instruction slots while preserving the array of basic blocks. -/
 theorem GvnExecution.block_count {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
@@ -105,8 +121,9 @@ theorem GvnExecution.block_count {input optimized : ssa.SsaProgram} {fi : Usize}
     run.updated.blocks.val.length = run.original.blocks.val.length := by
   have shape := congrArg List.length run.scan_and_compaction.1
   simp only [scanShape, List.length_map] at shape
+  have domLen := (Fold.fold_dom_branches_spec run.domBranches).2.1
   suffices width : run.compacted.val.length = run.scanned.val.length by
-    rw [run.rewritten_blocks.1, width, shape]
+    rw [domLen, run.rewritten_blocks.1, width, shape]
   apply Nat.le_antisymm
   · by_contra! more
     let n := run.scanned.val.length
@@ -136,7 +153,7 @@ theorem GvnExecution.final_block_params {input optimized : ssa.SsaProgram} {fi :
       List.getElem?_eq_none_iff.mpr (run.block_count ▸ beyond)
     rw [empty]
   | some original =>
-    obtain ⟨_, _, final, _, _, _, _, finalAt, _, _, params⟩ := run.final_block found
+    obtain ⟨_, _, _, final, _, _, _, _, _, _, finalAt, _, params, _, _⟩ := run.final_block found
     rw [finalAt, Option.map_some, Option.map_some, params]
 
 private theorem scanShape_terminator {original scanned : alloc.vec.Vec ssa.SsaBlock}
@@ -148,19 +165,22 @@ private theorem scanShape_terminator {original scanned : alloc.vec.Vec ssa.SsaBl
   simp only [scanShape, List.getElem?_map, edited, source, Option.map_some] at same
   exact Option.some.inj same
 
-/-- Compaction leaves the original terminator in its original row and the
-final rewrite acts on its arguments through the resolved alias table. -/
-theorem GvnExecution.final_terminator {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
+/-- Compaction leaves the original terminator in its original row, substitution
+rewrites its arguments through the resolved alias table, and `fold_dom_branches`
+either leaves it unchanged or folds a dominated branch. -/
+theorem GvnExecution.final_terminator_dom {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     (run : GvnExecution input optimized fi removed) {row : Nat} {block : ssa.SsaBlock}
     (source : run.original.blocks.val[row]? = some block) :
-    ∃ final, run.updated.blocks.val[row]? = some final ∧
-      opt.ir.term_subst_uses block.term run.resolved = Result.ok final.term := by
-  obtain ⟨scanned, compacted, final, scannedAt, shape, _, compact, finalAt, rewrite, _, _⟩ :=
+    ∃ mid final, run.afterSubst.blocks.val[row]? = some mid ∧
+      run.updated.blocks.val[row]? = some final ∧
+      opt.ir.term_subst_uses block.term run.resolved = Result.ok mid.term ∧
+      (∀ b : Usize, b.val = row → Fold.DomBranchChange run.afterSubst b mid.term final.term) := by
+  obtain ⟨scanned, compacted, mid, final, scannedAt, shape, _, compact, midAt, rewrite, finalAt, _, _, _, domCh⟩ :=
     run.final_block source
   have same : compacted.term = scanned.term := congrArg Prod.snd (congrArg Prod.snd
     (Option.some.inj compact.metadata))
   have original := scanShape_terminator shape source scannedAt
-  exact ⟨final, finalAt, by simpa only [same, original] using rewrite.term⟩
+  exact ⟨mid, final, midAt, finalAt, by simpa only [same, original] using rewrite.term, domCh⟩
 
 
 def GvnExecution.functionEdit {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}

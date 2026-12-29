@@ -140,8 +140,46 @@ theorem SelectedReferenceCode.instruction {input optimized : ssa.SsaProgram} {fi
     cases Option.some.inj same
     exact inScope
 
+/-- Either the terminator at `row` was kept unchanged after substitution, or
+`fold_dom_branches` folded a `Branch` to a `Jump` on the arm dictated by a
+dominating single-predecessor arm in `run.afterSubst`. -/
+inductive SelectedTerminator {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
+    {run : GvnExecution input optimized fi removed} {source target : Program}
+    (code : SelectedReferenceCode run source target) (row : Nat) (block : ssa.SsaBlock)
+    (original : Term) : Prop where
+  | unchanged :
+      (target.blocks run.original.mod_atom.val)[run.pcLayout run.original.mod_atom.val
+        (blockPc run.original run.referenceBase row + block.instrs.val.length)]? =
+        some (rewriteBlock (run.pcLayout run.original.mod_atom.val)
+          (rewriteReferenceOperand code.original.entry.params.val run.resolved) (.control original)) →
+      SelectedTerminator code row block original
+  | folded {bUsize kp karm : Usize} {g : opt.cfg.Cfg} {preds : alloc.vec.Vec U32}
+      {origCond cond : ssa.ValId} {thenBb elseBb : ssa.BlockId}
+      {origThenArgs origElseArgs : alloc.vec.Vec ssa.ValId}
+      {truth : Bool} {yesEdge noEdge : Edge} :
+      bUsize.val = row →
+      block.term = .Branch origCond thenBb origThenArgs elseBb origElseArgs →
+      opt.ir.r origCond run.resolved = ok cond →
+      opt.cfg.build run.afterSubst = ok g →
+      opt.rewrite.pred_counts run.afterSubst = ok preds →
+      Fold.DomBranchKnown run.afterSubst preds (cond, kp, karm, truth) →
+      kp ≠ bUsize →
+      opt.cfg.Cfg.dominates g karm bUsize = ok true →
+      original = .condBr (CoreToFullSsa.operand code.original.entry.params.val origCond) yesEdge noEdge →
+      (target.blocks run.original.mod_atom.val)[run.pcLayout run.original.mod_atom.val
+        (blockPc run.original run.referenceBase row + block.instrs.val.length)]? =
+        some (.control (.condBr (.constant (.bool true))
+          ⟨run.pcLayout run.original.mod_atom.val (if truth then yesEdge else noEdge).target,
+            (if truth then yesEdge else noEdge).arguments.map
+              (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩
+          ⟨run.pcLayout run.original.mod_atom.val (if truth then yesEdge else noEdge).target,
+            (if truth then yesEdge else noEdge).arguments.map
+              (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩)) →
+      SelectedTerminator code row block original
+
 /-- A retained terminator appears at its exact relocated PC with the final
-alias table applied to all branch arguments and ABI operands. -/
+alias table applied to all branch arguments and ABI operands, or folded by
+`fold_dom_branches` to the single-arm `Jump` dictated by a dominating arm. -/
 theorem SelectedReferenceCode.terminator {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     {run : GvnExecution input optimized fi removed} {source target : Program}
     (code : SelectedReferenceCode run source target) {row : Nat} {block : ssa.SsaBlock}
@@ -149,13 +187,19 @@ theorem SelectedReferenceCode.terminator {input optimized : ssa.SsaProgram} {fi 
     ∃ original,
       (source.blocks run.original.mod_atom.val)[blockPc run.original run.referenceBase row +
         block.instrs.val.length]? = some (.control original) ∧
-      (target.blocks run.original.mod_atom.val)[run.pcLayout run.original.mod_atom.val
-        (blockPc run.original run.referenceBase row + block.instrs.val.length)]? =
-        some (rewriteBlock (run.pcLayout run.original.mod_atom.val)
-          (rewriteReferenceOperand code.original.entry.params.val run.resolved) (.control original)) := by
-  obtain ⟨final, finalAt, rewrite⟩ := run.final_terminator atBlock
+      SelectedTerminator code row block original := by
+  obtain ⟨mid, final, midAt, finalAt, rewrite, domChgAll⟩ := run.final_terminator_dom atBlock
   obtain ⟨widthBlock, widthAt, newWidth⟩ := run.final_row_width atBlock
   cases Option.some.inj (widthAt.symm.trans finalAt)
+  have rowInside : row < run.original.blocks.val.length := (List.getElem?_eq_some_iff.mp atBlock).1
+  let bUsize : Usize := UScalar.ofNatCore row (Nat.lt_of_lt_of_le rowInside (by
+    have hprop := run.original.blocks.property
+    have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+      rcases System.Platform.numBits_eq with h | h <;>
+        simp [Usize.max, Usize.numBits, UScalar.max, UScalarTy.Usize_numBits_eq, h]
+    exact Nat.le_of_lt (Nat.lt_of_le_of_lt hprop hmax)))
+  have hbUsize : bUsize.val = row := UScalar.ofNatCore_val_eq ..
+  have domChg := domChgAll bUsize hbUsize
   obtain ⟨original, originalAt, loweredOriginal⟩ := code.original.terminator_at atBlock
   obtain ⟨updated, updatedAt, loweredUpdated⟩ := code.updated.terminator_at finalAt
   have relocation : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
@@ -170,11 +214,149 @@ theorem SelectedReferenceCode.terminator {input optimized : ssa.SsaProgram} {fi 
     (entry := code.original.entry.params.val) (localEntry := fun _ => none)
     (link := CoreToFullSsa.programLink (funIndex := none) input) rewrite
   rw [loweredOriginal, Option.map_some, Option.map_some] at rewritten
-  have same := relocation.terminator code.original.entry.params.val final.term
-  rw [loweredUpdated, rewritten, Option.map_some, Option.map_some, rewriteBlock_comp] at same
-  have sameBlock : Block.control updated = rewriteBlock (run.pcLayout run.original.mod_atom.val)
-      (rewriteReferenceOperand code.original.entry.params.val run.resolved) (.control original) :=
-    Option.some.inj same
-  exact ⟨original, originalAt, by rw [← sameBlock]; exact updatedAt⟩
+  generalize hft : final.term = ft at domChg loweredUpdated
+  cases domChg with
+  | unchanged =>
+    have same := relocation.terminator code.original.entry.params.val mid.term
+    rw [loweredUpdated, rewritten, Option.map_some, Option.map_some, rewriteBlock_comp] at same
+    have sameBlock : Block.control updated = rewriteBlock (run.pcLayout run.original.mod_atom.val)
+        (rewriteReferenceOperand code.original.entry.params.val run.resolved) (.control original) :=
+      Option.some.inj same
+    exact ⟨original, originalAt, .unchanged (by rw [← sameBlock]; exact updatedAt)⟩
+  | @folded g preds cond thenBb elseBb thenArgs elseArgs kp karm truth builtG countedPreds known kpNe domOk midTermEq =>
+    -- Invert `opt.ir.term_subst_uses block.term run.resolved = ok mid.term`
+    have blockBranch : ∃ origCond origThenArgs origElseArgs,
+        block.term = .Branch origCond thenBb origThenArgs elseBb origElseArgs ∧
+        opt.ir.r origCond run.resolved = ok cond := by
+      cases hterm : block.term with
+      | Branch c tb ta eb ea =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨c1, hc1, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+        exact ⟨c, ta, ea, rfl, hc1⟩
+      | Jump _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | Switch _ _ _ _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | Return _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | TailCallDirect _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | TailCallBif _ _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | TailCallApply _ _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | TailCallFun _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | Raise _ _ =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        obtain ⟨_, _, rewrite⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp rewrite
+        cases Result.ok_injective rewrite
+      | Unreachable =>
+        rw [hterm, midTermEq] at rewrite
+        unfold opt.ir.term_subst_uses at rewrite
+        cases Result.ok_injective rewrite
+    obtain ⟨origCond, origThenArgs, origElseArgs, hBlockTerm, hCondR⟩ := blockBranch
+    -- Decompose `loweredOriginal` on `.Branch origCond thenBb origThenArgs elseBb origElseArgs`
+    rw [hBlockTerm] at loweredOriginal
+    simp only [CoreToFullSsa.term] at loweredOriginal
+    cases hyOrig : CoreToFullSsa.edge run.original run.referenceBase code.original.entry.params.val thenBb origThenArgs.val with
+    | none => simp [hyOrig] at loweredOriginal
+    | some yesEdge =>
+      cases hnOrig : CoreToFullSsa.edge run.original run.referenceBase code.original.entry.params.val elseBb origElseArgs.val with
+      | none => simp [hyOrig, hnOrig] at loweredOriginal
+      | some noEdge =>
+        simp only [hyOrig, hnOrig, Option.bind_some] at loweredOriginal
+        have origEq : original = .condBr (CoreToFullSsa.operand code.original.entry.params.val origCond) yesEdge noEdge :=
+          (Option.some.inj loweredOriginal).symm
+        -- Decompose `rewritten` on `mid.term = .Branch cond thenBb thenArgs elseBb elseArgs`
+        rw [midTermEq, origEq] at rewritten
+        simp only [CoreToFullSsa.term] at rewritten
+        cases hyMid : CoreToFullSsa.edge run.original run.referenceBase code.original.entry.params.val thenBb thenArgs.val with
+        | none => simp [hyMid] at rewritten
+        | some yesMid =>
+          cases hnMid : CoreToFullSsa.edge run.original run.referenceBase code.original.entry.params.val elseBb elseArgs.val with
+          | none => simp [hyMid, hnMid] at rewritten
+          | some noMid =>
+            simp only [hyMid, hnMid, Option.bind_some] at rewritten
+            have midTermInj := Term.condBr.inj (Block.control.inj (Option.some.inj rewritten))
+            have hYesMid : yesMid = ⟨yesEdge.target, yesEdge.arguments.map
+                (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩ :=
+              midTermInj.2.1
+            have hNoMid : noMid = ⟨noEdge.target, noEdge.arguments.map
+                (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩ :=
+              midTermInj.2.2
+            have same := relocation.terminator code.original.entry.params.val
+              (if truth then .Jump thenBb thenArgs else .Jump elseBb elseArgs)
+            rw [loweredUpdated] at same
+            have origJump : CoreToFullSsa.term run.original run.referenceBase code.original.entry.params.val
+                (fun _ => none) (if truth then .Jump thenBb thenArgs else .Jump elseBb elseArgs)
+                (CoreToFullSsa.programLink (funIndex := none) input) =
+                some (.condBr (.constant (.bool true)) (if truth then yesMid else noMid) (if truth then yesMid else noMid)) := by
+              cases truth <;> simp [CoreToFullSsa.term, hyMid, hnMid]
+            rw [origJump, Option.map_some, Option.map_some] at same
+            have updEq : updated = .condBr (.constant (.bool true))
+                ⟨run.pcLayout run.original.mod_atom.val (if truth then yesEdge else noEdge).target,
+                  (if truth then yesEdge else noEdge).arguments.map
+                    (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩
+                ⟨run.pcLayout run.original.mod_atom.val (if truth then yesEdge else noEdge).target,
+                  (if truth then yesEdge else noEdge).arguments.map
+                    (fun pair => (pair.1, rewriteReferenceOperand code.original.entry.params.val run.resolved pair.2))⟩ := by
+              have hctrl := Block.control.inj (Option.some.inj same)
+              cases truth
+              · change updated = .condBr (.constant (.bool true))
+                  ⟨run.pcLayout run.original.mod_atom.val noMid.target,
+                    noMid.arguments.map (fun pair => (pair.1, id pair.2))⟩
+                  ⟨run.pcLayout run.original.mod_atom.val noMid.target,
+                    noMid.arguments.map (fun pair => (pair.1, id pair.2))⟩ at hctrl
+                rw [hNoMid, List.map_map] at hctrl
+                simpa [Function.comp_def] using hctrl
+              · change updated = .condBr (.constant (.bool true))
+                  ⟨run.pcLayout run.original.mod_atom.val yesMid.target,
+                    yesMid.arguments.map (fun pair => (pair.1, id pair.2))⟩
+                  ⟨run.pcLayout run.original.mod_atom.val yesMid.target,
+                    yesMid.arguments.map (fun pair => (pair.1, id pair.2))⟩ at hctrl
+                rw [hYesMid, List.map_map] at hctrl
+                simpa [Function.comp_def] using hctrl
+            exact ⟨original, originalAt, .folded hbUsize hBlockTerm hCondR builtG countedPreds
+              known kpNe domOk origEq (by rw [← updEq]; exact updatedAt)⟩
 
 end BeamcProofs.Opt.FullPassSound.Gvn

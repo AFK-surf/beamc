@@ -110,6 +110,9 @@ theorem peephole_instruction_substitution {f g : ssa.SsaFunction} {facts learned
       have finalAlias := congrArg (fun result : ssa.SsaInstr × alloc.vec.Vec ssa.ValId ×
         alloc.vec.Vec opt.fold.Origin × Bool => result.2.1) (Result.ok_injective intermediate)
       exact Or.inl (finalAlias.symm.trans oldAlias.symm)
+    all_goals
+      have h := Result.ok_injective (by assumption : _ = ok (opcode, aliases, midOrigins, false))
+      simp at h
   rcases classified with unchanged | ⟨dst, replacement, defines, changed, erased, rfl⟩
   · cases keep
     · cases Result.ok_injective ran

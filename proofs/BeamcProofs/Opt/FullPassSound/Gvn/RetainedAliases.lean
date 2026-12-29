@@ -13,6 +13,29 @@ theorem keyed_destination {instruction : ssa.SsaInstr} {tag : Std.U8} {dst : ssa
       alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst) :
     verifierDestinations instruction = [dst] := by
   cases instruction <;> simp only [keyOperands, Option.map_none, Option.map_some] at keyed
+  case Prim dsts po args fail1 =>
+    have hpush : opt.ir.push_all dsts.deref (alloc.vec.Vec.new ssa.ValId) =
+        alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst := defines
+    have hok : ∃ out, alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst = ok out := by
+      unfold alloc.vec.Vec.push; dsimp only
+      rw [dite_eq_left (by simp [alloc.vec.Vec.new, U32.max_eq])]
+      exact ⟨_, rfl⟩
+    obtain ⟨out, hout⟩ := hok
+    rw [hout] at hpush
+    have eq1 := BeamcProofs.Opt.FullPassSound.Gvn.production_push_all_values id hpush
+    have eq2 := BeamcProofs.Ssa.push_ok _ _ _ hout
+    have hmap : dsts.val.map UScalar.val = [dst.val] := by
+      simpa [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val, eq2] using eq1.symm
+    have hval : dsts.val = [dst] := by
+      cases hd : dsts.val with
+      | nil => simp [hd] at hmap
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          simp only [hd, List.map_cons, List.map_nil, List.cons.injEq, and_true] at hmap
+          exact congrArg (· :: []) (UScalar.eq_of_val_eq hmap)
+        | cons _ _ => simp [hd] at hmap
+    simpa [verifierDestinations] using hval
   all_goals
     first
     | cases keyed

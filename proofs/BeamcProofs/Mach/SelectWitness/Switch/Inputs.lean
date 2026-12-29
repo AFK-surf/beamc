@@ -152,7 +152,10 @@ private def switchPlan : mach.Plan :=
     raw_pos := falseRows
     fused := fixtureVec [noFuse, noFuse, noFuse, noFuse, noFuse]
     npred := fixtureVec [0#u32, 1#u32, 1#u32, 1#u32, 1#u32]
-    last_pred := fixtureVec [noFuse, 0#usize, 0#usize, 0#usize, 0#usize] }
+    last_pred := fixtureVec [noFuse, 0#usize, 0#usize, 0#usize, 0#usize]
+    box_skip := falseRows
+    box_zero_alloc := falseRows
+    box_src := fixtureVec [noRaw, noRaw, noRaw, noRaw, noRaw] }
 
 theorem SwitchFixture.switchPlanRun :
     mach.make_plan switchFunc webs switchLocs .LinuxX86_64 switchProgram.literals.deref false =

@@ -40,7 +40,7 @@ private theorem vlen {α : Type} (v : alloc.vec.Vec α) :
 
 /-- What a module builder returned: on success every row is cut from a scan. -/
 private def BuiltRows (modules : List beam.BeamModule) {α : Type}
-    (out : core.result.Result α CompileError × ssa.program.Tables) : Prop :=
+    (out : core.result.Result α beamc_core.CompileError × ssa.program.Tables) : Prop :=
   match out.1 with
   | .Ok _ => ∀ info ∈ out.2.funcs.val, RowOf modules info
   | .Err _ => True
