@@ -27,7 +27,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted Certified wideOps wideOpcodes
   failShape noFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
   putMapShape mapKeysShape getMapShape updateRecordShape admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_callExtOnly mem_line mem_testHeap
-  mem_jump mem_allocate mem_allocateHeap mem_deallocate mem_initYregs mem_callFun mem_callFun2)
+  mem_jump mem_allocate mem_allocateHeap mem_deallocate mem_initYregs mem_callFun mem_callFun2 mem_nifStart)
 
 
 private theorem vec_index {α} {v : alloc.vec.Vec α} {i : Usize} {x : α}
@@ -105,7 +105,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [opcodes_eq]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -1598,11 +1598,22 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr}
     · simp only [three, ↓reduceIte] at h
       simp at h
   simp only [o2, ↓reduceIte] at h
+  by_cases o179 : ins.opcode = 179#u16
+  · simp only [o179, ↓reduceIte] at h
+    have empty : ins.args.val = [] := by
+      unfold alloc.vec.Vec.is_empty at h
+      have := Result.ok_injective h
+      cases hl : ins.args.val with
+      | nil => rfl
+      | cons hd tl =>
+        simp [hl] at this
+    exact adm _ mem_nifStart (by simp [o179, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specNifStart]) empty
+  simp only [o179, ↓reduceIte] at h
   -- The opcodes with no shape: `label`, `func_info`, `int_code_end`, `return`, `line`, `test_heap`.
   have mem := member
   rw [opcodes_eq] at mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
+  rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e
   · exact adm _ mem_label e trivial
   · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o2
   · exact adm _ mem_intCodeEnd e trivial
@@ -1641,6 +1652,7 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr}
   · have is60 : ins.opcode = 60#u16 := UScalar.eq_of_val_eq (by simp [e])
     rw [is60, data_opcode_60] at narrow
     exact absurd (Result.ok_injective narrow) (by decide)
+  · exact absurd (UScalar.eq_of_val_eq (by simp [e])) o179
 
 /-- `call_fun` / `call_fun2` accepted by the narrow check have their admitted shapes. -/
 private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :

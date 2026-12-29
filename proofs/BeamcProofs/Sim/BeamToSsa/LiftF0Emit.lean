@@ -2326,5 +2326,6 @@ theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
     emit_callFun (emit_makeFun fun _ ⟨_, _, _, args, _⟩ => ⟨_, _, _, args⟩) emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
     emit_initYregs emit_swap emit_getHd emit_eqExact
     (emit_selectVal.mono fun _ => selectValShape.any) (emit_selectArity.mono fun _ => selectValShape.any)
+    emit_nifStart
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

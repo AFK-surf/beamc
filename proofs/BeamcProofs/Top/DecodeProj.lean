@@ -2479,6 +2479,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_jump) (projOk_of_ref proj_allocate) (projOk_of_ref proj_allocateHeap)
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
     (projOk_of_ref proj_getHd) (projOk_of_ref proj_eqExact) proj_selectVal proj_selectArity
+    (projOk_of_ref proj_nifStart)
 
 /-- The instruction has an opcode and a shape whose projection is proved. -/
 def Projects (ins : BeamInstr) : Prop :=

@@ -37951,10 +37951,10 @@ def ssa.program.append_nodes
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def ssa.program.CERTIFIED_OPCODES : Array Std.U16 17#usize :=
-  Array.make 17#usize [
+def ssa.program.CERTIFIED_OPCODES : Array Std.U16 18#usize :=
+  Array.make 18#usize [
     1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 6#u16, 12#u16, 13#u16, 16#u16, 18#u16,
-    19#u16, 61#u16, 75#u16, 78#u16, 153#u16, 172#u16, 178#u16
+    19#u16, 61#u16, 75#u16, 78#u16, 153#u16, 172#u16, 178#u16, 179#u16
     ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
@@ -39477,7 +39477,10 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                       beam.BeamArg) ins.args 2#usize
                                   ssa.program.arity_below ba
                                 else ok false
-                              else ok true
+                              else
+                                if ins.opcode = 179#u16
+                                then alloc.vec.Vec.is_empty ins.args
+                                else ok true
         else ok false
     else ok false
 

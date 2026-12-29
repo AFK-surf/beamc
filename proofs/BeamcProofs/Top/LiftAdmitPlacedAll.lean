@@ -6,6 +6,7 @@ import BeamcProofs.Top.LiftM1Frames
 import BeamcProofs.Top.LiftB0Tuples
 import BeamcProofs.Top.LiftB0Arms
 import BeamcProofs.Top.LiftB0Select
+import BeamcProofs.Top.LiftNifLoaded
 
 /-! **The `placed` field of every admitted entry** (`placed_all`) and what the hop takes from it
 (`placed_outcome`, `familySitesF0_of_placed`, `stopsF0_of_placed`). The closure opcodes' cases
@@ -307,6 +308,7 @@ theorem placed_all : ∀ spec ∈ LiftAdmit.admittedSpecs, PlacedOk spec :=
     placed_callOnly placed_return placed_move placed_callExtOnly placed_line placed_testHeap
     placed_callFun placed_makeFun placed_callFun2 placed_jump placed_allocate placed_allocateHeap
     placed_deallocate placed_initYregs placed_swap placed_getHd placed_eqExact placed_selectVal placed_selectArity
+    LiftNifLoaded.placed_nifStart_proved
 
 /-- **A placed admitted state** continues as a site or stops as a stop site. -/
 theorem placed_outcome (pi : PlacedInputs) {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}

@@ -128,7 +128,7 @@ theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins
       try exact absurd e nt.2.2.1
       try exact absurd e nt.2.2.2.1
       try exact absurd e nt.2.2.2.2
-  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- The only accepted line annotation is `line` (153). -/
 theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) (line : LineOp ins.opcode) :
