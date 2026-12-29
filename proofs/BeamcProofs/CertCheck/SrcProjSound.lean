@@ -387,7 +387,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               peel_bind hsm as _; peel_bind hsm as bp with hbp
               cases bp with | mk v11 b3 =>
               replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
-              split at hbp <;> (ok_inj hbp; first | rfl | (rw [← hbp.1]; exact hal1))
+              split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
           · dsimp only; rw [← hbr.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1'
