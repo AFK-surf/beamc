@@ -106,7 +106,7 @@ def ForwardAliases (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert)
       (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId) (pi : Nat) (param arg : ssa.ValId),
       wi < cur_bi → ss_e < ss →
       certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore ss_e hse.2) = ok none →
-      certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore q' (by omega)) =
+      certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore q' (by exact Nat.lt_trans hse.1 hse.2)) =
         ok (some (bu, k, left)) →
       b.val = bu.val →
       pc.f_blocks.val[wi + 1]? = some t →
@@ -168,13 +168,13 @@ theorem loop1_loop1_ne_none {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         peel_bind step as o with ho
         cases o with
         | none =>
-          dsimp only at step; ok_inj step; subst step
+          dsimp only at step; ok_inj step; obtain ⟨rfl, rfl⟩ := step
           exact ⟨by simp, .inl hbn⟩
         | some t =>
           rcases t with ⟨bu, k, left⟩
           dsimp only at step
           peel_bind step as b1 with hb1
-          ok_inj step; subst step
+          ok_inj step; obtain ⟨rfl, rfl⟩ := step
           have hq1lt : q1.val < ss.val := by omega
           have hq1_eq : q1 = U32.ofNatCore q1.val (by have := ss.hBounds; omega) :=
             UScalar.eq_of_val_eq rfl
@@ -484,8 +484,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
     exact BeamcProofs.Opt.Escape.loop_success _
       (fun _ => True)
-      (fun r => ({ g_blocks := r.2.1, g_arms := r.2.2.1, f_blocks := r.2.2.2.1,
-        f_arms := r.2.2.2.2.1, «end» := r.2.2.2.2.2.1 } : opt_verify.cut.PathCert) = pc)
+      (fun r => (opt_verify.cut.PathCert.mk r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2.1 r.2.2.2.2.2.1) = pc)
       (fun _ _ _ st => by
         unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
         split at st
