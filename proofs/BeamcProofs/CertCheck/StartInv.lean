@@ -1391,7 +1391,7 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   split at h
   · ok_inj h; simp at h
   · peel_bind h as arm with harm
-    obtain ⟨_, harmg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
+    obtain ⟨harmlt, harmg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
     peel_bind h as sb with hsb
     obtain ⟨hblt, hsbg⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
     peel_bind h as fr
@@ -1427,12 +1427,12 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · ok_inj h
               rw [hb2] at hbp
               obtain ⟨tblk, htb, hlen, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
-              refine ⟨b, sb, t, a, tblk, arm, h.1.symm,
+              refine ⟨b, sb, t, a, tblk, arm, h.1.1.symm,
                 by rw [hbg]; exact List.getElem?_eq_getElem hbi,
                 by rw [← hbuv, hsbg]; exact List.getElem?_eq_getElem hblt,
-                by rw [harmg]; exact List.getElem?_eq_getElem (by simpa [← hbg] using hbi),
-                by rw [← hbi1v, hi4g, ← hi4t]; exact List.getElem?_eq_getElem hbi1lt,
-                htb, hlen⟩
+                by rw [harmg]; exact List.getElem?_eq_getElem harmlt,
+                by rw [← hbi1v, List.getElem?_eq_getElem hbi1lt, ← hi4g, hi4t],
+                htb, by simpa [BeamcProofs.Ssa.deref_val] using hlen.symm⟩
             · ok_inj h; simp at h
       · ok_inj h; simp at h
 
