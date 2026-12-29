@@ -384,10 +384,10 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
             · ok_inj hsm; rw [← hsm.2.2.1]; rfl
             · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
               cases mp with | mk o3 ins1 =>
-              peel_bind hsm as _; peel_bind hsm as bp
+              peel_bind hsm as _; peel_bind hsm as bp with hbp
               cases bp with | mk v11 b3 =>
               replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
-              split at bp <;> (ok_inj bp; first | rfl | (rw [← bp.1]; exact hal1))
+              split at hbp <;> (ok_inj hbp; first | rfl | (rw [← hbp.1]; exact hal1))
           · dsimp only; rw [← hbr.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1'
@@ -433,14 +433,14 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                   have hi2v : i2.val = idx.val := by
                     have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
                     rw [← hcast, UScalar.hcast_val_eq]
-                    have hb := idx.hBounds
+                    have hb : idx.val < 2 ^ 32 := idx.hBounds
                     exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
                   have hi3v : i3.val = 2 + idx.val := by
                     have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
                   have hi4v : i4.val = idx.val := by
                     have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
                     rw [← hcast, UScalar.hcast_val_eq]
-                    have hb := idx.hBounds
+                    have hb : idx.val < 2 ^ 32 := idx.hBounds
                     exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
                   have hi5v : i5.val = 8 * idx.val := by
                     have := IScalar.mul_equiv 8#i64 i4
