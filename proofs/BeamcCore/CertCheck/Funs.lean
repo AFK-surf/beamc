@@ -66267,39 +66267,41 @@ def certcheck_mach.path_check.row_closes_proj
   if b
   then ok true
   else
-    match ins with
-    | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok true
-    | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
-    | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok false
+    let b1 ←
+      match ins with
+      | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConstAtom _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConstNil _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConstFloatBits _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.BoxI64 _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Add _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Sub _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Mul _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.IntRem _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.CmpEq _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.CmpLt _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.MakeTuple _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.TupleGet _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.MakeCons _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConsHead _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConsTail _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Line _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ => ok true
+      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ => ok false
+      | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ => ok false
+    ok (¬ b1)
 
 /-- [beamc_core::certcheck_mach::path_check::alias_lookup]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
