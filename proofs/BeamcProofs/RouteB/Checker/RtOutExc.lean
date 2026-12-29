@@ -2446,6 +2446,7 @@ private theorem paired_results_fst_nodup
   unfold certcheck_mach.path_check.paired_results at h
   obtain ⟨seen0, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, out1, ok1⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
   split at h
   · have e1 := Result.ok_injective h
     simp only [Prod.mk.injEq, Option.some.injEq] at e1
@@ -2588,13 +2589,13 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
         simpa [alloc.vec.Vec.len] using congrArg UScalar.val hpairE.symm
       rw [hpE, heps, np0] at hi1'; omega
     obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
-    have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
+    have pkE : BeamcProofs.CertCheck.NoFresh.PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
         rw [s0]; exact Cnt.zero
-      have pk0 : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psS0 :=
+      have pk0 : BeamcProofs.CertCheck.NoFresh.PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psS0 :=
         ⟨by omega, fun idx' hidx' => by omega⟩
       cases hg : gE with
-      | true => exact (walk_pairedKey chE nbE c0 pk0 .refl hg).2
+      | true => exact (BeamcProofs.CertCheck.NoFresh.walk_pairedKey chE nbE c0 pk0 .refl hg).2
       | false =>
         subst hg
         have hne_end : (arS0, psS0, wS0, .Bad certcheck.CC_END, (0#usize : Std.Usize), true) ≠
@@ -2602,8 +2603,8 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
         rcases Relation.ReflTransGen.cases_tail chE with hrefl | ⟨xPrev, chPrev, stepLast⟩
         · exact absurd hrefl.symm hne_end
         · have gu : xPrev.2.2.2.2.2 = true := (walk_cont stepLast).1
-          obtain ⟨cPrev, pkPrev⟩ := walk_pairedKey chPrev nbE c0 pk0 (.single stepLast) gu
-          exact edge_pairedKey stepLast nbE cPrev pkPrev
+          obtain ⟨cPrev, pkPrev⟩ := BeamcProofs.CertCheck.NoFresh.walk_pairedKey chPrev nbE c0 pk0 (.single stepLast) gu
+          exact BeamcProofs.CertCheck.NoFresh.edge_pairedKey stepLast nbE cPrev pkPrev
     have hlt1 : i1 < psE.next_pair.val := by rw [hpairE]; exact hi1'
     have hlt2 : i2 < psE.next_pair.val := by rw [hpairE]; exact hi2'
     obtain ⟨q1, b1, hb1q, hb1, hqb1, -⟩ := pkE.2 i1 hlt1
@@ -2633,7 +2634,7 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
     have h := @hinj ⟨k1, by simpa using hk1⟩ ⟨k2, by simpa using hk2⟩
       (by simp only [List.getElem_map]; rw [he1, he2]; exact heq)
     simpa [Fin.mk.injEq] using h
-  subst hk_eq
+  rw [hk_eq] at he1
   exact Option.some.inj (he1.symm.trans he2)
 
 set_option maxHeartbeats 2000000 in
@@ -4936,7 +4937,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 ⟨hflag0_fresh,
                  (fun e' he' hst' => by
                    have heq_e : e' = hbar_res0.choose :=
-                     bar_res_step_uniq R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc H.hs
+                     bar_res_step_uniq R0 CutStepGlue.gcGrows H.path.2.1 H.path.2.2.1 H.tgt H.hpc H.hs
                        (F.fwd ci H.hs) (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter)
                        he' hbar_res0.choose_spec.1 (hst'.trans hbar_res0.choose_spec.2.1.symm)
                    subst heq_e
