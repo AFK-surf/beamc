@@ -6,6 +6,7 @@ import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.BarResPin
 import BeamcProofs.CertCheck.FinishBarrierCollect
 import BeamcProofs.CertCheck.CovIter
+import BeamcProofs.CertCheck.RetWord
 
 /-! # No arena node references a pending `.Fresh` node as a child
 
