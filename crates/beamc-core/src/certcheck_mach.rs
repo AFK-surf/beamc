@@ -7524,12 +7524,12 @@ mod path_check {
     }
 
     fn proj_word_lookup(ws: &[(u32, u32)], v: u32) -> u32 {
-        let mut i = 0;
-        while i < ws.len() {
+        let mut i = ws.len();
+        while i > 0 {
+            i -= 1;
             if ws[i].0 == v {
                 return ws[i].1;
             }
-            i += 1;
         }
         NONE
     }
@@ -7611,8 +7611,6 @@ mod path_check {
         let mut al: Vec<(u32, u32)> = Vec::new();
         let mut at = NONE;
         let mut open = true;
-        let mut first: usize = 0;
-        let deferred = NONE - 1;
         let mut cur_bi: usize = 0;
         let mut ss: u32 = 0;
         while ss < n {
@@ -7620,14 +7618,6 @@ mod path_check {
             while pi < px.pairs.len() {
                 if px.pairs[pi].1 == ss {
                     at = px.pairs[pi].0;
-                    let mut xi = first;
-                    while xi < out.len() {
-                        if out[xi].at == deferred {
-                            out[xi].at = at;
-                        }
-                        xi += 1;
-                    }
-                    first = out.len();
                     open = true;
                     al = Vec::new();
                 }
@@ -7647,40 +7637,41 @@ mod path_check {
                         open = false;
                         al = Vec::new();
                     } else {
-                        let slot_at = if open { at } else { deferred };
                         let ins = &f.blocks[b].instrs[k];
-                        match ins {
-                            SsaInstr::TupleGet { dst, tuple, idx } => {
-                                out.push(SrcProj {
-                                    at: slot_at,
-                                    obj: alias_lookup(&al, tuple.0),
-                                    tag: crate::abi::TAG_PRIMARY_BOXED,
-                                    size: 2 + *idx as i64,
-                                    dst: dst.0,
-                                    off: 8 * *idx as i64 + 6,
-                                });
+                        if open {
+                            match ins {
+                                SsaInstr::TupleGet { dst, tuple, idx } => {
+                                    out.push(SrcProj {
+                                        at,
+                                        obj: alias_lookup(&al, tuple.0),
+                                        tag: crate::abi::TAG_PRIMARY_BOXED,
+                                        size: 2 + *idx as i64,
+                                        dst: dst.0,
+                                        off: 8 * *idx as i64 + 6,
+                                    });
+                                }
+                                SsaInstr::ConsHead { dst, list } => {
+                                    out.push(SrcProj {
+                                        at,
+                                        obj: alias_lookup(&al, list.0),
+                                        tag: crate::abi::TAG_PRIMARY_LIST,
+                                        size: 0,
+                                        dst: dst.0,
+                                        off: -1,
+                                    });
+                                }
+                                SsaInstr::ConsTail { dst, list } => {
+                                    out.push(SrcProj {
+                                        at,
+                                        obj: alias_lookup(&al, list.0),
+                                        tag: crate::abi::TAG_PRIMARY_LIST,
+                                        size: 0,
+                                        dst: dst.0,
+                                        off: 7,
+                                    });
+                                }
+                                _ => {}
                             }
-                            SsaInstr::ConsHead { dst, list } => {
-                                out.push(SrcProj {
-                                    at: slot_at,
-                                    obj: alias_lookup(&al, list.0),
-                                    tag: crate::abi::TAG_PRIMARY_LIST,
-                                    size: 0,
-                                    dst: dst.0,
-                                    off: -1,
-                                });
-                            }
-                            SsaInstr::ConsTail { dst, list } => {
-                                out.push(SrcProj {
-                                    at: slot_at,
-                                    obj: alias_lookup(&al, list.0),
-                                    tag: crate::abi::TAG_PRIMARY_LIST,
-                                    size: 0,
-                                    dst: dst.0,
-                                    off: 7,
-                                });
-                            }
-                            _ => {}
                         }
                         if row_closes_proj(ins) {
                             open = false;
@@ -7696,13 +7687,17 @@ mod path_check {
 
     fn apply_src_projs(ar: &mut Arena, st: &mut MState, ps: &mut P, at: u32) {
         let count = ps.src_projs.len();
+        let mut killed: Vec<u32> = Vec::new();
         let mut i = 0;
         while i < count {
             let p = ps.src_projs[i];
             if p.at == at {
-                let mut w = proj_word_lookup(&ps.src_proj_words, p.obj);
-                if w == NONE {
-                    w = term_val_lookup(ar, &st.terms, p.obj);
+                let mut w = NONE;
+                if !contains(&killed, p.obj) {
+                    w = proj_word_lookup(&ps.src_proj_words, p.obj);
+                    if w == NONE {
+                        w = term_val_lookup(ar, &st.terms, p.obj);
+                    }
                 }
                 if w != NONE {
                     if !contains(&st.terms, w) {
@@ -7718,6 +7713,8 @@ mod path_check {
                     let a = ar.add(w, k, false);
                     let l = ar.intern(Node::Load(a, st.epoch));
                     ps.src_proj_words.push((p.dst, l));
+                } else {
+                    killed.push(p.dst);
                 }
             }
             i += 1;
@@ -12247,7 +12244,7 @@ mod path_check {
             }));
             assert!(!row_closes_proj(&SsaInstr::ConsHead { dst: ValId(1), list: ValId(0) }));
 
-            // B1: TupleGet before a throwing op stays at `NONE`; after it is deferred to `NONE - 1`.
+            // B1: TupleGet before a throwing op stays at `NONE`; after it is dropped (no deferred backfill).
             let f = func(
                 alloc::vec![SsaBlock {
                     id: BlockId(0),
@@ -12269,13 +12266,24 @@ mod path_check {
                 end: crate::certfmt::PathEnd::Exit,
             };
             let ps = src_projs(&f, &pc, &px(Vec::new()));
-            assert_eq!(ps.len(), 2);
+            assert_eq!(ps.len(), 1);
             assert_eq!(ps[0].at, NONE);
             assert_eq!(ps[0].dst, 1);
             assert_eq!(ps[0].size, 2);
-            assert_eq!(ps[1].at, NONE - 1);
-            assert_eq!(ps[1].dst, 3);
-            assert_eq!(ps[1].size, 3);
+
+            // Bug #5: skipped projection kills its dst so a later projection does not read stale st.terms.
+            let mut ar_k = Arena::new();
+            let stale_v1 = ar_k.val(1);
+            let mut st_k = MState::new();
+            st_k.terms.push(stale_v1);
+            let mut p_k = start_p(Vec::new(), Vec::new());
+            p_k.src_projs = alloc::vec![
+                SrcProj { at: NONE, obj: 99, tag: crate::abi::TAG_PRIMARY_BOXED, size: 2, dst: 1, off: 6 },
+                SrcProj { at: NONE, obj: 1, tag: crate::abi::TAG_PRIMARY_BOXED, size: 2, dst: 2, off: 6 },
+            ];
+            apply_src_projs(&mut ar_k, &mut st_k, &mut p_k, NONE);
+            assert!(p_k.src_proj_words.is_empty());
+            assert!(st_k.tags.is_empty());
 
             // B2: carry_known_moved transfers term, tag, and size to fresh post-GC names.
             let mut ar = Arena::new();
