@@ -2488,7 +2488,7 @@ private theorem paired_results_fst_nodup
               · have hv := Result.ok_injective hpush; subst hv
                 exact ⟨hno, fun e he => by
                   obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
-                  exact ⟨k, by dsimp only; rw [hi2_val]; omega, ss0, hpk⟩⟩
+                  exact ⟨k, by dsimp only; rw [hi2_val]; exact Nat.lt_succ_of_lt hk, ss0, hpk⟩⟩
               · rw [BeamcProofs.Ssa.push_ok _ _ _ hpush]
                 refine ⟨?_, ?_⟩
                 · rw [List.map_append, List.map_singleton, List.nodup_append]
@@ -2511,7 +2511,7 @@ private theorem paired_results_fst_nodup
                 · intro e he
                   rcases List.mem_append.mp he with he | he
                   · obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
-                    exact ⟨k, by dsimp only; rw [hi2_val]; omega, ss0, hpk⟩
+                    exact ⟨k, by dsimp only; rw [hi2_val]; exact Nat.lt_succ_of_lt hk, ss0, hpk⟩
                   · simp only [List.mem_singleton] at he; subst he
                     exact ⟨i.val, by dsimp only; rw [hi2_val]; omega, ss', by rw [List.getElem?_eq_getElem hlt, eq]⟩
             · have e3 := Result.ok_injective hm
@@ -2519,7 +2519,7 @@ private theorem paired_results_fst_nodup
               obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
               exact ⟨hno, fun e he => by
                 obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
-                exact ⟨k, by dsimp only; rw [hi2_val]; omega, ss0, hpk⟩⟩
+                exact ⟨k, by dsimp only; rw [hi2_val]; exact Nat.lt_succ_of_lt hk, ss0, hpk⟩⟩
           · simp at step
         · simp at step
       · rintro ⟨a, ou, sn, k1, i⟩ y ⟨hno, hpre⟩ step
