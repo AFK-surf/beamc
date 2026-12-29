@@ -108,7 +108,7 @@ def ForwardAliases (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert)
       certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore ss_e hse.2) = ok none →
       certcheck_mach.path_check.src_row_at f pc (U32.ofNatCore q' (by exact Nat.lt_trans hse.1 hse.2)) =
         ok (some (bu, k, left)) →
-      b.val = bu.val →
+      b.val = bu.val % 4294967296 →
       pc.f_blocks.val[wi + 1]? = some t →
       (∀ si ≤ wi, pc.f_blocks.val[si]? ≠ some t) →
       f.blocks.val[b.val]? = some sb → f.blocks.val[t.val]? = some sb1 →
@@ -140,19 +140,19 @@ theorem loop1_loop1_ne_none {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     ∃ (q' : Nat) (_ : q' < ss.val) (bu k : Usize) (left : Bool),
       certcheck_mach.path_check.src_row_at f pc
         (U32.ofNatCore q' (by have := ss.hBounds; omega)) = ok (some (bu, k, left)) ∧
-      b.val = bu.val := by
+      b.val = bu.val % 4294967296 := by
   unfold certcheck_mach.path_check.src_projs_loop1_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun y => y.1.val ≤ ss.val ∧ (y.2 = NONE32 ∨
       ∃ (q' : Nat) (_ : q' < ss.val) (bu k : Usize) (left : Bool),
         certcheck_mach.path_check.src_row_at f pc
           (U32.ofNatCore q' (by have := ss.hBounds; omega)) = ok (some (bu, k, left)) ∧
-        y.2.val = bu.val))
+        y.2.val = bu.val % 4294967296))
     (fun r => r ≠ NONE32 →
       ∃ (q' : Nat) (_ : q' < ss.val) (bu k : Usize) (left : Bool),
         certcheck_mach.path_check.src_row_at f pc
           (U32.ofNatCore q' (by have := ss.hBounds; omega)) = ok (some (bu, k, left)) ∧
-        r.val = bu.val)
+        r.val = bu.val % 4294967296)
     ?_ ?_ (ss, NONE32) b ⟨Nat.le_refl _, .inl rfl⟩ h hne
   · rintro ⟨q, b0⟩ ⟨q', b'⟩ ⟨hle, inv⟩ step
     unfold certcheck_mach.path_check.src_projs_loop1_loop1.body at step; dsimp only at step
@@ -175,12 +175,16 @@ theorem loop1_loop1_ne_none {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           dsimp only at step
           peel_bind step as b1 with hb1
           ok_inj step; obtain ⟨rfl, rfl⟩ := step
-          have hq1lt : q1.val < ss.val := by omega
-          have hq1_eq : q1 = U32.ofNatCore q1.val (by have := ss.hBounds; omega) :=
+          have hq1lt : q1.val < ss.val := by
+            have h1 : q1.val = q.val - 1 := hq1v
+            have h2 : 0 < q.val := hposv
+            have h3 : q.val ≤ ss.val := hle
+            exact Nat.lt_of_lt_of_le (Nat.sub_lt h2 Nat.one_pos) h3
+          have hq1_eq : q1 = U32.ofNatCore q1.val (Nat.lt_trans hq1lt ss.hBounds) :=
             UScalar.eq_of_val_eq rfl
-          have hb1v : b1.val = bu.val := by
+          have hb1v : b1.val = bu.val % 4294967296 := by
             simpa [lift] using congrArg UScalar.val (Result.ok_injective hb1).symm
-          exact ⟨by omega, .inr ⟨q1.val, hq1lt, bu, k, left, by rw [← hq1_eq]; exact ho, hb1v⟩⟩
+          exact ⟨Nat.le_of_lt hq1lt, .inr ⟨q1.val, hq1lt, bu, k, left, by rw [← hq1_eq]; exact ho, hb1v⟩⟩
       · simp at step
     · simp at step
   · rintro ⟨q, b0⟩ r ⟨_, inv⟩ step
@@ -518,7 +522,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     have hs := UScalar.sub_equiv NONE32 1#u32
     rw [hdef_eq, heq] at hs; simp at hs
   refine ⟨n, ?_⟩
-  subst hf1_eq
+  rw [hf1_eq] at h
   have : OutOk f { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
       px n.val out.val := by
     let pc' : opt_verify.cut.PathCert :=
@@ -746,8 +750,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 rw [ho4eq] at hp
                 rcases List.mem_append.mp hp with hp1 | hp2
                 · exact outOk_mono (by omega) ho1' p hp1 hpnone
-                · have hpEq : p = { «at» := slot_at, obj := i1, tag := abi.TAG_PRIMARY_BOXED,
-                    size := i3, dst := dst, off := i6 } := by simpa using hp2
+                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at i1 abi.TAG_PRIMARY_BOXED i3 dst i6 := by simpa using hp2
                   subst hpEq
                   have hopen_t : op1 = true ∧ a1 = NONE32 := by
                     split at hslot
@@ -788,8 +791,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 rw [ho4eq] at hp
                 rcases List.mem_append.mp hp with hp1 | hp2
                 · exact outOk_mono (by omega) ho1' p hp1 hpnone
-                · have hpEq : p = { «at» := slot_at, obj := i1, tag := abi.TAG_PRIMARY_LIST,
-                    size := 0#i64, dst := dst, off := (-1)#i64 } := by simpa using hp2
+                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64 := by simpa using hp2
                   subst hpEq
                   have hopen_t : op1 = true ∧ a1 = NONE32 := by
                     split at hslot
@@ -813,8 +815,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 rw [ho4eq] at hp
                 rcases List.mem_append.mp hp with hp1 | hp2
                 · exact outOk_mono (by omega) ho1' p hp1 hpnone
-                · have hpEq : p = { «at» := slot_at, obj := i1, tag := abi.TAG_PRIMARY_LIST,
-                    size := 0#i64, dst := dst, off := 7#i64 } := by simpa using hp2
+                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64 := by simpa using hp2
                   subst hpEq
                   have hopen_t : op1 = true ∧ a1 = NONE32 := by
                     split at hslot
