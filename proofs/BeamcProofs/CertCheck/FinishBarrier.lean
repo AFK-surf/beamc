@@ -748,9 +748,9 @@ theorem known_terms_mem_full {ar : Arena} {st : MState}
       · have e := Result.ok_injective hrk; cases e; exact .inl hp
     · have e := Result.ok_injective hrk; cases e; exact .inl hp
   unfold certcheck_mach.known_terms at h
-  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, v8, v9, out1⟩, h0, h1⟩ :=
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, out1⟩, h0, h1⟩ :=
     (bind_eq_ok _ _ _).mp h
-  have hmem0 : v1 = st.mem ∧ v3 = st.terms ∧ v5 = st.tags ∧ v6 = st.sizes ∧ ∀ p ∈ out1.val,
+  have hmem0 : v1 = st.mem ∧ v3 = st.terms ∧ v6 = st.tags ∧ v7 = st.sizes ∧ ∀ p ∈ out1.val,
       (∃ e ∈ st.regs.val, e.2 = p.1) ∧
       (p.1 ∈ st.terms.val ∨
         ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
@@ -765,8 +765,8 @@ theorem known_terms_mem_full {ar : Arena} {st : MState}
         certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) p.1 = ok p.2.1 ∧
         certcheck_mach.size_of_obj (alloc.vec.Vec.deref st.sizes) p.1 = ok p.2.2)
       (fun r => r.2.2.1 = st.mem ∧ r.2.2.2.2.2.2.2.1 = st.terms ∧
-        r.2.2.2.2.2.2.2.2.2.1 = st.tags ∧ r.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧
-        ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+        r.2.2.2.2.2.2.2.2.2.2.1 = st.tags ∧ r.2.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧
+        ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
         (∃ e ∈ st.regs.val, e.2 = p.1) ∧
         (p.1 ∈ st.terms.val ∨
           ((∀ e ∈ st.tags.val, e.1 ≠ p.1) ∧ (∀ e ∈ st.sizes.val, e.1 ≠ p.1))) ∧
@@ -799,8 +799,8 @@ theorem known_terms_mem_full {ar : Arena} {st : MState}
       · have e := Result.ok_injective step; cases e; exact ⟨rfl, rfl, rfl, rfl, hP⟩
   have hst_m : st.mem = v1 := hmem0.1.symm
   have hst_t : st.terms = v3 := hmem0.2.1.symm
-  have hst_g : st.tags = v5 := hmem0.2.2.1.symm
-  have hst_z : st.sizes = v6 := hmem0.2.2.2.1.symm
+  have hst_g : st.tags = v6 := hmem0.2.2.1.symm
+  have hst_z : st.sizes = v7 := hmem0.2.2.2.1.symm
   have hmem0_out := hmem0.2.2.2.2
   unfold certcheck_mach.known_terms_loop1 at h1
   refine BeamcProofs.Opt.Escape.loop_success _
@@ -899,14 +899,14 @@ theorem known_terms_is_known {ar : Arena} {st : MState}
       · have e := Result.ok_injective hrk; cases e; exact .inl hp
     · have e := Result.ok_injective hrk; cases e; exact .inl hp
   unfold certcheck_mach.known_terms at h
-  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, v8, v9, out1⟩, h0, h1⟩ :=
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, out1⟩, h0, h1⟩ :=
     (bind_eq_ok _ _ _).mp h
   have hmem0 : ∀ p ∈ out1.val, certcheck_mach.is_known_term ar st p.1 = ok true := by
     unfold certcheck_mach.known_terms_loop0 at h0
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun s : alloc.vec.Vec (U32 × U64 × I64) × Usize =>
         ∀ p ∈ s.1.val, certcheck_mach.is_known_term ar st p.1 = ok true)
-      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
         certcheck_mach.is_known_term ar st p.1 = ok true)
       ?_ ?_ _ _ (fun _ hp => by simp [alloc.vec.Vec.new] at hp) h0
     · rintro ⟨out, j⟩ y' hP step
@@ -931,7 +931,7 @@ theorem known_terms_is_known {ar : Arena} {st : MState}
         obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
       · have e := Result.ok_injective step; cases e; exact hP
-  have heq_st : certcheck_mach.MState.mk v i v1 i1 v2 i2 i3 v3 v4 v5 v6 i4 i5 i6 v7 i7 v8 v9 = st := by
+  have heq_st : certcheck_mach.MState.mk v i v1 i1 v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 = st := by
     unfold certcheck_mach.known_terms_loop0 at h0
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun _ => True)
@@ -940,7 +940,8 @@ theorem known_terms_is_known {ar : Arena} {st : MState}
         r.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.1
         r.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st)
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st)
       ?_ ?_ _ _ trivial h0
     · rintro ⟨out, j⟩ y' _ step
       unfold certcheck_mach.known_terms_loop0.body at step
@@ -1065,7 +1066,7 @@ theorem known_terms_is_load_or_fresh {ar : Arena} {st : MState}
       · have e := Result.ok_injective hrk; cases e; exact .inl hp
     · have e := Result.ok_injective hrk; cases e; exact .inl hp
   unfold certcheck_mach.known_terms at h
-  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, v8, v9, out1⟩, h0, h1⟩ :=
+  obtain ⟨⟨v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7, v9, v10, out1⟩, h0, h1⟩ :=
     (bind_eq_ok _ _ _).mp h
   have hmem0 : ∀ p ∈ out1.val,
       (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
@@ -1076,7 +1077,7 @@ theorem known_terms_is_load_or_fresh {ar : Arena} {st : MState}
         ∀ p ∈ s.1.val,
           (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
           (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
-      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
+      (fun r => ∀ p ∈ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val,
         (∃ a ep, ar.nodes.val[p.1.val]? = some (.Load a ep)) ∨
         (∃ k, ar.nodes.val[p.1.val]? = some (.Fresh k)))
       ?_ ?_ _ _ (fun _ hp => by simp [alloc.vec.Vec.new] at hp) h0
@@ -1384,7 +1385,7 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
           rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
-          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2 rfl
+          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2
         obtain rfl : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
         refine ⟨stp, ws, c, ar1, st1, st2, v, st3, ?_, hg, ⟨Tnk, hTnk, hst2⟩, loop1_zero hv, w,
           ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, fun j hj hj' => ⟨(all j hj hj').1, (all j hj hj').2.1, (all j hj hj').2.2.1⟩,

@@ -281,7 +281,7 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
     (run : certcheck_mach.path_check.alloc_at_loop1_loop0 arC h o n true a w b k0 = ok (arC', okr)) :
     arC.nodes.val <+: arC'.nodes.val ∧ (arC.overflow = true → arC'.overflow = true) ∧
       (okr = true → ∀ T, SumVal ρ T → arC'.nodes.val <+: T.nodes.val → arC'.overflow = false →
-        (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+        (T.nodes.val[b.val]? = some .SpEntry ∨ certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k0.val ≤ k → k < n.val →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
         ∀ k, k0.val ≤ k → k < n.val →
@@ -291,7 +291,7 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
     (fun (x : Arena × Bool × Std.Usize) => arC.nodes.val <+: x.1.nodes.val ∧
       (arC.overflow = true → x.1.overflow = true) ∧ k0.val ≤ x.2.2.val ∧
       (x.2.1 = true → ∀ T, SumVal ρ T → x.1.nodes.val <+: T.nodes.val → x.1.overflow = false →
-        (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+        (T.nodes.val[b.val]? = some .SpEntry ∨ certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k0.val ≤ k → k < n.val →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
         ∀ k, k0.val ≤ k → k < x.2.2.val →
@@ -299,7 +299,7 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
     (fun (y : Arena × Bool) => arC.nodes.val <+: y.1.nodes.val ∧
       (arC.overflow = true → y.1.overflow = true) ∧
       (y.2 = true → ∀ T, SumVal ρ T → y.1.nodes.val <+: T.nodes.val → y.1.overflow = false →
-        (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+        (T.nodes.val[b.val]? = some .SpEntry ∨ certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k0.val ≤ k → k < n.val →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
         ∀ k, k0.val ≤ k → k < n.val →
@@ -374,9 +374,24 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
             rw [← haddr]; exact hd'
           | false =>
             simp only [hb, Bool.false_eq_true, if_false] at hok2_eq
-            have hok2' : ok2 = true := hok2
-            rw [hok2'] at hok2_eq
-            exact hctx (alloc_apart_ctx_prefix hok2_eq hT) k.val hk0 hlt
+            obtain ⟨n1, hn1, hok2_eq⟩ := (bind_eq_ok _ _ _).mp hok2_eq
+            have hget : T.nodes.val[b.val]? = some n1 := by
+              unfold ssa_sym.sym.Arena.get at hn1
+              obtain ⟨i, hi, hn1⟩ := (bind_eq_ok _ _ _).mp hn1
+              obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hn1
+              have ei : UScalar.cast .Usize b = i := by
+                first | exact Result.ok_injective hi | (simp only [lift] at hi; exact Result.ok_injective hi)
+              have iv : i.val = b.val := by
+                rw [← ei]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+              exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hT
+                (by rw [← iv]; exact List.getElem?_eq_getElem hlt)
+            cases n1 <;> simp only [bind_ok, ite_true, ite_false] at hok2_eq
+            case SpEntry =>
+              exact hctx (.inl hget) k.val hk0 hlt
+            all_goals
+              have hok2' : ok2 = true := hok2
+              rw [hok2'] at hok2_eq
+              exact hctx (.inr (alloc_apart_ctx_prefix hok2_eq hT)) k.val hk0 hlt
       · simp only [Result.ok.injEq] at step; cases step
     · simp only [Result.ok.injEq] at step; cases step
   · rintro ⟨arX, okX, k⟩ y ⟨p0, s0, hk0, inv⟩ step
@@ -538,6 +553,10 @@ def L1Inv (ρ : Nat → BitVec 64) (ar : Arena) (ws : List Write) (h : Std.U32) 
   ar.nodes.val <+: x.1.nodes.val ∧ (ar.overflow = true → x.1.overflow = true) ∧
     x.2.1.val.length = n ∧ x.2.2.2.val ≤ ws.length ∧
     (x.2.2.1 = true → ∀ T, SumVal ρ T → x.1.nodes.val <+: T.nodes.val → x.1.overflow = false →
+      (∀ x ∈ ws, ∀ b, (∃ off0, certcheck_mach.base_off T x.1 = ok (b, off0)) →
+        T.nodes.val[b.val]? = some .SpEntry →
+        ∀ k, k < n →
+          BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val (wordAddr ρ h o k) 8) →
       (∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
         ∀ k, k < n →
           BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
@@ -562,6 +581,10 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
     (mem8 : ∀ x : Write, x ∈ ws.val → x.2.1 = 8#u8) :
     ar.nodes.val <+: ar1.nodes.val ∧ (ar.overflow = true → ar1.overflow = true) ∧
       ∀ T, SumVal ρ T → ar1.nodes.val <+: T.nodes.val → ar1.overflow = false →
+        (∀ x ∈ ws.val, ∀ b, (∃ off0, certcheck_mach.base_off T x.1 = ok (b, off0)) →
+          T.nodes.val[b.val]? = some .SpEntry →
+          ∀ k, k < n.val →
+            BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val (wordAddr ρ h o k) 8) →
         (∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k < n.val →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
@@ -572,6 +595,10 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
     (fun (y : Arena × alloc.vec.Vec Bool × Bool) => ar.nodes.val <+: y.1.nodes.val ∧
       (ar.overflow = true → y.1.overflow = true) ∧
       (y.2.2 = true → ∀ T, SumVal ρ T → y.1.nodes.val <+: T.nodes.val → y.1.overflow = false →
+        (∀ x ∈ ws.val, ∀ b, (∃ off0, certcheck_mach.base_off T x.1 = ok (b, off0)) →
+          T.nodes.val[b.val]? = some .SpEntry →
+          ∀ k, k < n.val →
+            BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val (wordAddr ρ h o k) 8) →
         (∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k < n.val →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
@@ -623,10 +650,10 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
           have outside : (off.val ≤ -8 ∨ 8 * n.val ≤ off.val) →
               L1Inv ρ ar ws.val h o want.val first.val n.val (arX, seen, okX, i4) := by
             intro hout
-            refine ⟨p0, s0, hlen, by dsimp only; omega, fun _ T hv hT ho hctx => ?_⟩
+            refine ⟨p0, s0, hlen, by dsimp only; omega, fun _ T hv hT ho hsp hctx => ?_⟩
             show Seen ρ ws.val h o want.val first.val seen.val i4.val
             rw [hi4v]
-            refine (inv hok T hv hT ho hctx).step_apart hlt' (fun k hk _ _ => ?_)
+            refine (inv hok T hv hT ho hsp hctx).step_apart hlt' (fun k hk _ _ => ?_)
             rw [hwi]; dsimp only
             rw [haddr T hv hT]
             exact out_apart _ o off n.val k (by omega) hsmall hout
@@ -679,7 +706,7 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
                     have hkn : k.val < n.val := by omega
                     have hseenlen : (back true).val.length = n.val := by
                       rw [hset true, List.length_set, hlen]
-                    refine ⟨p0, s0, hseenlen, by dsimp only; omega, fun h3 T hv hT ho hctx => ?_⟩
+                    refine ⟨p0, s0, hseenlen, by dsimp only; omega, fun h3 T hv hT ho hsp hctx => ?_⟩
                     show Seen ρ ws.val h o want.val first.val (back true).val i4.val
                     rw [hi4v, hset true]
                     unfold certcheck_mach.path_check.unseen_word at hok3
@@ -690,7 +717,7 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
                       have hvi : val = i6 := by simpa using h3
                       obtain ⟨-, hb1s⟩ := vec_index_some hb1
                       have hi6s : want.val[k.val]? = some i6 := slice_some hi6
-                      have hS := inv hok T hv hT ho hctx
+                      have hS := inv hok T hv hT ho hsp hctx
                       intro k' hk' hsk'
                       rcases seen_set (by rw [hlen]; exact hkn) hsk' with rfl | hold
                       · -- the word just written
@@ -743,15 +770,19 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
               exact ⟨p0.trans pz, fun e => sz (s0 e), hlen, by dsimp only; omega, fun h' => by simp at h'⟩
             | true =>
               replace ap := ap rfl
-              refine ⟨p0.trans pz, fun e => sz (s0 e), hlen, by dsimp only; omega, fun _ T hv hT ho hctx => ?_⟩
+              refine ⟨p0.trans pz, fun e => sz (s0 e), hlen, by dsimp only; omega, fun _ T hv hT ho hsp hctx => ?_⟩
               show Seen ρ ws.val h o want.val first.val seen.val i2.val
               rw [hi2v]
               have hoX : arX.overflow = false := by
                 cases hx : arX.overflow
                 · rfl
                 · exact absurd (sz hx) (by rw [ho]; simp)
-              refine (inv hok T hv (pz.trans hT) hoX hctx).step_apart hlt' (fun k hk _ _ => ?_)
-              have hd := ap T hv hT ho (fun hca k' _ hk' => hctx a w hca k' hk') k (Nat.zero_le _) (by omega)
+              refine (inv hok T hv (pz.trans hT) hoX hsp hctx).step_apart hlt' (fun k hk _ _ => ?_)
+              have hd := ap T hv hT ho (fun hca k' _ hk' => by
+                rcases hca with hspB | hca
+                · exact hsp (a, w, val) (by rw [← hwi]; exact List.getElem_mem hlt') b
+                    ⟨off0, base_off_prefix hbo (pz.trans hT)⟩ hspB k' hk'
+                · exact hctx a w hca k' hk') k (Nat.zero_le _) (by omega)
               rw [hwi]; dsimp only
               rw [hw8] at hd
               exact ⟨hd.1, hd.2⟩
@@ -762,10 +793,10 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
             have e := Result.ok_injective step
             simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
             obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-            refine ⟨p0, s0, hlen, by dsimp only; omega, fun _ T hv hT ho hctx => ?_⟩
+            refine ⟨p0, s0, hlen, by dsimp only; omega, fun _ T hv hT ho hsp hctx => ?_⟩
             show Seen ρ ws.val h o want.val first.val seen.val i2.val
             rw [hi2v]
-            refine (inv hok T hv hT ho hctx).step_apart hlt' (fun k hk _ ⟨j, hji, hfj⟩ => ?_)
+            refine (inv hok T hv hT ho hsp hctx).step_apart hlt' (fun k hk _ ⟨j, hji, hfj⟩ => ?_)
             exfalso
             have : ¬ i > first := hif
             have : i.val ≤ first.val := by simpa using this
@@ -799,12 +830,12 @@ theorem loop1_seen {ρ : Nat → BitVec 64} {ar ar1 : Arena} {ws : alloc.vec.Vec
     · rename_i hge
       have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq] at e; subst e
-      refine ⟨p0, s0, fun h' T hv hT ho hctx => ?_⟩
+      refine ⟨p0, s0, fun h' T hv hT ho hsp hctx => ?_⟩
       have hle : ws.val.length ≤ i.val := by
         have := hge; simp only [alloc.vec.Vec.len, not_lt] at this; scalar_tac
       have : i.val = ws.val.length := by omega
-      rw [← this]; exact inv h' T hv hT ho hctx
-  · refine ⟨List.prefix_refl _, id, hs0, Nat.zero_le _, fun _ _ _ _ _ _ k _ hk => absurd hk (hs0f k)⟩
+      rw [← this]; exact inv h' T hv hT ho hsp hctx
+  · refine ⟨List.prefix_refl _, id, hs0, Nat.zero_le _, fun _ _ _ _ _ _ _ k _ hk => absurd hk (hs0f k)⟩
 
 /-! ## `alloc_at` -/
 
@@ -815,6 +846,10 @@ theorem alloc_at_reads {ρ : Nat → BitVec 64} {ar ar2 : Arena} {ps : certcheck
     (mem8 : ∀ x : Write, x ∈ ps.mem.val → x.2.1 = 8#u8) (hwl : want.val.length < 2 ^ 59) :
     ar.nodes.val <+: ar2.nodes.val ∧ (ar.overflow = true → ar2.overflow = true) ∧
       ∀ T, SumVal ρ T → ar2.nodes.val <+: T.nodes.val → ar2.overflow = false →
+        (∀ x ∈ ps.mem.val, ∀ b, (∃ off0, certcheck_mach.base_off T x.1 = ok (b, off0)) →
+          T.nodes.val[b.val]? = some .SpEntry →
+          ∀ k, k < want.val.length →
+            BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val (wordAddr ρ h o k) 8) →
         (∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
           ∀ k, k < want.val.length →
             BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (wordAddr ρ h o k) 8) →
@@ -855,8 +890,8 @@ theorem alloc_at_reads {ρ : Nat → BitVec 64} {ar ar2 : Arena} {ps : certcheck
   obtain ⟨p1, s1, hS⟩ := loop1_seen (ρ := ρ) hl1 hnlen (by rw [hsv, hnlen]) (by rw [hnlen]; exact hsmall)
     (by rw [hseenv, List.length_replicate]) (by intro k; rw [hseenv]; simp [List.getElem?_replicate])
     fmin mem8
-  refine ⟨p1, s1, fun T hv hT ho hctx M k hk => ?_⟩
-  obtain ⟨j, hj, -, -, ha, hval, later⟩ := hS T hv hT ho (by rw [hnlen]; exact hctx) k hk (hall k (by rw [hnlen]; exact hk))
+  refine ⟨p1, s1, fun T hv hT ho hsp hctx M k hk => ?_⟩
+  obtain ⟨j, hj, -, -, ha, hval, later⟩ := hS T hv hT ho (by rw [hnlen]; exact hsp) (by rw [hnlen]; exact hctx) k hk (hall k (by rw [hnlen]; exact hk))
   exact BeamcProofs.RouteB.Checker.AllocMem.applyWrites_last ρ M ps.mem.val _ _ j hj ha hval
     (fun j' hj' hjj' => later j' hj' hjj' hj')
 

@@ -403,9 +403,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       · exact .inl h
       · exact .inr ⟨hm, ov, hpre_get (hterm3 e.1 hm) hnode, hne, hnr, hp⟩
     · intro e he
-      rcases hSizesS e he with h | ⟨hm, ov, hnode, hne, hnr, hsz⟩
+      rcases hSizesS e he with h | ⟨hp, hm, ov, hnode, hne, hnr, hsz⟩
       · exact .inl h
-      · exact .inr ⟨hm, ov, hpre_get (hterm3 e.1 hm) hnode, hne, hnr, hsz⟩
+      · exact .inr ⟨hp, hm, ov, hpre_get (hterm3 e.1 hm) hnode, hne, hnr, hsz⟩
   have hcoM : CohAtE Zn (Reads.ofState σt.m) lits (ar3, stM) Ew ρ φ := by
     have heq := hmf; unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at heq
     have hregs : stM.regs = st.regs := by rw [heq]

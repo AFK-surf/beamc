@@ -552,7 +552,25 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
   unfold BeamcProofs.Sim.Memory.words
   rw [if_pos ⟨by omega, by omega⟩]
   have hk' : k < (alloc.vec.Vec.deref want).val.length := by simpa [alloc.vec.Vec.deref] using hk
-  have hr := reads T hv hT ho hctx_obj M k hk'
+  have hsp_obj : ∀ x ∈ ps.mem.val, ∀ b, (∃ off0, certcheck_mach.base_off T x.1 = ok (b, off0)) →
+      T.nodes.val[b.val]? = some .SpEntry →
+      ∀ k, k < (alloc.vec.Vec.deref want).val.length →
+        BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val
+          (BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k) 8 := by
+    intro x hx b hbo hspB k hk
+    have hk' : k < want.val.length := by simpa [alloc.vec.Vec.deref] using hk
+    have hwa_toNat : (BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k).toNat =
+        (ρ found.val).toNat + 8 * k := by
+      have : BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k =
+          ρ found.val + BitVec.ofNat 64 (8 * k) := by
+        unfold BeamcProofs.RouteB.Checker.AllocAt.wordAddr; rw [← ef]
+      rw [this]; bv_omega
+    have heq : BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k =
+        BitVec.ofNat 64 ((ρ found.val).toNat + 8 * k) := by
+      apply BitVec.eq_of_toNat_eq; rw [hwa_toNat, BitVec.toNat_ofNat]; omega
+    rw [heq]
+    exact spCtx x b hx hbo (.inl hspB) _ (by omega) (by omega)
+  have hr := reads T hv hT ho hsp_obj hctx_obj M k hk'
   have haddr : BitVec.ofNat 64 ((ρ found.val).toNat + 8 * k) =
       BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k := by
     unfold BeamcProofs.RouteB.Checker.AllocAt.wordAddr
