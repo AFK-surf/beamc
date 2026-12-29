@@ -46,8 +46,8 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 86 entries: the
-two of the fifth batch and those of the sixth to the fourteenth where they are listed below,
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 94 entries: the
+two of the fifth batch and those of the sixth to the fifteenth where they are listed below,
 the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
@@ -479,7 +479,10 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "min", 2), ("maps", "take", 2),
     ("erlang", "+", 2), ("erlang", "*", 2), ("erlang", "not", 1),
     ("erlang", "split_binary", 2),
-    ("ets", "take", 2)]
+    ("ets", "take", 2),
+    ("erlang", "abs", 1), ("erlang", "monotonic_time", 0), ("ets", "info", 2),
+    ("erlang", "tl", 1), ("erlang", "bit_size", 1), ("erlang", "setelement", 3),
+    ("maps", "is_key", 2), ("maps", "update", 3)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

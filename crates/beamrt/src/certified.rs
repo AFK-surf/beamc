@@ -554,12 +554,12 @@ mod tests {
         let out = in_child("certified::tests::an_unadmitted_direct_slot_ends_a_certified_instance", || {
             let slot = crate::bif::DIRECT_BIFS
                 .iter()
-                .find(|s| !s.family && (s.module, s.name, s.arity) == ("erlang", "setelement", 3))
-                .expect("erlang:setelement/3 is a core direct slot");
-            crate::bif_fast::gate_direct(slot, Eterm::from_pid(1), &[Eterm::small(1), Eterm::NIL, Eterm::NIL]);
+                .find(|s| !s.family && (s.module, s.name, s.arity) == ("erlang", "append_element", 2))
+                .expect("erlang:append_element/2 is a core direct slot");
+            crate::bif_fast::gate_direct(slot, Eterm::from_pid(1), &[Eterm::NIL, Eterm::NIL]);
             panic!("the slot ran")
         });
-        assert_gated(&out, "builtin erlang:setelement/3");
+        assert_gated(&out, "builtin erlang:append_element/2");
     }
 
     #[test]
