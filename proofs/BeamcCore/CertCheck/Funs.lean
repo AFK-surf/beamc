@@ -41916,7 +41916,9 @@ def certcheck_mach.path_check.loc_in_stack
       let i ← lift (core.num.I64.saturating_add o 8#i64)
       ok (i <= abi.stack_hi)
     else ok false
-  | BeamcCore.Opt.certfmt.MachLoc.CtxWord _ => ok true
+  | BeamcCore.Opt.certfmt.MachLoc.CtxWord off =>
+    let i ← lift (UScalar.hcast .I64 off)
+    certcheck_mach.ctx_real_offset i
 
 /-- [beamc_core::certcheck_mach::path_check::locs_in_stack]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/

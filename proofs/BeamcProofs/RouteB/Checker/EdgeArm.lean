@@ -71,6 +71,9 @@ structure EdgeStat (X : CutCtx World) (sigs : BeamcProofs.SsaSym.Sigs) : Prop wh
   sig : sigs.params X.f.id = some X.f.param_types.val
   mean : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val, SimpleMean x.2
   facts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = []
+  stackLo0 : 0 ≤ X.abi.stack_lo.val
+  inStack : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
+    certcheck_mach.path_check.loc_in_stack X.abi x.1 = ok true
   params : ∀ d (hd : d < X.cert.contracts.val.length), cutBlock X d = 0 →
     ∀ u, Named (X.cert.contracts.val[d]).mach_locs.val u → ∃ p ∈ X.entry, p.val = u
   typed : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v, Named (X.cert.contracts.val[d]).mach_locs.val v →
@@ -150,7 +153,8 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h.1
   obtain ⟨ec, hfc, hne, out⟩ := edge_cut (σt' := R.T.st k'.1) (pc' := q) R0 gcG hci hA hT hpc hsg hi hb nl fa lk lf
-    S.stat S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
+    S.stat S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.stackLo0 S.inStack S.params S.typed
+    (S.contracts _ hsg)
     (seen_edge hc het) (by rw [hst] <;> rfl) (by rw [hst]) (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
     (by rw [hst]; exact hf) sep osep
   have hq := edge_pc F hs I hc het hy hi hfc hne

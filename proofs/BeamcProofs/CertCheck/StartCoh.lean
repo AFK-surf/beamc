@@ -347,6 +347,9 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
     (hc : c < X.cert.contracts.val.length)
     (hk : ∀ x ∈ (X.cert.contracts.val[c]).mach_locs.val, SimpleMean x.2)
     (hfacts : ∀ (hi : c < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[c]).facts.val = [])
+    (hlo0 : 0 ≤ X.abi.stack_lo.val)
+    (hlocs : ∀ x ∈ (X.cert.contracts.val[c]).mach_locs.val,
+      certcheck_mach.path_check.loc_in_stack X.abi x.1 = ok true)
     (hloc : LocHolds (X.cert.contracts.val[c]).mach_locs.val (Reads.ofState σt.m) pin.sp pin.ctx w entryCsr)
     (hP : ∀ u : BeamcCore.Opt.ssa.ValId, Named (X.cert.contracts.val[c]).mach_locs.val u.val →
       ∃ t x, X.f.val_types.val[u.val]? = some t ∧ vals u.val = some x ∧ LaneValue t x ∧
@@ -375,7 +378,7 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
         (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
         (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none) ∧ X.syms.Of Ew := by
   intro ar0 work work1 ar st env rd lits hsr fa
-  obtain ⟨es, -, -⟩ := startRun_words hc hk hfacts hsr
+  obtain ⟨es, hslo, hshi⟩ := startRun_words hc hk hfacts hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none (StartRun.env_eq hsr)
   obtain ⟨hkc, -, -, -, -, -, -, -, -, -, -, v14, -, -, -, -, -, -, -, -, -, -, -, -, h14, hrd, -⟩ := id hsr
   have hrd' := mark_readable_named hk (fun v => by
@@ -400,7 +403,73 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
   have coh := start_cohAtE (Zn := Zn) (R := Reads.ofState σt.m) (E := cutBase X vals σt _ entryCsr pin ar)
     (ρ := fun _ => 0) (φ := fun _ => (none, none)) (w := w) (entryCsr := entryCsr)
     (d := (Reads.ofState σt.m).reg X.abi.heap_reg.val) (flv := fun _ => (none, none))
-    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz (by sorry)
+    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz (by
+      intro x b off0 hx _ _
+      obtain ⟨h8, l, m, leaf, disp, c0, hin, hlf, hn, ha, -⟩ := es.mem x hx
+      obtain ⟨-, hc0⟩ := hn fa.2.2.1
+      have pv := boot_pathVal fa.1 fa.2.1 (E := cutBase X vals σt _ entryCsr pin ar) bootE_opqFree
+        (fun _ => 0) (fun _ => (none, none)) w ((Reads.ofState σt.m).reg X.abi.heap_reg.val) (fun _ => (none, none))
+        (bootLive (wArena ar) (Named (X.cert.contracts.val[c]).mach_locs.val)) (boot_hv rfl (vnOf_hP hP'))
+      have sv := PathValBridge.SumVal.ofPathVal pv fa.2.2.2.1
+      have hxb := ha _ ar sv (List.prefix_refl _) fa.2.2.1
+      have hli := hlocs (l, m) hin
+      cases l with
+      | Reg r => cases hlf
+      | Slot off =>
+        cases hlf
+        have hcw : ρb (wArena ar) (cutBase X vals σt _ entryCsr pin ar) (fun _ => 0) (fun _ => (none, none)) w
+            ((Reads.ofState σt.m).reg X.abi.heap_reg.val) (fun _ => (none, none)) c0.val = pin.sp :=
+          pv.spEntry c0.val (by simp only [wArena, List.getElem?_map, hc0, Option.map_some]; rfl)
+        unfold certcheck_mach.path_check.loc_in_stack at hli
+        simp only [lift, bind_ok] at hli
+        split at hli
+        · rename_i hge
+          have hle : core.num.I64.saturating_add (IScalar.cast .I64 off) 8#i64 ≤ X.abi.stack_hi := by
+            simpa using hli
+          have hguard_val : (18544#i64 + 16#i64 : Result Std.I64) = ok 18560#i64 := by
+            scalar_tac
+          have hmin_ge : 0 ≤ (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val := by
+            rw [hslo]
+            split
+            · exact hlo0
+            · decide
+          have hmin_le : (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val ≤ 18560 := by
+            split
+            · rename_i hlt; omega
+            · decide
+          have hneg : (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64) : Result Std.I64) =
+              ok (IScalar.ofInt (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val) .I64) := by
+            scalar_tac
+          have hsw : BeamcProofs.CertCheck.Region.StackWord (IScalar.cast .I64 off) 8#u8 st := by
+            refine ⟨18560#i64, _, ?_, hneg, ?_, ?_⟩
+            · simp only [mach_verify.cert.STACK_GUARD, lift, bind_ok]
+              exact hguard_val
+            · show _ ≤ (IScalar.cast .I64 off).val
+              have h1 : (IScalar.ofInt (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val) : Std.I64).val =
+                  -(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val := by
+                scalar_tac
+              rw [h1]
+              have hge' : X.abi.stack_lo.val ≤ (IScalar.cast .I64 off).val := hge
+              omega
+            · simpa [hshi] using hle
+          have hst := hz.stack (IScalar.cast .I64 off) 8#u8 (by decide) hsw
+          have hdisp : slotDisp off = (IScalar.cast .I64 off).bv := by
+            simp [slotDisp]
+          rw [hxb, hcw, hdisp, h8]
+          exact ⟨hst.1, .inl hst.2⟩
+        · cases Result.ok_injective hli
+      | CtxWord off =>
+        cases hlf
+        have hcw : ρb (wArena ar) (cutBase X vals σt _ entryCsr pin ar) (fun _ => 0) (fun _ => (none, none)) w
+            ((Reads.ofState σt.m).reg X.abi.heap_reg.val) (fun _ => (none, none)) c0.val = pin.ctx :=
+          pv.ctx c0.val (by simp only [wArena, List.getElem?_map, hc0, Option.map_some]; rfl)
+        unfold certcheck_mach.path_check.loc_in_stack at hli
+        simp only [lift, bind_ok] at hli
+        have hct := hz.ctx (UScalar.hcast .I64 off) hli
+        have hdisp : ctxDisp off = (UScalar.hcast .I64 off).bv := by
+          simp [ctxDisp, BitVec.eq_of_toNat_eq, UScalar.val_hcast]
+        rw [hxb, hcw, hdisp, h8]
+        exact ⟨hct.1, .inr hct.2⟩)
   refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,
     ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
     rfl, ?_, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
