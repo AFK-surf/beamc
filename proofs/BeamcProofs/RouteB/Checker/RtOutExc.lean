@@ -3725,10 +3725,16 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
             · exact S.prod.cret g
             · rw [S.prod.cret g, x86]; decide
-          have hbar_res0 : ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val := by
+          have hbar_pair0 : (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val) ∧
+              ∃ (ss : U32) (b0 k0 : Usize), b0.val = bm ∧ k0.val = km ∧
+                (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
+                  px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
+                certcheck_mach.path_check.src_row_at (P.X g).f ((P.X g).cert.cut.paths.val[pi.val]'H.hpc) ss =
+                  ok (some (b0, k0, false)) := by
             rcases (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).2 hfl_some with h | h
             · exact h
             · exfalso; sorry
+          have hbar_res0 := hbar_pair0.1
           have nmd : BeamcProofs.CertCheck.CutWalk.ResNamed ar psT ps' step := by
             obtain ⟨e, he, hst, -⟩ := hbar_res0
             exact .inr ⟨e, he, hst⟩
@@ -3741,13 +3747,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (∀ j d x, dsm.val[j]? = some d → bar0.results.val[j + 1]? = some x →
                 ar.nodes.val[x.val]? = some (.Val d)) := by
             obtain ⟨e, he, hst, he2⟩ := hbar_res0
-            have hpair_ss : ∃ (ss : U32) (b0 k0 : Usize),
-                b0.val = bm ∧ k0.val = km ∧
-                (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
-                  px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
-                certcheck_mach.path_check.src_row_at (P.X g).f ((P.X g).cert.cut.paths.val[pi.val]'H.hpc) ss =
-                  ok (some (b0, k0, false)) := by sorry
-            obtain ⟨ss, b0, k0, eb0, ek0, hpair_ss, hsrc_row⟩ := hpair_ss
+            obtain ⟨ss, b0, k0, eb0, ek0, hpair_ss, hsrc_row⟩ := hbar_pair0.2
             have hshape := BeamcProofs.CertCheck.NoFresh.mapGet_shape_of_accepted
               R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc H.hs
               (F.fwd ci H.hs) H.iter H.event H.facts2 he hst hpair_ss

@@ -1441,7 +1441,12 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     (curZ : z.2.1.next_bar.val = z.2.1.next_pair.val)
     {bar} (hbT : ps'.bars.val[psT.bars.val.length]? = some bar)
     (hlen_bar : bar.results.val.length = ds.val.length + 1) :
-    (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∨
+    ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
+      ∃ (ss : Std.U32) (b0 k0 : Std.Usize), b0.val = b' ∧ k0.val = z.2.2.2.1.val ∧
+        (∀ px, X.cert.paths.val[pi.val]? = some px →
+          px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
+        certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
+          ok (some (b0, k0, false))) ∨
       (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = []) := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
@@ -1650,7 +1655,13 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     have hbar_len : res0.val.length = ds.val.length + 1 := by rwa [← hres_eq]
     have hres_eq_v : res0.val = v.val := by
       rw [heq_len0 (by rw [hlast0 v hv, hv_len, ← hbar_len, hres0_len]), hlast0 v hv]
-    exact .inl ⟨e, he, hst, by rw [he2, ← hres_eq_v, ← hres_eq]⟩
+    exact .inl ⟨⟨e, he, hst, by rw [he2, ← hres_eq_v, ← hres_eq]⟩,
+      z.2.1.step, b'', k'', by rw [eb], by rw [ek],
+      fun px hpx' => by
+        have hpx_eq : px = X.cert.paths.val[pi.val] :=
+          Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
+        rw [hpx_eq, ← hn, ← est]; exact hpz,
+      by rw [ho_sr, e_sr]⟩
 
 theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
@@ -1709,7 +1720,12 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
           (fl.isSome = true →
-            (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∨
+            ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
+              ∃ (ss : Std.U32) (b0 k0 : Std.Usize), b0.val = b ∧ k0.val = k ∧
+                (∀ px, X.cert.paths.val[pi.val]? = some px →
+                  px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
+                certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
+                  ok (some (b0, k0, false))) ∨
               (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = []))) ∧
         -- the paired source row at this barrier's index is `(b, k)`
         (∀ px ss b0 k0,
