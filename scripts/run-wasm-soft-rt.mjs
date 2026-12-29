@@ -31,6 +31,7 @@ let groups = new Set();
 const decoder = new TextDecoder();
 const { exports: wasm } = new WebAssembly.Instance(module, {
   beamrt_host: {
+    ...abi.NO_SOCKETS,
     monotonic_ms: () => clock,
     system_time_ms: () => clock,
     write(fd, ptr, len) {

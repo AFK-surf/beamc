@@ -879,6 +879,7 @@ jobs:
             --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
           gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
+          gate sockets python3 scripts/test-beamc-wasm-sockets.py --no-build
           gate on-load python3 scripts/test-beamc-on-load.py --no-build
           gate crypto python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam \
             --defer-soft-rt "$RUNNER_TEMP/crypto-soft-rt"

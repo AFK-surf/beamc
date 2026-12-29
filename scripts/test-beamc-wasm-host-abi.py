@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the reactor host ABI v2, seeded schedules and the driver's adaptive Wasm initial memory.
+"""Check the reactor host ABI, seeded schedules and the driver's adaptive Wasm initial memory.
 
 Runs crates/beamrt/tests/wasm/host_abi.erl on the reactor (host_abi.mjs) and on WASI,
 and schedule_seed.erl on the reactor under many seeds (schedule_seed.mjs),

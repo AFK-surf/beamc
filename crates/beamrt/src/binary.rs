@@ -322,6 +322,15 @@ impl RcBinary {
         Self::carrier(capacity, 0)
     }
 
+    /// The same without carriers: a `malloc`-backed binary.
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    pub(crate) fn carrier_buffer(capacity: usize) -> Option<*mut RcBinary> {
+        let rc = Self::alloc(capacity)?;
+        // SAFETY: just allocated, with one reference.
+        unsafe { Self::realloc(rc, 0) };
+        Some(rc)
+    }
+
     /// A carrier-backed binary with refcount 1: a run of at least `capacity` bytes (at least a
     /// page), `len` of them published (uninitialized; the caller writes them). `None` when
     /// the memory is not there.

@@ -74,6 +74,7 @@ function runReactor(scenario, stress) {
   }
   const imports = {
     beamrt_host: {
+      ...abi.NO_SOCKETS,
       monotonic_ms: () => now,
       system_time_ms: () => 1796804400000n + now,
       write(fd, ptr, len) {

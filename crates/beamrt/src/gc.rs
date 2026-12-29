@@ -2034,7 +2034,7 @@ fn collect_inner(
     p.heap.frag_chunks = 0;
     p.heap.overflow = HeapFrag::new();
     p.heap.survivors.clear();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     p.clear_removed_inet_cache();
     if spill_words > 0 {
         p.heap.survivors.push(spill);

@@ -56,13 +56,19 @@ pub mod gc;
 pub mod heap;
 #[cfg(not(target_arch = "wasm32"))]
 mod io_poller;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+#[path = "sys/wasm/io_poller.rs"]
+mod io_poller;
 pub mod mailbox;
 pub mod map;
 mod max_heap;
 #[cfg(not(target_arch = "wasm32"))]
 mod net;
-#[cfg(target_arch = "wasm32")]
+#[cfg(target_os = "wasi")]
 #[path = "sys/wasm/net.rs"]
+mod net;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+#[path = "sys/wasm/socket.rs"]
 mod net;
 pub mod nif;
 pub mod nif_bridge;

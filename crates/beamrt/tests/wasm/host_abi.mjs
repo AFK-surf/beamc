@@ -1,4 +1,4 @@
-// Host side of the reactor host ABI v2 test: drives host_abi.erl between steps.
+// Host side of the reactor host ABI test: drives host_abi.erl between steps.
 // node host_abi.mjs ABI.mjs reactor|wasi FILE.wasm
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { WASI } from 'node:wasi';
 const [abiPath, kind, file] = process.argv.slice(2);
 const {
   MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT, HOST_BUSY, STEP_ERROR,
-  HOST_ABI_VERSION, HOST_REASONS,
+  HOST_ABI_VERSION, HOST_REASONS, NO_SOCKETS,
 } = await import(pathToFileURL(abiPath));
 const module = new WebAssembly.Module(readFileSync(file));
 
@@ -22,8 +22,8 @@ if (kind === 'wasi') {
 assert.equal(kind, 'reactor');
 assert.deepEqual(
   WebAssembly.Module.imports(module).map(({ module, name }) => `${module}.${name}`).sort(),
-  ['monotonic_ms', 'port_closed', 'port_command', 'port_open', 'random_bytes', 'system_time_ms', 'write']
-    .map(name => `beamrt_host.${name}`),
+  ['monotonic_ms', 'port_closed', 'port_command', 'port_open', 'random_bytes', 'system_time_ms', 'write',
+    ...Object.keys(NO_SOCKETS)].map(name => `beamrt_host.${name}`).sort(),
 );
 
 const text = new TextDecoder('utf-8', { fatal: true });
@@ -68,6 +68,7 @@ function checkReentry() {
 
 ({ exports: wasm } = new WebAssembly.Instance(module, {
   beamrt_host: {
+    ...NO_SOCKETS,
     // One frozen sample per step for both clocks.
     monotonic_ms: () => clock,
     system_time_ms: () => 1796804400000n + clock,

@@ -2727,7 +2727,7 @@ fn reset_hibernating_process(p: &mut Process) {
     p.ctx.x_regs[1..].fill(Eterm::NIL.0);
     p.raw_trace.clear();
     p.roots.clear();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     p.clear_inet_cache();
     p.live_x = 1;
     p.trap = None;
@@ -3750,7 +3750,7 @@ pub fn send_external(dest: Eterm, build: impl FnOnce(&mut HeapFrag) -> Eterm) {
 /// `HeapFrag` or touching `SignalQueue`, whenever `p` uses on-heap mailbox data and has
 /// no queued inbound signals ahead of this message. Returns `false` if the caller must
 /// fall back to [`send_external`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn try_deliver_self_direct(
     p: &mut Process,
     build: impl FnOnce(&mut Process) -> Eterm,
@@ -3768,7 +3768,7 @@ pub(crate) fn try_deliver_self_direct(
 }
 
 /// Delivers a batch of ordinary messages sharing one `HeapFrag` to `dest` as a single signal.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn deliver_owned_batch(dest: Eterm, frag: HeapFrag, terms: Vec<Eterm>) {
     if terms.is_empty() {
         return;
@@ -3988,7 +3988,7 @@ pub(crate) fn port_down(pid: Eterm, reference: u64, reason: Eterm) {
     send_monitor_down(pid, reference, reason, false);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn demonitor_from_port(pid: Eterm, port: Eterm, ref_id: u64) {
     deliver_to_pid(
         pid.pid_id(),
@@ -4951,7 +4951,7 @@ pub(crate) struct ExitState {
     reason: OwnedTerm,
     table: Option<crate::ets::TableDrain>,
     ets_done: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     cancel_monitor: usize,
     link: usize,
     monitor: usize,
@@ -4995,7 +4995,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
     // with it, and a fault injected for it and not taken.
     disarm_recv_timer(p);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     p.clear_inet_cache();
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
@@ -5026,7 +5026,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         reason,
         table,
         ets_done: false,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_os = "wasi"))]
         cancel_monitor: 0,
         link: 0,
         monitor: 0,
@@ -5061,7 +5061,7 @@ impl ExitState {
         let me = p.pid();
         let reason = self.reason.term;
         // Cancel pending driver operations before watchers can receive DOWN.
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_os = "wasi"))]
         while *budget != 0 && self.cancel_monitor < p.monitors.len() {
             if let MonEntry::In {
                 ref_id, watcher, ..

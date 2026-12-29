@@ -370,6 +370,21 @@ pub extern "C" fn beamrt_wasm_set_schedule_seed(seed: u64) -> i32 {
     HOST_OK
 }
 
+/// `beamrt_wasm_socket_ready(fd, events)`: a socket the runtime watches (`socket_watch`) is
+/// ready. The next step runs the driver.
+#[cfg(not(target_os = "wasi"))]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_socket_ready(fd: i32, events: i32) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    if !INITIALIZED.get() || exit_status().is_some() {
+        return HOST_ERROR;
+    }
+    crate::io_poller::host_ready(fd, events);
+    HOST_OK
+}
+
 /// A buffer `beamrt_wasm_alloc` handed to the host: `len` bytes asked for, in a zeroed system
 /// allocation of `layout` (at least one byte).
 struct HostBuffer {

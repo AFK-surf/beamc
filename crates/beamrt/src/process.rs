@@ -819,7 +819,7 @@ pub struct Process {
     pub(crate) literal_sweep_requested: bool,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     pub(crate) inet_cache: [(u64, Option<Arc<crate::net::prim_inet::Driver>>); 2],
 }
 
@@ -1024,19 +1024,19 @@ impl Process {
             long_message_queue: None,
             literal_borrower: false,
             literal_sweep_requested: false,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(target_os = "wasi"))]
             inet_cache: [(0, None), (0, None)],
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     #[inline]
     pub(crate) fn clear_inet_cache(&mut self) {
         self.inet_cache[0] = (0, None);
         self.inet_cache[1] = (0, None);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     #[inline]
     pub(crate) fn clear_removed_inet_cache(&mut self) {
         for slot in &mut self.inet_cache {

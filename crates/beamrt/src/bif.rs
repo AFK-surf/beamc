@@ -108,7 +108,7 @@ impl Exc {
     ///
     /// Contract: callers returning `Exc::fallback()` must not allocate on the process
     /// heap / trigger GC and must leave `p.ctx.x_regs[0..arity]` unmodified.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     pub(crate) fn fallback() -> Exc {
         Exc {
             class: EXC_FALLBACK,

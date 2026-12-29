@@ -5,6 +5,8 @@
 use super::inet_iodata::{Iodata, PACKED_BYTES, VECTOR_COUNT};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::inet_sendfile::{self, Status as SendfileStatus, Step as SendfileStep};
+#[cfg(target_arch = "wasm32")]
+use super::libc;
 use super::{errno, would_block, Address, SocketFd};
 use crate::bif::Exc;
 use crate::dist::etf;
@@ -17,6 +19,7 @@ use crate::{scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, IoSlice};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+#[cfg(not(target_arch = "wasm32"))]
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -72,9 +75,19 @@ enum PortExit {
     Flushing(Arc<Driver>),
 }
 
+impl PortExit {
+    fn run(self) {
+        match self {
+            Self::Port(port, serial, reason) => crate::port::driver_exit(port, serial, reason),
+            Self::Flushing(driver) => driver.close(),
+        }
+    }
+}
+
 /// The ports to end after an active close with `exit_on_close`: ended by one long-lived
 /// thread, off the driver's locks. `None` if it could not start (the drivers then only
 /// answer as closed ports).
+#[cfg(not(target_arch = "wasm32"))]
 fn port_exits() -> Option<&'static std::sync::mpsc::Sender<PortExit>> {
     static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<PortExit>>> = std::sync::OnceLock::new();
     EXITS
@@ -84,18 +97,55 @@ fn port_exits() -> Option<&'static std::sync::mpsc::Sender<PortExit>> {
                 .name("inet-exit".into())
                 .spawn(move || {
                     for exit in rx {
-                        match exit {
-                            PortExit::Port(port, serial, reason) => {
-                                crate::port::driver_exit(port, serial, reason)
-                            }
-                            PortExit::Flushing(driver) => driver.close(),
-                        }
+                        exit.run();
                     }
                 })
                 .ok()
                 .map(|_| tx)
         })
         .as_ref()
+}
+
+/// The ports to end after an active close with `exit_on_close`: ended by the scheduler loop
+/// ([`run_port_exits`]), off the driver's locks.
+#[cfg(target_arch = "wasm32")]
+struct PortExits(Mutex<VecDeque<PortExit>>);
+
+#[cfg(target_arch = "wasm32")]
+static PORT_EXITS: PortExits = PortExits(Mutex::new(VecDeque::new()));
+
+#[cfg(target_arch = "wasm32")]
+impl PortExits {
+    fn queue(&self) -> MutexGuard<'_, VecDeque<PortExit>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn send(&self, exit: PortExit) -> std::result::Result<(), PortExit> {
+        self.queue().push_back(exit);
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn port_exits() -> Option<&'static PortExits> {
+    Some(&PORT_EXITS)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn run_port_exits() {
+    loop {
+        let exit = PORT_EXITS.queue().pop_front();
+        let Some(exit) = exit else { break };
+        exit.run();
+    }
+}
+
+/// From this length on, a passive raw `recv(N)` reads into the binary it returns.
+fn fill_min() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::sys::memory::binary_carriers().page();
+    #[cfg(target_arch = "wasm32")]
+    65_536
 }
 const PACKET_SIZE: u8 = 32;
 /// `INET_LOPT_BUFFER`.
@@ -2396,7 +2446,7 @@ impl Driver {
                     if st.fd.is_none() {
                         break;
                     }
-                    if let Some(want) = st.fill_length(crate::sys::memory::binary_carriers().page()) {
+                    if let Some(want) = st.fill_length(fill_min()) {
                         match self.pump_fill(st, want, read_limit, caller_proc.as_deref_mut(), &mut batch_owner) {
                             FillRead::More => continue,
                             FillRead::Stop => break,
@@ -2626,7 +2676,7 @@ impl Driver {
     ) {
         // A fill that the pending recv still reads into stays a fill (its bytes are the head
         // of that recv's reply, nothing to deliver yet); any other fill is unread input now.
-        let page = crate::sys::memory::binary_carriers().page();
+        let page = fill_min();
         if st.fill.as_ref().is_some_and(|f| st.fill_length(page) == Some(f.want)) {
             return;
         }
@@ -4365,7 +4415,7 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         5 => (libc::SOL_SOCKET, libc::SO_OOBINLINE),
         SNDBUF => (libc::SOL_SOCKET, libc::SO_SNDBUF),
         RCVBUF => (libc::SOL_SOCKET, libc::SO_RCVBUF),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
         8 => (libc::SOL_SOCKET, libc::SO_PRIORITY),
         9 => (libc::IPPROTO_IP, libc::IP_TOS),
         10 => (libc::IPPROTO_TCP, libc::TCP_NODELAY),
@@ -4382,13 +4432,13 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         47 => (libc::IPPROTO_IP, libc::IP_RECVTTL),
         #[cfg(target_os = "openbsd")]
         47 => (libc::IPPROTO_IP, super::OPENBSD_IP_RECVTTL),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_arch = "wasm32"))]
         51 => (libc::IPPROTO_TCP, libc::TCP_KEEPCNT),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
         52 => (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE),
         #[cfg(target_os = "macos")]
         52 => (libc::IPPROTO_TCP, libc::TCP_KEEPALIVE),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_arch = "wasm32"))]
         53 => (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL),
         _ => return None,
     })

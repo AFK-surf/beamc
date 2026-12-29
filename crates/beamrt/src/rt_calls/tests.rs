@@ -1155,6 +1155,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("net/mod.rs", "ENTRY FUNCS", FIXED),
     ("net/prim_inet.rs", "NEXT_DRIVER_SERIAL", WORD),
     ("net/prim_inet.rs", "EXITS", Inside("the way to the thread that ends ports: a port that ends is an item")),
+    ("net/prim_inet.rs", "PORT_EXITS", Inside("Wasm only")),
     ("net/prim_inet.rs", "TCP_READ_BUF TCP_SEND_VEC", CACHE),
     ("net/prim_socket.rs", "REGISTRY", InWorld("sockets")),
     ("net/prim_socket.rs", "USE_REGISTRY", WORD),

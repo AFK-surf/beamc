@@ -13,11 +13,17 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod inet_gethost;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+#[path = "sys/wasm/inet_gethost.rs"]
+mod inet_gethost;
+#[cfg(not(target_os = "wasi"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod inet_gethost_protocol;
 mod ram_file;
 
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 use crate::net::prim_inet::{Driver, Protocol};
 use crate::process::Process;
 use crate::scheduler;
@@ -189,7 +195,7 @@ struct PortState {
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     host_queue: HostQueue,
     /// The port is the name resolver program of the executable's own release tree.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     resolver: Option<inet_gethost::Resolver>,
 }
 
@@ -221,7 +227,7 @@ impl PortState {
             host: false,
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             host_queue: HostQueue::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(target_os = "wasi"))]
             resolver: None,
         }
     }
@@ -236,7 +242,7 @@ pub struct Port {
     /// unset / non-immediate / closed (falls back to `st`). Updated only while holding `st`.
     data_immed: AtomicU64,
     opts: PortOpts,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     inet: Option<Arc<Driver>>,
     st: Mutex<PortState>,
     /// Serialises whole `port_command` writes of an `{fd, In, Out}` port.
@@ -257,7 +263,7 @@ type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, { PORT_SHARDS.trailing_zero
 
 struct PortSlot {
     port: Arc<Port>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     inet: Option<Arc<Driver>>,
 }
 
@@ -293,7 +299,7 @@ impl PortShardMap {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     #[inline]
     fn get_inet(&self, id: u64) -> Option<Arc<Driver>> {
         if let Some(slot) = Self::direct_slot(id) {
@@ -311,11 +317,11 @@ impl PortShardMap {
             if slot >= self.direct.len() {
                 self.direct.resize_with(slot + 1, || None);
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(target_os = "wasi"))]
             let inet = port.inet.clone();
             let entry = PortSlot {
                 port,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(target_os = "wasi"))]
                 inet,
             };
             if self.direct[slot].replace(entry).is_none() {
@@ -418,7 +424,7 @@ impl PortTable {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_os = "wasi"))]
         if let Some(port) = removed {
             if let Some(inet) = &port.inet {
                 inet.mark_port_removed();
@@ -506,7 +512,7 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
 /// cloning/dropping the outer `Arc<Port>` (which shares a cache line with `bytes_in`/`bytes_out`).
 /// Releases the shard read lock before returning so callers never hold a shard lock across I/O
 /// or `Driver` internal mutexes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 #[inline]
 pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
     if !port.is_local_port() {
@@ -523,7 +529,7 @@ pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
 /// Invokes `f` with the `inet` [`Driver`] for `port`, consulting `p.inet_cache` first to
 /// bypass `PortShard` RwLock acquisition and `Arc<Driver>` refcount traffic on steady-state
 /// socket operations. Invalidated lock-free on `PortTable::remove()`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 #[inline]
 pub(crate) fn with_inet_driver_cached<R>(
     p: &mut Process,
@@ -742,8 +748,11 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         } else if k == a("args") || k == a("arg0") || k == a("cd") || k == a("env") {
             #[cfg(not(target_arch = "wasm32"))]
             spawn.parse(k, v)?;
+            // No program runs here, but the reactor serves `inet_gethost` (below).
             #[cfg(target_arch = "wasm32")]
-            return Err(unsupported());
+            if kind != a("spawn_executable") {
+                return Err(unsupported());
+            }
         } else if k == a("parallelism") {
             if !v.is_boolean() {
                 return Err(badopt());
@@ -802,9 +811,18 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
             }
             return open_host(p, o, target);
         }
+        #[cfg(not(target_os = "wasi"))]
+        if spawn_driver {
+            return open_inet(p, &target);
+        }
+        #[cfg(not(target_os = "wasi"))]
+        if kind == a("spawn_executable") && is_inet_gethost(&target) {
+            return Ok(open_inet_gethost(p, o, target, |_| inet_gethost::Resolver));
+        }
         // No driver is linked in here (ram_file is answered above), and OTP raises
         // `badarg` for a driver it does not have (`erts_open_driver`, `erts/emulator/beam/io.c`):
         // `prim_inet:open/6` turns that into `{error, eprotonosupport}`.
+        #[cfg(target_os = "wasi")]
         if spawn_driver {
             return Err(Exc::badarg());
         }
@@ -884,25 +902,13 @@ fn open_native_port(
         stderr_to_stdout,
     } = spawn;
     if kind == a("spawn_driver") {
-        let protocol = match target.as_str() {
-            "tcp_inet" => Protocol::Tcp,
-            "udp_inet" => Protocol::Udp,
-            _ => return Err(Exc::badarg()),
-        };
-        let owner = p.pid();
-        let pt = insert_inet(owner, |tag| Driver::new(tag, owner, protocol));
-        p.add_link(pt, None);
-        p.ports.push(pt.port_id());
-        return Ok(pt);
+        return open_inet(p, &target);
     }
     // A release on disk has helper programs beside the emulator. The executable's own
     // release tree has none: the one the kernel application cannot do without, its name
     // resolver, is served by the runtime itself.
-    if kind == a("spawn_executable")
-        && crate::code_reg::embedded_path(target.as_bytes()).as_deref()
-            == Some(inet_gethost::PROGRAM)
-    {
-        return Ok(open_inet_gethost(p, o, target, &args));
+    if kind == a("spawn_executable") && is_inet_gethost(&target) {
+        return Ok(open_inet_gethost(p, o, target, |tag| threaded_resolver(tag, &args)));
     }
     let mut cmd = if kind == a("spawn_executable") {
         // Like OTP, report a missing / non-executable program from `open_port` itself.
@@ -1002,7 +1008,7 @@ fn open_fd_port(
         bytes_out: AtomicU64::new(0),
         data_immed: AtomicU64::new(0),
         opts: o,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_os = "wasi"))]
         inet: None,
         st: Mutex::new(PortState {
             fd_out,
@@ -1049,7 +1055,7 @@ fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
         bytes_out: AtomicU64::new(0),
         data_immed: AtomicU64::new(0),
         opts,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_os = "wasi"))]
         inet: None,
         st: Mutex::new(PortState {
             ram_file: Some(Box::default()),
@@ -1104,6 +1110,7 @@ fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Result<Eterm,
         bytes_out: AtomicU64::new(0),
         data_immed: AtomicU64::new(0),
         opts,
+        inet: None,
         st: Mutex::new(PortState {
             host: true,
             ..PortState::new(p.pid())
@@ -1455,25 +1462,26 @@ pub(crate) fn host_exit(tag: Eterm, code: i32) -> bool {
     true
 }
 
-/// Opens the built-in `inet_gethost`: requests are answered on its worker threads, which
-/// send the owner `{Port, {data, Reply}}` as the program's output would be delivered.
-#[cfg(not(target_arch = "wasm32"))]
-fn open_inet_gethost(p: &mut Process, opts: PortOpts, name: String, args: &[String]) -> Eterm {
+/// Is `path` the name resolver program of the executable's own release tree?
+#[cfg(not(target_os = "wasi"))]
+fn is_inet_gethost(path: &str) -> bool {
+    crate::code_reg::embedded_path(path.as_bytes()).as_deref()
+        == Some(inet_gethost_protocol::PROGRAM)
+}
+
+/// Opens the built-in `inet_gethost`. Natively its worker threads answer the requests: they send
+/// the owner `{Port, {data, Reply}}` as the program's output would be delivered.
+#[cfg(not(target_os = "wasi"))]
+fn open_inet_gethost(
+    p: &mut Process,
+    opts: PortOpts,
+    name: String,
+    resolver: impl FnOnce(Eterm) -> inet_gethost::Resolver,
+) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
     let tag = Eterm::from_port(id);
-    let reply = move |packet: Vec<u8>| {
-        let Some(port) = get(tag) else { return };
-        let owner = {
-            let st = port.st.lock().unwrap_or_else(|e| e.into_inner());
-            if st.closed {
-                return;
-            }
-            st.owner
-        };
-        deliver_data(&port, owner, &packet);
-    };
-    let resolver = inet_gethost::Resolver::new(inet_gethost::workers(args), Box::new(reply));
+    let resolver = resolver(tag);
     let port = Arc::new(Port {
         id,
         name,
@@ -1494,7 +1502,39 @@ fn open_inet_gethost(p: &mut Process, opts: PortOpts, name: String, args: &[Stri
     tag
 }
 
+/// The resolver whose workers reply through the port `tag`.
 #[cfg(not(target_arch = "wasm32"))]
+fn threaded_resolver(tag: Eterm, args: &[String]) -> inet_gethost::Resolver {
+    let reply = move |packet: Vec<u8>| {
+        let Some(port) = get(tag) else { return };
+        let owner = {
+            let st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+            if st.closed {
+                return;
+            }
+            st.owner
+        };
+        deliver_data(&port, owner, &packet);
+    };
+    inet_gethost::Resolver::new(inet_gethost::workers(args), Box::new(reply))
+}
+
+/// `open_port({spawn_driver, "tcp_inet" | "udp_inet"}, _)`: a socket of `prim_inet`.
+#[cfg(not(target_os = "wasi"))]
+fn open_inet(p: &mut Process, driver: &str) -> Result<Eterm, Exc> {
+    let protocol = match driver {
+        "tcp_inet" => Protocol::Tcp,
+        "udp_inet" => Protocol::Udp,
+        _ => return Err(Exc::badarg()),
+    };
+    let owner = p.pid();
+    let pt = insert_inet(owner, |tag| Driver::new(tag, owner, protocol));
+    p.add_link(pt, None);
+    p.ports.push(pt.port_id());
+    Ok(pt)
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
@@ -1516,7 +1556,7 @@ fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
 }
 
 /// An accepted socket is created on the I/O thread on behalf of the acceptor.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn accept_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Option<Eterm> {
     let proc = scheduler::lookup(owner.pid_id())?;
     let port = insert_inet(owner, init);
@@ -1530,7 +1570,7 @@ pub(crate) fn accept_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>)
     Some(port)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn port_control(
     p: &mut Process,
     port: Eterm,
@@ -1573,7 +1613,7 @@ fn unsupported() -> Exc {
     Exc::error(crate::atom!("enotsup"))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(target_os = "wasi")]
 pub(crate) fn port_control(_: &mut Process, _: Eterm, _: Eterm, _: Eterm) -> BifResult {
     Err(unsupported())
 }
@@ -1583,7 +1623,7 @@ pub(crate) fn port_control(_: &mut Process, _: Eterm, _: Eterm, _: Eterm) -> Bif
 /// Returns `None` on nested iolists, binaries, improper lists, out-of-range integers, or overflow
 /// so the caller falls back to `flatten_iolist` (which preserves exact error semantics).
 #[inline]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 fn try_flatten_small_bytelist(mut term: Eterm, out: &mut [u8]) -> Option<usize> {
     let mut len = 0;
     while term.is_cons() {
@@ -1920,7 +1960,7 @@ fn enqueue_command(
     nosuspend: bool,
     connected: Option<Eterm>,
 ) -> Result<bool, Exc> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     if let Some(driver) = &port.inet {
         let _ = connected;
         return driver.command_with_proc(sender, caller, data, nosuspend);
@@ -1948,7 +1988,7 @@ fn enqueue_command(
         }
         return Ok(true);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     if let Some(resolver) = &mut st.resolver {
         // The port's packet framing is between it and the program: a request is one packet.
         port.bytes_out
@@ -2097,7 +2137,7 @@ pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc>
         return Err(Exc::badarg());
     }
     st.owner = pid;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     if let Some(inet) = &pt.inet {
         inet.change_owner(pid);
     }
@@ -2157,7 +2197,7 @@ pub fn port_message(
             }
             let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
             st.owner = v;
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(target_os = "wasi"))]
             if let Some(inet) = &pt.inet {
                 inet.change_owner(v);
             }
@@ -2242,7 +2282,7 @@ fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
 /// The driver ends its port (ERTS `driver_exit`), e.g. a TCP socket with `exit_on_close`
 /// after its peer closed in active mode. `serial` names the driver that asks: a port number
 /// reused by a newer port is left alone.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
         if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
@@ -2376,7 +2416,7 @@ fn close_with(
     // ERTS `erts_deliver_port_exit`: for any reason but `kill`, a TCP port with output
     // queued writes it out before its descriptor closes (`flush_port`); its links and
     // monitors are told now, as below.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(target_os = "wasi"))]
     if let Some(inet) = &pt.inet {
         if raw_reason == Eterm::KILL || !inet.flush_then_close() {
             inet.close();
@@ -2943,7 +2983,7 @@ mod tests {
             bytes_out: AtomicU64::new(0),
             data_immed: AtomicU64::new(0),
             opts: PortOpts::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(target_os = "wasi"))]
             inet: None,
             st: Mutex::new(PortState {
                 links: Vec::new(),
@@ -2980,7 +3020,7 @@ mod tests {
                 bytes_out: AtomicU64::new(0),
                 data_immed: AtomicU64::new(0),
                 opts: PortOpts::default(),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(target_os = "wasi"))]
                 inet: None,
                 st: Mutex::new(PortState {
                     links: Vec::new(),

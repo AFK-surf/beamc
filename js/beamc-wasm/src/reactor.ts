@@ -2,7 +2,7 @@
 // macrotasks. It knows host ports only through the HostDriver interface.
 
 import {
-  EXITED, FATAL_BLOCK_BYTES, FATAL_FIELDS, FATAL_INTERNAL_ERROR, FATAL_OUT_OF_MEMORY, FATAL_MAGIC, HOST_ABI_VERSION, HOST_BUSY, HOST_OK, HOST_REASONS, IDLE,
+  EPROTONOSUPPORT, EXITED, FATAL_BLOCK_BYTES, FATAL_FIELDS, FATAL_INTERNAL_ERROR, FATAL_OUT_OF_MEMORY, FATAL_MAGIC, HOST_ABI_VERSION, HOST_BUSY, HOST_OK, HOST_REASONS, HOST_SOCKETS, IDLE,
   MORE_WORK, RANDOM_CHUNK, STEP_ERROR,
   WAIT_TIMER, isPortReason, type PortEnd, type PortReason, type Term,
 } from './abi.js';
@@ -376,6 +376,7 @@ class ReactorCore<Env> implements Reactor<Env> {
         }
       };
     return {
+      ...Object.fromEntries(HOST_SOCKETS.map((name) => [name, () => -EPROTONOSUPPORT])),
       monotonic_ms: () => this.#clock,
       system_time_ms: () => this.#wall,
       write: guard(-1, (fd: number, ptr: number, len: number) => {

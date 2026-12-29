@@ -22,7 +22,13 @@ fn main() {
                 STRESS_REDS: {STRESS_REDS}, STRESS_STACK: {STRESS_STACK},
                 HOST_ABI_VERSION: {HOST_ABI_VERSION},
                 FATAL_MAGIC: {FATAL_MAGIC}, FATAL_OUT_OF_MEMORY: {FATAL_OUT_OF_MEMORY}
-            }};\nexport const HOST_REASONS = Object.freeze({reasons});\n",
+            }};\nexport const HOST_REASONS = Object.freeze({reasons});
+/** The socket imports of a host without a network: `socket_open` answers `EPROTONOSUPPORT`. */
+export const NO_SOCKETS = Object.freeze({no_sockets});\n",
+            no_sockets = format!(
+                "{{{}}}",
+                HOST_SOCKETS.map(|name| format!("{name}: () => -66")).join(", ")
+            ),
             reasons = format!(
                 "{{{}}}",
                 HostReason::ALL

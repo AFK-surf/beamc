@@ -416,12 +416,12 @@ pub(crate) fn message_queue_changed(p: &mut Process) {
 }
 
 #[inline]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn port_enabled() -> bool {
     interested(PORT)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "wasi"))]
 pub(crate) fn port_backpressure(pid: Eterm, port: Eterm) {
     if let Some(monitor) = monitor(pid).filter(|monitor| monitor.options.busy_port) {
         monitor.notify(pid, atom!("busy_port"), |_| port);

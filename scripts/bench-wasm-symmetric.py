@@ -81,6 +81,9 @@ function run(name, arg, capture) {
       }
       return len;
     },
+    // No network: every socket import answers EPROTONOSUPPORT.
+    ...Object.fromEntries(WebAssembly.Module.imports(MODULES[name])
+      .filter(({ name }) => name.startsWith("socket_")).map(({ name }) => [name, () => -66])),
     port_open() { return 4; }, port_command() { return 1; }, port_closed() {},
     random_bytes(ptr, len) {
       crypto.getRandomValues(new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0));

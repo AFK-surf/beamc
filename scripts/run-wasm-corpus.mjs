@@ -60,6 +60,7 @@ async function run(params, stdin, stdout, stderr) {
     let wall = 0n;
     ({ exports: wasm } = new WebAssembly.Instance(module, {
       beamrt_host: {
+        ...abi.NO_SOCKETS,
         monotonic_ms: () => clock,
         system_time_ms: () => wall,
         write(fd, ptr, len) {

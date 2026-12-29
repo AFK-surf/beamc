@@ -49,6 +49,8 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             return StepResult::exited(0);
         }
         sched.run_controls();
+        #[cfg(not(target_os = "wasi"))]
+        crate::io_poller::run(runtime.now_ms());
         // Fired timers are work of this step, charged at `TIMER_FIRE_REDS` each. With
         // processes runnable they get at most half of what is left, so both go forward in
         // every step: OTP bumps one batch of timers per scheduled process slice.
@@ -72,7 +74,10 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             if crate::port::host_ports_pending() {
                 return StepResult::more_work();
             }
-            if let Some(deadline) = sched.next_live_timer(runtime) {
+            let deadline = sched.next_live_timer(runtime);
+            #[cfg(not(target_os = "wasi"))]
+            let deadline = deadline.into_iter().chain(crate::io_poller::next_deadline()).min();
+            if let Some(deadline) = deadline {
                 return StepResult::wait_timer(deadline.saturating_sub(runtime.now_ms()));
             }
             heap::release_idle_large_blocks();

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const [abiPath, file] = process.argv.slice(2);
-const { MORE_WORK, WAIT_TIMER, EXITED, HOST_OK, HOST_REENTRANT } = await import(pathToFileURL(abiPath));
+const { MORE_WORK, WAIT_TIMER, EXITED, HOST_OK, HOST_REENTRANT, NO_SOCKETS } = await import(pathToFileURL(abiPath));
 const module = new WebAssembly.Module(readFileSync(file));
 const SEEDS = 60;
 
@@ -19,6 +19,7 @@ function run(name, seed) {
   const view = (ptr, len) => new Uint8Array(wasm.memory.buffer, ptr, len);
   ({ exports: wasm } = new WebAssembly.Instance(module, {
     beamrt_host: {
+      ...NO_SOCKETS,
       monotonic_ms: () => now,
       system_time_ms: () => 1796804400000n + now,
       write(fd, ptr, len) {

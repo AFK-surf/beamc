@@ -1,8 +1,8 @@
-// Host ABI v2 constants. Each value mirrors crates/beamc-wasm-abi/src/lib.rs, and
+// Host ABI constants. Each value mirrors crates/beamc-wasm-abi/src/lib.rs, and
 // crates/beamc-wasm-abi/tests/js_constants.rs fails if the two disagree.
 
 /** The reactor host ABI this package drives (`beamrt_wasm_abi_version`). */
-export const HOST_ABI_VERSION = 2;
+export const HOST_ABI_VERSION = 3;
 
 export const HOST_OK = 0;
 export const HOST_ERROR = -1;
@@ -34,6 +34,18 @@ export const FATAL_OUT_OF_MEMORY = 1;
 export const FATAL_INTERNAL_ERROR = 2;
 export const FATAL_BLOCK_BYTES = 16;
 export const FATAL_FIELDS = Object.freeze({ magic: 0, kind: 4, requested: 8, memory: 12 } as const);
+
+/**
+ * The runtime's `inet` driver. This package gives the guest no sockets of its own: every one of
+ * them answers `EPROTONOSUPPORT` (the WASI errno), so `gen_tcp` and `gen_udp` return
+ * `{error, eprotonosupport}`. Programs reach the network through host ports.
+ */
+export const HOST_SOCKETS = Object.freeze([
+  'socket_lookup', 'socket_open', 'socket_bind', 'socket_listen', 'socket_accept', 'socket_connect',
+  'socket_connect_result', 'socket_name', 'socket_send', 'socket_recv', 'socket_shutdown',
+  'socket_watch', 'socket_close',
+] as const);
+export const EPROTONOSUPPORT = 66;
 
 /** The runtime asks `random_bytes` for at most this many bytes per call. */
 export const RANDOM_CHUNK = 65536;

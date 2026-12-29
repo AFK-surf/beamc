@@ -21,6 +21,7 @@ function instantiateReactor(module, random, write) {
   const clock = { now: 0n };
   ({ exports: wasm } = new WebAssembly.Instance(module, {
     beamrt_host: {
+      ...abi.NO_SOCKETS,
       monotonic_ms: () => clock.now,
       system_time_ms: () => clock.now,
       write: (fd, ptr, len) => write(fd, new Uint8Array(wasm.memory.buffer, ptr, len)),

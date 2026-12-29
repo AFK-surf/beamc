@@ -47,6 +47,17 @@ fn scalar_constants_match() {
 }
 
 #[test]
+fn socket_imports_match() {
+    let list = ABI_TS
+        .split("export const HOST_SOCKETS = Object.freeze([")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .expect("abi.ts lacks HOST_SOCKETS");
+    let names: Vec<&str> = list.split(',').map(|name| name.trim().trim_matches('\'')).filter(|name| !name.is_empty()).collect();
+    assert_eq!(names, HOST_SOCKETS);
+}
+
+#[test]
 fn reason_table_matches() {
     let expected: Vec<(String, i64)> = HostReason::ALL
         .iter()

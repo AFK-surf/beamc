@@ -395,7 +395,7 @@ const _: () = {
 };
 
 /// Reactor host ABI version, returned by [`SYM_ABI_VERSION`].
-pub const HOST_ABI_VERSION: i32 = 2;
+pub const HOST_ABI_VERSION: i32 = 3;
 /// Reactor export `() -> i32` returning [`HOST_ABI_VERSION`].
 pub const SYM_ABI_VERSION: &str = "beamrt_wasm_abi_version";
 /// Reactor export `(port: i64, reason: i32) -> i32`. Called between steps, it
@@ -426,6 +426,34 @@ pub const HOST_PORT_CLOSED: &str = "port_closed";
 /// Reactor import `(ptr: i32, len: i32) -> i32` filling the range with
 /// cryptographically secure random bytes. A nonzero result is a failure.
 pub const HOST_RANDOM_BYTES: &str = "random_bytes";
+
+/// Reactor export `(fd: i32, events: i32) -> i32`. Called between steps, it reports that a
+/// socket is ready for what the runtime watches it for ([`HOST_SOCKET_WATCH`]).
+pub const SYM_SOCKET_READY: &str = "beamrt_wasm_socket_ready";
+/// Reactor imports of the `inet` driver, answering a count or descriptor, or a negated errno
+/// (the WASI numbers).
+pub const HOST_SOCKETS: [&str; 13] = [
+    "socket_lookup",
+    "socket_open",
+    "socket_bind",
+    "socket_listen",
+    "socket_accept",
+    "socket_connect",
+    "socket_connect_result",
+    "socket_name",
+    "socket_send",
+    "socket_recv",
+    "socket_shutdown",
+    HOST_SOCKET_WATCH,
+    "socket_close",
+];
+/// Reactor import `(fd: i32, events: i32)`: the mask replaces what the runtime waits for.
+pub const HOST_SOCKET_WATCH: &str = "socket_watch";
+pub const SOCKET_READABLE: i32 = 1;
+pub const SOCKET_WRITABLE: i32 = 2;
+/// An address given to or taken from the socket imports: the family (4 or 6), the port and the
+/// IP address in network order (7 bytes for IPv4).
+pub const SOCKET_ADDRESS_BYTES: usize = 19;
 
 /// Reasons exchanged by `port_open` and `beamrt_wasm_port_exit`. The guest
 /// sees the atom of the same name. Unknown codes mean `eio`.

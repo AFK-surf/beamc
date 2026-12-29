@@ -260,7 +260,7 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       } catch (caught) {
         error = caught;
       }
-      check(/host ABI 1, but @beamc\/wasm needs 2/.test(error?.message), `got ${error}`);
+      check(/host ABI 1, but @beamc\/wasm needs 3/.test(error?.message), `got ${error}`);
     },
 
     async 'env is injected before init and set between steps'() {

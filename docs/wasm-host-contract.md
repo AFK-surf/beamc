@@ -10,7 +10,7 @@ and an RPC driver. This document describes the underlying ABI.
 
 ## Imports
 
-This is host ABI version 2. The module imports these functions from `beamrt_host`. In
+This is host ABI version 3. The module imports these functions from `beamrt_host`. In
 JavaScript, Wasm `i64` arguments and results are `BigInt` values. Every reactor module imports
 all of them. Imports run synchronously inside `step`.
 
@@ -23,6 +23,7 @@ all of them. Imports run synchronously inside `step`.
 | `port_command(port: i64, ptr: i32, len: i32) -> i32` | Accept an outgoing host-port packet. Return 0 to take it, 1 (`HOST_BUSY`) to take none of it for now, or any other value to refuse it for good, which raises `eio` in the guest. See [Busy ports](#busy-ports). |
 | `port_closed(port: i64)` | The guest closed an admitted port, with `port_close/1`, `{Port, close}`, `exit(Port, Reason)` or the exit of its owner or a linked process. Called once per port, after the port's last `port_command`. A close by `beamrt_wasm_port_exit` is not reported. When the VM exits or traps, the runtime does not report each open port. |
 | `random_bytes(ptr: i32, len: i32) -> i32` | Fill the range with cryptographically secure random bytes and return 0, or return nonzero on failure. The runtime asks for at most 65,536 bytes per call, the `crypto.getRandomValues` limit. `crypto:strong_rand_bytes/1` raises `error:low_entropy` on failure. |
+| `socket_*` | Functions behind `gen_tcp`, `gen_udp` and name lookups. See [Sockets](#sockets). A host without a network answers -66 to `socket_open`, and the guest gets `{error, eprotonosupport}`. |
 
 Sample both clocks once when a step starts and return the same values until it returns.
 Byte ranges passed to imports are valid for the call. Copy them before returning if the host
@@ -56,13 +57,14 @@ Reason codes are defined by `beamc_wasm_abi::HostReason`. The guest sees the ato
 | `beamrt_wasm_alloc(len: i32) -> i32` | Allocate a guest-owned host buffer. Zero means allocation failed. |
 | `beamrt_wasm_deliver(dest: i64, ptr: i32, len: i32) -> i32` | Copy bytes from an allocated buffer into the target's mailbox, or deliver them through a host port. The zero pointer is also valid for an empty payload. |
 | `beamrt_wasm_free(ptr: i32, len: i32) -> i32` | Release that host buffer with the length originally passed to `alloc`. |
-| `beamrt_wasm_abi_version() -> i32` | Return the host ABI version, 2. Check it before `init` to reject an older runtime. |
+| `beamrt_wasm_abi_version() -> i32` | Return the host ABI version, 3. Check it before `init` to reject an older runtime. |
 | `beamrt_wasm_port_exit(port: i64, reason: i32) -> i32` | End an open host port with a reason code. 0 is a normal ERTS `driver_exit`: the owner leaves the port's links first, so it gets no exit signal even when it traps exits, while other linked processes and monitors are notified with `normal`. Other codes are a `driver_failure_posix`: links get an exit signal with the reason, which ends an owner that does not trap exits, and monitors get `DOWN`. The host does not receive `port_closed`. Returns -1 for an unknown or closed port. |
 | `beamrt_wasm_setenv(ptr: i32, key_len: i32, value_len: i32) -> i32` | Set an environment variable read by `os:getenv/0,1,2` and `os:env/0`. `ptr` is the start of an allocated buffer holding the key followed by the value. A `value_len` of -1 unsets the key. The key must be nonempty without `=`, and both must be UTF-8 without NUL. Valid before and after `init` and between steps. |
 | `beamrt_wasm_set_schedule_seed(seed: i64) -> i32` | Optional; on the reactor and on WASI. Seed the scheduler's choices (see "Seeded schedules"). Zero restores the default order. Call it before `init` or between steps. |
+| `beamrt_wasm_socket_ready(fd: i32, events: i32) -> i32` | Report between steps that a socket is ready (see [Sockets](#sockets)). |
 | `beamrt_wasm_fatal() -> i32` | Optional; on the reactor and on WASI. After any export throws (`step`, `_start`, or any other), call it once: it returns the address of four little-endian `u32`s, `magic`, `kind`, `requested` and `memory`. A `magic` of `0xBEA7FA7A` means the runtime ended the instance on purpose, for the reason in `kind` (see "Memory and Durable Objects"), a panic of the runtime included (kind 2); any other value is an unknown trap: one without a valid fatal block, such as a trap in code outside the Rust runtime (a NIF's `unreachable`, say). A program linked before this export has none: treat its traps as unknown. Call no other export afterwards. |
 
-The status codes for `deliver`, `free`, `port_exit`, `setenv` and `set_schedule_seed` are 0 for success, -1 for
+The status codes for `deliver`, `free`, `port_exit`, `setenv`, `socket_ready` and `set_schedule_seed` are 0 for success, -1 for
 invalid input or runtime state, and -2 for reentrant use. Call `port_exit` and `setenv`
 between steps. Variables set before `init` are visible to the guest's first step. On the
 reactor, the environment starts empty and lives in the instance: `os:putenv/2` returns `true`
@@ -148,6 +150,46 @@ until the queued packets (and the closes behind them) are sent, and only then `E
   not busy: return -1.
 - The value needs no version check. A runtime without busy ports reads it as a failure, `eio`,
   and a host that never returns it never makes a port busy.
+
+## Sockets
+
+On the reactor, `gen_tcp`, `gen_udp` and `inet` run OTP's own Erlang code and the runtime's native
+`inet` driver: packet modes, active modes, buffers, timeouts and options are the guest's. The host
+supplies nonblocking sockets, much like the system calls they are named after. Its `i32` answers
+are a descriptor or count, or a negated errno with the WASI number (`EAGAIN` is 6, so -6). On
+WASI, opening a socket returns `{error, eprotonosupport}`.
+
+An address is 19 bytes: the family (4 or 6), the port and the IP address, both in network order. An
+IPv4 address fills the first 7. Given to the host, its length is 7 or 19; the host writes all 19.
+
+| Import | Contract |
+| --- | --- |
+| `socket_lookup(family, name_ptr, name_len, ips, cap) -> i32` | Write the IP addresses of a UTF-8 host name, 4 or 16 bytes each, at most `cap` bytes, and answer how many bytes. 0 or an error is `nxdomain`. Not asked for `localhost`. |
+| `socket_open(family, kind) -> i32` | A new socket. `family` is 4 or 6, `kind` 1 for TCP or 2 for UDP. |
+| `socket_bind(fd, addr, addr_len) -> i32` | Bind. Port 0 asks for a free one. |
+| `socket_listen(fd, backlog) -> i32` | Listen. |
+| `socket_accept(fd) -> i32` | The descriptor of the next connection, or `EAGAIN`. |
+| `socket_connect(fd, addr, addr_len) -> i32` | Connect: 0, or `EINPROGRESS` (26) with the socket writable when the outcome is known. On UDP it sets the peer, and a zero `addr_len` removes it. |
+| `socket_connect_result(fd) -> i32` | 0 for a connection made, or the error, once. |
+| `socket_name(fd, peer, addr, addr_cap) -> i32` | Write the local address, or the peer's if `peer` is 1. |
+| `socket_send(fd, ptr, len, addr, addr_len) -> i32` | Take some of the bytes, or the whole datagram, and answer how many. `addr_len` is 0 without a destination. |
+| `socket_recv(fd, ptr, cap, addr, addr_cap) -> i32` | Give up to `cap` bytes, or one datagram. 0 is the end of a TCP stream. For UDP, write the sender's address. |
+| `socket_shutdown(fd, how) -> i32` | End receiving (0), sending (1) or both (2). |
+| `socket_watch(fd, events)` | What the runtime waits for on this socket from now on: 1 readable, 2 writable, 3 both, 0 nothing. |
+| `socket_close(fd, reset)` | Close. The host still sends what it took, unless `reset` is 1: then the peer sees a reset connection. |
+
+Between steps, the host calls `beamrt_wasm_socket_ready` with the watched events that hold, then
+`step`. A report uses up the events it names: the runtime watches again when it needs more. Errors
+and the end of a stream make a socket ready for what is watched. An unknown descriptor is not an
+error, since the guest may have closed it. A process that waits for a socket has no timer, so
+`step` answers `IDLE` or `WAIT_TIMER` with sockets still watched.
+
+Options that the host would have to act on, such as `nodelay` and `keepalive`, are remembered for
+`inet:getopts/2` and not reported. `inet:gethostname/0` gives the environment variable `HOSTNAME`, or `localhost`.
+
+`crates/beamrt/tests/wasm/sim_net.mjs` implements these imports over a network in memory whose
+delays and segment sizes come from a seed. With the same seed in `set_schedule_seed`, a cluster of
+reactors in one JavaScript process repeats its run.
 
 ## The `crypto` subset
 
