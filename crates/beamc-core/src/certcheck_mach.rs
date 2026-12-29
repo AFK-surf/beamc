@@ -7721,30 +7721,6 @@ mod path_check {
         }
     }
 
-    fn remap_src_projs(st: &MState, ps: &mut P) {
-        let n = ps.gc_epochs.len();
-        let gc = if n > 0 { ps.gc_epochs[n - 1] == st.epoch } else { false };
-        if !gc {
-            return;
-        }
-        let mut out: Vec<(u32, u32)> = Vec::new();
-        let mut i = 0;
-        while i < ps.src_proj_words.len() {
-            let (v, w) = ps.src_proj_words[i];
-            let mut m = 0;
-            let mut found = false;
-            while m < st.moved.len() && !found {
-                if st.moved[m].0 == st.epoch && st.moved[m].1 == w {
-                    out.push((v, st.moved[m].2));
-                    found = true;
-                }
-                m += 1;
-            }
-            i += 1;
-        }
-        ps.src_proj_words = out;
-    }
-
     /// One tgt event: literals recorded, barriers given shared fresh results. Returns the code
     /// and the segment end when the walk ended.
     fn tgt_event(ar: &mut Arena, seg: &Segment, st: &mut MState, ps: &mut P, cur: &mut Cursor, ev: Ev) -> (u8, Option<SegEnd>) {
@@ -7806,8 +7782,6 @@ mod path_check {
                         ps.alive.push((st.epoch, now));
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
-                    remap_src_projs(st, ps);
-                    apply_src_projs(ar, st, ps, step);
                     (VALID, None)
                 } else {
                     (CC_SYNC, None)
