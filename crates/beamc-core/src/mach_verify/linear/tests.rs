@@ -732,13 +732,14 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "bit_size", 1),
         ("erlang", "-", 3),
         ("erlang", "+", 1),
-        ("erlang", "+", 2),
+        ("erlang", "+", 3),
         ("erlang", "float_to_list", 2),
         ("erlang", "binary_to_integer", 2),
         ("ets", "last", 1),
         ("ets", "prev", 2),
         ("ets", "next", 1),
         ("ets", "delete", 1),
+        ("ets", "delete", 3),
         ("ets", "delete_all_objects", 1),
         ("ets", "match_delete", 2),
         ("ets", "new", 1),
@@ -750,7 +751,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 81);
+    assert_eq!(ADMITTED.len(), 86);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -2154,6 +2155,7 @@ fn rt_entries_invariants() {
         ("maps", "keys", 1),
         ("maps", "from_list", 1),
         ("lists", "keysearch", 3),
+        ("erlang", "*", 2),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
