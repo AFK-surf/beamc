@@ -1961,7 +1961,7 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
           subst hg'
           unfold opt_verify.seg.step_tree_ok_loop.body at hb
           dsimp only at hb; split at hb
-          · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hb
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hb
             cases Result.ok_injective hb
           · simp at hb)
         (by
@@ -1969,7 +1969,8 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
           subst hg'
           unfold opt_verify.seg.step_tree_ok_loop.body at hb
           dsimp only at hb; split at hb
-          · simp at hb
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+            have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm
           · have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
         (false, 0#usize) ok2 rfl hok2
       subst hlp; cases Result.ok_injective hst
@@ -1989,7 +1990,7 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
               have h := (List.getElem?_eq_some_iff.mp hnd).1
               simpa [wArena, List.length_map] using h
           omega
-        · obtain ⟨_, _, _, _, -, -, _, hnd, -⟩ := htc
+        · obtain ⟨_, _, _, _, hnd, -⟩ := htc
           have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
             have h := (List.getElem?_eq_some_iff.mp hnd).1
             simpa [wArena, List.length_map] using h
@@ -4032,9 +4033,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have g34 := BeamcProofs.CertCheck.CutWalk.paired_results_grow hpr0
             have g4y := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
               (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
-            have gyar := BeamcProofs.CertCheck.Walk.iter_grows_v R0 _ _ a2 H.iter ha2
-              (fun hf k hk => by cases hf)
-              (fun roots kept room en arF stF hg => CutStepGlue.gcGrows.1 _ _ _ _ roots kept room en hg)
+            have hyr : y.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
+            have gyar : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+              rcases y with ⟨yr1, yr2, yr3, yr4, yr5⟩
+              dsimp only at hyr
+              subst hyr
+              exact BeamcProofs.CertCheck.Walk.iter_grows_v R0 _ _ a2 H.iter ha2
+                (fun hf k hk => by cases hf)
+                (fun roots kept room en arF stF hg => CutStepGlue.gcGrows.1 _ _ _ _ roots kept room en hg)
             have hoy : y.1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gyar H.facts.2.2.1
             have ho4 : ar40.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g4y hoy
             have hbr0 : psT.bar_res = br0 := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw0
