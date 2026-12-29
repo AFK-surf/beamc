@@ -4761,6 +4761,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                      have hv := congrArg UScalar.val h0
                      rw [hkept.2.2, G.hreg, x86] at hv
                      simp [Arch.x86, ssa_sym.sym.NONE] at hv
+                     exact absurd hv (by decide)
                    obtain ⟨⟨yv, hyv⟩, hall⟩ := hkept.2.1.2.2 (by rw [← hhw.1]; exact hflag0_ne_none) hhw.2.1 hreg_nn
                    have hlt_y : yv < ar.nodes.val.length := hkept.1.1.2.1 st.heap_reg.val yv hyv
                    have hbd : ar.nodes.val.length ≤ 4294967295 := H.facts.2.2.2.1
