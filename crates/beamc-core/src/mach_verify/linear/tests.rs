@@ -677,7 +677,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "nodes", 1),
         ("erlang", "nodes", 2),
         ("erlang", "band", 1),
-        ("erlang", "bnot", 1),
         ("ets", "get", 1),
         ("maps", "get", 2),
         ("erlang", "error", 0),
@@ -749,7 +748,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 94);
+    assert_eq!(ADMITTED.len(), 104);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name

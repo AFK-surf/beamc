@@ -1515,7 +1515,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 152] = [
+        let cases: [Case; 172] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1670,6 +1670,26 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "setelement", vec![Eterm::small(0), Eterm::OK, Eterm::OK], Err((error, "badarg"))),
             ("maps", "is_key", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
             ("maps", "update", vec![Eterm::OK, Eterm::small(1), Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "bnot", vec![Eterm::small(5)], Ok("-6")),
+            ("erlang", "bnot", vec![Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "and", vec![Eterm::TRUE, Eterm::FALSE], Ok("false")),
+            ("erlang", "and", vec![Eterm::small(1), Eterm::TRUE], Err((error, "badarg"))),
+            ("erlang", "or", vec![Eterm::FALSE, Eterm::TRUE], Ok("true")),
+            ("erlang", "or", vec![Eterm::small(1), Eterm::FALSE], Err((error, "badarg"))),
+            ("erlang", "xor", vec![Eterm::TRUE, Eterm::FALSE], Ok("true")),
+            ("erlang", "xor", vec![Eterm::small(1), Eterm::FALSE], Err((error, "badarg"))),
+            ("erlang", "float", vec![Eterm::small(3)], Ok("3.000000e+00")),
+            ("erlang", "float", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "trunc", vec![heap::make_float(p, 3.7)], Ok("3")),
+            ("erlang", "trunc", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "round", vec![heap::make_float(p, 3.7)], Ok("4")),
+            ("erlang", "round", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "ceil", vec![heap::make_float(p, 3.2)], Ok("4")),
+            ("erlang", "ceil", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "floor", vec![heap::make_float(p, 3.7)], Ok("3")),
+            ("erlang", "floor", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "size", vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("2")),
+            ("erlang", "size", vec![Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3046,6 +3066,26 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "setelement", |_| vec![Eterm::small(0), Eterm::OK, Eterm::OK]),
     ("maps", "is_key", |_| vec![Eterm::OK, Eterm::NIL]),
     ("maps", "update", |_| vec![Eterm::OK, Eterm::small(1), Eterm::NIL]),
+    ("erlang", "bnot", |_| vec![Eterm::small(5)]),
+    ("erlang", "bnot", |_| vec![Eterm::OK]),
+    ("erlang", "and", |_| vec![Eterm::TRUE, Eterm::FALSE]),
+    ("erlang", "and", |_| vec![Eterm::small(1), Eterm::TRUE]),
+    ("erlang", "or", |_| vec![Eterm::FALSE, Eterm::TRUE]),
+    ("erlang", "or", |_| vec![Eterm::small(1), Eterm::FALSE]),
+    ("erlang", "xor", |_| vec![Eterm::TRUE, Eterm::FALSE]),
+    ("erlang", "xor", |_| vec![Eterm::small(1), Eterm::FALSE]),
+    ("erlang", "float", |_| vec![Eterm::small(3)]),
+    ("erlang", "float", |_| vec![Eterm::OK]),
+    ("erlang", "trunc", |p| vec![heap::make_float(p, 3.7)]),
+    ("erlang", "trunc", |_| vec![Eterm::OK]),
+    ("erlang", "round", |p| vec![heap::make_float(p, 3.7)]),
+    ("erlang", "round", |_| vec![Eterm::OK]),
+    ("erlang", "ceil", |p| vec![heap::make_float(p, 3.2)]),
+    ("erlang", "ceil", |_| vec![Eterm::OK]),
+    ("erlang", "floor", |p| vec![heap::make_float(p, 3.7)]),
+    ("erlang", "floor", |_| vec![Eterm::OK]),
+    ("erlang", "size", |p| vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
+    ("erlang", "size", |_| vec![Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),

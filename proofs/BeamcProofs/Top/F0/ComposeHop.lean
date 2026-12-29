@@ -268,6 +268,16 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have ktl := not_getD (l := objF0.atoms) (s := "tl") (by decide) (by decide)
   have kbits := not_getD (l := objF0.atoms) (s := "bit_size") (by decide) (by decide)
   have ksetel := not_getD (l := objF0.atoms) (s := "setelement") (by decide) (by decide)
+  have kbnot := not_getD (l := objF0.atoms) (s := "bnot") (by decide) (by decide)
+  have kand := not_getD (l := objF0.atoms) (s := "and") (by decide) (by decide)
+  have kor := not_getD (l := objF0.atoms) (s := "or") (by decide) (by decide)
+  have kxor := not_getD (l := objF0.atoms) (s := "xor") (by decide) (by decide)
+  have kflt := not_getD (l := objF0.atoms) (s := "float") (by decide) (by decide)
+  have ktrunc := not_getD (l := objF0.atoms) (s := "trunc") (by decide) (by decide)
+  have kround := not_getD (l := objF0.atoms) (s := "round") (by decide) (by decide)
+  have kceil := not_getD (l := objF0.atoms) (s := "ceil") (by decide) (by decide)
+  have kfloor := not_getD (l := objF0.atoms) (s := "floor") (by decide) (by decide)
+  have ksize := not_getD (l := objF0.atoms) (s := "size") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -286,7 +296,9 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, -, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -381,6 +393,16 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (ksetel f)
   · exact absurd hm (kmaps m)
   · exact absurd hm (kmaps m)
+  · exact absurd hf (kbnot f)
+  · exact absurd hf (kand f)
+  · exact absurd hf (kor f)
+  · exact absurd hf (kxor f)
+  · exact absurd hf (kflt f)
+  · exact absurd hf (ktrunc f)
+  · exact absurd hf (kround f)
+  · exact absurd hf (kceil f)
+  · exact absurd hf (kfloor f)
+  · exact absurd hf (ksize f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
