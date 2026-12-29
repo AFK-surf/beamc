@@ -167,10 +167,10 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
       peel_bind step as j1 with hj1
       ok_inj step; subst step
       split at hbr
-      · ok_inj hbr; simp only [Prod.mk.injEq] at hbr
+      · replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
         refine ⟨by rw [← hbr.1]; rfl, fun _ ha => absurd (by rw [← hbr.2.1] at ha; exact ha) hne⟩
       · rename_i hne2
-        ok_inj hbr; simp only [Prod.mk.injEq] at hbr
+        replace hbr := Result.ok_injective hbr; simp only [Prod.mk.injEq] at hbr
         rw [← hbr.1, ← hbr.2.1, ← hbr.2.2]
         refine ⟨ha0, fun hop' ha' => ?_⟩
         obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
