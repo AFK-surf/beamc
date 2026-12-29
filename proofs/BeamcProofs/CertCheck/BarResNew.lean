@@ -178,7 +178,17 @@ theorem placed_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSta
       intro k hk
       rw [hk] at hv
       simp [isValueNode] at hv
-    obtain ⟨j, hj, hw, hv'⟩ := written_ctx run (carry_ne out noB (.inl (rnew y hr hv)) nc) h
+    have noA : arA.overflow = false := by
+      obtain ⟨-, -, -, -, ⟨fgA, -⟩, -⟩ := run
+      cases hA : arA.overflow
+      · rfl
+      · rw [fgA.2.1 hA] at no'; cases no'
+    have hyB : y.val < arB.nodes.val.length := by
+      obtain ⟨w', hw'⟩ := Option.isSome_iff_exists.mp (show (wArena arB)[y.val]?.isSome by
+        rw [← Option.ne_none_iff_isSome]; intro h0; rw [h0] at hv; simp at hv)
+      have := (List.getElem?_eq_some_iff.mp hw').1
+      simpa [wArena] using this
+    obtain ⟨j, hj, hw, hv'⟩ := written_ctx run (carry_ne out noB noA hyB (.inl (rnew y hr hv)) nc) h
     exact ⟨j, hj, hw, UScalar.eq_of_val_eq hv'⟩
 
 /-- **`resOne`** (BAR-RES-NEW, `gcMach_of_barrier`'s premise): two places holding one `Term`-lane result are one

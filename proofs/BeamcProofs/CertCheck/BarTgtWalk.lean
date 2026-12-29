@@ -165,11 +165,12 @@ theorem addrNoVal_barrier {R : Reads} {lits : certcheck_word.Lits} {ar arA arB :
     ∀ e ∈ c.val, ∀ y w, Reaches (wArena arB) e.1.val y → (wArena arB)[y]? = some w → isValueNode w = false := by
   obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   intro e he
-  rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩ | hcx
+  rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
   · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp
   · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
     exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal (homes r' e.1 hm)
   · exact hcx.2.2.2.2.2.1
+  · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp
 
 /-- **SLOT-ADDR-NOVAL after a barrier**: an address its writes add is one of a `ctx` x register. -/
 theorem bar_mem_noVal {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar1 ar2 arA arB : Arena}
@@ -824,7 +825,12 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         BeamcProofs.CertCheck.SegStep.wArena_plain (prefix_getElem? gB.1 hf) (by simp [decodeLeaf])
       exact BeamcProofs.CertCheck.BarRetReg.newResult_place R run onlyB l1 valsVal ba fa2.2.2.1 fa1.2.2.1 fa1.2.2.2.1
         (dm (bp.2.2.1 t htm)) ⟨k, hf⟩
-        (BeamcProofs.CertCheck.BarPlace.carry_ne out faB.2.2.1 (.inr ⟨k, hfB⟩)
+        (BeamcProofs.CertCheck.BarPlace.carry_ne out faB.2.2.1
+          (BeamcProofs.CertCheck.WalkGcStep.no_back (by
+            obtain ⟨-, -, -, -, ⟨fgA, -⟩, -⟩ := run
+            exact fgA.2.1) fa2.2.2.1)
+          (by have := (List.getElem?_eq_some_iff.mp hfB).1; simpa [wArena] using this)
+          (.inr ⟨k, hfB⟩)
           fun k' hk' => by rw [hfB] at hk'; cases hk') hr
     have heldF : ∀ t ∈ (alloc.vec.Vec.deref terms).val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) →
         ∃ e ∈ st2.regs.val, e.2 = t := by
