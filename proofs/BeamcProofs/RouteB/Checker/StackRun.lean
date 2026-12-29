@@ -70,6 +70,21 @@ theorem endsAtRunning_stackR
     EndsAtRunningW P mabi R (StackR P mabi R row) :=
   endsAtRunning_of (related_running (fun _ _ _ h => h.1) unw)
 
+/-- `SafeFrom` is preserved across a single `resumeStep`. -/
+theorem safeFrom_of_step {step : State World → TracedStep (State World)} {σ σ' : State World} {tr : Trace}
+    (safe : BeamcProofs.Top.SafeFrom step σ) (h : BeamcProofs.Top.resumeStep step σ = .next tr σ') :
+    BeamcProofs.Top.SafeFrom step σ' :=
+  fun n tail s seg => safe (n + 1) (tr ++ tail) s (.cons h seg)
+
+/-- `SafeFrom` is preserved across a `ResVia` run of silent/internal steps. -/
+theorem safeFrom_of_resVia {Q : State World → Prop} {runtime : Runtime World} {code : FullSsa.Program}
+    {σ σ' : State World} {tr : Trace} (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ)
+    (h : BeamcProofs.SsaSym.Ext.ResVia Q runtime code σ tr σ') :
+    BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ' := by
+  induction h with
+  | refl => exact safe
+  | step _ h1 _ ih => exact ih (safeFrom_of_step safe h1)
+
 /-- The concrete unwinding relation is of running states with no pending exit. -/
 theorem unwW_running {L j : Nat} {σs : State World} {σt : MachEv.State World}
     (h : CutUnwind.unwW P mabi L j σs σt) :

@@ -96,6 +96,7 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
         R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
       ∀ eC pin ks σs', CutStart P f.val eC pin (P.entry f.val) σs' (R.T.st k'.1) →
         Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks (R.T.st k'.1) → Pend P R ks k'.1 →
+        BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs' →
         (wholeChecked P mabi R Stack).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   have opi : ∀ {i}, R.T.st i = movePc (R.T.st k.1) c.pos.val →
       (∃ n, opOf P (R.T.st i) = some (.CallFunc f n)) ∨ opOf P (R.T.st i) = some (.TailJmpFunc f) := by
@@ -126,11 +127,11 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     · rintro ⟨-, q, _, _, -, h, -⟩
       have h0 := (entered (R.T.step i hin) (opi hsi) nt).2.1
       omega
-  refine ⟨silent_off (R.T.step i hin) ?_, hcut, ⟨i, hki, rfl, hin, hsi⟩, fun eC pin ks σs' h1 h2 h3 h4 => ?_⟩
+  refine ⟨silent_off (R.T.step i hin) ?_, hcut, ⟨i, hki, rfl, hin, hsi⟩, fun eC pin ks σs' h1 h2 h3 h4 h5 => ?_⟩
   · rcases opi hsi with ⟨n, h⟩ | h <;> (unfold opOf at h; simp [MachEv.AbiTable.calleeAt, h, nt])
   · show WContract P R Stack (wc (.cut f.val (P.entry f.val))) σs' (i + 1, 0)
     simp only [WContract, dec_wc]
-    exact ⟨hf', ⟨hcut, by rw [hU]; exact npi⟩, eC, pin, ks, h1, h2, h3, h4⟩
+    exact ⟨hf', ⟨hcut, by rw [hU]; exact npi⟩, eC, pin, ks, h1, ⟨h2, h3, h4⟩, h5⟩
 
 /-- **`StepW`'s `.rtcall` clause when the call returned**: the caller's `resume` contract, from the position
 (`EmptyWire.plain_next`) and the state half at the next index. -/
@@ -142,7 +143,8 @@ theorem resume_arm {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat �
     {eC : Nat → BitVec 64} {pin : EntryPin} {ks : List (Kont World)} {σs' : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
       (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1)) (hs : Stacked P mabi R Stack eC ks σs' k')
-    (no : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1)) :
+    (no : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c (push π i (p.choice i)) (i + 1))
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs') :
     (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k' := by
   obtain ⟨h1, h2, h3⟩ := rtcall_next hg hp hx hk trav hop nx
   show WContract P R Stack (wc (.resume g c (chOf p (i + 1)))) σs' k'
@@ -155,7 +157,7 @@ theorem resume_arm {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat �
     split
     · next h => rw [h]
     · exact hch j (by omega)
-  refine ⟨h1, k0, eC, pin, ks, h2, h3, ?_, hs, ?_⟩ <;> rw [chOf_length]
+  refine ⟨h1, k0, eC, pin, ks, h2, h3, ?_, hs, ?_, safe⟩ <;> rw [chOf_length]
   · exact inv_congr hI same
   · exact BeamcProofs.CertCheck.CutWalk.leftNone_congr no same
 
@@ -179,6 +181,6 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
   exact ⟨hr.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st kr), K.pin, ks, h1, h2,
-    hr.2.2.2.1 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1⟩
+    hr.2.2.2.1 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1, safe⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

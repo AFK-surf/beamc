@@ -101,7 +101,7 @@ theorem related_running {R : WRun P mabi}
     have h : WContract P R Stack c σs k := hx
     unfold WContract at h
     split at h
-    · obtain ⟨_, _, _, _, _, _, hs⟩ := h; exact stack _ _ _ hs.1
+    · obtain ⟨_, _, _, _, _, _, hs, -⟩ := h; exact stack _ _ _ hs.1
     · obtain ⟨_, _, _, _, _, _, _, _, hs, -⟩ := h; exact stack _ _ _ hs.1
     · exact unw _ _ _ _ h.2.1
     · obtain ⟨_, _, _, _, _, _, _, _, ⟨⟨_, hs, -⟩, -⟩, -⟩ := h; exact stack _ _ _ hs

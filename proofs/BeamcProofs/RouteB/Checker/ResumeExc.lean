@@ -88,6 +88,7 @@ theorem unw_ret_step_inv (ab : RetAbi P row) (hRB : R.B = MacroBounds.B P R.T.st
     (hr : opOf P (R.T.st n) = some .Ret) (hop : R.T.hop R.B R.E (n, x) ev (n + 1, x'))
     (run' : (R.T.st (n + 1)).outcome = .running)
     (rf : RaisesFrom P.runtime P.code σs pre e g) (nil : e.stacktrace = .nil)
+    (safe : SafeFrom (FullSsa.step P.runtime P.code) σs)
     (st : StackRL P mabi R row (K :: ks) g (R.T.st n))
     (ent : EntryCsr P mabi eC (K :: ks) (R.T.st n)) (pend : Pend P R (K :: ks) n)
     (fr : UnwFrame P eC K.call (R.T.st n))
@@ -110,7 +111,7 @@ theorem unw_ret_step_inv (ab : RetAbi P row) (hRB : R.B = MacroBounds.B P R.T.st
         Inv (P.X K.g) (Callee.homeCsr P.arch P.prog (R.T.st (n + 1))) K.pin (P.cm K.g K.k0)
           (P.ma K.g K.k0) (P.pw K.g K.k0) (P.W K.g) K.c (shiftCh K.ch (fun _ => 0)) K.ch.length
           ⟨landed K.cont xh e, rest, g.process⟩ (R.T.st (n + 1))) := by
-  have ⟨hnone, hsome⟩ := unw_ret_step ab hRB hr hop run' rf nil st ent pend fr
+  have ⟨hnone, hsome⟩ := unw_ret_step ab hRB hr hop run' rf nil safe st ent pend fr
   refine ⟨hnone, fun xh hch exc => ?_⟩
   obtain ⟨rest, hgs, hlow, hev, hpc, hreg, hexc, hstk, hat⟩ := hsome xh hch exc
   have hnv' : (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue := hreg.trans nv

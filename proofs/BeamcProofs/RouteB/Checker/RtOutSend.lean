@@ -607,7 +607,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         stack.2.1 ent
     refine .send ⟨⟨.Send, n0, ?_, .inr (.inr rfl)⟩, ⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, ?_⟩,
       ⟨opsC, pcsC, len, ?_, ?_, first, noJcc, fun r v hc => ?_⟩, stack.1.2, ?_, ?_⟩
-      (RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn stack' ent'
+      (RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn (by rw [← e4, ← e5]; exact safe) stack' ent'
         (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend))
     · show P.prog.opAt (R.T.st k.1).func cl.pos.val = _
       rw [fk]

@@ -666,11 +666,12 @@ theorem unwStacked_here {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R
     (here : RunHere P dep (R.T.st n))
     (up : dep (R.T.st n).func (R.T.st n).m.pc = true ∨ P.prog.frameSize (R.T.st n).func = 0) {σ1 g : State World}
     {pre : Trace} {e : Exception} (rf : RaisesFrom P.runtime P.code σ1 pre e g) (tn : e.stacktrace = .nil)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σ1)
     {ks : List (Kont World)} (stack : StackR P abiReal R row ks g (R.T.st n))
     (ent : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st n)) ks (R.T.st n)) (pend : Pend P R ks n) :
     UnwStacked P abiReal R (StackR P abiReal R row) σ1 n := by
   refine ⟨pre, e, g, ks, homeCsr P.arch P.prog (R.T.st n), rf, tn, ⟨stack, ent, pend⟩,
-    fun K hK => .inl ⟨?_, fun _ _ => rfl⟩⟩
+    fun K hK => .inl ⟨?_, fun _ _ => rfl⟩, safe⟩
   cases ks with
   | nil => simp at hK
   | cons K1 ks =>
@@ -913,7 +914,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         exact (cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
           (cs.run.depth.callFunc _ _ _ _ hopP)
       have land : UnwStacked P abiReal R (StackR P abiReal R row) σ1 k'.1 :=
-        unwStacked_here S x86 cs hereE (.inl up) rf ans.2.2.2
+        unwStacked_here S x86 cs hereE (.inl up) rf ans.2.2.2 (by rw [← e4, ← e5]; exact safe)
           (after none nofun { σ1 with process := pr } rfl id called (.of_eq rfl)) (ent entC)
           (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
       refine .bif ⟨⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩ land

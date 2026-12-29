@@ -141,6 +141,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
     (hr : opOf P (R.T.st n) = some .Ret) (hop : R.T.hop R.B R.E (n, x) ev (n + 1, x'))
     (run' : (R.T.st (n + 1)).outcome = .running)
     (rf : RaisesFrom P.runtime P.code σs pre e g) (nil : e.stacktrace = .nil)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs)
     (st : StackRL P mabi R row (K :: ks) g (R.T.st n))
     (ent : EntryCsr P mabi eC (K :: ks) (R.T.st n)) (pend : Pend P R (K :: ks) n)
     (fr : UnwFrame P eC K.call (R.T.st n)) :
@@ -219,7 +220,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
   · obtain ⟨tb, -, sk', hent⟩ := CalleeRun.stackK_pop (σs' := ⟨K.cont.frame, cts, g.process⟩) sk h0 m.lims m.exit m.call
     refine ⟨pre, e, ⟨K.cont.frame, cts, g.process⟩, ks, homeCsr P.arch P.prog (R.T.st (n + 1)),
       rf.pop h0 hch (sl.below _ hmem).1, nil, ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, sl.pop h0, ?_⟩,
-      hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨atCaller K2 hK2, fun _ _ => rfl⟩⟩
+      hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨atCaller K2 hK2, fun _ _ => rfl⟩, safe⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
         (by rw [m.view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
     · show RetChain P ks (R.T.st (n + 1)).func
