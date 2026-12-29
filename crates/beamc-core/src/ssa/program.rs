@@ -4059,7 +4059,7 @@ mod local_bif_call_tests {
     #[test]
     fn every_override_is_covered() {
         macro_rules! check {
-            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+            ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
                 $( assert!(!override_unshadowed($m, $f, $a), "{}:{}/{}", $m, $f, $a); )*
             };
         }

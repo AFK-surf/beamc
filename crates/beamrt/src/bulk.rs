@@ -31,7 +31,7 @@
 use crate::bif::{budget_chunk, charge, BifResult, Exc};
 use crate::binary;
 use crate::heap;
-use crate::process::Process;
+use crate::process::{vec_bytes, Process, Suspended};
 use crate::term::Eterm;
 
 /// Bytes copied or compared per reduction: a 4000-reduction slice moves 4 MiB.
@@ -110,6 +110,16 @@ impl OutBuf {
             self.seal(additional)?;
         }
         Ok(&mut self.head)
+    }
+
+    /// Bytes it holds besides itself.
+    pub(crate) fn held(&self) -> usize {
+        let chunks = self.chunks.as_deref().map_or(0, |chunks| {
+            // Those already joined are empty.
+            let sealed: usize = chunks.sealed.iter().map(Vec::capacity).sum();
+            size_of::<Chunks>() + vec_bytes(&chunks.sealed) + sealed + chunks.join.as_ref().map_or(0, |join| join.out.capacity())
+        });
+        self.head.capacity() + chunks
     }
 
     /// Bytes that can be appended to [`OutBuf::tail`] without reallocating a large chunk.
@@ -213,9 +223,12 @@ impl OutBuf {
 
 /// A buffer for exactly `len` bytes, allocated once: `system_limit` when `len` is beyond what
 /// a `Vec` can hold. Memory that is not there for it ends the instance (the global allocator
-/// calls `fatal::out_of_memory`).
+/// calls `fatal::out_of_memory`), unless it is a scope's own that ran out.
 pub(crate) fn exact_vec(len: usize) -> Result<Vec<u8>, Exc> {
     let mut v = Vec::new();
+    if !crate::scope::has_room(len) {
+        return Err(Exc::system_limit());
+    }
     v.try_reserve_exact(len).map_err(|_| Exc::system_limit())?;
     Ok(v)
 }
@@ -315,6 +328,12 @@ struct CopyState {
     total: usize,
 }
 
+impl Suspended for CopyState {
+    fn held(&self) -> usize {
+        self.out.capacity()
+    }
+}
+
 /// `binary:copy/1,2`: one exact output buffer, filled across slices.
 pub(crate) fn binary_copy(p: &mut Process, a: &[Eterm]) -> BifResult {
     use crate::bif::{set_trap, take_trap, BIF_BINARY_COPY};
@@ -387,6 +406,11 @@ impl IoWalk {
             tails.push(tail);
         }
         Self { cur, tails, bits }
+    }
+
+    /// Bytes it holds besides itself.
+    pub(crate) fn held(&self) -> usize {
+        self.tails.held()
     }
 
     fn leaf(&self, t: Eterm) -> Result<Eterm, Exc> {
@@ -526,6 +550,12 @@ impl IoSize {
     }
 }
 
+impl Suspended for IoSize {
+    fn held(&self) -> usize {
+        self.walk.held()
+    }
+}
+
 /// Byte cells consumed between budget checks.
 const RUN_CELLS: usize = 16 * crate::bif::ELEMS_PER_RED;
 
@@ -607,6 +637,15 @@ enum BitlistPhase {
         /// The bitstring being copied and the bits of it already written.
         part: Option<(Eterm, u64)>,
     },
+}
+
+impl Suspended for BitlistPhase {
+    fn held(&self) -> usize {
+        match self {
+            Self::Size(size) => size.held(),
+            Self::Copy { walk, out, .. } => walk.held() + out.bytes.capacity(),
+        }
+    }
 }
 
 /// [`list_to_bitstring`]'s first look: a short list (at most [`QUICK_CELLS`] cells whose
@@ -779,6 +818,12 @@ struct AffixState {
     /// common length of the chunk so far.
     next: usize,
     same: usize,
+}
+
+impl Suspended for AffixState {
+    fn held(&self) -> usize {
+        vec_bytes(&self.bins)
+    }
 }
 
 /// `binary:longest_common_prefix/1` (`suffix == false`) and `..._suffix/1`: collects the

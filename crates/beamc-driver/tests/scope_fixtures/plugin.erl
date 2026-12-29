@@ -1,0 +1,74 @@
+%% The module of the Island `plugins' that the scopes of `scope_main' run.
+-module(plugin).
+-export([answer/1, sorts/1, crash/1, grow/1, spin/1, others/1, names/1, files/1, pids/1, prints/1,
+         calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1]).
+-compile(nowarn_deprecated_catch).
+-behaviour(gen_server).
+-export([init/1, handle_call/3, handle_cast/2]).
+
+answer(X) -> plugin_util:double(X) + 2.
+
+sorts(L) -> lists:map(fun(X) -> X * 2 end, lists:sort(L)).
+
+crash(X) -> error(X).
+
+grow(L) -> grow([L | binary_to_list(<<0:80000>>)]).
+
+spin(N) -> spin(N + 1).
+
+makes_fun(X) -> fun() -> X end.
+
+makes_atom(Text) -> list_to_atom(Text).
+
+others(Parent) ->
+    [why(catch exit(Parent, kill)), why(catch link(Parent)), why(catch process_info(Parent, messages)),
+     why(catch group_leader(self(), Parent)), is_reference(monitor(process, Parent))].
+
+names(_) ->
+    plugin_table = ets:new(plugin_table, [named_table]),
+    register(mainland, self()),
+    persistent_term:put(key, mine),
+    [why(catch ets:lookup(table, key)), whereis(mainland) =:= self(), whereis(init), persistent_term:get(key),
+     length(processes()), registered()].
+
+%% None of these returns.
+files(_) ->
+    [element(1, catch Call()) || Call <-
+        [fun() -> file:read_file("/etc/passwd") end, fun() -> prim_file:read_file("/etc/passwd") end,
+         fun() -> open_port({spawn, "ls"}, []) end, fun() -> halt() end, fun() -> init:stop() end,
+         fun() -> {ok, _} = gen_tcp:listen(0, []) end, fun() -> os:getenv("HOME") end,
+         fun() -> erlang:load_nif("x", 0) end]].
+
+pids(Parent) ->
+    [why(catch list_to_pid(pid_to_list(Parent))), why(catch binary_to_term(term_to_binary(Parent))),
+     why(catch binary_to_term(term_to_binary(make_ref()))), why(catch list_to_ref("#Ref<0.1.2.3>"))].
+
+prints(X) ->
+    io:format("hello ~ts~n", [X]),
+    spawn_monitor(fun() -> io:put_chars(["and ", <<"more">>]) end),
+    receive {'DOWN', _, process, _, Reason} -> Reason end.
+
+calls({M, F, A}) -> why(catch apply(M, F, A)).
+
+nests(Limits) -> why(catch beamc_scope:run(Limits, fun ?MODULE:answer/1, 1)).
+
+serve(Owner) -> Owner ! {serving, self()}, loop().
+
+loop() -> receive {From, {add, A, B}} -> From ! {self(), A + B}, loop() end.
+
+otp(_) ->
+    {ok, Server} = gen_server:start(?MODULE, [], []),
+    3 = gen_server:call(Server, {add, 1, 2}),
+    timer:sleep(1),
+    ok = logger:error("goes nowhere"),
+    [why(why(catch gen_server:call(Server, crash))), string:uppercase("abc"), application:get_env(kernel, x),
+     re:run("abc", "b", [{capture, all, binary}]), unicode:characters_to_list(<<"é"/utf8>>)].
+
+init(_) -> {ok, 0}.
+handle_call({add, A, B}, _, S) -> {reply, A + B, S};
+handle_call(crash, _, _) -> error(crashed).
+handle_cast(_, S) -> {noreply, S}.
+
+why({'EXIT', {Reason, _}}) -> Reason;
+why({Reason, [_ | _]}) -> Reason;
+why(Other) -> Other.

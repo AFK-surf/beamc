@@ -91,7 +91,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
     let Process {
         // Lean's state, which the rows speak of themselves; the last two are compared all the same.
         ctx: _, switch_sp: _, yield_reason: _, ret_val: _, stack_lo: _, stack_hi: _, cs_regs: _, resume_fn: _,
-        resume_args: _, heap: _, stack: _, raw_trace: _, mbox, dict,
+        resume_args: _, scope: _, heap: _, stack: _, raw_trace: _, mbox, dict,
         // The same for every process, or caches of what `STATICS` lists.
         nif_modules: _, fast_mfa_cache: _,
         #[cfg(not(target_arch = "wasm32"))]
@@ -99,7 +99,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
         roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.
-        reductions: _, context_switches: _, call_history: _,
+        reductions: _, context_switches: _, call_history: _, lists_charged: _,
         id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
         async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
         monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
@@ -720,4 +720,4 @@ fn idle_process() -> Eterm {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

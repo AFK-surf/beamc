@@ -16,6 +16,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod abi_slot;
+mod account;
 mod alloc_info;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asm_ctx;
@@ -106,6 +107,7 @@ pub mod record;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod rt_calls;
 pub mod scheduler;
+mod scope;
 mod scheduler_diag;
 #[cfg(not(target_arch = "wasm32"))]
 mod stackmap;

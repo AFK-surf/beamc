@@ -10,6 +10,7 @@
 //!   `copy_struct`), using a Cheney scan over the destination so it never recurses.
 
 use crate::binary::{self, RcBinary};
+use crate::scope::{self, Free, Meter, Walk};
 use crate::term::{
     self, header, header_arity, header_subtag, is_header_word, Eterm, OffHeapHeader,
 };
@@ -917,7 +918,7 @@ pub(crate) fn release_idle_large_blocks() {
 impl Block {
     pub fn new(words: usize) -> Self {
         let block = Self::new_uncounted(words);
-        crate::alloc_info::block_new(block.words() * 8);
+        crate::account::block_new(block.words() * 8);
         block
     }
 
@@ -929,7 +930,7 @@ impl Block {
             return None;
         }
         let block = Self::new_uncounted_with(words, true)?;
-        crate::alloc_info::block_new(block.words() * 8);
+        crate::account::block_new(block.words() * 8);
         Some(block)
     }
 
@@ -941,6 +942,8 @@ impl Block {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
         if large {
+            // Whoever makes it goes on to fill it.
+            scope::pass(words);
             if words <= LOCAL_MAX_BLOCK_WORDS {
                 let reused = BLOCK_POOL
                     .try_with(|p| p.try_borrow_mut().ok()?.1.take(words))
@@ -1036,7 +1039,7 @@ impl Block {
             // SAFETY: `words` is zeroed before dropping so `Block::drop` becomes a no-op
             // and never double-frees this allocation.
             let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
-            crate::alloc_info::block_drop(allocation.words * 8);
+            crate::account::block_drop(allocation.words * 8);
             self.allocation = ManuallyDrop::new(BlockAllocation {
                 ptr: core::ptr::null_mut(),
                 words: 0,
@@ -1065,7 +1068,7 @@ impl Drop for Block {
         if words == 0 {
             return;
         }
-        crate::alloc_info::block_drop(words * 8);
+        crate::account::block_drop(words * 8);
         // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
         let large = words >= POOL_MIN_WORDS;
@@ -1755,7 +1758,7 @@ impl HeapFrag {
                     debug_assert!(unsafe { (*cur).mso.is_empty() });
                     let allocation = unsafe { MbufHeader::into_block_allocation(cur) };
                     let words = allocation.words;
-                    crate::alloc_info::block_drop(words * 8);
+                    crate::account::block_drop(words * 8);
                     if words >= POOL_MIN_WORDS {
                         if on_normal && words <= LOCAL_MAX_BLOCK_WORDS {
                             pools.1.put(allocation, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
@@ -1964,6 +1967,14 @@ impl HeapFrag {
             });
             true
         }
+    }
+
+    /// Is it of a message from another scope that was not received yet? The loan is the last
+    /// object put into it.
+    pub(crate) fn is_lent(&self) -> bool {
+        // SAFETY: the fragment's chunks and the objects it tracks are live.
+        let last = unsafe { self.tail.as_ref() }.and_then(|tail| tail.mso.as_slice().last());
+        last.is_some_and(|&obj| crate::scope::is_loan(Eterm::make_boxed(obj)))
     }
 
     /// Takes all MSO entries across all chunks (ownership of off-heap refs moves to caller).
@@ -2409,7 +2420,7 @@ pub fn is_literal(addr: usize) -> bool {
 /// atomic loads, falling back to `is_literal_in_bounds` only when an address
 /// lies within `[min, max)`.
 #[derive(Clone, Copy)]
-struct LiteralSnapshot {
+pub(crate) struct LiteralSnapshot {
     min: usize,
     span: usize,
 }
@@ -3109,13 +3120,43 @@ enum SizeFrame {
     Children(&'static [u64]),
 }
 
+/// The size of a term too large for its scope (`scope::meter`), here and below, with or without
+/// more added: nothing can be made of that size.
+const REFUSED: usize = 1 << (usize::BITS - 2);
+
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
+    copy_words(t).unwrap_or(0)
+}
+
+/// [`size_of_term`], or `None` if `t` is too large for its scope: then a copy is [`stub`]'s, in all
+/// that follow.
+pub(crate) fn copy_words(t: Eterm) -> Option<usize> {
     if !t.is_cons() && !t.is_boxed() {
-        return 0;
+        return Some(0);
     }
     let lits = LiteralSnapshot::capture();
-    size_term_from(t, 0, &lits)
+    let words = size_term_from(t, 0, &lits);
+    (words < REFUSED).then_some(words)
+}
+
+/// Stands for a copy of `t` that would be too large. The scope is ending, and the caller finds the
+/// kind of term it expects: a tuple of that arity, a map, a list.
+#[cold]
+pub(crate) fn stub<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
+    let confined = scope::confined().expect("the root scope refuses no copy");
+    (confined.stub)(t, &mut &mut *a)
+}
+
+pub(crate) fn stub_of(t: Eterm, a: &mut dyn TermAlloc) -> Eterm {
+    if t.is_tuple() {
+        let elems: Vec<_> = t.tuple_elems().iter().map(|e| if e.is_immed() { *e } else { Eterm::NIL }).collect();
+        return make_tuple(a, &elems);
+    }
+    if t.is_map() {
+        return crate::map::empty(a);
+    }
+    Eterm::NIL
 }
 
 #[inline]
@@ -3168,11 +3209,24 @@ fn size_children(mut children: &'static [u64], mut total: usize, lits: &LiteralS
 }
 
 #[inline(never)]
-fn size_compound(
+fn size_compound(t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot) -> usize {
+    match scope::confined() {
+        None => size_walk(t, siblings, total, lits, Free),
+        Some(confined) => (confined.size)(t, siblings, total, lits),
+    }
+}
+
+/// [`size_compound`] in a scope with a limit.
+pub(crate) fn size_metered(t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot) -> usize {
+    size_walk(t, siblings, total, lits, Meter::new())
+}
+
+fn size_walk<W: Walk>(
     t: Eterm,
     mut siblings: &'static [u64],
     mut total: usize,
     lits: &LiteralSnapshot,
+    mut walk: W,
 ) -> usize {
     let mut stack = term::InlineStack::new();
     let mut cur = t;
@@ -3180,6 +3234,9 @@ fn size_compound(
         if lits.needs_copy(cur) {
             if cur.is_cons() {
                 total += 2;
+                if !walk.words(2) {
+                    return REFUSED;
+                }
                 let head = cur.head();
                 let tail = cur.tail();
                 if lits.needs_copy(head) {
@@ -3199,6 +3256,9 @@ fn size_compound(
             }
             let hdr = cur.header();
             total += 1 + header_arity(hdr);
+            if !walk.words(1 + header_arity(hdr)) {
+                return REFUSED;
+            }
             if let Some((&first, rest)) = boxed_children(cur, hdr).split_first() {
                 if !rest.is_empty() {
                     // Keep one cursor per level even for wide tuples and flatmaps.
@@ -3711,6 +3771,10 @@ fn linear_cons_rest(t: Eterm, lits: &LiteralSnapshot) -> Option<Eterm> {
 }
 
 fn copy_to_frag_sized(t: Eterm, size: usize, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
+    if size >= REFUSED {
+        let mut frag = HeapFrag::new();
+        return (stub(t, &mut frag), frag);
+    }
     let mut frag = HeapFrag::with_capacity(size);
     let root = copy_sized_term_with(t, &mut frag, size, lits);
     debug_assert_eq!(frag.used_words(), size);
@@ -3911,6 +3975,9 @@ fn copy_sized_term_with<A: TermAlloc + ?Sized>(
     if size == 0 {
         return t;
     }
+    if size >= REFUSED {
+        return stub(t, a);
+    }
     // Reserve the region up front, then hand out slices of it from a bump allocator.
     let base = a.alloc_words(size);
     let mut bump = Bump {
@@ -4000,7 +4067,11 @@ impl OwnedTerm {
         }
     }
     /// Deep-copies `t`.
+    #[inline]
     pub fn copy_of(t: Eterm) -> Self {
+        if t.is_immed() {
+            return Self::immediate(t);
+        }
         let (term, frag) = copy_to_frag(t);
         OwnedTerm { term, frag }
     }

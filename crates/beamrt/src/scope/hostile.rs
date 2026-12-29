@@ -1,0 +1,491 @@
+//! Every builtin, called from a scope with arguments chosen to break it.
+//!
+//! What must hold whatever a builtin is called with: the instance goes on (a panic ends it), the
+//! scope gives everything back, no answer holds a pid nobody gave the scope, no process outside is
+//! harmed, and a call stops when its scope does.
+
+use super::promises::Promise;
+use super::runner::tests::{body, owner, started, MB};
+use super::current;
+use crate::bif::{self, BifEntry, BifResult};
+use crate::heap;
+use crate::process::Proc;
+use crate::term::Eterm;
+use beamc_core::safety::bifs::{Ret, Row, ROWS};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// More calls of each builtin than what a test run has time for: `HOSTILE_CALLS=100000`.
+fn calls() -> usize {
+    std::env::var("HOSTILE_CALLS").ok().and_then(|n| n.parse().ok()).unwrap_or(100)
+}
+
+fn atom(name: &str) -> Eterm {
+    Eterm::from_atom(crate::atom::try_intern(name).expect("room for an atom"))
+}
+
+/// Terms of every kind and of every awkward size, on the roots of `h`.
+fn arguments(h: &mut Proc, parent: Eterm) {
+    let me = h.pid();
+    for n in [0, 1, -1, 2, 8, 255, 256, 1 << 20, 1 << 32, -(1 << 40), crate::term::MAX_SMALL, crate::term::MIN_SMALL] {
+        h.push_root(Eterm::small(n));
+    }
+    for limbs in [1, 2, 300, crate::bignum::BIG_ARITY_MAX] {
+        let number = heap::make_bignum(h.process(), limbs == 2, &vec![u64::MAX; limbs]);
+        h.push_root(number);
+    }
+    for f in [0.0, -0.0, 1.5, f64::MAX, f64::MIN_POSITIVE] {
+        let f = h.float(f);
+        h.push_root(f);
+    }
+    let names = [
+        "true", "false", "undefined", "infinity", "latin1", "unicode", "utf8", "all", "error", "process", "lists", "erlang", "reverse",
+        "binary", "links", "monitored_by", "dictionary", "messages", "current_stacktrace", "trap_exit", "priority", "$1", "$_",
+        "logger", "an atom of the scope's own",
+    ];
+    for name in names {
+        h.push_root(atom(name));
+    }
+    h.push_root(Eterm::NIL);
+    h.push_root(me);
+    h.push_root(parent);
+    let reference = h.make_ref();
+    h.push_root(reference);
+    let alias = h.alias(false);
+    h.push_root(alias);
+
+    let one = Eterm::small(1);
+    let improper = h.cons(one, Eterm::small(2));
+    h.push_root(improper);
+    let text: Vec<_> = "(a+)+b|[^\\w]*\u{e9}\u{4e2d}~p".chars().map(|c| Eterm::small(c as i64)).collect();
+    let text = h.list(&text);
+    h.push_root(text);
+    let digits = h.list(&[Eterm::small('4' as i64), Eterm::small('2' as i64)]);
+    h.push_root(digits);
+    let long: Vec<_> = (0..100_000).map(|i| Eterm::small(i % 300)).collect();
+    let long = h.list(&long);
+    h.push_root(long);
+    let bytes: Vec<_> = (0..50_000).map(|i| Eterm::small(i % 128)).collect();
+    let bytes = h.list(&bytes);
+    h.push_root(bytes);
+    // A few words each, 2^60 when unfolded: as a list, as chardata, as a tuple.
+    let mut folded = [h.list(&[one]), h.binary(b"ab"), one];
+    for _ in 0..60 {
+        folded[0] = h.list(&[folded[0], folded[0]]);
+        folded[1] = h.list(&[folded[1], folded[1]]);
+        folded[2] = h.tuple(&[folded[2], folded[2]]);
+    }
+    for term in folded {
+        h.push_root(term);
+    }
+
+    for binary in [&b""[..], b"a", b"42", b"(a*)*c", b"\xff\xfe\x80", &[7; 200], &vec![b'x'; 1 << 20]] {
+        let binary = h.binary(binary);
+        h.push_root(binary);
+        // The same but for its first bits.
+        let bits = 8 * crate::binary::byte_size(binary);
+        let part = heap::make_sub_binary(h.process(), binary, 3.min(bits), bits - 3.min(bits));
+        h.push_root(part);
+        let part = heap::make_sub_binary(h.process(), binary, 3.min(bits), (bits - 3.min(bits)) & !7);
+        h.push_root(part);
+    }
+    // External terms: one that says it is far larger than it is, a pid, compressed rubbish.
+    for etf in [&[131, 108, 255, 255, 255, 255, 97, 1][..], &[131, 109, 127, 255, 255, 255], &[131, 88, 119, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], &[131, 80, 255, 255, 255, 255, 1, 2, 3], &[131, 104, 2, 97, 1, 97, 2]] {
+        let etf = h.binary(etf);
+        h.push_root(etf);
+    }
+
+    for n in [0, 1, 2, 3, 40, 5000] {
+        let pairs: Vec<_> = (0..n).map(|i| (Eterm::small(i), Eterm::small(-i))).collect();
+        let map = crate::map::from_pairs(h.process(), &pairs);
+        h.push_root(map);
+        let elems: Vec<_> = pairs.iter().map(|pair| pair.0).collect();
+        let tuple = h.tuple(&elems);
+        h.push_root(tuple);
+        let pairs: Vec<_> = pairs.iter().map(|&(k, v)| h.tuple(&[k, v])).collect();
+        let list = h.list(&pairs);
+        h.push_root(list);
+    }
+    let mfa = [atom("erlang"), atom("node"), Eterm::small(0)];
+    let fun = heap::make_export(h.process(), mfa[0], mfa[1], 0);
+    h.push_root(fun);
+    let mfa = h.tuple(&mfa);
+    h.push_root(mfa);
+    // A match specification, options, a table's name and the table.
+    let pattern = h.tuple(&["$1", "$2"].map(atom));
+    let clause = h.list(&[atom("$_")]);
+    let spec = h.tuple(&[pattern, Eterm::NIL, clause]);
+    let spec = h.list(&[spec]);
+    h.push_root(spec);
+    let options = h.list(&[atom("global"), atom("unicode"), atom("monitor"), atom("public"), atom("named_table")]);
+    h.push_root(options);
+    let options = h.list(&[atom("ordered_set"), atom("public")]);
+    for options in [Eterm::NIL, options] {
+        let table = crate::bif_ext::ets_new(h.process(), &[atom("table"), options]).unwrap_or_else(|_| panic!("no table"));
+        h.push_root(table);
+        for i in 0..500 {
+            let entry = h.tuple(&[Eterm::small(i), Eterm::small(-i)]);
+            let _ = crate::bif_ext::ets_insert(h.process(), &[table, entry]);
+        }
+    }
+    let counters = named(h, "atomics:new/2", &[Eterm::small(8), Eterm::NIL]);
+    h.push_root(counters.unwrap_or(Eterm::NIL));
+    let source = h.binary(b"(a|b)*c");
+    let regex = named(h, "re:compile/1", &[source]);
+    h.push_root(regex.unwrap_or(Eterm::NIL));
+}
+
+/// Arguments that `name` returns for, which chance does not come to; on the roots of `h`.
+fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
+    let small = Eterm::small;
+    match name {
+        "erlang:and/2" | "erlang:or/2" | "erlang:xor/2" => vec![atom("true"), atom("false")],
+        "erlang:binary_to_integer/2" => vec![h.binary(b"42"), small(10)],
+        "erlang:binary_to_list/3" => vec![h.binary(b"42"), small(1), small(2)],
+        "erlang:map_get/2" | "maps:get/2" => vec![small(1), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
+        "maps:update/3" => vec![small(1), small(3), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
+        "erlang:monitor/2" => vec![atom("process"), h.pid()],
+        "erlang:monitor/3" => vec![atom("process"), h.pid(), Eterm::NIL],
+        "erlang:convert_time_unit/3" => vec![small(1), atom("second"), small(1000)],
+        "erlang:spawn_request/3" => vec![atom("erlang"), atom("node"), Eterm::NIL],
+        "erlang:spawn_request/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
+        "erlang:spawn_request/5" => vec![atom("nonode@nohost"), atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
+        _ => Vec::new(),
+    }
+}
+
+/// The pids in `answer` that are neither the scope's own nor `parent`.
+fn not_given(answer: Eterm, parent: Eterm) -> Vec<Eterm> {
+    let (mut found, mut stack, mut looked) = (Vec::new(), vec![answer], 0);
+    while let Some(term) = stack.pop() {
+        looked += 1;
+        if looked > 100_000 {
+            break;
+        }
+        if term.is_local_pid() && term != parent && current().is_foreign(term.pid_id()) {
+            found.push(term);
+        } else if !term.is_immed() {
+            heap::for_each_child(term, |child| stack.push(child));
+        }
+    }
+    found
+}
+
+/// Calls `entry` and waits for its answer.
+fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
+    loop {
+        match bif::call_entry(h.process(), entry, args) {
+            Err(e) if e.is_trap() => h.yield_now(),
+            Err(e) if e.class == bif::EXC_WAIT => h.wait_bif(),
+            answer => return answer,
+        }
+    }
+}
+
+fn named(h: &mut Proc, name: &str, args: &[Eterm]) -> Option<Eterm> {
+    let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
+    call(h, entry.expect("a builtin"), args).ok()
+}
+
+/// What the calls of one builtin have come to.
+struct Calls {
+    entry: &'static BifEntry,
+    name: String,
+    /// Calls begun.
+    begun: AtomicUsize,
+    refused: AtomicUsize,
+    /// Calls that returned.
+    answered: AtomicUsize,
+    /// The longest it kept its thread at once.
+    slowest: Mutex<Duration>,
+    /// Which arguments the last call had, of those of [`arguments`].
+    last: Mutex<Vec<usize>>,
+    wrong: Mutex<Vec<String>>,
+}
+
+/// Calls the builtin until all calls are made or the scope or the process ends.
+fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
+    let parent = h.x(0);
+    arguments(h, parent);
+    let right = right(h, &calls.name);
+    let first = h.process().roots.len();
+    for arg in &right {
+        h.push_root(*arg);
+    }
+    let known = h.process().roots.len();
+    let entry = calls.entry;
+    let arity = entry.arity as usize;
+    let mut promise = Promise::of(entry.module, entry.name, entry.arity);
+    // Which arguments it may return for, as far as the compiler knows.
+    let fit: Vec<Vec<usize>> = (0..arity)
+        .map(|k| match &mut promise {
+            Some(promise) => (0..known).filter(|&i| promise.takes(k, h.root(i))).collect(),
+            None => Vec::new(),
+        })
+        .collect();
+    let all = known.checked_pow(arity as u32).unwrap_or(usize::MAX);
+    loop {
+        let n = calls.begun.fetch_add(1, Ordering::Relaxed);
+        if n >= total.min(all) {
+            return;
+        }
+        // All of them where there are few enough, and otherwise any.
+        let mut choice = if all <= total { n } else { (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
+        let mut last = calls.last.lock().unwrap();
+        last.clear();
+        let args: Vec<_> = (0..arity)
+            .map(|k| {
+                // Mostly those that fit, or few calls would get anywhere.
+                let fit = if all > total && !n.is_multiple_of(4) { &fit[k][..] } else { &[] };
+                let index = if n == 0 && !right.is_empty() {
+                    first + k
+                } else if fit.is_empty() {
+                    choice % known
+                } else {
+                    fit[choice % fit.len()]
+                };
+                let arg = h.root(index);
+                last.push(index);
+                choice /= known;
+                if all > total { choice = choice.wrapping_mul(0x5851_f42d_4c95_7f2d).rotate_left(31) }
+                arg
+            })
+            .collect();
+        drop(last);
+        let given = promise.as_mut().map(|promise| promise.given(&args));
+        let answer = call(h, entry, &args);
+        if let Ok(term) = &answer {
+            calls.answered.fetch_add(1, Ordering::Relaxed);
+            // What ends early for want of room answers anything: nobody is left to read it.
+            let broken = promise.as_mut().zip(given.as_ref()).and_then(|(promise, given)| promise.broken(given, *term));
+            if let Some(broken) = broken.filter(|_| !current().is_ending()) {
+                let last = calls.last.lock().unwrap();
+                calls.wrong.lock().unwrap().push(format!("{} (call {n}, of {last:?}) {broken}", calls.name));
+            }
+        }
+        let term = match answer {
+            Ok(term) => term,
+            Err(e) if e.class == beamc_core::abi::EXC_ERROR && e.reason == crate::atom::atom("notsup") => {
+                calls.refused.fetch_add(1, Ordering::Relaxed);
+                Eterm::NIL
+            }
+            Err(e) if e.class <= beamc_core::abi::EXC_EXIT => e.reason,
+            Err(_) => Eterm::NIL,
+        };
+        if !current().is_ending() {
+            for pid in not_given(term, parent) {
+                calls.wrong.lock().unwrap().push(format!("{} (call {n}) tells of {pid}", calls.name));
+            }
+        }
+        h.process().roots.truncate(known);
+        h.gc_if_needed();
+        h.bump_reds(1);
+    }
+}
+
+/// Makes all calls of `entry`, in as many scopes as they end; what came of it.
+fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize) -> Tried {
+    let calls = Arc::new(Calls { entry, name: name.into(), begun: AtomicUsize::new(0), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
+    let mut waits = false;
+    let mut before = 0;
+    // Making the arguments again takes longer than most calls, and some builtins end a scope with
+    // nearly each.
+    for _ in 0..1 + total / 25 {
+        let theirs = calls.clone();
+        let me = h.pid();
+        let (s, scope) = started(h, 32 * MB, body(move |h| call_on(h, &theirs, total)), me);
+        let mut quiet = (usize::MAX, Instant::now());
+        loop {
+            // What it sends us is its own until we take it.
+            let message = h.receive_any(Some(Duration::from_millis(10)));
+            if let Some(message) = message {
+                if message.is_tuple() && message.arity() == 5 && message.word_term(3) == s.runner {
+                    break;
+                }
+                h.gc_if_needed();
+                continue;
+            }
+            let begun = calls.begun.load(Ordering::Relaxed);
+            let quietly = quiet.1.elapsed();
+            if begun != quiet.0 {
+                quiet = (begun, Instant::now());
+            } else if scope.island().is_stopping() {
+                if quietly > Duration::from_secs(20) {
+                    calls.wrong.lock().unwrap().push(format!("{name}: call {begun} does not end with its scope"));
+                    return (calls, waits);
+                }
+            } else if quietly > Duration::from_millis(200) && scope.island().queue.lock().unwrap().idle {
+                // It waits for something that does not come.
+                waits = true;
+                scope.island().stop();
+                quiet.1 = Instant::now();
+            } else if quietly > Duration::from_secs(1) {
+                // It has more to go through than there is time for, but gives up its turns.
+                scope.island().stop();
+                quiet.1 = Instant::now();
+            }
+        }
+        let longest = Duration::from_nanos(scope.island().longest_turn.load(Ordering::Relaxed));
+        let mut slowest = calls.slowest.lock().unwrap();
+        *slowest = longest.max(*slowest);
+        drop(slowest);
+        while h.receive_any(Some(Duration::ZERO)).is_some() {}
+        h.gc(true);
+        if scope.account().used() != 0 {
+            calls.wrong.lock().unwrap().push(format!("{name}: a scope ended with {} bytes after call {} of {:?}", scope.account().used(), calls.begun.load(Ordering::Relaxed), calls.last.lock().unwrap()));
+        }
+        let begun = calls.begun.load(Ordering::Relaxed);
+        if begun >= total || begun == before {
+            break;
+        }
+        before = begun;
+        h.process().roots.clear();
+    }
+    (calls, waits)
+}
+
+/// What came of the calls of one builtin, and whether it waited in any.
+type Tried = (Arc<Calls>, bool);
+
+/// What came of every builtin that is one of `chosen`, on four threads.
+fn try_each(total: usize, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
+    let next = Arc::new(AtomicUsize::new(0));
+    let all: Arc<Mutex<Vec<Tried>>> = Default::default();
+    let only = std::env::var("HOSTILE_ONLY").ok();
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (next, all, only) = (next.clone(), all.clone(), only.clone());
+            std::thread::spawn(move || {
+                let entries = bif::every_entry();
+                owner(move |h| loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&entry) = entries.get(index) else {
+                        return;
+                    };
+                    let name = format!("{}:{}/{}", entry.module, entry.name, entry.arity);
+                    if !chosen(entry) || only.as_ref().is_some_and(|only| !name.contains(only.as_str())) {
+                        continue;
+                    }
+                    if only.is_some() || std::env::var("HOSTILE_CALLS").is_ok() {
+                        eprintln!("{name}");
+                    }
+                    let tried = try_builtin(h, entry, &name, total);
+                    all.lock().unwrap().push(tried);
+                })
+            })
+        })
+        .collect();
+    threads.into_iter().for_each(|thread| thread.join().unwrap());
+    let all = std::mem::take(&mut *all.lock().unwrap());
+    all
+}
+
+fn row(entry: &BifEntry) -> Option<&'static Row> {
+    ROWS.iter().find(|row| (row.module, row.function, row.arity) == (entry.module, entry.name, entry.arity))
+}
+
+/// Every builtin the compiler knows the answers of, with enough calls that each gives some.
+#[test]
+fn built_ins_return_what_the_compiler_was_promised() {
+    let (mut wrong, mut silent) = (Vec::new(), Vec::new());
+    for (calls, _) in try_each(calls(), |entry| row(entry).is_some()) {
+        wrong.append(&mut calls.wrong.lock().unwrap());
+        let answers = row(calls.entry).is_some_and(|row| !matches!(row.ret, Ret::Never | Ret::Raise));
+        if answers && calls.answered.load(Ordering::Relaxed) == 0 {
+            silent.push(calls.name.clone());
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(silent.is_empty(), "never answered: {silent:?}");
+}
+
+/// What reaches beyond the scope is refused before its arguments are looked at.
+#[test]
+fn what_is_the_programs_alone_is_refused() {
+    let names = [
+        "erlang:halt/0", "erlang:halt/1", "erlang:open_port/2", "erlang:ports/0", "erlang:list_to_pid/1", "erlang:list_to_ref/1",
+        "erlang:list_to_port/1", "erlang:suspend_process/1", "erlang:display/1", "erlang:display_string/1", "erlang:system_flag/2",
+        "erlang:statistics/1", "erlang:memory/0", "erlang:loaded/0", "os:getenv/0", "os:getenv/1", "os:putenv/2", "os:unsetenv/1",
+        "os:set_signal/2", "erts_internal:erase_persistent_terms/0", "erts_internal:processes_next/1", "erl_debugger:register/1",
+        "erl_ddll:try_load/3", "erts_debug:lcnt_control/1", "erlang:load_nif/2",
+    ];
+    owner(move |h| {
+        let entry = body(move |h| {
+            for name in names {
+                let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
+                let entry = entry.unwrap_or_else(|| panic!("there is no {name}"));
+                let answer = call(h, entry, &vec![Eterm::NIL; entry.arity as usize]);
+                assert!(answer.is_err_and(|e| e.reason == crate::atom::atom("notsup")), "{name}");
+            }
+            // Every file, socket and terminal.
+            let modules = ["prim_file", "prim_inet", "prim_socket", "prim_tty", "prim_buffer", "zlib", "erl_debugger", "erl_ddll"];
+            for entry in bif::every_entry().into_iter().filter(|entry| modules.contains(&entry.module)) {
+                let answer = call(h, entry, &vec![Eterm::NIL; entry.arity as usize]);
+                let allowed = answer.is_ok_and(|answer| answer.is_immed());
+                assert!(answer.is_err_and(|e| e.reason == crate::atom::atom("notsup")) || allowed, "{}:{}", entry.module, entry.name);
+            }
+        });
+        let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
+/// A pid or a reference is somebody's to give: a scope cannot make one from bytes, not even of what
+/// is its own. And it reaches no other node.
+#[test]
+fn no_scope_makes_what_it_was_not_given() {
+    owner(|h| {
+        let entry = body(|h| {
+            let me = h.pid();
+            let reference = h.make_ref();
+            let alias = h.alias(false);
+            for given in [me, reference, alias] {
+                let nested = h.list(&[Eterm::small(1), given]);
+                let key = crate::map::from_pairs(h.process(), &[(given, Eterm::NIL)]);
+                for term in [given, nested, key] {
+                    let compressed = h.list(&[atom("compressed")]);
+                    let options = h.list(&[atom("safe")]);
+                    for bytes in [named(h, "erlang:term_to_binary/1", &[term]), named(h, "erlang:term_to_binary/2", &[term, compressed])] {
+                        let bytes = bytes.expect("its bytes");
+                        assert_eq!(named(h, "erlang:binary_to_term/1", &[bytes]), None, "{term}");
+                        assert_eq!(named(h, "erlang:binary_to_term/2", &[bytes, options]), None, "{term}");
+                    }
+                }
+            }
+            let data = h.tuple(&[atom("data"), Eterm::small(1)]);
+            let bytes = named(h, "erlang:term_to_binary/1", &[data]).expect("its bytes");
+            assert!(named(h, "erlang:binary_to_term/1", &[bytes]).is_some_and(|term| crate::term::eq_exact(term, data)));
+
+            let node = "other@host";
+            let elsewhere = h.tuple(&[atom("logger"), atom(node)]);
+            assert_eq!(named(h, "erlang:send/2", &[elsewhere, data]), Some(data));
+            assert_eq!(named(h, "erlang:monitor_node/2", &[atom(node), Eterm::TRUE]), None);
+
+            // A pattern whose compilation takes longer than a turn.
+            let long = h.binary(&vec![b'a'; (1 << 13) + 1]);
+            assert_eq!(named(h, "re:compile/1", &[long]).filter(|answer| answer.tuple_elems()[0] == atom("ok")), None);
+        });
+        let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
+#[test]
+fn no_builtin_does_harm_whatever_it_is_called_with() {
+    let (mut told, mut wrong) = (Vec::new(), Vec::new());
+    for (calls, waits) in try_each(calls(), |_| true) {
+        let refused = calls.refused.load(Ordering::Relaxed) != 0;
+        wrong.append(&mut calls.wrong.lock().unwrap());
+        told.push((*calls.slowest.lock().unwrap(), calls.name.clone(), refused, waits));
+    }
+    told.sort();
+    for (slowest, name, _, _) in told.iter().rev().take(10) {
+        println!("{slowest:?} {name}");
+    }
+    let waits: Vec<_> = told.iter().filter(|builtin| builtin.3).map(|builtin| builtin.1.as_str()).collect();
+    println!("wait: {waits:?}");
+    println!("refused: {}", told.iter().filter(|builtin| builtin.2).count());
+    wrong.extend(told.iter().filter(|builtin| builtin.0 > Duration::from_secs(3)).map(|(longest, name, ..)| format!("{name} keeps its thread for {longest:?}")));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

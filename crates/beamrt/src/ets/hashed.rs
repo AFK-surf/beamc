@@ -15,6 +15,7 @@
 //! in ERTS for an unfixed table.
 
 use crate::nif::heap::{self, OwnedTerm, Term};
+use crate::scope;
 
 const EMPTY: u32 = u32::MAX;
 const MIN_INDEX: usize = 16;
@@ -367,6 +368,7 @@ impl HashShard {
         } else {
             debug_assert_eq!(self.index[empty_pos].slot, EMPTY);
             self.index[empty_pos] = e;
+            scope::crowd(empty_pos.wrapping_sub(bucket(hash, self.shift)) & (self.index.len() - 1));
         }
         self.live += 1;
     }
@@ -438,6 +440,9 @@ impl HashShard {
                         self.index[pos].root = Self::root_of(&self.slots[i]);
                         return false;
                     }
+                    if !dup {
+                        scope::pass_wide(v.len());
+                    }
                     if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
                         v.push(OwnedTerm::new(o));
                         self.index[pos].root = Self::root_of(&self.slots[i]);
@@ -487,6 +492,7 @@ impl HashShard {
         let Some(mut objs) = self.get_mut(hash, key) else {
             return 0;
         };
+        scope::pass_wide(objs.len());
         if objs.as_slice().iter().any(&mut keep) {
             return objs.retain(keep);
         }
@@ -562,39 +568,12 @@ impl HashShard {
         }
     }
 
-    /// Replaces matching live objects in place, their keys unchanged (`ets:select_replace/2`).
-    /// Keeps the index's cached root pointers synchronized.
-    pub fn replace_matching<E>(
-        &mut self,
-        mut f: impl FnMut(Term) -> Result<Option<Term>, E>,
-    ) -> Result<usize, E> {
-        let mut replaced = 0usize;
-        for slot_idx in 0..self.slots.len() {
-            let slot = &self.slots[slot_idx];
-            let pos = self.find(slot.hash, self.slot_key(slot)).map(|(p, _)| p);
-            let State::Live(objs) = &mut self.slots[slot_idx].state else {
-                continue;
-            };
-            let mut result = Ok(());
-            for obj in objs.as_mut_slice() {
-                match f(obj.term()) {
-                    Ok(None) => {}
-                    Ok(Some(new)) => {
-                        *obj = OwnedTerm::new(new);
-                        replaced += 1;
-                    }
-                    Err(e) => {
-                        result = Err(e);
-                        break;
-                    }
-                }
-            }
-            if let Some(pos) = pos {
-                self.index[pos].root = Self::root_of(&self.slots[slot_idx]);
-            }
-            result?;
-        }
-        Ok(replaced)
+    /// Puts `new`, which has the same key, in the place of an object of a live slot.
+    pub(super) fn replace_at(&mut self, slot: usize, object: usize, new: OwnedTerm) {
+        let hash = self.slots[slot].hash;
+        let key = self.slot_key(&self.slots[slot]);
+        let mut objects = self.get_mut(hash, key).expect("selected live slot");
+        objects.as_mut_slice()[object] = new;
     }
 
     /// The first live `(key, objects)`.
@@ -603,12 +582,13 @@ impl HashShard {
     }
 
     fn first_entry_from(&self, from: usize) -> Option<(Term, &[OwnedTerm])> {
-        self.slots[from.min(self.slots.len())..]
-            .iter()
-            .find_map(|s| match &s.state {
-                State::Live(o) => Some((self.slot_key(s), o.as_slice())),
-                State::Dead(_) => None,
-            })
+        let rest = &self.slots[from.min(self.slots.len())..];
+        let dead = rest.iter().take_while(|s| matches!(s.state, State::Dead(_))).count();
+        scope::pass_wide(dead);
+        rest.get(dead).map(|s| match &s.state {
+            State::Live(o) => (self.slot_key(s), o.as_slice()),
+            State::Dead(_) => unreachable!("the first that is not dead"),
+        })
     }
 
     /// The live `(key, objects)` after `key` (`Some(None)` = none): `None` when `key` is not in

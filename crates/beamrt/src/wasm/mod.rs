@@ -199,6 +199,10 @@ pub(crate) unsafe fn run_slice(ctx: *mut ProcessCtx) {
                 }
             }
             Entry::UserIo(_) => stdio::wasm_user_step(p, root_value.take()),
+            Entry::Scope(_) => {
+                crate::scope::step(p);
+                return;
+            }
             Entry::Rust(_) => unreachable!("Wasm processes use explicit root state"),
         };
         if let Some(entry) = next {

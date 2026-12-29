@@ -1,0 +1,8 @@
+name = "beamc_scope"
+version = "1.0.0"
+description = "Runs modules in execution scopes: with a memory limit, cut off from the program, stopped at once (needs beamc)"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 0.60.0 and < 2.0.0"
+gleam_erlang = ">= 1.0.0 and < 2.0.0"

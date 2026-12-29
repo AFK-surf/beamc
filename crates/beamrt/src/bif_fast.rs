@@ -264,7 +264,7 @@ fn dispatch_direct(
     let args = &args[..usize::from(entry.arity)];
     let p = unsafe { from_ctx(ctx) };
     // While calls are traced, the resolver sees each direct BIF call.
-    if crate::nif::module_may_override(module) || p.gc_wanted() || crate::trace::calls::active() {
+    if crate::nif::module_may_override(p.nif_modules(), module) || p.gc_wanted() || crate::trace::calls::active() {
         return static_bif_slow(ctx, module, entry, args, false);
     }
     #[cfg(target_arch = "wasm32")]

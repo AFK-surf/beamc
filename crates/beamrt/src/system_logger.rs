@@ -80,7 +80,8 @@ fn report_error(
         receiver = pid;
     }
     let pid = process.pid();
-    if !receiver.is_local_pid() || receiver == pid {
+    // A scope's errors are its own: its `logger` gets them, if it has one, and nobody else.
+    if !receiver.is_local_pid() || receiver == pid || process.scope.find(receiver.pid_id()).is_none() {
         return;
     }
     let group_leader = crate::stdio::group_leader_of(process);

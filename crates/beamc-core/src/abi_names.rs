@@ -101,34 +101,34 @@ pub const PRIM_BRANCH_ONLY: u64 = 1 << 32;
 macro_rules! closed_world_overrides {
     ($expand:ident, $($other:tt)*) => {
         $expand! {
-            "code":"load_binary"/3 => b_load_binary,
-            "code":"is_loaded"/1 => code_reg::is_loaded,
-            "code":"ensure_loaded"/1 => code_reg::ensure_loaded,
-            "code":"get_mode"/0 => code_reg::get_mode,
-            "code":"get_path"/0 => code_reg::get_path,
-            "code":"which"/1 => code_reg::which,
-            "erlang":"garbage_collect"/1 => process_request::garbage_collect,
-            "erlang":"garbage_collect"/2 => process_request::garbage_collect,
-            "code":"lib_dir"/1 => code_reg::lib_dir,
-            "code":"priv_dir"/1 => code_reg::priv_dir,
-            "code":"purge"/1 => closed_world_bifs::no_old_code,
-            "init":"get_arguments"/0 => bif_apps::init_get_arguments,
-            "init":"get_argument"/1 => bif_apps::init_get_argument,
-            "init":"get_plain_arguments"/0 => b_plain_arguments,
+            "code":"load_binary"/3 => root b_load_binary,
+            "code":"is_loaded"/1 => any code_reg::is_loaded,
+            "code":"ensure_loaded"/1 => any code_reg::ensure_loaded,
+            "code":"get_mode"/0 => any code_reg::get_mode,
+            "code":"get_path"/0 => root code_reg::get_path,
+            "code":"which"/1 => root code_reg::which,
+            "erlang":"garbage_collect"/1 => any process_request::garbage_collect,
+            "erlang":"garbage_collect"/2 => any process_request::garbage_collect,
+            "code":"lib_dir"/1 => root code_reg::lib_dir,
+            "code":"priv_dir"/1 => root code_reg::priv_dir,
+            "code":"purge"/1 => root closed_world_bifs::no_old_code,
+            "init":"get_arguments"/0 => root bif_apps::init_get_arguments,
+            "init":"get_argument"/1 => root bif_apps::init_get_argument,
+            "init":"get_plain_arguments"/0 => root b_plain_arguments,
             // The ERTS loader rewrites hibernate/0's recursive BEAM stub.
-            "erlang":"hibernate"/0 => exports::hibernate_wait,
+            "erlang":"hibernate"/0 => any exports::hibernate_wait,
             // A built-in runtime fallback for the preloaded module's NIF stub.
-            "prim_tty":"isatty"/1 => bif_apps::isatty,
+            "prim_tty":"isatty"/1 => root bif_apps::isatty,
             // All callers must use the same runtime representation of a counter.
-            "counters":"add"/3 => bif_ext::counters_add,
-            "counters":"get"/2 => bif_ext::counters_get,
-            "counters":"info"/1 => bif_ext::counters_info,
-            "counters":"new"/2 => b_counters_new,
-            "counters":"put"/3 => bif_ext::counters_put,
-            "counters":"sub"/3 => bif_ext::counters_sub,
-            "init":"fetch_loaded"/0 => code_reg::fetch_loaded,
-            "prim_inet":"send"/2 => net::prim_inet::bif_send2,
-            "prim_inet":"send"/3 => net::prim_inet::bif_send3;
+            "counters":"add"/3 => any bif_ext::counters_add,
+            "counters":"get"/2 => any bif_ext::counters_get,
+            "counters":"info"/1 => any bif_ext::counters_info,
+            "counters":"new"/2 => any b_counters_new,
+            "counters":"put"/3 => any bif_ext::counters_put,
+            "counters":"sub"/3 => any bif_ext::counters_sub,
+            "init":"fetch_loaded"/0 => root code_reg::fetch_loaded,
+            "prim_inet":"send"/2 => root net::prim_inet::bif_send2,
+            "prim_inet":"send"/3 => root net::prim_inet::bif_send3;
             $($other)*
         }
     };
@@ -297,7 +297,7 @@ pub const OVERRIDE_SHADOWED: [(&str, &str, u32); 18] = [
 
 pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> bool {
     macro_rules! matches_override {
-        ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+        ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
             matches!((module, function, arity), $( ($m, $f, $a) )|*)
         };
     }
@@ -321,7 +321,7 @@ mod override_shadowed_tests {
         }
         let mut n = 0;
         macro_rules! count {
-            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+            ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
                 $( if is_override_shadowed($m, $f, $a) { n += 1; } )*
             };
         }
@@ -362,7 +362,7 @@ mod override_shadowed_tests {
         }
         let mut n = 0;
         macro_rules! count {
-            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+            ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
                 $( if is_boot_export_first($m, $f, $a) { n += 1; } )*
             };
         }
@@ -403,7 +403,7 @@ mod override_shadowed_tests {
     fn certified_shadowed_is_derived_and_not_admitted() {
         let mut names = alloc::vec::Vec::new();
         macro_rules! collect {
-            ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+            ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
                 $( if is_certified_shadowed($m, $f, $a) { names.push(($m, $f, $a)); } )*
             };
         }

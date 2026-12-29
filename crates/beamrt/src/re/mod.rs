@@ -16,16 +16,24 @@
 //! Soft real time: global matches are collected in slices of [`MATCHES_PER_SLICE`]; between
 //! slices the BIF traps (yields and is re-entered with the same arguments), so a long match
 //! list never holds a scheduler for more than one slice.
+//!
+//! In a scope with a limit nothing may take longer than a slice, whatever the pattern and the
+//! subject are, nor memory that is not counted. The engines above do not promise that, so there
+//! every search goes on in steps ([`Stepped`]).
 
+mod backtrack;
 mod pcre;
 mod pike;
 
+use crate::account::Held;
 use crate::bif::{BifResult, Exc};
 use crate::heap;
 use crate::nif::builtin::MagicRef;
-use crate::process::{Process, Trap};
+use crate::scope;
+use crate::process::{vec_bytes, Process, Suspended, Trap};
 use crate::term::Eterm;
 use regex_automata::meta::Regex;
+use regex_automata::nfa::thompson::NFA;
 use regex_syntax::hir::Hir;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -158,8 +166,60 @@ impl Flags {
 }
 
 enum Engine {
-    Fast(Regex, regex_automata::nfa::thompson::NFA),
+    Fast(Regex, NFA),
     Fancy(fancy_regex::Regex),
+    Steps(Box<dyn Stepped>),
+}
+
+/// The engines of a scope with a limit: a search stops wherever it is asked to. A program that
+/// cannot start such a scope does not carry them ([`BuildStepped`]).
+trait Stepped: Send + Sync {
+    /// Bytes it holds besides itself.
+    fn held(&self) -> usize;
+
+    /// A search from `from` on.
+    fn hunt(&self, c: &Compiled, subj: &[u8], from: usize, notempty: bool, retry: bool) -> Hunt;
+
+    /// Goes on with `hunt` for `budget` steps, which it counts down; `None` when they are not enough.
+    fn go_on(&self, hunt: &mut Hunt, c: &Compiled, subj: &[u8], budget: &mut usize) -> Option<Result<Option<Match>, backtrack::Limit>>;
+}
+
+/// Makes them (`scope::Confined`).
+pub(crate) struct BuildStepped(fn(&pcre::Parsed, &pcre::Emitted) -> Stepping);
+
+pub(crate) const STEPPED: BuildStepped = BuildStepped(build_stepped);
+
+type Stepping = Result<Box<dyn Stepped>, CompileError>;
+
+fn build_stepped(parsed: &pcre::Parsed, emitted: &pcre::Emitted) -> Stepping {
+    Ok(Box::new(Steps::new(parsed, emitted)?))
+}
+
+enum Steps {
+    /// What the fast engine takes, and the program that looks for a non-empty match where an
+    /// empty one was found (none for the few patterns that only the fast engine takes).
+    Threads(NFA, Option<backtrack::Program>),
+    Tree(backtrack::Program),
+}
+
+impl Steps {
+    fn new(parsed: &pcre::Parsed, emitted: &pcre::Emitted) -> Result<Self, CompileError> {
+        let tree = backtrack::Program::new(&emitted.fancy_text).map_err(|e| (e.0, 0));
+        if !emitted.needs_fancy {
+            let syntax = engine_syntax(parsed.opts.unicode);
+            if let Ok(hir) = regex_automata::util::syntax::parse_with(&emitted.text, &syntax) {
+                return Ok(Self::Threads(build_nfa(&hir)?, tree.ok()));
+            }
+        }
+        Ok(Self::Tree(tree?))
+    }
+}
+
+fn build_nfa(hir: &Hir) -> Result<NFA, CompileError> {
+    NFA::compiler()
+        .configure(NFA::config().utf8(false).nfa_size_limit(Some(ENGINE_SIZE_LIMIT)))
+        .build_from_hir(hir)
+        .map_err(|e| (e.to_string(), 0))
 }
 
 struct Compiled {
@@ -182,6 +242,7 @@ struct Compiled {
     /// `\G(?:pattern)(?!\G)`: PCRE's NOTEMPTY_ATSTART|ANCHORED retry after an empty global
     /// match, built on first use (`None` when it does not compile).
     retry: OnceLock<Option<fancy_regex::Regex>>,
+    held: Held,
 }
 
 impl Compiled {
@@ -201,16 +262,39 @@ type PatternBucket = HashMap<Vec<u8>, Vec<(Flags, Arc<Compiled>)>>;
 struct PatternCache {
     buckets: [Option<PatternBucket>; 256],
     len: usize,
+    /// Bytes the patterns hold, where they are charged for.
+    held: usize,
 }
 
-fn cache() -> &'static Mutex<PatternCache> {
-    static C: OnceLock<Mutex<PatternCache>> = OnceLock::new();
-    C.get_or_init(|| {
-        Mutex::new(PatternCache {
-            buckets: std::array::from_fn(|_| None),
-            len: 0,
-        })
-    })
+impl PatternCache {
+    fn clear(&mut self) {
+        self.buckets.fill_with(|| None);
+        (self.len, self.held) = (0, 0);
+    }
+}
+
+/// The compiled patterns of a scope.
+#[derive(Default)]
+pub(crate) struct Patterns(OnceLock<Box<Mutex<PatternCache>>>);
+
+impl Patterns {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PatternCache> {
+        let cache = self.0.get_or_init(|| {
+            Box::new(Mutex::new(PatternCache {
+                buckets: std::array::from_fn(|_| None),
+                len: 0,
+                held: 0,
+            }))
+        });
+        cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Forgets them all.
+    pub(crate) fn clear(&self) {
+        if self.0.get().is_some() {
+            self.lock().clear();
+        }
+    }
 }
 
 const ENGINE_SIZE_LIMIT: usize = 8 << 20;
@@ -220,7 +304,7 @@ const BACKTRACK_LIMIT: usize = 50_000;
 type CompileError = (String, usize);
 
 fn cached_pattern(src: &[u8], flags: Flags) -> Option<Arc<Compiled>> {
-    cache().lock().unwrap_or_else(|e| e.into_inner()).buckets[usize::from(flags.bits())]
+    scope::current().patterns.lock().buckets[usize::from(flags.bits())]
         .as_ref()
         .and_then(|patterns| patterns.get(src))
         .and_then(|v| v.iter().find(|(f, _)| *f == flags))
@@ -253,11 +337,26 @@ fn parse_pattern(src: &[u8], flags: Flags) -> Result<pcre::Parsed, CompileError>
     {
         return Err(("using UTF is disabled by the application".to_string(), 0));
     }
+    if src.len() > STEPS_SOURCE && !scope::current().is_root() {
+        return Err(too_large());
+    }
     pcre::parse(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))
 }
 
 fn emit_pattern(parsed: &pcre::Parsed) -> Result<pcre::Emitted, CompileError> {
-    pcre::emit(parsed).map_err(|e| (e.msg, e.offset))
+    let emitted = pcre::emit(parsed).map_err(|e| (e.msg, e.offset))?;
+    if emitted.fancy_text.len() > 4 * STEPS_SOURCE && !scope::current().is_root() {
+        return Err(too_large());
+    }
+    Ok(emitted)
+}
+
+/// Bytes a pattern may have in a scope with a limit. Compiling takes time and memory that grow with
+/// it, some thousand times as much with character classes, and does not stop in between.
+const STEPS_SOURCE: usize = 1 << 13;
+
+fn too_large() -> CompileError {
+    ("regular expression is too large".to_string(), 0)
 }
 
 /// What `build_pattern` does next. The fast engines share one parsed `Hir`, and
@@ -283,7 +382,7 @@ fn build_step(
     emitted: &pcre::Emitted,
     stage: &mut BuildStage,
 ) -> Result<Option<Engine>, CompileError> {
-    use regex_automata::{meta, nfa::thompson::NFA, util::syntax, MatchKind};
+    use regex_automata::{meta, util::syntax, MatchKind};
     // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
     let unicode = parsed.opts.unicode;
     let fancy = || {
@@ -294,7 +393,9 @@ fn build_step(
     };
     let engine = match core::mem::replace(stage, BuildStage::Parse) {
         BuildStage::Parse => {
-            if emitted.needs_fancy {
+            if let Some(confined) = scope::confined() {
+                Engine::Steps((confined.stepped_pattern.0)(parsed, emitted)?)
+            } else if emitted.needs_fancy {
                 fancy()?
             } else {
                 match syntax::parse_with(&emitted.text, &engine_syntax(unicode)) {
@@ -325,15 +426,7 @@ fn build_step(
             }
         }
         BuildStage::Nfa(hir, re) => {
-            let nfa = NFA::compiler()
-                .configure(
-                    NFA::config()
-                        .utf8(false)
-                        .nfa_size_limit(Some(ENGINE_SIZE_LIMIT)),
-                )
-                .build_from_hir(&hir)
-                .map_err(|e| (e.to_string(), 0))?;
-            Engine::Fast(*re, nfa)
+            Engine::Fast(*re, build_nfa(&hir)?)
         }
     };
     Ok(Some(engine))
@@ -372,6 +465,11 @@ fn finish_pattern(
         .map(|(n, i)| (n.as_bytes().to_vec(), *i))
         .collect();
     names.sort();
+    // The rest is about as large as the texts.
+    let held = match &engine {
+        Engine::Steps(steps) => steps.held() + 8 * (src.len() + emitted.fancy_text.len()),
+        _ => 0,
+    };
     let c = Arc::new(Compiled {
         engine,
         flags,
@@ -383,8 +481,10 @@ fn finish_pattern(
         src: src.to_vec(),
         fancy_text: emitted.fancy_text.clone(),
         retry: OnceLock::new(),
+        held: Held::new(held),
     });
-    let mut g = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let scope = scope::current();
+    let mut g = scope.patterns.lock();
     // Another scheduler may have compiled the same pattern while we built it.
     if let Some(existing) = g.buckets[bucket]
         .as_ref()
@@ -393,9 +493,9 @@ fn finish_pattern(
     {
         return Ok(Arc::clone(&existing.1));
     }
-    if g.len > 4096 {
-        g.buckets.fill_with(|| None);
-        g.len = 0;
+    // What is only there to be found again takes little of what a scope may hold.
+    if g.len > 4096 || g.held > scope.limit() / 8 {
+        g.clear();
     }
     g.buckets[bucket]
         .get_or_insert_with(HashMap::new)
@@ -403,6 +503,7 @@ fn finish_pattern(
         .or_default()
         .push((key, Arc::clone(&c)));
     g.len += 1;
+    g.held += c.held.bytes();
     Ok(c)
 }
 
@@ -636,6 +737,13 @@ struct CompileRun {
     src: Vec<u8>,
     flags: Flags,
     phase: CompilePhase,
+}
+
+impl Suspended for CompileRun {
+    fn held(&self) -> usize {
+        // A pattern is short, and so is all that is made of it.
+        self.src.capacity() + if let CompilePhase::Read(input) = &self.phase { input.held() } else { 0 }
+    }
 }
 
 /// Patterns at least this long compile one phase per time slice: parsing and each
@@ -918,6 +1026,7 @@ fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Vec<usize>> {
         CapSpec::None => Vec::new(),
         CapSpec::AllNames => c.distinct_names().map(&by_name).collect(),
         CapSpec::List(v) => {
+            scope::pass_wide(named.len() * c.names.len());
             let mut names = named.iter();
             v.iter()
                 .map(|g| match g {
@@ -952,6 +1061,7 @@ fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<M
     let m = match &c.engine {
         Engine::Fast(re, _) => next_match_fast(c, re, subj, pos, notempty),
         Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty),
+        Engine::Steps(_) => unreachable!("searched by a Hunt"),
     }?;
     if c.flags.firstline {
         // PCRE2_FIRSTLINE: the match must start at or before the first newline at or
@@ -1148,6 +1258,19 @@ struct GlobalState {
     after_empty: bool,
     found: Vec<Match>,
     done: bool,
+    /// The search for the next match, where it goes on in steps.
+    hunt: Option<Hunt>,
+}
+
+impl Suspended for GlobalState {
+    fn held(&self) -> usize {
+        self.subj.capacity() + found_bytes(&self.found) + self.hunt.as_ref().map_or(0, Hunt::held)
+    }
+}
+
+fn found_bytes(found: &Vec<Match>) -> usize {
+    // Every match of a pattern has as many groups.
+    vec_bytes(found) + found.len() * found.first().map_or(0, vec_bytes)
 }
 
 /// Advances a global search by at most [`MATCHES_PER_SLICE`] matches.
@@ -1192,7 +1315,197 @@ fn global_step(c: &Compiled, st: &mut GlobalState, notempty: bool) {
     }
 }
 
+/// A search for one match, in steps: what [`next_match`] and [`retry_nonempty`] find.
+struct Hunt {
+    walker: Walker,
+    /// Where the search began, and where it did after the last empty match it passed.
+    from: usize,
+    at: usize,
+    notempty: bool,
+    /// Only a match that is not empty and begins at `from` will do.
+    retry: bool,
+}
+
+enum Walker {
+    Threads(pike::Search),
+    Tree(backtrack::Search),
+}
+
+impl Hunt {
+    fn held(&self) -> usize {
+        match &self.walker {
+            Walker::Threads(search) => search.held(),
+            Walker::Tree(search) => search.held(),
+        }
+    }
+}
+
+impl Steps {
+    fn walker(&self, c: &Compiled, subj: &[u8], at: usize, retry: bool) -> Walker {
+        match self {
+            Steps::Threads(nfa, tree) if !retry || tree.is_none() => {
+                Walker::Threads(pike::Search::new(nfa, at, retry || c.flags.anchored))
+            }
+            Steps::Threads(_, None) => unreachable!("the arm above"),
+            Steps::Threads(_, Some(tree)) | Steps::Tree(tree) => {
+                let text = backtrack::Text { bytes: subj, unicode: c.flags.unicode };
+                Walker::Tree(backtrack::Search::new(tree, text, at, retry || c.flags.anchored, retry))
+            }
+        }
+    }
+}
+
+impl Stepped for Steps {
+    fn held(&self) -> usize {
+        match self {
+            Self::Threads(nfa, tree) => nfa.memory_usage() + tree.as_ref().map_or(0, backtrack::Program::held),
+            Self::Tree(tree) => tree.held(),
+        }
+    }
+
+    fn hunt(&self, c: &Compiled, subj: &[u8], from: usize, notempty: bool, retry: bool) -> Hunt {
+        Hunt { walker: self.walker(c, subj, from, retry), from, at: from, notempty, retry }
+    }
+
+    fn go_on(&self, hunt: &mut Hunt, c: &Compiled, subj: &[u8], budget: &mut usize) -> Option<Result<Option<Match>, backtrack::Limit>> {
+        loop {
+            let found = match (&mut hunt.walker, self) {
+                (Walker::Threads(search), Steps::Threads(nfa, _)) => {
+                    // A step may copy the offsets of a thread.
+                    let cost = 1 + nfa.group_info().slot_len() / 16;
+                    loop {
+                        if *budget == 0 {
+                            return None;
+                        }
+                        *budget = budget.saturating_sub(cost);
+                        if let pike::Progress::Done(found) = search.step(nfa, subj, subj.len()) {
+                            break found;
+                        }
+                    }
+                }
+                (Walker::Tree(search), Steps::Threads(_, Some(tree)) | Steps::Tree(tree)) => {
+                    let text = backtrack::Text { bytes: subj, unicode: c.flags.unicode };
+                    match search.go_on(tree, text, budget)? {
+                        Ok(found) => found,
+                        Err(limit) => return Some(Err(limit)),
+                    }
+                }
+                _ => unreachable!("a walker of another pattern"),
+            };
+            let Some(mut m) = found else {
+                return Some(Ok(None));
+            };
+            let (start, mut end) = m[0].expect("group zero is the match");
+            if c.final_newline {
+                end = m.get(c.engine_groups + 1).copied().flatten().map_or(end, |(start, _)| start);
+            }
+            let newline_before = || subj.get(hunt.from..start).is_some_and(|passed| passed.contains(&b'\n'));
+            if c.flags.firstline && newline_before() {
+                return Some(Ok(None));
+            }
+            if (hunt.notempty || hunt.retry) && start == end {
+                if hunt.retry || c.flags.anchored || start >= subj.len() {
+                    return Some(Ok(None));
+                }
+                hunt.at = next_char(subj, start, c.flags.unicode);
+                hunt.walker = self.walker(c, subj, hunt.at, false);
+                continue;
+            }
+            m[0] = Some((start, end));
+            return Some(Ok(Some(pcre_groups(c, m))));
+        }
+    }
+}
+
+/// Steps a search takes between two looks at the reductions that are left.
+const STEPS_AT_ONCE: usize = 64 * crate::bif::ELEMS_PER_RED;
+
+/// Has `hunt` go on until the process is out of reductions: `None` then.
+fn hunt_on(p: &mut Process, c: &Compiled, steps: &dyn Stepped, subj: &[u8], hunt: &mut Hunt) -> Option<Result<Option<Match>, backtrack::Limit>> {
+    loop {
+        let mut budget = STEPS_AT_ONCE;
+        let found = steps.go_on(hunt, c, subj, &mut budget);
+        crate::bif::charge(p, 1 + ((STEPS_AT_ONCE - budget) / crate::bif::ELEMS_PER_RED) as i64);
+        if found.is_some() {
+            return found;
+        }
+        if p.ctx.reds_left <= 0 {
+            return None;
+        }
+    }
+}
+
+/// [`global_step`] in steps: goes on until all matches are found, the first only with `once`, or
+/// the process is out of reductions.
+fn hunt_all(p: &mut Process, c: &Compiled, steps: &dyn Stepped, st: &mut GlobalState, notempty: bool, once: bool) {
+    let subj = Arc::clone(&st.subj);
+    while !st.done && p.ctx.reds_left > 0 {
+        if st.pos > subj.len() {
+            st.done = true;
+            return;
+        }
+        let retry = st.after_empty;
+        let mut hunt = st.hunt.take().unwrap_or_else(|| steps.hunt(c, &subj, st.pos, notempty, retry));
+        let Some(found) = hunt_on(p, c, steps, &subj, &mut hunt) else {
+            st.hunt = Some(hunt);
+            return;
+        };
+        match found.ok().flatten().map(|m| (m[0].expect("group zero is the match"), m)) {
+            Some(((s, e), m)) if !retry || s == st.pos && e > s => {
+                crate::bif::charge(p, (m.len() / crate::bif::ELEMS_PER_RED) as i64);
+                st.after_empty = s == e;
+                st.pos = e;
+                st.found.push(m);
+                st.done = once;
+            }
+            _ if retry && st.pos < subj.len() => {
+                st.pos = next_char(&subj, st.pos, c.flags.unicode);
+                st.after_empty = false;
+            }
+            _ => st.done = true,
+        }
+    }
+}
+
+/// One match, in steps.
+struct StepsRun {
+    compiled: Arc<Compiled>,
+    subject: Vec<u8>,
+    opts: RunOpts,
+    groups: Vec<Vec<usize>>,
+    hunt: Hunt,
+}
+
+impl Suspended for StepsRun {
+    fn held(&self) -> usize {
+        self.subject.capacity() + self.hunt.held() + vec_bytes(&self.groups) * 2
+    }
+}
+
+impl StepsRun {
+    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
+        let c = &self.compiled;
+        let Engine::Steps(steps) = &c.engine else {
+            unreachable!()
+        };
+        match hunt_on(p, c, &**steps, &self.subject, &mut self.hunt) {
+            None => Err(crate::bif::set_trap(p, BIF_RE_STEPS, self)),
+            Some(Err(backtrack::Limit)) if self.opts.report_errors => {
+                Ok(heap::make_tuple(p, &[a("error"), a("match_limit")]))
+            }
+            Some(Err(_) | Ok(None)) => Ok(a("nomatch")),
+            Some(Ok(Some(_))) if matches!(self.opts.spec, CapSpec::None) => Ok(a("match")),
+            Some(Ok(Some(m))) => {
+                let (spec, ty) = (&self.opts.spec, self.opts.ty);
+                let term = capture_term(p, whole, &self.subject, &m, &self.groups, spec, ty, c.flags.unicode);
+                Ok(heap::make_tuple(p, &[a("match"), term]))
+            }
+        }
+    }
+}
+
 use crate::bif::{
+    BIF_RE_STEPS,
     BIF_RE_COMPILE as TRAP_RE_COMPILE, BIF_RE_FANCY as TRAP_RE_FANCY,
     BIF_RE_REPLACE as TRAP_RE_REPLACE, BIF_RE_RUN as TRAP_RE_RUN,
     BIF_RE_SINGLE as TRAP_RE_SINGLE, BIF_RE_SPLIT as TRAP_RE_SPLIT,
@@ -1210,6 +1523,7 @@ fn global_all(
     subj: impl FnOnce() -> Result<Cow<'static, [u8]>, Exc>,
     offset: usize,
     notempty: bool,
+    once: bool,
 ) -> Result<Option<GlobalState>, Exc> {
     let mut st = match take_state(p, id) {
         Some(s) => *s,
@@ -1225,10 +1539,14 @@ fn global_all(
                 after_empty: false,
                 found: Vec::new(),
                 done: false,
+                hunt: None,
             }
         }
     };
-    global_step(c, &mut st, notempty);
+    match &c.engine {
+        Engine::Steps(steps) => hunt_all(p, c, &**steps, &mut st, notempty, once),
+        _ => global_step(c, &mut st, notempty),
+    }
     if !st.done {
         p.put_trap(Trap {
             bif: id,
@@ -1277,6 +1595,9 @@ fn capture_term(
     } else {
         groups
     };
+    if !scope::pass_wide(groups.len()) {
+        return Eterm::NIL;
+    }
     let items: Vec<Eterm> = groups
         .iter()
         .map(|g| {
@@ -1301,6 +1622,9 @@ fn capture_term(
 }
 
 fn list_of(p: &mut Process, b: &[u8], unicode: bool) -> Eterm {
+    if b.len() > scope::WIDE && !scope::has_room(16 * b.len()) {
+        return Eterm::NIL;
+    }
     if unicode {
         match std::str::from_utf8(b) {
             Ok(s) => heap::make_charlist(p, s),
@@ -1318,6 +1642,12 @@ struct SingleRun {
     groups: Vec<Vec<usize>>,
     cursor: pike::Search,
     firstline: Option<usize>,
+}
+
+impl Suspended for SingleRun {
+    fn held(&self) -> usize {
+        self.subject.capacity() + self.cursor.held()
+    }
 }
 
 impl SingleRun {
@@ -1352,7 +1682,7 @@ impl SingleRun {
                         }
                         let pos = next_char(&self.subject, start, c.flags.unicode);
                         self.cursor = pike::Search::new(nfa, pos, false);
-                    } else if self.opts.spec == CapSpec::None {
+                    } else if matches!(self.opts.spec, CapSpec::None) {
                         return Ok(a("match"));
                     } else {
                         engine_match[0] = Some((start, end));
@@ -1390,6 +1720,12 @@ struct FancyRun {
     previous_end: usize,
     latin1: String,
     byte_offsets: Vec<usize>,
+}
+
+impl Suspended for FancyRun {
+    fn held(&self) -> usize {
+        self.subject.capacity() + self.latin1.capacity() + vec_bytes(&self.byte_offsets)
+    }
 }
 
 impl FancyRun {
@@ -1466,7 +1802,7 @@ impl FancyRun {
                         return Ok(a("nomatch"));
                     }
                     if !self.opts.notempty || start != end {
-                        if self.opts.spec == CapSpec::None {
+                        if matches!(self.opts.spec, CapSpec::None) {
                             return Ok(a("match"));
                         }
                         let captures = std::iter::once(Some((start, end)))
@@ -1520,6 +1856,9 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     if let Some(state) = crate::bif::take_trap::<FancyRun>(p, TRAP_RE_FANCY) {
         return state.resume(p, x[0]);
     }
+    if let Some(state) = crate::bif::take_trap::<StepsRun>(p, BIF_RE_STEPS) {
+        return state.resume(p, x[0]);
+    }
     let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
     NAMED.with(|c| c.borrow_mut().clear());
     let (ro, _) = parse_run_opts(opts, false)?;
@@ -1537,7 +1876,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     let unicode = c.flags.unicode;
     let groups = groups_of(&ro.spec, &c, &named);
     // `all_names` without named groups captures nothing: like `none`.
-    let ro = if ro.spec == CapSpec::AllNames && c.names.is_empty() {
+    let ro = if matches!(ro.spec, CapSpec::AllNames) && c.names.is_empty() {
         RunOpts {
             spec: CapSpec::None,
             ..ro
@@ -1555,6 +1894,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
             || text_bytes(subj_t, unicode),
             ro.offset,
             ro.notempty,
+            false,
         )?
         else {
             return Err(Exc::trap());
@@ -1562,12 +1902,13 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
         if st.found.is_empty() {
             return Ok(a("nomatch"));
         }
-        if ro.spec == CapSpec::None {
+        if matches!(ro.spec, CapSpec::None) {
             return Ok(a("match"));
         }
         let all: Vec<Eterm> = st
             .found
             .iter()
+            .take_while(|_| !scope::current().is_ending())
             .map(|m| capture_term(p, x[0], &st.subj, m, &groups, &ro.spec, ro.ty, unicode))
             .collect();
         let l = heap::make_list(p, &all);
@@ -1576,6 +1917,16 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     let subj = text_bytes(x[0], unicode)?;
     if ro.offset > subj.len() {
         return Err(Exc::badarg());
+    }
+    if let Engine::Steps(steps) = &c.engine {
+        return StepsRun {
+            hunt: steps.hunt(&c, &subj, ro.offset, ro.notempty, false),
+            subject: subj.into_owned(),
+            opts: ro,
+            groups,
+            compiled: c,
+        }
+        .resume(p, x[0]);
     }
     if let Engine::Fast(_, nfa) = &c.engine {
         let cursor = pike::Search::new(nfa, ro.offset, c.flags.anchored);
@@ -1723,7 +2074,8 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     let subj_t = x[0];
     let global_subject;
     let local_subject;
-    let (subj, found): (&[u8], Vec<Match>) = if ro.global {
+    let in_steps = matches!(c.engine, Engine::Steps(_));
+    let (subj, found): (&[u8], Vec<Match>) = if ro.global || in_steps {
         let Some(st) = global_all(
             p,
             TRAP_RE_REPLACE,
@@ -1731,6 +2083,7 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
             || text_bytes(subj_t, unicode),
             ro.offset,
             ro.notempty,
+            !ro.global,
         )?
         else {
             return Err(Exc::trap());
@@ -1750,6 +2103,16 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     for m in &found {
         let Some((s, e)) = m[0] else { continue };
         out.extend_from_slice(&subj[last..s]);
+        // A template repeats what it names as often as it likes, for every match.
+        let added = || {
+            tmpl.iter().map(|piece| match piece {
+                Piece::Lit(l) => l.len(),
+                Piece::Group(g) => m.get(*g).copied().flatten().map_or(0, |(from, to)| to - from),
+            })
+        };
+        if !scope::pass_wide(tmpl.len()) || in_steps && !scope::has_room(out.len() + added().sum::<usize>()) {
+            break;
+        }
         for piece in &tmpl {
             match piece {
                 Piece::Lit(l) => out.extend_from_slice(l),
@@ -1814,6 +2177,7 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
         || text_bytes(subj_t, unicode),
         ro.offset,
         ro.notempty,
+        false,
     )?
     else {
         return Err(Exc::trap());
@@ -1840,48 +2204,10 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
     let items: Vec<Eterm> = pieces
         .iter()
+        .take_while(|_| !scope::current().is_ending())
         .map(|(s, e)| output(p, &subj[*s..*e], ret, unicode))
         .collect();
     Ok(heap::make_list(p, &items))
-}
-
-/// The `re` BIF family (`beamc_core::abi_names::bif_family`): the regex engines are linked
-/// into an executable only when its program can call `re`.
-#[export_name = "beamrt_bif_family_re"]
-pub static BIF_FAMILY: crate::bif::BifFamily = crate::bif::BifFamily {
-    module: "re",
-    preloaded_nif: None,
-    entries: &[
-        entry("compile", 1, compile),
-        entry("compile", 2, compile),
-        entry("import", 1, import),
-        entry("inspect", 2, inspect),
-        entry("internal_run", 4, internal_run),
-        entry("run", 2, run),
-        entry("run", 3, run),
-        entry("replace", 3, replace),
-        entry("replace", 4, replace),
-        entry("split", 2, split),
-        entry("split", 3, split),
-        entry("version", 0, version),
-    ],
-};
-
-const _: () = assert!(matches!(
-    beamc_core::abi_names::bif_family::FAMILIES[0]
-        .symbol
-        .as_bytes(),
-    b"beamrt_bif_family_re"
-));
-
-const fn entry(name: &'static str, arity: u8, f: crate::bif::BifFn) -> crate::bif::BifEntry {
-    crate::bif::BifEntry {
-        module: "re",
-        name,
-        arity,
-        family: false,
-        f,
-    }
 }
 
 /// `re:version/0`.
@@ -1894,6 +2220,139 @@ pub fn version(p: &mut Process, _: &[Eterm]) -> BifResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The match of `src` from each place of `subj` on, by the engines of the root scope and by
+    /// those that stop.
+    fn both_ways(src: &[u8], flags: Flags, subj: &[u8], notempty: bool) -> Option<[Vec<Option<Match>>; 2]> {
+        let own = compile_src(src, flags).ok()?;
+        let parsed = parse_pattern(src, flags).unwrap();
+        let emitted = emit_pattern(&parsed).unwrap();
+        let steps = Steps::new(&parsed, &emitted).unwrap_or_else(|e| panic!("{}: {}", String::from_utf8_lossy(src), e.0));
+        let places = || (0..=subj.len()).filter(|&at| !own.flags.unicode || at == subj.len() || subj[at] & 0xC0 != 0x80);
+        let found = |at| {
+            let mut hunt = steps.hunt(&own, subj, at, notempty, false);
+            loop {
+                if let Some(found) = steps.go_on(&mut hunt, &own, subj, &mut 3) {
+                    return found.expect("not that many choices");
+                }
+            }
+        };
+        Some([places().map(|at| next_match(&own, subj, at, notempty)).collect(), places().map(found).collect()])
+    }
+
+    fn whole(found: Vec<Option<Match>>) -> Vec<Option<Match>> {
+        found.into_iter().map(|m| m.map(|m| vec![m[0]])).collect()
+    }
+
+    fn assert_both_ways(src: &[u8], flags: Flags, subj: &[u8], groups: bool) -> bool {
+        let mut compiled = false;
+        for notempty in [false, true] {
+            if let Some(mut found) = both_ways(src, flags, subj, notempty) {
+                compiled = true;
+                if !groups {
+                    found = found.map(whole);
+                }
+                let [own, steps] = found;
+                assert_eq!(steps, own, "{:?} on {:?}, notempty: {notempty}, {flags:?}", String::from_utf8_lossy(src), String::from_utf8_lossy(subj));
+            }
+        }
+        compiled
+    }
+
+    #[test]
+    fn searching_in_steps_finds_what_the_other_engines_find() {
+        let patterns: &[&str] = &[
+            "", "a", "abc", "a*", "a*?", "a+b", "a{2,3}", "a{2,3}?", "a{2}", "(a)|b", "(a|ab)(c|bcd)(d*)", "[a-c]+x", "[^a]", ".", ".*",
+            "^a", "a$", r"\Aa|b\z", r"\bfoo\b", r"\Boo", r"\w+", r"\s+", r"\d{1,3}", r"(\w+)=\1", r"(?i)AbC", r"(?i:a)b", "(?=a)", "(?!a).",
+            "a(?=b)", "a(?!b)", "(?<=a)b", "(?<!a)b", "(?<=a|bc)d", "(?<!a|bc)d", "(?>a+)b", "a++b", "a*+a", "(?>a|ab)c", "(a|b)*c", "(a*)*", "(a*)+",
+            "(?:a*)*b", "(a|b)*?c", "(abc|)+", "(a)?b", "((a)|b)+", r"a\Kb", r"\Ga", "(?(1)a|b)", "(a)?(?(1)b|c)", r"\((?:[^()]++|(?R))*\)", "(a(?1)?b)",
+            "(?|(a)|(b))c", r"x\Rz", "(?m)^b$", "(?s)a.b", "a.b", "(?x) a b # c", r"\Z", r"foo\Z", r"(a|b)(?1)", r"(?:a?){3}a{3}", "(?:a|b|c|d)+?d", "(a+|b+)+c",
+            r"(?i)(ab)\1", "[[:alpha:]]+", r"[\w-]+@\w+", r"(?=(\w+))\1:", r"(?<n>a)\k<n>", "(?:(a)|b)(?(1)c|d)", "(a?)*?b", "(?:){3}a", "(a|b|){2,4}c", "a|", "|a",
+            "(?:a{0,2}){2}b", "(?=a*b)a", r"(?<=\ba)b", "[a-z]{2,}?b", r"\x{e9}", "(?!)", "(*FAIL)|a", "x*(?!y)",
+        ];
+        let subjects: &[&str] = &[
+            "", "a", "ab", "abc", "aaab", "aaaa", "abcabcabc", "foo bar foo", "ab=ab a=b", "abcd bcd", "((a)(b(c)))x", "aabb", "x\r\nz x\nz", "a\nb\n", "b\na",
+            "ABab abAB", "foo\n", "a@b.c me-x@host", "word: word", "caab dcd", "  12 345", "bcbcbc",
+        ];
+        let mut compiled = 0;
+        for src in patterns {
+            for subj in subjects {
+                for bits in [0, 2, 32, 32 | 1, 16] {
+                    compiled += usize::from(assert_both_ways(src.as_bytes(), Flags::from_bits(bits), subj.as_bytes(), true));
+                }
+            }
+        }
+        assert!(compiled > 9_000, "{compiled}");
+        for (src, unicode) in [(r"\w+", true), (r"(?i)\x{e9}+", true), ("é", true), ("[^é]+", true), (r"(?i)(é)\1", true), (r"(?<=é)x", true), (r"\x{e9}", false), (r"(?i)\x{e9}(?=x)", false)] {
+            for ucp in [false, true] {
+                let flags = Flags { unicode, ucp, ..Flags::default() };
+                for subj in ["éÉx été", "Éé", "日本 x", "σς Σ"] {
+                    assert_both_ways(src.as_bytes(), flags, subj.as_bytes(), true);
+                }
+                if !unicode {
+                    assert_both_ways(src.as_bytes(), flags, b"a\xe9x\xc9x\xff", true);
+                }
+            }
+        }
+        for newline in [pcre::Newline::Cr, pcre::Newline::CrLf, pcre::Newline::AnyCrLf, pcre::Newline::Any, pcre::Newline::Nul] {
+            for src in ["^.*$", "a$", "(?m)^b", "(?m)a$", r"a\Z"] {
+                for subj in ["a\r\nb\r\n", "a\rb\r", "a\nb\n", "a\0b\0"] {
+                    assert_both_ways(src.as_bytes(), Flags { newline, ..Flags::default() }, subj.as_bytes(), true);
+                    assert_both_ways(src.as_bytes(), Flags { newline, firstline: true, ..Flags::default() }, subj.as_bytes(), true);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn searching_in_steps_finds_what_the_other_engines_find_for_any_pattern() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        fn pattern(random: &mut impl FnMut(usize) -> usize, depth: usize, out: &mut String) {
+            let kinds = if depth == 0 { 6 } else { 16 };
+            match random(kinds) {
+                0..=2 => out.push(['a', 'b', 'c'][random(3)]),
+                3 => out.push('.'),
+                4 => out.push_str(["[ab]", "[^a]", r"\w", "b?", "^", "$"][random(6)]),
+                5 => out.push_str([r"\b", "a*", "", "c+?", r"\G", "ab"][random(6)]),
+                6..=8 => {
+                    pattern(random, depth - 1, out);
+                    pattern(random, depth - 1, out);
+                }
+                9 | 10 => {
+                    out.push('(');
+                    pattern(random, depth - 1, out);
+                    out.push('|');
+                    pattern(random, depth - 1, out);
+                    out.push(')');
+                }
+                11..=13 => {
+                    out.push_str(["(", "(?:"][random(2)]);
+                    pattern(random, depth - 1, out);
+                    out.push(')');
+                    out.push_str(["*", "+", "?", "{2}", "{1,2}", "*?", "+?", "??", "{0,2}?"][random(9)]);
+                }
+                _ => {
+                    out.push_str(["(?=", "(?!", "(?>", "(?<=", "(?<!"][random(5)]);
+                    pattern(random, depth - 1, out);
+                    out.push(')');
+                }
+            }
+        }
+        let mut compiled = 0;
+        for _ in 0..3_000 {
+            let mut src = String::new();
+            pattern(&mut random, 3, &mut src);
+            let subj: String = (0..random(9)).map(|_| ['a', 'b', 'c', '\n'][random(4)]).collect();
+            compiled += usize::from(assert_both_ways(src.as_bytes(), Flags::default(), subj.as_bytes(), false));
+        }
+        assert!(compiled > 2_000, "{compiled}");
+    }
 
     #[test]
     fn pattern_cache_reuses_byte_keys_within_each_flag_set() {
@@ -2063,6 +2522,7 @@ mod tests {
             after_empty: false,
             found: Vec::new(),
             done: false,
+            hunt: None,
         };
         global_step(&lazy, &mut st, false);
         let spans: Vec<_> = st.found.iter().map(|m| m[0]).collect();
@@ -2121,6 +2581,7 @@ mod tests {
             after_empty: false,
             found: Vec::new(),
             done: false,
+            hunt: None,
         };
         for _ in 0..4 {
             if st.done {

@@ -19,6 +19,7 @@ use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::term::Eterm;
 use std::alloc::{alloc, dealloc, Layout};
 use std::cell::{RefCell, UnsafeCell};
+use std::num::NonZeroU64;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -122,6 +123,13 @@ pub enum Signal {
     /// Message sent to an alias (`ref` id); dropped if the alias is not active.
     AliasMsg {
         alias: u64,
+        msg: OwnedTerm,
+    },
+    /// A message from a process of another scope, sent to alias `alias` if any. Its fragment has
+    /// the loan it came with (`scope::received`).
+    Foreign {
+        alias: Option<NonZeroU64>,
+        priority: bool,
         msg: OwnedTerm,
     },
     /// EEP-76 priority message (sent with `[priority]` to a priority alias).
@@ -250,7 +258,8 @@ impl NodeDepot {
         }
     }
 
-    fn refill(&self, local: &mut Vec<*mut Node>) -> Option<*mut Node> {
+    fn refill(&self, pool: &mut NodePool) -> Option<*mut Node> {
+        let local = &mut pool.nodes;
         if self.len.load(Ordering::Relaxed) == 0 {
             return None;
         }
@@ -261,16 +270,53 @@ impl NodeDepot {
         let start = parked.len() - extra;
         local.extend(parked.drain(start..).map(|r| r.0));
         self.len.store(parked.len(), Ordering::Relaxed);
+        pool.taken += 1 + extra as isize;
         Some(first)
     }
 }
 
-struct NodePool(Vec<*mut Node>);
+/// A thread's free nodes.
+struct NodePool {
+    nodes: Vec<*mut Node>,
+    /// Nodes this thread got from elsewhere, less those it gave away: with the free ones taken
+    /// off, how many more it put into queues than it took out.
+    taken: isize,
+}
+
+impl NodePool {
+    #[inline(always)]
+    fn put(&mut self, node: *mut Node) {
+        if self.nodes.len() >= NODE_POOL_MAX {
+            self.give_half();
+        }
+        self.nodes.push(node);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn give_half(&mut self) {
+        let n = self.nodes.len().div_ceil(2);
+        NODE_DEPOT.put_batch(self.nodes.drain(..n));
+        self.taken -= n as isize;
+    }
+}
+
+/// Bytes of the signals this thread put into queues, less those it took out of them, since it
+/// last asked.
+pub(crate) fn signal_bytes_queued() -> i64 {
+    NODE_POOL.with_borrow_mut(|pool| {
+        let free = pool.nodes.len() as isize;
+        let queued = std::mem::replace(&mut pool.taken, free) - free;
+        (queued * SIGNAL_BYTES as isize) as i64
+    })
+}
+/// Bytes of one queued signal.
+pub(crate) const SIGNAL_BYTES: usize = size_of::<Node>();
 
 impl Drop for NodePool {
     fn drop(&mut self) {
         let layout = Layout::new::<Node>();
-        for p in self.0.drain(..) {
+        for p in self.nodes.drain(..) {
             // SAFETY: each cached pointer was allocated with `Layout::new::<Node>()`
             // and its `Node` value has already been moved out.
             unsafe { dealloc(p.cast(), layout) };
@@ -279,7 +325,7 @@ impl Drop for NodePool {
 }
 
 thread_local! {
-    static NODE_POOL: RefCell<NodePool> = const { RefCell::new(NodePool(Vec::new())) };
+    static NODE_POOL: RefCell<NodePool> = const { RefCell::new(NodePool { nodes: Vec::new(), taken: 0 }) };
 }
 
 #[inline]
@@ -287,7 +333,7 @@ fn alloc_signal_node(sig: Signal) -> *mut Node {
     let p = NODE_POOL
         .try_with(|pool| {
             let mut pool = pool.borrow_mut();
-            pool.0.pop().or_else(|| NODE_DEPOT.refill(&mut pool.0))
+            pool.nodes.pop().or_else(|| NODE_DEPOT.refill(&mut pool))
         })
         .ok()
         .flatten()
@@ -298,6 +344,7 @@ fn alloc_signal_node(sig: Signal) -> *mut Node {
             if raw.is_null() {
                 crate::fatal::out_of_memory(layout.size());
             }
+            let _ = NODE_POOL.try_with(|pool| pool.borrow_mut().taken += 1);
             raw
         });
     // SAFETY: `p` is uniquely owned, properly aligned, and valid for writes of `Node`.
@@ -314,12 +361,7 @@ fn alloc_signal_node(sig: Signal) -> *mut Node {
 fn recycle_signal_node(p: *mut Node) {
     let kept = NODE_POOL
         .try_with(|pool| {
-            let mut pool = pool.borrow_mut();
-            if pool.0.len() >= NODE_POOL_MAX {
-                let n = pool.0.len().div_ceil(2);
-                NODE_DEPOT.put_batch(pool.0.drain(..n));
-            }
-            pool.0.push(p);
+            pool.borrow_mut().put(p);
             true
         })
         .unwrap_or(false);
@@ -329,70 +371,58 @@ fn recycle_signal_node(p: *mut Node) {
     }
 }
 
-#[inline]
-fn recycle_signal_nodes(ptrs: &[*mut Node]) {
-    if ptrs.is_empty() {
-        return;
-    }
-    let kept = NODE_POOL
-        .try_with(|pool| {
-            let mut pool = pool.borrow_mut();
-            for &p in ptrs {
-                if pool.0.len() >= NODE_POOL_MAX {
-                    let n = pool.0.len().div_ceil(2);
-                    NODE_DEPOT.put_batch(pool.0.drain(..n));
-                }
-                pool.0.push(p);
-            }
-            true
-        })
-        .unwrap_or(false);
-    if !kept {
-        let layout = Layout::new::<Node>();
-        for &p in ptrs {
-            // SAFETY: each `p` was allocated with `Layout::new::<Node>()` and its payload was moved out.
-            unsafe { dealloc(p.cast(), layout) };
-        }
-    }
-}
-
-/// Panic-safe stack batch of recycled node pointers flushed in one TLS borrow.
-struct RecycleBatch {
-    buf: [*mut Node; 64],
+/// Nodes whose signals were moved out, linked by their `next`: they go back to the thread's pool a
+/// batch at a time, and what is left of one when this is dropped.
+struct EmptyNodes {
+    first: *mut Node,
     len: usize,
 }
 
-impl RecycleBatch {
-    #[inline]
-    fn new() -> Self {
-        Self {
-            buf: [ptr::null_mut(); 64],
-            len: 0,
-        }
-    }
+impl EmptyNodes {
+    const BATCH: usize = 64;
 
+    /// # Safety
+    /// `node` belongs to the caller, and its signal was moved out.
     #[inline]
-    fn push(&mut self, p: *mut Node) {
-        self.buf[self.len] = p;
+    unsafe fn push(&mut self, node: *mut Node) {
+        // SAFETY: as the caller says.
+        unsafe { (*node).next = self.first };
+        self.first = node;
         self.len += 1;
-        if self.len == self.buf.len() {
-            self.flush();
+        if self.len == Self::BATCH {
+            self.recycle();
         }
     }
 
     #[inline]
-    fn flush(&mut self) {
-        if self.len != 0 {
-            let n = self.len;
-            self.len = 0;
-            recycle_signal_nodes(&self.buf[..n]);
+    fn recycle(&mut self) {
+        self.len = 0;
+        let mut node = std::mem::replace(&mut self.first, ptr::null_mut());
+        let _ = NODE_POOL.try_with(|pool| {
+            let mut pool = pool.borrow_mut();
+            while !node.is_null() {
+                // SAFETY: a node given to `push`, which nothing else has.
+                let next = unsafe { (*node).next };
+                pool.put(node);
+                node = next;
+            }
+        });
+        // The thread is ending, its pool is gone.
+        while !node.is_null() {
+            // SAFETY: as above; every node was allocated with this layout.
+            unsafe {
+                let next = (*node).next;
+                dealloc(node.cast(), Layout::new::<Node>());
+                node = next;
+            }
         }
     }
 }
 
-impl Drop for RecycleBatch {
+impl Drop for EmptyNodes {
+    #[inline]
     fn drop(&mut self) {
-        self.flush();
+        self.recycle();
     }
 }
 
@@ -586,17 +616,17 @@ impl SignalQueue {
             count += 1;
         }
         let mut guard = DrainGuard { cur: rev };
-        let mut recycled = RecycleBatch::new();
+        let mut empty = EmptyNodes { first: ptr::null_mut(), len: 0 };
         while !guard.cur.is_null() {
             let cur = guard.cur;
             // SAFETY: `cur` is uniquely owned by `guard`; advance before calling `visit`
             // so any unwind drops only unvisited nodes.
             let node = unsafe { ptr::read(cur) };
             guard.cur = node.next;
-            recycled.push(cur);
+            // SAFETY: the signal was read out of it above.
+            unsafe { empty.push(cur) };
             visit(node.sig);
         }
-        recycled.flush();
         count
     }
     /// Takes every pending signal in arrival order (consumer only).
@@ -741,6 +771,8 @@ pub struct MsgQueue {
     markers: Vec<MarkerSlot>,
     next_marker: u64,
     data: MessageQueueData,
+    /// Messages came from other scopes.
+    foreign: bool,
 }
 
 // scan_nodes points into this queue's owned allocation. It only travels with the
@@ -816,6 +848,7 @@ impl MsgQueue {
             markers: Vec::new(),
             next_marker: 1,
             data: MessageQueueData::default(),
+            foreign: false,
         }
     }
 
@@ -828,8 +861,12 @@ impl MsgQueue {
             .iter()
             .map(|frag| frag.allocated_bytes())
             .sum::<usize>();
-        message_bytes
-            + self.nodes.capacity() * core::mem::size_of::<ScanNode>()
+        message_bytes + self.index_bytes()
+    }
+
+    /// Bytes of the queue itself, without the messages.
+    pub(crate) fn index_bytes(&self) -> usize {
+        self.nodes.capacity() * core::mem::size_of::<ScanNode>()
             + self.frags.capacity() * core::mem::size_of::<HeapFrag>()
             + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
     }
@@ -908,6 +945,13 @@ impl MsgQueue {
         }
     }
 
+    /// Adds a message from another scope. Until it is received it is not the process's memory: its
+    /// fragment stays with the queue, whatever [`Self::data`] says.
+    pub(crate) fn push_foreign(&mut self, msg: OwnedTerm, priority: bool) {
+        self.foreign = true;
+        self.push(msg, priority);
+    }
+
     /// A collection adopts only the new fragments after its previous visit.
     pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(HeapFrag)) {
         for cursor in [&mut self.attached_prio, &mut self.attached_ord] {
@@ -916,8 +960,9 @@ impl MsgQueue {
                 let Some(node) = self.nodes.get(next as usize) else {
                     break;
                 };
-                if !node.term.is_non_value() {
-                    take(std::mem::take(&mut self.frags[next as usize]));
+                let frag = &mut self.frags[next as usize];
+                if !node.term.is_non_value() && !(self.foreign && frag.is_lent()) {
+                    take(std::mem::take(frag));
                 }
                 *cursor = next;
             }
@@ -1589,15 +1634,15 @@ mod tests {
         std::thread::scope(|s| {
             let t2 = s.spawn(|| {
                 let mut seen = std::collections::HashSet::with_capacity(NODE_DEPOT_MAX);
-                let mut local = Vec::new();
+                let mut pool = NodePool { nodes: Vec::new(), taken: 0 };
                 let mut batches = 0usize;
-                while let Some(first) = depot.refill(&mut local) {
+                while let Some(first) = depot.refill(&mut pool) {
                     batches += 1;
-                    assert!(local.len() <= NODE_POOL_MAX / 2);
+                    assert!(pool.nodes.len() <= NODE_POOL_MAX / 2);
                     assert!(sent_addrs.contains(&(first as usize)));
                     assert!(seen.insert(first as usize));
                     unsafe { dealloc(first.cast(), layout) };
-                    for p in local.drain(..) {
+                    for p in pool.nodes.drain(..) {
                         assert!(sent_addrs.contains(&(p as usize)));
                         assert!(seen.insert(p as usize));
                         unsafe { dealloc(p.cast(), layout) };
@@ -1605,6 +1650,7 @@ mod tests {
                 }
                 assert!(batches > 1);
                 assert_eq!(seen.len(), NODE_DEPOT_MAX);
+                assert_eq!(pool.taken, NODE_DEPOT_MAX as isize);
                 assert_eq!(depot.len.load(Ordering::Relaxed), 0);
             });
             t2.join().unwrap();

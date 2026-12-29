@@ -11,7 +11,7 @@
 use crate::bif::{charge, set_trap, take_trap, BifResult, Exc};
 use crate::bif_apps::{IodataWalk, IODATA_BYTES_PER_RED};
 use crate::heap;
-use crate::process::Process;
+use crate::process::{holds_nothing, vec_bytes, Process, Suspended};
 use crate::term::Eterm;
 use beamc_core::md5::Context as Md5;
 use sha2::digest::consts::{U128, U64};
@@ -497,6 +497,12 @@ struct DigestJob {
     size: u64,
 }
 
+impl Suspended for DigestJob {
+    fn held(&self) -> usize {
+        self.walk.held() + size_of::<Sha>()
+    }
+}
+
 impl DigestJob {
     /// `Ok(true)` once the data is consumed.
     fn run(&mut self, p: &mut Process) -> Result<bool, Exc> {
@@ -637,6 +643,13 @@ struct MacJob {
     phase: MacPhase,
 }
 
+impl Suspended for MacJob {
+    fn held(&self) -> usize {
+        // What is kept of the key is at most a block.
+        self.walk.held() + 2 * size_of::<Sha>()
+    }
+}
+
 impl MacJob {
     fn run(&mut self, p: &mut Process, x: &[Eterm]) -> Result<bool, Exc> {
         loop {
@@ -730,6 +743,8 @@ struct EqualsJob {
     diff: u8,
 }
 
+holds_nothing!(EqualsJob);
+
 /// `crypto:hash_equals/2`: two binaries of the same size (else `badarg`), compared in
 /// time that depends only on their size.
 pub fn hash_equals(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -784,6 +799,12 @@ struct ExorJob {
     second: Option<usize>,
 }
 
+impl Suspended for ExorJob {
+    fn held(&self) -> usize {
+        self.walk.held() + vec_bytes(&self.bytes)
+    }
+}
+
 /// `crypto:exor/2`: `badarg` for operands of different sizes, as OTP's NIF.
 pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
     use crate::bif::BIF_CRYPTO_EXOR;
@@ -825,6 +846,13 @@ pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
 struct RandJob {
     bytes: Vec<u8>,
     len: usize,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Suspended for RandJob {
+    fn held(&self) -> usize {
+        self.bytes.capacity()
+    }
 }
 
 /// `crypto:strong_rand_bytes/1` from the host's CSPRNG (`random_bytes` on the reactor,

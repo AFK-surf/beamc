@@ -135,6 +135,8 @@ fn low_key_from_parts(
             LOW_CACHE_MAGIC,
             digests.as_flattened(),
             &[u8::from(options.use_oracle), u8::from(options.defer_on_load)],
+            // What a hit was checked against (`islands::check`).
+            &options.bundle.islands.cache_salt(),
             masks,
         ],
     )
@@ -549,7 +551,13 @@ pub fn compile_beams(
             .then(|| otp_boot::source_digests(&beam, raw))
             .transpose()?;
         timings.mark("decode");
-        let ssa = pipeline::lift_program_par_timed_with_mode(&beam, options.defer_on_load, timings)?;
+        let ssa = std::sync::Arc::new(pipeline::lift_program_par_timed_with_mode(
+            &beam,
+            options.defer_on_load,
+            timings,
+        )?);
+        crate::islands::check(&ssa, &options.bundle.islands)?;
+        let safe = crate::islands::prove_safe(&ssa, &options.bundle.islands);
         let original_entries = extract_original_entries(&beam);
         let witness = if options.use_oracle {
             beamc_oracle::plan_program_timed(&beam, &ssa, &mut |s| timings.mark(s))
@@ -572,6 +580,10 @@ pub fn compile_beams(
         let low = pipeline::lower_program_par(&optimized)?;
         drop_in_background(optimized);
         timings.mark("V4.lower_rt");
+        if let Some(safe) = safe {
+            safe.join()?;
+            timings.mark("safety");
+        }
         if let Some((cache, _, low_key)) = keys.as_ref().filter(|_| !stats.fell_back && !skip_low_cache) {
             if let Some(encoded) = encode_wasm_low(&low, &reflection, on_load_sources.as_ref()) {
                 let _ = cache.put_checked(low_key, &encoded);
@@ -611,6 +623,7 @@ pub fn compile_beams(
             apps: &options.bundle.apps,
             files: &files,
             boot_args: &options.bundle.boot_args,
+            islands: &options.bundle.islands.marks(&low.atom_table),
         },
         on_load_digests: on_load_digests.as_deref(),
     };

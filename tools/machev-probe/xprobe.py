@@ -4,7 +4,7 @@ first instruction, checked against the mechanically decidable clauses of BootEnt
 ExportBoot.entered_* (proofs/BeamcProofs/Sim/MachToIsa/BootEntered.lean, Top/Boot.lean)."""
 import gdb, json, os, struct, re, collections, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from statics import static_at  # noqa: E402  (beamrt's statics)
+from scopes import pterm_store  # noqa: E402  (what a process's scope holds)
 OUT = open(os.environ.get("XPROBE_OUT", "xentry.jsonl"), "w")
 MASK = (1 << 64) - 1
 # ProcessCtx offsets and the stack guard as Lean has them (rows.json, RowExport.lean: abiReal).
@@ -405,11 +405,13 @@ class Entry(gdb.Breakpoint):
 
 TABLES = ("ets_by_tid", "ets_by_name", "ets_by_owner", "pterm")
 
-def tables():
-    """The entries in each map of the ETS registry and in the persistent_term snapshot (layout.py)."""
-    ets = static_at(LAYOUT["ets_sym"], LAYOUT["ets_bytes"])
-    snap = rd64(static_at(LAYOUT["pterm_sym"], LAYOUT["pterm_bytes"]) + LAYOUT["pterm_ptr"])
-    return [rd64(ets + LAYOUT[k]) for k in TABLES[:3]] + [rd64(snap + LAYOUT["pterm_len"]) if snap else 0]
+def tables(ctx):
+    """The entries in each map of the ETS registry and in the persistent_term snapshot of the scope of the process (layout.py)."""
+    scope = rd64(ctx + LAYOUT["scope"])
+    sto = pterm_store(LAYOUT, rd64, scope)
+    if sto is None:
+        raise RuntimeError("the persistent_term store is being made")
+    return [rd64(scope + LAYOUT[k]) for k in TABLES[:3]] + [rd64(rd64(sto + LAYOUT["pterm_ptr"]) + LAYOUT["pterm_len"]) if sto else 0]
 
 class CallX(gdb.Breakpoint):
     def __init__(self):
@@ -426,7 +428,7 @@ class CallX(gdb.Breakpoint):
             caller = next((c for c in callers if re.search(r"apply_entry|boot_entry|user_entry", c)), "|".join(callers[:3]))
             ctx, entry = (r[k] for k in ARCH["args"])
             if LAYOUT is not None:
-                OUT.write(json.dumps({"tables": dict(zip(TABLES, tables())), "entry": sym(entry), "caller": caller}) + "\n")
+                OUT.write(json.dumps({"tables": dict(zip(TABLES, tables(ctx))), "entry": sym(entry), "caller": caller}) + "\n")
             pid = rd64(ctx + LAYOUT["id"]) if LAYOUT is not None and "id" in LAYOUT else None
             pending.setdefault(entry, []).append({"ctx": ctx, "caller": caller, "pid": pid})
             if entry not in entry_bps:

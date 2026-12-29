@@ -9,10 +9,11 @@
 //! stacks with zero OS-stack recursion and a per-object step budget.
 
 use crate::nif::atom;
+use crate::scope;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
-use crate::term::{Eterm, InlineStack};
+use crate::term::{Eterm, ExactKey, InlineStack};
 use core::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub const STEP_LIMIT: usize = 1_000_000;
 
@@ -44,6 +45,8 @@ impl Clause {
 pub struct MatchSpec {
     clauses: Vec<Clause>,
     mode: MatchSpecMode,
+    /// See [`MatchSpec::weight`].
+    weight: usize,
 }
 
 /// Result of running a match specification against a single input term.
@@ -401,7 +404,18 @@ impl MatchSpec {
                 head_vars,
             });
         }
-        Ok(MatchSpec { clauses, mode })
+        let words: usize = clauses
+            .iter()
+            .flat_map(|c| core::iter::once(&c.head).chain(&c.guards).chain(&c.body))
+            .map(OwnedTerm::used_words)
+            .sum();
+        let weight = 1 + (clauses.len() + words) / scope::WIDE;
+        Ok(MatchSpec { clauses, mode, weight })
+    }
+
+    /// How many times as long as an ordinary specification this one may take to run.
+    pub(crate) fn weight(&self) -> usize {
+        self.weight
     }
 
     /// `[{Pattern, [], ['$$']}]` (`ets:match/2,3`).
@@ -428,7 +442,10 @@ impl MatchSpec {
         if self.clauses.is_empty() {
             return Some(Vec::new());
         }
-        let mut out = Vec::with_capacity(self.clauses.len());
+        let mut out: Vec<Term> = Vec::with_capacity(self.clauses.len());
+        // Going through the keys so far is quicker while they are few.
+        const FEW: usize = 8;
+        let mut seen = BTreeSet::new();
         for c in &self.clauses {
             let e = heap::tuple_elems(c.head.term())?;
             let k = *e.get(keypos - 1)?;
@@ -436,7 +453,12 @@ impl MatchSpec {
                 return None;
             }
             // Deduplicate exact keys so multi-clause specs on the same key don't scan twice.
-            if !out.iter().any(|&prev| heap::eq_exact(prev, k)) {
+            let new = if self.clauses.len() <= FEW {
+                !out.iter().any(|&prev| heap::eq_exact(prev, k))
+            } else {
+                seen.insert(ExactKey(Eterm(k)))
+            };
+            if new {
                 out.push(k);
             }
         }
@@ -487,6 +509,13 @@ impl MatchSpec {
 
     /// Full execution returning match status, result, and trace flags (`erlang:match_spec_test/3`).
     pub fn run_outcome(&self, obj: Term, out: &mut Heap, self_pid: Term) -> MatchOutcome {
+        let mut steps = 0;
+        let outcome = self.run_counted(obj, out, self_pid, &mut steps);
+        scope::pass_wide(steps);
+        outcome
+    }
+
+    fn run_counted(&self, obj: Term, out: &mut Heap, self_pid: Term, steps: &mut usize) -> MatchOutcome {
         let mut inline_vars = [None; 8];
         let mut spill_vars = Vec::new();
         for c in &self.clauses {
@@ -506,6 +535,7 @@ impl MatchSpec {
                 self_pid,
                 mode: self.mode,
                 steps: 0,
+                total: steps,
                 flags: Vec::new(),
                 trace_message: None,
             };
@@ -533,7 +563,7 @@ impl MatchSpec {
                         return MatchOutcome {
                             matched: true,
                             result: heap::mk_atom("EXIT"),
-                            flags: ev.flags,
+                            flags: core::mem::take(&mut ev.flags),
                         };
                     }
                 }
@@ -548,7 +578,7 @@ impl MatchSpec {
             return MatchOutcome {
                 matched: true,
                 result,
-                flags: ev.flags,
+                flags: core::mem::take(&mut ev.flags),
             };
         }
         MatchOutcome {
@@ -578,8 +608,17 @@ struct Eval<'c> {
     self_pid: Term,
     mode: MatchSpecMode,
     steps: usize,
+    /// Of all clauses so far.
+    total: &'c mut usize,
     flags: Vec<&'static str>,
     trace_message: Option<Term>,
+}
+
+impl Drop for Eval<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        *self.total += 1 + self.steps;
+    }
 }
 
 impl Eval<'_> {
@@ -664,6 +703,9 @@ impl Eval<'_> {
                         let v = match name {
                             "$_" => self.obj,
                             "$$" => {
+                                if !scope::pass_wide(self.vars.len()) {
+                                    return None;
+                                }
                                 let b: Vec<Term> =
                                     self.vars.iter().map(|v| v.unwrap_or(NIL)).collect();
                                 out.list(&b)
@@ -954,7 +996,7 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("is_number", [x]) => b(heap::is_number(*x)),
         ("is_list", [x]) => b(heap::is_list(*x) || *x == NIL),
         ("is_tuple", [x]) => b(heap::tuple_elems(*x).is_some()),
-        ("is_map", [x]) => b(heap::map_parts(*x).is_some()),
+        ("is_map", [x]) => b(Eterm(*x).is_map()),
         ("is_pid", [x]) => b(heap::is_pid(*x)),
         ("is_port", [x]) => b(heap::is_port(*x)),
         ("is_reference", [x]) => b(heap::is_ref(*x)),
@@ -979,7 +1021,9 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
             b(crate::bif::is_record3(Eterm(*x), Eterm(*tag), Eterm(*size))?)
         }
         ("is_map_key", [k, m]) => {
-            heap::map_parts(*m)?;
+            if !Eterm(*m).is_map() {
+                return None;
+            }
             b(heap::map_get(*m, *k).is_some())
         }
         ("<", [x, y]) => b(heap::compare(*x, *y) == Ordering::Less),
@@ -1020,7 +1064,7 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         },
         ("byte_size", [t]) => heap::small(heap::binary_data(*t)?.1.div_ceil(8) as i64),
         ("bit_size", [t]) => heap::small(heap::binary_data(*t)?.1 as i64),
-        ("map_size", [m]) => heap::small(heap::map_parts(*m)?.0.len() as i64),
+        ("map_size", [m]) if Eterm(*m).is_map() => heap::small(crate::map::size(Eterm(*m)) as i64),
         ("map_get", [k, m]) => heap::map_get(*m, *k)?,
         ("float", [x]) => out.float(heap::float_value(*x).or_else(|| int(*x).map(|v| v as f64))?),
         ("trunc", [x]) => match heap::float_value(*x) {
@@ -1147,6 +1191,7 @@ mod tests {
             self_pid: 0,
             mode: MatchSpecMode::Table,
             steps: 0,
+            total: &mut 0,
             flags: Vec::new(),
             trace_message: None,
         };

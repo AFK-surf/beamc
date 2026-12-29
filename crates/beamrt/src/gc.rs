@@ -1500,7 +1500,7 @@ pub(crate) fn collect_idle_heap(p: &mut Process) {
 
 pub(crate) fn sweep_at_suspend(p: &mut Process) {
     if !p.literal_borrower
-        || p.shared().literal_generation.load(Ordering::Acquire) >= pterm::generation()
+        || p.shared().literal_generation.load(Ordering::Acquire) >= p.scope.terms.generation()
     {
         p.literal_sweep_requested = false;
         return;
@@ -1636,7 +1636,7 @@ fn collect_inner(
         && p.dirty.is_none()
         && p.nif_call.is_none()
     {
-        pterm::Sweep::pending(p.shared().literal_generation.load(Ordering::Acquire))
+        pterm::Sweep::pending(p.scope, p.shared().literal_generation.load(Ordering::Acquire))
             .map(|sweep| RetiredCopies {
                 sweep,
                 forwarded: Default::default(),
@@ -2062,7 +2062,7 @@ fn collect_inner(
         let generation = retired.sweep.generation;
         p.shared().literal_generation.store(generation, Ordering::Release);
         p.literal_sweep_requested = false;
-        pterm::request_reap();
+        p.scope.terms.request_reap();
     }
 
     if (needs_old_rescan || p.heap_free() < need) && retries < 2 {

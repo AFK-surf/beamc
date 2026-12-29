@@ -5,6 +5,7 @@
 use crate::heap::{self, HeapFrag, TermAlloc};
 use crate::nif::heap::{Heap, Term};
 use crate::process::Process;
+use crate::scope::ScopeRef;
 use crate::term::{self, Eterm};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -22,10 +23,16 @@ pub struct PersistentSlab {
 // list is released by the final owner.
 unsafe impl Sync for PersistentSlab {}
 
+/// What to store for `term`, and the words that takes. One too large for the scope is not stored:
+/// the scope is ending.
+fn sized(term: Eterm) -> (Eterm, usize) {
+    heap::copy_words(term).map_or((Eterm::NIL, 0), |words| (term, words))
+}
+
 impl PersistentSlab {
     fn new(key: Eterm, value: Eterm) -> Self {
-        let key_words = heap::size_of_term(key);
-        let value_words = heap::size_of_term(value);
+        let (key, key_words) = sized(key);
+        let (value, value_words) = sized(value);
         let mut storage = HeapFrag::with_capacity(key_words + value_words);
         let key = if key_words == 0 {
             key
@@ -101,6 +108,7 @@ struct Snapshot {
 impl Snapshot {
     fn from_entries(seed: u64, entries: Vec<SnapshotEntry>) -> Self {
         let len = entries.len();
+        crate::scope::pass_wide(len);
         if len == 0 {
             return Self {
                 seed,
@@ -113,10 +121,12 @@ impl Snapshot {
         let mask = cap - 1;
         let mut slots: Vec<Option<SnapshotEntry>> = vec![None; cap];
         for entry in entries {
-            let mut idx = (entry.hash as usize) & mask;
+            let first = (entry.hash as usize) & mask;
+            let mut idx = first;
             while slots[idx].is_some() {
                 idx = (idx + 1) & mask;
             }
+            crate::scope::crowd(idx.wrapping_sub(first) & mask);
             slots[idx] = Some(entry);
         }
         Self { seed, len, slots }
@@ -129,25 +139,20 @@ impl Snapshot {
 
     #[inline]
     fn find(&self, key: Eterm) -> Option<&SnapshotEntry> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        self.find_with_hash(key, term::hash_term(key, self.seed))
+        let last = self.slots.len().checked_sub(1)?;
+        self.probe(key, term::hash_term(key, self.seed), last)
     }
 
+    /// `last` is the index of the last slot; their number is a power of two.
     #[inline]
-    fn find_with_hash(&self, key: Eterm, hash: u64) -> Option<&SnapshotEntry> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut idx = (hash as usize) & mask;
+    fn probe(&self, key: Eterm, hash: u64, last: usize) -> Option<&SnapshotEntry> {
+        let mut idx = (hash as usize) & last;
         loop {
             let entry = self.slots[idx].as_ref()?;
             if entry.hash == hash && (entry.key == key || term::eq_exact(entry.key, key)) {
                 return Some(entry);
             }
-            idx = (idx + 1) & mask;
+            idx = (idx + 1) & last;
         }
     }
 
@@ -176,14 +181,62 @@ struct Store {
     writer: Mutex<()>,
 }
 
-fn store() -> &'static Store {
-    static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(|| Store {
-        ptr: AtomicPtr::new(Box::into_raw(Box::new(empty_snapshot()))),
-        epoch: AtomicUsize::new(0),
-        readers: core::array::from_fn(|_| core::array::from_fn(|_| Padded(AtomicUsize::new(0)))),
-        writer: Mutex::new(()),
-    })
+impl Store {
+    fn new() -> Self {
+        Store {
+            ptr: AtomicPtr::new(Box::into_raw(Box::new(empty_snapshot()))),
+            epoch: AtomicUsize::new(0),
+            readers: core::array::from_fn(|_| core::array::from_fn(|_| Padded(AtomicUsize::new(0)))),
+            writer: Mutex::new(()),
+        }
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // SAFETY: the last snapshot is the store's own, and nothing reads it any more.
+        drop(unsafe { Box::from_raw(*self.ptr.get_mut()) });
+    }
+}
+
+/// The persistent terms of a scope.
+#[derive(Default)]
+pub(crate) struct Terms {
+    store: OnceLock<Box<Store>>,
+    retired: Mutex<Vec<RetiredSlab>>,
+    retired_gen: AtomicU64,
+    retired_count: AtomicUsize,
+    reap_requested: AtomicBool,
+}
+
+impl Terms {
+    #[inline]
+    fn store(&self) -> &Store {
+        self.store.get_or_init(|| Box::new(Store::new()))
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.retired_gen.load(Ordering::SeqCst)
+    }
+
+    /// Frees the terms.
+    ///
+    /// # Safety
+    /// No process of the scope is left.
+    pub(crate) unsafe fn clear(&self) {
+        if let Some(store) = self.store.get() {
+            let last = store.ptr.swap(Box::into_raw(Box::new(empty_snapshot())), Ordering::SeqCst);
+            // SAFETY: the snapshot was the store's own, and nobody reads it any more.
+            drop(unsafe { Box::from_raw(last) });
+        }
+        self.retired.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    pub(crate) fn request_reap(&self) {
+        if self.retired_count.load(Ordering::Acquire) != 0 {
+            self.reap_requested.store(true, Ordering::Release);
+        }
+    }
 }
 
 fn stripe() -> usize {
@@ -204,12 +257,12 @@ impl Drop for Reader<'_> {
     }
 }
 
-fn read<R>(f: impl FnOnce(&Snapshot) -> R) -> R {
-    let s = store();
+fn read<R>(scope: ScopeRef, f: impl FnOnce(&Snapshot) -> R) -> R {
+    let s = scope.terms.store();
     let stripe = stripe();
     let _reader = loop {
         let epoch = s.epoch.load(Ordering::SeqCst);
-        let readers = &s.readers[epoch & 1][stripe].0;
+        let readers = &s.readers[epoch & 1][stripe % STRIPES].0;
         readers.fetch_add(1, Ordering::SeqCst);
         let reader = Reader(readers);
         if s.epoch.load(Ordering::SeqCst) == epoch {
@@ -225,60 +278,47 @@ struct RetiredSlab {
     slab: Arc<PersistentSlab>,
 }
 
-static RETIRED: Mutex<Vec<RetiredSlab>> = Mutex::new(Vec::new());
-static RETIRED_GEN: AtomicU64 = AtomicU64::new(0);
-static RETIRED_COUNT: AtomicUsize = AtomicUsize::new(0);
-static REAP_REQUESTED: AtomicBool = AtomicBool::new(false);
-
 pub(crate) const NO_BORROW: u64 = u64::MAX;
 
-fn retire(slabs: Vec<Arc<PersistentSlab>>) -> bool {
+fn retire(terms: &Terms, slabs: Vec<Arc<PersistentSlab>>) -> bool {
     if slabs.is_empty() {
         return false;
     }
-    let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
-    let generation = RETIRED_GEN.load(Ordering::Relaxed) + 1;
+    let mut retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
+    let generation = terms.retired_gen.load(Ordering::Relaxed) + 1;
     assert_ne!(generation, NO_BORROW);
     retired.extend(
         slabs
             .into_iter()
             .map(|slab| RetiredSlab { generation, slab }),
     );
-    RETIRED_COUNT.store(retired.len(), Ordering::Release);
-    RETIRED_GEN.store(generation, Ordering::SeqCst);
+    terms.retired_count.store(retired.len(), Ordering::Release);
+    terms.retired_gen.store(generation, Ordering::SeqCst);
     true
 }
 
-pub(crate) fn generation() -> u64 {
-    RETIRED_GEN.load(Ordering::SeqCst)
-}
-
-pub(crate) fn request_reap() {
-    if RETIRED_COUNT.load(Ordering::Acquire) != 0 {
-        REAP_REQUESTED.store(true, Ordering::Release);
-    }
-}
-
-pub(crate) fn reap() {
-    if !REAP_REQUESTED.load(Ordering::Acquire) || !REAP_REQUESTED.swap(false, Ordering::AcqRel) {
+/// Frees what no process of `scope`, the current one, can hold a borrowed term of any more.
+pub(crate) fn reap(scope: ScopeRef) {
+    let terms = &scope.terms;
+    if !terms.reap_requested.load(Ordering::Acquire) || !terms.reap_requested.swap(false, Ordering::AcqRel) {
         return;
     }
-    let Some(generation) = crate::scheduler::oldest_literal_generation(generation()) else {
-        request_reap();
+    let Some(generation) = crate::scheduler::oldest_literal_generation(scope, terms.generation()) else {
+        terms.request_reap();
         return;
     };
     let dropped = {
-        let mut retired = match RETIRED.try_lock() {
+        let mut retired = match terms.retired.try_lock() {
             Ok(retired) => retired,
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
-                request_reap();
+                terms.request_reap();
                 return;
             }
         };
         let count = retired.partition_point(|slab| slab.generation <= generation);
         let dropped = retired.drain(..count).collect::<Vec<_>>();
-        RETIRED_COUNT.store(retired.len(), Ordering::Release);
+        terms.retired_count.store(retired.len(), Ordering::Release);
         dropped
     };
     drop(dropped);
@@ -290,12 +330,13 @@ pub(crate) struct Sweep {
 }
 
 impl Sweep {
-    pub(crate) fn pending(seen: u64) -> Option<Self> {
-        if seen == NO_BORROW || RETIRED_COUNT.load(Ordering::Acquire) == 0 || seen >= generation() {
+    pub(crate) fn pending(scope: ScopeRef, seen: u64) -> Option<Self> {
+        let terms = &scope.terms;
+        if seen == NO_BORROW || terms.retired_count.load(Ordering::Acquire) == 0 || seen >= terms.generation() {
             return None;
         }
-        let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
-        let generation = generation();
+        let retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = terms.generation();
         let mut slabs: Vec<_> = retired
             .iter()
             .filter(|entry| entry.generation > seen)
@@ -322,7 +363,9 @@ fn update(
     caller: Option<&mut Process>,
     f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>>)>,
 ) -> bool {
-    let s = store();
+    let scope = caller.as_ref().map_or_else(crate::scope::current, |p| p.scope);
+    let terms = &scope.terms;
+    let s = terms.store();
     let writer = s.writer.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: writers are serialized and this is the owning snapshot.
     let cur = unsafe { &*s.ptr.load(Ordering::SeqCst) };
@@ -341,16 +384,16 @@ fn update(
     }
     // Processes that used the old snapshot published their borrow before
     // leaving its epoch. Publish retirement while writers are serialized.
-    let wake = retire(removed.extract_if(.., |slab| slab.shares_storage()).collect());
+    let wake = retire(terms, removed.extract_if(.., |slab| slab.shares_storage()).collect());
     drop(writer);
     // SAFETY: readers of the old snapshot have left its epoch. Dropping a
     // fragment can run a native resource destructor, so release it unlocked.
     drop(unsafe { Box::from_raw(old) });
     drop(removed);
     if wake {
-        crate::scheduler::wake_literal_readers(generation(), caller);
-        request_reap();
-        reap();
+        crate::scheduler::wake_literal_readers(scope, terms.generation(), caller);
+        terms.request_reap();
+        reap(scope);
     }
     true
 }
@@ -358,9 +401,10 @@ fn update(
 /// Borrow a value on a compiled process. Rust-native callers use the copy
 /// path since their Rust stacks do not participate in compiled stack maps.
 pub(crate) fn get_for_process(p: &mut Process, key: Eterm) -> Option<Eterm> {
-    read(|snapshot| {
+    read(p.scope, |snapshot| {
         let entry = snapshot.find(key)?;
-        if entry.shares_value {
+        // Who has borrowed before may do so.
+        if entry.shares_value && !p.literal_borrower {
             if !p.started || p.is_rust_native() {
                 return Some(heap::copy_term(entry.value, p));
             }
@@ -374,7 +418,7 @@ fn record_borrow(p: &mut Process) {
     if !p.literal_borrower {
         p.shared()
             .literal_generation
-            .store(generation(), Ordering::SeqCst);
+            .store(p.scope.terms.generation(), Ordering::SeqCst);
         p.literal_borrower = true;
     }
 }
@@ -388,21 +432,22 @@ pub(crate) fn borrowable(p: &Process) -> Vec<((usize, usize), Vec<*mut u64>)> {
     }
     let seen = p.shared().literal_generation.load(Ordering::SeqCst);
     // No writer is between the new snapshot and the retirement of what it left out.
-    let _writer = store().writer.lock().unwrap_or_else(|e| e.into_inner());
+    let terms = &p.scope.terms;
+    let _writer = terms.store().writer.lock().unwrap_or_else(|e| e.into_inner());
     let part = |slab: &PersistentSlab| (slab.range, slab.storage.mso_objects());
-    let mut parts: Vec<_> = read(|s| s.entries().filter(|e| e.slab.shares_storage()).map(|e| part(&e.slab)).collect());
-    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut parts: Vec<_> = read(p.scope, |s| s.entries().filter(|e| e.slab.shares_storage()).map(|e| part(&e.slab)).collect());
+    let retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
     parts.extend(retired.iter().filter(|entry| entry.generation > seen).map(|entry| part(&entry.slab)));
     parts
 }
 
 /// Compatibility entry point for native users without a BEAM process.
 pub fn get(key: Term) -> Option<Arc<PersistentSlab>> {
-    read(|s| s.find(Eterm(key)).map(|entry| Arc::clone(&entry.slab)))
+    read(crate::scope::current(), |s| s.find(Eterm(key)).map(|entry| Arc::clone(&entry.slab)))
 }
 
 pub fn get_into(key: Term, out: &mut Heap) -> Option<Term> {
-    read(|s| {
+    read(crate::scope::current(), |s| {
         s.find(Eterm(key))
             .map(|entry| heap::copy_term(entry.value, out).0)
     })
@@ -473,7 +518,8 @@ pub(crate) fn erase_term(caller: Option<&mut Process>, key: Eterm) -> bool {
 
 /// `persistent_term:info/0`: live entries and storage, excluding retired slabs.
 pub fn info() -> (usize, usize) {
-    read(|s| {
+    read(crate::scope::current(), |s| {
+        crate::scope::pass_wide(s.slots.len());
         s.entries().fold((0, 0), |(count, bytes), entry| {
             (
                 count + 1,
@@ -488,7 +534,8 @@ pub fn info() -> (usize, usize) {
 /// copying, matching [`get_for_process`].
 pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
     let can_borrow = p.started && !p.is_rust_native();
-    read(|snapshot| {
+    read(p.scope, |snapshot| {
+        crate::scope::pass_wide(snapshot.slots.len());
         let mut borrowed = false;
         let mut entries = Vec::new();
         for entry in snapshot.entries() {
@@ -523,7 +570,7 @@ pub(crate) fn get_all_for_process(p: &mut Process) -> Vec<(Eterm, Eterm)> {
 }
 
 pub(crate) fn get_all_terms<A: TermAlloc>(out: &mut A) -> Vec<(Eterm, Eterm)> {
-    read(|s| {
+    read(crate::scope::current(), |s| {
         s.entries()
             .map(|entry| {
                 (
@@ -551,7 +598,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Serializes `pterm` unit tests that mutate or observe the process-wide persistent-term
-    /// table and `RETIRED_COUNT` under default multi-threaded `cargo test`.
+    /// table and `crate::scope::current().terms.retired_count` under default multi-threaded `cargo test`.
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -656,14 +703,14 @@ mod tests {
             }
         };
         wait_for(&|| process.sh.state.load(Ordering::Acquire) == ST_WAITING);
-        let before = generation();
+        let before = crate::scope::current().terms.generation();
         assert_eq!(
             process.sh.literal_generation.load(Ordering::Acquire),
             before
         );
         assert!(erase_term(None, key));
         wait_for(&|| {
-            RETIRED_COUNT.load(Ordering::Acquire) == 0
+            crate::scope::current().terms.retired_count.load(Ordering::Acquire) == 0
                 && process.sh.state.load(Ordering::Acquire) == ST_WAITING
         });
         assert_eq!(
@@ -697,7 +744,7 @@ mod tests {
                     move |proc| {
                         // Exercise the compiled reader's generation protocol with
                         // Rust explicit roots so we can assert addresses and counts.
-                        let term = read(|snapshot| {
+                        let term = read(crate::scope::current(), |snapshot| {
                             let slab = &snapshot.find(key).unwrap().slab;
                             record_borrow(proc.process());
                             slab.value
@@ -723,12 +770,12 @@ mod tests {
         for _ in &readers {
             arrivals.recv_timeout(wait).unwrap();
         }
-        let before = generation();
+        let before = crate::scope::current().terms.generation();
         put_term(None, key, value, false);
-        assert_eq!(generation(), before);
+        assert_eq!(crate::scope::current().terms.generation(), before);
         put_term(None, key, Eterm::small(1), false);
-        assert_eq!(generation(), before + 1);
-        assert_eq!(RETIRED_COUNT.load(Ordering::Acquire), 1);
+        assert_eq!(crate::scope::current().terms.generation(), before + 1);
+        assert_eq!(crate::scope::current().terms.retired_count.load(Ordering::Acquire), 1);
         for reader in readers {
             scheduler::send_external(reader, |_| Eterm::TRUE);
         }
@@ -736,10 +783,10 @@ mod tests {
             collected.recv_timeout(wait).unwrap();
         }
         let deadline = Instant::now() + wait;
-        while RETIRED_COUNT.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
+        while crate::scope::current().terms.retired_count.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
             std::thread::yield_now();
         }
-        assert_eq!(RETIRED_COUNT.load(Ordering::Acquire), 0);
+        assert_eq!(crate::scope::current().terms.retired_count.load(Ordering::Acquire), 0);
         assert!(term::eq_exact(Eterm(source.term()), value));
         assert!(put_new(key.0, Eterm::small(1).0));
         assert!(!put_new(key.0, Eterm::small(2).0));
@@ -828,7 +875,7 @@ mod tests {
         put_term(None, box_key, Eterm::small(42), false);
 
         // Record the published slab addresses for zero-copy and post-sweep assertions.
-        read(|snapshot| {
+        read(crate::scope::current(), |snapshot| {
             let val_slab = &snapshot.find(val_key).unwrap().slab;
             let key_slab = &snapshot.find(box_key).unwrap().slab;
             assert!(val_slab.shares_value());
@@ -858,16 +905,16 @@ mod tests {
         });
         assert_eq!(GET_ALL_BORROW_RESULT.load(Ordering::Acquire), 0);
 
-        let gen0 = generation();
+        let gen0 = crate::scope::current().terms.generation();
         // Overwrite boxed-value entry -> must retire old slab.
         put_term(None, val_key, Eterm::small(99), false);
-        assert_eq!(generation(), gen0 + 1);
+        assert_eq!(crate::scope::current().terms.generation(), gen0 + 1);
         // Erase boxed-key + immediate-value entry -> must ALSO retire its slab!
         assert!(erase_term(None, box_key));
-        assert_eq!(generation(), gen0 + 2);
+        assert_eq!(crate::scope::current().terms.generation(), gen0 + 2);
 
         wait_for(&|| {
-            RETIRED_COUNT.load(Ordering::Acquire) == 0
+            crate::scope::current().terms.retired_count.load(Ordering::Acquire) == 0
                 && process.sh.state.load(Ordering::Acquire) == ST_WAITING
         });
         scheduler::send_external(reader.pid, |_| Eterm::TRUE);
@@ -906,11 +953,11 @@ mod tests {
         assert!(snap.slots[2].is_some());
         for (i, &k) in keys.iter().enumerate() {
             assert_eq!(
-                snap.find_with_hash(k, forced_hash).map(|e| e.value),
+                snap.probe(k, forced_hash, snap.slots.len() - 1).map(|e| e.value),
                 Some(Eterm::small((i + 1) as i64))
             );
         }
-        assert!(snap.find_with_hash(Eterm::small(999), forced_hash).is_none());
+        assert!(snap.probe(Eterm::small(999), forced_hash, snap.slots.len() - 1).is_none());
 
         // 2. Power-of-two capacity growth across load-factor boundaries (0..=20).
         for count in [0usize, 1, 4, 5, 8, 9, 16, 17, 20] {
@@ -949,7 +996,7 @@ mod tests {
 
         put_term(None, k1, Eterm::small(1), false);
         put_term(None, k2, Eterm::small(2), false);
-        read(|s| {
+        read(crate::scope::current(), |s| {
             let e1 = s.find(k1).unwrap();
             assert_eq!(e1.value, Eterm::small(1));
             assert!(!e1.shares_value);
@@ -957,7 +1004,7 @@ mod tests {
 
         // Overwrite immediate with boxed value -> shares_value flips to true.
         put_term(None, k1, boxed_val, false);
-        read(|s| {
+        read(crate::scope::current(), |s| {
             let e1 = s.find(k1).unwrap();
             assert!(e1.shares_value);
             assert!(term::eq_exact(e1.value, boxed_val));
@@ -965,7 +1012,7 @@ mod tests {
 
         // Erase k1 -> k2 remains intact with no tombstones.
         assert!(erase_term(None, k1));
-        read(|s| {
+        read(crate::scope::current(), |s| {
             assert!(s.find(k1).is_none());
             assert_eq!(s.find(k2).map(|e| e.value), Some(Eterm::small(2)));
         });

@@ -2,7 +2,7 @@ use super::{compiled_pattern_source, scope_of, search_opts, SearchOpts};
 use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH};
 use crate::binary;
 use crate::heap::{self, ListBuilder};
-use crate::process::Process;
+use crate::process::{vec_bytes, Process, Suspended};
 use crate::term::{Eterm, HEAP_BIN_LIMIT};
 
 const WINDOW: usize = 1024;
@@ -307,6 +307,18 @@ struct Search {
     last: usize,
     no_more_matches: bool,
     tail_prepared: bool,
+}
+
+impl Suspended for Search {
+    fn held(&self) -> usize {
+        let output = match &self.output {
+            Output::Match | Output::Matches(_) | Output::Split(_) => 0,
+            Output::Replace(replace) => replace.bytes.held(),
+        };
+        // The finder has a copy of a needle of at most a window.
+        let finder = if self.cursor.finder.is_some() { WINDOW } else { 0 };
+        vec_bytes(&self.cursor.patterns) + finder + vec_bytes(&self.opts.insert_at) + output
+    }
 }
 
 impl Search {

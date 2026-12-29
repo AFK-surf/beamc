@@ -8,7 +8,7 @@ const SMALL_CAPACITY: usize = 8;
 const HASH_SEED: u64 = 0x6469_6374;
 
 #[inline]
-fn key_hash(key: Eterm) -> u64 {
+pub(crate) fn key_hash(key: Eterm) -> u64 {
     if key.is_word_only_immed() {
         // Fold the high bits so fixed low tag bits don't concentrate keys
         // into the same probe chain.
@@ -86,6 +86,13 @@ impl ProcDict {
         }
     }
 
+    /// How many keys a look for `hash` that ends at slot `i` goes past.
+    #[inline]
+    fn passed(&self, i: usize, hash: u64) -> usize {
+        let mask = self.slots.len() - 1;
+        i.wrapping_sub(hash as usize) & mask
+    }
+
     #[inline]
     pub fn get(&self, key: Eterm) -> Option<Eterm> {
         if self.is_small() {
@@ -98,7 +105,8 @@ impl ProcDict {
 
     /// Zero-allocation `put` fast path for the process-stack leaf BIF thunk.
     /// Returns `Some(previous_or_undefined)` when the write fits without growing
-    /// the backing array, or `None` when a resize allocation is needed.
+    /// the backing array, or `None` when a resize allocation is needed, or [`crate::scope::crowd`]
+    /// has something to say, which needs the OS stack too.
     #[inline]
     pub fn put_in_place(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
         debug_assert!(!key.is_non_value());
@@ -122,7 +130,7 @@ impl ProcDict {
         if !self.slots[i].is_empty() {
             return Some(core::mem::replace(&mut self.slots[i].value, value));
         }
-        if self.len == self.slots.len() - self.slots.len() / 4 {
+        if self.len == self.slots.len() - self.slots.len() / 4 || self.passed(i, hash) > crate::scope::CROWD {
             return None;
         }
         self.slots[i] = Slot { key, value, hash };
@@ -186,6 +194,7 @@ impl ProcDict {
             self.resize(self.slots.len() * 2);
             i = self.find_slot(key, hash);
         }
+        crate::scope::crowd(self.passed(i, hash));
         self.slots[i] = Slot { key, value, hash };
         self.len += 1;
         None
@@ -260,6 +269,7 @@ impl ProcDict {
     }
 
     pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
+        crate::scope::pass_wide(self.len);
         let mut entries = Vec::with_capacity(self.len);
         entries.extend(
             self.slots

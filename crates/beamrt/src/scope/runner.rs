@@ -1,0 +1,717 @@
+//! The process that runs a scope. To the schedulers it is a process of the root scope like any
+//! other: it is queued, stolen and preempted as one, and what it runs is charged to it. In its
+//! turns it gives turns to the processes of its scope, and it ends the scope when its entry
+//! function returns, its memory runs out, its owner ends, or it is told to.
+
+use super::border::{self, Request, REASON_BYTES};
+use super::cross::Packed;
+use super::{enter, Scope, ScopeRef, REG_SHARDS};
+use crate::bif::Exc;
+use crate::heap::{self, OwnedTerm};
+use crate::mailbox::MessageQueueData;
+use crate::pad::FastIdMap;
+use crate::process::*;
+use crate::scheduler::{self, current_scheduler, runtime, SpawnOpts};
+use crate::sys::clock::{thread_cpu_ns, Instant};
+use crate::term::Eterm;
+use crate::{account, asm_ctx};
+use beamc_core::abi;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+/// Reductions a process of a scope runs for at a time. It is charged to the runner, whose own
+/// turn is as long as any process's.
+const QUANTUM: i64 = abi::CONTEXT_REDS / 4;
+
+/// A reduction takes no longer than this.
+const NS_PER_RED: u64 = 250;
+
+/// Reductions for each process or timer the runner visits while it ends the scope.
+const VISIT_REDS: i64 = 4;
+
+/// State of the process that runs a scope.
+#[doc(hidden)]
+pub struct Runner {
+    /// [`turn`]: known by no other way, a program that starts no scope does not have it linked.
+    turn: fn(&mut Process),
+    scope: Arc<Scope>,
+    /// The process of the entry function; none once its outcome is known.
+    entry: Option<ProcRef>,
+    /// The runner's monitor on the scope's owner.
+    owner: u64,
+    /// What of [`Scope::footprint`] the account has been charged.
+    footprint: usize,
+    ending: Option<Ending>,
+    /// The processes of other scopes that processes of this one monitor.
+    watched: FastIdMap<u64, Watched>,
+    /// Bytes the scope is to be charged for that.
+    watched_bytes: usize,
+    /// What the scope's processes found by name: what they may call is not what others may.
+    #[cfg(not(target_arch = "wasm32"))]
+    mfa_cache: Box<crate::exports::fast_mfa::Cache>,
+}
+
+/// Bytes of a runner's own state.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const STATE_BYTES: usize = size_of::<Runner>() + size_of::<crate::exports::fast_mfa::Cache>();
+#[cfg(target_arch = "wasm32")]
+pub(super) const STATE_BYTES: usize = size_of::<Runner>();
+
+/// A process of another scope, which the runner monitors for those of its own.
+struct Watched {
+    /// The runner's monitor.
+    ref_id: u64,
+    /// The monitors it stands for, with their processes and whether their `'DOWN'` has priority.
+    monitors: FastIdMap<u64, (Eterm, bool)>,
+}
+
+/// Bytes a scope is charged for a [`Watched`], which includes the runner's monitor and the watched
+/// process's part of it, and for each monitor it stands for.
+const WATCHED_BYTES: usize = 256;
+const MONITOR_BYTES: usize = 48;
+
+/// A scope that ends: its processes are marked dead a shard at a time, and then end the way any
+/// process does, except that none of their own code runs and none of them finds another alive.
+struct Ending {
+    outcome: Outcome,
+    shard: usize,
+}
+
+/// What the owner is told, as the runner's exit reason.
+enum Outcome {
+    Known(OwnedTerm),
+    /// `{stopped, Bytes}`: what the scope sent and nobody has received yet.
+    Stopped,
+}
+
+/// A started scope.
+pub(crate) struct Started {
+    pub runner: Eterm,
+    /// The owner's monitor on the runner.
+    pub monitor: Eterm,
+    pub entry: Eterm,
+    #[cfg(test)]
+    pub scope: Arc<Scope>,
+}
+
+/// Starts a scope that `owner` owns, for the modules of Island `runs`, which may hold `limit` bytes.
+/// Its first process begins at `entry`, code of one argument, with a copy of `input`.
+pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opts: SpawnOpts, input: Eterm) -> Result<Started, Exc> {
+    let input = Packed::new(input, None).map_err(|_| Exc::badarg())?;
+    let stack = asm_ctx::try_alloc_stack(opts.stack_reserve).ok_or_else(Exc::system_limit)?;
+    let scope = Scope::limited(runs, limit);
+    let entry = {
+        let _in = enter(ScopeRef::new(&scope));
+        let input = match input.unpack() {
+            Ok(input) => input,
+            Err(_) => {
+                asm_ctx::free_stack(stack);
+                scope.dissolve();
+                return Err(Exc::system_limit());
+            }
+        };
+        let (entry, _) = scheduler::make_process_on(entry, &opts, None, stack);
+        crate::stdio::install_group_leader(&entry.sh, OwnedTerm::immediate(scope.nobody()));
+        // SAFETY: nobody else can reach the process before it is queued.
+        let p = unsafe { entry.proc_mut() };
+        p.ret_val = abi::TERM_THE_NON_VALUE;
+        p.set_x(0, input.term);
+        p.attach_frag(input.frag);
+        scheduler::enqueue(entry.clone());
+        entry
+    };
+    let opts = SpawnOpts {
+        monitor: true,
+        // Only `kill` ends it by signal, and then it ends the scope first.
+        trap_exit: true,
+        message_queue_data: MessageQueueData::OffHeap,
+        ..Default::default()
+    };
+    let started_entry = entry.pid();
+    let (cell, monitor) = scheduler::make_process(Entry::Scope(None), &opts, Some(owner));
+    // SAFETY: as above.
+    let p = unsafe { cell.proc_mut() };
+    let watch = scheduler::new_ref_id();
+    p.monitors.push(MonEntry::Out { ref_id: watch, target: owner.pid(), registered_name: None, priority: false });
+    owner.monitors.push(MonEntry::In { ref_id: watch, watcher: cell.pid(), priority: false });
+    scope.island().runner.store(cell.sh.id, Ordering::Release);
+    #[cfg(test)]
+    let hold = scope.clone();
+    p.entry = Entry::Scope(Some(Box::new(Runner {
+        turn,
+        scope,
+        entry: Some(entry),
+        owner: watch,
+        footprint: 0,
+        ending: None,
+        watched: FastIdMap::default(),
+        watched_bytes: 0,
+        #[cfg(not(target_arch = "wasm32"))]
+        mfa_cache: Box::new(crate::exports::fast_mfa::Cache::new()),
+    })));
+    let runner = cell.pid();
+    scheduler::enqueue(cell);
+    Ok(Started { runner, monitor: monitor.expect("the runner is monitored"), entry: started_entry, #[cfg(test)] scope: hold })
+}
+
+/// Runs the scope for the rest of the runner's turn.
+pub(crate) fn step(p: &mut Process) {
+    let Entry::Scope(Some(runner)) = &p.entry else {
+        unreachable!("not the process of a scope");
+    };
+    (runner.turn)(p);
+}
+
+fn turn(p: &mut Process) {
+    let Entry::Scope(state) = &mut p.entry else {
+        unreachable!("not the process of a scope");
+    };
+    let mut runner = state.take().expect("the state of the scope's process");
+    match runner.step(p) {
+        Some(wait) => {
+            p.yield_reason = wait;
+            p.entry = Entry::Scope(Some(runner));
+        }
+        None => {
+            let reason = runner.finish();
+            p.exit_reason = Some(p.pending_exit.take().unwrap_or(reason));
+            p.yield_reason = Y_EXIT;
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+extern "C" fn step_impl(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    step(p);
+    u64::from(p.yield_reason == Y_EXIT)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+crate::os_thunk!(
+    /// Internal: a scope's process, on the scheduler's OS stack, from where it switches to the
+    /// stacks of the scope's processes.
+    beamrt_rt_scope_step => step_impl; (ctx: *mut ProcessCtx)
+);
+
+/// The native entry of a scope's process.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) extern "C" fn runner_entry(ctx: *mut ProcessCtx) -> u64 {
+    while unsafe { beamrt_rt_scope_step(ctx) } == 0 {
+        unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+    }
+    Eterm::NORMAL.0
+}
+
+impl Runner {
+    /// Why the runner stops for now; `None` when the scope is gone.
+    fn step(&mut self, p: &mut Process) -> Option<u64> {
+        // Nothing the runner has lives on its heap.
+        p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
+        self.take_messages(p);
+        let scope = ScopeRef::new(&self.scope);
+        let _in = enter(scope);
+        crate::ets::pterm::reap(scope);
+        let worked = thread_cpu_ns();
+        loop {
+            if self.ending.is_none() {
+                let outcome = if p.pending_exit.is_some() { Some(Outcome::Stopped) } else { self.outcome() };
+                self.ending = outcome.map(|outcome| Ending { outcome, shard: 0 });
+            }
+            if p.ctx.reds_left <= 0 {
+                return Some(Y_YIELD);
+            }
+            if let Some(ending) = &mut self.ending {
+                if ending.shard < REG_SHARDS {
+                    p.ctx.reds_left -= VISIT_REDS * (1 + mark_dead(scope, ending.shard));
+                    ending.shard += 1;
+                    continue;
+                }
+            }
+            let next = {
+                let mut queue = scope.island().queue.lock().unwrap_or_else(|e| e.into_inner());
+                let next = queue.ready.pick();
+                queue.idle = next.is_none();
+                next
+            };
+            if let Some((_, pr)) = next {
+                p.ctx.reds_left -= self.turn(p, pr, worked);
+            } else if self.ending.is_none() {
+                return Some(Y_WAIT);
+            } else if !self.cancel_timer(p) {
+                self.entry = None;
+                if !scope.close() {
+                    p.ctx.reds_left = 0;
+                    return Some(Y_YIELD);
+                }
+                account::other(-(self.footprint as i64));
+                scope.dissolve();
+                return None;
+            }
+        }
+    }
+
+    /// The owner may have ended, or a watched process. Any other message is nobody's business.
+    fn take_messages(&mut self, p: &mut Process) {
+        scheduler::fetch_signals(p);
+        while let Some(message) = p.mbox.peek() {
+            if message.is_tuple() {
+                if let &[tag, monitor, _, pid, reason] = message.tuple_elems() {
+                    if tag == crate::atom!("DOWN") && monitor.is_local_ref() && pid.is_local_pid() {
+                        self.ended(monitor.word(0), pid.pid_id(), reason);
+                    }
+                }
+            }
+            p.mbox.remove();
+        }
+    }
+
+    /// Process `id` ended, as `monitor` of the runner's tells. The scope's processes are not told
+    /// of what: the reason was not made for them.
+    fn ended(&mut self, monitor: u64, id: u64, reason: Eterm) {
+        if monitor == self.owner {
+            self.scope.island().stopping.store(true, Ordering::SeqCst);
+        } else if self.watched.get(&id).is_some_and(|watched| watched.ref_id == monitor) {
+            let _in = enter(ScopeRef::new(&self.scope));
+            let noproc = crate::atom!("noproc");
+            let reason = if reason == noproc { noproc } else { border::exited() };
+            let monitors = self.watched.remove(&id).expect("just found").monitors;
+            self.watched_bytes -= WATCHED_BYTES + monitors.len() * MONITOR_BYTES;
+            for (ref_id, (watcher, priority)) in monitors {
+                scheduler::send_monitor_down(watcher, ref_id, reason, priority);
+            }
+        }
+    }
+
+    /// Sees to what the scope's processes asked for.
+    fn take_requests(&mut self, p: &mut Process) {
+        let requests = std::mem::take(&mut *self.scope.island().requests.lock().unwrap_or_else(|e| e.into_inner()));
+        if requests.is_empty() || self.ending.is_some() {
+            return;
+        }
+        // The runner's monitors are those of a process of the root scope.
+        let _in = enter(p.scope);
+        for request in requests {
+            match request {
+                Request::Watch { target, ref_id, watcher, priority } => {
+                    let watched = self.watched.entry(target).or_insert_with(|| {
+                        let ref_id = scheduler::new_ref_id();
+                        scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), false);
+                        self.watched_bytes += WATCHED_BYTES;
+                        Watched { ref_id, monitors: FastIdMap::default() }
+                    });
+                    watched.monitors.insert(ref_id, (watcher, priority));
+                    self.watched_bytes += MONITOR_BYTES;
+                }
+                Request::Unwatch { target, ref_id } => {
+                    let Some(watched) = self.watched.get_mut(&target) else {
+                        continue;
+                    };
+                    if watched.monitors.remove(&ref_id).is_some() {
+                        self.watched_bytes -= MONITOR_BYTES;
+                    }
+                    if watched.monitors.is_empty() {
+                        scheduler::demonitor_id(p, watched.ref_id);
+                        self.watched.remove(&target);
+                        self.watched_bytes -= WATCHED_BYTES;
+                    }
+                }
+            }
+        }
+        scheduler::send_late_downs(p);
+    }
+
+    /// Gives `pr` a turn and settles what it holds; the reductions both took. `worked` is what the
+    /// thread's processor time was when the runner got its own turn.
+    fn turn(&mut self, p: &mut Process, pr: ProcRef, worked: u64) -> i64 {
+        let sched = current_scheduler(p);
+        let begun = Instant::now();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let before = thread_cpu_ns();
+        account::preempt_at_limit(pr.ctx());
+        let used = sched.turn(
+            pr.clone(),
+            QUANTUM,
+            #[cfg(not(target_arch = "wasm32"))]
+            &raw mut *self.mfa_cache,
+        );
+        account::preempt_at_limit(std::ptr::null_mut());
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        self.scope.island().longest_turn.fetch_max(thread_cpu_ns() - before, Ordering::Relaxed);
+        if pr.sh.state.load(Ordering::Relaxed) != ST_EXITED {
+            // SAFETY: the process is at rest, and only this thread runs those of the scope.
+            let q = unsafe { pr.proc_mut() };
+            let lists = q.lists_bytes();
+            account::other(lists as i64 - q.lists_charged as i64);
+            q.lists_charged = lists;
+        }
+        self.take_requests(p);
+        let footprint = self.scope.footprint() + self.watched_bytes;
+        account::other(footprint as i64 - self.footprint as i64);
+        self.footprint = footprint;
+        // Adding up the tables is work, too. Reductions say little of what builtins did: the scope
+        // is not to take more of a core's time than any process may.
+        let mut took = begun.elapsed().as_nanos() as u64 / NS_PER_RED;
+        if took > QUANTUM as u64 {
+            // Some of that the thread may have waited for a core itself, where many want one. The
+            // earlier turns of `worked` are less than one of the runner's together.
+            took = took.min((thread_cpu_ns() - worked) / NS_PER_RED);
+        }
+        used.max(took) as i64 + (self.scope.table_count() / 16) as i64
+    }
+
+    /// The scope's outcome, once there is one.
+    fn outcome(&mut self) -> Option<Outcome> {
+        if self.scope.island().is_stopping() {
+            return Some(Outcome::Stopped);
+        }
+        if self.scope.account().is_over() {
+            return Some(Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded"))));
+        }
+        if self.entry.as_ref()?.sh.state.load(Ordering::Relaxed) != ST_EXITED {
+            return None;
+        }
+        let entry = self.entry.take()?;
+        // SAFETY: as in `turn`.
+        let p = unsafe { entry.proc_mut() };
+        let reason = p.exit_state.as_ref().map_or(Eterm::NORMAL, |state| state.reason.term);
+        let returned = reason == Eterm::NORMAL && p.ret_val != abi::TERM_THE_NON_VALUE;
+        if returned {
+            if let Some(outcome) = report(crate::atom!("returned"), Eterm(p.ret_val), None) {
+                return Some(outcome);
+            }
+            // What the function returned cannot leave the scope: it is shown in the reason.
+            let shown = OwnedTerm::build(|f| {
+                let value = heap::copy_term(Eterm(p.ret_val), f);
+                heap::make_tuple(f, &[crate::atom!("bad_return_value"), value])
+            });
+            return Some(crashed(shown.term));
+        }
+        Some(crashed(reason))
+    }
+
+    /// Cancels one of the scope's timers, if there is one.
+    fn cancel_timer(&mut self, p: &mut Process) -> bool {
+        let first = self.scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner()).keys().next().copied();
+        p.ctx.reds_left -= VISIT_REDS;
+        first.map(scheduler::cancel_timer).is_some()
+    }
+
+    fn finish(self) -> OwnedTerm {
+        match self.ending.expect("the scope has ended").outcome {
+            Outcome::Known(reason) => reason,
+            Outcome::Stopped => {
+                let left = self.scope.account().used().max(0) as u64;
+                OwnedTerm::build(|f| {
+                    let left = heap::make_uint(f, left);
+                    heap::make_tuple(f, &[crate::atom!("stopped"), left])
+                })
+            }
+        }
+    }
+}
+
+/// `{Tag, Term}` for the owner, made in the root scope; `None` if `term` cannot leave its scope,
+/// or not as a report of `limit` bytes.
+fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Option<Outcome> {
+    let packed = Packed::new(term, limit).ok()?;
+    let _in = enter(runtime().root());
+    let term = packed.unpack().ok()?;
+    Some(Outcome::Known(OwnedTerm::build(|f| {
+        let term = heap::copy_term(term.term, f);
+        heap::make_tuple(f, &[tag, term])
+    })))
+}
+
+fn crashed(reason: Eterm) -> Outcome {
+    let tag = crate::atom!("crashed");
+    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|| {
+        let _in = enter(runtime().root());
+        Outcome::Known(OwnedTerm::build(|f| heap::make_tuple(f, &[tag, tag])))
+    })
+}
+
+/// Marks the processes in a shard of `scope` dead and has each run once more, to end; how many
+/// there are.
+fn mark_dead(scope: ScopeRef, shard: usize) -> i64 {
+    let shard = &scope.shards()[shard];
+    let processes: Vec<ProcRef> = shard.read().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    for pr in &processes {
+        pr.sh.alive.store(false, Ordering::SeqCst);
+        if pr.sh.state.load(Ordering::SeqCst) == ST_EXITED {
+            continue;
+        }
+        // SAFETY: as in `Runner::turn`.
+        let p = unsafe { pr.proc_mut() };
+        if p.pending_exit.is_none() {
+            p.pending_exit = PendingExit::Some(OwnedTerm::immediate(Eterm::KILLED));
+        }
+        scheduler::wake_process(pr);
+    }
+    processes.len() as i64
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod tests {
+    use super::*;
+    use crate::scheduler::spawn_and_wait;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    pub(in crate::scope) const MB: u64 = 1 << 20;
+
+    pub(in crate::scope) fn body(f: impl FnOnce(&mut Proc) + Send + 'static) -> Entry {
+        Entry::Rust(Some(Box::new(f)))
+    }
+
+    /// Runs `f` as a process of the root scope, whose failure is the test's.
+    pub(in crate::scope) fn owner(f: impl FnOnce(&mut Proc) + Send + 'static) {
+        assert_eq!(spawn_and_wait(f, SpawnOpts::default()).term, Eterm::NORMAL);
+    }
+
+    /// Starts a scope and keeps a hold of it past its end.
+    pub(in crate::scope) fn started(h: &mut Proc, limit: u64, entry: Entry, input: Eterm) -> (Started, Arc<Scope>) {
+        let started = open_plain(h.process(), limit, entry, input);
+        let scope = started.scope.clone();
+        (started, scope)
+    }
+
+    pub(in crate::scope) fn open_plain(owner: &mut Process, limit: u64, entry: Entry, input: Eterm) -> Started {
+        open(owner, 0, limit, entry, SpawnOpts::default(), input).unwrap_or_else(|_| panic!("not started"))
+    }
+
+    /// The reason in the owner's `DOWN` for the runner, as text. By then the scope is gone.
+    pub(in crate::scope) fn outcome(h: &mut Proc, started: &Started, scope: &Scope) -> String {
+        let Some(down) = h.receive_any(Some(Duration::from_secs(60))) else {
+            let queue = scope.island().queue.lock().unwrap();
+            let runner = runtime().root.with(started.runner.pid_id(), |pr| pr.sh.state.load(Ordering::SeqCst));
+            let timers = scope.timer_refs.lock().unwrap().len();
+            panic!("the scope does not end: idle {}, runner {runner:?}, {} processes, {timers} timers", queue.idle, scope.process_count());
+        };
+        let &[tag, monitor, _, pid, reason] = down.tuple_elems() else { panic!("not a DOWN") };
+        assert_eq!((tag, pid), (crate::atom!("DOWN"), started.runner));
+        assert_eq!(monitor.word(0), started.monitor.word(0));
+        assert_eq!(scope.process_count(), 0);
+        assert!(scope.pids().is_empty());
+        assert!(super::super::home(started.entry.pid_id()).is_none(), "its numbers are given up");
+        reason.to_string()
+    }
+
+    #[test]
+    fn a_scope_ends_when_its_entry_returns_and_gives_everything_back() {
+        owner(|h| {
+            let entry = body(|h| {
+                let input = h.x(0);
+                assert_eq!(input.to_string(), "{hello,[1,2,3]}");
+                assert!(h.pid().pid_id() >= super::super::ROOT_PIDS_END);
+                for i in 0..200 {
+                    let child = h.spawn(|h| {
+                        h.receive_any(None);
+                    });
+                    if i % 2 == 0 {
+                        h.monitor(child);
+                    } else {
+                        h.link(child);
+                    }
+                }
+                crate::atom::try_intern("an atom of the scope's own").unwrap();
+                h.register(crate::atom!("name"));
+                scheduler::send_after(1 << 40, h.pid(), OwnedTerm::build(|f| heap::make_tuple(f, &[Eterm::OK])));
+                h.yield_now();
+            });
+            let input = h.list(&[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+            let input = h.tuple(&[crate::atom!("hello"), input]);
+            let (s, scope) = started(h, 64 * MB, entry, input);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert!(crate::atom::lookup("an atom of the scope's own").is_none());
+            assert!(scheduler::whereis(crate::atom!("name")).is_none());
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    #[test]
+    fn a_crash_is_told_with_its_reason() {
+        owner(|h| {
+            let entry = body(|h| {
+                let own = Eterm::from_atom(crate::atom::try_intern("known in the scope only").unwrap());
+                let reason = h.tuple(&[crate::atom!("badarg"), own]);
+                h.exit(reason);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{crashed,{badarg,<<\"known in the scope only\">>}}");
+            assert_eq!(scope.account().used(), 0);
+            // One too long to tell.
+            let entry = body(|h| {
+                let reason = h.binary(&vec![0; 2 * REASON_BYTES]);
+                h.exit(reason);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{crashed,crashed}");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    #[test]
+    fn a_scope_ends_when_its_memory_runs_out() {
+        owner(|h| {
+            let entry = body(|h| {
+                // Live data, in many processes.
+                for _ in 0..64 {
+                    h.spawn(|h| {
+                        let mut list = Eterm::NIL;
+                        loop {
+                            list = h.cons(Eterm::small(1), list);
+                            h.push_root(list);
+                            h.yield_now();
+                            list = h.pop_root().unwrap();
+                        }
+                    });
+                }
+                h.receive_any(None);
+            });
+            let (s, scope) = started(h, 4 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "memory_exceeded");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    #[test]
+    fn a_scope_is_stopped_busy_or_idle() {
+        owner(|h| {
+            for busy in [true, false] {
+                let (tell, told) = channel();
+                let entry = body(move |h| {
+                    tell.send(()).unwrap();
+                    if busy {
+                        loop {
+                            h.yield_now();
+                        }
+                    }
+                    h.receive_any(None);
+                });
+                let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+                while told.try_recv().is_err() {
+                    h.yield_now();
+                }
+                scope.island().stop();
+                assert_eq!(outcome(h, &s, &scope), "{stopped,0}");
+                assert_eq!(scope.account().used(), 0);
+            }
+        });
+    }
+
+    #[test]
+    fn a_scope_ends_with_its_owner_or_its_runner() {
+        let (tell, told) = channel();
+        owner(move |h| {
+            let (_, scope) = started(h, 64 * MB, body(|h| while h.receive_any(None).is_some() {}), Eterm::NIL);
+            tell.send(scope).unwrap();
+        });
+        let scope = told.recv().unwrap();
+        for _ in 0..2000 {
+            if scope.process_count() == 0 && scope.account().used() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((scope.process_count(), scope.account().used()), (0, 0));
+
+        owner(|h| {
+            let (s, scope) = started(h, 64 * MB, body(|h| while h.receive_any(None).is_some() {}), Eterm::NIL);
+            h.exit_signal(s.runner, Eterm::KILL);
+            assert_eq!(outcome(h, &s, &scope), "killed");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    #[test]
+    fn a_scope_lists_its_own_processes_and_calls_no_nif() {
+        owner(|h| {
+            let entry = body(|h| {
+                let children: Vec<_> = (0..100).map(|_| h.spawn(|h| while h.receive_any(None).is_some() {}).pid_id()).collect();
+                let (mut listed, mut cursor) = (Vec::new(), Eterm::small(0));
+                loop {
+                    let next = scheduler::processes_next(h.process(), &[cursor]).unwrap_or_else(|_| panic!("refused"));
+                    if next.is_atom() {
+                        break;
+                    }
+                    let &[next, mut pids] = next.tuple_elems() else { panic!("not a pair") };
+                    while pids != Eterm::NIL {
+                        listed.push(pids.head().pid_id());
+                        pids = pids.tail();
+                    }
+                    cursor = next;
+                }
+                assert_eq!(listed[0], h.pid().pid_id());
+                assert_eq!(listed[1..], children);
+                assert!(h.process().nif_modules().iter().all(|word| word.load(Ordering::Relaxed) == 0));
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn a_scope_runs_the_modules_of_its_island_and_the_mainlands() {
+        use crate::exports::{export_exists, lookup_export, register_export};
+        let [mine, other, mainland] = ["runs_mine", "runs_other", "runs_mainland"].map(crate::atom::atom);
+        let f = crate::atom::atom("runs_f");
+        for (at, module) in [mine, other, mainland].into_iter().enumerate() {
+            register_export(module, f, 1, 0x1000 + at);
+        }
+        crate::program::mark_islands(&[(mine, 1), (other, 2)]);
+        let seen = move || {
+            // Twice: what one scope looked up is nothing to another.
+            let one = [mine, other, mainland].map(|module| lookup_export(module, f, 1));
+            assert_eq!(one, [mine, other, mainland].map(|module| lookup_export(module, f, 1)));
+            assert_eq!(one.map(|code| code.is_some()), [mine, other, mainland].map(|m| export_exists(m, f, 1)));
+            one
+        };
+        let fun = move |module| crate::program::resolve_fun_entry(module, 1, 0, 7, 7, [7; 16]) as *const _ as usize;
+        owner(move |h| {
+            assert_eq!(seen(), [None, None, Some(0x1002)]);
+            let theirs = fun(mine);
+            for (runs, expected) in [(0, [None, None]), (1, [Some(0x1000), None]), (2, [None, Some(0x1001)])] {
+                let entry = body(move |_| {
+                    assert_eq!(seen(), [expected[0], expected[1], Some(0x1002)]);
+                    assert_eq!(fun(mine) != theirs, runs == 1);
+                });
+                let started = open(h.process(), runs, MB, entry, SpawnOpts::default(), Eterm::NIL).unwrap_or_else(|_| panic!("not started"));
+                let scope = started.scope.clone();
+                assert_eq!(outcome(h, &started, &scope), "{returned,normal}");
+                assert_eq!(seen(), [None, None, Some(0x1002)]);
+            }
+        });
+        crate::program::mark_islands(&[]);
+    }
+
+    #[test]
+    fn processes_of_a_scope_send_and_wait_as_any_do() {
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.pid();
+                // Ping-pong, a timed wait and a timer, each of which parks the whole scope.
+                let echo = h.spawn(move |h| while let Some(m) = h.receive_any(None) {
+                    h.send(parent, m);
+                });
+                for i in 0..5000 {
+                    h.send(echo, Eterm::small(i));
+                    assert_eq!(h.receive_any(None), Some(Eterm::small(i)));
+                }
+                assert_eq!(h.receive_any(Some(Duration::from_millis(20))), None);
+                scheduler::send_after(20, parent, OwnedTerm::immediate(crate::atom!("timeout")));
+                assert_eq!(h.receive_any(None), Some(crate::atom!("timeout")));
+                // More numbers than one segment has.
+                for _ in 0..70 {
+                    for _ in 0..1000 {
+                        h.spawn(|_| {});
+                    }
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 512 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+}

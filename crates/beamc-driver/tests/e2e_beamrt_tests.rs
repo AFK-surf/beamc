@@ -1625,6 +1625,10 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         beamc_driver::bif_families(&atoms(&["erts_debug"])),
         ["beamrt_bif_family_erts_debug"]
     );
+    assert_eq!(
+        beamc_driver::bif_families(&atoms(&["beamc_rt", "scope_start"])),
+        ["beamrt_bif_family_scope"]
+    );
     macro_rules! control_family_symbols {
         ($( $family:ident, $symbol:literal; $( $m:literal : $n:literal / $a:literal => $f:path ),+ $(,)? );+ $(;)?) => {
             const CONTROL_FAMILIES: &[(&str, &[&str])] = &[$(($symbol, &[$($n),+])),+];
@@ -1641,6 +1645,7 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     use beamc_core::abi_names::bif_family::{FAMILIES, LOAD_NIF_FAMILY_SYMBOL};
     let symbols: Vec<_> = FAMILIES
         .iter()
+        .filter(|family| !family.internal)
         .map(|family| family.symbol)
         .chain(CONTROL_FAMILIES.iter().map(|&(symbol, _)| symbol))
         .chain([LOAD_NIF_FAMILY_SYMBOL])
@@ -2904,13 +2909,13 @@ fn only_applications_with_a_module_among_the_inputs_are_compiled_in() {
 #[test]
 fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
     use beamc_core::abi_names::tables::{
-        BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
+        BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry, StaticNifEntry, BUNDLE_VERSION,
         PROGRAM_DESC_FLAG_BUNDLE,
     };
     use beamc_core::Target;
     use beamc_driver::{
         append_entry_glue_for_link, append_entry_glue_with_bundle,
-        compile_beams_timed_with_options, Bundle, EmbeddedFile, Timings, PROGRAM_DESC_SYMBOL,
+        compile_beams_timed_with_options, Bundle, EmbeddedFile, Islands, Timings, PROGRAM_DESC_SYMBOL,
     };
     use std::mem::size_of;
 
@@ -2987,6 +2992,7 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
         assert_eq!(word(base + 32), 2);
         assert_eq!((word(base + 40), word(base + 48)), (0, 0));
         assert_eq!((word(base + 56), word(base + 64)), (0, 0));
+        assert_eq!((word(base + 72), word(base + 80)), (0, 0));
         assert!(program.symbols.iter().all(|s| s.name != "beamc_bundle_data"));
         for (i, library) in ["asn1rt_nif", "crypto"].into_iter().enumerate() {
             let at = base + nifs + i * size_of::<StaticNifEntry>();
@@ -3045,6 +3051,22 @@ fn bundle_descriptor_lists_static_nifs_and_apps_on_every_target() {
             .collect();
         assert_eq!(listed, ["-noshell", "-mode", "embedded"]);
         write_object(&program).unwrap();
+
+        // The marks of the modules of Islands alone.
+        let islands = Islands::new(&["plugins=entry_*".into()], &["entry_stubs".into(), "other".into()]).unwrap();
+        let marked = Bundle { islands, ..Bundle::default() };
+        assert!(!marked.is_empty());
+        assert_ne!(marked.cache_salt(), Bundle::default().cache_salt());
+        let mut program = compile();
+        append_entry_glue_with_bundle(&mut program, &x, 0, true, &marked).unwrap();
+        let base = program.symbols.iter().find(|s| s.name == "beamc_bundle").unwrap().offset as usize;
+        let mark = program.relro_relocs.iter().find(|r| r.offset as usize == base + 72).unwrap();
+        assert_eq!((mark.symbol.as_str(), mark.addend as usize), ("beamc_bundle", size_of::<BundleDesc>()));
+        assert_eq!(program.relro[base + 80..base + 88], 1u64.to_le_bytes());
+        let at = base + size_of::<BundleDesc>();
+        let atom = program.atom_table.iter().position(|a| a == "entry_stubs").unwrap() as u32;
+        let entry = [atom.to_le_bytes(), 1u32.to_le_bytes()].concat();
+        assert_eq!(program.relro[at..at + size_of::<IslandEntry>()], entry);
     }
 }
 

@@ -8,6 +8,11 @@
 //!
 //! Atoms are never garbage collected (same as OTP). Program names borrow the executable's
 //! string table and names interned at runtime are leaked.
+//!
+//! What a program makes at run time ([`try_intern`]) belongs to its scope: the root scope's
+//! atoms follow the program's in [`TABLE`], every other scope has [`OwnAtoms`], whose ids start
+//! at [`MAX_ATOMS`] and which end with it. The atoms the runtime itself makes ([`intern`],
+//! [`atom!`]) are in [`TABLE`] whoever runs, and a scope takes a name of [`words`] from there.
 
 use crate::term::Eterm;
 pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
@@ -117,8 +122,17 @@ pub(crate) fn cmp_program_atoms(a: u32, b: u32) -> Option<Ordering> {
     Some(a.cmp(b))
 }
 
+/// A name that was not among the first `of` atoms. Atoms are only ever added: it need not be looked
+/// for again before it is added to a table that still has as many.
+#[derive(Clone, Copy)]
+struct Unknown {
+    of: usize,
+}
+
 struct Inner {
     first_id: usize,
+    /// The id that is one too many.
+    end: usize,
     names: Vec<&'static str>,
     index: HashMap<&'static str, u32>,
 }
@@ -127,6 +141,7 @@ impl Inner {
     fn new() -> RwLock<Self> {
         let mut inner = Self {
             first_id: 0,
+            end: MAX_ATOMS,
             names: Vec::with_capacity(WELL_KNOWN_ATOMS.len()),
             index: HashMap::with_capacity(WELL_KNOWN_ATOMS.len()),
         };
@@ -144,10 +159,25 @@ impl Inner {
         self.names.get(id.checked_sub(self.first_id)?).copied()
     }
 
-    fn find(&self, name: &str) -> Option<NameEntry> {
-        self.index
-            .get_key_value(name)
-            .map(|(&known, &id)| (known, id))
+    fn find(&self, name: &str) -> Result<NameEntry, Unknown> {
+        match self.index.get_key_value(name) {
+            Some((&known, &id)) => Ok((known, id)),
+            None => Err(Unknown { of: self.count() }),
+        }
+    }
+
+    /// Adds `name`, unless it is there by now.
+    fn create(&mut self, name: &str, unknown: Unknown) -> Option<NameEntry> {
+        if self.count() != unknown.of {
+            if let Ok(entry) = self.find(name) {
+                return Some(entry);
+            }
+        }
+        if self.count() >= self.end {
+            return None;
+        }
+        let known = Box::leak(name.to_owned().into_boxed_str());
+        Some((known, self.insert(known)))
     }
 
     fn insert(&mut self, name: &'static str) -> u32 {
@@ -156,6 +186,75 @@ impl Inner {
         self.index.insert(name, id);
         id
     }
+}
+
+/// The atoms made in a scope other than the root's. Their names are good for as long as the
+/// scope is, which every term with such an atom is a part of: none of them leaves it.
+pub(crate) struct OwnAtoms(RwLock<Inner>);
+
+impl OwnAtoms {
+    pub(crate) fn new() -> Self {
+        words();
+        Self(RwLock::new(Inner { first_id: MAX_ATOMS, end: 2 * MAX_ATOMS, names: Vec::new(), index: HashMap::new() }))
+    }
+
+    fn find(&self, name: &str) -> Result<NameEntry, Unknown> {
+        if let Some((&known, &id)) = words().get_key_value(name) {
+            return Ok((known, id));
+        }
+        self.0.read().unwrap_or_else(|e| e.into_inner()).find(name)
+    }
+
+    #[cold]
+    fn create(&self, name: &str, unknown: Unknown) -> Option<NameEntry> {
+        let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let before = own.count();
+        let entry = own.create(name, unknown)?;
+        if own.count() != before {
+            crate::account::other((OWN_ATOM_BYTES + name.len()) as i64);
+        }
+        Some(entry)
+    }
+
+    fn name(&self, id: usize) -> Option<&'static str> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).name(id)
+    }
+
+    fn count(&self) -> usize {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).names.len()
+    }
+
+    /// Frees the names.
+    ///
+    /// # Safety
+    /// No term of the scope is left, and no thread is in the scope or enters it again.
+    pub(crate) unsafe fn clear(&self) {
+        let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
+        own.index = HashMap::new();
+        for name in std::mem::take(&mut own.names) {
+            crate::account::other(-((OWN_ATOM_BYTES + name.len()) as i64));
+            // SAFETY: `Inner::create` leaked it, and nothing refers to it (above).
+            drop(unsafe { Box::from_raw(name as *const str as *mut str) });
+        }
+    }
+}
+
+/// Bytes an atom of a scope's own is charged for besides its text: its entries in the table.
+const OWN_ATOM_BYTES: usize = 80;
+
+/// Is `id` an atom only one scope knows?
+#[inline]
+pub(crate) fn is_own(id: u32) -> bool {
+    id as usize >= MAX_ATOMS
+}
+
+/// The atoms the runtime makes of its own (its literals, the names of its builtins, those of OTP's
+/// emulator), which mean the same in every scope.
+fn words() -> &'static HashMap<&'static str, u32> {
+    static WORDS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
+        ERTS_ATOMS.lines().chain(RUNTIME_ATOMS.lines()).chain(crate::bif::names()).map(|name| (name, intern(name))).collect()
+    });
+    &WORDS
 }
 
 struct AtomTable {
@@ -172,10 +271,10 @@ impl AtomTable {
     }
 
     #[inline]
-    fn find(&self, name: &str, hash: u64) -> Option<NameEntry> {
+    fn find(&self, name: &str, hash: u64) -> Result<NameEntry, Unknown> {
         let program = self.program.get();
         if let Some(entry) = program.and_then(|program| program.find(name, hash)) {
-            return Some(entry);
+            return Ok(entry);
         }
 
         let dynamic = self.dynamic.read().unwrap_or_else(|e| e.into_inner());
@@ -187,14 +286,14 @@ impl AtomTable {
                 .get()
                 .and_then(|program| program.find(name, hash))
             {
-                return Some(entry);
+                return Ok(entry);
             }
         }
         dynamic.find(name)
     }
 
     #[cold]
-    fn create(&self, name: &str, hash: u64) -> Option<NameEntry> {
+    fn create(&self, name: &str, hash: u64, unknown: Unknown) -> Option<NameEntry> {
         let mut dynamic = self.dynamic.write().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = self
             .program
@@ -203,14 +302,7 @@ impl AtomTable {
         {
             return Some(entry);
         }
-        if let Some(entry) = dynamic.find(name) {
-            return Some(entry);
-        }
-        if dynamic.count() >= MAX_ATOMS {
-            return None;
-        }
-        let known = Box::leak(name.to_owned().into_boxed_str());
-        Some((known, dynamic.insert(known)))
+        dynamic.create(name, unknown)
     }
 
     #[inline]
@@ -236,7 +328,7 @@ impl AtomTable {
             if known != Some(name) {
                 let actual = current
                     .and_then(|prefix| prefix.find(name, name_hash(name)))
-                    .or_else(|| dynamic.find(name));
+                    .or_else(|| dynamic.find(name).ok());
                 return Err(id_mismatch(name, expected, actual.map(|(_, id)| id)));
             }
         }
@@ -278,6 +370,19 @@ const NAME_CACHE_SIZE: usize = 256;
 thread_local! {
     static NAME_CACHE: [Cell<Option<NameEntry>>; NAME_CACHE_SIZE] =
         const { [const { Cell::new(None) }; NAME_CACHE_SIZE] };
+}
+
+/// What a thread remembers of the names of the scope it is in.
+pub(crate) struct NameCache([Option<NameEntry>; NAME_CACHE_SIZE]);
+
+/// Takes this thread's cache out, leaving it empty: the thread enters another scope.
+pub(crate) fn take_name_cache() -> NameCache {
+    NameCache(NAME_CACHE.with(|cache| std::array::from_fn(|i| cache[i].take())))
+}
+
+/// Puts a cache back in place of the present one.
+pub(crate) fn put_name_cache(names: NameCache) {
+    NAME_CACHE.with(|cache| cache.iter().zip(names.0).for_each(|(slot, entry)| slot.set(entry)));
 }
 
 #[inline]
@@ -324,23 +429,54 @@ fn lookup_cached(name: &str, miss: impl FnOnce(u64) -> Option<NameEntry>) -> Opt
     Some(entry.1)
 }
 
-/// Interns `name`, returning its atom id.
+/// `name` as the running process knows it, if it does.
+#[inline]
+fn find(name: &str, hash: u64) -> Result<NameEntry, Unknown> {
+    match crate::scope::running() {
+        Some(scope) => match &scope.atoms {
+            None => TABLE.find(name, hash),
+            Some(own) => match TABLE.program.get().and_then(|program| program.find(name, hash)) {
+                Some(entry) => Ok(entry),
+                None => own.find(name),
+            },
+        },
+        None => TABLE.find(name, hash),
+    }
+}
+
+#[cold]
+fn create(name: &str, hash: u64, unknown: Unknown) -> Option<NameEntry> {
+    match crate::scope::running().as_ref().and_then(|scope| scope.atoms.as_ref()) {
+        None => TABLE.create(name, hash, unknown),
+        Some(own) => own.create(name, unknown),
+    }
+}
+
+/// Interns the text `name` of the running process in its scope, returning its atom id.
 pub fn try_intern(name: &str) -> Result<u32, AtomLimit> {
     if !name_length_ok(name) {
         return Err(AtomLimit);
     }
-    lookup_cached(name, |hash| {
-        TABLE.find(name, hash).or_else(|| TABLE.create(name, hash))
-    })
-    .ok_or(AtomLimit)
+    lookup_cached(name, |hash| find(name, hash).map_or_else(|unknown| create(name, hash, unknown), Some)).ok_or(AtomLimit)
 }
 
-/// Interns `name` (panics only if the atom table overflows, which OTP treats as fatal too).
+/// The atom of a name of the runtime's own or of the program, the same in every scope (panics only
+/// if the atom table overflows, which OTP treats as fatal too). Text that a process gives goes to
+/// [`try_intern`].
 pub fn intern(name: &str) -> u32 {
-    try_intern(name).expect("atom table full")
+    if !name_length_ok(name) {
+        panic!("atom name too long");
+    }
+    lookup_cached(name, |hash| {
+        TABLE.find(name, hash).map_or_else(|unknown| {
+            debug_assert!(crate::scope::running().is_none_or(|scope| scope.atoms.is_none() || words().contains_key(name)), "{name} is not in `words`");
+            TABLE.create(name, hash, unknown)
+        }, Some)
+    })
+    .expect("atom table full")
 }
 
-/// Interns `name` and returns the atom term.
+/// The term of [`intern`].
 pub fn atom(name: &str) -> Eterm {
     Eterm::from_atom(intern(name))
 }
@@ -348,6 +484,8 @@ pub fn atom(name: &str) -> Eterm {
 /// Atoms that OTP 29.1.2's emulator makes before anything runs, sorted, one a line: those of its tables, the
 /// names of HTTP headers and methods, those of the network driver (`scripts/specfuzz/erts-atoms.py`).
 const ERTS_ATOMS: &str = include_str!("erts_atoms.txt");
+/// The other atoms the runtime's sources name, sorted, one a line.
+const RUNTIME_ATOMS: &str = include_str!("runtime_atoms.txt");
 
 /// The atom `name`, if a program may take it to be there (`list_to_existing_atom`). The runtime makes the
 /// atoms of its own words when it first needs them, so one that OTP always has is made here at the latest.
@@ -376,7 +514,7 @@ pub fn lookup(name: &str) -> Option<u32> {
     if name.len() > MAX_ATOM_CHARS * 4 {
         return None;
     }
-    lookup_cached(name, |hash| TABLE.find(name, hash))
+    lookup_cached(name, |hash| find(name, hash).ok())
 }
 
 /// Returns the text of atom `id`.
@@ -387,7 +525,16 @@ pub fn name(id: u32) -> Option<&'static str> {
         .get(i)
         .copied()
         .or_else(|| TABLE.program_name(i))
-        .or_else(|| TABLE.dynamic_name(i))
+        .or_else(|| dynamic_name(id))
+}
+
+#[cold]
+fn dynamic_name(id: u32) -> Option<&'static str> {
+    if is_own(id) {
+        crate::scope::running()?.atoms.as_ref()?.name(id as usize)
+    } else {
+        TABLE.dynamic_name(id as usize)
+    }
 }
 
 /// Atom `id` is in the program's linked atom table. The others are made at run time: the names of the
@@ -403,13 +550,12 @@ pub(crate) fn link_known() {
     register_static_program_atoms(names.into_iter()).unwrap();
 }
 
-/// Number of atoms currently interned.
+/// Number of atoms the running process can know of.
 pub fn count() -> usize {
-    TABLE
-        .dynamic
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .count()
+    match crate::scope::running().as_ref().and_then(|scope| scope.atoms.as_ref()) {
+        None => TABLE.dynamic.read().unwrap_or_else(|e| e.into_inner()).count(),
+        Some(own) => TABLE.program.get().map_or(0, |program| program.names.len()) + own.count(),
+    }
 }
 
 /// Error from [`register_program_atoms`]: the atom already exists with a different id.
@@ -456,6 +602,12 @@ macro_rules! atom {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make(table: &AtomTable, name: &str) -> Option<NameEntry> {
+        let hash = name_hash(name);
+        table.find(name, hash).map_or_else(|unknown| table.create(name, hash, unknown), Some)
+    }
+
     use beamc_core::abi;
 
     fn program_names(extra: &[&'static str]) -> Vec<&'static str> {
@@ -480,9 +632,9 @@ mod tests {
     fn registration_promotes_existing_atoms_and_keeps_the_dynamic_tail() {
         let table = AtomTable::new();
         let first = WELL_KNOWN_ATOMS.len() as u32;
-        assert_eq!(table.create("東京", name_hash("東京")).unwrap().1, first);
+        assert_eq!(make(&table, "東京").unwrap().1, first);
         assert_eq!(
-            table.create("tail", name_hash("tail")).unwrap().1,
+            make(&table, "tail").unwrap().1,
             first + 1
         );
         let names = program_names(&["東京"]);
@@ -495,7 +647,7 @@ mod tests {
             assert_eq!(table.program_name(id), Some(name));
         }
         assert_eq!(
-            table.find("tail", name_hash("tail")),
+            table.find("tail", name_hash("tail")).ok(),
             Some(("tail", first + 1))
         );
         assert_eq!(table.dynamic_name((first + 1) as usize), Some("tail"));
@@ -508,11 +660,11 @@ mod tests {
         let extension = program_names(&["東京", "tail", "extended"]);
         table.register(extension.into_iter()).unwrap();
         assert_eq!(
-            table.find("extended", name_hash("extended")),
+            table.find("extended", name_hash("extended")).ok(),
             Some(("extended", first + 2))
         );
         assert_eq!(
-            table.create("later", name_hash("later")).unwrap().1,
+            make(&table, "later").unwrap().1,
             first + 3
         );
         assert_eq!(prefix.names.len(), first as usize + 1);
@@ -540,10 +692,10 @@ mod tests {
             .register(program_names(&["mismatch"]).into_iter())
             .is_err());
         assert_eq!(
-            table.find("registered", name_hash("registered")),
+            table.find("registered", name_hash("registered")).ok(),
             Some(("registered", first as u32))
         );
-        assert_eq!(table.find("mismatch", name_hash("mismatch")), None);
+        assert_eq!(table.find("mismatch", name_hash("mismatch")).ok(), None);
     }
 
     /// `Spec.RuntimeAtomsAgree` (proofs/BeamcProofs/Spec/RuntimeAtoms.lean, the premise
@@ -568,7 +720,7 @@ mod tests {
             let names = program_names(extra);
             table.register(names.iter().copied()).unwrap();
             for name in RUNTIME_MODEL_ATOMS {
-                let id = table.create(name, name_hash(name)).unwrap().1 as usize;
+                let id = make(&table, name).unwrap().1 as usize;
                 let agrees = match names.iter().position(|&n| n == name) {
                     Some(at) => id == at,
                     None => id >= names.len(),
@@ -590,6 +742,49 @@ mod tests {
         }
     }
 
+    /// Every atom literal of the sources is in `erts_atoms.txt` or `runtime_atoms.txt`, and so means
+    /// the same in every scope.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_atoms_of_the_sources_are_listed() {
+        assert!(RUNTIME_ATOMS.lines().is_sorted() && RUNTIME_ATOMS.ends_with('\n'));
+        assert!(RUNTIME_ATOMS.lines().all(|name| !is_erts_atom(name)));
+        let mut missing = std::collections::BTreeSet::new();
+        for (file, line) in crate::rt_calls::tests::source_lines() {
+            for way in ["atom!(\"", "atom(\"", "a(\"", "intern(\""] {
+                for (at, _) in line.match_indices(way) {
+                    // The end of a longer name is another function.
+                    if line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let name = line[at + way.len()..].split('"').next().unwrap();
+                    if !is_erts_atom(name) && !RUNTIME_ATOMS.lines().any(|listed| listed == name) {
+                        missing.insert(format!("{file}: {name}"));
+                    }
+                }
+            }
+        }
+        assert_eq!(missing, Default::default());
+    }
+
+    #[test]
+    fn atoms_of_a_scope_are_its_own_and_end_with_it() {
+        let own = OwnAtoms::new();
+        assert_eq!(own.find("own").ok(), None);
+        let (_, id) = own.create("own", Unknown { of: MAX_ATOMS }).unwrap();
+        assert!(is_own(id));
+        assert_eq!(own.create("own", Unknown { of: MAX_ATOMS }), Some(("own", id)));
+        assert_eq!(own.name(id as usize), Some("own"));
+        assert_eq!(own.count(), 1);
+        // What the runtime names is the same atom everywhere, whether it has been needed yet or not.
+        for name in ["EXIT", "standard_error", "make_tuple"] {
+            assert_eq!(own.find(name).ok().map(|(_, id)| id), Some(intern(name)));
+        }
+        let mine = "an_atom_of_the_root_scope_only";
+        assert!(!is_own(intern(mine)));
+        assert_eq!(own.find(mine).ok(), None);
+    }
+
     #[test]
     fn atom_limit_includes_the_program_prefix() {
         let table = AtomTable::new();
@@ -600,16 +795,17 @@ mod tests {
         // a million strings during every unit-test run.
         *table.dynamic.write().unwrap() = Inner {
             first_id: MAX_ATOMS - 1,
+            end: MAX_ATOMS,
             names: Vec::new(),
             index: HashMap::new(),
         };
         assert_eq!(
-            table.create("last", name_hash("last")),
+            make(&table, "last"),
             Some(("last", (MAX_ATOMS - 1) as u32))
         );
-        assert_eq!(table.create("overflow", name_hash("overflow")), None);
+        assert_eq!(make(&table, "overflow"), None);
         assert_eq!(
-            table.create("last", name_hash("last")),
+            make(&table, "last"),
             Some(("last", (MAX_ATOMS - 1) as u32))
         );
         assert_eq!(table.dynamic.read().unwrap().count(), MAX_ATOMS);
@@ -623,7 +819,7 @@ mod tests {
         let table = AtomTable::new();
         let first = WELL_KNOWN_ATOMS.len() as u32;
         assert_eq!(
-            table.create("promoted", name_hash("promoted")).unwrap().1,
+            make(&table, "promoted").unwrap().1,
             first
         );
         let start = Barrier::new(9);
@@ -633,12 +829,12 @@ mod tests {
                     start.wait();
                     for _ in 0..200 {
                         assert_eq!(
-                            table.find("promoted", name_hash("promoted")),
+                            table.find("promoted", name_hash("promoted")).ok(),
                             Some(("promoted", first))
                         );
                         assert_eq!(table.dynamic_name(first as usize), Some("promoted"));
                         assert_eq!(
-                            table.create("tail", name_hash("tail")).unwrap().1,
+                            make(&table, "tail").unwrap().1,
                             first + 1
                         );
                     }

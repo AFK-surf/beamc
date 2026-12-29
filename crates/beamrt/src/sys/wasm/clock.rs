@@ -72,3 +72,8 @@ pub(crate) fn process_cpu_ms() -> i64 {
     // Neither target exposes a process CPU clock.
     0
 }
+
+pub(crate) fn thread_cpu_ns() -> u64 {
+    // Nor one for its thread: that one is taken to have had all the time there was.
+    monotonic_ns() as u64
+}

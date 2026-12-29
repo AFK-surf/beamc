@@ -27,7 +27,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
 [--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--certified [--cut-switch]] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [--opt-verify] [--strict-opt-verify] [-V|--version] <module.beam>...
+[--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--island name=mod[,...]]... [--timings] [--verify-encoded] [--opt-verify] [--strict-opt-verify] [-V|--version] <module.beam>...
        beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
@@ -84,6 +84,12 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                before the command line's own, as if the executable were
                                always started with it (--boot-arg -noshell). Repeatable, in
                                order; a flag's value is one more --boot-arg
+  --island NAME=PAT[,PAT...]   with --emit exe and an entry: the matching modules (as for
+                               --keep-module) are the Island NAME. They run only in execution
+                               scopes (beamc_scope:run, beamc_scope:start), which hold them to
+                               a memory limit and keep them from the files, the network and
+                               every process and name they were not given. A call from another
+                               module into an Island is an error. Repeatable
   --sysroot DIR                target system libraries or macOS SDK
   --linker PATH                use a specific linker or C compiler driver
   --keep-symbols               retain debugging symbols in a standalone executable
@@ -185,6 +191,7 @@ fn main() {
     let mut extra = Vec::new();
     let mut embeds: Vec<(String, PathBuf)> = Vec::new();
     let mut boot_args: Vec<String> = Vec::new();
+    let mut islands: Vec<String> = Vec::new();
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
     let mut tree_shake: Option<bool> = None;
@@ -358,6 +365,10 @@ fn main() {
             }
             "--boot-arg" => {
                 boot_args.push(next());
+                i += 2;
+            }
+            "--island" => {
+                islands.push(next());
                 i += 2;
             }
             _ => {
@@ -566,6 +577,17 @@ fn main() {
     }
     if !embeds.is_empty() && !standalone {
         fail("--embed requires --emit exe with an entry (--entry or a default main module)");
+    }
+    if !islands.is_empty() {
+        if !standalone {
+            fail("--island requires --emit exe with an entry (--entry or a default main module)");
+        }
+        let modules = beamc_driver::module_names(&slices).unwrap_or_else(|e| fail(e.message));
+        bundle.islands = beamc_driver::Islands::new(&islands, &modules).unwrap_or_else(|e| fail(e));
+        let main = entry.as_ref().map(|(m, ..)| m).or(default_entry.as_ref().map(|(m, _)| m));
+        if let Some(module) = main.filter(|module| bundle.islands.of(module) != 0) {
+            fail(format!("--island: {module} has the program's entry, which the Mainland runs"));
+        }
     }
     if standalone {
         if !target.is_wasm() {
@@ -907,6 +929,7 @@ fn main() {
                             emit_cabi_wrappers,
                             func_masks.as_deref(),
                             predecoded.take(),
+                            &bundle.islands,
                             &mut timings,
                         )
                         .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
@@ -984,6 +1007,7 @@ fn main() {
                     emit_cabi_wrappers,
                     func_masks.as_deref(),
                     predecoded.take(),
+                    &bundle.islands,
                     &mut timings,
                 )
                 .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));

@@ -95,7 +95,10 @@ struct OrderedEntry {
 impl OrderedEntry {
     #[inline]
     fn new(obj: Term, keypos: usize) -> Self {
-        let obj = OwnedTerm::new(obj);
+        Self::from_owned(OwnedTerm::new(obj), keypos)
+    }
+    #[inline]
+    fn from_owned(obj: OwnedTerm, keypos: usize) -> Self {
         let key = obj
             .tuple_elem(keypos - 1)
             .expect("ordered_set object validated as tuple with keypos");
@@ -405,13 +408,26 @@ pub struct Table {
     force_split_stimulated: std::sync::atomic::AtomicBool,
 }
 
-struct Registry {
+/// The tables of a scope.
+pub(crate) type Tables = RwLock<Registry>;
+
+#[derive(Default)]
+pub(crate) struct Registry {
     by_tid: crate::pad::FastIdMap<u64, Arc<Table>>,
     by_name: HashMap<u32, Arc<Table>>,
     by_owner: HashMap<Term, BTreeSet<u64>>,
 }
 
 impl Registry {
+    pub(crate) fn len(&self) -> usize {
+        self.by_tid.len()
+    }
+
+    /// Bytes the tables hold besides their objects' terms.
+    pub(crate) fn footprint(&self) -> usize {
+        self.by_tid.values().map(|table| table.footprint()).sum()
+    }
+
     fn remove_owner(&mut self, owner: Term, tid: u64) {
         if let Some(tables) = self.by_owner.get_mut(&owner) {
             tables.remove(&tid);
@@ -438,17 +454,6 @@ impl Registry {
         }
         true
     }
-}
-
-fn registry() -> &'static RwLock<Registry> {
-    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
-    R.get_or_init(|| {
-        RwLock::new(Registry {
-            by_tid: crate::pad::FastIdMap::default(),
-            by_name: HashMap::new(),
-            by_owner: HashMap::new(),
-        })
-    })
 }
 
 pub(crate) static SUPER_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -519,7 +524,8 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         deleted: std::sync::atomic::AtomicBool::new(false),
         force_split_stimulated: std::sync::atomic::AtomicBool::new(false),
     });
-    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    let scope = crate::scope::current();
+    let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
     if tab.opts.named_table {
         let id = heap::atom_id(name);
         if r.by_name.contains_key(&id) {
@@ -549,6 +555,14 @@ thread_local! {
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
+/// The tables a thread used last in the scope it is in.
+pub(crate) type RecentTables = Vec<(TableKey, TableRef)>;
+
+/// Replaces this thread's cache: it enters another scope, or comes back from one.
+pub(crate) fn swap_recent_tables(tables: RecentTables) -> RecentTables {
+    RECENT_TABLES.with(|c| c.replace(tables))
+}
+
 /// A thread-local reference that can outlive a cache eviction.
 #[derive(Clone)]
 #[allow(clippy::redundant_allocation, reason = "Cache hits clone only the thread-local Rc")]
@@ -571,7 +585,7 @@ impl core::ops::Deref for TableRef {
 
 /// What a table is looked up by.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TableKey {
+pub(crate) enum TableKey {
     Name(Term),
     /// The unique id of the reference that identifies it.
     Id(u64),
@@ -603,7 +617,8 @@ pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
         return hit;
     }
     let found = {
-        let r = registry().read().unwrap_or_else(|e| e.into_inner());
+        let scope = crate::scope::current();
+        let r = scope.tables.read().unwrap_or_else(|e| e.into_inner());
         match key {
             TableKey::Name(name) => r.by_name.get(&heap::atom_id(name)).cloned(),
             TableKey::Id(id) => r.by_tid.get(&id).cloned(),
@@ -623,8 +638,10 @@ pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
 
 /// Every live table (`ets:all/0`), in creation order.
 pub fn all_tables() -> Vec<Arc<Table>> {
-    let r = registry().read().unwrap_or_else(|e| e.into_inner());
+    let scope = crate::scope::current();
+    let r = scope.tables.read().unwrap_or_else(|e| e.into_inner());
     let mut v: Vec<Arc<Table>> = r.by_tid.values().cloned().collect();
+    crate::scope::pass_wide(v.len());
     v.sort_by_key(|t| t.tid);
     v
 }
@@ -683,7 +700,8 @@ pub(crate) fn begin_delete_table(
     tab: &Table,
     caller: Term,
 ) -> Result<Option<TableDrain>, EtsError> {
-    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    let scope = crate::scope::current();
+    let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
     if !heap::eq_exact(tab.owner(), caller)
         && tab.access() != Access::Public
         && !is_super_user(caller)
@@ -721,7 +739,8 @@ pub(crate) fn exit_table(pid: Term) -> Option<ExitTable> {
 }
 
 fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Option<ExitTable> {
-    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    let scope = crate::scope::current();
+    let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
     let tid = *r.by_owner.get(&pid)?.first()?;
     let tab = Arc::clone(&r.by_tid[&tid]);
     let heir = tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -769,7 +788,7 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
 
 /// The hash of a `set`/`bag` key: picks its shard (low bits) and its bucket in the shard.
 #[inline]
-fn key_hash(key: Term) -> u64 {
+pub(crate) fn key_hash(key: Term) -> u64 {
     heap::hash_exact(key, 0x5EED)
 }
 
@@ -778,6 +797,7 @@ fn shard_of(hash: u64, n: usize) -> usize {
     (hash as usize) & (n - 1)
 }
 
+#[inline]
 fn copy_objects(objs: &[OwnedTerm], out: &mut impl TermAlloc) -> Eterm {
     rt_heap::copy_term_list(objs.iter().map(|obj| Eterm(obj.term())), out)
 }
@@ -806,7 +826,8 @@ impl Table {
 
     /// `ets:give_away/3`.
     pub fn give_away(&self, caller: Term, new_owner: Term) -> Result<(), EtsError> {
-        let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+        let scope = crate::scope::current();
+        let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
         if self.deleted.load(AO::Acquire) {
             return Err(EtsError::NoTable);
         }
@@ -828,7 +849,8 @@ impl Table {
         if !heap::eq_exact(self.owner(), caller) && !is_super_user(caller) {
             return Err(EtsError::Access);
         }
-        let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+        let scope = crate::scope::current();
+        let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
         if self.deleted.load(AO::Acquire) {
             return Err(EtsError::NoTable);
         }
@@ -937,9 +959,21 @@ impl Table {
         self.size.get()
     }
 
+    /// Bytes besides the objects' terms, which are counted as heap blocks: the table, and what
+    /// its index takes for each object.
+    fn footprint(&self) -> usize {
+        const PER_OBJECT: usize = 96;
+        let index = match &self.store {
+            Store::Hashed { shards, .. } => size_of_val(&**shards),
+            Store::Ordered(_) => 0,
+        };
+        size_of::<Table>() + size_of_val(&*self.size.0) + index + self.size.get() * PER_OBJECT
+    }
+
     /// Approximate memory in words (`ets:info(T, memory)`).
     pub fn memory_words(&self) -> usize {
         let mut w = 0;
+        crate::scope::pass_wide(self.size());
         self.fold(|o| w += o.heap_words() + 4);
         w
     }
@@ -1110,7 +1144,10 @@ impl Table {
         let removed = self.remove_objects(caller, key)?;
         Ok(removed
             .as_ref()
-            .map_or(Eterm::NIL, |v| copy_objects(v.as_slice(), out)))
+            .map_or(Eterm::NIL, |v| {
+                crate::scope::pass_wide(v.as_slice().len());
+                copy_objects(v.as_slice(), out)
+            }))
     }
 
     /// Remove the objects and attach their exclusively-owned `HeapFrag`s directly to `p`
@@ -1140,6 +1177,7 @@ impl Table {
         match removed {
             Objs::One(owned) => Ok(attach_one(owned, Eterm::NIL)),
             Objs::Many(vec) => {
+                crate::scope::pass_wide(vec.len());
                 let mut list = Eterm::NIL;
                 for owned in vec.into_iter().rev() {
                     list = attach_one(owned, list);
@@ -1484,7 +1522,7 @@ impl Table {
 
     // ----- reads ------------------------------------------------------------
 
-    /// Use the borrowed objects while their owning shard or tree is read-locked.
+    /// Use the borrowed objects, all of them ([`crate::scope::pass_wide`]), while their owning shard or tree is read-locked.
     #[inline]
     fn with_objects<R>(
         &self,
@@ -1499,7 +1537,9 @@ impl Table {
                 let shard = shards[shard_of(h, shards.len())]
                     .read()
                     .unwrap_or_else(|e| e.into_inner());
-                Ok(read(shard.get(h, key).map_or(&[], Objs::as_slice)))
+                let objs = shard.get(h, key).map_or(&[][..], Objs::as_slice);
+                crate::scope::pass_wide(objs.len());
+                Ok(read(objs))
             }
             Store::Ordered(m) => {
                 let tree = m.read().unwrap_or_else(|e| e.into_inner());
@@ -1693,6 +1733,7 @@ impl Table {
                     return Err(EtsError::Badarg);
                 }
                 let s = shards[index].read().unwrap_or_else(|e| e.into_inner());
+                crate::scope::pass_wide(s.slot_count());
                 let mut res = Vec::new();
                 for objs in s.values() {
                     for o in objs.as_slice() {
@@ -1709,6 +1750,7 @@ impl Table {
                 if index > m.len() {
                     return Err(EtsError::Badarg);
                 }
+                crate::scope::pass_wide(index);
                 let Some(e) = m.iter().nth(index) else {
                     return Ok(None);
                 };
@@ -1931,87 +1973,10 @@ impl Table {
         Ok(res)
     }
 
-    /// `ets:select_replace/2`: atomically replaces matching objects, for a spec whose results keep the
-    /// exact (`=:=`) key by their form ([`MatchSpec::keeps_key`]).
-    pub fn select_replace(&self, caller: Term, spec: &MatchSpec) -> Result<usize, EtsError> {
-        self.check(caller, true)?;
-        let keypos = self.opts.keypos;
-        if self.opts.ty == TableType::Bag || !spec.keeps_key(keypos) {
-            return Err(EtsError::Badarg);
-        }
-        let eval_replace = |old: Term, scratch: &mut Heap| -> Result<Option<Term>, EtsError> {
-            let Some(new_obj) = spec.run_with_pid(old, scratch, caller) else {
-                return Ok(None);
-            };
-            let old_key = self.key_of(old)?;
-            let new_key = self.key_of(new_obj)?;
-            if !heap::eq_exact(old_key, new_key) {
-                return Err(EtsError::Badarg);
-            }
-            Ok(Some(new_obj))
-        };
-        let mut scratch = Heap::new();
-        let mut replaced = 0usize;
-        match &self.store {
-            Store::Hashed { shards, .. } => {
-                if let Some(keys) = spec.bound_keys(keypos) {
-                    for k in keys {
-                        let h = key_hash(k);
-                        let mut shard = shards[shard_of(h, shards.len())]
-                            .write()
-                            .unwrap_or_else(|e| e.into_inner());
-                        if let Some(mut v) = shard.get_mut(h, k) {
-                            for obj in v.as_mut_slice() {
-                                let rep = eval_replace(obj.term(), &mut scratch)?;
-                                if let Some(new_obj) = rep {
-                                    *obj = OwnedTerm::new(new_obj);
-                                    replaced += 1;
-                                }
-                                scratch.clear();
-                            }
-                        };
-                    }
-                } else {
-                    for shard in shards.iter() {
-                        let mut guard = shard.write().unwrap_or_else(|e| e.into_inner());
-                        replaced += guard.replace_matching(|old| {
-                            let r = eval_replace(old, &mut scratch);
-                            scratch.clear();
-                            r
-                        })?;
-                    }
-                }
-            }
-            Store::Ordered(m) => {
-                let mut set = m.write().unwrap_or_else(|e| e.into_inner());
-                if let Some(keys) = spec.bound_keys(keypos) {
-                    for k in keys {
-                        if let Some(e) = set.get(KeyRef::<Equal>::new(&k)) {
-                            let rep = eval_replace(e.obj().term(), &mut scratch)?;
-                            if let Some(new_obj) = rep {
-                                set.replace(OrderedEntry::new(new_obj, keypos));
-                                replaced += 1;
-                            }
-                            scratch.clear();
-                        };
-                    }
-                } else {
-                    let mut pending = Vec::new();
-                    for e in set.iter() {
-                        let rep = eval_replace(e.obj().term(), &mut scratch)?;
-                        if let Some(new_obj) = rep {
-                            pending.push(OrderedEntry::new(new_obj, keypos));
-                        }
-                        scratch.clear();
-                    }
-                    replaced += pending.len();
-                    for entry in pending {
-                        set.replace(entry);
-                    }
-                }
-            }
-        }
-        Ok(replaced)
+    /// Whether `ets:select_replace/2` takes `spec`, whose results have to keep the exact (`=:=`) key
+    /// by their form ([`MatchSpec::keeps_key`]).
+    pub(crate) fn takes_replacements(&self, spec: &MatchSpec) -> bool {
+        self.opts.ty != TableType::Bag && spec.keeps_key(self.opts.keypos)
     }
 
     /// `ets:select_count/2`.
@@ -2313,6 +2278,140 @@ impl Table {
             }
         };
         Ok((removed, done))
+    }
+
+    /// Puts what `replacement` gives in the place of the objects it is given, at most `budget` of
+    /// them: how many it replaced, and whether that was all.
+    pub(crate) fn replace_scan_slice(
+        &self,
+        caller: Term,
+        cursor: &mut ScanCursor,
+        budget: &mut usize,
+        mut replacement: impl FnMut(Term) -> Option<OwnedTerm>,
+    ) -> Result<(usize, bool), EtsError> {
+        self.check(caller, true)?;
+        // The form of the specification keeps the key; this is what the table rests on.
+        let mut replacement = |old: Term| match replacement(old) {
+            Some(new) if heap::eq_exact(self.key_of(old)?, self.key_of(new.term())?) => Ok(Some(new)),
+            Some(_) => Err(EtsError::Badarg),
+            None => Ok(None),
+        };
+        let mut replaced = 0;
+        match cursor {
+            ScanCursor::Bound { keys, key, object } => {
+                while *budget > 0 && *key < keys.len() {
+                    let term = keys[*key].term();
+                    match &self.store {
+                        Store::Hashed { shards, .. } => {
+                            let hash = key_hash(term);
+                            let mut shard = shards[shard_of(hash, shards.len())]
+                                .write()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if let Some(slot) = shard.slot_for_key(hash, term) {
+                                let (count, complete) =
+                                    Self::replace_slot(&mut shard, slot, object, budget, &mut replacement)?;
+                                replaced += count;
+                                if !complete {
+                                    return Ok((replaced, false));
+                                }
+                            } else {
+                                *budget -= 1;
+                            }
+                        }
+                        Store::Ordered(set) => {
+                            let mut set = set.write().unwrap_or_else(|e| e.into_inner());
+                            *budget -= 1;
+                            let new = match set.get(KeyRef::<Equal>::new(&term)) {
+                                Some(entry) => replacement(entry.obj().term())?,
+                                None => None,
+                            };
+                            if let Some(new) = new {
+                                set.replace(OrderedEntry::from_owned(new, self.opts.keypos));
+                                replaced += 1;
+                            }
+                        }
+                    }
+                    *key += 1;
+                    *object = 0;
+                }
+                Ok((replaced, *key == keys.len()))
+            }
+            ScanCursor::Ordered { last_key } => {
+                let Store::Ordered(set) = &self.store else {
+                    unreachable!()
+                };
+                let mut set = set.write().unwrap_or_else(|e| e.into_inner());
+                let last = last_key.as_ref().map(OwnedTerm::term);
+                let lower = last.as_ref().map_or(Bound::Unbounded, |key| {
+                    Bound::Excluded(KeyRef::<Equal>::new(key))
+                });
+                let mut pending = Vec::new();
+                let mut reached = None;
+                for entry in set.range::<KeyRef<Equal>, _>((lower, Bound::Unbounded)) {
+                    if let Some(new) = replacement(entry.obj().term())? {
+                        pending.push(OrderedEntry::from_owned(new, self.opts.keypos));
+                    }
+                    *budget -= 1;
+                    if *budget == 0 {
+                        reached = Some(OwnedTerm::new(entry.key()));
+                        break;
+                    }
+                }
+                replaced += pending.len();
+                for entry in pending {
+                    set.replace(entry);
+                }
+                let done = reached.is_none();
+                *last_key = reached;
+                Ok((replaced, done))
+            }
+            ScanCursor::Hashed { shard, slot, object } => {
+                let Store::Hashed { shards, .. } = &self.store else {
+                    unreachable!()
+                };
+                while let Some(current) = shards.get(*shard) {
+                    let mut guard = current.write().unwrap_or_else(|e| e.into_inner());
+                    while *slot < guard.slot_count() {
+                        let (count, complete) =
+                            Self::replace_slot(&mut guard, *slot, object, budget, &mut replacement)?;
+                        replaced += count;
+                        if !complete {
+                            return Ok((replaced, false));
+                        }
+                        *slot += 1;
+                        *object = 0;
+                    }
+                    *shard += 1;
+                    *slot = 0;
+                }
+                Ok((replaced, true))
+            }
+        }
+    }
+
+    fn replace_slot(
+        shard: &mut HashShard,
+        slot: usize,
+        object: &mut usize,
+        budget: &mut usize,
+        replacement: &mut impl FnMut(Term) -> Result<Option<OwnedTerm>, EtsError>,
+    ) -> Result<(usize, bool), EtsError> {
+        let mut replaced = 0;
+        while *budget != 0 {
+            *budget -= 1;
+            let Some(row) = shard
+                .live_at(slot)
+                .and_then(|objects| objects.as_slice().get(*object))
+            else {
+                return Ok((replaced, true));
+            };
+            if let Some(new) = replacement(row.term())? {
+                shard.replace_at(slot, *object, new);
+                replaced += 1;
+            }
+            *object += 1;
+        }
+        Ok((replaced, false))
     }
 
     fn delete_slot(

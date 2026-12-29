@@ -41,6 +41,30 @@ pub(crate) mod control {
     pub(crate) use self::unsupported as setnode;
     pub(crate) use self::unsupported as spawn_request;
 
+    // What the processes of another node are sent. None can be reached (`scheduler::reaches_nodes`).
+
+    pub(crate) fn link(_from: Eterm, _to: Eterm) -> Result<(), Eterm> {
+        Err(crate::atom!("noconnection"))
+    }
+
+    pub(crate) fn unlink(_from: Eterm, _to: Eterm) {}
+
+    pub(crate) fn exit(_from: Eterm, _to: Eterm, _reason: Eterm, _link: bool) {}
+
+    pub(crate) fn monitor(_watcher: Eterm, _ref_id: u64, _target: Eterm) -> Result<(), Eterm> {
+        Err(crate::atom!("noconnection"))
+    }
+
+    pub(crate) fn demonitor(_watcher: Eterm, _ref_id: u64, _target: Eterm) {}
+
+    pub(crate) fn send_remote(_sender: Eterm, _dest: Eterm, _msg: Eterm, connect: bool) -> Option<bool> {
+        connect.then_some(true)
+    }
+
+    pub(crate) fn abandon_spawn(_requester: Eterm, _ref_id: u64) -> bool {
+        false
+    }
+
     /// `group_leader/2` for a process of another node: none can be reached.
     pub(crate) fn group_leader(_leader: Eterm, _to: Eterm) -> BifResult {
         Ok(Eterm::TRUE)

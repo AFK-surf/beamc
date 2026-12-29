@@ -4,8 +4,9 @@
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
 use crate::mailbox::Signal;
-use crate::process::{Priority, Process, Y_WAIT};
+use crate::process::{holds_nothing, Priority, Process, Y_WAIT};
 use crate::scheduler;
+use crate::scope::{current, pass_wide, refuse_foreign};
 use crate::term::Eterm;
 use std::sync::{atomic::Ordering, Arc, Mutex};
 
@@ -133,6 +134,7 @@ pub(crate) fn is_process_alive(caller: &mut Process, args: &[Eterm]) -> BifResul
     if !target.is_local_pid() || !reference.is_local_ref() {
         return Err(Exc::badarg());
     }
+    refuse_foreign(target)?;
     reply(
         caller.pid(),
         target,
@@ -153,6 +155,7 @@ pub(crate) fn is_process_alive_sync(process: &mut Process, args: &[Eterm]) -> Bi
     if target == process.pid() {
         return Ok(Eterm::TRUE);
     }
+    refuse_foreign(target)?;
     wait_for(process, crate::bif::BIF_IS_PROCESS_ALIVE, move |complete| {
         send(
             target,
@@ -174,7 +177,16 @@ fn group_leader_now(caller: &mut Process, leader: Eterm, target: Eterm) -> Optio
         crate::stdio::install_group_leader(caller.shared(), OwnedTerm::copy_of(leader));
         return Some(Ok(Eterm::TRUE));
     }
-    (!target.is_local_pid()).then(|| crate::dist::control::group_leader(leader, target))
+    if let Err(e) = refuse_foreign(target) {
+        return Some(Err(e));
+    }
+    (!target.is_local_pid()).then(|| {
+        if scheduler::reaches_nodes() {
+            crate::dist::control::group_leader(leader, target)
+        } else {
+            Ok(Eterm::TRUE)
+        }
+    })
 }
 
 /// `erlang:group_leader/2`: another local process sets its leader when it handles the request,
@@ -228,6 +240,7 @@ pub(crate) fn group_leader(caller: &mut Process, args: &[Eterm]) -> BifResult {
     {
         return Err(Exc::badarg());
     }
+    refuse_foreign(target)?;
     reply(
         caller.pid(),
         target,
@@ -286,7 +299,8 @@ fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut 
     let pcs = crate::gc::capture_trace(process, DEPTH);
     // Quoted as ERTS prints them: tools parse these names back (gproc's `info/2`).
     let name = crate::term::format_atom;
-    let text = format_backtrace(&pcs, |pc| {
+    let addresses = current().is_root();
+    let text = format_backtrace(&pcs, addresses, |pc| {
         crate::gc::symbolize(&[pc])
             .iter()
             .map(|fr| format!("{}:{}/{}", name(fr.module), name(fr.function), fr.arity))
@@ -297,8 +311,8 @@ fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut 
 
 /// The ERTS backtrace text for `pcs`, `resolve` naming the functions at a PC (several when
 /// inlined). Each PC is resolved on its own, so a PC without code info keeps its place as
-/// `(unknown function)`, and an empty trace still has its `Program counter` line.
-fn format_backtrace(pcs: &[usize], resolve: impl Fn(usize) -> Vec<String>) -> String {
+/// `(unknown function)`. Without `addresses` they read as 0. An empty trace still has its `Program counter` line.
+fn format_backtrace(pcs: &[usize], addresses: bool, resolve: impl Fn(usize) -> Vec<String>) -> String {
     let mut text = String::new();
     if pcs.is_empty() {
         text.push_str("Program counter: 0x0000000000000000 (unknown function)\n\n");
@@ -308,6 +322,7 @@ fn format_backtrace(pcs: &[usize], resolve: impl Fn(usize) -> Vec<String>) -> St
         if mfas.is_empty() {
             mfas.push("unknown function".to_string());
         }
+        let pc = if addresses { pc } else { 0 };
         for (k, mfa) in mfas.iter().enumerate() {
             if i == 0 && k == 0 {
                 text.push_str(&format!("Program counter: 0x{pc:016x} ({mfa})\n\n"));
@@ -496,6 +511,9 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             })
         }
         "messages" => {
+            if !pass_wide(process.mbox.len()) {
+                return None;
+            }
             let messages: Vec<_> = process.mbox.terms().collect();
             let copies: Vec<_> = messages
                 .into_iter()
@@ -513,11 +531,16 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 .chain(process.heap.old_mso.iter())
                 .copied()
                 .collect();
+            if !pass_wide(objs.len()) {
+                return None;
+            }
+            // The number is where the binary is.
+            let named = current().is_root();
             let mut items = Vec::with_capacity(objs.len());
             for obj in objs {
                 // SAFETY: MSO entries of `process` stay live while it is inspected.
                 if let Some((id, size, refc)) = unsafe { heap::refc_binary_info(obj) } {
-                    let id = heap::make_uint(out, id as u64);
+                    let id = heap::make_uint(out, if named { id as u64 } else { 0 });
                     let size = heap::make_uint(out, size as u64);
                     let refc = heap::make_uint(out, refc as u64);
                     items.push(heap::make_tuple(out, &[id, size, refc]));
@@ -555,6 +578,9 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         }
         "message_queue_data" => process.mbox.data().atom(),
         "links" => {
+            if !pass_wide(process.links.len()) {
+                return None;
+            }
             let links: Vec<_> = process
                 .links
                 .iter()
@@ -562,13 +588,18 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 .collect();
             heap::make_list(out, &links)
         }
-        "dictionary" => dictionary_list(process, out),
+        "dictionary" => {
+            if current().is_ending() {
+                return None;
+            }
+            dictionary_list(process, out)
+        }
         // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
         "label" => process
             .dict
             .get(atom("$process_label"))
             .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
-        "parent" if process.spawned_by.is_pid() => heap::copy_term(process.spawned_by, out),
+        "parent" if process.spawned_by.is_pid() && was_given(process.spawned_by) => heap::copy_term(process.spawned_by, out),
         "parent" => Eterm::UNDEFINED,
         // Whether an alias, monitor or link of the process takes priority messages.
         "priority_messages" => Eterm::from_bool(
@@ -582,6 +613,9 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
         "monitors" => {
+            if !pass_wide(process.monitors.len()) {
+                return None;
+            }
             let mut list = Eterm::NIL;
             for entry in &process.monitors {
                 let crate::process::MonEntry::Out {
@@ -612,11 +646,14 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             list
         }
         "monitored_by" => {
+            if !pass_wide(process.monitors.len()) {
+                return None;
+            }
             let watchers: Vec<_> = process
                 .monitors
                 .iter()
                 .filter_map(|entry| match entry {
-                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher),
+                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher).filter(|&w| was_given(w)),
                     _ => None,
                 })
                 .collect();
@@ -675,6 +712,12 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         _ => return None,
     };
     Some(value)
+}
+
+/// Whether the current scope may be told of `pid`. A process of another scope that watches one
+/// of this or that started it is not to be reached for that alone.
+fn was_given(pid: Eterm) -> bool {
+    current().is_root() || refuse_foreign(pid).is_ok()
 }
 
 /// The process dictionary as `[{Key, Value}]`, built in `out`.
@@ -811,6 +854,9 @@ impl InfoKeys {
 
 type Response = Arc<Mutex<Option<Result<OwnedTerm, Exc>>>>;
 
+// The answer is a term, counted as its block.
+holds_nothing!(Response);
+
 pub(crate) struct Completion {
     id: u64,
     response: Response,
@@ -827,7 +873,7 @@ impl Completion {
 
 /// Whether the process is inside a [`wait_for`]. What that keeps holds no word of the heap.
 pub(crate) fn waits_for_answer(trap: &crate::process::Trap) -> bool {
-    trap.state.is::<Response>()
+    trap.saved::<Response>().is_some()
 }
 
 pub(crate) fn wait_for(
@@ -868,6 +914,7 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
         let owned = keys.collect_owned(process, true)?;
         return Ok(heap::copy_term(owned.term(), process));
     }
+    refuse_foreign(target)?;
     wait_for(process, crate::bif::BIF_PROCESS_INFO, move |complete| {
         send(
             target,
@@ -938,6 +985,7 @@ pub(crate) fn suspend_process(process: &mut Process, args: &[Eterm]) -> BifResul
     let Some(options) = SuspendOptions::parse(args[1]) else {
         return Ok(atom("badopt"));
     };
+    refuse_foreign(target)?;
     let caller = process.pid();
     let live = scheduler::is_alive(target);
     let result = if !live {
@@ -1066,6 +1114,7 @@ pub(crate) fn garbage_collect(process: &mut Process, args: &[Eterm]) -> BifResul
         return crate::bif::internal_garbage_collect(process, &[mode]);
     }
     let task = Task::collect(mode)?;
+    refuse_foreign(target)?;
     if let Some(id) = request_id {
         let requester = process.pid();
         let id = OwnedTerm::copy_of(id);
@@ -1153,6 +1202,8 @@ pub(crate) fn request_system_task(process: &mut Process, args: &[Eterm]) -> BifR
     } else {
         return Err(Exc::badarg());
     };
+    refuse_foreign(target)?;
+    refuse_foreign(requester)?;
 
     if matches!(task, Task::CheckCode)
         && args.len() == 4
@@ -1200,7 +1251,7 @@ mod backtrace_tests {
 
     #[test]
     fn unresolved_pcs_keep_their_place() {
-        let text = format_backtrace(&[0x10, 0x20, 0x30], |pc| match pc {
+        let text = format_backtrace(&[0x10, 0x20, 0x30], true, |pc| match pc {
             0x10 => vec!["m:f/1".into()],
             0x30 => vec!["m:inner/0".into(), "m:outer/2".into()],
             _ => Vec::new(),
@@ -1216,7 +1267,7 @@ mod backtrace_tests {
 
     #[test]
     fn an_empty_trace_has_a_program_counter_line() {
-        let text = format_backtrace(&[], |_| Vec::new());
+        let text = format_backtrace(&[], true, |_| Vec::new());
         assert_eq!(text, "Program counter: 0x0000000000000000 (unknown function)\n\n");
     }
 }

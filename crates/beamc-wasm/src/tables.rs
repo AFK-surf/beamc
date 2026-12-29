@@ -12,7 +12,7 @@ use beamc_core::abi::{
 };
 use beamc_core::abi_names::bif_family::{FAMILIES, TABLE_SYMBOL as BIF_FAMILIES_TABLE};
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, BootArgEntry, BundleDesc, CodeExportEntry, EmbeddedAppEntry, EmbeddedFileEntry,
+    AtomTableEntry, BootArgEntry, BundleDesc, CodeExportEntry, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry,
     LiteralAreaHeader, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PrimTableEntry,
     RecordTableEntry, RecordTableField, StaticNifEntry, TableHeader, BUNDLE_VERSION,
     CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE,
@@ -69,6 +69,8 @@ pub struct Bundle<'a> {
     pub apps: &'a [String],
     pub files: &'a [(&'a str, &'a [u8])],
     pub boot_args: &'a [String],
+    /// The atom of each module of an Island with the Island's number, sorted.
+    pub islands: &'a [(u32, u32)],
 }
 
 /// Reflection captured before BEAM lifting discards the original chunks.
@@ -811,6 +813,7 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
         && bundle.apps.is_empty()
         && bundle.files.is_empty()
         && bundle.boot_args.is_empty()
+        && bundle.islands.is_empty()
     {
         return None;
     }
@@ -829,12 +832,15 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
         files_len: bundle.files.len() as u64,
         boot_args: 0,
         boot_args_len: bundle.boot_args.len() as u64,
+        islands: 0,
+        islands_len: bundle.islands.len() as u64,
     }
     .write_to(&mut block.bytes);
     let nifs_at = size_of::<BundleDesc>();
     let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
     let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
     let boot_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
+    let islands_at = boot_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
     for (field, start, count) in [
         (
             offset_of!(BundleDesc, static_nifs),
@@ -848,6 +854,7 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
             boot_at,
             bundle.boot_args.len(),
         ),
+        (offset_of!(BundleDesc, islands), islands_at, bundle.islands.len()),
     ] {
         if count != 0 {
             block.patch_pointer(field as u32, symbol, start as i32);
@@ -917,6 +924,9 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
             at + offset_of!(BootArgEntry, arg),
             arg.as_bytes(),
         );
+    }
+    for &(mod_atom, island) in bundle.islands {
+        IslandEntry { mod_atom, island }.write_to(&mut block.bytes);
     }
     object.set_data(symbol, 3, block);
     object.set_data(data_symbol, 3, DataBytes::from_bytes(data));

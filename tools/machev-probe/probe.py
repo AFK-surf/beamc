@@ -4,7 +4,7 @@ one JSON line per call with the registers, ProcessCtx words and stack top before
 import collections, gdb, hashlib, json, os, re, struct, traceback, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
-from statics import static_at  # noqa: E402  (beamrt's statics)
+from scopes import pterm_store  # noqa: E402  (what a process's scope holds)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
 import mqstate  # noqa: E402  (C34: the message queue; no gdb)
 import procroots  # noqa: E402  (C36: the roots outside the stack and ctx; no gdb)
@@ -523,9 +523,9 @@ def pterm_tails(ctx):
         return None
     if not b[0]:
         return []
-    sto = static_at(LAYOUT["pterm_sym"], LAYOUT["pterm_bytes"])
-    ret = static_at(LAYOUT["pterm_retired_sym"], LAYOUT["pterm_retired_static_bytes"])
-    if rd(sto + LAYOUT["pterm_writer"], 4) != bytes(4) or rd(ret + LAYOUT["pterm_retired_lock"], 4) != bytes(4):
+    scope = rd64(ctx + LAYOUT["scope"])
+    sto = pterm_store(LAYOUT, rd64, scope) if scope else None
+    if not sto or rd(sto + LAYOUT["pterm_writer"], 4) != bytes(4) or rd(scope + LAYOUT["pterm_retired_lock"], 4) != bytes(4):
         return None
     seen, snap = rd64(ctx + LAYOUT["literal_generation"]), rd64(sto + LAYOUT["pterm_ptr"])
     if seen is None or not snap:
@@ -541,10 +541,10 @@ def pterm_tails(ctx):
     arcs = [("pterm", struct.unpack_from("<Q", t, i * sz + LAYOUT["pterm_slot_slab"])[0]) for i, tag in enumerate(tags) if tag < 2]
     if len(arcs) != entries or any(tag > 2 for tag in tags):
         return None
-    m, sz = rd64(ret + LAYOUT["pterm_retired_len"]), LAYOUT["pterm_retired_bytes"]
+    m, sz = rd64(scope + LAYOUT["pterm_retired_len"]), LAYOUT["pterm_retired_bytes"]
     if m is None or m > C28_MAX:
         return None
-    t = rd(rd64(ret + LAYOUT["pterm_retired_ptr"]), m * sz) if m else b""
+    t = rd(rd64(scope + LAYOUT["pterm_retired_ptr"]), m * sz) if m else b""
     if t is None:
         return None
     word = lambda i, k: struct.unpack_from("<Q", t, i * sz + LAYOUT[k])[0]
@@ -855,11 +855,11 @@ def rtstate(ctx):
         nb = rd(ctx + LAYOUT["name"], LAYOUT["name_bytes"]); st["name"] = nb.hex() if nb else None
         pb = rd(ctx + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"]); st["pending_exit"] = pb.hex() if pb else None
         st["young_ptr"] = rd64(ctx + LAYOUT["young_ptr"])
+        st["pterm_retired_gen"] = rd64(rd64(ctx + LAYOUT["scope"]) + LAYOUT["pterm_retired_gen"])
     bias = CODE_START - GLOBALS["beamc_code_start"] if "beamc_code_start" in GLOBALS else None
     if bias is not None:
-        for k in ("pterm_retired_gen", "ets_next_tid"):
-            if k in GLOBALS:
-                st[k] = rd64(GLOBALS[k] + bias)
+        if "ets_next_tid" in GLOBALS:
+            st["ets_next_tid"] = rd64(GLOBALS["ets_next_tid"] + bias)
         if "atoms_table" in GLOBALS and LAYOUT is not None and "atoms_names_len" in LAYOUT:
             st["atoms_dynamic"] = rd64(GLOBALS["atoms_table"] + bias + LAYOUT["atoms_names_len"])
             if MAPS_OUT is not None:

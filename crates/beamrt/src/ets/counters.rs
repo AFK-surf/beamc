@@ -17,6 +17,9 @@ impl Atomics {
         if arity == 0 || arity > (1 << 28) {
             return Err(Badarg);
         }
+        if !crate::scope::has_room(arity * size_of::<AtomicI64>()) {
+            return Err(Badarg);
+        }
         Ok(Atomics {
             cells: (0..arity).map(|_| AtomicI64::new(0)).collect(),
             signed,
@@ -159,6 +162,9 @@ impl Counters {
             return Err(Badarg);
         }
         let stripes = if write_concurrency { STRIPES } else { 1 };
+        if !crate::scope::has_room(size * stripes * size_of::<Stripe>()) {
+            return Err(Badarg);
+        }
         Ok(Counters {
             cells: (0..size * stripes)
                 .map(|_| Stripe(AtomicI64::new(0)))
