@@ -7550,22 +7550,15 @@ mod path_check {
         if crate::ssa::verify::instr_edge(ins).is_some() {
             return true;
         }
+        // Only field reads (whose outputs are tracked in `src_proj_words`, shadowing `st.terms`)
+        // and debug `Line` rows keep the segment open. Any other value definition (e.g.
+        // `MakeTuple`) could redefine a value that is already in `st.terms` on a loop cut, causing
+        // `apply_src_projs` to project the stale pre-segment value instead of the fresh one.
         !matches!(
             ins,
-            SsaInstr::ConstSmall { .. }
-                | SsaInstr::ConstAtom { .. }
-                | SsaInstr::ConstNil { .. }
-                | SsaInstr::ConstFloatBits { .. }
-                | SsaInstr::ConstLiteral { .. }
-                | SsaInstr::BoxI64 { .. }
-                | SsaInstr::CmpEq { .. }
-                | SsaInstr::CmpLt { .. }
-                | SsaInstr::MakeTuple { .. }
-                | SsaInstr::TupleGet { .. }
-                | SsaInstr::MakeCons { .. }
+            SsaInstr::TupleGet { .. }
                 | SsaInstr::ConsHead { .. }
                 | SsaInstr::ConsTail { .. }
-                | SsaInstr::MakeFun { .. }
                 | SsaInstr::Line { .. }
         )
     }
