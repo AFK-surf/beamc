@@ -1515,7 +1515,7 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         OP_FLOAT_UNBOX => return float_unbox(p),
         OP_FLOAT_BOX => return float_box(p),
         OP_FLOAT_FROM_TERM => return float_from_term(p),
-        OP_NIF_START if nargs == 3 => return b(nif_loaded(x(p, 0), x(p, 1), x(p, 2))),
+        OP_NIF_START if nargs == 3 => return b(nif_loaded(p, x(p, 0), x(p, 1), x(p, 2))),
         OP_NIF_START => return 1,
         _ => {}
     }
@@ -1637,10 +1637,10 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
 }
 
 /// Is a NIF loaded for `M:F/Arity` (the `nif_start` check of a `-nifs` stub)?
-fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
+fn nif_loaded(p: &Process, m: Eterm, f: Eterm, arity: Eterm) -> bool {
     match arity.as_small() {
         Some(n) if m.is_atom() && f.is_atom() && (0..=255).contains(&n) => {
-            crate::nif::lookup_export(m.atom_id(), f.atom_id(), n as u32).is_some()
+            crate::nif::lookup_export_in(p.nif_modules(), m.atom_id(), f.atom_id(), n as u32).is_some()
         }
         _ => false,
     }
@@ -1679,7 +1679,7 @@ extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
         if op == OP_NIF_START {
             // Checking whether a NIF is loaded cannot allocate, GC, or raise.
             return if (nargs & !PRIM_BRANCH_ONLY) == 3 {
-                b(nif_loaded(p.x(0), p.x(1), p.x(2)))
+                b(nif_loaded(p, p.x(0), p.x(1), p.x(2)))
             } else {
                 1
             };

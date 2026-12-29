@@ -31,7 +31,7 @@ fn every_bif_first_name_is_registered() {
 }
 
 macro_rules! override_names {
-    ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+    ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
         [$( ($m, $f, $a) ),*]
     };
 }

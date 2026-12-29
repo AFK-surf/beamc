@@ -1,7 +1,8 @@
 //! `erlang:system_info({allocator, A})`: beamrt's own memory, reported in the shape of
 //! ERTS's alloc_util statistics (recon_alloc and observer read it).
 //!
-//! beamrt has no alloc_util. What each allocator reports, from counters kept here:
+//! beamrt has no alloc_util. What each allocator reports, from the counters of the caller's scope
+//! ([`crate::account`]) and those of the carriers, which all scopes share, kept here:
 //! - `eheap_alloc`: process heaps and message fragments (every `heap::Block`; not the
 //!   `ProcCell`s or the process stacks, so `erlang:memory(processes)` leaves those out too). Blocks are
 //!   the live `Block`s; carriers are the `BlockAllocation`s behind them, which include the
@@ -19,105 +20,45 @@
 //! since the runtime started (both "last max" and "max" fields); ERTS tracks them on every
 //! allocation, which beamrt does not.
 
+use crate::account::{self, Tally, Totals};
 use crate::pad::{stripe, CachePadded, StripedCounter, STRIPES};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use crate::scope;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
-/// One thread stripe of a [`Usage`]: all of a call's updates hit this one line.
-struct UsageStripe {
-    bytes: AtomicI64,
-    calls: AtomicU64,
-    frees: AtomicU64,
-}
-
-/// Counters of one kind of allocation, striped per thread. The live count is
-/// `calls - frees`.
+/// Counters of one kind of carrier, striped per thread.
 struct Usage {
-    stripes: [CachePadded<UsageStripe>; STRIPES],
-}
-
-/// Sums of a [`Usage`].
-#[derive(Clone, Copy)]
-struct Totals {
-    count: u64,
-    bytes: u64,
-    calls: u64,
-    frees: u64,
+    stripes: [CachePadded<Tally>; STRIPES],
 }
 
 impl Usage {
     const fn new() -> Self {
-        Self {
-            stripes: [const {
-                CachePadded::new(UsageStripe {
-                    bytes: AtomicI64::new(0),
-                    calls: AtomicU64::new(0),
-                    frees: AtomicU64::new(0),
-                })
-            }; STRIPES],
-        }
+        Self { stripes: [const { CachePadded::new(Tally::new(i64::MAX)) }; STRIPES] }
     }
 
     #[inline]
-    fn add(&self, bytes: i64) {
-        let s = &self.stripes[stripe()];
-        s.bytes.fetch_add(bytes, Ordering::Relaxed);
-        s.calls.fetch_add(1, Ordering::Relaxed);
+    fn mine(&self) -> &Tally {
+        &self.stripes[stripe()]
     }
 
-    #[inline]
-    fn sub(&self, bytes: i64) {
-        let s = &self.stripes[stripe()];
-        s.bytes.fetch_sub(bytes, Ordering::Relaxed);
-        s.frees.fetch_add(1, Ordering::Relaxed);
-    }
-
-    #[inline]
-    fn resize(&self, delta: i64) {
-        self.stripes[stripe()].bytes.fetch_add(delta, Ordering::Relaxed);
-    }
-
+    #[cold]
+    #[inline(never)]
     fn totals(&self) -> Totals {
-        let (mut bytes, mut calls, mut frees) = (0i64, 0u64, 0u64);
-        for s in &self.stripes {
-            bytes += s.bytes.load(Ordering::Relaxed);
-            calls += s.calls.load(Ordering::Relaxed);
-            frees += s.frees.load(Ordering::Relaxed);
-        }
-        Totals {
-            count: calls.saturating_sub(frees),
-            bytes: bytes.max(0) as u64,
-            calls,
-            frees,
-        }
+        Tally::totals(self.stripes.iter().map(|s| &s.0))
     }
 }
 
-static EHEAP_BLOCKS: Usage = Usage::new();
 static SYS_CARRIERS: Usage = Usage::new();
 static MSEG_CARRIERS: Usage = Usage::new();
-static BINARIES: Usage = Usage::new();
 /// Mapped block requests, and those a block pool served without a new mapping.
 static MSEG_REQUESTS: StripedCounter = StripedCounter::new();
 static MSEG_POOL_HITS: StripedCounter = StripedCounter::new();
 
-/// A `heap::Block` of `bytes` came into use.
-#[inline]
-pub(crate) fn block_new(bytes: usize) {
-    EHEAP_BLOCKS.add(bytes as i64);
-}
-
-/// A `heap::Block` of `bytes` was released.
-#[inline]
-pub(crate) fn block_drop(bytes: usize) {
-    EHEAP_BLOCKS.sub(bytes as i64);
-}
-
-/// A live block or carrier changed size by `delta` bytes (a mapping shrunk in place).
+/// A live block and its carrier changed size by `delta` bytes (a mapping shrunk in place).
 #[inline]
 pub(crate) fn block_resized(delta: i64, mapped: bool) {
-    EHEAP_BLOCKS.resize(delta);
-    carriers(mapped).resize(delta);
+    account::block_resized(delta);
+    carriers(mapped).mine().shift(delta);
 }
 
 fn carriers(mapped: bool) -> &'static Usage {
@@ -131,13 +72,13 @@ fn carriers(mapped: bool) -> &'static Usage {
 /// A `BlockAllocation` of `bytes` was made (`mapped`: with `mmap`).
 #[inline]
 pub(crate) fn carrier_new(bytes: usize, mapped: bool) {
-    carriers(mapped).add(bytes as i64);
+    carriers(mapped).mine().add(bytes as i64);
 }
 
 /// A `BlockAllocation` of `bytes` was returned to the OS or the allocator.
 #[inline]
 pub(crate) fn carrier_drop(bytes: usize, mapped: bool) {
-    carriers(mapped).sub(bytes as i64);
+    carriers(mapped).mine().sub(bytes as i64);
 }
 
 /// A request for a mapped block; `pooled` when a pool served it.
@@ -147,24 +88,6 @@ pub(crate) fn mseg_request(pooled: bool) {
     if pooled {
         MSEG_POOL_HITS.add(1);
     }
-}
-
-/// A refc binary of `bytes` (header included) was created.
-#[inline]
-pub(crate) fn binary_new(bytes: usize) {
-    BINARIES.add(bytes as i64);
-}
-
-/// A refc binary of `bytes` was freed.
-#[inline]
-pub(crate) fn binary_drop(bytes: usize) {
-    BINARIES.sub(bytes as i64);
-}
-
-/// A refc binary's payload grew by `delta` bytes.
-#[inline]
-pub(crate) fn binary_resized(delta: i64) {
-    BINARIES.resize(delta);
 }
 
 fn load(c: &StripedCounter) -> u64 {
@@ -234,7 +157,7 @@ pub(crate) fn figures(alloc: &'static str, other: (u64, u64, u64)) -> Option<(Fi
     let (ets, sl, literal) = other;
     let current = match alloc {
         "eheap_alloc" => {
-            let (blocks, sys, mseg) = (EHEAP_BLOCKS.totals(), SYS_CARRIERS.totals(), MSEG_CARRIERS.totals());
+            let (blocks, sys, mseg) = (account::blocks(scope::current().account_lines()), SYS_CARRIERS.totals(), MSEG_CARRIERS.totals());
             Figures {
                 blocks: blocks.count,
                 blocks_size: blocks.bytes,
@@ -249,7 +172,7 @@ pub(crate) fn figures(alloc: &'static str, other: (u64, u64, u64)) -> Option<(Fi
             }
         }
         "binary_alloc" => {
-            let binaries = BINARIES.totals();
+            let binaries = account::binaries(scope::current().account_lines());
             Figures {
                 calls: binaries.calls,
                 frees: binaries.frees,
@@ -299,14 +222,14 @@ pub(crate) fn mseg() -> Mseg {
 
 /// Bytes of refc binaries now alive (`erlang:memory(binary)`).
 pub(crate) fn binary_bytes() -> u64 {
-    BINARIES.totals().bytes
+    account::binaries(scope::current().account_lines()).bytes
 }
 
 /// Bytes of process heaps and fragments now in use (`erlang:memory(processes_used)`),
 /// and of their carriers (`erlang:memory(processes)`).
 pub(crate) fn eheap_bytes() -> (u64, u64) {
     let carriers = SYS_CARRIERS.totals().bytes + MSEG_CARRIERS.totals().bytes;
-    (EHEAP_BLOCKS.totals().bytes, carriers)
+    (account::blocks(scope::current().account_lines()).bytes, carriers)
 }
 
 // ---- `erlang:system_info({allocator, A})` terms ----
@@ -474,26 +397,5 @@ pub(crate) fn info(p: &mut Process, alloc: Eterm, other: (u64, u64, u64)) -> Opt
             Some(heap::make_list(p, &[e, m]))
         }
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Usage;
-
-    #[test]
-    fn an_allocation_and_its_free_restore_the_counts() {
-        let usage = Usage::new();
-        let before = usage.totals();
-        usage.add(4096);
-        usage.add(64);
-        usage.resize(64);
-        let during = usage.totals();
-        assert_eq!((during.count, during.bytes), (before.count + 2, before.bytes + 4224));
-        usage.sub(128);
-        usage.sub(4096);
-        let after = usage.totals();
-        assert_eq!((after.count, after.bytes), (before.count, before.bytes));
-        assert_eq!((after.calls, after.frees), (before.calls + 2, before.frees + 2));
     }
 }

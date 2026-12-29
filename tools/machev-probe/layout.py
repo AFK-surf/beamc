@@ -89,27 +89,28 @@ try:
     extra["atoms_program_len"] = at + field(box, "length").bitpos // 8
 except Exception as e:
     extra["atoms_error"] = str(e)
-# The runtime's two global stores (xprobe.py, `tables`): how many entries each map of the ETS registry
-# (`ets.rs` `Registry`) and the persistent_term snapshot (`pterm.rs` `Store.ptr`) hold. Each sits in
-# a function's `OnceLock`, whose bytes are 0 until it is first used: no entry, a null snapshot. The names after the crate's (its hash differs between the
-# two builds), with the size, so that a static the optimizer split is not read at the whole one's offsets.
-def static_sym(name):
-    s = gdb.lookup_static_symbol(name) or gdb.lookup_global_symbol(name)
-    if s is None:
-        raise SystemExit("layout: no static %s" % name)
-    return s
-reg = static_sym("beamrt::ets::registry::R")
-r = find_path(reg.type, lambda t: t.name == "beamrt::ets::Registry")
-extra["ets_sym"], extra["ets_bytes"] = reg.linkage_name.split("6beamrt", 1)[1], reg.type.sizeof
+# The two stores of a process's scope (xprobe.py, `tables`): how many entries each map of its ETS registry
+# (`ets.rs` `Registry`) and its persistent_term snapshot (`pterm.rs` `Store.ptr`) hold. A `Process` points
+# at its `Scope`, which has the registry in it and a `OnceLock` of a pointer to the `Store`.
+is_ptr = lambda t: t.code == gdb.TYPE_CODE_PTR
+sc, SC = path(P, ["scope"]); extra["scope"] = sc + find_path(SC, is_ptr)[1]
+SCOPE = gdb.lookup_type("beamrt::scope::Scope")
+at, T = path(SCOPE, ["tables"])
+r = find_path(T, lambda t: t.name == "beamrt::ets::Registry")
 for k in ("by_tid", "by_name", "by_owner"):
     f = field(r[2], k)
     m = find_path(f.type, lambda t: t.name is not None and t.name.endswith("raw::RawTableInner"))
-    extra["ets_" + k] = r[1] + f.bitpos // 8 + m[1] + field(m[2], "items").bitpos // 8
-sto = static_sym("beamrt::ets::pterm::store::STORE")
-r = find_path(sto.type, lambda t: t.name == "beamrt::ets::pterm::Store")
-f = field(r[2], "ptr")
-extra["pterm_sym"], extra["pterm_bytes"] = sto.linkage_name.split("6beamrt", 1)[1], sto.type.sizeof
-extra["pterm_ptr"] = r[1] + f.bitpos // 8 + find_path(f.type, lambda t: t.code == gdb.TYPE_CODE_PTR)[1]
+    extra["ets_" + k] = at + r[1] + f.bitpos // 8 + m[1] + field(m[2], "items").bitpos // 8
+at, T = path(SCOPE, ["terms", "store"])
+once, box = field(T, "once"), field(T, "value")
+extra["pterm_store"] = at + box.bitpos // 8 + find_path(box.type, is_ptr)[1]
+state = find_path(once.type, lambda t: t.sizeof == 4)
+if once.type.strip_typedefs().sizeof != 4 or state is None:
+    raise SystemExit("layout: the state of %s is not a word" % once.type)
+extra["pterm_store_once"] = at + once.bitpos // 8
+STO = gdb.lookup_type("beamrt::ets::pterm::Store")
+f = field(STO, "ptr")
+extra["pterm_ptr"] = f.bitpos // 8 + find_path(f.type, is_ptr)[1]
 extra["pterm_len"] = field(gdb.lookup_type("beamrt::ets::pterm::Snapshot"), "len").bitpos // 8
 # C28 (R-RT-NC-VIEW): the rest of `proc.off` the heap view reads, and the binaries. The old
 # block's allocated top, the fragment chains (each a `HeapFrag`, one `tail` pointer of a circular
@@ -193,8 +194,7 @@ if [f.bitpos for f in CELL.fields() if f.name != "sh"] != [0]:
     raise SystemExit("layout: a Process is not at the start of its ProcCell")
 extra["literal_borrower"] = path(P, ["literal_borrower"])[0]
 extra["literal_generation"] = path(CELL, ["sh", "literal_generation"])[0]
-STO = r[2]
-extra["pterm_writer"] = r[1] + field(STO, "writer").bitpos // 8 + futex(field(STO, "writer").type)
+extra["pterm_writer"] = field(STO, "writer").bitpos // 8 + futex(field(STO, "writer").type)
 SNAP, ENT = gdb.lookup_type("beamrt::ets::pterm::Snapshot"), gdb.lookup_type("beamrt::ets::pterm::SnapshotEntry")
 slots = field(SNAP, "slots")
 extra["pterm_slots_ptr"] = slots.bitpos // 8 + vec_ptr_off(slots.type)
@@ -222,11 +222,11 @@ for k in ("key", "value"):
 rng = field(SLAB, "range")
 extra["pslab_lo"], extra["pslab_hi"] = [rng.bitpos // 8 + field(rng.type, k).bitpos // 8 for k in ("__0", "__1")]
 extra["pslab_tail"] = path(SLAB, ["storage", "tail"])[0]
-ret = static_sym("beamrt::ets::pterm::RETIRED")
-extra["pterm_retired_sym"], extra["pterm_retired_static_bytes"] = ret.linkage_name.split("6beamrt", 1)[1], ret.type.sizeof
-extra["pterm_retired_lock"] = futex(ret.type)
-v = path(ret.type, ["data", "value"])
-extra["pterm_retired_ptr"], extra["pterm_retired_len"] = v[0] + vec_ptr_off(v[1]), v[0] + vec_len_off(v[1])
+ret, RETIRED = path(SCOPE, ["terms", "retired"])
+extra["pterm_retired_lock"] = ret + futex(RETIRED)
+v = path(RETIRED, ["data", "value"])
+extra["pterm_retired_ptr"], extra["pterm_retired_len"] = ret + v[0] + vec_ptr_off(v[1]), ret + v[0] + vec_len_off(v[1])
+extra["pterm_retired_gen"] = path(SCOPE, ["terms", "retired_gen"])[0]
 # Which byte of a `MonEntry` tells its two kinds apart, and by which value, is the compiler's choice (a niche): gdb, which
 # reads it from the debug info, is asked what each small tag stands for, on a stack of the program at its first instruction.
 def monitor_tag():

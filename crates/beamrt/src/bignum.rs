@@ -3,7 +3,7 @@
 //! conversions and mixed int/float comparison.
 
 mod soft_rt;
-pub(crate) use soft_rt::{arithmetic, parse_binary, parse_list, to_list, Operation};
+pub(crate) use soft_rt::{arithmetic, parse_binary, parse_list, to_binary, to_list, Operation};
 
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, TermAlloc};
@@ -31,7 +31,7 @@ pub fn fits(mag: &[u64]) -> bool {
 /// The integer of sign and magnitude, or `system_limit` when it has more than
 /// `BIG_ARITY_MAX` limbs.
 fn checked_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, mag: &[u64]) -> BifResult {
-    if fits(mag) {
+    if crate::scope::pass_wide(mag.len()) && fits(mag) {
         Ok(heap::make_bignum(a, neg, mag))
     } else {
         Err(Exc::system_limit())
@@ -324,39 +324,12 @@ impl Int {
         if self.is_zero() {
             return "0".into();
         }
-        let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let (chunk, per) = radix_chunk(u64::from(radix));
-        let mut mag = self.mag.clone();
-        let mut parts = Vec::new();
-        while !mag.is_empty() {
-            let mut rem = 0u128;
-            for x in mag.iter_mut().rev() {
-                let cur = (rem << 64) | *x as u128;
-                *x = (cur / chunk as u128) as u64;
-                rem = cur % chunk as u128;
-            }
-            trim(&mut mag);
-            parts.push(rem as u64);
+        if !may_take(4 * self.mag.len() * self.mag.len()) {
+            return "0".into();
         }
-        let mut s = String::new();
-        if self.neg {
-            s.push('-');
-        }
-        for (i, p) in parts.iter().rev().enumerate() {
-            let mut buf = Vec::new();
-            let mut v = *p;
-            while v > 0 {
-                buf.push(digits[(v % radix as u64) as usize]);
-                v /= radix as u64;
-            }
-            if i > 0 {
-                while buf.len() < per {
-                    buf.push(b'0');
-                }
-            }
-            s.extend(buf.iter().rev().map(|&c| c as char));
-        }
-        s
+        let mut text = RadixText::new(self, radix);
+        while text.row() {}
+        String::from_utf8(text.finish()).expect("ASCII digits")
     }
     /// The integer of an optionally signed text of digits in `radix`, as OTP 29's
     /// `binary_to_integer/2` (`erlang:big_binary_to_int/2`, `erlang.erl`): after the sign and
@@ -470,6 +443,9 @@ fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
     if a.len() != b.len() {
         return a.len().cmp(&b.len());
     }
+    if a.len() > crate::scope::WIDE && !crate::scope::pass(a.len()) {
+        return Ordering::Equal;
+    }
     for i in (0..a.len()).rev() {
         if a[i] != b[i] {
             return a[i].cmp(&b[i]);
@@ -491,8 +467,85 @@ fn sub_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
     r
 }
 
+/// Whether the process may do `steps` steps on limbs without giving up its turn: those of a scope
+/// with a limit are charged for them (`scope::pass`).
+fn may_take(steps: usize) -> bool {
+    steps <= 1 << 16 || crate::scope::pass(steps / 4)
+}
+
+/// The text of an integer in some radix, made a machine word of digits at a time from the last.
+pub(crate) struct RadixText {
+    neg: bool,
+    mag: Vec<u64>,
+    radix: u64,
+    /// `radix` to the power of `per`, the most digits a word has room for.
+    chunk: u64,
+    per: usize,
+    /// The digits so far in words of `per`, the last ones first.
+    parts: Vec<u64>,
+}
+
+impl RadixText {
+    pub(crate) fn new(int: &Int, radix: u32) -> Self {
+        let (chunk, per) = radix_chunk(u64::from(radix));
+        Self { neg: int.neg, mag: int.mag.clone(), radix: u64::from(radix), chunk, per, parts: Vec::new() }
+    }
+
+    /// Bytes it holds besides itself.
+    pub(crate) fn held(&self) -> usize {
+        8 * (self.mag.capacity() + self.parts.capacity())
+    }
+
+    /// Limbs the next [`RadixText::row`] goes through.
+    pub(crate) fn limbs(&self) -> usize {
+        self.mag.len()
+    }
+
+    /// Takes the next digits off the integer; false when there are none.
+    pub(crate) fn row(&mut self) -> bool {
+        if self.mag.is_empty() {
+            return false;
+        }
+        let mut rem = 0u128;
+        for x in self.mag.iter_mut().rev() {
+            let cur = (rem << 64) | *x as u128;
+            *x = (cur / self.chunk as u128) as u64;
+            rem = cur % self.chunk as u128;
+        }
+        trim(&mut self.mag);
+        self.parts.push(rem as u64);
+        true
+    }
+
+    /// The text, once there are no digits left.
+    pub(crate) fn finish(self) -> Vec<u8> {
+        if self.parts.is_empty() {
+            return b"0".to_vec();
+        }
+        let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let mut text = Vec::with_capacity(self.parts.len() * self.per + 1);
+        if self.neg {
+            text.push(b'-');
+        }
+        let mut buf = [0; 64];
+        for (i, &part) in self.parts.iter().rev().enumerate() {
+            let (mut v, mut start) = (part, buf.len());
+            while v > 0 || i > 0 && buf.len() - start < self.per {
+                start -= 1;
+                buf[start] = digits[(v % self.radix) as usize];
+                v /= self.radix;
+            }
+            text.extend_from_slice(&buf[start..]);
+        }
+        text
+    }
+}
+
 fn mul_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut r = Vec::new();
+    if !may_take(a.len() * b.len()) {
+        return r;
+    }
     mul_mag_into(&mut r, a, b);
     r
 }
@@ -501,6 +554,9 @@ fn mul_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
 fn divrem_mag(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let (mut q, mut r) = (Vec::new(), Vec::new());
     let (mut u, mut v) = (Vec::new(), Vec::new());
+    if !may_take(a.len().saturating_sub(b.len()) * b.len()) {
+        return (q, r);
+    }
     divrem_mag_into(&mut q, Some(&mut r), &mut u, &mut v, a, b);
     (q, r)
 }
@@ -803,7 +859,7 @@ impl<'a> WasmMagnitude<'a> {
             // SAFETY: write initialized every limb in the reported prefix.
             let written =
                 unsafe { &*(&slot.limbs()[..len] as *const [MaybeUninit<u64>] as *const [u64]) };
-            if !fits(written) {
+            if !crate::scope::pass_wide(len) || !fits(written) {
                 // Dropping the unfinished slot leaves the heap unchanged.
                 return Err(Exc::system_limit());
             }

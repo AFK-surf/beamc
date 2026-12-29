@@ -868,8 +868,13 @@ fn export_bucket(module: u32) -> &'static AtomicPtr<NifModule> {
 }
 
 pub(crate) const NIF_MODULE_WORDS: usize = crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize);
-pub(crate) static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WORDS]> =
+/// A bit for each module a library with NIFs is loaded for, as far as a scope is concerned.
+pub(crate) type NifModules = [AtomicU64; NIF_MODULE_WORDS];
+pub(crate) static NIF_MODULES: crate::pad::CachePadded<NifModules> =
     crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
+/// What a scope sees that may not call NIFs: no module has any, so its processes run the Erlang
+/// functions they stand in for.
+pub(crate) static NO_NIF_MODULES: NifModules = [const { AtomicU64::new(0) }; NIF_MODULE_WORDS];
 // A release increment follows publication of each module's export table. A cached miss
 // is valid only as long as no later publication can have satisfied it.
 pub(crate) static NIF_GEN: AtomicU64 = AtomicU64::new(0);
@@ -917,7 +922,18 @@ pub(crate) fn lookup_export(
     function: u32,
     arity: u32,
 ) -> Option<&'static Arc<NifExport>> {
-    if !module_may_override(module) {
+    lookup_export_in(&NIF_MODULES, module, function, arity)
+}
+
+/// The NIF a process calls whose scope sees `modules` (`Process::nif_modules`).
+#[inline]
+pub(crate) fn lookup_export_in(
+    modules: &NifModules,
+    module: u32,
+    function: u32,
+    arity: u32,
+) -> Option<&'static Arc<NifExport>> {
+    if !module_may_override(modules, module) {
         return None;
     }
     let key = (module, function, arity);
@@ -945,9 +961,9 @@ pub(crate) fn lookup_export(
 }
 
 #[inline]
-pub(crate) fn module_may_override(module: u32) -> bool {
+pub(crate) fn module_may_override(modules: &NifModules, module: u32) -> bool {
     let (word, mask) = module_bit(module);
-    NIF_MODULES
+    modules
         .get(word)
         .is_some_and(|bits| bits.load(Ordering::Acquire) & mask != 0)
 }

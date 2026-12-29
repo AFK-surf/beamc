@@ -1096,10 +1096,12 @@ const OWN_USE: Static = Inside("the memory of one builtin or NIF API function, w
 
 /// Every `static` of the native runtime, by file. Wasm-only files are left out.
 const STATICS: &[(&str, &str, Static)] = &[
-    ("alloc_info.rs", "BINARIES EHEAP_BLOCKS MAXIMA MSEG_CARRIERS MSEG_POOL_HITS MSEG_REQUESTS SYS_CARRIERS", MEMORY),
+    ("account.rs", "ROOT", MEMORY),
+    ("account.rs", "LINE RUNNING", CACHE),
+    ("alloc_info.rs", "MAXIMA MSEG_CARRIERS MSEG_POOL_HITS MSEG_REQUESTS SYS_CARRIERS", MEMORY),
     ("asm_ctx.rs", "POOLS REFUSE_STACKS SLAB_RELEASES", MEMORY),
     ("atom.rs", "TABLE", InWorld("atoms")),
-    ("atom.rs", "A NAME_CACHE SEED", CACHE),
+    ("atom.rs", "A NAME_CACHE SEED WORDS", CACHE),
     ("bif.rs", "$family BIFS DIRECT_BIFS GATED_BIF INDEX LINKED_FAMILIES LOGICAL_CPUS MODULE_BIF_FAMILIES WASM_BIFS", FIXED),
     ("bif_apps.rs", "BACKTRACE_DEPTH", WORD),
     ("bif_apps.rs", "BOOT_ARGS UNITS", FIXED),
@@ -1116,7 +1118,6 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("dist/control.rs", "TABLE", InWorld("connections")),
     ("dist/etf.rs", "SALT", FIXED),
     ("erts_debug.rs", "INTERNAL_STATE RE_LOOP_LIMIT UNICODE_LOOP_LIMIT", WORD),
-    ("ets.rs", "R", InWorld("ets")),
     ("ets.rs", "SUPER_USER_COUNT", WORD),
     // `S` is the set that `SUPER_USER_COUNT` counts, and a thread's stripe, dealt out by `NEXT`.
     ("ets.rs", "S", InWorld("ets.rs:SUPER_USER_COUNT")),
@@ -1124,9 +1125,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("ets.rs", "TURN", Inside("tests only")),
     ("ets/counters.rs", "NEXT S", CACHE),
     ("ets/lock.rs", "NEXT SLOT", CACHE),
-    ("ets/pterm.rs", "STORE", InWorld("persistent_terms")),
     ("ets/pterm.rs", "IDX NEXT", CACHE),
-    ("ets/pterm.rs", "REAP_REQUESTED RETIRED RETIRED_COUNT RETIRED_GEN", MEMORY),
     ("exports.rs", "EXPORT_GENERATION FIRST_PROCESS", WORD),
     // Every write of the table counts the generation up.
     ("exports.rs", "EXPORTS", InWorld("exports.rs:EXPORT_GENERATION")),
@@ -1163,7 +1162,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("nif.rs", "R", InWorld("nif_libraries")),
     // Filled from a library as it is loaded, which counts the generation up.
     ("nif.rs", "NIF_EXPORTS_BY_MODULE NIF_MODULES", InWorld("nif.rs:NIF_GEN")),
-    ("nif.rs", "CPU H IO", FIXED),
+    ("nif.rs", "CPU H IO NO_NIF_MODULES", FIXED),
     ("nif.rs", "LOADING", Inside("whose library is being loaded: `load_nif/2` of the same module waits, and answers when it is not")),
     ("nif.rs", "EXPORT_CACHE LAST_RESULT THREAD_TYPE", CACHE),
     ("nif/api.rs", "LAST_NOW MONITOR_COUNTER REF_COUNTER UNIQUE", WORD),
@@ -1190,10 +1189,10 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("port/inet_gethost.rs", "RESOLVER h_errno", OWN_USE),
     ("prim.rs", "PACKED_PRIM_TABLE PRIM_TABLE", FIXED),
     ("prim.rs", "PRIM_DESC_CACHE", CACHE),
-    ("program.rs", "FUN_REGISTRY PROGRAM", FIXED),
+    ("program.rs", "FUN_REGISTRY ISLANDS PROGRAM", FIXED),
     ("program/literals.rs", "MATERIALIZED", CACHE),
-    ("re/mod.rs", "C NAMED", CACHE),
-    ("re/mod.rs", "BIF_FAMILY TYPE", FIXED),
+    ("re/mod.rs", "NAMED", CACHE),
+    ("re/mod.rs", "TYPE", FIXED),
     ("record.rs", "DECLS", InWorld("record_declarations")),
     ("scheduler.rs", "MON_TAGS_N NEXT_REF", WORD),
     ("scheduler.rs", "RT", InWorld("processes")),
@@ -1204,6 +1203,10 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("scheduler.rs", "STALE_RECV_TIMERS", Inside("a count of the runtime's own mishaps: erts_debug alone tells")),
     ("scheduler.rs", "USER_EXIT", Inside("wakes the executable's main thread when the last process ends: `processes`")),
     ("scheduler_diag.rs", "WALL_TIME", WORD),
+    // The names, tables, persistent terms and timers of the root scope are in `RT`, and `World` reads each.
+    ("scope.rs", "CURRENT", CACHE),
+    ("scope/border.rs", "LOANS", FIXED),
+    ("scope/confined.rs", "CONFINED", FIXED),
     ("stdio.rs", "CURRENT_USER", WORD),
     ("stdio.rs", "STANDARD_ERROR USER", FIXED),
     ("sys/unix/fd.rs", "ONCE", FIXED),
@@ -1223,7 +1226,7 @@ const STATICS: &[(&str, &str, Static)] = &[
 ];
 
 /// The lines of the sources, with their file, but for comments, test modules and the files only Wasm builds.
-fn source_lines() -> Vec<(String, String)> {
+pub(crate) fn source_lines() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let (mut dirs, mut found) = (vec![root.clone()], Vec::new());
     while let Some(dir) = dirs.pop() {
@@ -1930,8 +1933,8 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         let parts = HeapParts::now(p);
         crate::ets::pterm::put_term(None, lent[0].0, Eterm::OK, false);
         assert!(crate::ets::pterm::erase_term(None, lent[1].0));
-        crate::ets::pterm::request_reap();
-        crate::ets::pterm::reap();
+        crate::scope::current().terms.request_reap();
+        crate::ets::pterm::reap(crate::scope::current());
         assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
         for i in abi::CTX_X_REG_COUNT..abi::CTX_X_MAX_ARGS {
             p.set_x(i, Eterm::small(i as i64));
@@ -2010,7 +2013,7 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         let (before, parts) = (show(held), HeapParts::now(p));
         let words = p.heap_free() as u64 + 1;
         call(p, beamrt_gc_alloc_thunk as *const (), [words, 0, 0]); // (not `quiet`: it takes back the request to sweep)
-        crate::ets::pterm::reap();
+        crate::ets::pterm::reap(crate::scope::current());
         let copies = lent.map(|(key, _)| p.dict.get(key).unwrap());
         assert!(copies.iter().zip(borrowed).all(|(copy, borrowed)| *copy != borrowed));
         assert_eq!(copies.map(show), shown);
@@ -2115,8 +2118,8 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
                 };
                 assert!(answer == Eterm::THE_NON_VALUE || parts.words.iter().any(lent), "round {r}");
                 (0..200).for_each(|_| std::hint::spin_loop());
-                crate::ets::pterm::request_reap();
-                crate::ets::pterm::reap();
+                crate::scope::current().terms.request_reap();
+                crate::ets::pterm::reap(crate::scope::current());
                 assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
                 assert_eq!(parts.overlaps(p), [""; 0]);
                 if r % 4 == 3 {
@@ -3283,7 +3286,7 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
 }
 
 /// The kinds of signal `nth_signal` knows: every kind, and of the exits those that end nothing.
-const KINDS: usize = 20;
+const KINDS: usize = 21;
 
 /// The `i`th signal another thread sends, of kind `kind`. `alias` is a priority alias of the receiver, and `harmless`
 /// a reason that does not end it.
@@ -3332,6 +3335,7 @@ fn nth_signal(kind: usize, i: u64, other: Eterm, alias: u64, harmless: Eterm) ->
         17 => Signal::SystemTask(Request::noop()),
         18 => Signal::LiteralSweep,
         19 => Signal::RequestComplete,
+        20 => Signal::Foreign { alias: std::num::NonZeroU64::new(alias), priority: i.is_multiple_of(2), msg: msg() },
         _ => unreachable!(),
     }
 }

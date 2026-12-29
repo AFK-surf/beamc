@@ -598,7 +598,7 @@ mod tests {
             }
             let m = atom::atom("erlang").atom_id();
             let f = atom::atom("apply").atom_id();
-            assert!(!crate::nif::module_may_override(m));
+            assert!(!crate::nif::module_may_override(&crate::nif::NIF_MODULES, m));
             assert!(crate::nif::lookup_export(m, f, 2).is_none());
             assert!(crate::nif::lookup_export(m, f, 3).is_none());
             std::process::exit(0)

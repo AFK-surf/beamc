@@ -13,15 +13,24 @@ pub(crate) mod clock {
     }
 
     pub(crate) fn process_cpu_ms() -> i64 {
+        let ts = read(libc::CLOCK_PROCESS_CPUTIME_ID);
+        ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000
+    }
+
+    /// Nanoseconds of processor time this thread has had.
+    pub(crate) fn thread_cpu_ns() -> u64 {
+        let ts = read(libc::CLOCK_THREAD_CPUTIME_ID);
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+    }
+
+    fn read(clock: libc::clockid_t) -> libc::timespec {
         let mut ts = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        // SAFETY: the out-pointer refers to a writable timespec.
-        if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) } != 0 {
-            return 0;
-        }
-        ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000
+        // SAFETY: the out-pointer refers to a writable timespec, which a failed call leaves as it is.
+        unsafe { libc::clock_gettime(clock, &mut ts) };
+        ts
     }
 }
 

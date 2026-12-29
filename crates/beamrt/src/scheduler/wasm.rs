@@ -37,8 +37,8 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
         if let Some(code) = crate::wasm::exit_status() {
             return StepResult::exited(code);
         }
-        crate::ets::pterm::reap(); // (as `run_loop` does)
-        if runtime.user_processes.load(Ordering::Relaxed) == 0 {
+        crate::ets::pterm::reap(runtime.root()); // (as `run_loop` does)
+        if runtime.root.user_processes.load(Ordering::Relaxed) == 0 {
             // The program ended normally: what its processes queued at busy host ports, and
             // the closes queued behind it, are sent first (each step sends at least one), as a
             // port keeps the commands it scheduled. A `halt` (above) drops them.
@@ -83,44 +83,10 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             heap::release_idle_large_blocks();
             return StepResult::idle();
         };
-        if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
-            let work = (budget.min(slice_limit as u64) / EXIT_REDS_PER_WORK)
-                .clamp(1, EXIT_WORK_PER_SLICE as u64);
-            let used = finalize_slice(pr, work as usize) as u64;
-            budget = budget.saturating_sub(used.max(1) * EXIT_REDS_PER_WORK);
-            continue;
-        }
-        let Some(pr) = sched.prepare_slice(pr) else {
-            budget = budget.saturating_sub(1);
-            continue;
-        };
-        let slice_limit = crate::wasm::schedule::slice_limit(slice_limit);
-        let budget_here = budget.min(slice_limit as u64) as i64;
-        let p = unsafe { pr.proc_mut() };
-        let slice_budget = refill_reductions(p, budget_here);
-        if slice_budget <= 0 {
-            // A turn spent entirely on debt consumes scheduling credit, but
-            // the work itself was already counted on the preceding switch-out.
-            budget -= budget_here as u64;
-            requeue(pr);
-            continue;
-        }
-        p.ctx
-            .set_scheduler_ptr(sched as *const Scheduler as *mut u8);
-        p.yield_reason = Y_NONE;
-        p.started = true;
-        p.context_switches += 1;
-        sched.context_switches.fetch_add(1, Ordering::Relaxed);
-        let system_monitor = crate::trace::system::schedule_in(p);
+        let _in = scope::enter(pr.scope());
         sched.wall_time.begin();
-        unsafe { crate::wasm::run_slice(pr.ctx()) };
+        budget = budget.saturating_sub(sched.turn(pr, budget.min(slice_limit as u64) as i64));
         sched.wall_time.end();
-        let p = unsafe { pr.proc_mut() };
-        if let Some(slice) = system_monitor {
-            slice.complete(p);
-        }
-        budget = budget.saturating_sub(reductions_used(p, slice_budget).max(1));
-        after_switch_out(pr, false, slice_budget);
     }
 }
 
@@ -130,19 +96,20 @@ impl Scheduler {
     fn next_live_timer(&self, rt: &Runtime) -> Option<u64> {
         self.next_timer()?;
         let mut wheel = self.lock_timers();
-        let refs = rt.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
         wheel.next_live_deadline(|kind| match kind {
             TimerKind::Recv { pid, gen } => {
-                let live = lookup(*pid).is_some_and(|p| {
-                    p.sh.alive.load(Ordering::Relaxed)
-                        && p.sh.wait_gen.load(Ordering::Relaxed) == *gen
-                });
+                let waits = |p: &ProcRef| p.sh.wait_gen.load(Ordering::Relaxed) == *gen;
+                let live = scope::with_process(*pid, waits).unwrap_or(false);
                 if !live {
                     STALE_RECV_TIMERS.fetch_add(1, Ordering::Relaxed);
                 }
                 live
             }
-            TimerKind::Send { tref, .. } => refs.contains_key(tref),
+            TimerKind::Send { scope, tref, .. } => {
+                let scope = scope.as_deref().copied().unwrap_or(rt.root());
+                let refs = scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
+                refs.contains_key(tref)
+            }
         })
     }
 }

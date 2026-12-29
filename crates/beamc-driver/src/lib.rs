@@ -9,6 +9,7 @@ pub mod cas;
 mod certified_code;
 pub mod certified_inputs;
 pub mod incremental;
+pub mod islands;
 pub mod link;
 pub mod target;
 mod module_reflection;
@@ -31,6 +32,8 @@ pub mod compiler_id;
 pub mod usage;
 pub mod wasm;
 
+pub use islands::Islands;
+
 pub use cabi_scan::{
     link_extra_needs_cabi_wrappers, link_extra_static_nifs, should_emit_cabi_wrappers,
     wasm_link_extra_static_nifs,
@@ -44,7 +47,7 @@ pub use pipeline::{
 use std::borrow::Cow;
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use beamc_core::abi;
 use beamc_core::beam::{self, BeamModule};
@@ -59,6 +62,16 @@ use beamc_core::{CompileError, Target};
 /// The core validates the resulting IFF payload in both cases.
 pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
     beam::decode_module(beam_bytes(raw)?.as_ref())
+}
+
+/// The names of the modules in BEAM inputs, in their order.
+pub fn module_names(raw: &[&[u8]]) -> Result<Vec<String>, CompileError> {
+    raw.iter()
+        .map(|raw| {
+            module_reflection::read_beam_module_name(&beam_bytes(raw)?)
+                .ok_or_else(|| CompileError::new("decode", "an input is not a BEAM module".into()))
+        })
+        .collect()
 }
 
 /// The order in which the compiler numbers the modules of a program: by module name, so
@@ -552,6 +565,7 @@ pub fn compile_beams_timed_with_func_masks(
         emit_cabi_wrappers,
         func_masks,
         None,
+        &Islands::default(),
         t,
     )
 }
@@ -560,7 +574,7 @@ pub fn compile_beams_timed_with_func_masks(
 /// from [`treeshake::tree_shake_beams_with_decoded`] to avoid decoding kept modules twice.
 ///
 /// When `predecoded` is `Some(modules)`, `modules` must align 1:1 in length and order with `raw`
-/// (each `modules[i]` decoded from `raw[i]`).
+/// (each `modules[i]` decoded from `raw[i]`). A call that leaves for one of `islands` is an error.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_beams_timed_with_func_masks_and_decoded(
     raw: &[&[u8]],
@@ -571,6 +585,7 @@ pub fn compile_beams_timed_with_func_masks_and_decoded(
     emit_cabi_wrappers: bool,
     func_masks: Option<&[Option<Vec<bool>>]>,
     predecoded: Option<Vec<BeamModule>>,
+    islands: &Islands,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
     let (out, flushes) = compile_beams_deferred(
@@ -582,6 +597,7 @@ pub fn compile_beams_timed_with_func_masks_and_decoded(
         emit_cabi_wrappers,
         func_masks,
         predecoded,
+        islands,
         t,
     )?;
     for h in flushes {
@@ -706,14 +722,14 @@ fn compile_certified(
         .collect::<Result<Vec<_>, _>>()?;
     let inputs: Vec<&[u8]> = inflated.iter().map(|b| b.as_ref()).collect();
     t.mark("certified.inputs");
+    let beam = beam::BeamProgram { modules: canonical.modules };
+    let ssa = beamc_core::ssa::lift_program(&beam)?;
     let witness = if use_oracle {
-        let beam = beam::BeamProgram { modules: canonical.modules };
-        let ssa = beamc_core::ssa::lift_program(&beam)?;
         beamc_oracle::analyze_program_for(&beam, &ssa, target)
     } else {
-        drop_in_background(canonical.modules);
         ProgramWitness::default()
     };
+    drop_in_background((beam, ssa));
     t.mark("certified.witness");
     let certified = if pipeline::cut_switch() {
         refused_if_it_panics(|| compile_cut(&inputs, target, witness, t))?
@@ -820,11 +836,15 @@ fn compile_beams_deferred(
     emit_cabi_wrappers: bool,
     func_masks: Option<&[Option<Vec<bool>>]>,
     predecoded: Option<Vec<BeamModule>>,
+    islands: &Islands,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     pipeline::certified_cache_check(cache.is_some())?;
     pipeline::cut_switch_check()?;
     if pipeline::certified_build() {
+        if !islands.is_empty() {
+            return Err(CompileError::new("islands", "a certified build has none".into()));
+        }
         return Ok((
             compile_certified(raw, target, use_oracle, defer_on_load, predecoded, t)?,
             Vec::new(),
@@ -862,7 +882,9 @@ fn compile_beams_deferred(
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
     t.mark("decode");
-    let ssa = pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?;
+    let ssa = Arc::new(pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?);
+    islands::check(&ssa, islands)?;
+    let safe = islands::prove_safe(&ssa, islands);
     let original_entries = (!emit_cabi_wrappers).then(|| extract_original_entries(&beam));
     let mut fbip_verified = 0;
     let (opt, witness, hits, misses, backend_packs) = if use_oracle {
@@ -963,7 +985,7 @@ fn compile_beams_deferred(
                 }
                 Err(e) => {
                     pipeline::warn_whole_program_fallback(&format!("optimizer error: {}", e.message));
-                    (ssa.clone(), true)
+                    ((*ssa).clone(), true)
                 }
             };
             if let Some(c) = &v3c {
@@ -1082,6 +1104,10 @@ fn compile_beams_deferred(
             Default::default(),
         ),
     };
+    if let Some(safe) = safe {
+        safe.join()?;
+        t.mark("safety");
+    }
     beamc_core::module_reflection::attach(&mut program, reflection)?;
     if let Some(sources) = on_load_sources {
         otp_boot::attach_source_digests(&mut program, &sources)?;
@@ -2703,6 +2729,7 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
         emit_cabi_wrappers,
         func_masks,
         predecoded,
+        &Islands::default(),
         t,
     )
     .map_err(|e| {
@@ -2812,7 +2839,7 @@ pub fn entry_xentry_symbol(
 
 /// Symbols of the runtime BIF families a program with this atom table can call
 /// (`beamc_core::abi_names::bif_family`). Module families match the module atom and
-/// control families match the BIF name. Atom sources retain every family.
+/// control families match the BIF name. Atom sources retain every family but beamc's own.
 pub fn bif_families(atoms: &[String]) -> Vec<&'static str> {
     select_bif_families(|name| atoms.iter().any(|a| a == name), false).0
 }
@@ -2827,7 +2854,7 @@ fn select_bif_families(
     let mut exports_nifs = all;
     let mut families = Vec::new();
     for family in FAMILIES {
-        if all || has_atom(family.module) {
+        if (all && !family.internal) || has_atom(family.module) {
             families.push(family.symbol);
             exports_nifs |= family.preloaded_nif;
         }
@@ -2900,6 +2927,8 @@ pub struct Bundle {
     /// Arguments OTP's `init` is given before the command line's own (`--boot-arg`), in
     /// the order given: for an executable whose entry is `init:boot/1`.
     pub boot_args: Vec<String>,
+    /// The modules that run only in a scope of their own (`--island`).
+    pub islands: Islands,
 }
 
 /// A file of the bundle's tree.
@@ -2916,6 +2945,7 @@ impl Bundle {
             && self.apps.is_empty()
             && self.files.is_empty()
             && self.boot_args.is_empty()
+            && self.islands.is_empty()
     }
 
     /// Sorted and without duplicate names, so equal bundles give equal objects. Two files
@@ -2972,6 +3002,7 @@ impl Bundle {
             salt.extend_from_slice(&(arg.len() as u64).to_le_bytes());
             salt.extend_from_slice(arg.as_bytes());
         }
+        salt.extend(self.islands.cache_salt());
         salt
     }
 }
@@ -3342,11 +3373,11 @@ const BUNDLE_SYMBOL: &str = "beamc_bundle";
 const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
 
 /// Appends the bundle: to relro one block (the `BundleDesc`, its static NIF, application,
-/// file and boot argument records, then the names and arguments the records point to), and
+/// file, boot argument and Island records, then the names and arguments the records point to), and
 /// to rodata the files' paths and bytes, which the file records point to.
 fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String> {
     use beamc_core::abi_names::tables::{
-        BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry,
+        BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry, StaticNifEntry,
         BUNDLE_VERSION,
     };
     use std::mem::size_of;
@@ -3363,7 +3394,9 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
     let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
     let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
     let boot_args_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
-    let mut name_at = boot_args_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
+    let islands_at = boot_args_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
+    let islands = bundle.islands.marks(&p.atom_table);
+    let mut name_at = islands_at + islands.len() * size_of::<IslandEntry>();
     // Every address is a symbol plus an offset, except the libraries' init functions.
     let mut relocs = Vec::new();
     let mut block = Vec::new();
@@ -3384,6 +3417,7 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
         (apps_at, bundle.apps.len()),
         (files_at, bundle.files.len()),
         (boot_args_at, bundle.boot_args.len()),
+        (islands_at, islands.len()),
     ] {
         if len == 0 {
             block.extend_from_slice(&0u64.to_le_bytes());
@@ -3421,6 +3455,10 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
         block.extend_from_slice(&(arg.len() as u64).to_le_bytes());
         names.extend_from_slice(arg.as_bytes());
         name_at += arg.len();
+    }
+    debug_assert_eq!(block.len(), islands_at);
+    for (mod_atom, island) in islands {
+        IslandEntry { mod_atom, island }.write_to(&mut block);
     }
     if !bundle.files.is_empty() {
         p.symbols.push(DefinedSymbol {

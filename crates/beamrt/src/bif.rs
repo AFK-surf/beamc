@@ -14,7 +14,7 @@ use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process::Proc;
-use crate::process::{Process, Trap};
+use crate::process::{holds_nothing, vec_bytes, Process, Suspended, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
@@ -744,6 +744,9 @@ fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
         if n > MAX_TUPLE_ARITY {
             return Err(Exc::badarg());
         }
+        if n > crate::scope::WIDE && !crate::scope::has_room(8 * n) {
+            return Err(Exc::system_limit());
+        }
         MakeTupleState {
             tuple: heap::TupleBuilder::new(p, n),
             init: a.get(2).copied().unwrap_or(Eterm::NIL),
@@ -844,6 +847,7 @@ pub(crate) const BIF_WALL_TIME: usize = 44;
 pub(crate) const BIF_GROUP_LEADER: usize = 45;
 pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
 pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
+pub(crate) const BIF_RE_STEPS: usize = 48;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -858,7 +862,7 @@ const CONTINUATION_IDS: &[usize] = &[
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
-    BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
+    BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA, BIF_RE_STEPS,
 ];
 
 struct SuspendTrap {
@@ -911,11 +915,16 @@ fn b_suspend_process1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Err(trap)
 }
 
+holds_nothing!(
+    Eterm, TupleListState, ListTupleState, MakeTupleState, LenState, SuspendTrap, RevState, AppendState,
+    BinaryListState, MapListState,
+);
+
 pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     p.take_trap_state(id)
 }
 
-pub(crate) fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
+pub(crate) fn set_trap<T: Suspended>(p: &mut Process, id: usize, st: T) -> Exc {
     p.put_trap(Trap {
         bif: id,
         state: Box::new(st),
@@ -1127,6 +1136,13 @@ struct SubtractState {
     list: heap::ListBuilder,
 }
 
+impl Suspended for SubtractState {
+    fn held(&self) -> usize {
+        // A tree's node has room for eleven.
+        self.counts.len() * 2 * size_of::<(term::ExactKey, usize)>()
+    }
+}
+
 fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
     let mut state = take_trap::<SubtractState>(p, BIF_SUBTRACT)
         .map(|state| *state)
@@ -1326,9 +1342,7 @@ fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
         let mut buf = [0; SMALL_INT_TEXT];
         return Ok(heap::make_binary(p, small_int_text(i, r, &mut buf)));
     }
-    let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
-    let s = i.to_string_radix(r);
-    Ok(heap::make_binary(p, s.as_bytes()))
+    crate::bignum::to_binary(p, a[0], r)
 }
 fn parse_int(p: &mut Process, bytes: &[u8], r: u32) -> BifResult {
     if bytes.len() <= SMALL_INT_TEXT {
@@ -1633,6 +1647,13 @@ struct IoState {
     binary_offset: usize,
     presize: Presize,
     sizing: crate::bulk::OutputSizing,
+}
+
+impl Suspended for IoState {
+    fn held(&self) -> usize {
+        let measuring = if let Presize::Measuring(size) = &self.presize { size_of_val(&**size) + size.held() } else { 0 };
+        vec_bytes(&self.out.spill) + vec_bytes(&self.stack.spill) + measuring
+    }
 }
 
 /// Output bytes after which, with [`crate::bulk::OutputSizing::MeasureFirst`], the rest of
@@ -2342,6 +2363,8 @@ fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
 
 enum MapInput {
     List(Eterm),
+    /// A list of keys and the value of them all.
+    Keys(Eterm, Eterm),
     Merge(Box<[map::Entries; 2]>),
 }
 
@@ -2362,6 +2385,17 @@ impl MapInput {
                 *list = list.tail();
                 Ok(Some((item.word_term(0), item.word_term(1))))
             }
+            Self::Keys(list, value) => {
+                if list.is_nil() {
+                    return Ok(None);
+                }
+                if !list.is_cons() {
+                    return Err(Exc::badarg());
+                }
+                let key = list.head();
+                *list = list.tail();
+                Ok(Some((key, *value)))
+            }
             Self::Merge(cursors) => Ok(cursors[0].next().or_else(|| cursors[1].next())),
         }
     }
@@ -2370,6 +2404,18 @@ impl MapInput {
 struct MapBuildState {
     source: MapInput,
     builder: map::MapBuilder,
+}
+
+impl Suspended for MapBuildState {
+    fn held(&self) -> usize {
+        let source = if let MapInput::Merge(cursors) = &self.source { size_of_val(&**cursors) } else { 0 };
+        source + self.builder.held()
+    }
+}
+
+/// The map of the keys in the list `keys`, all with `value`.
+pub(crate) fn map_of_keys(p: &mut Process, keys: Eterm, value: Eterm) -> BifResult {
+    build_map(p, MapInput::Keys(keys, value))
 }
 
 fn build_map(p: &mut Process, source: MapInput) -> BifResult {
@@ -2606,10 +2652,13 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
         && ((target.is_local_pid() && !scheduler::is_alive(target))
             || (target.is_local_port() && !crate::port::is_open(target)))
     {
+        crate::scope::refuse_foreign(target)?;
         return Err(Exc::error(crate::atom!("noproc")));
     }
-    scheduler::link_with_priority(p, target, priority);
-    Ok(Eterm::TRUE)
+    match scheduler::link_with_priority(p, target, priority) {
+        true => Ok(Eterm::TRUE),
+        false => Err(Exc::badarg()),
+    }
 }
 
 fn optional_priority(args: &[Eterm], index: usize) -> Result<bool, Exc> {
@@ -2658,6 +2707,7 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     if flush && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
+        let mut passed = 0;
         while let Some(m) = p.mbox.peek() {
             if m.is_tuple()
                 && m.tuple_elems().len() == 5
@@ -2668,8 +2718,10 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
                 break;
             }
             p.mbox.advance();
+            passed += 1;
         }
         p.mbox.reset();
+        crate::scope::pass_wide(passed);
     }
     Ok(Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound))
 }
@@ -2702,7 +2754,9 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
         return Err(Exc::badarg());
     }
     let priority = optional_priority(args, 2)?;
-    scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy);
+    if !scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy) {
+        return Err(Exc::badarg());
+    }
     if legacy && target == p.pid() && (!p.trap_exit || reason == Eterm::KILL) {
         scheduler::fetch_signals(p);
         #[cfg(not(target_arch = "wasm32"))]
@@ -2724,11 +2778,17 @@ fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     let flag = a[0];
     if flag == crate::atom!("monitor_nodes") {
+        if !p.scope.is_root() {
+            return refused();
+        }
         return crate::dist::control::monitor_nodes(p, a[1], Eterm::NIL);
     }
     if flag.is_tuple() {
         if let [kind, options] = flag.tuple_elems() {
             if *kind == crate::atom!("monitor_nodes") {
+                if !p.scope.is_root() {
+                    return refused();
+                }
                 return crate::dist::control::monitor_nodes(p, a[1], *options);
             }
         }
@@ -2757,11 +2817,7 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if flag == crate::atom!("priority") {
         let pr = crate::process::Priority::from_atom(a[1]).ok_or_else(Exc::badarg)?;
-        let old = p
-            .shared()
-            .priority
-            .swap(pr as u8, std::sync::atomic::Ordering::Relaxed);
-        return Ok(crate::process::Priority::from_u8(old).atom());
+        return Ok(p.set_priority(pr).atom());
     }
     if flag == crate::atom!("fullsweep_after") {
         let n = a[1].as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
@@ -2774,6 +2830,9 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     if flag == crate::atom!("min_heap_size") {
         let n = as_usize(a[1])?;
         let new_min = crate::process::min_heap_floor(n).ok_or_else(Exc::badarg)?;
+        if !crate::scope::has_room(8 * new_min) {
+            return Err(Exc::system_limit());
+        }
         if p.max_heap.size() != 0 && new_min > p.max_heap.size() {
             return Err(Exc::badarg());
         }
@@ -2797,6 +2856,9 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
 pub(crate) fn process_flag_shared(p: &mut Process, flag: Eterm, value: Eterm) -> BifResult {
     if flag != crate::atom!("save_calls") {
         return Err(Exc::badarg());
+    }
+    if !p.scope.is_root() {
+        return refused();
     }
     let size = value
         .as_small()
@@ -2832,18 +2894,18 @@ fn b_unregister(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// `erlang:whereis/1`: `badarg` for a name that is not an atom, as in OTP 29 (`whereis_1`,
 /// `erts/emulator/beam/register.c`). The registry is keyed by atom index, so another term must
 /// not be looked up by its bits.
-fn b_whereis(_: &mut Process, a: &[Eterm]) -> BifResult {
+fn b_whereis(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_atom() {
         return Err(Exc::badarg());
     }
-    Ok(scheduler::whereis(a[0]).unwrap_or(Eterm::UNDEFINED))
+    Ok(p.scope.named(a[0].atom_id()).unwrap_or(Eterm::UNDEFINED))
 }
 fn b_registered(p: &mut Process, _: &[Eterm]) -> BifResult {
     let r = scheduler::registered();
     Ok(heap::make_list(p, &r))
 }
 fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let pids: Vec<Eterm> = scheduler::runtime()
+    let pids: Vec<Eterm> = p.scope
         .pids()
         .into_iter()
         .map(Eterm::from_pid)
@@ -3721,8 +3783,36 @@ fn b_memory1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
+/// Whether `system_info/1` tells a process of an island of `item`: what the program was built for
+/// and may do, and what the process's own scope has. The rest is about the instance and the machine.
+pub(crate) fn may_ask_system_info(item: Eterm) -> Result<(), Exc> {
+    if item.is_tuple() {
+        return match item.tuple_elems().first() == Some(&crate::atom!("wordsize")) {
+            true => Ok(()),
+            false => Err(Exc::badarg()),
+        };
+    }
+    let name = if item.is_atom() { atom::name(item.atom_id()).unwrap_or("") } else { "" };
+    let told = matches!(
+        name,
+        "atom_count" | "atom_limit" | "build_type" | "creation" | "debug_compiled" | "dirty_cpu_schedulers"
+            | "dirty_cpu_schedulers_online" | "dirty_io_schedulers" | "dynamic_trace" | "emu_flavor" | "endian"
+            | "ets_always_compress" | "ets_count" | "ets_limit" | "fullsweep_after" | "heap_type" | "lock_checking"
+            | "lock_counting" | "logical_processors" | "logical_processors_available" | "logical_processors_online"
+            | "machine" | "max_heap_size" | "message_queue_data" | "min_bin_vheap_size" | "min_heap_size"
+            | "nif_version" | "os_type" | "otp_release" | "port_count" | "port_limit" | "process_count"
+            | "process_limit" | "scheduler_id" | "schedulers" | "schedulers_online" | "smp_support" | "start_time"
+            | "system_architecture" | "system_version" | "thread_pool_size" | "threads" | "time_correction"
+            | "time_warp_mode" | "version" | "wordsize"
+    );
+    if told { Ok(()) } else { Err(Exc::badarg()) }
+}
+
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
+    if let Some(confined) = crate::scope::confined() {
+        (confined.system_info)(item)?;
+    }
     if item == crate::atom!("system_logger") {
         return Ok(crate::system_logger::get());
     }
@@ -3933,7 +4023,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Ok(heap::make_charlist(p, &arch));
     }
     if item == crate::atom!("process_count") {
-        return Ok(n(rt.process_count()));
+        return Ok(n(p.scope.process_count()));
     }
     if item == crate::atom!("atom_count") {
         return Ok(n(atom::count()));
@@ -4161,109 +4251,151 @@ pub struct BifFamily {
     pub(crate) preloaded_nif: Option<fn() -> &'static crate::nif::ffi::ErlNifEntry>,
 }
 
+/// The function of a table entry, which says who may call it: processes of `any` scope, or of the
+/// `root` scope only. An entry that says neither does not compile. What is for the root scope looks
+/// at the caller's scope first, whichever way the call came; nothing else does. A builtin is `any`
+/// only if hostile arguments get no more from it than an error and time and memory in proportion
+/// to what the scope may hold, and if it names nothing outside the caller's scope.
+macro_rules! right {
+    (any $f:path) => {
+        $f
+    };
+    (root $f:path) => {{
+        fn checked(p: &mut Process, args: &[Eterm]) -> BifResult {
+            if !p.scope.is_root() {
+                return refused();
+            }
+            $f(p, args)
+        }
+        checked
+    }};
+}
+
+/// What a process of an island gets for a builtin that is not for it.
+#[cold]
+#[inline(never)]
+fn refused() -> BifResult {
+    Err(Exc::error(crate::atom!("notsup")))
+}
+
 macro_rules! bif_family {
-    ($symbol:literal, $family:ident, $module:literal, $preloaded:expr; $( $name:literal / $arity:literal => $f:path ),* $(,)?) => {
+    ($symbol:literal, $family:ident, $module:literal, $preloaded:expr; $( $name:literal / $arity:literal => $right:ident $f:path ),* $(,)?) => {
         #[export_name = $symbol]
         pub static $family: BifFamily = BifFamily {
             module: $module,
             preloaded_nif: $preloaded,
             entries: &[
-                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: $f }, )*
+                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: right!($right $f) }, )*
             ],
         };
     };
 }
 
+// The regex engines are linked into an executable only when its program can call `re`.
+bif_family!("beamrt_bif_family_re", RE_FAMILY, "re", None;
+    "compile"/1 => any crate::re::compile,
+    "compile"/2 => any crate::re::compile,
+    "import"/1 => any crate::re::import,
+    "inspect"/2 => any crate::re::inspect,
+    "internal_run"/4 => any crate::re::internal_run,
+    "run"/2 => any crate::re::run,
+    "run"/3 => any crate::re::run,
+    "replace"/3 => any crate::re::replace,
+    "replace"/4 => any crate::re::replace,
+    "split"/2 => any crate::re::split,
+    "split"/3 => any crate::re::split,
+    "version"/0 => any crate::re::version,
+);
 bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets", None;
-    "new"/2 => crate::bif_ext::ets_new,
-    "insert"/2 => crate::bif_ext::ets_insert,
-    "insert_new"/2 => crate::bif_ext::ets_insert_new,
-    "lookup"/2 => crate::bif_ext::ets_lookup,
-    "lookup_element"/3 => crate::bif_ext::ets_lookup_element,
-    "lookup_element"/4 => crate::bif_ext::ets_lookup_element,
-    "member"/2 => crate::bif_ext::ets_member,
-    "delete"/1 => crate::bif_ext::ets_delete_table,
-    "delete"/2 => crate::bif_ext::ets_delete,
-    "delete_object"/2 => crate::bif_ext::ets_delete_object,
-    "delete_all_objects"/1 => crate::bif_ext::ets_delete_all_objects,
-    "take"/2 => crate::bif_ext::ets_take,
-    "update_counter"/3 => crate::bif_ext::ets_update_counter,
-    "update_counter"/4 => crate::bif_ext::ets_update_counter,
-    "update_element"/3 => crate::bif_ext::ets_update_element,
-    "update_element"/4 => crate::bif_ext::ets_update_element,
-    "info"/1 => crate::bif_ext::ets_info,
-    "info"/2 => crate::bif_ext::ets_info,
-    "tab2list"/1 => crate::bif_ext::ets_tab2list,
-    "first"/1 => crate::bif_ext::ets_first,
-    "last"/1 => crate::bif_ext::ets_last,
-    "next"/2 => crate::bif_ext::ets_next,
-    "prev"/2 => crate::bif_ext::ets_prev,
-    "first_lookup"/1 => crate::bif_ext::ets_first_lookup,
-    "last_lookup"/1 => crate::bif_ext::ets_last_lookup,
-    "next_lookup"/2 => crate::bif_ext::ets_next_lookup,
-    "prev_lookup"/2 => crate::bif_ext::ets_prev_lookup,
-    "select"/1 => crate::bif_ext::ets_select_cont,
-    "select"/2 => crate::bif_ext::ets_select,
-    "select"/3 => crate::bif_ext::ets_select3,
-    "select_reverse"/1 => crate::bif_ext::ets_select_cont,
-    "select_reverse"/2 => crate::bif_ext::ets_select_reverse2,
-    "select_reverse"/3 => crate::bif_ext::ets_select_reverse3,
-    "select_replace"/2 => crate::bif_ext::ets_select_replace,
-    "select_count"/2 => crate::bif_ext::ets_select_count,
-    "select_delete"/2 => crate::bif_ext::ets_select_delete,
-    "internal_select_delete"/2 => crate::bif_ext::ets_select_delete,
-    "match"/1 => crate::bif_ext::ets_select_cont,
-    "match"/2 => crate::bif_ext::ets_match,
-    "match"/3 => crate::bif_ext::ets_match3,
-    "match_object"/1 => crate::bif_ext::ets_select_cont,
-    "match_object"/2 => crate::bif_ext::ets_match_object,
-    "match_object"/3 => crate::bif_ext::ets_match_object3,
-    "match_spec_compile"/1 => crate::bif_ext::ets_match_spec_compile,
-    "is_compiled_ms"/1 => crate::bif_ext::ets_is_compiled_ms,
-    "match_spec_run_r"/3 => crate::bif_ext::ets_match_spec_run_r,
-    "internal_delete_all"/2 => crate::bif_ext::ets_internal_delete_all,
-    "internal_request_all"/0 => crate::bif_ext::ets_internal_request_all,
-    "rename"/2 => crate::bif_ext::ets_rename,
-    "setopts"/2 => crate::bif_ext::ets_setopts,
-    "slot"/2 => crate::bif_ext::ets_slot,
-    "whereis"/1 => crate::bif_ext::ets_whereis,
-    "give_away"/3 => crate::bif_ext::ets_give_away,
-    "all"/0 => crate::bif_ext::ets_all,
-    "safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
+    "new"/2 => any crate::bif_ext::ets_new,
+    "insert"/2 => any crate::bif_ext::ets_insert,
+    "insert_new"/2 => any crate::bif_ext::ets_insert_new,
+    "lookup"/2 => any crate::bif_ext::ets_lookup,
+    "lookup_element"/3 => any crate::bif_ext::ets_lookup_element,
+    "lookup_element"/4 => any crate::bif_ext::ets_lookup_element,
+    "member"/2 => any crate::bif_ext::ets_member,
+    "delete"/1 => any crate::bif_ext::ets_delete_table,
+    "delete"/2 => any crate::bif_ext::ets_delete,
+    "delete_object"/2 => any crate::bif_ext::ets_delete_object,
+    "delete_all_objects"/1 => any crate::bif_ext::ets_delete_all_objects,
+    "take"/2 => any crate::bif_ext::ets_take,
+    "update_counter"/3 => any crate::bif_ext::ets_update_counter,
+    "update_counter"/4 => any crate::bif_ext::ets_update_counter,
+    "update_element"/3 => any crate::bif_ext::ets_update_element,
+    "update_element"/4 => any crate::bif_ext::ets_update_element,
+    "info"/1 => any crate::bif_ext::ets_info,
+    "info"/2 => any crate::bif_ext::ets_info,
+    "tab2list"/1 => any crate::bif_ext::ets_tab2list,
+    "first"/1 => any crate::bif_ext::ets_first,
+    "last"/1 => any crate::bif_ext::ets_last,
+    "next"/2 => any crate::bif_ext::ets_next,
+    "prev"/2 => any crate::bif_ext::ets_prev,
+    "first_lookup"/1 => any crate::bif_ext::ets_first_lookup,
+    "last_lookup"/1 => any crate::bif_ext::ets_last_lookup,
+    "next_lookup"/2 => any crate::bif_ext::ets_next_lookup,
+    "prev_lookup"/2 => any crate::bif_ext::ets_prev_lookup,
+    "select"/1 => any crate::bif_ext::ets_select_cont,
+    "select"/2 => any crate::bif_ext::ets_select,
+    "select"/3 => any crate::bif_ext::ets_select3,
+    "select_reverse"/1 => any crate::bif_ext::ets_select_cont,
+    "select_reverse"/2 => any crate::bif_ext::ets_select_reverse2,
+    "select_reverse"/3 => any crate::bif_ext::ets_select_reverse3,
+    "select_replace"/2 => any crate::bif_ext::ets_select_replace,
+    "select_count"/2 => any crate::bif_ext::ets_select_count,
+    "select_delete"/2 => any crate::bif_ext::ets_select_delete,
+    "internal_select_delete"/2 => any crate::bif_ext::ets_select_delete,
+    "match"/1 => any crate::bif_ext::ets_select_cont,
+    "match"/2 => any crate::bif_ext::ets_match,
+    "match"/3 => any crate::bif_ext::ets_match3,
+    "match_object"/1 => any crate::bif_ext::ets_select_cont,
+    "match_object"/2 => any crate::bif_ext::ets_match_object,
+    "match_object"/3 => any crate::bif_ext::ets_match_object3,
+    "match_spec_compile"/1 => any crate::bif_ext::ets_match_spec_compile,
+    "is_compiled_ms"/1 => any crate::bif_ext::ets_is_compiled_ms,
+    "match_spec_run_r"/3 => any crate::bif_ext::ets_match_spec_run_r,
+    "internal_delete_all"/2 => any crate::bif_ext::ets_internal_delete_all,
+    "internal_request_all"/0 => any crate::bif_ext::ets_internal_request_all,
+    "rename"/2 => any crate::bif_ext::ets_rename,
+    "setopts"/2 => any crate::bif_ext::ets_setopts,
+    "slot"/2 => any crate::bif_ext::ets_slot,
+    "whereis"/1 => any crate::bif_ext::ets_whereis,
+    "give_away"/3 => any crate::bif_ext::ets_give_away,
+    "all"/0 => any crate::bif_ext::ets_all,
+    "safe_fixtable"/2 => any crate::bif_ext::ets_safe_fixtable,
 );
 
 bif_family!("beamrt_bif_family_prim_file", PRIM_FILE_FAMILY, "prim_file", Some(crate::prim_file::entry);
-    "internal_name2native"/1 => crate::prim_file::name_to_native,
-    "internal_native2name"/1 => crate::prim_file::native_to_name,
-    "internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
-    "is_translatable"/1 => crate::prim_file::is_translatable,
+    "internal_name2native"/1 => root crate::prim_file::name_to_native,
+    "internal_native2name"/1 => root crate::prim_file::native_to_name,
+    "internal_normalize_utf8"/1 => root crate::prim_file::normalize_utf8,
+    "is_translatable"/1 => root crate::prim_file::is_translatable,
 );
 bif_family!("beamrt_bif_family_prim_buffer", PRIM_BUFFER_FAMILY, "prim_buffer", Some(crate::prim_buffer::entry););
 bif_family!("beamrt_bif_family_zlib", ZLIB_FAMILY, "zlib", Some(crate::zlib::entry););
 bif_family!("beamrt_bif_family_load_nif", LOAD_NIF_FAMILY, "erlang", None;
-    "load_nif"/2 => b_load_nif,
+    "load_nif"/2 => root b_load_nif,
 );
 
 bif_family!("beamrt_bif_family_erts_debug", ERTS_DEBUG_FAMILY, "erts_debug", None;
-    "same"/2 => crate::erts_debug::same,
-    "flat_size"/1 => crate::erts_debug::size::<false>,
-    "size_shared"/1 => crate::erts_debug::size::<true>,
-    "copy_shared"/2 => crate::erts_debug::copy_shared,
-    "unaligned_bitstring"/2 => crate::erts_debug::unaligned_bitstring,
-    "map_info"/1 => crate::erts_debug::map_info,
-    "dist_ext_to_term"/2 => crate::erts_debug::dist_ext_to_term,
-    "dirty"/3 => crate::erts_debug::dirty,
-    "dirty_cpu"/2 => crate::erts_debug::dirty_cpu,
-    "dirty_io"/2 => crate::erts_debug::dirty_io,
-    "set_internal_state"/2 => crate::erts_debug::set_internal_state,
-    "get_internal_state"/1 => crate::erts_debug::get_internal_state,
-    "instructions"/0 => crate::erts_debug::instructions,
-    "interpreter_size"/0 => crate::erts_debug::interpreter_size,
-    "breakpoint"/2 => crate::erts_debug::breakpoint,
-    "disassemble"/1 => crate::erts_debug::disassemble,
-    "lcnt_clear"/0 => crate::erts_debug::lcnt_disabled,
-    "lcnt_collect"/0 => crate::erts_debug::lcnt_disabled,
-    "alloc_blocks_size"/1 => crate::erts_debug::alloc_blocks_size,
+    "same"/2 => root crate::erts_debug::same,
+    "flat_size"/1 => root crate::erts_debug::size::<false>,
+    "size_shared"/1 => root crate::erts_debug::size::<true>,
+    "copy_shared"/2 => root crate::erts_debug::copy_shared,
+    "unaligned_bitstring"/2 => root crate::erts_debug::unaligned_bitstring,
+    "map_info"/1 => root crate::erts_debug::map_info,
+    "dist_ext_to_term"/2 => root crate::erts_debug::dist_ext_to_term,
+    "dirty"/3 => root crate::erts_debug::dirty,
+    "dirty_cpu"/2 => root crate::erts_debug::dirty_cpu,
+    "dirty_io"/2 => root crate::erts_debug::dirty_io,
+    "set_internal_state"/2 => root crate::erts_debug::set_internal_state,
+    "get_internal_state"/1 => root crate::erts_debug::get_internal_state,
+    "instructions"/0 => root crate::erts_debug::instructions,
+    "interpreter_size"/0 => root crate::erts_debug::interpreter_size,
+    "breakpoint"/2 => root crate::erts_debug::breakpoint,
+    "disassemble"/1 => root crate::erts_debug::disassemble,
+    "lcnt_clear"/0 => root crate::erts_debug::lcnt_disabled,
+    "lcnt_collect"/0 => root crate::erts_debug::lcnt_disabled,
+    "alloc_blocks_size"/1 => root crate::erts_debug::alloc_blocks_size,
 );
 
 macro_rules! control_families {
@@ -4274,7 +4406,7 @@ macro_rules! control_families {
                 module: "erlang",
                 preloaded_nif: None,
                 entries: &[
-                    $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: $f }, )+
+                    $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!(root $f) }, )+
                 ],
             };
         )+
@@ -4284,25 +4416,34 @@ macro_rules! control_families {
 
 beamc_core::control_bif_families!(control_families, crate);
 
+bif_family!("beamrt_bif_family_scope", SCOPE_FAMILY, "beamc_rt", None;
+    "scope_start"/3 => root crate::scope::api::scope_start,
+    "scope_stop"/1 => root crate::scope::api::scope_stop,
+    "scope_info"/1 => root crate::scope::api::scope_info,
+);
+
 /// Module families in ABI order, followed by the dynamic NIF loader.
-static MODULE_BIF_FAMILIES: [&BifFamily; 7] = [
-    &crate::re::BIF_FAMILY,
+static MODULE_BIF_FAMILIES: [&BifFamily; 8] = [
+    &RE_FAMILY,
     &ETS_FAMILY,
     &PRIM_FILE_FAMILY,
     &PRIM_BUFFER_FAMILY,
     &ZLIB_FAMILY,
     &ERTS_DEBUG_FAMILY,
+    &SCOPE_FAMILY,
     &LOAD_NIF_FAMILY,
 ];
 
 const _: () = {
     let specs = beamc_core::abi_names::bif_family::FAMILIES;
     assert!(specs.len() + 1 == MODULE_BIF_FAMILIES.len());
+    assert!(same_name(specs[0].symbol, "beamrt_bif_family_re"));
     assert!(same_name(specs[1].symbol, "beamrt_bif_family_ets"));
     assert!(same_name(specs[2].symbol, "beamrt_bif_family_prim_file"));
     assert!(same_name(specs[3].symbol, "beamrt_bif_family_prim_buffer"));
     assert!(same_name(specs[4].symbol, "beamrt_bif_family_zlib"));
     assert!(same_name(specs[5].symbol, "beamrt_bif_family_erts_debug"));
+    assert!(same_name(specs[6].symbol, "beamrt_bif_family_scope"));
     assert!(same_name(
         beamc_core::abi_names::bif_family::LOAD_NIF_FAMILY_SYMBOL,
         "beamrt_bif_family_load_nif"
@@ -4322,6 +4463,13 @@ const _: () = {
         i += 1;
     }
 };
+
+/// Every builtin there is, linked or not.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn every_entry() -> Vec<&'static BifEntry> {
+    let families = MODULE_BIF_FAMILIES.iter().chain(CONTROL_FAMILIES).flat_map(|family| family.entries);
+    BIFS.iter().filter(|entry| !entry.family).chain(families).collect()
+}
 
 /// Families linked so far (append-only, so registry indices stay valid).
 #[cfg(not(feature = "all-bif-families"))]
@@ -4446,300 +4594,300 @@ pub fn registered() -> &'static [BifEntry] {
 
 macro_rules! bifs {
     (
-        $( $m:literal : $n:literal / $a:literal => $f:path ),*;
-        $( $om:literal : $on:literal / $oa:literal => $of:path ),* $(,)?
+        $( $m:literal : $n:literal / $a:literal => $right:ident $f:path ),*;
+        $( $om:literal : $on:literal / $oa:literal => $or:ident $of:path ),* $(,)?
     ) => {
         pub static BIFS: &[BifEntry] = &[
-            $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: $f }, )*
-            $( BifEntry { module: $om, name: $on, arity: $oa, family: false, f: $of }, )*
+            $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!($right $f) }, )*
+            $( BifEntry { module: $om, name: $on, arity: $oa, family: false, f: right!($or $of) }, )*
         ];
     };
 }
 
 beamc_core::closed_world_overrides! { bifs,
-    "erlang":"+"/2 => b_add, "erlang":"-"/2 => b_sub, "erlang":"*"/2 => b_mul, "erlang":"/"/2 => b_fdiv,
-    "erlang":"div"/2 => b_div, "erlang":"rem"/2 => b_rem, "erlang":"band"/2 => b_band, "erlang":"bor"/2 => b_bor,
-    "erlang":"bxor"/2 => b_bxor, "erlang":"bsl"/2 => b_bsl, "erlang":"bsr"/2 => b_bsr, "erlang":"bnot"/1 => b_bnot,
-    "erlang":"-"/1 => b_neg, "erlang":"+"/1 => b_plus1, "erlang":"abs"/1 => b_abs, "erlang":"float"/1 => b_float,
-    "erlang":"trunc"/1 => b_trunc, "erlang":"round"/1 => b_round, "erlang":"ceil"/1 => b_ceil, "erlang":"floor"/1 => b_floor,
-    "erlang":"max"/2 => b_max, "erlang":"min"/2 => b_min,
-    "erlang":"=="/2 => b_eq, "erlang":"/="/2 => b_ne, "erlang":"=:="/2 => b_eqx, "erlang":"=/="/2 => b_nex,
-    "erlang":"<"/2 => b_lt, "erlang":">"/2 => b_gt, "erlang":"=<"/2 => b_le, "erlang":">="/2 => b_ge,
-    "erlang":"not"/1 => b_not, "erlang":"and"/2 => b_and, "erlang":"or"/2 => b_or, "erlang":"xor"/2 => b_xor,
-    "erlang":"is_atom"/1 => b_is_atom, "erlang":"is_binary"/1 => b_is_binary, "erlang":"is_bitstring"/1 => b_is_bitstring,
-    "erlang":"is_boolean"/1 => b_is_boolean, "erlang":"is_float"/1 => b_is_float, "erlang":"is_function"/1 => b_is_function,
-    "erlang":"is_function"/2 => b_is_function2, "erlang":"is_integer"/1 => b_is_integer, "erlang":"is_list"/1 => b_is_list,
-    "erlang":"is_map"/1 => b_is_map, "erlang":"is_number"/1 => b_is_number, "erlang":"is_pid"/1 => b_is_pid,
-    "erlang":"is_port"/1 => b_is_port, "erlang":"is_reference"/1 => b_is_reference, "erlang":"is_tuple"/1 => b_is_tuple,
-    "erlang":"is_record"/1 => b_is_record1, "erlang":"is_record"/2 => b_is_record2, "erlang":"is_record"/3 => b_is_record3,
-    "erlang":"element"/2 => b_element, "erlang":"setelement"/3 => b_setelement, "erlang":"tuple_size"/1 => b_tuple_size,
-    "erlang":"size"/1 => b_size, "erlang":"tuple_to_list"/1 => b_tuple_to_list, "erlang":"list_to_tuple"/1 => b_list_to_tuple,
-    "erlang":"make_tuple"/2 => b_make_tuple, "erlang":"append_element"/2 => b_append_element,
-    "erlang":"length"/1 => b_length, "erlang":"hd"/1 => b_hd, "erlang":"tl"/1 => b_tl,
-    "erlang":"++"/2 => b_append, "erlang":"--"/2 => b_subtract,
-    "erlang":"append"/2 => b_append, "erlang":"subtract"/2 => b_subtract,
-    "erlang":"atom_to_list"/1 => b_atom_to_list, "erlang":"atom_to_binary"/1 => b_atom_to_binary, "erlang":"atom_to_binary"/2 => b_atom_to_binary,
-    "erlang":"list_to_atom"/1 => b_list_to_atom, "erlang":"list_to_existing_atom"/1 => b_list_to_existing_atom,
-    "erlang":"binary_to_atom"/1 => b_binary_to_atom, "erlang":"binary_to_atom"/2 => b_binary_to_atom,
-    "erlang":"binary_to_existing_atom"/1 => b_binary_to_existing_atom, "erlang":"binary_to_existing_atom"/2 => b_binary_to_existing_atom,
-    "erlang":"integer_to_list"/1 => b_integer_to_list, "erlang":"integer_to_list"/2 => b_integer_to_list,
-    "erlang":"integer_to_binary"/1 => b_integer_to_binary, "erlang":"integer_to_binary"/2 => b_integer_to_binary,
-    "erlang":"list_to_integer"/1 => b_list_to_integer, "erlang":"list_to_integer"/2 => b_list_to_integer,
-    "erlang":"binary_to_integer"/1 => b_binary_to_integer, "erlang":"binary_to_integer"/2 => b_binary_to_integer,
-    "erlang":"float_to_list"/1 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/1 => crate::bif_apps::float_to_binary,
-    "erlang":"list_to_float"/1 => b_list_to_float, "erlang":"binary_to_float"/1 => b_binary_to_float,
-    "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size,
-    "erlang":"binary_to_list"/1 => b_binary_to_list, "erlang":"binary_to_list"/3 => b_binary_to_list,
-    "binary":"list_to_bin"/1 => b_list_to_binary,
-    "erlang":"list_to_binary"/1 => b_list_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
-    "erlang":"iolist_size"/1 => crate::bulk::iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
-    "erlang":"split_binary"/2 => b_split_binary,
-    "erlang":"map_size"/1 => b_map_size, "erlang":"map_get"/2 => b_map_get, "erlang":"is_map_key"/2 => b_is_map_key,
-    "erlang":"self"/0 => b_self, "erlang":"node"/0 => b_node0, "erlang":"node"/1 => b_node1, "erlang":"make_ref"/0 => b_make_ref,
-    "erlang":"link"/1 => b_link, "erlang":"unlink"/1 => b_unlink, "erlang":"monitor"/2 => b_monitor,
-    "erlang":"demonitor"/1 => b_demonitor, "erlang":"demonitor"/2 => b_demonitor,
-    "erlang":"exit"/1 => b_exit1, "erlang":"exit"/2 => b_exit2, "erlang":"error"/1 => b_error, "erlang":"throw"/1 => b_throw,
-    "erlang":"process_flag"/2 => b_process_flag, "erlang":"is_process_alive"/1 => crate::process_request::is_process_alive_sync,
-    "erlang":"register"/2 => b_register, "erlang":"unregister"/1 => b_unregister, "erlang":"whereis"/1 => b_whereis,
-    "erlang":"registered"/0 => b_registered, "erlang":"processes"/0 => b_processes,
-    "erlang":"send"/2 => b_send, "erlang":"send"/3 => b_send, "erlang":"!"/2 => b_send,
-    "erlang":"alias"/0 => b_alias, "erlang":"alias"/1 => b_alias, "erlang":"unalias"/1 => b_unalias,
-    "erlang":"send_after"/3 => b_send_after, "erlang":"start_timer"/3 => b_start_timer,
-    "erlang":"cancel_timer"/1 => b_cancel_timer, "erlang":"read_timer"/1 => b_read_timer,
-    "erlang":"monotonic_time"/0 => b_monotonic_time, "erlang":"monotonic_time"/1 => b_monotonic_time,
-    "erlang":"system_time"/0 => b_system_time, "erlang":"system_time"/1 => b_system_time, "os":"system_time"/1 => b_system_time,
-    "erlang":"timestamp"/0 => b_timestamp, "erlang":"unique_integer"/0 => b_unique_integer, "erlang":"unique_integer"/1 => b_unique_integer,
-    "erlang":"phash2"/1 => crate::otp_hash::phash2, "erlang":"phash2"/2 => crate::otp_hash::phash2,
-    "erlang":"garbage_collect"/0 => b_garbage_collect, "erlang":"yield"/0 => b_yield,
-    "erlang":"hibernate"/3 => crate::exports::hibernate,
-    "erlang":"process_info"/2 => crate::process_request::process_info,
-    "erlang":"put"/2 => b_put, "erlang":"get"/1 => b_get1, "erlang":"get"/0 => b_get0, "erlang":"get_keys"/0 => b_get_keys,
-    "erlang":"erase"/1 => b_erase1, "erlang":"erase"/0 => b_erase0,
-    "erlang":"open_port"/2 => b_open_port, "erlang":"port_command"/2 => b_port_command,
-    "erlang":"port_command"/3 => b_port_command, "erlang":"port_control"/3 => b_port_control,
-    "erlang":"port_info"/1 => b_port_info, "erlang":"port_info"/2 => b_port_info,
-    "erlang":"port_close"/1 => b_port_close, "erlang":"port_connect"/2 => b_port_connect,
-    "maps":"get"/2 => b_maps_get, "maps":"get"/3 => b_maps_get, "maps":"find"/2 => b_maps_find, "maps":"is_key"/2 => b_is_map_key,
-    "maps":"put"/3 => b_maps_put, "maps":"update"/3 => b_maps_update, "maps":"remove"/2 => b_maps_remove, "maps":"take"/2 => b_maps_take,
-    "maps":"keys"/1 => b_maps_keys, "maps":"values"/1 => b_maps_values, "maps":"to_list"/1 => b_maps_to_list,
-    "maps":"from_list"/1 => b_maps_from_list, "maps":"new"/0 => b_maps_new, "maps":"merge"/2 => b_maps_merge, "maps":"size"/1 => b_map_size,
-    "lists":"reverse"/1 => b_reverse1, "lists":"reverse"/2 => b_reverse2, "lists":"member"/2 => b_member,
-    "lists":"keyfind"/3 => b_keyfind, "lists":"keymember"/3 => b_keymember, "lists":"keysearch"/3 => b_keysearch,
-    "records":"get"/2 => b_records_get, "records":"get_module"/1 => b_records_get_module, "records":"get_name"/1 => b_records_get_name,
-    "records":"is_exported"/1 => b_records_is_exported, "records":"get_field_names"/1 => b_records_get_field_names,
-    "records":"update"/4 => b_records_update, "records":"create"/4 => b_records_create,
-    "code":"coverage_support"/0 => crate::code_reg::coverage_support,
-    "code":"get_coverage_mode"/0 => crate::code_reg::coverage_mode,
-    "code":"get_coverage_mode"/1 => crate::code_reg::coverage_mode,
-    "code":"set_coverage_mode"/1 => crate::code_reg::set_coverage_mode,
-    "code":"get_coverage"/2 => crate::code_reg::coverage_unavailable,
-    "code":"reset_coverage"/1 => crate::code_reg::coverage_unavailable,
-    "code":"get_debug_info"/1 => crate::code_reg::coverage_mode,
-    "erlang":"loaded"/0 => crate::code_reg::loaded,
-    "erlang":"pre_loaded"/0 => crate::code_reg::pre_loaded,
-    "erts_internal":"beamfile_chunk"/2 => crate::code_reg::beamfile_chunk,
-    "erts_internal":"beamfile_module_md5"/1 => crate::code_reg::beamfile_module_md5,
-    "erlang":"nif_error"/1 => b_nif_error, "erlang":"nif_error"/2 => b_nif_error,
-    "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
-    "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
-    "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
-    "erlang":"system_info"/1 => b_system_info, "erlang":"memory"/0 => b_memory0, "erlang":"memory"/1 => b_memory1, "binary":"copy"/1 => crate::bulk::binary_copy, "binary":"copy"/2 => crate::bulk::binary_copy,
-    "erlang":"raise"/3 => b_raise,
-    "erlang":"get_module_info"/1 => b_get_module_info, "erlang":"get_module_info"/2 => b_get_module_info,
-    "erlang":"spawn"/1 => crate::exports::b_spawn, "erlang":"spawn"/2 => crate::exports::b_spawn,
-    "erlang":"spawn"/3 => crate::exports::b_spawn, "erlang":"spawn"/4 => crate::exports::b_spawn,
-    "erlang":"spawn_link"/1 => crate::exports::b_spawn_link, "erlang":"spawn_link"/2 => crate::exports::b_spawn_link,
-    "erlang":"spawn_link"/3 => crate::exports::b_spawn_link, "erlang":"spawn_link"/4 => crate::exports::b_spawn_link,
-    "erlang":"spawn_monitor"/1 => crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/2 => crate::exports::b_spawn_monitor,
-    "erlang":"spawn_monitor"/3 => crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/4 => crate::exports::b_spawn_monitor,
-    "erlang":"spawn_opt"/2 => crate::exports::b_spawn_opt, "erlang":"spawn_opt"/3 => crate::exports::b_spawn_opt,
-    "erlang":"spawn_opt"/4 => crate::exports::b_spawn_opt, "erlang":"spawn_opt"/5 => crate::exports::b_spawn_opt,
-    "erlang":"function_exported"/3 => crate::exports::b_function_exported,
+    "erlang":"+"/2 => any b_add, "erlang":"-"/2 => any b_sub, "erlang":"*"/2 => any b_mul, "erlang":"/"/2 => any b_fdiv,
+    "erlang":"div"/2 => any b_div, "erlang":"rem"/2 => any b_rem, "erlang":"band"/2 => any b_band, "erlang":"bor"/2 => any b_bor,
+    "erlang":"bxor"/2 => any b_bxor, "erlang":"bsl"/2 => any b_bsl, "erlang":"bsr"/2 => any b_bsr, "erlang":"bnot"/1 => any b_bnot,
+    "erlang":"-"/1 => any b_neg, "erlang":"+"/1 => any b_plus1, "erlang":"abs"/1 => any b_abs, "erlang":"float"/1 => any b_float,
+    "erlang":"trunc"/1 => any b_trunc, "erlang":"round"/1 => any b_round, "erlang":"ceil"/1 => any b_ceil, "erlang":"floor"/1 => any b_floor,
+    "erlang":"max"/2 => any b_max, "erlang":"min"/2 => any b_min,
+    "erlang":"=="/2 => any b_eq, "erlang":"/="/2 => any b_ne, "erlang":"=:="/2 => any b_eqx, "erlang":"=/="/2 => any b_nex,
+    "erlang":"<"/2 => any b_lt, "erlang":">"/2 => any b_gt, "erlang":"=<"/2 => any b_le, "erlang":">="/2 => any b_ge,
+    "erlang":"not"/1 => any b_not, "erlang":"and"/2 => any b_and, "erlang":"or"/2 => any b_or, "erlang":"xor"/2 => any b_xor,
+    "erlang":"is_atom"/1 => any b_is_atom, "erlang":"is_binary"/1 => any b_is_binary, "erlang":"is_bitstring"/1 => any b_is_bitstring,
+    "erlang":"is_boolean"/1 => any b_is_boolean, "erlang":"is_float"/1 => any b_is_float, "erlang":"is_function"/1 => any b_is_function,
+    "erlang":"is_function"/2 => any b_is_function2, "erlang":"is_integer"/1 => any b_is_integer, "erlang":"is_list"/1 => any b_is_list,
+    "erlang":"is_map"/1 => any b_is_map, "erlang":"is_number"/1 => any b_is_number, "erlang":"is_pid"/1 => any b_is_pid,
+    "erlang":"is_port"/1 => any b_is_port, "erlang":"is_reference"/1 => any b_is_reference, "erlang":"is_tuple"/1 => any b_is_tuple,
+    "erlang":"is_record"/1 => any b_is_record1, "erlang":"is_record"/2 => any b_is_record2, "erlang":"is_record"/3 => any b_is_record3,
+    "erlang":"element"/2 => any b_element, "erlang":"setelement"/3 => any b_setelement, "erlang":"tuple_size"/1 => any b_tuple_size,
+    "erlang":"size"/1 => any b_size, "erlang":"tuple_to_list"/1 => any b_tuple_to_list, "erlang":"list_to_tuple"/1 => any b_list_to_tuple,
+    "erlang":"make_tuple"/2 => any b_make_tuple, "erlang":"append_element"/2 => any b_append_element,
+    "erlang":"length"/1 => any b_length, "erlang":"hd"/1 => any b_hd, "erlang":"tl"/1 => any b_tl,
+    "erlang":"++"/2 => any b_append, "erlang":"--"/2 => any b_subtract,
+    "erlang":"append"/2 => any b_append, "erlang":"subtract"/2 => any b_subtract,
+    "erlang":"atom_to_list"/1 => any b_atom_to_list, "erlang":"atom_to_binary"/1 => any b_atom_to_binary, "erlang":"atom_to_binary"/2 => any b_atom_to_binary,
+    "erlang":"list_to_atom"/1 => any b_list_to_atom, "erlang":"list_to_existing_atom"/1 => any b_list_to_existing_atom,
+    "erlang":"binary_to_atom"/1 => any b_binary_to_atom, "erlang":"binary_to_atom"/2 => any b_binary_to_atom,
+    "erlang":"binary_to_existing_atom"/1 => any b_binary_to_existing_atom, "erlang":"binary_to_existing_atom"/2 => any b_binary_to_existing_atom,
+    "erlang":"integer_to_list"/1 => any b_integer_to_list, "erlang":"integer_to_list"/2 => any b_integer_to_list,
+    "erlang":"integer_to_binary"/1 => any b_integer_to_binary, "erlang":"integer_to_binary"/2 => any b_integer_to_binary,
+    "erlang":"list_to_integer"/1 => any b_list_to_integer, "erlang":"list_to_integer"/2 => any b_list_to_integer,
+    "erlang":"binary_to_integer"/1 => any b_binary_to_integer, "erlang":"binary_to_integer"/2 => any b_binary_to_integer,
+    "erlang":"float_to_list"/1 => any crate::bif_apps::float_to_list, "erlang":"float_to_binary"/1 => any crate::bif_apps::float_to_binary,
+    "erlang":"list_to_float"/1 => any b_list_to_float, "erlang":"binary_to_float"/1 => any b_binary_to_float,
+    "erlang":"byte_size"/1 => any b_byte_size, "erlang":"bit_size"/1 => any b_bit_size,
+    "erlang":"binary_to_list"/1 => any b_binary_to_list, "erlang":"binary_to_list"/3 => any b_binary_to_list,
+    "binary":"list_to_bin"/1 => any b_list_to_binary,
+    "erlang":"list_to_binary"/1 => any b_list_to_binary, "erlang":"iolist_to_binary"/1 => any b_iolist_to_binary,
+    "erlang":"iolist_size"/1 => any crate::bulk::iolist_size, "erlang":"binary_part"/2 => any b_binary_part, "erlang":"binary_part"/3 => any b_binary_part,
+    "erlang":"split_binary"/2 => any b_split_binary,
+    "erlang":"map_size"/1 => any b_map_size, "erlang":"map_get"/2 => any b_map_get, "erlang":"is_map_key"/2 => any b_is_map_key,
+    "erlang":"self"/0 => any b_self, "erlang":"node"/0 => any b_node0, "erlang":"node"/1 => any b_node1, "erlang":"make_ref"/0 => any b_make_ref,
+    "erlang":"link"/1 => any b_link, "erlang":"unlink"/1 => any b_unlink, "erlang":"monitor"/2 => any b_monitor,
+    "erlang":"demonitor"/1 => any b_demonitor, "erlang":"demonitor"/2 => any b_demonitor,
+    "erlang":"exit"/1 => any b_exit1, "erlang":"exit"/2 => any b_exit2, "erlang":"error"/1 => any b_error, "erlang":"throw"/1 => any b_throw,
+    "erlang":"process_flag"/2 => any b_process_flag, "erlang":"is_process_alive"/1 => any crate::process_request::is_process_alive_sync,
+    "erlang":"register"/2 => any b_register, "erlang":"unregister"/1 => any b_unregister, "erlang":"whereis"/1 => any b_whereis,
+    "erlang":"registered"/0 => any b_registered, "erlang":"processes"/0 => any b_processes,
+    "erlang":"send"/2 => any b_send, "erlang":"send"/3 => any b_send, "erlang":"!"/2 => any b_send,
+    "erlang":"alias"/0 => any b_alias, "erlang":"alias"/1 => any b_alias, "erlang":"unalias"/1 => any b_unalias,
+    "erlang":"send_after"/3 => any b_send_after, "erlang":"start_timer"/3 => any b_start_timer,
+    "erlang":"cancel_timer"/1 => any b_cancel_timer, "erlang":"read_timer"/1 => any b_read_timer,
+    "erlang":"monotonic_time"/0 => any b_monotonic_time, "erlang":"monotonic_time"/1 => any b_monotonic_time,
+    "erlang":"system_time"/0 => any b_system_time, "erlang":"system_time"/1 => any b_system_time, "os":"system_time"/1 => any b_system_time,
+    "erlang":"timestamp"/0 => any b_timestamp, "erlang":"unique_integer"/0 => any b_unique_integer, "erlang":"unique_integer"/1 => any b_unique_integer,
+    "erlang":"phash2"/1 => any crate::otp_hash::phash2, "erlang":"phash2"/2 => any crate::otp_hash::phash2,
+    "erlang":"garbage_collect"/0 => any b_garbage_collect, "erlang":"yield"/0 => any b_yield,
+    "erlang":"hibernate"/3 => any crate::exports::hibernate,
+    "erlang":"process_info"/2 => any crate::process_request::process_info,
+    "erlang":"put"/2 => any b_put, "erlang":"get"/1 => any b_get1, "erlang":"get"/0 => any b_get0, "erlang":"get_keys"/0 => any b_get_keys,
+    "erlang":"erase"/1 => any b_erase1, "erlang":"erase"/0 => any b_erase0,
+    "erlang":"open_port"/2 => root b_open_port, "erlang":"port_command"/2 => root b_port_command,
+    "erlang":"port_command"/3 => root b_port_command, "erlang":"port_control"/3 => root b_port_control,
+    "erlang":"port_info"/1 => root b_port_info, "erlang":"port_info"/2 => root b_port_info,
+    "erlang":"port_close"/1 => root b_port_close, "erlang":"port_connect"/2 => root b_port_connect,
+    "maps":"get"/2 => any b_maps_get, "maps":"get"/3 => any b_maps_get, "maps":"find"/2 => any b_maps_find, "maps":"is_key"/2 => any b_is_map_key,
+    "maps":"put"/3 => any b_maps_put, "maps":"update"/3 => any b_maps_update, "maps":"remove"/2 => any b_maps_remove, "maps":"take"/2 => any b_maps_take,
+    "maps":"keys"/1 => any b_maps_keys, "maps":"values"/1 => any b_maps_values, "maps":"to_list"/1 => any b_maps_to_list,
+    "maps":"from_list"/1 => any b_maps_from_list, "maps":"new"/0 => any b_maps_new, "maps":"merge"/2 => any b_maps_merge, "maps":"size"/1 => any b_map_size,
+    "lists":"reverse"/1 => any b_reverse1, "lists":"reverse"/2 => any b_reverse2, "lists":"member"/2 => any b_member,
+    "lists":"keyfind"/3 => any b_keyfind, "lists":"keymember"/3 => any b_keymember, "lists":"keysearch"/3 => any b_keysearch,
+    "records":"get"/2 => any b_records_get, "records":"get_module"/1 => any b_records_get_module, "records":"get_name"/1 => any b_records_get_name,
+    "records":"is_exported"/1 => any b_records_is_exported, "records":"get_field_names"/1 => any b_records_get_field_names,
+    "records":"update"/4 => any b_records_update, "records":"create"/4 => any b_records_create,
+    "code":"coverage_support"/0 => root crate::code_reg::coverage_support,
+    "code":"get_coverage_mode"/0 => root crate::code_reg::coverage_mode,
+    "code":"get_coverage_mode"/1 => root crate::code_reg::coverage_mode,
+    "code":"set_coverage_mode"/1 => root crate::code_reg::set_coverage_mode,
+    "code":"get_coverage"/2 => root crate::code_reg::coverage_unavailable,
+    "code":"reset_coverage"/1 => root crate::code_reg::coverage_unavailable,
+    "code":"get_debug_info"/1 => root crate::code_reg::coverage_mode,
+    "erlang":"loaded"/0 => root crate::code_reg::loaded,
+    "erlang":"pre_loaded"/0 => root crate::code_reg::pre_loaded,
+    "erts_internal":"beamfile_chunk"/2 => root crate::code_reg::beamfile_chunk,
+    "erts_internal":"beamfile_module_md5"/1 => root crate::code_reg::beamfile_module_md5,
+    "erlang":"nif_error"/1 => any b_nif_error, "erlang":"nif_error"/2 => any b_nif_error,
+    "erlang":"display"/1 => root b_display, "os":"getenv"/1 => root b_os_getenv,
+    "erlang":"halt"/0 => root b_halt, "erlang":"halt"/1 => root b_halt, "erlang":"halt"/2 => root b_halt,
+    "erlang":"display_string"/1 => root b_display_string, "erlang":"display_string"/2 => root b_display_string,
+    "erlang":"system_info"/1 => any b_system_info, "erlang":"memory"/0 => root b_memory0, "erlang":"memory"/1 => root b_memory1, "binary":"copy"/1 => any crate::bulk::binary_copy, "binary":"copy"/2 => any crate::bulk::binary_copy,
+    "erlang":"raise"/3 => any b_raise,
+    "erlang":"get_module_info"/1 => any b_get_module_info, "erlang":"get_module_info"/2 => any b_get_module_info,
+    "erlang":"spawn"/1 => any crate::exports::b_spawn, "erlang":"spawn"/2 => any crate::exports::b_spawn,
+    "erlang":"spawn"/3 => any crate::exports::b_spawn, "erlang":"spawn"/4 => any crate::exports::b_spawn,
+    "erlang":"spawn_link"/1 => any crate::exports::b_spawn_link, "erlang":"spawn_link"/2 => any crate::exports::b_spawn_link,
+    "erlang":"spawn_link"/3 => any crate::exports::b_spawn_link, "erlang":"spawn_link"/4 => any crate::exports::b_spawn_link,
+    "erlang":"spawn_monitor"/1 => any crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/2 => any crate::exports::b_spawn_monitor,
+    "erlang":"spawn_monitor"/3 => any crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/4 => any crate::exports::b_spawn_monitor,
+    "erlang":"spawn_opt"/2 => any crate::exports::b_spawn_opt, "erlang":"spawn_opt"/3 => any crate::exports::b_spawn_opt,
+    "erlang":"spawn_opt"/4 => any crate::exports::b_spawn_opt, "erlang":"spawn_opt"/5 => any crate::exports::b_spawn_opt,
+    "erlang":"function_exported"/3 => any crate::exports::b_function_exported,
     // ---- Track 6D: runtime library BIFs (`bif_ext`) ----
-    "erlang":"match_spec_test"/3 => crate::bif_ext::erlang_match_spec_test,
-    "erts_internal":"ets_lookup_binary_info"/2 => crate::bif_ext::erts_internal_ets_lookup_binary_info,
-    "erts_internal":"ets_raw_first"/1 => crate::bif_ext::ets_first, "erts_internal":"ets_raw_next"/2 => crate::bif_ext::ets_next,
-    "erts_internal":"ets_super_user"/1 => crate::bif_ext::erts_internal_ets_super_user,
-    "persistent_term":"get"/1 => crate::bif_ext::pt_get, "persistent_term":"get"/2 => crate::bif_ext::pt_get,
-    "persistent_term":"get"/0 => crate::bif_ext::pt_get_all, "persistent_term":"put"/2 => crate::bif_ext::pt_put, "persistent_term":"erase"/1 => crate::bif_ext::pt_erase,
-    "persistent_term":"info"/0 => crate::bif_ext::pt_info, "atomics":"new"/2 => crate::bif_ext::atomics_new, "atomics":"get"/2 => crate::bif_ext::atomics_get,
-    "atomics":"put"/3 => crate::bif_ext::atomics_put, "atomics":"add"/3 => crate::bif_ext::atomics_add, "atomics":"add_get"/3 => crate::bif_ext::atomics_add_get,
-    "atomics":"sub"/3 => crate::bif_ext::atomics_sub, "atomics":"sub_get"/3 => crate::bif_ext::atomics_sub_get, "atomics":"exchange"/3 => crate::bif_ext::atomics_exchange,
-    "atomics":"compare_exchange"/4 => crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => crate::bif_ext::atomics_info,
-    "erlang":"term_to_binary"/1 => crate::bif_ext::term_to_binary,
-    "erlang":"term_to_binary"/2 => crate::bif_ext::term_to_binary, "erlang":"binary_to_term"/1 => crate::bif_ext::binary_to_term, "erlang":"binary_to_term"/2 => crate::bif_ext::binary_to_term,
-    "erlang":"error"/2 => b_error, "erlang":"error"/3 => b_error, "erlang":"list_to_bitstring"/1 => crate::bulk::list_to_bitstring,
-    "binary":"split"/2 => crate::bif_ext::binary_split, "binary":"split"/3 => crate::bif_ext::binary_split, "binary":"match"/2 => crate::bif_ext::binary_match, "binary":"compile_pattern"/1 => crate::bif_ext::binary_compile_pattern,
-    "erts_internal":"map_next"/3 => crate::bif_ext::erts_internal_map_next, "erts_internal":"cmp_term"/2 => crate::bif_ext::erts_internal_cmp_term,
-    "binary":"match"/3 => crate::bif_ext::binary_match, "binary":"matches"/2 => crate::bif_ext::binary_matches, "binary":"matches"/3 => crate::bif_ext::binary_matches,
-    "binary":"replace"/3 => crate::bif_ext::binary_replace, "binary":"replace"/4 => crate::bif_ext::binary_replace, "binary":"part"/2 => crate::bif_ext::binary_part,
-    "binary":"part"/3 => crate::bif_ext::binary_part, "binary":"at"/2 => crate::bif_ext::binary_at, "binary":"first"/1 => crate::bif_ext::binary_first,
-    "binary":"last"/1 => crate::bif_ext::binary_last, "binary":"longest_common_prefix"/1 => crate::bif_ext::binary_longest_common_prefix, "binary":"longest_common_suffix"/1 => crate::bif_ext::binary_longest_common_suffix,
-    "binary":"encode_unsigned"/1 => crate::bif_ext::binary_encode_unsigned, "binary":"encode_unsigned"/2 => crate::bif_ext::binary_encode_unsigned, "binary":"decode_unsigned"/1 => crate::bif_ext::binary_decode_unsigned,
-    "binary":"decode_unsigned"/2 => crate::bif_ext::binary_decode_unsigned, "binary":"bin_to_list"/1 => crate::bif_ext::binary_bin_to_list, "binary":"bin_to_list"/2 => crate::bif_ext::binary_bin_to_list,
-    "binary":"bin_to_list"/3 => crate::bif_ext::binary_bin_to_list, "os":"getenv"/0 => crate::bif_ext::os_getenv0, "os":"getenv"/2 => crate::bif_ext::os_getenv,
-    "os":"putenv"/2 => crate::bif_ext::os_putenv, "os":"unsetenv"/1 => crate::bif_ext::os_unsetenv, "os":"getpid"/0 => crate::bif_ext::os_getpid,
-    "os":"type"/0 => crate::bif_ext::os_type, "math":"floor"/1 => crate::bif_ext::math_floor, "math":"ceil"/1 => crate::bif_ext::math_ceil,
-    "math":"exp"/1 => crate::bif_ext::math_exp, "math":"sin"/1 => crate::bif_ext::math_sin, "math":"cos"/1 => crate::bif_ext::math_cos,
-    "math":"tan"/1 => crate::bif_ext::math_tan, "math":"asin"/1 => crate::bif_ext::math_asin, "math":"acos"/1 => crate::bif_ext::math_acos,
-    "math":"atan"/1 => crate::bif_ext::math_atan, "math":"sinh"/1 => crate::bif_ext::math_sinh, "math":"cosh"/1 => crate::bif_ext::math_cosh,
-    "math":"tanh"/1 => crate::bif_ext::math_tanh, "math":"asinh"/1 => crate::bif_ext::math_asinh, "math":"acosh"/1 => crate::bif_ext::math_acosh,
-    "math":"atanh"/1 => crate::bif_ext::math_atanh, "math":"erf"/1 => crate::bif_ext::math_erf, "math":"erfc"/1 => crate::bif_ext::math_erfc,
-    "math":"log"/1 => crate::bif_ext::math_log, "math":"log2"/1 => crate::bif_ext::math_log2, "math":"log10"/1 => crate::bif_ext::math_log10,
-    "math":"sqrt"/1 => crate::bif_ext::math_sqrt, "math":"pow"/2 => crate::bif_ext::math_pow, "math":"atan2"/2 => crate::bif_ext::math_atan2,
-    "math":"fmod"/2 => crate::bif_ext::math_fmod, "math":"pi"/0 => crate::bif_ext::math_pi, "math":"tau"/0 => crate::bif_ext::math_tau,
-    "unicode":"characters_to_list"/1 => crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_list"/2 => crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_binary"/1 => crate::bif_ext::unicode_characters_to_binary,
-    "unicode":"characters_to_binary"/2 => crate::bif_ext::unicode_characters_to_binary, "unicode":"characters_to_binary"/3 => crate::bif_ext::unicode_characters_to_binary,
-    "os":"system_time"/0 => b_system_time, "os":"timestamp"/0 => b_timestamp,
+    "erlang":"match_spec_test"/3 => root crate::bif_ext::erlang_match_spec_test,
+    "erts_internal":"ets_lookup_binary_info"/2 => root crate::bif_ext::erts_internal_ets_lookup_binary_info,
+    "erts_internal":"ets_raw_first"/1 => any crate::bif_ext::ets_first, "erts_internal":"ets_raw_next"/2 => any crate::bif_ext::ets_next,
+    "erts_internal":"ets_super_user"/1 => root crate::bif_ext::erts_internal_ets_super_user,
+    "persistent_term":"get"/1 => any crate::bif_ext::pt_get, "persistent_term":"get"/2 => any crate::bif_ext::pt_get,
+    "persistent_term":"get"/0 => any crate::bif_ext::pt_get_all, "persistent_term":"put"/2 => any crate::bif_ext::pt_put, "persistent_term":"erase"/1 => any crate::bif_ext::pt_erase,
+    "persistent_term":"info"/0 => any crate::bif_ext::pt_info, "atomics":"new"/2 => any crate::bif_ext::atomics_new, "atomics":"get"/2 => any crate::bif_ext::atomics_get,
+    "atomics":"put"/3 => any crate::bif_ext::atomics_put, "atomics":"add"/3 => any crate::bif_ext::atomics_add, "atomics":"add_get"/3 => any crate::bif_ext::atomics_add_get,
+    "atomics":"sub"/3 => any crate::bif_ext::atomics_sub, "atomics":"sub_get"/3 => any crate::bif_ext::atomics_sub_get, "atomics":"exchange"/3 => any crate::bif_ext::atomics_exchange,
+    "atomics":"compare_exchange"/4 => any crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => any crate::bif_ext::atomics_info,
+    "erlang":"term_to_binary"/1 => any crate::bif_ext::term_to_binary,
+    "erlang":"term_to_binary"/2 => any crate::bif_ext::term_to_binary, "erlang":"binary_to_term"/1 => any crate::bif_ext::binary_to_term, "erlang":"binary_to_term"/2 => any crate::bif_ext::binary_to_term,
+    "erlang":"error"/2 => any b_error, "erlang":"error"/3 => any b_error, "erlang":"list_to_bitstring"/1 => any crate::bulk::list_to_bitstring,
+    "binary":"split"/2 => any crate::bif_ext::binary_split, "binary":"split"/3 => any crate::bif_ext::binary_split, "binary":"match"/2 => any crate::bif_ext::binary_match, "binary":"compile_pattern"/1 => any crate::bif_ext::binary_compile_pattern,
+    "erts_internal":"map_next"/3 => any crate::bif_ext::erts_internal_map_next, "erts_internal":"cmp_term"/2 => any crate::bif_ext::erts_internal_cmp_term,
+    "binary":"match"/3 => any crate::bif_ext::binary_match, "binary":"matches"/2 => any crate::bif_ext::binary_matches, "binary":"matches"/3 => any crate::bif_ext::binary_matches,
+    "binary":"replace"/3 => any crate::bif_ext::binary_replace, "binary":"replace"/4 => any crate::bif_ext::binary_replace, "binary":"part"/2 => any crate::bif_ext::binary_part,
+    "binary":"part"/3 => any crate::bif_ext::binary_part, "binary":"at"/2 => any crate::bif_ext::binary_at, "binary":"first"/1 => any crate::bif_ext::binary_first,
+    "binary":"last"/1 => any crate::bif_ext::binary_last, "binary":"longest_common_prefix"/1 => any crate::bif_ext::binary_longest_common_prefix, "binary":"longest_common_suffix"/1 => any crate::bif_ext::binary_longest_common_suffix,
+    "binary":"encode_unsigned"/1 => any crate::bif_ext::binary_encode_unsigned, "binary":"encode_unsigned"/2 => any crate::bif_ext::binary_encode_unsigned, "binary":"decode_unsigned"/1 => any crate::bif_ext::binary_decode_unsigned,
+    "binary":"decode_unsigned"/2 => any crate::bif_ext::binary_decode_unsigned, "binary":"bin_to_list"/1 => any crate::bif_ext::binary_bin_to_list, "binary":"bin_to_list"/2 => any crate::bif_ext::binary_bin_to_list,
+    "binary":"bin_to_list"/3 => any crate::bif_ext::binary_bin_to_list, "os":"getenv"/0 => root crate::bif_ext::os_getenv0, "os":"getenv"/2 => root crate::bif_ext::os_getenv,
+    "os":"putenv"/2 => root crate::bif_ext::os_putenv, "os":"unsetenv"/1 => root crate::bif_ext::os_unsetenv, "os":"getpid"/0 => root crate::bif_ext::os_getpid,
+    "os":"type"/0 => any crate::bif_ext::os_type, "math":"floor"/1 => any crate::bif_ext::math_floor, "math":"ceil"/1 => any crate::bif_ext::math_ceil,
+    "math":"exp"/1 => any crate::bif_ext::math_exp, "math":"sin"/1 => any crate::bif_ext::math_sin, "math":"cos"/1 => any crate::bif_ext::math_cos,
+    "math":"tan"/1 => any crate::bif_ext::math_tan, "math":"asin"/1 => any crate::bif_ext::math_asin, "math":"acos"/1 => any crate::bif_ext::math_acos,
+    "math":"atan"/1 => any crate::bif_ext::math_atan, "math":"sinh"/1 => any crate::bif_ext::math_sinh, "math":"cosh"/1 => any crate::bif_ext::math_cosh,
+    "math":"tanh"/1 => any crate::bif_ext::math_tanh, "math":"asinh"/1 => any crate::bif_ext::math_asinh, "math":"acosh"/1 => any crate::bif_ext::math_acosh,
+    "math":"atanh"/1 => any crate::bif_ext::math_atanh, "math":"erf"/1 => any crate::bif_ext::math_erf, "math":"erfc"/1 => any crate::bif_ext::math_erfc,
+    "math":"log"/1 => any crate::bif_ext::math_log, "math":"log2"/1 => any crate::bif_ext::math_log2, "math":"log10"/1 => any crate::bif_ext::math_log10,
+    "math":"sqrt"/1 => any crate::bif_ext::math_sqrt, "math":"pow"/2 => any crate::bif_ext::math_pow, "math":"atan2"/2 => any crate::bif_ext::math_atan2,
+    "math":"fmod"/2 => any crate::bif_ext::math_fmod, "math":"pi"/0 => any crate::bif_ext::math_pi, "math":"tau"/0 => any crate::bif_ext::math_tau,
+    "unicode":"characters_to_list"/1 => any crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_list"/2 => any crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_binary"/1 => any crate::bif_ext::unicode_characters_to_binary,
+    "unicode":"characters_to_binary"/2 => any crate::bif_ext::unicode_characters_to_binary, "unicode":"characters_to_binary"/3 => any crate::bif_ext::unicode_characters_to_binary,
+    "os":"system_time"/0 => any b_system_time, "os":"timestamp"/0 => any b_timestamp,
     // ---- Track 8A: `re` (pure-Rust regex), group leaders and the `user` I/O server ----
-    // `re` is a BIF family (`crate::re::BIF_FAMILY`), linked only when the program needs it.
-    "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::process_request::group_leader_sync,
-    "net_kernel":"dflag_unicode_io"/1 => crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => crate::stdio::printable_range,
+    // `re` is a BIF family (`RE_FAMILY`), linked only when the program needs it.
+    "erlang":"group_leader"/0 => any crate::stdio::group_leader0, "erlang":"group_leader"/2 => any crate::process_request::group_leader_sync,
+    "net_kernel":"dflag_unicode_io"/1 => any crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => any crate::stdio::printable_range,
     // ---- Track 11A: BIFs popular apps need (`bif_apps`, `packet`) ----
-    "erlang":"float_to_list"/2 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/2 => crate::bif_apps::float_to_binary,
-    "erlang":"convert_time_unit"/3 => crate::bif_apps::convert_time_unit,
-    "erlang":"time_offset"/0 => crate::bif_apps::time_offset, "erlang":"time_offset"/1 => crate::bif_apps::time_offset,
-    "erlang":"universaltime"/0 => crate::bif_apps::universaltime, "erlang":"localtime"/0 => crate::bif_apps::localtime,
-    "erlang":"universaltime_to_localtime"/1 => crate::bif_apps::universaltime_to_localtime,
-    "erlang":"localtime_to_universaltime"/1 => crate::bif_apps::localtime_to_universaltime,
-    "erlang":"localtime_to_universaltime"/2 => crate::bif_apps::localtime_to_universaltime,
-    "erlang":"is_integer"/3 => crate::bif_apps::is_integer3,
-    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => crate::bif_apps::insert_element,
-    "maps":"from_keys"/2 => crate::bif_apps::maps_from_keys,
-    "erlang":"bitstring_to_list"/1 => crate::bif_apps::bitstring_to_list,
-    "binary":"referenced_byte_size"/1 => crate::bif_apps::referenced_byte_size,
-    "erlang":"term_to_iovec"/1 => crate::bif_apps::term_to_iovec, "erlang":"term_to_iovec"/2 => crate::bif_apps::term_to_iovec,
-    "erlang":"iolist_to_iovec"/1 => b_iolist_to_iovec,
-    "erlang":"external_size"/1 => crate::bif_apps::external_size, "erlang":"external_size"/2 => crate::bif_apps::external_size,
-    "erlang":"md5"/1 => crate::bif_apps::md5,
-    "erlang":"md5_init"/0 => crate::bif_apps::md5_init, "erlang":"md5_update"/2 => crate::bif_apps::md5_update,
-    "erlang":"md5_final"/1 => crate::bif_apps::md5_final,
-    "erlang":"crc32"/1 => crate::bif_apps::crc32, "erlang":"crc32"/2 => crate::bif_apps::crc32,
-    "erlang":"adler32"/1 => crate::bif_apps::adler32, "erlang":"adler32"/2 => crate::bif_apps::adler32,
-    "erlang":"crc32_combine"/3 => crate::bif_apps::crc32_combine,
-    "erlang":"adler32_combine"/3 => crate::bif_apps::adler32_combine,
-    "erlang":"is_builtin"/3 => crate::bif_apps::is_builtin, "erlang":"bump_reductions"/1 => crate::bif_apps::bump_reductions,
-    "erlang":"now"/0 => crate::bif_apps::now,
-    "error_logger":"warning_map"/0 => crate::bif_apps::warning_map,
-    "persistent_term":"put_new"/2 => crate::bif_ext::pt_put_new,
-    "erts_internal":"erase_persistent_terms"/0 => crate::bif_ext::pt_erase_all,
-    "records":"get_definition"/2 => crate::record::get_definition,
-    "erlang":"module_loaded"/1 => crate::code_reg::module_loaded, "erlang":"make_fun"/3 => crate::bif_apps::make_fun,
-    "erlang":"fun_info"/1 => crate::bif_apps::fun_info, "erlang":"fun_info"/2 => crate::bif_apps::fun_info,
-    "erlang":"fun_info_mfa"/1 => crate::bif_apps::fun_info_mfa, "erlang":"fun_to_list"/1 => crate::bif_apps::fun_to_list,
-    "erlang":"pid_to_list"/1 => crate::bif_apps::pid_to_list, "erlang":"port_to_list"/1 => crate::bif_apps::port_to_list,
-    "erlang":"ref_to_list"/1 => crate::bif_apps::ref_to_list, "erlang":"list_to_pid"/1 => crate::bif_apps::list_to_pid,
-    "erlang":"monitor"/3 => crate::bif_apps::monitor3,
-    "erlang":"cancel_timer"/2 => crate::bif_apps::cancel_timer2, "erlang":"read_timer"/2 => crate::bif_apps::read_timer2,
-    "erlang":"send_after"/4 => crate::bif_apps::send_after4, "erlang":"start_timer"/4 => crate::bif_apps::start_timer4,
-    "erlang":"monitor_node"/2 => crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => crate::bif_apps::monitor_node,
-    "erlang":"decode_packet"/3 => crate::packet::decode_packet,
-    "erlang":"make_tuple"/3 => b_make_tuple,
-    "erlang":"link"/2 => b_link, "erlang":"exit"/3 => b_exit2,
-    "erlang":"exit_signal"/2 => b_exit_signal, "erlang":"exit_signal"/3 => b_exit_signal,
-    "erlang":"date"/0 => crate::bif_apps::date, "erlang":"time"/0 => crate::bif_apps::time,
-    "erlang":"posixtime_to_universaltime"/1 => crate::bif_apps::posixtime_to_universaltime,
-    "erlang":"universaltime_to_posixtime"/1 => crate::bif_apps::universaltime_to_posixtime,
-    "os":"env"/0 => crate::bif_ext::os_env, "os":"perf_counter"/0 => b_monotonic_time,
-    "os":"set_signal"/2 => crate::os_signals::set_signal,
-    "unicode":"bin_is_7bit"/1 => crate::bif_apps::bin_is_7bit,
-    "erts_internal":"open_port"/2 => crate::port::internal_open_port,
-    "erts_internal":"port_close"/1 => crate::port::internal_close,
-    "erts_internal":"port_connect"/2 => crate::port::internal_connect,
-    "erts_internal":"port_command"/3 => crate::port::internal_command,
-    "erts_internal":"port_call"/3 => crate::port::internal_driver_request,
-    "erts_internal":"port_control"/3 => crate::port::internal_control,
-    "erts_internal":"port_info"/1 => crate::port::internal_info,
-    "erts_internal":"port_info"/2 => crate::port::internal_info,
-    "erts_internal":"atomics_new"/2 => crate::bif_ext::atomics_new_encoded,
-    "erts_internal":"counters_new"/1 => crate::bif_ext::counters_new_concurrent,
-    "erts_internal":"counters_add"/3 => crate::bif_ext::counters_add,
-    "erts_internal":"counters_get"/2 => crate::bif_ext::counters_get,
-    "erts_internal":"counters_info"/1 => crate::bif_ext::counters_info,
-    "erts_internal":"counters_put"/3 => crate::bif_ext::counters_put,
-    "erts_internal":"binary_to_integer"/2 => crate::bif_apps::binary_to_integer_small,
-    "erts_internal":"garbage_collect"/1 => internal_garbage_collect,
-    "erts_internal":"time_unit"/0 => crate::bif_apps::native_time_unit,
-    "erts_internal":"perf_counter_unit"/0 => crate::bif_apps::native_time_unit,
-    "erts_internal":"term_to_string"/2 => crate::bif_apps::term_to_string,
-    "erts_internal":"term_type"/1 => crate::bif_apps::term_type,
-    "erts_internal":"map_to_tuple_keys"/1 => crate::map::tuple_keys,
-    "erts_internal":"map_hashmap_children"/1 => crate::map::hashmap_children,
-    "erts_internal":"request_system_task"/3 => crate::process_request::request_system_task,
-    "erts_internal":"request_system_task"/4 => crate::process_request::request_system_task,
-    "erts_internal":"dirty_process_handle_signals"/1 => crate::process_request::dirty_process_handle_signals,
-    "erts_internal":"system_check"/1 => crate::scheduler_diag::system_check,
-    "erts_internal":"scheduler_wall_time"/1 => crate::scheduler_diag::set_wall_time,
-    "erts_internal":"processes_next"/1 => crate::scheduler::processes_next,
-    "erts_internal":"no_aux_work_threads"/0 => crate::scheduler::no_aux_work_threads,
-    "erts_internal":"suspend_process"/2 => crate::process_request::suspend_process,
-    "erlang":"suspend_process"/1 => b_suspend_process1,
-    "erlang":"resume_process"/1 => crate::process_request::resume_process,
-    "erlang":"spawn_request"/1 => crate::exports::erlang_spawn_request,
-    "erlang":"spawn_request"/2 => crate::exports::erlang_spawn_request,
-    "erlang":"spawn_request"/3 => crate::exports::erlang_spawn_request,
-    "erlang":"spawn_request"/4 => crate::exports::erlang_spawn_request,
-    "erlang":"spawn_request"/5 => crate::exports::erlang_spawn_request,
-    "erlang":"spawn_request_abandon"/1 => crate::exports::spawn_request_abandon,
-    "erts_internal":"spawn_request"/4 => crate::exports::spawn_request,
-    "erts_internal":"spawn_system_process"/3 => crate::exports::spawn_system_process,
-    "erlang":"phash"/2 => crate::otp_hash::phash,
-    "erlang":"process_info"/1 => crate::process_request::process_info,
-    "erts_internal":"group_leader"/2 => crate::process_request::group_leader,
-    "erts_internal":"group_leader"/3 => crate::process_request::group_leader,
-    "erts_internal":"is_process_alive"/2 => crate::process_request::is_process_alive,
-    "erts_internal":"process_flag"/3 => crate::process_request::process_flag,
-    "erts_internal":"process_display"/2 => crate::process_request::process_display,
-    "erts_internal":"is_system_process"/1 => crate::scheduler::is_system_process,
-    "erts_internal":"is_process_executing_dirty"/1 => crate::scheduler::is_process_executing_dirty,
-    "erts_internal":"list_to_integer"/2 => crate::bif_apps::list_to_integer_prefix,
-    "string":"list_to_float"/1 => crate::bif_apps::list_to_float_prefix,
-    "erlang":"list_to_port"/1 => crate::bif_apps::list_to_port, "erlang":"list_to_ref"/1 => crate::bif_apps::list_to_ref,
-    "erlang":"ports"/0 => crate::port::ports,
-    "erlang":"port_get_data"/1 => crate::port::get_data, "erlang":"port_set_data"/2 => crate::port::set_data,
+    "erlang":"float_to_list"/2 => any crate::bif_apps::float_to_list, "erlang":"float_to_binary"/2 => any crate::bif_apps::float_to_binary,
+    "erlang":"convert_time_unit"/3 => any crate::bif_apps::convert_time_unit,
+    "erlang":"time_offset"/0 => any crate::bif_apps::time_offset, "erlang":"time_offset"/1 => any crate::bif_apps::time_offset,
+    "erlang":"universaltime"/0 => any crate::bif_apps::universaltime, "erlang":"localtime"/0 => any crate::bif_apps::localtime,
+    "erlang":"universaltime_to_localtime"/1 => any crate::bif_apps::universaltime_to_localtime,
+    "erlang":"localtime_to_universaltime"/1 => any crate::bif_apps::localtime_to_universaltime,
+    "erlang":"localtime_to_universaltime"/2 => any crate::bif_apps::localtime_to_universaltime,
+    "erlang":"is_integer"/3 => any crate::bif_apps::is_integer3,
+    "erlang":"delete_element"/2 => any crate::bif_apps::delete_element, "erlang":"insert_element"/3 => any crate::bif_apps::insert_element,
+    "maps":"from_keys"/2 => any crate::bif_apps::maps_from_keys,
+    "erlang":"bitstring_to_list"/1 => any crate::bif_apps::bitstring_to_list,
+    "binary":"referenced_byte_size"/1 => any crate::bif_apps::referenced_byte_size,
+    "erlang":"term_to_iovec"/1 => any crate::bif_apps::term_to_iovec, "erlang":"term_to_iovec"/2 => any crate::bif_apps::term_to_iovec,
+    "erlang":"iolist_to_iovec"/1 => any b_iolist_to_iovec,
+    "erlang":"external_size"/1 => any crate::bif_apps::external_size, "erlang":"external_size"/2 => any crate::bif_apps::external_size,
+    "erlang":"md5"/1 => any crate::bif_apps::md5,
+    "erlang":"md5_init"/0 => any crate::bif_apps::md5_init, "erlang":"md5_update"/2 => any crate::bif_apps::md5_update,
+    "erlang":"md5_final"/1 => any crate::bif_apps::md5_final,
+    "erlang":"crc32"/1 => any crate::bif_apps::crc32, "erlang":"crc32"/2 => any crate::bif_apps::crc32,
+    "erlang":"adler32"/1 => any crate::bif_apps::adler32, "erlang":"adler32"/2 => any crate::bif_apps::adler32,
+    "erlang":"crc32_combine"/3 => any crate::bif_apps::crc32_combine,
+    "erlang":"adler32_combine"/3 => any crate::bif_apps::adler32_combine,
+    "erlang":"is_builtin"/3 => any crate::bif_apps::is_builtin, "erlang":"bump_reductions"/1 => any crate::bif_apps::bump_reductions,
+    "erlang":"now"/0 => any crate::bif_apps::now,
+    "error_logger":"warning_map"/0 => any crate::bif_apps::warning_map,
+    "persistent_term":"put_new"/2 => any crate::bif_ext::pt_put_new,
+    "erts_internal":"erase_persistent_terms"/0 => root crate::bif_ext::pt_erase_all,
+    "records":"get_definition"/2 => any crate::record::get_definition,
+    "erlang":"module_loaded"/1 => any crate::code_reg::module_loaded, "erlang":"make_fun"/3 => any crate::bif_apps::make_fun,
+    "erlang":"fun_info"/1 => any crate::bif_apps::fun_info, "erlang":"fun_info"/2 => any crate::bif_apps::fun_info,
+    "erlang":"fun_info_mfa"/1 => any crate::bif_apps::fun_info_mfa, "erlang":"fun_to_list"/1 => any crate::bif_apps::fun_to_list,
+    "erlang":"pid_to_list"/1 => any crate::bif_apps::pid_to_list, "erlang":"port_to_list"/1 => root crate::bif_apps::port_to_list,
+    "erlang":"ref_to_list"/1 => any crate::bif_apps::ref_to_list, "erlang":"list_to_pid"/1 => root crate::bif_apps::list_to_pid,
+    "erlang":"monitor"/3 => any crate::bif_apps::monitor3,
+    "erlang":"cancel_timer"/2 => any crate::bif_apps::cancel_timer2, "erlang":"read_timer"/2 => any crate::bif_apps::read_timer2,
+    "erlang":"send_after"/4 => any crate::bif_apps::send_after4, "erlang":"start_timer"/4 => any crate::bif_apps::start_timer4,
+    "erlang":"monitor_node"/2 => root crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => root crate::bif_apps::monitor_node,
+    "erlang":"decode_packet"/3 => root crate::packet::decode_packet,
+    "erlang":"make_tuple"/3 => any b_make_tuple,
+    "erlang":"link"/2 => any b_link, "erlang":"exit"/3 => any b_exit2,
+    "erlang":"exit_signal"/2 => any b_exit_signal, "erlang":"exit_signal"/3 => any b_exit_signal,
+    "erlang":"date"/0 => any crate::bif_apps::date, "erlang":"time"/0 => any crate::bif_apps::time,
+    "erlang":"posixtime_to_universaltime"/1 => any crate::bif_apps::posixtime_to_universaltime,
+    "erlang":"universaltime_to_posixtime"/1 => any crate::bif_apps::universaltime_to_posixtime,
+    "os":"env"/0 => root crate::bif_ext::os_env, "os":"perf_counter"/0 => any b_monotonic_time,
+    "os":"set_signal"/2 => root crate::os_signals::set_signal,
+    "unicode":"bin_is_7bit"/1 => any crate::bif_apps::bin_is_7bit,
+    "erts_internal":"open_port"/2 => root crate::port::internal_open_port,
+    "erts_internal":"port_close"/1 => root crate::port::internal_close,
+    "erts_internal":"port_connect"/2 => root crate::port::internal_connect,
+    "erts_internal":"port_command"/3 => root crate::port::internal_command,
+    "erts_internal":"port_call"/3 => root crate::port::internal_driver_request,
+    "erts_internal":"port_control"/3 => root crate::port::internal_control,
+    "erts_internal":"port_info"/1 => root crate::port::internal_info,
+    "erts_internal":"port_info"/2 => root crate::port::internal_info,
+    "erts_internal":"atomics_new"/2 => any crate::bif_ext::atomics_new_encoded,
+    "erts_internal":"counters_new"/1 => any crate::bif_ext::counters_new_concurrent,
+    "erts_internal":"counters_add"/3 => any crate::bif_ext::counters_add,
+    "erts_internal":"counters_get"/2 => any crate::bif_ext::counters_get,
+    "erts_internal":"counters_info"/1 => any crate::bif_ext::counters_info,
+    "erts_internal":"counters_put"/3 => any crate::bif_ext::counters_put,
+    "erts_internal":"binary_to_integer"/2 => any crate::bif_apps::binary_to_integer_small,
+    "erts_internal":"garbage_collect"/1 => any internal_garbage_collect,
+    "erts_internal":"time_unit"/0 => any crate::bif_apps::native_time_unit,
+    "erts_internal":"perf_counter_unit"/0 => any crate::bif_apps::native_time_unit,
+    "erts_internal":"term_to_string"/2 => any crate::bif_apps::term_to_string,
+    "erts_internal":"term_type"/1 => root crate::bif_apps::term_type,
+    "erts_internal":"map_to_tuple_keys"/1 => root crate::map::tuple_keys,
+    "erts_internal":"map_hashmap_children"/1 => root crate::map::hashmap_children,
+    "erts_internal":"request_system_task"/3 => any crate::process_request::request_system_task,
+    "erts_internal":"request_system_task"/4 => any crate::process_request::request_system_task,
+    "erts_internal":"dirty_process_handle_signals"/1 => root crate::process_request::dirty_process_handle_signals,
+    "erts_internal":"system_check"/1 => root crate::scheduler_diag::system_check,
+    "erts_internal":"scheduler_wall_time"/1 => root crate::scheduler_diag::set_wall_time,
+    "erts_internal":"processes_next"/1 => root crate::scheduler::processes_next,
+    "erts_internal":"no_aux_work_threads"/0 => root crate::scheduler::no_aux_work_threads,
+    "erts_internal":"suspend_process"/2 => root crate::process_request::suspend_process,
+    "erlang":"suspend_process"/1 => root b_suspend_process1,
+    "erlang":"resume_process"/1 => root crate::process_request::resume_process,
+    "erlang":"spawn_request"/1 => any crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/2 => any crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/3 => any crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/4 => any crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request"/5 => any crate::exports::erlang_spawn_request,
+    "erlang":"spawn_request_abandon"/1 => any crate::exports::spawn_request_abandon,
+    "erts_internal":"spawn_request"/4 => any crate::exports::spawn_request,
+    "erts_internal":"spawn_system_process"/3 => root crate::exports::spawn_system_process,
+    "erlang":"phash"/2 => any crate::otp_hash::phash,
+    "erlang":"process_info"/1 => any crate::process_request::process_info,
+    "erts_internal":"group_leader"/2 => any crate::process_request::group_leader,
+    "erts_internal":"group_leader"/3 => any crate::process_request::group_leader,
+    "erts_internal":"is_process_alive"/2 => any crate::process_request::is_process_alive,
+    "erts_internal":"process_flag"/3 => any crate::process_request::process_flag,
+    "erts_internal":"process_display"/2 => root crate::process_request::process_display,
+    "erts_internal":"is_system_process"/1 => root crate::scheduler::is_system_process,
+    "erts_internal":"is_process_executing_dirty"/1 => root crate::scheduler::is_process_executing_dirty,
+    "erts_internal":"list_to_integer"/2 => any crate::bif_apps::list_to_integer_prefix,
+    "string":"list_to_float"/1 => any crate::bif_apps::list_to_float_prefix,
+    "erlang":"list_to_port"/1 => root crate::bif_apps::list_to_port, "erlang":"list_to_ref"/1 => root crate::bif_apps::list_to_ref,
+    "erlang":"ports"/0 => root crate::port::ports,
+    "erlang":"port_get_data"/1 => root crate::port::get_data, "erlang":"port_set_data"/2 => root crate::port::set_data,
     // code:is_loaded/1 can return the file atom even when the program does not name it.
-    "file":"native_name_encoding"/0 => crate::prim_file::native_name_encoding,
-    "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => b_system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
-    "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
+    "file":"native_name_encoding"/0 => any crate::prim_file::native_name_encoding,
+    "erlang":"statistics"/1 => root crate::bif_apps::statistics, "erlang":"system_flag"/2 => root b_system_flag, "erlang":"get_keys"/1 => any crate::bif_apps::get_keys1,
+    "erts_internal":"mc_iterator"/1 => any crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => any crate::bif_apps::mc_refill,
 
-    "erl_ddll":"loaded_drivers"/0 => crate::ddll::loaded_drivers,
-    "erl_ddll":"info"/2 => crate::ddll::info,
-    "erl_ddll":"format_error_int"/1 => crate::ddll::format_error,
-    "erl_ddll":"monitor"/2 => crate::ddll::monitor,
-    "erl_ddll":"demonitor"/1 => crate::ddll::demonitor,
-    "erl_ddll":"try_load"/3 => crate::ddll::try_load,
-    "erl_ddll":"try_unload"/2 => crate::ddll::try_unload,
-    "erts_debug":"lcnt_control"/1 => crate::closed_world_bifs::badarg,
-    "erts_debug":"lcnt_control"/2 => crate::closed_world_bifs::badarg,
-    "erts_trace_cleaner":"send_trace_clean_signal"/1 => crate::closed_world_bifs::notsup,
-    "erl_debugger":"supported"/0 => crate::closed_world_bifs::debugger_supported,
-    "erl_debugger":"instrumentations"/0 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"toggle_instrumentations"/1 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"register"/1 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"unregister"/2 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"whereis"/0 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"breakpoint"/3 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"breakpoints"/1 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"breakpoints"/3 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"stack_frames"/2 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"peek_stack_frame_slot"/4 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"xregs_count"/1 => crate::closed_world_bifs::debugger_disabled,
-    "erl_debugger":"peek_xreg"/3 => crate::closed_world_bifs::debugger_disabled,
-    "erlang":"check_old_code"/1 => crate::closed_world_bifs::no_old_code,
-    "erlang":"has_prepared_code_on_load"/1 => crate::closed_world_bifs::badarg,
-    "erlang":"call_on_load_function"/1 => crate::closed_world_bifs::badarg,
-    "erlang":"finish_after_on_load"/2 => crate::closed_world_bifs::badarg,
-    "erlang":"delete_module"/1 => crate::closed_world_bifs::no_old_code,
-    "erlang":"finish_loading"/1 => crate::closed_world_bifs::finish_loading,
-    "erts_internal":"prepare_loading"/2 => crate::closed_world_bifs::prepare_loading,
-    "erts_internal":"purge_module"/2 => crate::closed_world_bifs::notsup,
-    "erts_internal":"check_process_code"/1 => crate::closed_world_bifs::no_old_code,
-    "erts_internal":"check_dirty_process_code"/2 => crate::closed_world_bifs::notsup,
-    "erts_internal":"gather_alloc_histograms"/1 => crate::closed_world_bifs::notsup,
-    "erts_internal":"gather_carrier_info"/1 => crate::closed_world_bifs::notsup,
-    "erts_internal":"notify_breakpoint_hit"/3 => crate::closed_world_bifs::debugger_disabled,
-    "erts_literal_area_collector":"release_area_switch"/0 => crate::closed_world_bifs::notsup,
-    "erts_literal_area_collector":"send_copy_request"/3 => crate::closed_world_bifs::notsup,
+    "erl_ddll":"loaded_drivers"/0 => root crate::ddll::loaded_drivers,
+    "erl_ddll":"info"/2 => root crate::ddll::info,
+    "erl_ddll":"format_error_int"/1 => root crate::ddll::format_error,
+    "erl_ddll":"monitor"/2 => root crate::ddll::monitor,
+    "erl_ddll":"demonitor"/1 => root crate::ddll::demonitor,
+    "erl_ddll":"try_load"/3 => root crate::ddll::try_load,
+    "erl_ddll":"try_unload"/2 => root crate::ddll::try_unload,
+    "erts_debug":"lcnt_control"/1 => root crate::closed_world_bifs::badarg,
+    "erts_debug":"lcnt_control"/2 => root crate::closed_world_bifs::badarg,
+    "erts_trace_cleaner":"send_trace_clean_signal"/1 => root crate::closed_world_bifs::notsup,
+    "erl_debugger":"supported"/0 => root crate::closed_world_bifs::debugger_supported,
+    "erl_debugger":"instrumentations"/0 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"toggle_instrumentations"/1 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"register"/1 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"unregister"/2 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"whereis"/0 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoint"/3 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoints"/1 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoints"/3 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"stack_frames"/2 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"peek_stack_frame_slot"/4 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"xregs_count"/1 => root crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"peek_xreg"/3 => root crate::closed_world_bifs::debugger_disabled,
+    "erlang":"check_old_code"/1 => root crate::closed_world_bifs::no_old_code,
+    "erlang":"has_prepared_code_on_load"/1 => root crate::closed_world_bifs::badarg,
+    "erlang":"call_on_load_function"/1 => root crate::closed_world_bifs::badarg,
+    "erlang":"finish_after_on_load"/2 => root crate::closed_world_bifs::badarg,
+    "erlang":"delete_module"/1 => root crate::closed_world_bifs::no_old_code,
+    "erlang":"finish_loading"/1 => root crate::closed_world_bifs::finish_loading,
+    "erts_internal":"prepare_loading"/2 => root crate::closed_world_bifs::prepare_loading,
+    "erts_internal":"purge_module"/2 => root crate::closed_world_bifs::notsup,
+    "erts_internal":"check_process_code"/1 => root crate::closed_world_bifs::no_old_code,
+    "erts_internal":"check_dirty_process_code"/2 => root crate::closed_world_bifs::notsup,
+    "erts_internal":"gather_alloc_histograms"/1 => root crate::closed_world_bifs::notsup,
+    "erts_internal":"gather_carrier_info"/1 => root crate::closed_world_bifs::notsup,
+    "erts_internal":"notify_breakpoint_hit"/3 => root crate::closed_world_bifs::debugger_disabled,
+    "erts_literal_area_collector":"release_area_switch"/0 => root crate::closed_world_bifs::notsup,
+    "erts_literal_area_collector":"send_copy_request"/3 => root crate::closed_world_bifs::notsup,
 }
 
 /// Read-only open-addressing table. Each probe loads a full MFA and its BIF
@@ -4871,6 +5019,11 @@ fn build_index() -> &'static BifIndex {
         Box::leak(Box::new(BifIndex::build(&linked, crate::certified::enabled())));
     INDEX.store(index as *const BifIndex as *mut BifIndex, Ordering::Release);
     index
+}
+
+/// The names of the registered builtins and of their modules.
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    index().entries.iter().flat_map(|b| [b.module, b.name])
 }
 
 /// Rebuilds a built index (a certified image's, gated: `certified::enable`). An index not
@@ -5069,6 +5222,7 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
     // call that does not trap or wait (`Process::put_trap`).
     debug_assert!(
         p.trap.is_none()
+            || crate::scope::current().is_ending()
             || matches!(&result, Err(e) if e.is_trap() || e.class == EXC_WAIT || e.class == EXC_HIBERNATE),
         "{}:{}/{} returned with a BIF continuation pending",
         b.module,
@@ -5603,7 +5757,7 @@ mod tests {
                 presized |= p
                     .trap
                     .as_ref()
-                    .and_then(|trap| trap.state.downcast_ref::<IoState>())
+                    .and_then(|trap| trap.saved::<IoState>())
                     .is_some_and(|st| !matches!(st.presize, Presize::Pending));
                 p.ctx.reds_left = 1000;
                 result = b_iolist_to_binary(&mut p, &[data]);

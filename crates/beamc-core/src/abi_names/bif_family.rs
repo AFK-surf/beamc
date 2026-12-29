@@ -5,7 +5,7 @@
 //! exactly when `M` is among the atoms the program holds -- its atom table and the atoms of
 //! its embedded module reflection (`Attr`/`CInf`, returned by `module_info/1`) -- unless the
 //! program can obtain other atoms, through one of the [`ATOM_SOURCES`], in which case every
-//! family is linked. Runtime reflection (`code:all_loaded/0`, `erlang:module_loaded/1`) only reports
+//! family of a module of OTP is linked. Runtime reflection (`code:all_loaded/0`, `erlang:module_loaded/1`) only reports
 //! the families that are linked, so it never leaks a missing module's atom.
 //!
 //! The executable's `beamc_bif_families` table is `u64 count` followed by `count` absolute
@@ -15,6 +15,9 @@ pub struct FamilySpec {
     pub module: &'static str,
     pub symbol: &'static str,
     pub preloaded_nif: bool,
+    /// The module is beamc's own, not one of OTP: only its library modules call it, and they
+    /// name it. A name made at run time is not enough to link the family.
+    pub internal: bool,
 }
 
 pub const FAMILIES: &[FamilySpec] = &[
@@ -22,31 +25,43 @@ pub const FAMILIES: &[FamilySpec] = &[
         module: "re",
         symbol: "beamrt_bif_family_re",
         preloaded_nif: false,
+        internal: false,
     },
     FamilySpec {
         module: "ets",
         symbol: "beamrt_bif_family_ets",
         preloaded_nif: false,
+        internal: false,
     },
     FamilySpec {
         module: "prim_file",
         symbol: "beamrt_bif_family_prim_file",
         preloaded_nif: true,
+        internal: false,
     },
     FamilySpec {
         module: "prim_buffer",
         symbol: "beamrt_bif_family_prim_buffer",
         preloaded_nif: true,
+        internal: false,
     },
     FamilySpec {
         module: "zlib",
         symbol: "beamrt_bif_family_zlib",
         preloaded_nif: true,
+        internal: false,
     },
     FamilySpec {
         module: "erts_debug",
         symbol: "beamrt_bif_family_erts_debug",
         preloaded_nif: false,
+        internal: false,
+    },
+    FamilySpec {
+        module: "beamc_rt",
+        symbol: "beamrt_bif_family_scope",
+        preloaded_nif: false,
+        internal: true,
     },
 ];
 

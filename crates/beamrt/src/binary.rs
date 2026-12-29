@@ -3,6 +3,7 @@
 
 use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
 use crate::heap::{self, TermAlloc};
+use crate::scope::{self, Free, Meter, Walk};
 use crate::term::{Eterm, OffHeapHeader};
 use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
@@ -299,8 +300,11 @@ impl RcBinary {
             unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), (*rc).data(), v.len()) };
             return rc;
         }
+        if v.len() > scope::WIDE_BYTES {
+            scope::pass_bytes(v.len());
+        }
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(size_of::<RcBinary>() + v.capacity());
+        crate::account::binary_new(size_of::<RcBinary>() + v.capacity());
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
@@ -336,10 +340,14 @@ impl RcBinary {
     /// the memory is not there.
     #[cfg(not(target_arch = "wasm32"))]
     fn carrier(capacity: usize, len: usize) -> Option<*mut RcBinary> {
+        if capacity > scope::WIDE_BYTES {
+            // Whoever makes it goes on to fill it.
+            scope::pass_bytes(capacity);
+        }
         let run = crate::sys::memory::binary_carriers()
             .alloc(crate::sys::memory::carrier_shard(), capacity)?;
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(size_of::<RcBinary>() + run.bytes);
+        crate::account::binary_new(size_of::<RcBinary>() + run.bytes);
         Some(Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(len),
@@ -358,7 +366,7 @@ impl RcBinary {
     /// Nothing writes through `data`: in-place growth is for `Vec` and `Malloc` owners.
     pub fn from_static(bytes: &'static [u8]) -> *mut RcBinary {
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(size_of::<RcBinary>());
+        crate::account::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(bytes.len()),
@@ -383,7 +391,7 @@ impl RcBinary {
             return None;
         }
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(size_of::<RcBinary>() + cap);
+        crate::account::binary_new(size_of::<RcBinary>() + cap);
         Some(Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(size),
@@ -420,6 +428,9 @@ impl RcBinary {
                 }
                 (raw, INLINE_SLAB_CAPS[class], Self::destroy_pooled)
             } else {
+                if len > scope::WIDE_BYTES {
+                    scope::pass_bytes(len);
+                }
                 let total = header_size.checked_add(len)?;
                 let layout =
                     std::alloc::Layout::from_size_align(total, align_of::<RcBinary>()).ok()?;
@@ -431,7 +442,7 @@ impl RcBinary {
                 (raw, len, Self::destroy_inline)
             };
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(header_size + cap);
+        crate::account::binary_new(header_size + cap);
         let rc = raw.cast::<RcBinary>();
         // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `header_size + cap` bytes.
         unsafe {
@@ -493,7 +504,7 @@ impl RcBinary {
     ) -> *mut RcBinary {
         crate::nif::resource::keep(res);
         LIVE_RC_BINARIES.add(1);
-        crate::alloc_info::binary_new(size_of::<RcBinary>());
+        crate::account::binary_new(size_of::<RcBinary>());
         Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(size),
@@ -523,7 +534,7 @@ impl RcBinary {
                 core::ptr::copy_nonoverlapping(blob.data(), run.ptr, keep);
                 let old = crate::carrier::Run { ptr: blob.data(), bytes: blob.cap(), shard, slot };
                 carriers.free(old);
-                crate::alloc_info::binary_resized(run.bytes as i64 - blob.cap() as i64);
+                crate::account::binary_resized(run.bytes as i64 - blob.cap() as i64);
                 blob.data = abi_slot::pack(run.ptr);
                 blob.cap = abi_slot::pack(run.bytes);
                 blob.owner = BlobOwner::Carrier {
@@ -544,7 +555,7 @@ impl RcBinary {
                 return false;
             }
             blob.data = abi_slot::pack(p);
-            crate::alloc_info::binary_resized(size as i64 - blob.cap() as i64);
+            crate::account::binary_resized(size as i64 - blob.cap() as i64);
             blob.cap = abi_slot::pack(size);
         }
         blob.len = abi_slot::pack(size);
@@ -586,7 +597,7 @@ impl RcBinary {
             BlobOwner::Vec | BlobOwner::Malloc | BlobOwner::Carrier { .. } => rc.cap(),
             _ => 0,
         };
-        crate::alloc_info::binary_drop(size_of::<RcBinary>() + payload);
+        crate::account::binary_drop(size_of::<RcBinary>() + payload);
         match rc.owner {
             BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data(), rc.len(), rc.cap())),
             BlobOwner::Malloc => crate::nif::sys::free(rc.data().cast()),
@@ -613,7 +624,7 @@ impl RcBinary {
         let rc = oh.cast::<RcBinary>();
         let cap = (*rc).cap();
         let total = size_of::<RcBinary>() + cap;
-        crate::alloc_info::binary_drop(total);
+        crate::account::binary_drop(total);
         let layout = std::alloc::Layout::from_size_align_unchecked(total, align_of::<RcBinary>());
         std::alloc::dealloc(rc.cast(), layout);
         LIVE_RC_BINARIES.add(-1);
@@ -628,7 +639,7 @@ impl RcBinary {
             debug_assert_eq!(cap, INLINE_SLAB_CAPS[1]);
             1
         };
-        crate::alloc_info::binary_drop(size_of::<RcBinary>() + cap);
+        crate::account::binary_drop(size_of::<RcBinary>() + cap);
         LIVE_RC_BINARIES.add(-1);
         free_inline_slab(class, rc.cast());
     }
@@ -982,7 +993,11 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
         return s.to_vec();
     }
     let (b, off, size) = parts(t);
-    let mut out = Vec::with_capacity(size.div_ceil(8) as usize);
+    let bytes = size.div_ceil(8) as usize;
+    if bytes > scope::WIDE_BYTES && !scope::pass_bytes(8 * bytes) {
+        return vec![0; bytes];
+    }
+    let mut out = Vec::with_capacity(bytes);
     let mut i = 0;
     while i + 8 <= size {
         out.push(read_bits(b, off + i, 8) as u8);
@@ -1003,6 +1018,9 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         let na = (sa / 8) as usize;
         let nb = (sb / 8) as usize;
         let n = na.min(nb);
+        if n > scope::WIDE_BYTES && !scope::pass_bytes(n) {
+            return Ordering::Equal;
+        }
         if n > 0 {
             let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
             let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
@@ -1014,6 +1032,10 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         }
     }
     let n = sa.min(sb);
+    // Bit by bit, a byte takes the time of a word.
+    if n - i > 8 * scope::WIDE as u64 && !scope::pass(((n - i) / 8) as usize) {
+        return Ordering::Equal;
+    }
     while i < n {
         let k = (n - i).min(64) as u32;
         let x = read_bits(ba, oa + i, k);
@@ -1029,7 +1051,11 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
 #[inline]
 pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
     match (as_bytes(a), as_bytes(b)) {
-        (Some(a), Some(b)) => a == b,
+        (Some(a), Some(b)) => {
+            a.len() == b.len()
+                && (a.len() <= scope::WIDE_BYTES || scope::pass_bytes(a.len()))
+                && a == b
+        }
         _ => cmp_bitstrings(a, b) == Ordering::Equal,
     }
 }
@@ -1210,10 +1236,25 @@ pub(crate) fn iolist_size(t: Eterm, max_cells: usize) -> Result<(u128, usize), I
 
 /// Flattens iodata into `out`, rejecting non-byte-aligned bit lengths.
 pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
+    match scope::confined() {
+        None => flatten_walk(t, out, Free),
+        Some(confined) => (confined.flatten)(t, out),
+    }
+}
+
+/// [`flatten_iolist`] in a scope with a limit.
+pub(crate) fn flatten_metered(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
+    flatten_walk(t, out, Meter::new())
+}
+
+fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(), BadArg> {
     let mut cur = t;
     let mut tails = crate::term::InlineStack::new();
     loop {
         while cur.is_cons() {
+            if !walk.words(2) {
+                return Err(BadArg);
+            }
             let h = cur.head();
             cur = cur.tail();
             if let Some(b) = h.as_small() {
@@ -1226,7 +1267,7 @@ pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
             }
         }
         if !cur.is_nil() {
-            if !cur.is_binary() {
+            if !cur.is_binary() || !walk.words(byte_size(cur) as usize / 8) {
                 return Err(BadArg);
             }
             if let Some(bytes) = as_bytes(cur) {
@@ -1693,6 +1734,9 @@ pub(crate) fn bs_prepare(
                     len: total_bytes,
                 });
             }
+            if total_bytes > scope::WIDE_BYTES && !scope::has_room(total_bytes) {
+                return Err(BsError::SystemLimit);
+            }
             if let Some(rc) = RcBinary::try_alloc_inline_uninit(total_bytes) {
                 let owned = OwnedRcBinary(rc);
                 // SAFETY: `(*rc).data()` has `total_bytes` writable uninitialized bytes, and
@@ -1721,6 +1765,9 @@ pub(crate) fn bs_prepare(
         total_bits = total_bits.checked_add(input?.bits()).ok_or(BsError::SystemLimit)?;
     }
     let mut w = BitWriter::default();
+    if !scope::has_room(byte_len(total_bits)?) {
+        return Err(BsError::SystemLimit);
+    }
     w.bytes
         .try_reserve_exact(byte_len(total_bits)?)
         .map_err(|_| BsError::SystemLimit)?;
@@ -1784,6 +1831,9 @@ fn copy_append(
         .and_then(|b| b.checked_add(tail_bits))
         .ok_or(BsError::SystemLimit)?;
     let total = byte_len(bits)?;
+    if !scope::has_room(total) {
+        return Err(BsError::SystemLimit);
+    }
     let packed = if all_aligned {
         None
     } else {
@@ -1808,7 +1858,7 @@ fn copy_append(
     // every 4 MiB, and reached no larger a binary in 128 MiB of linear memory). OTP grows by
     // 1.2x past 16 MiB (`GROW_PROC_BIN_SIZE`, `erl_bits.c:72-73`), which measured about 2.2x
     // slower natively; the factor is not observable.
-    let roomy = total.saturating_mul(2).clamp(256, isize::MAX as usize);
+    let roomy = total.saturating_mul(2).clamp(256, isize::MAX as usize).min(scope::room().max(total));
     let roomy_reserved = {
         let _trying = crate::fatal::TryAlloc::begin();
         bytes.try_reserve_exact(roomy)
@@ -2430,6 +2480,9 @@ fn read_integer<A: TermAlloc + ?Sized>(
     }
     // General path: gather little-endian bytes of the value.
     let full = (n / 8) as usize;
+    if full > scope::WIDE_BYTES && !(scope::pass_bytes(full) && scope::has_room(2 * full)) {
+        return None;
+    }
     let r = (n % 8) as u32;
     let mut le = vec![0u8; full + 1];
     if little {

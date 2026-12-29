@@ -4983,6 +4983,7 @@ mod tests {
                         out("x8") _, out("x9") _, out("x10") _, out("x11") _,
                         out("x12") _, out("x13") _, out("x14") _,
                         out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                        clobber_abi("C"),
                         out("d0") _, out("d1") _, out("d2") _, out("d3") _,
                         out("d4") _, out("d5") _, out("d6") _, out("d7") _,
                         out("d16") _, out("d17") _, out("d18") _, out("d19") _,
@@ -5106,6 +5107,7 @@ mod tests {
                     lateout("x0") ret,
                     out("x1") _, out("x2") _, out("x3") _, out("x4") _, out("x5") _,
                     out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                    clobber_abi("C"),
                 );
             }
             assert_eq!(saved[0], map, "map arg register clobbered");
@@ -5160,6 +5162,7 @@ mod tests {
                     lateout("x1") saved[0],
                     lateout("x2") saved[1],
                     out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                    clobber_abi("C"),
                 );
             }
             assert_eq!(saved[0], map, "get1 map arg clobbered");

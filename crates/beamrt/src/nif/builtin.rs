@@ -150,6 +150,17 @@ impl<T: Send + Sync> MagicRef<T> {
         }
     }
 
+    /// [`MagicRef::make`] with memory of `heap`'s; `None` if there is none.
+    pub(crate) fn make_in(&'static self, heap: &mut impl crate::heap::TermAlloc, value: T) -> Option<Eterm> {
+        // SAFETY: as in `make_owning`.
+        unsafe {
+            let hdr = allocate(&self.ty, value)?;
+            let term = crate::term::make_resource_box(heap, hdr.cast());
+            resource::release(hdr);
+            Some(term)
+        }
+    }
+
     pub fn get<'a>(&'static self, term: &'a Eterm) -> Option<&'a T> {
         let hdr = term.resource_ref()?;
         // SAFETY: the term owns a reference and equality verifies the payload type.

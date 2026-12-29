@@ -22,7 +22,7 @@ fn hex(s: &str) -> String {
 }
 
 macro_rules! override_names {
-    ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+    ($( $m:literal : $f:literal / $a:literal => $right:ident $implementation:path ),*; ) => {
         [$( ($m, $f, $a) ),*]
     };
 }

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
 
-mod proc_dict;
+pub(crate) mod proc_dict;
 pub use proc_dict::ProcDict;
 
 #[repr(C)]
@@ -163,8 +163,9 @@ pub enum Priority {
 }
 
 impl Priority {
+    /// The priority in `v`, a value of `Shared::priority`.
     pub fn from_u8(v: u8) -> Priority {
-        match v {
+        match v % crate::scope::PRIORITIES as u8 {
             0 => Priority::Max,
             1 => Priority::High,
             3 => Priority::Low,
@@ -379,6 +380,10 @@ impl ProcHeap {
             self.frags.absorb_into_proc(frag, &mut self.mso, |obj| {
                 let words = unsafe { crate::heap::offheap_binary_words(obj) };
                 charged_words = charged_words.saturating_add(words);
+                let obj = Eterm::make_boxed(obj);
+                if obj.resource_ref().is_some() {
+                    crate::scope::received(obj);
+                }
             });
         if charged_words != 0 {
             self.bin_vheap_words = self.bin_vheap_words.saturating_add(charged_words);
@@ -511,6 +516,9 @@ pub enum Entry {
     Rust(Option<RustBody>),
     #[doc(hidden)]
     UserIo(Option<Box<crate::stdio::UserIo>>),
+    /// The process that runs those of a scope.
+    #[doc(hidden)]
+    Scope(Option<Box<crate::scope::Runner>>),
     #[cfg(target_arch = "wasm32")]
     #[doc(hidden)]
     Boot(Option<Box<crate::exports::Boot>>),
@@ -671,7 +679,36 @@ pub enum AliasMode {
 /// Saved trap state of a preemptible long-running BIF.
 pub struct Trap {
     pub bif: usize,
-    pub state: Box<dyn std::any::Any + Send>,
+    pub state: Box<dyn Suspended>,
+}
+
+impl Trap {
+    pub(crate) fn saved<T: 'static>(&self) -> Option<&T> {
+        (&*self.state as &dyn std::any::Any).downcast_ref()
+    }
+}
+
+/// What a BIF keeps between two slices. Its scope is charged for it.
+pub trait Suspended: std::any::Any + Send {
+    /// Bytes the state holds besides itself and what is on the process's heap.
+    fn held(&self) -> usize;
+}
+
+/// States that are all of what they keep.
+macro_rules! holds_nothing {
+    ($($state:ty),* $(,)?) => {
+        $(impl $crate::process::Suspended for $state {
+            fn held(&self) -> usize {
+                0
+            }
+        })*
+    };
+}
+pub(crate) use holds_nothing;
+
+/// Bytes of a list's items.
+pub(crate) fn vec_bytes<T>(list: &Vec<T>) -> usize {
+    list.capacity() * size_of::<T>()
 }
 
 impl Process {
@@ -679,23 +716,44 @@ impl Process {
     /// per process: a pending one here is a runtime defect and stops the instance. Neither
     /// this nor [`Process::take_trap_state`] ever drops a continuation: only process exit and
     /// hibernation discard one (`scheduler.rs`), so no BIF runs another BIF state's destructor.
+    /// The exception are the continuations of a scope that is ending ([`Process::drop_trap`]).
     pub(crate) fn put_trap(&mut self, trap: Trap) {
-        assert!(self.trap.is_none(), "a BIF continuation is already pending");
+        if self.trap.is_some() {
+            assert!(crate::scope::current().is_ending(), "a BIF continuation is already pending");
+            self.drop_trap();
+        }
         // The slot is empty: forgetting the `None` it held drops nothing.
         core::mem::forget(self.trap.replace(trap));
+    }
+
+    /// In a scope that is ending a BIF gives up wherever it is (`scope::meter`), also before it has
+    /// taken its continuation. What runs until the scope is stopped resumes none.
+    #[cold]
+    #[inline(never)]
+    fn drop_trap(&mut self) {
+        self.trap = None;
     }
 
     /// The continuation of BIF `id` of type `T`, if this call resumes one. A continuation of
     /// another BIF is left in place. A continuation of `id` with another type is a runtime
     /// defect and stops the instance without dropping it.
+    #[inline]
     pub(crate) fn take_trap_state<T: 'static>(&mut self, id: usize) -> Option<Box<T>> {
+        self.trap.as_ref()?;
+        self.resume_trap(id)
+    }
+
+    fn resume_trap<T: 'static>(&mut self, id: usize) -> Option<Box<T>> {
+        if crate::scope::current().is_ending() {
+            self.drop_trap();
+        }
         let trap = self.trap.take()?;
         if trap.bif != id {
             // The slot is empty after `take`: forgetting the `None` it held drops nothing.
             core::mem::forget(self.trap.replace(trap));
             return None;
         }
-        if !trap.state.is::<T>() {
+        if trap.saved::<T>().is_none() {
             core::mem::forget(trap);
             panic!("BIF continuation {id:#x} has another state type");
         }
@@ -733,7 +791,7 @@ pub struct Process {
     pub stack_hi: AbiUsize,
     /// Read by compiled code before inlining a potentially overridden BIF.
     /// This pointer also keeps `cs_regs` 16-byte aligned.
-    pub(crate) nif_modules: AbiSlot<&'static [AtomicU64; crate::nif::NIF_MODULE_WORDS]>,
+    pub(crate) nif_modules: AbiSlot<&'static crate::nif::NifModules>,
     pub cs_regs: [u64; 8],
     /// beamc (OS-stack) calling convention: helper to re-invoke when a suspended process is
     /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
@@ -748,6 +806,8 @@ pub struct Process {
     /// Any yield that rewrites `entry` (such as `Y_HIBERNATE`) must leave this `None`.
     pub(crate) apply_resume: Option<(Eterm, Eterm, u64)>,
     pub id: u64,
+    /// Where the process runs: all it can name is looked up from here.
+    pub(crate) scope: crate::scope::ScopeRef,
     pub heap: ProcHeap,
     pub(crate) max_heap: crate::max_heap::MaxHeap,
     pub mbox: MsgQueue,
@@ -817,6 +877,8 @@ pub struct Process {
     pub(crate) long_message_queue: Option<u64>,
     pub(crate) literal_borrower: bool,
     pub(crate) literal_sweep_requested: bool,
+    /// What of [`Process::lists_bytes`] the scope's account has been charged.
+    pub(crate) lists_charged: usize,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
@@ -865,6 +927,12 @@ pub struct Shared {
     pub(crate) trace: crate::trace::procs::TraceState,
 }
 
+/// Stack bytes every process is charged for from the start ([`Process::bytes_outside_heap`]).
+#[cfg(not(target_arch = "wasm32"))]
+const STACK_CHARGED: usize = 8 << 10;
+#[cfg(target_arch = "wasm32")]
+const STACK_CHARGED: usize = 0;
+
 /// Heap-allocated process: `Process` at offset 0, shared state after it.
 #[repr(C)]
 pub struct ProcCell {
@@ -891,6 +959,12 @@ impl ProcCell {
     }
     pub fn pid(&self) -> Eterm {
         Eterm::from_pid(self.sh.id)
+    }
+    /// The scope the process runs in: set when it is made, never changed.
+    #[inline]
+    pub(crate) fn scope(&self) -> crate::scope::ScopeRef {
+        // SAFETY: written before the cell is shared, only read since.
+        unsafe { (*self.p.get()).scope }
     }
 }
 
@@ -931,7 +1005,19 @@ impl Process {
         fast_mfa_cache, set_fast_mfa_cache: *mut crate::exports::fast_mfa::Cache;
     }
 
+    /// The modules whose NIFs the process calls.
+    #[inline(always)]
+    pub(crate) fn nif_modules(&self) -> &'static crate::nif::NifModules {
+        abi_slot::unpack(&self.nif_modules)
+    }
+
     pub fn new(id: u64, entry: Entry, min_heap: usize, stack: Stack) -> Self {
+        Self::in_scope(id, crate::scope::current(), entry, min_heap, stack)
+    }
+
+    /// A process that is to run in `scope`.
+    #[inline(always)]
+    pub(crate) fn in_scope(id: u64, scope: crate::scope::ScopeRef, entry: Entry, min_heap: usize, stack: Stack) -> Self {
         let heap = ProcHeap::new(min_heap.max(MIN_HEAP_SIZE));
         let (top, lim) = (heap.young.start(), heap.young.end());
         let lo = stack.lo;
@@ -965,7 +1051,7 @@ impl Process {
             ret_val: 0,
             stack_lo: abi_slot::pack(lo),
             stack_hi: abi_slot::pack(hi),
-            nif_modules: abi_slot::pack(&crate::nif::NIF_MODULES),
+            nif_modules: abi_slot::pack(scope.nif_modules),
             cs_regs: [0; 8],
             resume_fn: abi_slot::pack(0),
             resume_args: [0; 3],
@@ -973,6 +1059,7 @@ impl Process {
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
             apply_resume: None,
             id,
+            scope,
             heap,
             max_heap: crate::max_heap::MaxHeap::current_default(),
             mbox: MsgQueue::new(),
@@ -1024,6 +1111,7 @@ impl Process {
             long_message_queue: None,
             literal_borrower: false,
             literal_sweep_requested: false,
+            lists_charged: 0,
             #[cfg(not(target_os = "wasi"))]
             inet_cache: [(0, None), (0, None)],
         }
@@ -1067,6 +1155,12 @@ impl Process {
         Some(self.links.swap_remove(index))
     }
 
+    /// Sets the priority; the one before.
+    pub(crate) fn set_priority(&mut self, prio: Priority) -> Priority {
+        let queued_by = self.scope.priority_base + prio as u8;
+        Priority::from_u8(self.shared().priority.swap(queued_by, Ordering::Relaxed))
+    }
+
     #[inline]
     pub fn pid(&self) -> Eterm {
         Eterm::from_pid(self.id)
@@ -1083,6 +1177,13 @@ impl Process {
         crate::trace::procs::received(self, term);
     }
 
+    /// [`Self::enqueue_msg`] for a message from another scope.
+    pub(crate) fn enqueue_foreign(&mut self, msg: OwnedTerm, priority: bool) {
+        let term = msg.term;
+        self.mbox.push_foreign(msg, priority);
+        crate::trace::procs::received(self, term);
+    }
+
     /// The shared half of this process. It lives outside the `UnsafeCell<Process>`, so the
     /// reference does not alias `&mut Process` and stays valid while the process exists.
     #[inline]
@@ -1090,7 +1191,14 @@ impl Process {
         unsafe { &(*(self as *const Process as *const ProcCell)).sh }
     }
     pub fn is_rust_native(&self) -> bool {
-        matches!(self.entry, Entry::Rust(_) | Entry::UserIo(_))
+        matches!(self.entry, Entry::Rust(_) | Entry::UserIo(_) | Entry::Scope(_))
+    }
+    /// Whether an exit signal is left to the process's own code to act on: that of a native
+    /// Rust body, whose frames are to be left first, and that of a scope's runner, which ends the
+    /// scope first.
+    pub(crate) fn ends_by_itself(&self) -> bool {
+        matches!(self.entry, Entry::Scope(_))
+            || cfg!(not(target_arch = "wasm32")) && self.is_rust_native() && self.started
     }
     /// Minimum fragment + overflow backlog (in words) before fragment pressure alone triggers GC.
     /// Small message-passing actors (e.g. default 233-word young heap) otherwise collect every
@@ -1140,6 +1248,25 @@ impl Process {
             + self.heap.frag_words
             + self.heap.overflow.used_words()
     }
+    /// [`Self::bytes_outside_heap`] of a new process.
+    pub(crate) const BYTES_AT_START: usize = size_of::<ProcCell>() + STACK_CHARGED;
+
+    /// What the process is charged for besides its heap blocks (`crate::account`): its record
+    /// and its stack. The first [`STACK_CHARGED`] bytes of the stack are charged with the
+    /// record, so that only a stack that grows past them is a charge of its own. (Wasm stack
+    /// chunks are charged as they are allocated.)
+    pub(crate) fn bytes_outside_heap(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        let stack = self
+            .stack
+            .as_ref()
+            .map_or(0, |stack| stack.hi.saturating_sub(self.ctx.stack_limit() as usize))
+            .max(STACK_CHARGED);
+        #[cfg(target_arch = "wasm32")]
+        let stack = STACK_CHARGED;
+        size_of::<ProcCell>() + stack
+    }
+
     /// Storage owned by this process. Shared off-heap payloads are accounted separately.
     pub(crate) fn memory_bytes(&self) -> usize {
         let heap = &self.heap;
@@ -1157,6 +1284,28 @@ impl Process {
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
             + self.mbox.allocated_bytes()
             + self.dict.allocated_bytes()
+    }
+
+    /// Bytes of the process's lists: what it is charged for besides
+    /// [`Self::bytes_outside_heap`] in a scope with a limit, after each of its turns.
+    pub(crate) fn lists_bytes(&self) -> usize {
+        let history = self.call_history.as_ref().map_or(0, |history| history.calls.capacity() * 40);
+        vec_bytes(&self.links)
+            + vec_bytes(&self.suspensions)
+            + vec_bytes(&self.suspended_by)
+            + vec_bytes(&self.system_tasks)
+            + vec_bytes(&self.monitors.entries)
+            + self.monitors.out_index.as_ref().map_or(0, |index| index.capacity() * 24)
+            + vec_bytes(&self.late_downs)
+            + vec_bytes(&self.roots)
+            + vec_bytes(&self.aliases)
+            + vec_bytes(&self.monitor_aliases)
+            + vec_bytes(&self.raw_trace)
+            + vec_bytes(&self.ports)
+            + self.dict.allocated_bytes()
+            + self.mbox.index_bytes()
+            + history
+            + self.trap.as_ref().map_or(0, |trap| size_of_val(&*trap.state) + trap.state.held())
     }
 
     /// Attaches a received message fragment to the heap.
@@ -1482,10 +1631,7 @@ impl Proc {
         std::mem::replace(&mut self.process().trap_exit, on)
     }
     pub fn set_priority(&mut self, prio: Priority) {
-        self.process()
-            .shared()
-            .priority
-            .store(prio as u8, Ordering::Relaxed);
+        self.process().set_priority(prio);
     }
     /// `alias([priority])` / `alias()`.
     pub fn alias(&mut self, priority: bool) -> Eterm {
@@ -1652,11 +1798,13 @@ mod frag_gc_limit_tests {
 mod trap_tests {
     use super::*;
 
+    holds_nothing!(u32);
+
     fn process() -> Process {
         Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024))
     }
 
-    fn trap(bif: usize, state: impl std::any::Any + Send) -> Trap {
+    fn trap(bif: usize, state: impl Suspended) -> Trap {
         Trap {
             bif,
             state: Box::new(state),

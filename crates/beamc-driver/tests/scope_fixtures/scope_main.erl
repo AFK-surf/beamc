@@ -1,0 +1,116 @@
+%% The Mainland of the test of scopes: `plugin' and `plugin_util' are the Island `plugins', `other'
+%% is the Island `others'.
+-module(scope_main).
+-export([main/0, whom/0]).
+-compile(nowarn_deprecated_catch).
+
+-define(IS(Expected, Expr), is(??Expr, Expected, Expr)).
+-define(LIMITS, #{memory => 64_000_000, timeout => 5000}).
+
+main() ->
+    register(mainland, self()),
+    ets:new(table, [named_table, public]),
+    ets:insert(table, {key, value}),
+    persistent_term:put(key, value),
+    run(),
+    cut_off(),
+    output(),
+    by_name([list_to_atom(Name) || Name <- ["plugin", "other"]]),
+    goes_on(),
+    gives_back(),
+    ?IS(true, whereis(mainland) =:= self()),
+    ?IS([{key, value}], ets:lookup(table, key)),
+    ?IS(value, persistent_term:get(key)),
+    ?IS(undefined, ets:info(plugin_table)),
+    erlang:display(done).
+
+is(_, Same, Same) -> ok;
+is(What, Expected, Got) ->
+    erlang:display({What, expected, Expected, got, Got}),
+    halt(1).
+
+run() ->
+    ?IS({ok, 42}, beamc_scope:run(?LIMITS, fun plugin:answer/1, 20)),
+    ?IS({ok, [2, 4, 6]}, beamc_scope:run(?LIMITS, fun plugin:sorts/1, [3, 1, 2])),
+    ?IS({ok, {other, 1}}, beamc_scope:run(?LIMITS, fun other:f/1, 1)),
+    {error, {crashed, {oops, [{plugin, crash, 1, _} | _]}}} = beamc_scope:run(?LIMITS, fun plugin:crash/1, oops),
+    {error, {crashed, {undef, _}}} = beamc_scope:run(?LIMITS, fun plugin:no_such_function/1, x),
+    ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:grow/1, [])),
+    ?IS({error, timed_out}, beamc_scope:run(#{memory => 4_000_000, timeout => 50}, fun plugin:spin/1, 0)),
+    {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_fun/1, 1),
+    {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "an atom of the plugin alone"),
+    ?IS({ok, mainland}, beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "mainland")).
+
+%% What a scope can not reach.
+cut_off() ->
+    ?IS({ok, [badarg, badarg, badarg, badarg, true]}, beamc_scope:run(?LIMITS, fun plugin:others/1, self())),
+    {ok, [badarg, true, undefined, mine, 2, Registered]} = beamc_scope:run(?LIMITS, fun plugin:names/1, x),
+    ?IS([mainland], Registered),
+    ?IS({ok, lists:duplicate(8, 'EXIT')}, beamc_scope:run(?LIMITS, fun plugin:files/1, x)),
+    ?IS({ok, [notsup, badarg, badarg, notsup]}, beamc_scope:run(?LIMITS, fun plugin:pids/1, self())),
+    ?IS({ok, [crashed, "ABC", undefined, {match, [<<"b">>]}, "é"]}, beamc_scope:run(?LIMITS, fun plugin:otp/1, x)).
+
+output() ->
+    Self = self(),
+    {error, {crashed, {terminated, _}}} = beamc_scope:run(?LIMITS, fun plugin:prints/1, "a"),
+    Output = fun(Text) -> Self ! {output, Text} end,
+    Limits = ?LIMITS,
+    ?IS({ok, normal}, beamc_scope:run(Limits#{output => Output}, fun plugin:prints/1, "b")),
+    [receive {output, Text} -> ok end || Text <- [<<"hello b\n">>, <<"and more">>]].
+
+%% Names the compiler does not see in the program: outside its scopes an Island has no functions.
+by_name([Plugin, Other]) ->
+    {'EXIT', {undef, _}} = catch Plugin:answer(1),
+    {'EXIT', {undef, _}} = catch apply(Plugin, answer, [1]),
+    F = fun Plugin:answer/1,
+    {'EXIT', {undef, _}} = catch F(1),
+    ?IS(false, erlang:function_exported(Plugin, answer, 1)),
+    {_, Ref} = spawn_monitor(Plugin, answer, [1]),
+    receive {'DOWN', Ref, process, _, {undef, _}} -> ok end,
+    ?IS({ok, 42}, beamc_scope:run(?LIMITS, F, 20)),
+    ?IS({ok, undef}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {Other, f, [1]})),
+    ?IS({ok, 4}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {Plugin, answer, [1]})),
+    ?IS({ok, undefined}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {?MODULE, whom, []})),
+    %% A scope starts none.
+    ?IS({ok, notsup}, beamc_scope:run(?LIMITS, fun plugin:nests/1, ?LIMITS)).
+
+whom() -> whereis(mainland).
+
+goes_on() ->
+    {ok, Scope} = beamc_scope:start(#{memory => 32_000_000}, fun plugin:serve/1, self()),
+    Server = receive {serving, Pid} -> Pid end,
+    Server ! {self(), {add, 1, 2}},
+    ?IS(3, receive {Server, Sum} -> Sum end),
+    #{memory := Memory, peak := Peak, processes := 2} = beamc_scope:info(Scope),
+    ?IS(true, 0 < Memory andalso Memory =< Peak andalso Peak < 32_000_000),
+    Ended = monitor(process, Server),
+    {'EXIT', {badarg, _}} = catch exit(Server, kill),
+    {'EXIT', {badarg, _}} = catch link(Server),
+    ?IS(0, beamc_scope:stop(Scope)),
+    receive {'DOWN', Ended, process, Server, _} -> ok end,
+    ?IS(undefined, beamc_scope:info(Scope)),
+    ?IS(0, beamc_scope:stop(Scope)),
+    %% It ends with the process that started it.
+    Self = self(),
+    Owner = spawn(fun() ->
+        {ok, Owned} = beamc_scope:start(#{memory => 32_000_000}, fun plugin:serve/1, Self),
+        Self ! {owned, Owned},
+        receive never -> ok end
+    end),
+    Owned = receive {owned, S} -> S end,
+    receive {serving, _} -> ok end,
+    Over = monitor(process, beamc_scope:pid(Owned)),
+    exit(Owner, kill),
+    receive {'DOWN', Over, process, _, Reason} -> {error, stopped} = beamc_scope:result(Reason) end.
+
+%% Many scopes, at once and in turn: all that they held is free again.
+gives_back() ->
+    Many = fun() ->
+        Runs = [spawn_monitor(fun() -> {ok, _} = beamc_scope:run(?LIMITS, fun plugin:sorts/1, lists:seq(1, 1000)) end)
+                || _ <- lists:seq(1, 20)],
+        [receive {'DOWN', Ref, process, _, Reason} -> ?IS(normal, Reason) end || {_, Ref} <- Runs]
+    end,
+    Many(),
+    Before = length(processes()),
+    [Many() || _ <- lists:seq(1, 10)],
+    ?IS(Before, length(processes())).

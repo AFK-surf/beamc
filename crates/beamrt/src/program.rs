@@ -17,7 +17,7 @@ use crate::exports::{CodeExportRows, CodeExports};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi_names::tables::{
-    BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
+    BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry, StaticNifEntry, BUNDLE_VERSION,
     PROGRAM_DESC_FLAG_BUNDLE, PROGRAM_DESC_FLAG_CERTIFIED,
 };
 use beamc_core::abi;
@@ -144,7 +144,8 @@ pub unsafe fn link_bif_families(d: *const ProgramDesc) -> Result<ProgramDesc, Re
 
 /// Makes known what the executable carries besides compiled code: its static NIF libraries
 /// to `erlang:load_nif/2` (none is initialized here), its applications to the code server,
-/// its read-only files to `prim_file` and its boot arguments to the entry.
+/// its read-only files to `prim_file`, its boot arguments to the entry and the modules of its
+/// Islands to the resolver of names ([`island_of`]).
 ///
 /// # Safety
 /// `bundle` must be the `BundleDesc` `beamc_driver` emitted: its addresses point to that
@@ -180,7 +181,32 @@ unsafe fn install_bundle(bundle: &'static BundleDesc) -> Result<(), RegisterErro
     }));
     let boot_args: &[BootArgEntry] = records(bundle.boot_args, bundle.boot_args_len);
     crate::bif_apps::set_boot_args(boot_args.iter().map(|arg| name(arg.arg, arg.arg_len)));
+    *ISLANDS.write().unwrap_or_else(|e| e.into_inner()) = records(bundle.islands, bundle.islands_len);
     Ok(())
+}
+
+/// The modules of the program that are an Island's.
+static ISLANDS: RwLock<&[IslandEntry]> = RwLock::new(&[]);
+
+/// The number of the Island module atom `module` is of; 0: it is the Mainland's.
+pub(crate) fn island_of(module: u32) -> u32 {
+    let islands = *ISLANDS.read().unwrap_or_else(|e| e.into_inner());
+    islands.binary_search_by_key(&module, |row| row.mod_atom).map_or(0, |i| islands[i].island)
+}
+
+/// Whether the processes of the current scope run module atom `module`: the Mainland's modules are
+/// everyone's, an Island's are for the scopes that were started for it.
+pub(crate) fn is_callable(module: u32) -> bool {
+    let island = island_of(module);
+    island == 0 || island == crate::scope::current().runs
+}
+
+/// Marks modules as Islands' for a test.
+#[cfg(test)]
+pub(crate) fn mark_islands(marks: &[(Eterm, u32)]) {
+    let mut islands: Vec<_> = marks.iter().map(|&(module, island)| IslandEntry { mod_atom: module.atom_id(), island }).collect();
+    islands.sort_unstable_by_key(|row| row.mod_atom);
+    *ISLANDS.write().unwrap_or_else(|e| e.into_inner()) = islands.leak();
 }
 
 // `link_bif_families` handles and clears each feature flag of the magic by name: a flag
@@ -940,6 +966,17 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
     uniq
 }
 
+/// The `uniq` to write a fun of `fe` out with. Its last half may be where the code is, which is
+/// nobody's business but the program's own; what another scope writes is never read back as a fun.
+pub(crate) fn written_uniq(fe: &'static FunEntry) -> [u8; 16] {
+    if crate::scope::current().is_root() {
+        return register_fun_entry(fe);
+    }
+    let mut uniq = fun_entry_uniq16(fe);
+    uniq[8..].fill(0);
+    uniq
+}
+
 /// Resolves ETF `NEW_FUN_EXT` metadata to a valid `&'static FunEntry`:
 /// - Returns the exact local compiled `FunEntry` if one was registered with matching metadata.
 /// - Otherwise interns a safe remote descriptor (`code = 0`, never an invalid pointer) so
@@ -953,6 +990,8 @@ pub fn resolve_fun_entry(
     old_uniq: u32,
     uniq: [u8; 16],
 ) -> &'static FunEntry {
+    // A fun of a module the scope does not run is one this program does not have.
+    let (index, uniq) = if module.is_atom() && !is_callable(module.atom_id()) { (u32::MAX, [0; 16]) } else { (index, uniq) };
     let key: FunLookupKey = (module.0, arity, num_free, index, uniq);
     {
         let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());

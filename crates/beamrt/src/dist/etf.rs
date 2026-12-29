@@ -5,6 +5,7 @@
 //! overflow the OS stack. All boxed term inspection uses the canonical runtime views
 //! (`crate::term::boxed_view`, `crate::map`, `crate::binary`, `crate::record`, `crate::program`).
 
+use crate::process::{vec_bytes, Suspended};
 use super::zlib;
 use crate::binary;
 use crate::map;
@@ -13,6 +14,7 @@ use crate::heap::TermAlloc;
 use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
 use crate::program;
 use crate::record;
+use crate::scope;
 use crate::term::{self, BoxedView, Eterm};
 
 pub const VERSION: u8 = 131;
@@ -185,6 +187,21 @@ enum EncodeStage {
     Done,
 }
 
+/// About what (de)compressing takes besides the data (zlib's `zconf.h`).
+const DEFLATE_BYTES: usize = 256 << 10;
+const INFLATE_BYTES: usize = 48 << 10;
+
+impl Suspended for EncodeJob {
+    fn held(&self) -> usize {
+        let maps = self.cursor.maps.iter().map(|map| size_of::<MapEncode>() + map.sorted.len() * 2 * size_of::<(term::ExactKey, Eterm)>());
+        let stage = match &self.stage {
+            EncodeStage::Compress(deflater) => DEFLATE_BYTES + deflater.held(),
+            EncodeStage::Terms | EncodeStage::Join | EncodeStage::Local(_) | EncodeStage::Done => 0,
+        };
+        self.cursor.stack.held() + maps.sum::<usize>() + self.out.held() + self.body.capacity() + stage
+    }
+}
+
 impl EncodeJob {
     pub(crate) fn new(term: Term, opts: EncodeOpts) -> Self {
         let mut body = Vec::with_capacity(64);
@@ -336,9 +353,33 @@ pub(crate) struct EncodeState {
     patches: usize,
     /// `term_to_binary`'s `{minor_version, 0 | 1}`; `None` is the default, 2.
     legacy_minor: Option<u8>,
+    /// Of a term for another scope: put text in place of what must stay in this one, instead of
+    /// refusing it.
+    lossy: bool,
 }
 
 impl EncodeState {
+    /// Encodes `term` for another scope ([`crate::scope`]): funs, ports and handles of the
+    /// runtime's objects stay in theirs. Without them the term is refused, unless it is `lossy`.
+    pub(crate) fn crossing(term: Term, lossy: bool) -> Self {
+        Self { lossy, ..Self::new(term) }
+    }
+
+    /// The text that stands for `term`, which cannot leave its scope.
+    fn stand_in(&self, term: Eterm, out: &mut Vec<u8>) -> Result<(), EtfError> {
+        let text = match term.is_atom() {
+            true => atom::name(term.atom_id()).unwrap_or("").to_owned(),
+            false => heap::format_term(term.0),
+        };
+        if !self.lossy {
+            return Err(EtfError::Unencodable(text));
+        }
+        out.push(BINARY_EXT);
+        out.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        out.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+
     pub(crate) fn new(term: Term) -> Self {
         Self::with_minor(term, None)
     }
@@ -351,18 +392,24 @@ impl EncodeState {
             maps: Vec::new(),
             patches: 0,
             legacy_minor,
+            lossy: false,
         }
     }
 
-    pub(crate) fn step(
+    pub(crate) fn step(&mut self, budget: usize, out: &mut Vec<u8>) -> Result<(usize, bool), EtfError> {
+        self.run::<false>(budget, out)
+    }
+
+    /// [`EncodeState::step`]; `CROSSING` for a term made with [`EncodeState::crossing`].
+    pub(crate) fn run<const CROSSING: bool>(
         &mut self,
         budget: usize,
         out: &mut Vec<u8>,
     ) -> Result<(usize, bool), EtfError> {
         let latin1 = self.legacy_minor.is_some();
         let float_text = self.legacy_minor == Some(0);
-        let stack = &mut self.stack;
         for work in 0..budget {
+            let stack = &mut self.stack;
             let Some(op) = stack.pop() else {
                 return Ok((work, true));
             };
@@ -521,6 +568,10 @@ impl EncodeState {
                 continue;
             }
             if cur.is_atom() {
+                if CROSSING && self.lossy && crate::atom::is_own(cur.atom_id()) {
+                    self.stand_in(cur, out)?;
+                    continue;
+                }
                 encode_atom_as(atom::name(cur.atom_id()).unwrap_or(""), latin1, out);
                 continue;
             }
@@ -531,6 +582,10 @@ impl EncodeState {
                 continue;
             }
             if cur.is_local_port() {
+                if CROSSING {
+                    self.stand_in(cur, out)?;
+                    continue;
+                }
                 let (node, creation) = local_node();
                 encode_port(node, cur.port_id(), creation, latin1, out);
                 continue;
@@ -548,6 +603,9 @@ impl EncodeState {
                 return Err(EtfError::Unencodable(heap::format_term(cur.0)));
             }
             match term::boxed_view(cur) {
+                BoxedView::Resource(_) | BoxedView::Export { .. } | BoxedView::Fun { .. } if CROSSING => {
+                    self.stand_in(cur, out)?;
+                }
                 BoxedView::Bignum { neg, limbs } => {
                     let bytes = limbs.last().map_or(0, |high| {
                         8 * (limbs.len() - 1) + (64 - high.leading_zeros()).div_ceil(8) as usize
@@ -693,7 +751,7 @@ impl EncodeState {
                 }
                 BoxedView::Fun { entry, free } => {
                     let start = out.len();
-                    let uniq = program::register_fun_entry(entry);
+                    let uniq = program::written_uniq(entry);
                     out.push(NEW_FUN_EXT);
                     out.extend_from_slice(&[0; 4]); // patched by PatchFunSize
                     out.push(entry.arity as u8);
@@ -862,6 +920,24 @@ pub(crate) struct DecodeState {
     leaf: Option<DecodeLeaf>,
 }
 
+impl DecodeState {
+    fn held(&self) -> usize {
+        let frames = self.frames.iter().map(|frame| match frame {
+            DecodeFrame::Tuple { .. } | DecodeFrame::List { .. } => 0,
+            DecodeFrame::Map { map, .. } => size_of::<map::MapBuilder>() + map.held(),
+            DecodeFrame::Record { fields, values, .. } => vec_bytes(fields) + vec_bytes(values),
+            DecodeFrame::Fun { items, .. } => vec_bytes(items),
+        });
+        let leaf = match &self.leaf {
+            None | Some(DecodeLeaf::String { .. }) => 0,
+            Some(DecodeLeaf::Bytes { bytes, .. }) => bytes.capacity(),
+            Some(DecodeLeaf::Big { limbs, .. }) => vec_bytes(limbs),
+            Some(DecodeLeaf::Map(map)) => size_of::<map::MapBuilder>() + map.held(),
+        };
+        vec_bytes(&self.frames) + frames.sum::<usize>() + leaf
+    }
+}
+
 /// Decoding context. Erases the backing allocator behind `&mut dyn TermAlloc` so `Decoder`
 /// and its term constructors are monomorphized only once across `HeapArena` and `Process`.
 pub struct Decoder<'a, 'h> {
@@ -872,6 +948,10 @@ pub struct Decoder<'a, 'h> {
     pub safe: bool,
     /// Atom cache from a distribution header (`ATOM_CACHE_REF`).
     pub atom_cache: Option<&'a [Term]>,
+    /// Refuse what a program may have but not make up: pids, ports, references and closures. The
+    /// bytes are those of a scope other than the root's. `fun M:F/A` is a name anybody may write;
+    /// whether the scope may call it is asked when it does (`program::is_callable`).
+    data_only: bool,
 }
 
 impl<'a, 'h> Decoder<'a, 'h> {
@@ -882,6 +962,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
             heap: TermHeap::from_alloc(&mut heap.allocator as &mut dyn TermAlloc),
             safe: false,
             atom_cache: None,
+            data_only: false,
         }
     }
 
@@ -1196,6 +1277,12 @@ impl<'a, 'h> Decoder<'a, 'h> {
             }
             let tag = self.u8()?;
             let val: Term = match tag {
+                PID_EXT | NEW_PID_EXT | PORT_EXT | NEW_PORT_EXT | V4_PORT_EXT | REFERENCE_EXT
+                | NEW_REFERENCE_EXT | NEWER_REFERENCE_EXT | NEW_FUN_EXT
+                    if self.data_only =>
+                {
+                    return Err(EtfError::BadTag(tag));
+                }
                 SMALL_INTEGER_EXT => heap::small(self.u8()? as i64),
                 INTEGER_EXT => heap::small(self.u32()? as i32 as i64),
                 SMALL_BIG_EXT | LARGE_BIG_EXT => {
@@ -1353,6 +1440,10 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     if n == 0 {
                         self.heap.tuple(&[])
                     } else {
+                        // Tuples in tuples may each claim the bytes that follow them all.
+                        if n > scope::WIDE && !scope::has_room(8 * n) {
+                            return Err(EtfError::SystemLimit);
+                        }
                         frames.push(DecodeFrame::Tuple {
                             tuple: crate::heap::TupleBuilder::new(&mut self.heap, n),
                         });
@@ -1400,6 +1491,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     };
                     let module = self.atom()?;
                     let name = self.atom()?;
+                    scope::pass_wide(n);
                     let mut fields = Vec::with_capacity(n);
                     for _ in 0..n {
                         fields.push(self.atom()?);
@@ -1481,6 +1573,15 @@ pub(crate) struct DecodeJob {
 }
 
 impl DecodeJob {
+    /// Bytes it holds besides itself and what is on a heap.
+    pub(crate) fn held(&self) -> usize {
+        let stage = match &self.stage {
+            DecodeStage::Compressed(inflater, _) => INFLATE_BYTES + inflater.held(),
+            DecodeStage::Header | DecodeStage::Term | DecodeStage::Local(..) => 0,
+        };
+        stage + self.data.as_ref().map_or(0, Vec::capacity) + self.state.held()
+    }
+
     pub(crate) fn new(safe: bool) -> Self {
         Self {
             stage: DecodeStage::Header,
@@ -1555,6 +1656,7 @@ impl DecodeJob {
                     let mut decoder = Decoder::new(data, heap);
                     decoder.pos = self.pos;
                     decoder.safe = self.safe;
+                    decoder.data_only = !scope::current().is_root();
                     let (used, term) = decoder.term_step(0, &mut self.state, budget)?;
                     budget = budget.saturating_sub(used.max(1));
                     self.pos = decoder.pos;

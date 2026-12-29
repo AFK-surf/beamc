@@ -24,7 +24,7 @@ use crate::map;
 use crate::nif::builtin::MagicRef;
 use crate::nif::heap::{self as nh, Heap as NHeap};
 use crate::nif_bridge::{from_nif, to_nif};
-use crate::process::Process;
+use crate::process::{holds_nothing, vec_bytes, Process, Suspended};
 use crate::term::Eterm;
 use beamc_core::abi;
 use std::borrow::Cow;
@@ -281,6 +281,9 @@ pub(crate) struct EtsDrain {
     count: usize,
 }
 
+// The tables' terms are counted as what they are in: blocks.
+holds_nothing!(EtsDrain, EtsScan);
+
 fn drain_ets(
     p: &mut Process,
     return_count: bool,
@@ -517,6 +520,7 @@ enum ScanResult {
     List,
     Count,
     Delete,
+    Replace,
 }
 
 struct EtsScan {
@@ -537,13 +541,14 @@ type EtsScanInput = (
     Option<usize>,
 );
 
+/// The scan `p` was in the middle of, or the one that `begin`s.
 fn scan_ets(
     p: &mut Process,
     output: ScanResult,
     begin: impl FnOnce() -> Result<EtsScanInput, Exc>,
 ) -> BifResult {
-    use crate::bif::{set_trap, take_trap, BIF_ETS_SCAN};
-    let mut state = if let Some(state) = take_trap::<EtsScan>(p, BIF_ETS_SCAN) {
+    use crate::bif::{take_trap, BIF_ETS_SCAN};
+    let state = if let Some(state) = take_trap::<EtsScan>(p, BIF_ETS_SCAN) {
         *state
     } else {
         let (tab, spec, cursor, reverse, limit) = begin()?;
@@ -557,8 +562,14 @@ fn scan_ets(
             list: heap::ListBuilder::new(),
         }
     };
+    scan_slice(p, output, state)
+}
+
+fn scan_slice(p: &mut Process, output: ScanResult, mut state: EtsScan) -> BifResult {
+    use crate::bif::{set_trap, BIF_ETS_SCAN};
     let pid = caller(p);
-    let credits = p.ctx.reds_left.clamp(1, 512) as usize;
+    let weight = state.spec.as_ref().map_or(1, |spec| spec.weight());
+    let credits = (p.ctx.reds_left.clamp(1, 512) as usize / weight).max(1);
     let mut remaining = credits;
     let mut scratch = Scratch::take();
     let done = if output == ScanResult::Delete {
@@ -572,6 +583,21 @@ fn scan_ets(
                 let delete = spec.run_with_pid(row, &mut scratch, pid) == Some(Eterm::TRUE.0);
                 scratch.clear();
                 delete
+            })
+            .map_err(ets_err)?;
+        state.count += count;
+        done
+    } else if output == ScanResult::Replace {
+        let spec = state
+            .spec
+            .as_ref()
+            .expect("replace uses a match specification");
+        let (count, done) = state
+            .tab
+            .replace_scan_slice(pid, &mut state.cursor, &mut remaining, |row| {
+                let new = spec.run_with_pid(row, &mut scratch, pid).map(nh::OwnedTerm::new);
+                scratch.clear();
+                new
             })
             .map_err(ets_err)?;
         state.count += count;
@@ -603,7 +629,7 @@ fn scan_ets(
             )
             .map_err(ets_err)?
     };
-    crate::bif::charge(p, (credits - remaining) as i64);
+    crate::bif::charge(p, ((credits - remaining) * weight) as i64);
     if !done && state.limit != Some(state.count) {
         return Err(set_trap(p, BIF_ETS_SCAN, state));
     }
@@ -691,12 +717,16 @@ pub fn ets_select_reverse3(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_select_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let spec = match_spec(x[1], &mut h)?;
-    charge(p, tab.size());
-    let n = tab.select_replace(caller(p), &spec).map_err(ets_err)?;
-    Ok(Eterm::small(n as i64))
+    scan_ets(p, ScanResult::Replace, || {
+        let tab = table(x[0])?.to_arc();
+        let mut h = Scratch::take();
+        let spec = Arc::new(match_spec(x[1], &mut h)?);
+        if !tab.takes_replacements(&spec) {
+            return Err(Exc::badarg());
+        }
+        let cursor = tab.scan_cursor(Some(&spec), false);
+        Ok((tab, Some(spec), cursor, false, None))
+    })
 }
 
 pub fn ets_select_count(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1312,6 +1342,12 @@ struct EtfDecode {
     frag: heap::HeapFrag,
     packed: Vec<u8>,
     used: bool,
+}
+
+impl Suspended for EtfDecode {
+    fn held(&self) -> usize {
+        self.packed.capacity() + self.job.held()
+    }
 }
 
 fn etf_decode_options(options: Option<&Eterm>) -> Result<(bool, bool), Exc> {
@@ -2111,6 +2147,11 @@ pub(crate) struct Chardata {
 }
 
 impl Chardata {
+    /// Bytes it holds besides itself.
+    pub(crate) fn held(&self) -> usize {
+        vec_bytes(&self.tails)
+    }
+
     fn new(input: Eterm, encoding: Enc, rules: Rules) -> Result<Self, Exc> {
         if !(input.is_binary() || input.is_cons() || input.is_nil()) {
             return Err(Exc::badarg());
@@ -2524,6 +2565,14 @@ enum UnicodePhase {
     Check(Eterm, Vec<Eterm>),
     /// The rest, if any, and whether it is only incomplete.
     Finish(Option<(Eterm, bool)>),
+}
+
+impl Suspended for UnicodeState {
+    fn held(&self) -> usize {
+        let out = if let UnicodeOutput::Binary { bytes, .. } = &self.output { bytes.held() } else { 0 };
+        let check = if let UnicodePhase::Check(_, tails) = &self.phase { vec_bytes(tails) } else { 0 };
+        self.cursor.held() + out + check
+    }
 }
 
 fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult {

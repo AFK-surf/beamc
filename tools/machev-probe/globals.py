@@ -1,4 +1,4 @@
-"""The probed executable's global counters (beamrt::atom::TABLE, pterm RETIRED_GEN, ets NEXT_TID;
+"""The probed executable's global counters (beamrt::atom::TABLE, ets NEXT_TID;
 addresses relative to beamc_code_start), its static atom table (MFA names), for C11 / rt-rows, and
 the rows of its export table (`beamc_export_table`, encode/mod.rs: a u32 count, a u32 tag, then the
 rows, plain or compact), as globals.json's "exports": [module atom, function atom, arity, x-entry
@@ -14,8 +14,6 @@ for l in subprocess.run(["nm", "-S", exe], capture_output=True, text=True).stdou
         g["beamc_code_start"] = int(p[0], 16)
     elif "6beamrt4atom5TABLE" in n:
         g["atoms_table"] = int(p[0], 16)
-    elif "5pterm11RETIRED_GEN" in n:
-        g["pterm_retired_gen"] = int(p[0], 16)
     elif "3ets8NEXT_TID" in n:
         g["ets_next_tid"] = int(p[0], 16)
     elif n == "beamc_atom_table" and len(p) == 4:

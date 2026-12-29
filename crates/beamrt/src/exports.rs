@@ -689,7 +689,11 @@ fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> (u64, CallResolution)
                 return (generation, entry.resolution());
             }
             let (generation, target) = lookup_target_miss::<WITH_BIFS>(key, generation);
-            slot.set(CachedExport::from_parts(generation, key, target, WITH_BIFS));
+            // The thread goes from scope to scope with this cache, so it has the names only that
+            // mean the same in each.
+            if crate::program::island_of(key.0) == 0 {
+                slot.set(CachedExport::from_parts(generation, key, target, WITH_BIFS));
+            }
             (generation, target)
         })
         .unwrap_or_else(|_| lookup_target_miss::<WITH_BIFS>(key, generation))
@@ -713,6 +717,7 @@ fn lookup_target_miss<const WITH_BIFS: bool>(
         return (generation, choose_target(bif, true, None));
     }
     let (generation, code) = snapshot_export(key, generation);
+    let code = code.filter(|_| crate::program::is_callable(key.0));
     (generation, choose_target(bif, false, code))
 }
 
@@ -967,9 +972,21 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let doubled = used.checked_next_multiple_of(16).unwrap_or(avail);
     let grow = need_aligned.max(doubled).min(avail);
     let new_limit = limit - grow;
-    p.ctx.set_stack_limit(new_limit as *mut u64);
+    lower_stack_limit(p, new_limit);
     new_limit as u64
 }
+
+/// Gives the process the stack down to `limit`, charged to the account of its scope.
+#[cfg(not(target_arch = "wasm32"))]
+fn lower_stack_limit(p: &mut Process, limit: usize) {
+    let before = p.bytes_outside_heap();
+    p.ctx.set_stack_limit(limit as *mut u64);
+    let more = p.bytes_outside_heap() - before;
+    if more != 0 {
+        crate::account::other(more as i64);
+    }
+}
+
 /// Who asked for stack that the reservation cannot give.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1056,7 +1073,7 @@ pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
                 stack_exhausted(p, Caller::Rust);
                 return NON_VALUE;
             }
-            p.ctx.set_stack_limit(floor as *mut u64);
+            lower_stack_limit(p, floor);
         }
         debug_assert!(p.ctx.stack_limit() as usize <= floor);
     }
@@ -1657,7 +1674,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
         }
         resumed = false;
         let key = (m.atom_id(), f.atom_id(), arity as u32);
-        if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
+        if let Some(nif) = crate::nif::lookup_export_in(p.nif_modules(), key.0, key.1, key.2) {
             if crate::on_load::can_call_nif(m, p.pid()) {
                 #[cfg(not(target_arch = "wasm32"))]
                 if crate::on_load::is_available(m) {
@@ -2458,7 +2475,7 @@ pub const INIT_STACK_RESERVE: usize = 1 << 30;
 #[cfg(target_os = "openbsd")]
 pub const INIT_STACK_RESERVE: usize = 64 << 20;
 
-fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result<Eterm, Exc> {
+pub(crate) fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result<Eterm, Exc> {
     opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
     if let [fun] = args {
         if fun_arity_of(*fun) != Some(0) {
@@ -2480,6 +2497,11 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
         u32::try_from(arity).map_err(|_| Exc::system_limit())?,
     ));
     Ok(heap::make_tuple(p, args))
+}
+
+/// Where a process begins that calls what [`spawn_target`] gave.
+pub(crate) fn spawned_entry() -> crate::process::Entry {
+    crate::process::Entry::Compiled(apply_entry as *const () as usize)
 }
 
 /// Spawns `{Module, Function, Args}` for a spawn request of a process of another node; see
@@ -2624,7 +2646,10 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
         Some("min_heap_size") => {
             // OTP rounds the requested size up to the next size of its heap ladder.
             let words = bif::as_usize(value)?;
-            opts.min_heap = crate::process::min_heap_floor(words).ok_or_else(Exc::badarg)?
+            opts.min_heap = crate::process::min_heap_floor(words).ok_or_else(Exc::badarg)?;
+            if !crate::scope::has_room(8 * opts.min_heap) {
+                return Err(Exc::system_limit());
+            }
         }
         Some("min_bin_vheap_size") => {
             let words = bif::as_usize(value)?;
@@ -2800,12 +2825,14 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
             [m, f, a] => heap::make_tuple(p, &[*m, *f, *a]),
             _ => return Err(Exc::badarg()),
         };
-        if let Ok(res) = crate::dist::control::spawn_request(
-            p,
-            &[node, mfa, opts_term, crate::atom!("spawn_request")],
-        ) {
-            if res.is_ref() {
-                return Ok(res);
+        if scheduler::reaches_nodes() {
+            if let Ok(res) = crate::dist::control::spawn_request(
+                p,
+                &[node, mfa, opts_term, crate::atom!("spawn_request")],
+            ) {
+                if res.is_ref() {
+                    return Ok(res);
+                }
             }
         }
         let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
@@ -2830,13 +2857,13 @@ pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<E
     }
     // Local requests complete before the caller receives their reference; a request to
     // another node is pending until its reply.
-    #[cfg(not(target_arch = "wasm32"))]
-    if args[0].is_local_ref() && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0)) {
+    if args[0].is_local_ref()
+        && scheduler::reaches_nodes()
+        && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0))
+    {
         scheduler::forget_spawn_monitor(p, args[0].word(0));
         return Ok(Eterm::TRUE);
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = p;
     Ok(Eterm::FALSE)
 }
 

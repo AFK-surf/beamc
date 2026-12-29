@@ -199,6 +199,7 @@ fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
 #[cold]
 #[inline(never)]
 fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
+    crate::scope::pass_wide(keys.len());
     if k.is_bitstring() {
         if let Some(kb) = crate::binary::as_bytes(k) {
             let k_len = kb.len();
@@ -486,6 +487,7 @@ pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
 pub(crate) fn entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     let mut v = Vec::with_capacity(size(m));
     for_each(m, &mut |k, val| v.push((k, val)));
+    crate::scope::pass_wide(v.len());
     v
 }
 
@@ -1279,6 +1281,13 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
+    /// Bytes it holds besides itself and what is on a heap.
+    pub(crate) fn held(&self) -> usize {
+        // A tree's node has room for eleven.
+        self.sorted.len() * 2 * size_of::<((u64, term::ExactKey), (Eterm, Eterm))>()
+            + self.branches.iter().map(|branch| size_of::<BuildBranch>() + branch.children.capacity() * size_of::<Eterm>()).sum::<usize>()
+    }
+
     /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did.
     pub(crate) fn insert(&mut self, key: Eterm, value: Eterm) -> bool {
         debug_assert!(self.size.is_none());
@@ -1367,6 +1376,7 @@ fn emit_collision<A: TermAlloc + ?Sized>(
     entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
 ) -> Eterm {
     let n = entries.len();
+    crate::scope::crowd(n);
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
         *p = header(abi::HDR_MAP, 1 + 2 * n);

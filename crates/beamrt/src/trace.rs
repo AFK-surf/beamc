@@ -852,7 +852,7 @@ pub(crate) fn trace(p: &mut Process, args: &[Eterm]) -> BifResult {
     }
     let mut count = 0;
     if existing {
-        for id in scheduler::runtime().pids() {
+        for id in crate::scope::current().pids() {
             // The tracer does not trace itself through `all`/`existing`, as in ERTS.
             if enable && Eterm::from_pid(id) == tracer {
                 continue;

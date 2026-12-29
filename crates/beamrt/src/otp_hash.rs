@@ -1,7 +1,7 @@
 //! The portable Erlang term hashes. Runtime tables use their own hash function.
 
 use crate::bif::{BifResult, Exc};
-use crate::process::Process;
+use crate::process::{vec_bytes, Process, Suspended};
 use crate::term::{boxed_view, local_ref_words, BoxedView, Eterm};
 use std::num::Wrapping;
 
@@ -252,6 +252,13 @@ struct Hash {
     legacy: bool,
 }
 
+impl Suspended for Hash {
+    fn held(&self) -> usize {
+        let binaries = self.stack.iter().filter(|task| matches!(task, Task::Binary(_))).count();
+        vec_bytes(&self.stack) + binaries * size_of::<BinaryHash>()
+    }
+}
+
 impl Hash {
     fn new(term: Eterm, legacy: bool) -> Self {
         Self {
@@ -332,8 +339,9 @@ impl Hash {
         } else {
             self.value = pair(self.value, word(len as u32), word(0u32), 9);
         }
-        self.stack
-            .extend(terms.iter().rev().copied().map(Task::Term));
+        if crate::scope::pass_wide(terms.len()) {
+            self.stack.extend(terms.iter().rev().copied().map(Task::Term));
+        }
     }
 
     fn map(&mut self, term: Eterm) {
@@ -363,6 +371,9 @@ impl Hash {
         self.value = word(0u32);
         self.xor_pairs = word(0u32);
         self.legacy = false;
+        if !crate::scope::pass_wide(2 * size) {
+            return;
+        }
         crate::map::for_each(term, &mut |key, value| {
             self.stack
                 .extend([Task::EndPair, Task::Term(value), Task::Term(key)]);

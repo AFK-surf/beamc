@@ -1,8 +1,9 @@
 //! Resumable leftmost-first execution of regex-automata's Thompson NFA.
 
+use crate::{pad::FastIdMap, process::vec_bytes};
 use regex_automata::nfa::thompson::{State, NFA};
 use regex_automata::util::primitives::StateID;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 struct Thread {
     state: StateID,
@@ -29,7 +30,9 @@ pub(super) struct Search {
     seeds: Vec<Thread>,
     current: std::vec::IntoIter<Thread>,
     work: Vec<Work>,
-    seen: HashMap<StateID, usize>,
+    /// Where each state was last. The states of a program are numbered from zero, so a pattern cannot
+    /// choose more than some that share a place, as many as the square root of its states.
+    seen: FastIdMap<usize, usize>,
     best: Option<Thread>,
     newline: Option<usize>,
     done: bool,
@@ -44,6 +47,14 @@ pub(super) enum Progress {
 }
 
 impl Search {
+    /// Bytes it holds besides itself.
+    pub(super) fn held(&self) -> usize {
+        // At most one thread for each state that was seen has offsets of its own.
+        let threads = self.seeds.len() + self.current.len() + self.work.len();
+        let slots = self.best.iter().chain(&self.seeds).chain(self.current.as_slice()).map(|thread| vec_bytes(&thread.slots)).max().unwrap_or(0);
+        threads * (size_of::<Work>() + slots) + self.seen.capacity() * 2 * size_of::<(usize, usize)>()
+    }
+
     /// Initializes a search of the given NFA starting at a byte offset.
     pub fn new(nfa: &NFA, start: usize, anchored: bool) -> Self {
         let state = if anchored {
@@ -60,7 +71,7 @@ impl Search {
             seeds: Vec::new(),
             current: vec![start_thread].into_iter(),
             work: Vec::new(),
-            seen: HashMap::new(),
+            seen: FastIdMap::default(),
             best: None,
             newline: None,
             done: false,
@@ -73,6 +84,7 @@ impl Search {
     }
 
     /// Executes one transition, consuming at most one byte through a single NFA state.
+    #[inline(always)]
     pub fn step(&mut self, nfa: &NFA, hay: &[u8], end: usize) -> Progress {
         // After recognizing a match, only higher-priority threads that have
         // already advanced into the next byte may replace it. Discard lower
@@ -84,7 +96,7 @@ impl Search {
             if self.seeds.is_empty() {
                 return self.finish();
             }
-        } else if let Some(work) = self.work.pop() {
+        } else if let Some(work) = self.work.pop().or_else(|| self.current.next().map(Work::Visit)) {
             match work {
                 Work::Visit(thread) => self.visit(nfa, hay, end, thread),
                 Work::Alternate(thread, idx) => {
@@ -99,9 +111,6 @@ impl Search {
                 }
             }
             return Progress::Pending;
-        } else if let Some(thread) = self.current.next() {
-            self.work.push(Work::Visit(thread));
-            return Progress::Pending;
         } else if self.seeds.is_empty() {
             return self.finish();
         }
@@ -114,8 +123,9 @@ impl Search {
         Progress::Pending
     }
 
+    #[inline(always)]
     fn visit(&mut self, nfa: &NFA, hay: &[u8], end: usize, mut thread: Thread) {
-        if self.seen.insert(thread.state, self.at) == Some(self.at) {
+        if self.seen.insert(thread.state.as_usize(), self.at) == Some(self.at) {
             return;
         }
         match nfa.state(thread.state) {

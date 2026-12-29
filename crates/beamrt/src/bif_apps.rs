@@ -10,7 +10,7 @@ use crate::bignum::Int;
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
 use crate::map;
-use crate::process::{AliasMode, Process};
+use crate::process::{vec_bytes, AliasMode, Process, Suspended};
 use crate::scheduler;
 use crate::term::{self, Eterm};
 use beamc_core::abi;
@@ -757,8 +757,13 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `maps:from_keys(Keys, Value)`.
 pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let pairs: Vec<(Eterm, Eterm)> = list(x[0])?.into_iter().map(|k| (k, x[1])).collect();
-    Ok(map::from_pairs(p, &pairs))
+    /// As many keys at most are put together in one go.
+    const FEW: usize = 1024;
+    if p.trap.is_none() && x[0].proper_list_len().ok_or_else(Exc::badarg)? <= FEW {
+        let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
+        return Ok(map::from_pairs(p, &pairs));
+    }
+    crate::bif::map_of_keys(p, x[0], x[1])
 }
 
 /// `erlang:bitstring_to_list/1`: the bytes, then the trailing bits as a bitstring.
@@ -877,6 +882,11 @@ pub(crate) struct IodataWalk {
 }
 
 impl IodataWalk {
+    /// Bytes it holds besides itself.
+    pub(crate) fn held(&self) -> usize {
+        vec_bytes(&self.tails)
+    }
+
     pub(crate) fn new(data: Eterm) -> Self {
         Self {
             current: data,
@@ -959,6 +969,12 @@ impl IodataWalk {
 struct ChecksumState {
     digest: Digest,
     walk: IodataWalk,
+}
+
+impl Suspended for ChecksumState {
+    fn held(&self) -> usize {
+        self.walk.held()
+    }
 }
 
 fn checksum(p: &mut Process, data: Eterm, digest: Digest) -> BifResult {
@@ -1173,7 +1189,8 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
             heap::make_list(p, &env)
         }
         Some("pid") => match local {
-            // OTP 29: local funs report the init process.
+            // OTP 29: local funs report the init process. It is not one another scope's may name.
+            Some(_) if !p.scope.is_root() => p.scope.nobody(),
             Some(_) => Eterm::from_pid(0),
             None => Eterm::UNDEFINED,
         },
@@ -1781,10 +1798,12 @@ pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
         );
     }
     // `{K, V, Iter}` chains end in `[Path | Map]` or `none`.
-    let mut it = t;
+    let (mut it, mut links) = (t, 0);
     while it.is_tuple() && it.tuple_elems().len() == 3 {
         it = it.tuple_elems()[2];
+        links += 1;
     }
+    crate::scope::pass_wide(links);
     let valid = it == a("none")
         || (it.is_cons()
             && crate::bif_ext::erts_internal_map_next(p, &[it.head(), it.tail(), a("iterator")])

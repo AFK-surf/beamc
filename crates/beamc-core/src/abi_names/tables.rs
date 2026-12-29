@@ -35,7 +35,8 @@ table_record!(TableHeader, 8, {
 /// Descriptor flag: one more word follows the BIF family table address, the address of a
 /// [`BundleDesc`]. It is the single extension point of the program descriptor: what a
 /// closed-world executable carries besides compiled code (linked static NIF libraries, the
-/// applications compiled in, and its read-only file tree) is described there.
+/// applications compiled in, its read-only file tree and which modules are Islands') is described
+/// there.
 pub const PROGRAM_DESC_FLAG_BUNDLE: u64 = 1 << 51;
 /// Descriptor flag: the executable is a certified build (`beamc --certified --emit exe`, the
 /// only writer: `beamc_driver::append_entry_glue_with_bundle`). No word follows it. The
@@ -47,13 +48,13 @@ pub const PROGRAM_DESC_FLAG_CERTIFIED: u64 = 1 << 52;
 /// flag cannot be forgotten in one of those places.
 pub const PROGRAM_DESC_FLAG_MASK: u64 =
     super::PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE | PROGRAM_DESC_FLAG_CERTIFIED;
-pub const BUNDLE_VERSION: u32 = 2;
+pub const BUNDLE_VERSION: u32 = 3;
 /// The one virtual root of everything a bundle embeds, laid out like an OTP release
 /// (`lib/<app>/{ebin,priv}`, `releases/`).
 pub const BUNDLE_ROOT: &str = "/__beamrt__";
 
 // Addresses are 64-bit words the linker relocates; lengths count records (or bytes, for names).
-table_record!(BundleDesc, 72, {
+table_record!(BundleDesc, 88, {
     version: u32 = 0,
     flags: u32 = 4,
     static_nifs: u64 = 8,
@@ -64,6 +65,15 @@ table_record!(BundleDesc, 72, {
     files_len: u64 = 48,
     boot_args: u64 = 56,
     boot_args_len: u64 = 64,
+    islands: u64 = 72,
+    islands_len: u64 = 80,
+});
+
+// A module that only the processes of a scope of its Island run, by its atom; `island` is not 0.
+// The records are sorted. Every other module of the program is the Mainland's.
+table_record!(IslandEntry, 8, {
+    mod_atom: u32 = 0,
+    island: u32 = 4,
 });
 
 // `init` is the library's `<name>_nif_init`; it is not called before `erlang:load_nif/2`.

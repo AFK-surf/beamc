@@ -933,20 +933,17 @@ pub fn is_fun(t: Term) -> bool {
     Eterm(t).is_fun()
 }
 
-/// Proper-list elements (`None` for improper lists).
+/// Proper-list elements (`None` for improper lists). They take less room than the list, which its
+/// scope has paid for.
 pub fn list_to_vec(mut t: Term) -> Option<Vec<Term>> {
     let mut out = Vec::new();
-    loop {
-        if t == NIL {
-            return Some(out);
-        }
-        if !is_list(t) {
-            return None;
-        }
+    while is_list(t) {
         let (h, tl) = cons_parts(t);
         out.push(h);
         t = tl;
     }
+    crate::scope::pass_wide(out.len());
+    (t == NIL).then_some(out)
 }
 
 /// Atom text of an atom term.
@@ -1064,7 +1061,11 @@ impl OwnedTerm {
                 root,
             };
         }
-        let size = size_words(t);
+        let Some(size) = rt_heap::copy_words(e) else {
+            let mut frag = rt_heap::HeapFrag::new();
+            let root = rt_heap::stub(e, &mut frag).0;
+            return OwnedTerm { backing: OwnedBacking::Frag(frag), root };
+        };
         let mut frag = rt_heap::HeapFrag::with_capacity(size);
         let root = rt_heap::copy_sized_term(e, &mut frag, size).0;
         OwnedTerm {
@@ -1128,6 +1129,14 @@ impl OwnedTerm {
     pub fn heap_words(&self) -> usize {
         match &self.backing {
             OwnedBacking::Frag(frag) => frag.allocated_bytes() / 8,
+            OwnedBacking::Arena(heap) => heap.capacity_words(),
+        }
+    }
+
+    /// Words the term takes.
+    pub(crate) fn used_words(&self) -> usize {
+        match &self.backing {
+            OwnedBacking::Frag(frag) => frag.used_words(),
             OwnedBacking::Arena(heap) => heap.capacity_words(),
         }
     }

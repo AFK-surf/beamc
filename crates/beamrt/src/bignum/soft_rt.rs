@@ -2,9 +2,9 @@
 //! limbs. The process keeps operand storage live and fixed across a trap.
 
 use super::IntRef;
-use crate::bif::{budget_chunk, set_trap, take_trap, BifResult, Exc};
+use crate::bif::{budget_chunk, charge, set_trap, take_trap, BifResult, Exc, ELEMS_PER_RED};
 use crate::heap::{self, BignumBuilder};
-use crate::process::Process;
+use crate::process::{vec_bytes, Process, Suspended};
 use crate::term::Eterm;
 
 use crate::bif::{BIF_BIGNUM_ARITHMETIC as ARITHMETIC_TRAP, BIF_BIGNUM_PARSE, BIF_BIGNUM_TO_LIST};
@@ -161,6 +161,17 @@ struct ArithJob {
     output: Magnitude,
 }
 
+impl Suspended for ArithJob {
+    fn held(&self) -> usize {
+        let divide = if let Calc::Divide(job) = &self.calc {
+            size_of::<Divide>() + vec_bytes(&job.u) + vec_bytes(&job.v) + vec_bytes(&job.q)
+        } else {
+            0
+        };
+        self.output.held() + divide
+    }
+}
+
 enum Calc {
     Multiply(Multiply),
     Divide(Box<Divide>),
@@ -175,6 +186,10 @@ struct Magnitude {
 }
 
 impl Magnitude {
+    fn held(&self) -> usize {
+        vec_bytes(&self.limbs)
+    }
+
     fn new(negative: bool) -> Self {
         Self {
             negative,
@@ -476,6 +491,24 @@ struct ToList {
     list: Eterm,
 }
 
+impl Suspended for ToList {
+    fn held(&self) -> usize {
+        vec_bytes(&self.mag)
+    }
+}
+
+impl Suspended for Parse {
+    fn held(&self) -> usize {
+        self.output.held()
+    }
+}
+
+impl Suspended for ParseBinary {
+    fn held(&self) -> usize {
+        self.output.held()
+    }
+}
+
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
@@ -536,6 +569,31 @@ pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
         }
         if budget_chunk(p, &mut work) {
             return Err(set_trap(p, BIF_BIGNUM_TO_LIST, state));
+        }
+    }
+}
+
+impl Suspended for super::RadixText {
+    fn held(&self) -> usize {
+        self.held()
+    }
+}
+
+/// `integer_to_binary/1,2` of an integer that is not small.
+pub(crate) fn to_binary(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
+    let mut text = if let Some(text) = take_trap::<super::RadixText>(p, BIF_BIGNUM_TO_LIST) {
+        *text
+    } else {
+        super::RadixText::new(&super::Int::from_term(term).ok_or_else(Exc::badarg)?, radix)
+    };
+    loop {
+        let limbs = text.limbs();
+        if !text.row() {
+            return Ok(heap::make_binary_from_vec(p, text.finish()));
+        }
+        charge(p, (limbs / ELEMS_PER_RED) as i64);
+        if p.ctx.reds_left <= 0 {
+            return Err(set_trap(p, BIF_BIGNUM_TO_LIST, text));
         }
     }
 }
@@ -878,7 +936,7 @@ mod tests {
         p.ctx.reds_left = 1;
         assert!(arithmetic(&mut p, x, y, Operation::Mul).unwrap_err().is_trap());
         let trap = p.trap.as_ref().unwrap();
-        let saved = trap.state.downcast_ref::<ArithJob>().unwrap();
+        let saved = trap.saved::<ArithJob>().unwrap();
         let Calc::Multiply(mul) = &saved.calc else {
             panic!("expected multiplication")
         };

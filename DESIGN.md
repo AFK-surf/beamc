@@ -227,6 +227,37 @@ With an executable entry, `--embed APP/priv=DIR` includes regular files in
 and its clients (`file`, `filelib`, `erl_prim_loader`) read, list and stat
 the shared bytes in the executable. Writes fail with `erofs`.
 
+### Execution scopes and Islands
+
+`--island NAME=PAT[,PAT...]` marks modules as an Island. An Island runs only in execution scopes, with a
+memory limit and without the files, the network, and the names, tables and processes of the rest of the
+program, the Mainland. [`lib/beamc_scope`](lib/beamc_scope/README.md) starts scopes from Erlang, Elixir
+and Gleam and says what they are held to. The code of an Island is taken to be hostile.
+
+- **One mechanism.** Every process belongs to a scope (`beamrt/src/scope.rs`), those of the Mainland to
+  the root scope, which has no limit. A scope holds what used to be global: the process table,
+  registered names, timers, ETS tables, `persistent_term`, run-time atoms and the memory account
+  (`account.rs`). A lookup starts from the running scope and otherwise takes the steps it always took;
+  only a pid that is not found leads to the code for other scopes.
+- **Marks.** An Island's modules are compiled like all others. The mark refuses direct calls that leave
+  for an Island (`beamc-driver/src/islands.rs`), and travels in the program's `BundleDesc`. The runtime
+  resolves a name it is given at run time to a function of the Mainland or of the scope's Island only
+  (`exports.rs`).
+- **Safety of the code.** Of a program with Islands the compiler proves, before optimization and for all
+  modules alike, that no instruction reads past a tuple, takes a term for what it is not, or forges a
+  binary match state or a return address, whatever arguments an exported function gets
+  (`beamc-core/src/safety`). It trusts nothing in the `.beam` files. Without a proof there is no program
+  (compile error, stage `safety`). An untrusted solver (`beamc-oracle/src/safety.rs`) finds the types,
+  which `beamc-core` checks in one pass.
+- **Built-in functions.** Each entry of the table in `bif.rs` says who may call it: `any` for all
+  scopes, `root` for the Mainland. One that `any` may call works in bounded steps and has the scope's
+  account charged before it allocates.
+- **Running and ending.** The processes of a scope take turns inside one process of the Mainland, its
+  runner. The scope never runs on two cores at once and gets the share of one process. To end it, the
+  runner is stopped at the next yield point and frees all that the account holds.
+- **Between scopes.** A message to another scope is copied and stays in the sender's account until it is
+  received. A pid from another scope can be sent to and monitored, nothing else.
+
 ## OTP releases
 
 ### Boot from the executable
