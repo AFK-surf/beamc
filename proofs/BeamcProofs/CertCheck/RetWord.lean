@@ -323,10 +323,12 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
       rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, arB, stB, out⟩ | ⟨hc0, h1, h2⟩
       · obtain ⟨vv, T, G, Z, Mv, Pa, -, -, ch, -, -, hcar, fgB, -, -, -, -, -, base⟩ := out
         have gB : Grow (arB, stB) (ar', st') := grow_trans (b := (arA, stA)) ⟨fgB.1, fgB.2.1⟩ gA
-        have noB : arB.overflow = false := (BeamcProofs.CertCheck.Walk.facts_back' gB fa).2.2.1
+        have faB := BeamcProofs.CertCheck.Walk.facts_back' gB fa
+        have noB : arB.overflow = false := faB.2.2.1
+        have hblB : arB.nodes.val.length ≤ 4294967295 := faB.2.2.2.1
         have pre : ar1.nodes.val <+: arB.nodes.val := ch.1.1.1
         rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn'⟩
-        · obtain ⟨e', he', heq⟩ := hwr noB
+        · obtain ⟨e', he', heq⟩ := hwr noB hblB
           rw [← heq]
           exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
         · intro hey
@@ -407,8 +409,9 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     | ctx off => obtain ⟨e, -, -, hex⟩ := hr; exact ⟨_, hex⟩
   have cov1 : Cov L ar1 st := cov.mono ⟨l1.1, l1.2.1⟩
   have hv' := BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hv
-  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run fa ba1 hold cov1 hL hv' hr
-  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run fa ba1 hold cov1 hL hv' hr'
+  have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨pB2, oB2⟩ fa
+  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hr
+  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hr'
   obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
