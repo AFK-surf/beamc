@@ -123,7 +123,7 @@ theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : 
     omega
   obtain ⟨imm, rfl, hi⟩ := isCmp_inv h3
   rw [eqTarget_inv h4 hl] at h2
-  exact ⟨l, propBlock_of_propAt h5 cut (fun x hx _ => pos l x hx) fr, h2, imm, h1, hi⟩
+  exact ⟨l, propBlock_of_propAt h5 cut (fun l' x hx _ => pos l' x hx) fr, h2, imm, h1, hi⟩
 
 /-- **What the producer takes a primitive's call by** (`exc_folds`): the check right after it, against `k`, to the
 propagation block. -/

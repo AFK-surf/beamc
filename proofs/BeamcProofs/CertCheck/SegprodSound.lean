@@ -3664,30 +3664,74 @@ theorem NCL.snoc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
   · obtain rfl : j = b := by omega
     exact ⟨x, hx, hc⟩
 
-/-- **The propagation block** after label position `lp`: `MovRI cret, THE_NON_VALUE`, the
-function's own `FrameExit` (none when frameless), `Ret`, with only non-cut labels around them. -/
+/-- Non-cut labels strictly between `a` and `b` (`hopped = false`), or with one tail-merged
+`Jmp l` at `j` jumping to `p.label_pos[l] = tgt` (`tgt ≠ NOPOS`, `tgt.val ≠ j`,
+`tgt.val < mf.ops.val.length`) and non-cut labels from `a` to `j` and from `tgt` to `b`
+(`hopped = true`). -/
+def PropSeg (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    (a b : Nat) (hopped : Bool) : Prop :=
+  if hopped then
+    ∃ (j : Nat) (l : U32) (tgt : Usize),
+      a < j ∧ j < mf.ops.val.length ∧
+      mf.ops.val[j]? = some (.Jmp l) ∧
+      p.label_pos.val[l.val]? = some tgt ∧
+      tgt ≠ mach_verify.segprod.NOPOS ∧
+      tgt.val ≠ j ∧ tgt.val < mf.ops.val.length ∧
+      tgt.val < b ∧
+      NCL p mf a j ∧ NCL p mf tgt.val b
+  else
+    a < b ∧ NCL p mf a b
+
+theorem PropSeg.empty {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} (a : Nat) :
+    PropSeg p mf a (a + 1) false :=
+  ⟨by omega, NCL.empty⟩
+
+theorem PropSeg.snoc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {a b : Nat} {hp : Bool} (s : PropSeg p mf a b hp) {x : U32}
+    (hx : mf.ops.val[b]? = some (.Label x))
+    (hc : mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE) :
+    PropSeg p mf a (b + 1) hp := by
+  cases hp
+  · dsimp only [PropSeg] at s ⊢
+    exact ⟨Nat.lt_succ_of_lt s.1, s.2.snoc hx hc⟩
+  · dsimp only [PropSeg] at s ⊢
+    obtain ⟨j, l, tgt, h1, h2, h3, h4, h5, h6, h7, h8, n1, n2⟩ := s
+    exact ⟨j, l, tgt, h1, h2, h3, h4, h5, h6, h7, by omega, n1, n2.snoc hx hc⟩
+
+theorem PropSeg.hop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {a j : Nat} (s : PropSeg p mf a j false) {l : U32} {tgt : Usize}
+    (hj : j < mf.ops.val.length) (hjp : mf.ops.val[j]? = some (.Jmp l))
+    (hlp : p.label_pos.val[l.val]? = some tgt) (hnp : tgt ≠ mach_verify.segprod.NOPOS)
+    (hne : tgt.val ≠ j) (hlt : tgt.val < mf.ops.val.length) :
+    PropSeg p mf a (tgt.val + 1) true :=
+  ⟨j, l, tgt, s.1, hj, hjp, hlp, hnp, hne, hlt, by omega, s.2, NCL.empty⟩
+
+/-- **The propagation block** after label position `lp`: `MovRI cret, THE_NON_VALUE`,
+optionally followed by at most one tail-merged `Jmp` (forward or backward), the function's own
+`FrameExit` (none when frameless), `Ret`, with only non-cut labels around them. -/
 def PropBlock (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (lp : Nat) : Prop :=
-  ∃ i0 i2, lp < i0 ∧ i0 < i2 ∧
+  ∃ i0 i2, lp < i0 ∧
     mf.ops.val[i0]? = some (.MovRI p.ri.cret abi.TERM_THE_NON_VALUE) ∧ NCL p mf lp i0 ∧
     mf.ops.val[i2]? = some .Ret ∧
-    ((p.frame = none ∧ NCL p mf i0 i2) ∨
-      ∃ f i1, p.frame = some f ∧ i0 < i1 ∧ i1 < i2 ∧ mf.ops.val[i1]? = some (.FrameExit f) ∧
-        NCL p mf i0 i1 ∧ NCL p mf i1 i2)
+    ((p.frame = none ∧ ∃ hp, PropSeg p mf i0 i2 hp) ∨
+      ∃ f i1 h1 h2, p.frame = some f ∧ (h1 && h2) = false ∧
+        mf.ops.val[i1]? = some (.FrameExit f) ∧
+        PropSeg p mf i0 i1 h1 ∧ PropSeg p mf i1 i2 h2)
 
-/-- The scan's invariant: state `s` at op `i`. -/
+/-- The scan's invariant: state `s` at op `i`, `hopped` flag `hp`. -/
 def PBInv (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (lp : Nat)
-    (x : U8 × Usize) : Prop :=
-  lp < x.2.val ∧
-  ((x.1.val = 0 ∧ NCL p mf lp x.2.val) ∨
-   (x.1.val = 1 ∧ ∃ i0, lp < i0 ∧ i0 < x.2.val ∧
-      mf.ops.val[i0]? = some (.MovRI p.ri.cret abi.TERM_THE_NON_VALUE) ∧ NCL p mf lp i0 ∧
-      p.frame.isSome ∧ NCL p mf i0 x.2.val) ∨
-   (x.1.val = 2 ∧ ∃ i0 i1, lp < i0 ∧ i0 ≤ i1 ∧ i1 < x.2.val ∧
-      mf.ops.val[i0]? = some (.MovRI p.ri.cret abi.TERM_THE_NON_VALUE) ∧ NCL p mf lp i0 ∧
-      ((p.frame = none ∧ i1 = i0) ∨
-        ∃ f, p.frame = some f ∧ i0 < i1 ∧ mf.ops.val[i1]? = some (.FrameExit f) ∧ NCL p mf i0 i1) ∧
-      NCL p mf i1 x.2.val) ∨
-   (x.1.val = 3 ∧ PropBlock p mf lp) ∨ x.1.val = 4)
+    (x : U8 × Usize × Bool) : Prop :=
+  (x.1.val = 0 ∧ x.2.2 = false ∧ lp < x.2.1.val ∧ NCL p mf lp x.2.1.val) ∨
+  (x.1.val = 1 ∧ ∃ i0, lp < i0 ∧
+     mf.ops.val[i0]? = some (.MovRI p.ri.cret abi.TERM_THE_NON_VALUE) ∧ NCL p mf lp i0 ∧
+     p.frame.isSome ∧ PropSeg p mf i0 x.2.1.val x.2.2) ∨
+  (x.1.val = 2 ∧ ∃ i0 i1 h1 h2, lp < i0 ∧
+     mf.ops.val[i0]? = some (.MovRI p.ri.cret abi.TERM_THE_NON_VALUE) ∧ NCL p mf lp i0 ∧
+     (h1 && h2) = false ∧ (h1 || h2) = x.2.2 ∧
+     ((p.frame = none ∧ i1 = i0 ∧ h1 = false) ∨
+       ∃ f, p.frame = some f ∧ mf.ops.val[i1]? = some (.FrameExit f) ∧ PropSeg p mf i0 i1 h1) ∧
+     PropSeg p mf i1 x.2.1.val h2) ∨
+  (x.1.val = 3 ∧ PropBlock p mf lp) ∨ x.1.val = 4
 
 theorem opt_eq_true {a b : Option U32}
     (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 a b = ok true) :
@@ -3700,131 +3744,194 @@ theorem opt_eq_true {a b : Option U32}
 
 set_option maxHeartbeats 3000000 in
 theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {lp : Nat}
-    (x x' : U8 × Usize) (inv : PBInv p mf lp x)
+    (x x' : U8 × Usize × Bool) (inv : PBInv p mf lp x)
     (step : mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
       p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
-      p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2 = ok (.cont x')) :
+      p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2.1 x.2.2 = ok (.cont x')) :
     PBInv p mf lp x' := by
-  obtain ⟨s, i⟩ := x
-  obtain ⟨hat, hinv⟩ := inv
-  dsimp only at hat hinv step
+  obtain ⟨s, i, hp⟩ := x
+  dsimp only [PBInv] at inv
+  dsimp only at step
   unfold mach_verify.segprod.prop_from_loop.body at step
   by_cases hs : s < 3#u8
   swap
   · rw [if_neg hs] at step; cases Result.ok_injective step
   rw [if_pos hs] at step
+  have hs' : s.val < 3 := hs
   by_cases hi : i < alloc.vec.Vec.len mf.ops
   swap
   · rw [if_neg hi] at step; cases Result.ok_injective step
   rw [if_pos hi] at step
   obtain ⟨mo, hmo, step⟩ := (bind_eq_ok _ _ _).mp step
-  obtain ⟨st1, hst1, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨st1, i12, hp1⟩, hst1, step⟩ := (bind_eq_ok _ _ _).mp step
   obtain ⟨i8, hi8, step⟩ := (bind_eq_ok _ _ _).mp step
   cases Result.ok_injective step
   obtain ⟨hl, hmoe⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
   have hget : mf.ops.val[i.val]? = some mo := by rw [hmoe]; simp
-  have hi8v : i8.val = i.val + 1 := by
-    have := UScalar.add_equiv i 1#usize; rw [hi8] at this; simp at this; omega
-  have hsv : s.val < 3 := hs
-  have four : PBInv p mf lp (4#u8, i8) := ⟨by show lp < i8.val; omega, .inr (.inr (.inr (.inr rfl)))⟩
+  have hi8v : i8.val = i12.val + 1 := by
+    have := UScalar.add_equiv i12 1#usize; rw [hi8] at this; simp at this; omega
+  have four : PBInv p mf lp (4#u8, i8, hp1) := .inr (.inr (.inr (.inr rfl)))
   cases mo
   all_goals first
-    | (have e := Result.ok_injective hst1; subst e; exact four)
+    | (have e := Result.ok_injective hst1; cases e; exact four)
     | skip
   case Label x =>
     obtain ⟨c, hb, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    obtain ⟨st2, hst2, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    have e := Result.ok_injective hst1; cases e
     by_cases hcn : c = opt_verify.seg.NONE
     · subst hcn
-      rw [if_neg (by simp)] at hst1
-      have e := Result.ok_injective hst1; subst e
+      rw [if_neg (by simp)] at hst2
+      have e2 := Result.ok_injective hst2; subst e2
       have hc : mach_verify.segprod.cut_of p x = ok opt_verify.seg.NONE := hb
-      refine ⟨by show lp < i8.val; omega, ?_⟩
-      dsimp only
+      dsimp only [PBInv]
       rw [hi8v]
-      rcases hinv with ⟨h0, n0⟩ | ⟨h1, i0, a0, b0, c0, d0, e0, n1⟩ |
-        ⟨h2, i0, i1, a0, b0, c0, d0, e0, f0, n2⟩ | ⟨h3, -⟩ | h4
-      · exact .inl ⟨h0, n0.snoc hget hc⟩
-      · exact .inr (.inl ⟨h1, i0, a0, by omega, c0, d0, e0, n1.snoc hget hc⟩)
-      · exact .inr (.inr (.inl ⟨h2, i0, i1, a0, b0, by omega, d0, e0, f0, n2.snoc hget hc⟩))
+      rcases inv with ⟨h0, hhp, hlt, n0⟩ | ⟨h1, i0, a0, c0, d0, e0, s1⟩ |
+        ⟨h2, i0, i1, h1', h2', a0, c0, d0, hh, hor, f0, s2⟩ | ⟨h3, -⟩ | h4
+      · exact .inl ⟨h0, hhp, by omega, n0.snoc hget hc⟩
+      · exact .inr (.inl ⟨h1, i0, a0, c0, d0, e0, s1.snoc hget hc⟩)
+      · exact .inr (.inr (.inl ⟨h2, i0, i1, h1', h2', a0, c0, d0, hh, hor, f0, s2.snoc hget hc⟩))
       · omega
       · omega
-    · rw [if_pos (by simpa using hcn)] at hst1
-      have e := Result.ok_injective hst1; subst e; exact four
+    · rw [if_pos (by simpa using hcn)] at hst2
+      have e2 := Result.ok_injective hst2; subst e2; exact four
   case MovRI dst imm =>
-    dsimp only at hst1
-    refine ⟨by show lp < i8.val; omega, ?_⟩
-    dsimp only
+    obtain ⟨st2, hst2, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    have e := Result.ok_injective hst1; cases e
+    dsimp only [PBInv]
     rw [hi8v]
     by_cases c0 : s = 0#u8
-    · rw [if_pos c0] at hst1
-      have v0 : s.val = 0 := by rw [c0]; rfl
+    · rw [if_pos c0] at hst2
       by_cases c1 : dst = p.ri.cret
-      · rw [if_pos c1] at hst1
+      · rw [if_pos c1] at hst2
         by_cases c2 : imm = abi.TERM_THE_NON_VALUE
-        · rw [if_pos c2] at hst1
+        · rw [if_pos c2] at hst2
           subst c1 c2
-          have n0 : NCL p mf lp i.val := by
-            rcases hinv with ⟨-, n0⟩ | ⟨h1, -⟩ | ⟨h2, -⟩ | ⟨h3, -⟩ | h4
-            · exact n0
+          have ⟨hhp, hlt, n0⟩ : hp = false ∧ lp < i.val ∧ NCL p mf lp i.val := by
+            have v0 : s.val = 0 := by rw [c0]; rfl
+            rcases inv with ⟨-, hhp, hlt, n0⟩ | ⟨h1, -⟩ | ⟨h2, -⟩ | ⟨h3, -⟩ | h4
+            · exact ⟨hhp, hlt, n0⟩
             all_goals omega
           by_cases fs : core.option.Option.is_some p.frame = true
-          · rw [if_pos fs] at hst1
-            have e := Result.ok_injective hst1; subst e
-            exact .inr (.inl ⟨rfl, i.val, hat, by omega, hget, n0, fs, NCL.empty⟩)
-          · rw [if_neg fs] at hst1
-            have e := Result.ok_injective hst1; subst e
+          · rw [if_pos fs] at hst2
+            have e2 := Result.ok_injective hst2; subst e2
+            subst hhp
+            exact .inr (.inl ⟨rfl, i.val, hlt, hget, n0, fs, PropSeg.empty i.val⟩)
+          · rw [if_neg fs] at hst2
+            have e2 := Result.ok_injective hst2; subst e2
+            subst hhp
             have fn : p.frame = none := by
               simpa [core.option.Option.is_some] using fs
-            exact .inr (.inr (.inl ⟨rfl, i.val, i.val, hat, le_refl _, by omega, hget, n0,
-              .inl ⟨fn, rfl⟩, NCL.empty⟩))
-        · rw [if_neg c2] at hst1
-          have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
-      · rw [if_neg c1] at hst1
-        have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
-    · rw [if_neg c0] at hst1
-      have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
+            exact .inr (.inr (.inl ⟨rfl, i.val, i.val, false, false, hlt, hget, n0, rfl, rfl,
+              .inl ⟨fn, rfl, rfl⟩, PropSeg.empty i.val⟩))
+        · rw [if_neg c2] at hst2
+          have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
+      · rw [if_neg c1] at hst2
+        have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
+    · rw [if_neg c0] at hst2
+      have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
+  case Jmp label =>
+    obtain ⟨li, hli, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    obtain ⟨tgt, htgt, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    have hliv : li.val = label.val := by
+      have e := (Result.ok_injective hli).symm; subst e
+      exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    cases hp
+    · rw [if_neg (by simp)] at hst1
+      by_cases hgt : s > 0#u8
+      · rw [if_pos hgt] at hst1
+        by_cases hnp : tgt != mach_verify.segprod.NOPOS
+        · rw [if_pos hnp] at hst1
+          by_cases hne : tgt != i
+          · rw [if_pos hne] at hst1
+            by_cases hlt : tgt < alloc.vec.Vec.len mf.ops
+            · rw [if_pos hlt] at hst1
+              have e := Result.ok_injective hst1
+              have est : st1 = s := (congrArg Prod.fst e).symm
+              have ei : i12 = tgt := (congrArg (fun x => x.2.1) e).symm
+              have ehp : hp1 = true := (congrArg (fun x => x.2.2) e).symm
+              rw [ei] at hi8v
+              rw [est, ehp]
+              have hlp : p.label_pos.val[label.val]? = some tgt := by
+                by_cases hl' : li < alloc.vec.Vec.len p.label_pos
+                · rw [if_pos hl'] at htgt
+                  obtain ⟨li2, hli2, htgt⟩ := (bind_eq_ok _ _ _).mp htgt
+                  have hli2v : li2.val = label.val := by
+                    rw [Result.ok_injective (hli2.symm.trans hli), hliv]
+                  obtain ⟨hl2, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ htgt
+                  rw [← hli2v]; simp [hl2]
+                · rw [if_neg hl'] at htgt
+                  have e := Result.ok_injective htgt
+                  simp [e] at hnp
+              have hnp' : tgt ≠ mach_verify.segprod.NOPOS := by simpa using hnp
+              have hne' : tgt.val ≠ i.val := fun heq => by
+                have := UScalar.eq_of_val_eq heq; simp [this] at hne
+              have hlt' : tgt.val < mf.ops.val.length := hlt
+              dsimp only [PBInv]
+              rw [hi8v]
+              rcases inv with ⟨h0, -⟩ | ⟨h1, i0, a0, c0, d0, e0, s1⟩ |
+                ⟨h2, i0, i1, h1', h2', a0, c0, d0, -, hor, f0, s2⟩ | ⟨h3, -⟩ | h4
+              · have : 0 < s.val := hgt; omega
+              · exact .inr (.inl ⟨h1, i0, a0, c0, d0, e0, s1.hop hl hget hlp hnp' hne' hlt'⟩)
+              · cases h1' <;> cases h2' <;> simp at hor
+                exact .inr (.inr (.inl ⟨h2, i0, i1, false, true, a0, c0, d0, rfl, rfl, f0,
+                  s2.hop hl hget hlp hnp' hne' hlt'⟩))
+              · omega
+              · omega
+            · rw [if_neg hlt] at hst1
+              have e := Result.ok_injective hst1; cases e; exact four
+          · rw [if_neg hne] at hst1
+            have e := Result.ok_injective hst1; cases e; exact four
+        · rw [if_neg hnp] at hst1
+          have e := Result.ok_injective hst1; cases e; exact four
+      · rw [if_neg hgt] at hst1
+        have e := Result.ok_injective hst1; cases e; exact four
+    · rw [if_pos rfl] at hst1
+      have e := Result.ok_injective hst1; cases e; exact four
   case FrameExit frame =>
-    dsimp only at hst1
-    refine ⟨by show lp < i8.val; omega, ?_⟩
-    dsimp only
+    obtain ⟨st2, hst2, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    have e := Result.ok_injective hst1; cases e
+    dsimp only [PBInv]
     rw [hi8v]
     by_cases c0 : s = 1#u8
-    · rw [if_pos c0] at hst1
-      have v1 : s.val = 1 := by rw [c0]; rfl
-      obtain ⟨b, hb, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    · rw [if_pos c0] at hst2
+      obtain ⟨b, hb, hst2⟩ := (bind_eq_ok _ _ _).mp hst2
       cases b
-      · rw [if_neg (by simp)] at hst1
-        have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
-      · rw [if_pos rfl] at hst1
-        have e := Result.ok_injective hst1; subst e
+      · rw [if_neg (by simp)] at hst2
+        have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
+      · rw [if_pos rfl] at hst2
+        have e2 := Result.ok_injective hst2; subst e2
         have hfr : p.frame = some frame := (opt_eq_true hb).symm
-        rcases hinv with ⟨h0, -⟩ | ⟨-, i0, a0, b0, c0', d0, -, n1⟩ | ⟨h2, -⟩ | ⟨h3, -⟩ | h4
-        · omega
-        · exact .inr (.inr (.inl ⟨rfl, i0, i.val, a0, by omega, by omega, c0', d0,
-            .inr ⟨frame, hfr, b0, hget, n1⟩, NCL.empty⟩))
-        all_goals omega
-    · rw [if_neg c0] at hst1
-      have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
+        rcases inv with ⟨h0, -⟩ | ⟨-, i0, a0, c0', d0, -, s1⟩ | ⟨h2, -⟩ | ⟨h3, -⟩ | h4
+        · have : s.val = 1 := by rw [c0]; rfl
+          omega
+        · exact .inr (.inr (.inl ⟨rfl, i0, i.val, hp, false, a0, c0', d0, by simp, by simp,
+            .inr ⟨frame, hfr, hget, s1⟩, PropSeg.empty i.val⟩))
+        all_goals
+          have : s.val = 1 := by rw [c0]; rfl
+          omega
+    · rw [if_neg c0] at hst2
+      have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
   case Ret =>
-    dsimp only at hst1
-    refine ⟨by show lp < i8.val; omega, ?_⟩
-    dsimp only
+    obtain ⟨st2, hst2, hst1⟩ := (bind_eq_ok _ _ _).mp hst1
+    have e := Result.ok_injective hst1; cases e
+    dsimp only [PBInv]
     rw [hi8v]
     by_cases c0 : s = 2#u8
-    · rw [if_pos c0] at hst1
+    · rw [if_pos c0] at hst2
+      have e2 := Result.ok_injective hst2; subst e2
       have v2 : s.val = 2 := by rw [c0]; rfl
-      have e := Result.ok_injective hst1; subst e
-      rcases hinv with ⟨h0, -⟩ | ⟨h1, -⟩ | ⟨-, i0, i1, a0, b0, c0', d0, e0, f0, n2⟩ | ⟨h3, -⟩ | h4
+      rcases inv with ⟨h0, -⟩ | ⟨h1, -⟩ | ⟨-, i0, i1, h1', h2', a0, c0', d0, hh, -, f0, s2⟩ | ⟨h3, -⟩ | h4
       · omega
       · omega
-      · refine .inr (.inr (.inr (.inl ⟨rfl, i0, i.val, a0, by omega, d0, e0, hget, ?_⟩)))
-        rcases f0 with ⟨fn, rfl⟩ | ⟨f, hf, hlt, hfe, n01⟩
-        · exact .inl ⟨fn, n2⟩
-        · exact .inr ⟨f, i1, hf, hlt, c0', hfe, n01, n2⟩
+      · refine .inr (.inr (.inr (.inl ⟨rfl, i0, i.val, a0, c0', d0, hget, ?_⟩)))
+        rcases f0 with ⟨fn, rfl, -⟩ | ⟨f, hf, hfe, s1⟩
+        · exact .inl ⟨fn, h2', s2⟩
+        · exact .inr ⟨f, i1, h1', h2', hf, hh, hfe, s1, s2⟩
       · omega
       · omega
-    · rw [if_neg c0] at hst1
-      have e := Result.ok_injective hst1; subst e; exact .inr (.inr (.inr (.inr rfl)))
+    · rw [if_neg c0] at hst2
+      have e2 := Result.ok_injective hst2; subst e2; exact .inr (.inr (.inr (.inr rfl)))
 
 /-- **`prop_block` accepts** only the exact propagation block after the label's position. -/
 theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -3862,15 +3969,16 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   refine ⟨lp, hlp, hnp, ?_⟩
   unfold mach_verify.segprod.prop_from_loop at hst
   have key := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : U8 × Usize) => mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
+    (fun (x : U8 × Usize × Bool) => mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
       p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
-      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2)
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2.1 x.2.2)
     (PBInv p mf lp.val) (fun y => y = 3#u8 → PropBlock p mf lp.val)
-    (fun x x' inv st => pb_step x x' inv st) ?_ (0#u8, i2) st
-    ⟨by show lp.val < i2.val; omega, .inl ⟨rfl, by show NCL p mf lp.val i2.val; rw [hi2v]; exact NCL.empty⟩⟩ hst
+    (fun x x' inv st => pb_step x x' inv st) ?_ (0#u8, i2, false) st
+    (.inl ⟨rfl, rfl, by show lp.val < i2.val; omega, by show NCL p mf lp.val i2.val; rw [hi2v]; exact NCL.empty⟩) hst
   · exact key e3
-  · rintro ⟨s, j⟩ y ⟨hj, hinv⟩ step hy
-    dsimp only at hj hinv step
+  · rintro ⟨s, j, hp⟩ y hinv step hy
+    dsimp only [PBInv] at hinv
+    dsimp only at step
     unfold mach_verify.segprod.prop_from_loop.body at step
     have hy3 : s.val = 3 := by
       have fin : y = s := by

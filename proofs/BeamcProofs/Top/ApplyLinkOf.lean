@@ -79,7 +79,7 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
     {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
     {n : U32} (hop : c.op = .CallRt .ApplyMfa n) :
-    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
         (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
@@ -99,16 +99,32 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
-  obtain ⟨a, i2, hl, hle, hret, blk, once, m, d, w, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
-  have h2 := (List.getElem?_eq_some_iff.mp hret).1
-  have hlen := foldPcs_length (c.pos.val + 1) a i2 hle
-  have hi : m - a + 2 < (foldPcs (c.pos.val + 1) a i2).length := by omega
-  have e : (foldPcs (c.pos.val + 1) a i2)[m - a + 2]'hi = m := by
-    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
-    omega
-  exact ⟨_, foldPcs (c.pos.val + 1) a i2, by omega, code,
-    propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret once, rfl,
-    ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, _, _, o1, rfl⟩
+  obtain ⟨a, bpcs, hl, hblen, hpc, hb0, hld, -⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
+  have jpc : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 2) :: bpcs) :=
+    propCode_cons hpc hb0 (.jcc o2 hl fun k' h' => F.uniq l _ _ h' hl)
+      (fun c' l' h => by rw [hl] at h; cases h) (fun r' i' h => by rw [hl] at h; cases h) (by rw [o2]; simp)
+  have hpc' : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 1) :: (c.pos.val + 2) :: bpcs) := by
+    obtain ⟨p0, st, ⟨last, hlast, hr⟩, cj, cc, once⟩ := jpc
+    refine ⟨Nat.succ_pos _, ?_, ⟨last, by rw [List.getLast?_cons_cons]; exact hlast, hr⟩, ?_, ?_, ?_⟩
+    · rintro (_ | k) hk
+      · exact .cmp o1 F.cret (.inr rfl)
+      · exact st k (Nat.lt_of_succ_lt_succ hk)
+    · rintro (_ | k) hk l' h'
+      · exact ⟨_, _, o1⟩
+      · exact cj k (Nat.lt_of_succ_lt_succ hk) l' h'
+    · rintro (_ | k) hk r' i' h'
+      · simp [o2] at h'
+      · exact cc k (Nat.lt_of_succ_lt_succ hk) r' i' h'
+    · rintro (_ | k) (_ | m) hk hm hkm f f' h' h''
+      · exact absurd hkm (Nat.lt_irrefl 0)
+      · simp [o1] at h'
+      · exact absurd hkm (Nat.not_lt_zero _)
+      · exact once k m (Nat.lt_of_succ_lt_succ hk) (Nat.lt_of_succ_lt_succ hm) (Nat.lt_of_succ_lt_succ hkm) f f' h' h''
+  exact ⟨_, (c.pos.val + 1) :: (c.pos.val + 2) :: bpcs, by simp; omega, code, hpc', rfl,
+    by obtain ⟨k, hk, hkle, d, w, hm⟩ := hld; exact ⟨k + 2, by simp; omega, Nat.zero_le _, d, w, by simpa using hm⟩,
+    _, _, o1, rfl⟩
 
 /-- **After a dynamic fun call**: the check against `0`, then the block that loads the non-value. -/
 theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
@@ -118,7 +134,7 @@ theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcC
     {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
     {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
     {n : U32} (hop : c.op = .CallRt .ApplyFun n) :
-    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
         (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
@@ -138,16 +154,32 @@ theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcC
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
-  obtain ⟨a, i2, hl, hle, hret, blk, pop, m, d, w, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
-  have h2 := (List.getElem?_eq_some_iff.mp hret).1
-  have hlen := foldPcs_length (c.pos.val + 1) a i2 hle
-  have hi : m - a + 2 < (foldPcs (c.pos.val + 1) a i2).length := by omega
-  have e : (foldPcs (c.pos.val + 1) a i2)[m - a + 2]'hi = m := by
-    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
-    omega
-  exact ⟨_, foldPcs (c.pos.val + 1) a i2, by omega, code,
-    propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret pop, rfl,
-    ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, _, _, o1, rfl⟩
+  obtain ⟨a, bpcs, hl, hblen, hpc, hb0, hld, -⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
+  have jpc : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 2) :: bpcs) :=
+    propCode_cons hpc hb0 (.jcc o2 hl fun k' h' => F.uniq l _ _ h' hl)
+      (fun c' l' h => by rw [hl] at h; cases h) (fun r' i' h => by rw [hl] at h; cases h) (by rw [o2]; simp)
+  have hpc' : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 1) :: (c.pos.val + 2) :: bpcs) := by
+    obtain ⟨p0, st, ⟨last, hlast, hr⟩, cj, cc, once⟩ := jpc
+    refine ⟨Nat.succ_pos _, ?_, ⟨last, by rw [List.getLast?_cons_cons]; exact hlast, hr⟩, ?_, ?_, ?_⟩
+    · rintro (_ | k) hk
+      · exact .cmp o1 F.cret (.inr rfl)
+      · exact st k (Nat.lt_of_succ_lt_succ hk)
+    · rintro (_ | k) hk l' h'
+      · exact ⟨_, _, o1⟩
+      · exact cj k (Nat.lt_of_succ_lt_succ hk) l' h'
+    · rintro (_ | k) hk r' i' h'
+      · simp [o2] at h'
+      · exact cc k (Nat.lt_of_succ_lt_succ hk) r' i' h'
+    · rintro (_ | k) (_ | m) hk hm hkm f f' h' h''
+      · exact absurd hkm (Nat.lt_irrefl 0)
+      · simp [o1] at h'
+      · exact absurd hkm (Nat.not_lt_zero _)
+      · exact once k m (Nat.lt_of_succ_lt_succ hk) (Nat.lt_of_succ_lt_succ hm) (Nat.lt_of_succ_lt_succ hkm) f f' h' h''
+  exact ⟨_, (c.pos.val + 1) :: (c.pos.val + 2) :: bpcs, by simp; omega, code, hpc', rfl,
+    by obtain ⟨k, hk, hkle, d, w, hm⟩ := hld; exact ⟨k + 2, by simp; omega, Nat.zero_le _, d, w, by simpa using hm⟩,
+    _, _, o1, rfl⟩
 
 /-! ## The two safepoints of a dynamic apply -/
 
@@ -610,10 +642,10 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     exact ⟨few, fun _ g _ hm hi => honly g hm hi⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       apply_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
-    exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       applyFun_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
-    exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
 
 end
 

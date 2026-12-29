@@ -63,10 +63,10 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   apart := apart
   code g pc f n hop hf own := by
     obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := bif_code rd h L A hop hf own
-    exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   res g pc f n hop hf := by
     obtain ⟨-, ops, pcs, h1, h2, h3, h4, h5, h6⟩ := resolver_code rd h L A hop hf
-    exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   xret0 := xret0
 
 /-- **`SendCode` of an accepted program** on x86-64, over any environment: the producer folds the check after a `send`. -/
@@ -80,7 +80,7 @@ theorem sendCode_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCor
   intro g pc n hop
   obtain ⟨⟨q, l, rfl, K⟩, ops, pcs, h1, h2, h3, h4, r, imm, h5, hv⟩ := send_code (rd := rd) h L A hop
   refine ⟨not_localCheck_of_checkAt (P := wprog E p t mach'.functions.val.length D W rd) K, ops, pcs,
-    U g ops _ h2 h3.1 h1, h2, h3, h4, fun l' e => ?_, fun a i e => ?_⟩
+    U g ops _ h2 h3.1 (by omega), h2, h3, h4, fun l' e => ?_, fun a i e => ?_⟩
   · cases h5.symm.trans e
   · cases h5.symm.trans e
     exact hv

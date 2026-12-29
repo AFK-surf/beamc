@@ -37,14 +37,15 @@ variable {World : Type} {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : Beam
   {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
   {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
 
-/-- **The lengths hold every propagation code's**: one is at most three ops longer than its function. -/
+/-- **The lengths hold every propagation code's**: at most three times the function's length plus three
+(handles a tail-merged `Jmp` in `prop_block`). -/
 def UlensOk (prog : MachEv.Prog) (ulens : List Nat) : Prop :=
   ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (L : Nat), prog.funcs[g]? = some ops → 0 < L →
-    L ≤ ops.length + 3 → L ∈ ulens
+    L ≤ 4 * ops.length + 3 → L ∈ ulens
 
-/-- **Lengths that hold every propagation code's** of a program: up to the ops of the whole program and three. -/
+/-- **Lengths that hold every propagation code's** of a program: up to four times the ops of the whole program and three. -/
 def ulensOf (prog : MachEv.Prog) : List Nat :=
-  (List.range ((prog.funcs.map (·.length)).sum + 3)).map (· + 1)
+  (List.range (4 * (prog.funcs.map (·.length)).sum + 3)).map (· + 1)
 
 theorem ulensOf_ok (prog : MachEv.Prog) : UlensOk prog (ulensOf prog) := by
   intro g ops L hg h0 hL
@@ -80,7 +81,7 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
           obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
           rw [← hl]
           exact hc.1
-        exact ⟨L', U g ops L' ho h3 h1, h2⟩
+        exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
   ind := by
     obtain ⟨-, -, -, hi⟩ := callNt_of (rd := rd) h L A
     obtain ⟨nt, cret, C⟩ := callProp_of_cut h
@@ -92,7 +93,7 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
       obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
       rw [← hl]
       exact hc.1
-    exact ⟨L', U g ops L' ho h3 h1, h2⟩
+    exact ⟨L', U g ops L' ho h3 (by omega), h2⟩
   next g hg ci hci := by
     have hd := A.acc g hg
     have hci' : ci.val < (D g).segs.val.length := hci
@@ -115,6 +116,6 @@ theorem raiseCode_of (h : certcheck_mach.path_check.check_program_cut low .Linux
         (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
       pcs[0]? = some (c.pos.val + 1) ∧ ops[c.pos.val + 1]? = some (.Jmp l) := by
   obtain ⟨ops, pcs, l, h1, h2, h3, h4⟩ := raise_code (rd := rd) (progStruct_of_cut h) L A hg hC hop
-  exact ⟨ops, pcs, l, U g ops _ h2 h3.1 h1, h2, h3, h4⟩
+  exact ⟨ops, pcs, l, U g ops _ h2 h3.1 (by omega), h2, h3, h4⟩
 
 end BeamcProofs.Top.CutCallers

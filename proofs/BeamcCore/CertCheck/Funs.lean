@@ -72588,8 +72588,8 @@ def mach_verify.segprod.prop_from_loop.body
   (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
   (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i8 : Std.Usize)
   (i9 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
-  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) (hopped : Bool) :
+  Result (ControlFlow (Std.U8 × Std.Usize × Bool) Std.U8)
   := do
   if state < 3#u8
   then
@@ -72599,11 +72599,11 @@ def mach_verify.segprod.prop_from_loop.body
       let mo ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
           mf.ops i10
-      let state1 ←
+      let (state1, i12, hopped1) ←
         match mo with
         | beamc_core.mach.MachOp.Label x =>
           do
-          let i12 ←
+          let i13 ←
             mach_verify.segprod.cut_of
               {
                 ri :=
@@ -72632,72 +72632,109 @@ def mach_verify.segprod.prop_from_loop.body
                 last_callind := i9,
                 exc_branches := v8
               } x
-          if i12 != opt_verify.seg.NONE
-          then ok 4#u8
-          else ok state
-        | beamc_core.mach.MachOp.MovRR _ _ => ok 4#u8
+          let i14 ← if i13 != opt_verify.seg.NONE
+                      then ok 4#u8
+                      else ok state
+          ok (i14, i10, hopped)
+        | beamc_core.mach.MachOp.MovRR _ _ => ok (4#u8, i10, hopped)
         | beamc_core.mach.MachOp.MovRI dst imm =>
-          if state = 0#u8
-          then
-            if dst = cret1
+          do
+          let i13 ←
+            if state = 0#u8
             then
-              if imm = abi.TERM_THE_NON_VALUE
+              if dst = cret1
               then
-                let b := core.option.Option.is_some o
-                if b
-                then ok 1#u8
-                else ok 2#u8
+                if imm = abi.TERM_THE_NON_VALUE
+                then
+                  let b := core.option.Option.is_some o
+                  if b
+                  then ok 1#u8
+                  else ok 2#u8
+                else ok 4#u8
               else ok 4#u8
             else ok 4#u8
-          else ok 4#u8
-        | beamc_core.mach.MachOp.Load _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.Store _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.Lea _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.AluRR _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.AluRI _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.MulOvf _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.Shift _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.CmpRR _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.CmpRI _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.SetCC _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.Jmp _ => ok 4#u8
-        | beamc_core.mach.MachOp.Jcc _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.DivRem _ => ok 4#u8
-        | beamc_core.mach.MachOp.CallFunc _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.CallRt _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.TailJmpFunc _ => ok 4#u8
-        | beamc_core.mach.MachOp.GrowStack _ => ok 4#u8
-        | beamc_core.mach.MachOp.FrameEnter _ => ok 4#u8
+          ok (i13, i10, hopped)
+        | beamc_core.mach.MachOp.Load _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Store _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Lea _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.AluRR _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.AluRI _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.MulOvf _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Shift _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.CmpRR _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.CmpRI _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.SetCC _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Jmp label =>
+          do
+          let i13 ← lift (UScalar.cast .Usize label)
+          let i14 := alloc.vec.Vec.len v4
+          let tgt ←
+            if i13 < i14
+            then
+              do
+              let i15 ← lift (UScalar.cast .Usize label)
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.Usize) v4 i15
+            else ok mach_verify.segprod.NOPOS
+          if hopped
+          then ok (4#u8, i10, hopped)
+          else
+            if state > 0#u8
+            then
+              if tgt != mach_verify.segprod.NOPOS
+              then
+                if tgt != i10
+                then
+                  let i15 := alloc.vec.Vec.len mf.ops
+                  if tgt < i15
+                  then ok (state, tgt, true)
+                  else ok (4#u8, i10, hopped)
+                else ok (4#u8, i10, hopped)
+              else ok (4#u8, i10, hopped)
+            else ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Jcc _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.DivRem _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.CallFunc _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.CallRt _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.TailJmpFunc _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.GrowStack _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FrameEnter _ => ok (4#u8, i10, hopped)
         | beamc_core.mach.MachOp.FrameExit frame =>
-          if state = 1#u8
-          then
-            do
-            let b ←
-              core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                core.cmp.PartialEqU32 (some frame) o
-            if b
-            then ok 2#u8
+          do
+          let i13 ←
+            if state = 1#u8
+            then
+              do
+              let b ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 (some frame) o
+              if b
+              then ok 2#u8
+              else ok 4#u8
             else ok 4#u8
-          else ok 4#u8
-        | beamc_core.mach.MachOp.Ret => if state = 2#u8
-                                        then ok 3#u8
-                                        else ok 4#u8
-        | beamc_core.mach.MachOp.Trap => ok 4#u8
-        | beamc_core.mach.MachOp.LeaSym _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.PrimDesc _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.CallInd _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.TailJmpInd _ => ok 4#u8
-        | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.Bswap _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.RorRI _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.FloatSqrt _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.FloatNeg _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.IntToFloat _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.FloatToInt _ _ => ok 4#u8
-        | beamc_core.mach.MachOp.FloatCmp _ _ => ok 4#u8
-      let i12 ← i10 + 1#usize
-      ok (cont (state1, i12))
+          ok (i13, i10, hopped)
+        | beamc_core.mach.MachOp.Ret =>
+          do
+          let i13 ← if state = 2#u8
+                      then ok 3#u8
+                      else ok 4#u8
+          ok (i13, i10, hopped)
+        | beamc_core.mach.MachOp.Trap => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.LeaSym _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.PrimDesc _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.CallInd _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.TailJmpInd _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.Bswap _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.RorRI _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FloatSqrt _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FloatNeg _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.IntToFloat _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FloatToInt _ _ => ok (4#u8, i10, hopped)
+        | beamc_core.mach.MachOp.FloatCmp _ _ => ok (4#u8, i10, hopped)
+      let i13 ← i12 + 1#usize
+      ok (cont (state1, i13, hopped1))
     else ok (done state)
   else ok (done state)
 
@@ -72714,13 +72751,14 @@ def mach_verify.segprod.prop_from_loop
   (v7 : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd))
   (o1 : Option (Std.U32 × Std.U32 × Std.U32)) (i8 : Std.Usize)
   (i9 : Std.Usize) (v8 : alloc.vec.Vec Std.U32) (mf : BeamcCore.Mach.mach.PhysMachFunction)
-  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) :
+  (cret1 : Std.U8) (state : Std.U8) (i10 : Std.Usize) (hopped : Bool) :
   Result Std.U8
   := do
   loop
-    (fun (state1, i11) => mach_verify.segprod.prop_from_loop.body v v1 v2 v3 i
-      i1 i2 i3 i4 i5 cret i6 i7 v4 v5 o v6 v7 o1 i8 i9 v8 mf cret1 state1 i11)
-    (state, i10)
+    (fun (state1, i11, hopped1) => mach_verify.segprod.prop_from_loop.body v v1
+      v2 v3 i i1 i2 i3 i4 i5 cret i6 i7 v4 v5 o v6 v7 o1 i8 i9 v8 mf cret1
+      state1 i11 hopped1)
+    (state, i10, hopped)
 
 /-- [beamc_core::mach_verify::segprod::prop_from]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -72734,7 +72772,7 @@ def mach_verify.segprod.prop_from
       p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap
       p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
       p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf
-      p.ri.cret 0#u8 «at»
+      p.ri.cret 0#u8 «at» false
   ok (state = 3#u8)
 
 /-- [beamc_core::mach_verify::segprod::prop_block]:
@@ -88879,6 +88917,48 @@ def mach_verify.segprod.own_checked
     else ok false
   else ok false
 
+/-- [beamc_core::mach_verify::segprod::jmp_target]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.jmp_target (op : beamc_core.mach.MachOp) : Result Std.U32 := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.MovRR _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.MovRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Load _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Store _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.SetCC _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Jmp label => ok label
+  | beamc_core.mach.MachOp.Jcc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.DivRem _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallRt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.GrowStack _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FrameEnter _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FrameExit _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Ret => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Trap => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallInd _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Bswap _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.RorRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok opt_verify.seg.NONE
+
 /-- [beamc_core::mach_verify::segprod::is_ret]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.is_ret (op : beamc_core.mach.MachOp) : Result Bool := do
@@ -88967,8 +89047,8 @@ def mach_verify.segprod.is_exit_of
 /-- [beamc_core::mach_verify::segprod::prop_ops]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.prop_ops
-  (ops : Slice beamc_core.mach.MachOp) (nblocks : Std.Usize) (cret : Std.U8)
-  (frame : Std.U32) («at» : Std.Usize) :
+  (ops : Slice beamc_core.mach.MachOp) (labels : Slice Std.Usize) (nblocks : Std.Usize)
+  (cret : Std.U8) (frame : Std.U32) («at» : Std.Usize) :
   Result Bool
   := do
   let m ← mach_verify.segprod.past_labels ops nblocks «at»
@@ -88981,32 +89061,86 @@ def mach_verify.segprod.prop_ops
     if b
     then
       let i1 ← m + 1#usize
-      let e ← mach_verify.segprod.past_labels ops nblocks i1
-      if frame = 0#u32
-      then
-        let i2 := Slice.len ops
-        if e < i2
-        then let mo1 ← Slice.index_usize ops e
-             mach_verify.segprod.is_ret mo1
-        else ok false
+      let e0 ← mach_verify.segprod.past_labels ops nblocks i1
+      let i2 := Slice.len ops
+      if e0 >= i2
+      then ok false
       else
-        let i2 := Slice.len ops
-        if e >= i2
-        then ok false
-        else
-          let mo1 ← Slice.index_usize ops e
-          let b1 ← mach_verify.segprod.is_exit_of mo1 frame
-          if b1
-          then
-            let i3 ← e + 1#usize
-            let r ← mach_verify.segprod.past_labels ops nblocks i3
-            let i4 := Slice.len ops
-            if r < i4
+        let mo1 ← Slice.index_usize ops e0
+        let jl ← mach_verify.segprod.jmp_target mo1
+        if jl != opt_verify.seg.NONE
+        then
+          let i3 ← lift (UScalar.cast .Usize jl)
+          let i4 := Slice.len labels
+          let tgt ←
+            if i3 < i4
             then
-              let mo2 ← Slice.index_usize ops r
-              mach_verify.segprod.is_ret mo2
+              do
+              let i5 ← lift (UScalar.cast .Usize jl)
+              Slice.index_usize labels i5
+            else ok mach_verify.segprod.NOPOS
+          if tgt = mach_verify.segprod.NOPOS
+          then ok false
+          else
+            if tgt = e0
+            then ok false
+            else
+              let i5 := Slice.len ops
+              if tgt >= i5
+              then ok false
+              else
+                let i6 ← tgt + 1#usize
+                let e ← mach_verify.segprod.past_labels ops nblocks i6
+                if frame = 0#u32
+                then
+                  let i7 := Slice.len ops
+                  if e < i7
+                  then
+                    let mo2 ← Slice.index_usize ops e
+                    mach_verify.segprod.is_ret mo2
+                  else ok false
+                else
+                  let i7 := Slice.len ops
+                  if e >= i7
+                  then ok false
+                  else
+                    let mo2 ← Slice.index_usize ops e
+                    let b1 ← mach_verify.segprod.is_exit_of mo2 frame
+                    if b1
+                    then
+                      let i8 ← e + 1#usize
+                      let r ← mach_verify.segprod.past_labels ops nblocks i8
+                      let i9 := Slice.len ops
+                      if r < i9
+                      then
+                        let mo3 ← Slice.index_usize ops r
+                        mach_verify.segprod.is_ret mo3
+                      else ok false
+                    else ok false
+        else
+          if frame = 0#u32
+          then
+            let i3 := Slice.len ops
+            if e0 < i3
+            then mach_verify.segprod.is_ret mo1
             else ok false
-          else ok false
+          else
+            let i3 := Slice.len ops
+            if e0 >= i3
+            then ok false
+            else
+              let b1 ← mach_verify.segprod.is_exit_of mo1 frame
+              if b1
+              then
+                let i4 ← e0 + 1#usize
+                let r ← mach_verify.segprod.past_labels ops nblocks i4
+                let i5 := Slice.len ops
+                if r < i5
+                then
+                  let mo2 ← Slice.index_usize ops r
+                  mach_verify.segprod.is_ret mo2
+                else ok false
+              else ok false
     else ok false
 
 /-- [beamc_core::mach_verify::segprod::prop_at]:
@@ -89030,7 +89164,7 @@ def mach_verify.segprod.prop_at
       let i5 ← lift (UScalar.cast .Usize l)
       let i6 ← Slice.index_usize labels i5
       let i7 ← i6 + 1#usize
-      mach_verify.segprod.prop_ops ops nblocks cret frame i7
+      mach_verify.segprod.prop_ops ops labels nblocks cret frame i7
 
 /-- [beamc_core::mach_verify::segprod::arith_checked]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
