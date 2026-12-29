@@ -1305,7 +1305,7 @@ private theorem contains_false_not_mem {xs : Slice U32} {x : U32}
         have hne : v ≠ x := by simpa using hf'
         by_cases hjeq : j = i.val
         · subst hjeq; rw [← he]; exact hne
-        · exact inv hf j hj (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (by rw [← hi1v]; exact hltj)) hjeq)
+        · exact inv hf j hj (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (by dsimp only at hltj ⊢; rwa [← hi1v])) hjeq)
     · simp at step
   · rintro ⟨i, found⟩ r inv step
     unfold certcheck_mach.contains_loop.body at step; dsimp only at step
@@ -1673,10 +1673,11 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                 have hpv : (p.obj, w) ∈ ws.val := by rw [← hwieq']; exact List.getElem_mem hwilt'
                 obtain ⟨hwnode, w_obj, x, hpin_w, hlr, hobj, hrl_w⟩ := hwsC (p.obj, w) hpv
                 obtain ⟨hwlt, hρw⟩ := pnC w.val w_obj hpin_w
-                have hvo_cur : valOfStep cur p.obj.val = some x :=
-                  hws_val wi hwilt' (by rw [hwieq']; exact hnot_kl)
+                have hvo_cur : valOfStep cur p.obj.val = some x := by
+                  have h := hws_val wi hwilt' (by rw [hwieq']; exact hnot_kl)
                     (fun i' hi' hgt => by rw [hwieq']; exact hwilast' i' hi' hgt)
                     w_obj x (by rw [hwieq']; exact hpin_w) hlr
+                  simpa [hwieq'] using h
                 refine ⟨x, hwlt, hρw ▸ hlr, hobj, hrl_w,
                   by rw [hgap_cur p.obj.val]; exact hvo_cur, ?_, ?_⟩
                 · intro v hv
