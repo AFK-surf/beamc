@@ -900,7 +900,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
                     have hcp : certcheck_mach.path_check.row_closes_proj (.TupleGet dst tuple idx) = ok false := by
-                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, core.option.Option.is_some]
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6)
                       (.TupleGet dst tuple idx) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -916,7 +916,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
                     have hcp : certcheck_mach.path_check.row_closes_proj (.ConsHead dst list) = ok false := by
-                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, core.option.Option.is_some]
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64)
                       (.ConsHead dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -932,7 +932,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
                     have hcp : certcheck_mach.path_check.row_closes_proj (.ConsTail dst list) = ok false := by
-                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, core.option.Option.is_some]
+                      simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64)
                       (.ConsTail dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -948,7 +948,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                           by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
                           by rw [List.getElem?_eq_getElem hblt, ← hsbget],
                           by rw [List.getElem?_eq_getElem hklt, ← hinsget],
-                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, core.option.Option.is_some]⟩
+                          by simp [certcheck_mach.path_check.row_closes_proj, BeamcCore.CertCheck.ssa.verify.instr_edge, BeamcCore.Opt.ssa.verify.instr_edge, core.option.Option.is_some]⟩
                       · exact hopenB ss' (by omega) hss'
                     · intro pr hpr; have := hnp pr hpr; omega
                     · intro r hr; have := hrl r hr; omega
