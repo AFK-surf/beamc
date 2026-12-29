@@ -2004,7 +2004,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
         hopen_b0 hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1
       open scoped Classical in
       let valOfStep : Nat → Nat → Option BeamcProofs.Spec.FullVal := fun k v =>
-        if h : v < 2 ^ 32 then
+        if h : v < 2 ^ UScalarTy.U32.numBits then
           let u := Std.U32.ofNatCore v h
           if BeamcProofs.SsaSym.Ext.RawId X.f u then Es.val v
           else (σs' (min k mP)).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry u)
@@ -2051,7 +2051,8 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
           obtain ⟨es, hlt, hreg_obj, hreg_dst, _⟩ := hsem
           have hnr_obj : ¬ BeamcProofs.SsaSym.Ext.RawId X.f tuple :=
-            rf.row sb0 hsb_mem _ hins_mem (by simp) tuple (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+            rf.row sb0 hsb_mem _ hins_mem (by simp) tuple
+              (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
           have hnr_dst : ¬ BeamcProofs.SsaSym.Ext.RawId X.f dst :=
             rf.dst sb0 hsb_mem _ hins_mem (by simp) dst (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations])
           have hx_eq : x = .tuple es := by
@@ -2067,7 +2068,8 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
           obtain ⟨hd, tl, hreg_obj, hreg_dst, _⟩ := hsem
           have hnr_obj : ¬ BeamcProofs.SsaSym.Ext.RawId X.f list :=
-            rf.row sb0 hsb_mem _ hins_mem (by simp) list (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+            rf.row sb0 hsb_mem _ hins_mem (by simp) list
+              (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
           have hnr_dst : ¬ BeamcProofs.SsaSym.Ext.RawId X.f dst :=
             rf.dst sb0 hsb_mem _ hins_mem (by simp) dst (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations])
           have hx_eq : x = .cons hd tl := by
@@ -2083,7 +2085,8 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           obtain ⟨hpobj, hptag, hpsz, hpdst, hpoff⟩ := hpm
           obtain ⟨hd, tl, hreg_obj, hreg_dst, _⟩ := hsem
           have hnr_obj : ¬ BeamcProofs.SsaSym.Ext.RawId X.f list :=
-            rf.row sb0 hsb_mem _ hins_mem (by simp) list (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+            rf.row sb0 hsb_mem _ hins_mem (by simp) list
+              (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
           have hnr_dst : ¬ BeamcProofs.SsaSym.Ext.RawId X.f dst :=
             rf.dst sb0 hsb_mem _ hins_mem (by simp) dst (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations])
           have hx_eq : x = .cons hd tl := by
@@ -2103,7 +2106,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
         have hmin1 : min ((r0 :: rs')[idx] + 1) mP = (r0 :: rs')[idx] + 1 := Nat.min_eq_left hltm
         have hsem := hσsem (r0 :: rs')[idx] hltm ins hins
         dsimp only [valOfStep]
-        by_cases hvb : v < 2 ^ 32
+        by_cases hvb : v < 2 ^ UScalarTy.U32.numBits
         · rw [dif_pos hvb, dif_pos hvb, hmin0, hmin1]
           split
           · rfl
@@ -2140,7 +2143,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           | zero => intro _ _; rfl
           | succ d ih =>
             intro hd r
-            have hnot : a + d ∉ rs := fun hm => hno (a + d) hm ⟨by omega, by omega⟩
+            have hnot : a + d ∉ rs := fun hm => hno (a + d) (by rwa [← hrs]) ⟨by omega, by omega⟩
             have hltm : a + d < mP := by omega
             obtain ⟨hss, b', k, sb, ln, hrowl, hsbl, hinsl⟩ := hline (a + d) hltm hnot
             obtain ⟨b0l, hb0l_pc, hbl_eq, hkl_eq⟩ := src_row_at_open_block0 hmP_max hopenM (a + d) hltm hss hrowl
@@ -2151,7 +2154,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
         have h := hstep_eq (b - a) (by omega)
         rw [show a + (b - a) = b by omega] at h
         dsimp only [valOfStep]
-        by_cases hvb : v < 2 ^ 32
+        by_cases hvb : v < 2 ^ UScalarTy.U32.numBits
         · rw [dif_pos hvb, dif_pos hvb]; split <;> [rfl; exact h _]
         · rw [dif_neg hvb, dif_neg hvb]
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
