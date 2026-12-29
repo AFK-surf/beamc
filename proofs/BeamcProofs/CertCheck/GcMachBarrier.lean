@@ -1282,8 +1282,15 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
               let i2 := named.val[i.val]'(by omega)
               have hi2 : Array.index_usize named i = ok i2 := by
                 unfold Array.index_usize
-                change (match named.val[i.val]? with | none => _ | some x => ok x) = ok i2
-                rw [List.getElem?_eq_getElem (by omega)]
+                split
+                · rename_i hnone
+                  have : named.val[i.val]? = none := by simpa using hnone
+                  rw [List.getElem?_eq_getElem (by omega)] at this
+                  cases this
+                · rename_i x hsome
+                  have : named.val[i.val]? = some x := by simpa using hsome
+                  rw [List.getElem?_eq_getElem (by omega)] at this
+                  exact congrArg ok (Option.some.inj this).symm
               have hi4 : ∃ i4 : Usize, i + 1#usize = ok i4 ∧ i4.val = i.val + 1 := by
                 have hmax : i.val + 1 ≤ Usize.max := by
                   have : 9 ≤ Usize.max := by
@@ -1318,7 +1325,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         BeamcProofs.CertCheck.AddSound.prefix_getElem? pB hgn'
       have hev : ρ e.1.val = E.ctx + k.bv := by
         have hsd := BeamcProofs.CertCheck.MemReadSem.base_off_sound hval hboB
-        have hρb : ρ b'.val = E.ctx := hc.pv.ctx b'.val (by simp [wArena, hbB, ofExtractedLeaf])
+        have hρb : ρ b'.val = E.ctx := hc.pv.ctx b'.val (by simp [wArena, hbB, ofExtractedLeaf, decodeLeaf, ofExtracted])
         rw [hsd, hρb]
       obtain ⟨hb, hz⟩ := hc.region.ctx k hro
       rw [hρe, hev, h8, site.ctx]
