@@ -4135,6 +4135,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
                     BeamcProofs.SsaSym.W.ofExtracted] at hmap
                   · rcases hmap with ⟨rfl, rfl, rfl⟩; exact hrn
+                  · repeat (split at hmap <;> simp at hmap)
                 have hvk := (H.facts.2.2.2.2 i o a b).1 hraw
                 rcases hch with rfl | rfl
                 · exact hvk.1 hne
@@ -4148,6 +4149,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
                     BeamcProofs.SsaSym.W.ofExtracted] at hmap
                   · rcases hmap with ⟨rfl, rfl, rfl⟩; exact hrn
+                  · repeat (split at hmap <;> simp at hmap)
                 have hvk := (H.facts.2.2.2.2 i o a b).2 hraw
                 rcases hch with rfl | rfl
                 · exact hvk.1 hne
