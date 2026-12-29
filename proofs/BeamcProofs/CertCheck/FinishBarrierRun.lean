@@ -765,7 +765,7 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
           rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
-          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2 rfl
+          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2
         obtain rfl : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
         have hm := FinishBarrier.barrierMem_spec hcm
         rw [BeamcProofs.Ssa.deref_val] at hm

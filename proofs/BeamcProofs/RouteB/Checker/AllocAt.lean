@@ -317,7 +317,7 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
         obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨kk, ar1⟩, himm, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨wa, ar2⟩, hadd, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨b, hdis, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b1, hdis, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨ok2, hok2_eq, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨k1, hk1, step⟩ := (bind_eq_ok _ _ _).mp step
         have hk1v : k1.val = k.val + 1 := by
@@ -348,7 +348,7 @@ theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std
             · exact absurd (ha.2.1 (si hx)) (by rw [ho2]; simp)) hctx j hj0 hl
         · have hj' : j = k.val := by omega
           subst hj'
-          cases hb : b with
+          cases hb : b1 with
           | true =>
             have hwa := ha.2.2 T hv hT ho2
             obtain ⟨hkk, -, ho1, -⟩ := BeamcProofs.CertCheck.AddSound.imm_node (ρ := ρ) himm

@@ -49,8 +49,7 @@ theorem finishBarrier_cur {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_ve
           peel_bind h
           peel_bind h
           peel_bind h
-          peel_bind h
-          peel_bind h as ⟨ar2, st4, ok2⟩
+          peel_bind h as ⟨ar2, st4⟩
           peel_bind h
           ok_inj h
           obtain ⟨-, -, -, rfl⟩ := h
