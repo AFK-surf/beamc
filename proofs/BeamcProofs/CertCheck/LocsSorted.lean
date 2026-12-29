@@ -246,7 +246,7 @@ theorem locs_in_stack_of_mem {abi : certcheck_mach.path_check.Abi}
         · exact hinv hok j hji hjl
         · have : j = i.val := by omega
           subst this
-          have hfst : k.mach_locs.val[i.val].1 = ml := congrArg Prod.fst he
+          have hfst : k.mach_locs.val[i.val].1 = ml := (congrArg Prod.fst he).symm
           rw [hfst, ← hv]
           exact hok2
       · rw [if_neg hok] at step
@@ -323,7 +323,8 @@ theorem loop0_locsInStack {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
           unfold certcheck.CC_FORMAT opt_verify.VALID; decide
         have nstr : certcheck.CC_STRUCTURE ≠ opt_verify.VALID := by
           unfold certcheck.CC_STRUCTURE opt_verify.VALID; decide
-        have tail : (do
+        have tail : ∀ k : BeamcCore.Opt.certfmt.ContractExt → Result Std.U8,
+            (do
               let ci ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                 BeamcCore.Opt.opt_verify.cut.CutInv) inv i
               let b ← alloc.vec.Vec.is_empty ci.facts
@@ -340,22 +341,13 @@ theorem loop0_locsInStack {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
                         param_types := pt, ret_types := rt, blocks := blocks, val_types := vt } ce
                     if b3 then
                       let b4 ← certcheck_mach.path_check.locs_in_stack abi ce
-                      if b4 then
-                        if i5 = 0#u32 then
-                          if i4 != 0#u32 then
-                            let b5 ← certcheck_mach.path_check.label0_ok
-                              { id := fi, mod_atom := m0, fun_atom := f0, arity := ar0, conv := cc,
-                                param_types := pt, ret_types := rt, blocks := blocks, val_types := vt } ce
-                            if b5 then ok opt_verify.VALID else ok certcheck.CC_FORMAT
-                          else ok opt_verify.VALID
-                        else ok opt_verify.VALID
-                      else ok certcheck.CC_FORMAT
+                      if b4 then k ce else ok certcheck.CC_FORMAT
                     else ok certcheck.CC_FORMAT
                   else ok certcheck.CC_FORMAT
                 else ok certcheck.CC_STRUCTURE
               else ok certcheck.CC_FORMAT) = ok opt_verify.VALID →
             certcheck_mach.path_check.locs_in_stack abi (cs.val[i.val]'(by omega)) = ok true := by
-          intro hk
+          intro k hk
           obtain ⟨ci, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
           obtain ⟨b, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
           by_cases hbt : b = true
@@ -402,9 +394,9 @@ theorem loop0_locsInStack {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
               · rw [if_pos hord] at hc1
                 exact absurd (Result.ok_injective hc1) nfmt
               · rw [if_neg hord] at hc1
-                exact tail hc1
+                exact tail _ hc1
             · rw [if_neg hpos] at hc1
-              exact tail hc1
+              exact tail _ hc1
         by_cases hjk : j < i.val
         · exact hinv hcode j hjk hjl
         · have : j = i.val := by omega

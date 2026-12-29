@@ -426,35 +426,42 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
         · rename_i hge
           have hle : core.num.I64.saturating_add (IScalar.cast .I64 off) 8#i64 ≤ X.abi.stack_hi := by
             simpa using hli
-          have hguard_val : (18544#i64 + 16#i64 : Result Std.I64) = ok 18560#i64 := by
-            decide
-          let lo : Std.I64 := if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64
+          have h1g : (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD).val = 18544 := by
+            rw [UScalar.hcast_val_eq]; decide +kernel
+          obtain ⟨g, hg, hgv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+            (IScalar.add_spec (x := UScalar.hcast .I64 mach_verify.cert.STACK_GUARD) (y := 16#i64)
+              (by scalar_tac) (by scalar_tac))
+          have hgv' : g.val = 18560 := by rw [hgv, h1g]; rfl
+          let lo : Std.I64 := if st.stack_lo < g then st.stack_lo else g
           have hmin_ge : 0 ≤ lo.val := by
-            change 0 ≤ (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val
-            rw [hslo]
+            change 0 ≤ (if st.stack_lo < g then st.stack_lo else g).val
             split
-            · exact hlo0
-            · decide
+            · rw [hslo]; exact hlo0
+            · omega
           have hmin_le : lo.val ≤ 18560 := by
-            change (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val ≤ 18560
+            change (if st.stack_lo < g then st.stack_lo else g).val ≤ 18560
             split
             · rename_i hlt
-              exact le_of_lt (show st.stack_lo.val < 18560 from hlt)
-            · decide
-          have hlo_ne : lo.val ≠ IScalar.cMin .I64 := by
-            have : IScalar.cMin .I64 = -(2 ^ 63) := by decide
-            omega
-          obtain ⟨nl, hneg, hnlv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (IScalar.neg_spec lo (by omega))
+              exact le_of_lt (show st.stack_lo.val < g.val from hlt) |> fun h => by omega
+            · omega
+          have hlo_ne : lo.val ≠ IScalar.min .I64 := by
+            rw [IScalar.min_def]; simp only [IScalarTy.I64_numBits_eq]; omega
+          obtain ⟨nl, hneg, hnlv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp (IScalar.neg_step lo hlo_ne)
+          have h8c : (UScalar.hcast .I64 (8#u8 : U8) : I64) = 8#i64 := by
+            apply IScalar.eq_of_val_eq
+            rw [UScalar.hcast_val_eq]; decide +kernel
           have hsw : BeamcProofs.CertCheck.Region.StackWord (IScalar.cast .I64 off) 8#u8 st := by
-            refine ⟨18560#i64, nl, ?_, hneg, ?_, ?_⟩
-            · simp only [mach_verify.cert.STACK_GUARD, lift, bind_ok]
-              exact hguard_val
+            refine ⟨g, nl, hg, hneg, ?_, ?_⟩
             · show nl.val ≤ (IScalar.cast .I64 off).val
               have hge' : X.abi.stack_lo.val ≤ (IScalar.cast .I64 off).val := hge
               omega
-            · simpa [hshi] using hle
+            · simpa [hshi, h8c] using hle
           have hst := hz.stack (IScalar.cast .I64 off) 8#u8 (by decide) hsw
-          rw [hxb, hcw, h8]
+          have hspE' : (cutE X vals σt (↑(↑X.cert.contracts)[c].mach_locs) w entryCsr pin ar).spEntry = pin.sp := rfl
+          have hdisp : (IScalar.hcast .U64 (IScalar.cast .I64 off) : U64).bv = (IScalar.cast .I64 off : I64).bv := by
+            apply BitVec.eq_of_toNat_eq; simp
+          rw [hxb, hcw, hdisp, h8]
+          rw [hspE'] at hst
           exact ⟨hst.1, .inl hst.2⟩
         · cases Result.ok_injective hli
       | CtxWord off =>
@@ -465,10 +472,11 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
         unfold certcheck_mach.path_check.loc_in_stack at hli
         simp only [lift, bind_ok] at hli
         have hct := hz.ctx (UScalar.hcast .I64 off) hli
+        have hctxE' : (cutE X vals σt (↑(↑X.cert.contracts)[c].mach_locs) w entryCsr pin ar).ctx = pin.ctx := rfl
         have hdisp : (UScalar.cast .U64 off : U64).bv = (UScalar.hcast .I64 off : I64).bv := by
-          apply BitVec.eq_of_toNat_eq
-          simp [IScalar.bv, UScalar.bv]
+          apply BitVec.eq_of_toNat_eq; simp
         rw [hxb, hcw, hdisp, h8]
+        rw [hctxE'] at hct
         exact ⟨hct.1, .inr hct.2⟩)
   refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,
     ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
