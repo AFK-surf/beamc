@@ -1822,8 +1822,9 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 /// `BifCmp`, `BifAdd`, `BifSub` and `Send`: the
 /// rows the certified row templates call (`mach_verify::cert`: the reduction check, `raise_row`,
 /// `tail_bif_direct_row`, `tail_mfa_row`, the prologue's stack check and its `cold_grow`),
-/// and eight only the cut route accepts, `GcAlloc`, the slow path of the inline heap check,
-/// `MakeFun`, a closure's cell, `Prim`, the primitive thunk (which primitive is `segprod`'s check, not
+/// and nine only the cut route accepts, `GcAlloc`, the slow path of the inline heap check,
+/// `MakeFun`, a closure's cell, `ApplyFun`, a closure's call (tail and non-tail, proved in #2499;
+/// `APPLY-VIA-CALLFUN-MACH` closed by `ApplyUnwrapRow` / `ApplyFunRow`), `Prim`, the primitive thunk (which primitive is `segprod`'s check, not
 /// this one's), `ApplyMfa`, a dynamic tail call, `BifCmp`, the term comparison, `BifAdd` / `BifSub`, term `+` / `-`,
 /// and `Send`, `!`
 /// (`certcheck_mach::check_program_cut`;
@@ -1832,9 +1833,6 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 /// the instance runs on, which THUNK-RETURN's grow clause states (`envEndAt .stackExhausted` only where
 /// `MachEv.StackExit` holds, `LimitOk` at the call). The symbol of
 /// each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
-/// `ApplyFun` (R-RT-ApplyFun, a closure's call) stays unadmitted until its row is complete
-/// (APPLY-VIA-CALLFUN-MACH): the FunT switch admits `call_fun` / `call_fun2` at the lift, and this
-/// gate refuses every object that relocates against it (lead 12-17 04:46).
 fn certified_rt_symbol(name: &str) -> bool {
     let mut found = false;
     let mut i = 0;

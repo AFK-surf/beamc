@@ -2270,7 +2270,7 @@ def entryOf : Callee → Option RtEntry
   -- (`blocking_thunk!` does not trap on a local closure; machev-probe on #1808: 6 MakeFun and 63
   -- ApplyFun calls, every one returned).
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, true⟩
-  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, fpWorld, true, excFields, false, true, false⟩
+  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, fpWorld, true, excFields, false, true, true⟩
   -- R-RT-ApplyMfa (K2 #1773): the dynamic `M:F(Args)`, the same resolver as `ApplyMfaPacked`
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
   -- `sel_dyn_tail`).

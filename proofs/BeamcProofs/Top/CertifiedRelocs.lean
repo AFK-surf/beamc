@@ -7,7 +7,7 @@ import BeamcProofs.EncodeVerifyRelocs
 A general invariant of the certified build, for every certified run (not only F0): every `.text`
 and `.data.rel.ro` relocation of the image's object names a symbol the object defines or the
 symbol of a certified runtime callee (`EncodeVerify.Relocs.CertifiedRtName`: the admitted rows of
-`RT_ENTRIES`, listed by `certifiedRtName_thirteen`, `grow` among them since `STACK-EXIT` closed and `GcAlloc`
+`RT_ENTRIES`, listed by `certifiedRtName_fourteen`, `grow` among them since `STACK-EXIT` closed and `GcAlloc`
 since `GCALLOC-NOT-INSTANTIATED` closed, `BifCmp`, `MakeFun`, `Prim`, `ApplyMfa`, `BifAdd`, `BifSub` and `Send` the last; named by the encoder's `NativeThunk::func_symbol`). This is the quantifier domain of
 the trusted thunk-return clause (`THUNK-RETURN`): no relocated runtime callee is `unmodeledRow`.
 
