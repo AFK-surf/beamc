@@ -74,11 +74,11 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env' rd' lits bf br tr al')
     rfl hpr no4
   have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr (paired_results_grow hpr) no4
-  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm'
-  have hstM_ep : stM'.epoch = st.epoch := by
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have hstM_ep : stM.epoch = st.epoch := by
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
-  have hbelow := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm'
-  have shM : BeamcProofs.CertCheck.StartLift.StartShape ar4 stM' lits := by
+  have hbelow := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm
+  have shM : BeamcProofs.CertCheck.StartLift.StartShape ar4 stM lits := by
     refine ⟨by rw [hmf]; exact sh.flags, by rw [hmf]; exact sh.epoch,
       by rw [hmf]; exact sh.facts, by rw [hmf]; exact sh.room, ?_, sh.lits⟩
     intro x hx
@@ -702,9 +702,9 @@ theorem pairs_ne_none_of_accepted {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨-, hnp⟩ := hall hnb
   have hbars0 : ∀ bar ∈ psS0.bars.val, bar.step ≠ ssa_sym.sym.NONE := by
     unfold SrcStart at hss
-    obtain ⟨hpc0, hpx0, hs0, w1, ar3, st, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0,
+    obtain ⟨hpc0, hpx0, hs0, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0,
       ar5, st3, ps, cur, tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al,
-      hsr, hal, hpr, htr, hbf, hsp, hasp, hlp1, hmem, hheap, hnew, hh0, hroom, harEq, hpsEq⟩ := hss
+      hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hlp1, hmem, hheap, hnew, hh0, hroom, harEq, hpsEq⟩ := hss
     have hb0 : ∀ bar ∈ ps0.bars.val, bar.step ≠ ssa_sym.sym.NONE := by
       rw [apply_src_projs_bars hasp]
       simp [startP]
@@ -824,8 +824,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
   have hTermsIn : ∀ t ∈ st.terms.val, t.val < ar4.nodes.val.length := fun t ht => by
     obtain ⟨u, hu, _⟩ := hst4 t ht
     exact (List.getElem?_eq_some_iff.mp hu).1
-  have g34 : BeamcProofs.CertCheck.Walk.Grows ar3 ar4 :=
-    BeamcProofs.CertCheck.CutStartOb.paired_results_grow hpr
+  have g34 := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g34.1, g34.2⟩ fa4
   obtain ⟨Es, _, hvl⟩ := hEs
@@ -833,14 +832,18 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       E'.valNode w.val = some (.Term, x) → Es.val v.val = some x := by
     intro w v x hwm hw4 hvn
     have hlt3 : w.val < ar3.nodes.val.length :=
-      BeamcProofs.CertCheck.StartCoh.startRun_terms_in hsr w hwm
+      (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr ⟨List.prefix_refl _, id⟩ fa3.2.2.1).named
+        w.val (.inl (.inr (.inr (.inr (.inr ⟨w, hwm, rfl⟩)))))
     have hw3 : ar3.nodes.val[w.val]? = some (.Val v) := by
       have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? g34.1
         (List.getElem?_eq_getElem hlt3)
       rw [hw4] at hp
       exact (List.getElem?_eq_getElem hlt3).trans hp.symm
     have hd := hvl w.val .Term x hlt3 hvn
-    simpa [BeamcProofs.SsaSym.denote, BeamcProofs.SsaSym.Ext.absArena, hw3] using hd
+    unfold BeamcProofs.SsaSym.denote at hd
+    rw [show (BeamcProofs.SsaSym.Ext.absArena ar3)[w.val]? = some (.val v.val) by
+      simp [BeamcProofs.SsaSym.Ext.absArena, hw3]] at hd
+    exact hd
   have hne_pairs := pairs_ne_none_of_accepted hacc hpx
   obtain ⟨alP, nP, hout, hal_eq⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec hsp hne_pairs
   have hEsC := hC.2.2.2.2.2.2.2.2.2 ar0 w0 w1 ar3 st env rd lits (hci ▸ hsr) fa3
@@ -854,12 +857,31 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     by_cases hnone_ex : ∃ p ∈ sp.val, p.at = ssa_sym.sym.NONE
     · sorry
     · exact ⟨Es.val, hValEs, fun p hp hnone => absurd ⟨p, hp, hnone⟩ hnone_ex⟩
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have hTermsM : stM.terms = st.terms := by
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
+  have hTermsInM : ∀ t ∈ stM.terms.val, t.val < ar4.nodes.val.length := fun t ht =>
+    hTermsIn t (by rwa [← hTermsM])
+  have hTermTyM : ∀ t ∈ stM.terms.val, ((wArena ar4)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
+      ∀ ty x, E'.valNode t.val = some (ty, x) → ty = .Term := fun t ht =>
+    hTermTy t (by rwa [← hTermsM])
+  have hTerms0M : ∀ t ∈ stM.terms.val, ((wArena ar4)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true :=
+    fun t ht => hTerms0 t (by rwa [← hTermsM])
+  have hValM : ∀ w v x, w ∈ stM.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
+      E'.valNode w.val = some (.Term, x) → valOf v.val = some x := fun w v x hw =>
+    hVal w v x (by rwa [← hTermsM])
+  have htagsM : stM.tags.val = [] := by
+    -- `cohAtP_apply_src_projs_start` assumes empty initial `tags`/`sizes`; `stM` may carry
+    -- facts from `src_must_facts` (to be generalized with `cohAtP_apply_src_projs`).
+    sorry
+  have hsizesM : stM.sizes.val = [] := by
+    sorry
   obtain ⟨npin', hmono, hco', hnf, hpw⟩ := srcProjsStartOb_of_valOf (valOf := valOf)
-    hasp (by rw [hps0]) htags0 hsizes0 hpw0 fa4 fa4s hco hviewZ
+    hasp (by rw [hps0]) htagsM hsizesM hpw0 fa4 fa4s hco hviewZ
     (fun a x hx => hfin a x (hviewLe.1 a x hx)) hHasMem
     (fun M a x hM hx => hMem M a x hM (hviewLe.1 a x hx))
-    hVal hTermTy hTerms0 hTermsIn hProj
-  refine ⟨npin', hmono, hco', hnf, fun t p hp hpt => ?_⟩
+    hValM hTermTyM hTerms0M hTermsInM hProj
+  refine ⟨npin', hmono, hco', fun vn' hv => hnf vn' (fun t ht => hv t (by rwa [← hTermsM])), fun t p hp hpt => ?_⟩
   rw [← hEview]
   exact hpw t p hp hpt
 
@@ -1887,7 +1909,8 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         room := 0#i64, bar_res := alloc.vec.Vec.new _, decided := alloc.vec.Vec.new _,
         term_res := alloc.vec.Vec.new _, gc_epochs := alloc.vec.Vec.new _,
         alive := alloc.vec.Vec.new _, moved := alloc.vec.Vec.new _,
-        past := alloc.vec.Vec.new _, seed := alloc.vec.Vec.new _ }
+        past := alloc.vec.Vec.new _, seed := alloc.vec.Vec.new _,
+        src_projs := alloc.vec.Vec.new _, src_proj_words := alloc.vec.Vec.new _ }
     have henv0 := (henv ps0 rfl rfl).2.1 v
     have h1 : (envOf ps0)[v.val]? = some BeamcProofs.SsaSym.NONE := by
       simp only [envOf, ps0, List.getElem?_map, henv', Option.map_some]
@@ -1933,7 +1956,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
     · exact .inr ⟨hm, ov, hn, hne, hnr, fun v hv => hf v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
   · rcases hz_ev e he with h | ⟨hm, ov, hn, hne, hnr, hf⟩
     · exact .inl h
-    · exact .inr ⟨hm, ov, hn, hne, hnr, fun v hv => hf v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
+    · exact .inr ⟨hm, ov, hn, hne, hnr, fun v hv => hf.2 v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
 
 end SmSoundProof
 
