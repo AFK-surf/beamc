@@ -910,15 +910,13 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     · exact htm
   have ⟨htS, hzS⟩ := smSound ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci (hci ▸ hsr) fa3.2.2.1 g34.1
     (fun ps h1 h2 => by
-      have : ps.env = (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al).env := h1
-      have : ps.readable = (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al).readable := h2
-      obtain ⟨h1', h2'⟩ := hEnvEs
-      exact ⟨fun v i hi hne => h1' v i (by simpa [BeamcProofs.SsaSym.Ext.envOf, h1] using hi) hne,
-        fun v hi hr => h2' v (by simpa [BeamcProofs.SsaSym.Ext.envOf, h1] using hi) (by simpa [h2] using hr)⟩)
+      dsimp only [BeamcProofs.SsaSym.Ext.EnvDenote, BeamcProofs.SsaSym.Ext.envOf] at hEnvEs ⊢
+      rw [h1, h2]
+      simpa [BeamcProofs.CertCheck.CutWalk.startP] using hEnvEs)
     hsm
   have nf0 : BeamcProofs.CertCheck.FactDefs.NodeFacts ar4 stM E'.valNode := by
-    refine ⟨fun e he => hTermsIn e (by rw [← hTermsM]; exact hTagsInM e he),
-      fun e he => hTermsIn e (by rw [← hTermsM]; exact hSizesInM e he),
+    refine ⟨fun e he => hTermsIn e.1 (by rw [← hTermsM]; exact hTagsInM e he),
+      fun e he => hTermsIn e.1 (by rw [← hTermsM]; exact hSizesInM e he),
       fun e he => by
         rcases hzS e he with h0 | ⟨hpos, _⟩
         · rw [hsizes0] at h0; cases h0
@@ -928,7 +926,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       subst het
       rcases htS e he with h0 | ⟨hm, ov, hn, _, _, hf⟩
       · rw [htags0] at h0; cases h0
-      · exact hf v (hValEs e.1 ov v hm hn hvn)
+      · exact (hf v (hValEs e.1 ov v hm hn hvn)).2
     · intro e he het
       subst het
       rcases hzS e he with h0 | ⟨_, hm, ov, hn, _, _, hf⟩
