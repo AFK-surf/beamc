@@ -1423,8 +1423,9 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             peel_bind h as ⟨b2, ps3⟩ with hbp
             change (ite _ _ _) = _ at h
             rw [ite_eq_iff] at h
-            rcases h with ⟨_, h⟩ | ⟨-, h⟩
+            rcases h with ⟨hb2, h⟩ | ⟨-, h⟩
             · ok_inj h
+              rw [hb2] at hbp
               obtain ⟨tblk, htb, hlen, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
               refine ⟨b, sb, t, a, tblk, arm, h.1.symm,
                 by rw [hbg]; exact List.getElem?_eq_getElem hbi,
