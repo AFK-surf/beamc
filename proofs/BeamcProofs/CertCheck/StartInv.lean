@@ -1594,7 +1594,7 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
     peel_bind hbody as ⟨step1, out1, bad1⟩ with hbr
     peel_bind hbody as bi1
     ok_inj hbody; subst hbody; dsimp only at hrest
-    rw [ite_eq_right (show ¬ (b1 >= alloc.vec.Vec.len f.blocks) by change ¬ f.blocks.val.length ≤ b1.val; omega)] at hbr
+    rw [ite_eq_right (show ¬ (b1' >= alloc.vec.Vec.len f.blocks) by change ¬ f.blocks.val.length ≤ b1'.val; omega)] at hbr
     rw [ite_eq_right (by intro h; have : pc.f_arms.val.length ≤ 0 := h; omega)] at hbr
     peel_bind hbr as sb' with hsb'
     obtain ⟨_, hsb'g⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
@@ -1759,7 +1759,7 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
             rw [Option.some.injEq, Prod.mk.injEq, Prod.mk.injEq] at hres
             have hfalse : decide (fr.val = fr.val) = false := hres.2.2.symm
             simp at hfalse
-  · ok_inj hbody; subst hbody; simp at hrest; subst hrest; cases hrow
+  · ok_inj hbody; subst hbody; simp at hrest
 
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
