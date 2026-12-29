@@ -214,6 +214,73 @@ theorem rule_term_sub_noOvf {h : HeapView} {a b : Int} (ha : IsFixnum a) (hb : I
   obtain ⟨fx, e⟩ := small_sub_noOvf ha hb novf
   rw [e]; exact fullRepr_small fx
 
+/-- A checked term multiply of two smalls (`(a >>a 4) * (b - 15)`) whose signed 64-bit product
+does not overflow gives a fixnum product and its tagged word `p | 15`. -/
+theorem small_mul_noOvf {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : decide ((((smallWord a).sshiftRight 4) * (smallWord b - 15#64)).toInt ≠
+      ((smallWord a).sshiftRight 4).toInt * (smallWord b - 15#64).toInt) = false) :
+    IsFixnum (a * b) ∧
+      (((smallWord a).sshiftRight 4) * (smallWord b - 15#64)) ||| 15#64 = smallWord (a * b) := by
+  have h1 : (smallWord a).sshiftRight 4 = BitVec.ofInt 64 a := rule_unbox ha
+  have h2 : smallWord b - 15#64 = BitVec.ofInt 64 (b * 16) := by
+    apply BitVec.eq_of_toNat_eq
+    have hbn := toNat_smallWord b
+    have h2' : ((BitVec.ofInt 64 (b * 16)).toNat : Int) = (b * 16) % 2 ^ 64 := by
+      rw [BitVec.toNat_ofInt]
+      have h0 : 0 ≤ (b * 16) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+      simp only [Nat.cast_pow, Nat.cast_ofNat]
+      exact Int.toNat_of_nonneg h0
+    simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+    omega
+  have ht1 : ((smallWord a).sshiftRight 4).toInt = a := by
+    rw [h1, BitVec.toInt_ofInt]
+    unfold IsFixnum fixMin fixMax at ha
+    unfold Int.bmod; dsimp only; push_cast; split <;> omega
+  have ht2 : (smallWord b - 15#64).toInt = b * 16 := by
+    rw [h2, BitVec.toInt_ofInt]
+    unfold IsFixnum fixMin fixMax at hb
+    unfold Int.bmod; dsimp only; push_cast; split <;> omega
+  have hprod : (((smallWord a).sshiftRight 4) * (smallWord b - 15#64)).toInt = (a * b) * 16 := by
+    rw [ht1, ht2] at novf
+    simp only [decide_eq_false_iff_not, ne_eq, not_not] at novf
+    linarith
+  have hlo := BitVec.le_toInt (((smallWord a).sshiftRight 4) * (smallWord b - 15#64))
+  have hhi := BitVec.toInt_lt (x := ((smallWord a).sshiftRight 4) * (smallWord b - 15#64))
+  rw [hprod] at hlo hhi
+  have hfx : IsFixnum (a * b) := by
+    unfold IsFixnum fixMin fixMax
+    omega
+  refine ⟨hfx, ?_⟩
+  have hmul : ((smallWord a).sshiftRight 4) * (smallWord b - 15#64) = (BitVec.ofInt 64 (a * b)) <<< 4 := by
+    apply BitVec.eq_of_toInt_eq
+    rw [hprod, BitVec.toInt_shiftLeft, BitVec.toNat_ofInt]
+    unfold IsFixnum fixMin fixMax at hfx
+    have h0 : 0 ≤ (a * b) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+    have he0 : (((a * b) % 2 ^ 64).toNat : Int) = (a * b) % 2 ^ 64 := Int.toNat_of_nonneg h0
+    rw [Nat.shiftLeft_eq]
+    unfold Int.bmod; dsimp only; push_cast at he0 ⊢; split <;> omega
+  rw [hmul, shl4_or15, smallWord_eq_ofInt]
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_add, BitVec.toNat_shiftLeft, BitVec.toNat_ofInt, BitVec.toNat_ofInt,
+    show (15#64 : BitVec 64).toNat = 15 by decide]
+  unfold IsFixnum fixMin fixMax at hfx
+  have h0 : 0 ≤ (a * b) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+  have h1' : 0 ≤ ((a * b) * 16 + 15) % 2 ^ 64 := Int.emod_nonneg _ (by decide)
+  have he0 : (((a * b) % 2 ^ 64).toNat : Int) = (a * b) % 2 ^ 64 := Int.toNat_of_nonneg h0
+  have he1 : ((((a * b) * 16 + 15) % 2 ^ 64).toNat : Int) = ((a * b) * 16 + 15) % 2 ^ 64 :=
+    Int.toNat_of_nonneg h1'
+  simp only [Nat.cast_pow, Nat.cast_ofNat] at he0 he1 ⊢
+  rw [Nat.shiftLeft_eq]
+  omega
+
+/-- `small_mul_noOvf` as a representation fact. -/
+theorem rule_term_mul_noOvf {h : HeapView} {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : decide ((((smallWord a).sshiftRight 4) * (smallWord b - 15#64)).toInt ≠
+      ((smallWord a).sshiftRight 4).toInt * (smallWord b - 15#64).toInt) = false) :
+    FullRepr h ((((smallWord a).sshiftRight 4) * (smallWord b - 15#64)) ||| 15#64) (.int (a * b)) := by
+  obtain ⟨fx, e⟩ := small_mul_noOvf ha hb novf
+  rw [e]; exact fullRepr_small fx
+
 /-- The double-AND small test: `((x & y) & 15) == 15` puts the small tag on both words. -/
 theorem small_tag_and_and {x y : BitVec 64} (h : (x &&& y) &&& 15#64 = 15#64) :
     x &&& 15#64 = 15#64 ∧ y &&& 15#64 = 15#64 := by

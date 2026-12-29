@@ -94,12 +94,12 @@ def FlagSet (A : WArena) (w : WNode) : Prop :=
 (or a `SetCC` on the flags leaf). -/
 def Proc (A : WArena) (S : List U32) (x : U32) : Prop :=
   ∃ w, A[x.val]? = some w ∧ allowedW w = true ∧ w ≠ .InFlags ∧
-    (FlagSet A w ∨ ∀ k ∈ kidsW w, k ∈ S)
+    (FlagSet A w ∨ (∀ c a b, w = .SetCC c a b → c.val ≤ 11) ∧ ∀ k ∈ kidsW w, k ∈ S)
 
 theorem Proc.mono {A : WArena} {S S' : List U32} {x : U32} (h : Proc A S x) (hs : ∀ k ∈ S, k ∈ S') :
     Proc A S' x := by
   obtain ⟨w, hw, ha, hf, hk⟩ := h
-  exact ⟨w, hw, ha, hf, hk.imp id (fun h k hk' => hs k (h k hk'))⟩
+  exact ⟨w, hw, ha, hf, hk.imp id (fun ⟨hc, h⟩ => ⟨hc, fun k hk' => hs k (h k hk')⟩)⟩
 
 /-- The walk's invariant: while `ok`, every seen node is checked with its children seen or on the
 stack, and the root is seen or on the stack. -/
@@ -207,7 +207,7 @@ def nodeCheck (ar : Arena) (ok1 : Bool) (node : BeamcCore.Opt.ssa_sym.sym.Node) 
     let fb ← opt_verify.seg.is_in_flags ar b4
     if fa
     then
-      if c <= 11#u8
+      if c <= 12#u8
       then
         let b5 ← if fa
                    then ok fb
@@ -217,7 +217,7 @@ def nodeCheck (ar : Arena) (ok1 : Bool) (node : BeamcCore.Opt.ssa_sym.sym.Node) 
     else
       if fb
       then
-        if c <= 11#u8
+        if c <= 12#u8
         then
           let b5 ← if fa
                      then ok fb
@@ -260,7 +260,8 @@ it pushes (or a `SetCC` on the flags leaf). -/
 theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {a b : U32}
     (hn : ar.nodes.val[x.val]? = some node) (h : nodeCheck ar true node = ok (true, a, b)) :
     ∃ w, (wArena ar)[x.val]? = some w ∧ allowedW w = true ∧ w ≠ .InFlags ∧
-      (FlagSet (wArena ar) w ∨ ∀ k ∈ kidsW w, k = a ∨ k = b) := by
+      (FlagSet (wArena ar) w ∨
+        (∀ c a' b', w = .SetCC c a' b' → c.val ≤ 11) ∧ ∀ k ∈ kidsW w, k = a ∨ k = b) := by
   have hw : (wArena ar)[x.val]? = some (ofExtractedLeaf node) := by rw [wArena_get, hn]; rfl
   refine ⟨_, hw, ?_⟩
   cases node
@@ -277,12 +278,12 @@ theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {
     obtain ⟨fb, hfb, h⟩ := (bind_eq_ok _ _ _).mp h
     have hw' : ofExtractedLeaf (.SetCC c a1 b1) = .SetCC c a1 b1 := rfl
     rw [hw']
-    have hc : ∀ (o : Bool), o = true → c ≤ 11#u8 → allowedW (.SetCC c a1 b1) = true := by
+    have hc : ∀ (o : Bool), o = true → c ≤ 12#u8 → allowedW (.SetCC c a1 b1) = true := by
       intro _ _ hc; simp only [allowedW, decide_eq_true_eq]; scalar_tac
     by_cases hfat : fa = true
     · rw [if_pos hfat] at h
-      by_cases hc11 : c ≤ 11#u8
-      · rw [if_pos hc11] at h
+      by_cases hc12 : c ≤ 12#u8
+      · rw [if_pos hc12] at h
         obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
         rw [if_pos hfat] at hb5
         have e := Result.ok_injective h
@@ -290,25 +291,26 @@ theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {
         obtain ⟨rfl, rfl, rfl⟩ := e
         have hfbt : fb = true := Result.ok_injective hb5
         subst hfat hfbt
-        exact ⟨hc true rfl hc11, by simp, .inl ⟨c, a1, b1, rfl,
+        exact ⟨hc true rfl hc12, by simp, .inl ⟨c, a1, b1, rfl,
           by rw [is_in_flags_true hfa]; rfl, by rw [is_in_flags_true hfb]; rfl⟩⟩
-      · rw [if_neg hc11] at h; simp at h
+      · rw [if_neg hc12] at h; simp at h
     · rw [if_neg hfat] at h
       by_cases hfbt : fb = true
       · rw [if_pos hfbt] at h
-        by_cases hc11 : c ≤ 11#u8
-        · rw [if_pos hc11] at h
+        by_cases hc12 : c ≤ 12#u8
+        · rw [if_pos hc12] at h
           obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
           rw [if_neg hfat] at hb5
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           rw [← Result.ok_injective hb5] at e
           cases e.1
-        · rw [if_neg hc11] at h; simp at h
+        · rw [if_neg hc12] at h; simp at h
       · rw [if_neg hfbt] at h
         simp only [Result.ok.injEq, Prod.mk.injEq, decide_eq_true_eq] at h
         obtain ⟨hc11, rfl, rfl⟩ := h
-        exact ⟨hc true rfl hc11, by simp, .inr (by simp [kidsW])⟩
+        exact ⟨hc true rfl (Nat.le_trans hc11 (by decide)), by simp,
+          .inr ⟨fun _ _ _ e => by cases e; exact hc11, by simp [kidsW]⟩⟩
   case Opaque k a1 b1 =>
     simp only [nodeCheck] at h
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -331,7 +333,8 @@ theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {
         obtain ⟨-, rfl⟩ := e
         exact ⟨by simp [BeamcProofs.CertCheck.LeafDecode.leafW, allowedW],
           by simp [BeamcProofs.CertCheck.LeafDecode.leafW],
-          .inr (by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW])⟩
+          .inr ⟨fun _ _ _ e => by simp [BeamcProofs.CertCheck.LeafDecode.leafW] at e,
+            by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW]⟩⟩
       | Flags =>
         have e := Result.ok_injective hbi
         simp only [Prod.mk.injEq] at e
@@ -358,7 +361,8 @@ theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {
         have hv : (BitVec.ofNat 8 w2.val).toNat = w2.val := by
           simp only [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by scalar_tac)
         refine ⟨?_, by simp [BeamcProofs.CertCheck.LeafDecode.leafW],
-          .inr (by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW])⟩
+          .inr ⟨fun _ _ _ e => by simp [BeamcProofs.CertCheck.LeafDecode.leafW] at e,
+            by simp [BeamcProofs.CertCheck.LeafDecode.leafW, kidsW]⟩⟩
         simp only [BeamcProofs.CertCheck.LeafDecode.leafW, allowedW, decide_eq_true_eq]
         have hv' : (BitVec.ofNat 8 w2.bv.toNat).toNat = w2.val := hv
         show (UScalar.val (⟨BitVec.ofNat 8 w2.val⟩ : U8)) = 1 ∨ _
@@ -371,7 +375,8 @@ theorem node_ok {ar : Arena} {x : U32} {node : BeamcCore.Opt.ssa_sym.sym.Node} {
        obtain ⟨-, rfl, rfl⟩ := h
        exact ⟨by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, allowedW],
          by simp [ofExtractedLeaf, decodeLeaf, ofExtracted],
-         .inr (by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW])⟩)
+         .inr ⟨fun _ _ _ e => by simp [ofExtractedLeaf, decodeLeaf, ofExtracted] at e,
+           by simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW]⟩⟩)
 
 /-! ### The walk -/
 
@@ -396,7 +401,7 @@ theorem kid_ne_none {A : WArena} (wf : Arena.WF A) {x : U32} {w : WNode} (hw : A
 theorem Proc.mono' {A : WArena} (wf : Arena.WF A) {S S' : List U32} {z : U32} (h : Proc A S z)
     (hs : ∀ k ∈ S, k ≠ opt_verify.seg.NONE → k ∈ S') : Proc A S' z := by
   obtain ⟨w, hw, ha, hf, hk⟩ := h
-  exact ⟨w, hw, ha, hf, hk.imp id (fun h k hk' => hs k (h k hk') (kid_ne_none wf hw ha hk'))⟩
+  exact ⟨w, hw, ha, hf, hk.imp id (fun ⟨hc, h⟩ => ⟨hc, fun k hk' => hs k (h k hk') (kid_ne_none wf hw ha hk')⟩)⟩
 
 theorem mem_pop {l : List U32} {i : Nat} (hi : i + 1 = l.length) {k : U32} (hk : k ∈ l) :
     k ∈ l.take i ∨ k = l[i]'(by omega) := by
@@ -547,7 +552,7 @@ theorem mt_body {ar : Arena} {root : U32} (hroot : root ≠ opt_verify.seg.NONE)
     rcases List.mem_append.mp hz with hz | hz
     · exact (hP z hz).mono hsub
     · obtain rfl : z = st.val[i.val] := by simpa using hz
-      refine ⟨w, hw, ha, hfl, hk.imp id (fun hk k hk' => ?_)⟩
+      refine ⟨w, hw, ha, hfl, hk.imp id (fun ⟨hc, hk⟩ => ⟨hc, fun k hk' => ?_⟩)⟩
       have hkn := kid_ne_none wf hw ha hk'
       rcases hk k hk' with rfl | rfl
       · exact List.mem_append_right _ (hF _ (h2.2 hkn))
@@ -621,7 +626,8 @@ theorem notFlags_of_proc {A : WArena} {S : List U32} {k : U32} (h : Proc A S k) 
   rw [hw]; cases w <;> simp_all [isFlagsLeaf]
 
 theorem flagsPlaced_of {A : WArena} {w : WNode}
-    (h : ∀ k ∈ kidsW w, isFlagsLeaf A[k.val]? = false) : flagsPlaced A w := by
+    (h : ∀ k ∈ kidsW w, isFlagsLeaf A[k.val]? = false)
+    (hc : ∀ c a b, w = .SetCC c a b → c.val ≤ 11) : flagsPlaced A w := by
   cases w <;> simp_all [flagsPlaced, kidsW]
 
 /-- **A closed set of checked nodes is made of machine trees** (by the operand order). -/
@@ -633,17 +639,17 @@ theorem closed_tree {A : WArena} (wf : Arena.WF A) {sn : List U32}
     intro x hxn hx
     obtain ⟨w, hw, ha, hnf, hk⟩ := hP x hx
     have hlt := kids_lt wf hw ha
-    rcases hk with ⟨c, a, b, rfl, hfa, hfb⟩ | hk
+    rcases hk with ⟨c, a, b, rfl, hfa, hfb⟩ | ⟨hc11, hk⟩
     · refine .mk hw ha ?_ hlt ?_
-      · simp only [flagsPlaced]; rw [hfa, hfb]
+      · simp only [flagsPlaced]; exact ⟨by rw [hfa, hfb], fun e => by rw [hfa] at e; cases e⟩
       · intro k hk
-        simp only [kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hk
+        simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl
         · exact inFlags_tree (flagsLeaf_some hfa)
         · exact inFlags_tree (flagsLeaf_some hfb)
-    · refine .mk hw ha (flagsPlaced_of fun k hk' => notFlags_of_proc (hP k (hk k hk'))) hlt ?_
-      intro k hk'
-      exact ih k.val (by rw [← hxn]; exact hlt k hk') k rfl (hk k hk')
+    · refine .mk hw ha (flagsPlaced_of (fun k hk' => notFlags_of_proc (hP k (hk k hk'))) hc11) hlt ?_
+      · intro k hk'
+        exact ih k.val (by rw [← hxn]; exact hlt k hk') k rfl (hk k hk')
 
 /-- **`mach_tree_ok` is sound**: an accepted node other than `NONE` is a machine tree, and not the
 flags leaf. -/

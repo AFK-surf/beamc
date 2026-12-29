@@ -1612,7 +1612,7 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
             if fa {
                 let fl = m(memo, a);
                 match ar.get(fl) {
-                    Node::Sub(p, q) => ar.intern(Node::SetCC(c, p, q)),
+                    Node::Sub(p, q) if c <= 11 => ar.intern(Node::SetCC(c, p, q)),
                     _ => {
                         let ci = ar.imm(c as u64);
                         ar.intern(Node::Opaque(OPQ_FLAGS_COND, ci, fl))
@@ -1674,6 +1674,15 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
                 NONE
             } else {
                 ar.intern(Node::Add(x, y))
+            }
+        }
+        Node::Mul(a, b) => {
+            let x = subst(ar, st, a);
+            let y = subst(ar, st, b);
+            if x == NONE || y == NONE {
+                NONE
+            } else {
+                ar.intern(Node::Mul(x, y))
             }
         }
         _ => subst(ar, st, n),
@@ -5517,7 +5526,7 @@ pub use path_check::{
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{collect_nodes, is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, wexpand_from, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{collect_nodes, is_small, no_ovf, no_ovf_mul, says_eq, type_shape, value_leaves_kept, wexpand, wexpand_from, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -5526,7 +5535,7 @@ mod path_check {
     use crate::opt_verify::{REJECT_SIZE, VALID};
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
     use crate::ssa::{SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId};
-    use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
+    use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_MUL_I64, OP_MUL_TERM, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
     use crate::ssa_sym::sym::{cond_code, shift_code};
 
     /// `instr_sym_ext` for this checker, plus two effects with one result, like `CallDirect`:
@@ -8748,16 +8757,22 @@ mod path_check {
         } else if rule == W_EXACT_EQ_IMM {
             exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
         } else if rule == crate::certcheck_word::W_TERM_ADD && !holds {
-            // `Fails(ADD_TERM / SUB_TERM, a, b)` is false: both small, no overflow.
+            // `Fails(ADD_TERM / SUB_TERM / MUL_TERM, a, b)` is false: both small, no overflow.
             let is_add = op == (OP_ADD_TERM | 0x8000);
             let is_sub = op == (OP_SUB_TERM | 0x8000);
-            if !(is_add || is_sub) || !is_small(ar, pre, wa) || !is_small(ar, pre, wb) {
+            let is_mul = op == (OP_MUL_TERM | 0x8000);
+            if !(is_add || is_sub || is_mul) || !is_small(ar, pre, wa) || !is_small(ar, pre, wb) {
                 return false;
             }
             let fif = ar.imm(15);
             let b15 = ar.add(wb, fif, true);
             let _ = lit;
-            no_ovf(ar, pre, wa, b15, is_sub)
+            if is_mul {
+                let a4 = ar.shift(crate::mach::ShiftOp::Sar, wa, 4);
+                no_ovf_mul(ar, pre, a4, b15)
+            } else {
+                no_ovf(ar, pre, wa, b15, is_sub)
+            }
         } else if rule == W_HDR_ARITY {
             hdr_arity_rule(ar, pre, op, wa, b, holds, lit, pol, ep)
         } else if rule == W_TYPE_SET && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
@@ -8775,7 +8790,9 @@ mod path_check {
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
             let is_add = op == (OP_ADD_I64 | 0x8000);
             let is_sub = op == (OP_SUB_I64 | 0x8000);
-            (is_add || is_sub) && no_ovf(ar, pre, wa, wb, is_sub)
+            let is_mul = op == (OP_MUL_I64 | 0x8000);
+            ((is_add || is_sub) && no_ovf(ar, pre, wa, wb, is_sub))
+                || (is_mul && no_ovf_mul(ar, pre, wa, wb))
         } else {
             false
         }

@@ -37,6 +37,8 @@ inductive FlagSrc where
   | zero (r : BitVec 64)
   /-- A binary64 comparison (`Comparison.condition`: `Unord`/`Ord`/`Ult`/`Uge`). -/
   | fcmp (order : F64.Comparison)
+  /-- A checked signed 64-bit multiply (`MulOvf`): only `MulOvf` readable. -/
+  | mul (ov : Bool)
 
 /-- The conditions each flag source answers (`none`: the condition reads a flag the source does
 not define). -/
@@ -48,6 +50,7 @@ def FlagSrc.condition : FlagSrc → mach.Cond → Option Bool
   | .zero r, .Eq => some (decide (r = 0))
   | .zero r, .Ne => some (decide (r ≠ 0))
   | .fcmp order, c => order.condition c
+  | .mul ov, .MulOvf => some ov
   | _, _ => none
 
 /-- The scratch pair of `DivRem` (`S0 = S0 / S1`) and whether the expansion leaves saved words
@@ -305,7 +308,11 @@ def MState.mulOvf (m : MState) (d src : Nat) : MState :=
     xflags := none }
 
 def MState.condition (m : MState) : mach.Cond → Option Bool
-  | .MulOvf => m.mulOverflow
+  | .MulOvf =>
+    match m.flags, m.xflags with
+    | none, none => m.mulOverflow
+    | none, some x => x.condition .MulOvf
+    | some _, _ => none
   | c =>
     match m.flags with
     | some (a, b) => cmpCond c a b

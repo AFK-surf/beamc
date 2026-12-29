@@ -60,12 +60,14 @@ theorem flagsRes_mono {R : Reads} {ar ar1 ar2 : Arena} {st1 st2 : MState} {n v :
   have g1 := fun {n : Nat} {w : BeamcCore.Opt.ssa_sym.sym.Node} (hw : ar1.nodes.val[n]? = some w) =>
     BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1 hw
   rcases h with ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ | ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ |
-      ⟨n1, hn, ns, na, gn⟩
+      ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ | ⟨n1, hn, ns, na, nm, gn⟩
   · exact .inl ⟨a, b, x, y, g hn, fun ho => g1 (hv (ovf ho)), hx, hy,
       good_mono R _ _ _ _ _ _ hs ga, good_mono R _ _ _ _ _ _ hs gb⟩
   · exact .inr (.inl ⟨a, b, x, y, g hn, fun ho => g1 (hv (ovf ho)), hx, hy,
       good_mono R _ _ _ _ _ _ hs ga, good_mono R _ _ _ _ _ _ hs gb⟩)
-  · exact .inr (.inr ⟨n1, g hn, ns, na, good_mono R _ _ _ _ _ _ hs gn⟩)
+  · exact .inr (.inr (.inl ⟨a, b, x, y, g hn, fun ho => g1 (hv (ovf ho)), hx, hy,
+      good_mono R _ _ _ _ _ _ hs ga, good_mono R _ _ _ _ _ _ hs gb⟩))
+  · exact .inr (.inr (.inr ⟨n1, g hn, ns, na, nm, good_mono R _ _ _ _ _ _ hs gn⟩))
 
 /-- What one accepted write left after loop 0, in the current state `c` (base `a0`). -/
 def WOk (R : Reads) (a0 c : Arena × MState) (w : SegWrite) (v addr : U32) : Prop :=

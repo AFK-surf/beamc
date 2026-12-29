@@ -18,6 +18,7 @@ def X86FlagSrcAgree : FlagSrc → X86Flags → Prop
       f.overflow = some (decide ((a + b).toInt ≠ a.toInt + b.toInt))
   | .zero r, f => f.zf = some (decide (r = 0))
   | .fcmp order, f => f = x86FloatFlags order
+  | .mul ov, f => f.overflow = some ov
 
 /-- The register file, flags and memory of an x86-64 state agree with the Mach state on the
 tracked registers, memory and every flag reading the Mach state defines. -/

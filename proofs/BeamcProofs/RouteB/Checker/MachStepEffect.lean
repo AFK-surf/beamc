@@ -230,8 +230,9 @@ end
 
 @[simp] theorem ofState_reg (m : MState) : (Reads.ofState m).reg = m.regs := rfl
 @[simp] theorem ofState_mem (m : MState) : (Reads.ofState m).mem = m.mem := rfl
-@[simp] theorem ofState_flagState (m : MState) :
-    (Reads.ofState m).flagState = (m.flags, m.xflags) := rfl
+theorem ofState_flagState_of_no_mul (m : MState) (hm : m.mulOverflow = none) :
+    (Reads.ofState m).flagState = (m.flags, m.xflags) := by
+  simp [Reads.flagState, Reads.ofState, hm]
 
 /-! ## Inversion of `MachStep` at a data op -/
 

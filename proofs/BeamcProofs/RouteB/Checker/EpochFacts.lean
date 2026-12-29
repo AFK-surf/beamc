@@ -280,21 +280,28 @@ theorem AliveLive.grow {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_m
     AliveLive a' q ep E' := fun alv e u hu =>
   ⟨live _ (h alv e u hu).1 (h alv e u hu).2, Nat.lt_of_lt_of_le (h alv e u hu).2 len⟩
 
-/-- **A recorded literal that is a flags condition over an addition says that addition's
-condition** (`OPQ_FLAGS_COND`; `PathVal` leaves the reserved code free, `FlagsVal` fixes it). -/
+/-- **A recorded literal that is a flags condition over an addition or multiplication says that
+operation's condition** (`OPQ_FLAGS_COND`; `PathVal` leaves the reserved code free, `FlagsVal` fixes it). -/
 def LitFlag (A : WArena) (ρ : Nat → BitVec 64) (l : Nat) : Prop :=
-  ∀ (k ci fl p q : Std.U32) (c : Std.U64) (cond : beamc_core.mach.Cond),
+  (∀ (k ci fl p q : Std.U32) (c : Std.U64) (cond : beamc_core.mach.Cond),
     A[l]? = some (.Opaque k ci fl) → k.val = 61862 → A[u ci]? = some (.Imm c) → c.val ≤ 11 →
     condOfCode c.val = some cond → A[u fl]? = some (.Add p q) →
-    ρ l = optWord ((BeamcProofs.Sim.FlagSrc.add (ρ (u p)) (ρ (u q))).condition cond)
+    ρ l = optWord ((BeamcProofs.Sim.FlagSrc.add (ρ (u p)) (ρ (u q))).condition cond)) ∧
+  (∀ (k ci fl p q : Std.U32) (c : Std.U64) (cond : beamc_core.mach.Cond),
+    A[l]? = some (.Opaque k ci fl) → k.val = 61862 → A[u ci]? = some (.Imm c) → c.val = 12 →
+    condOfCode c.val = some cond → A[u fl]? = some (.Mul p q) →
+    ρ l = optWord ((BeamcProofs.Sim.FlagSrc.mul (BeamcProofs.Sim.mulOverflow64 (ρ (u p)) (ρ (u q)))).condition cond))
 
 /-- From the walk's flags valuation (`Coh.fv`), for every node. -/
 theorem litFlag_of_flagsVal {A : WArena} {ρ : Nat → BitVec 64}
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (h : BeamcProofs.RouteB.Checker.MachInv.FlagsVal A ρ φ) (l : Nat) : LitFlag A ρ l := by
-  intro k ci fl p q c cond hl hk hci h11 hcc hfl
-  rw [h.cond l k ci fl c cond hl hk hci h11 hcc, h.add _ p q hfl]
-  rfl
+  refine ⟨fun k ci fl p q c cond hl hk hci h11 hcc hfl => ?_,
+    fun k ci fl p q c cond hl hk hci h12 hcc hfl => ?_⟩
+  · rw [h.cond l k ci fl c cond hl hk hci (Nat.le_trans h11 (by decide)) hcc, h.add _ p q hfl]
+    rfl
+  · rw [h.cond l k ci fl c cond hl hk hci (by omega) hcc, h.mul _ p q hfl]
+    rfl
 
 /-- **`LitFlag` of an old node survives growth**: its children, and theirs, are old nodes, whose
 words the longer valuation keeps. -/
@@ -320,13 +327,21 @@ theorem LitFlag.grow {A A' : WArena} {ρ ρ' : Nat → BitVec 64} {l : Nat} (pre
     rcases h with h | h
     · exact h
     · rw [List.getElem?_eq_none h] at hw; cases hw
-  intro k ci fl p q c cond hn hk hci h11 hcc hfl
-  have cil := old_of hci (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
-  have fll := old_of hfl (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
-  have hp := hold _ (kid hfl fll (k := p) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
-  have hq := hold _ (kid hfl fll (k := q) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
-  rw [hold l (.inl hl), hp, hq]
-  rw [old hl] at hn; rw [old cil] at hci; rw [old fll] at hfl
-  exact h k ci fl p q c cond hn hk hci h11 hcc hfl
+  refine ⟨fun k ci fl p q c cond hn hk hci h11 hcc hfl => ?_,
+    fun k ci fl p q c cond hn hk hci h12 hcc hfl => ?_⟩
+  · have cil := old_of hci (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have fll := old_of hfl (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have hp := hold _ (kid hfl fll (k := p) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have hq := hold _ (kid hfl fll (k := q) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    rw [hold l (.inl hl), hp, hq]
+    rw [old hl] at hn; rw [old cil] at hci; rw [old fll] at hfl
+    exact h.1 k ci fl p q c cond hn hk hci h11 hcc hfl
+  · have cil := old_of hci (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have fll := old_of hfl (kid hn hl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have hp := hold _ (kid hfl fll (k := p) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    have hq := hold _ (kid hfl fll (k := q) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]))
+    rw [hold l (.inl hl), hp, hq]
+    rw [old hl] at hn; rw [old cil] at hci; rw [old fll] at hfl
+    exact h.2 k ci fl p q c cond hn hk hci h12 hcc hfl
 
 end BeamcProofs.RouteB.Cut.Word

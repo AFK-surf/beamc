@@ -239,27 +239,13 @@ theorem setcc_of_segWF {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice
     cond ≠ .MulOvf ∧ cond ≠ .Unord ∧ cond ≠ .Ord := by
   have h := c.eq
   rw [hop, hr] at h
-  obtain ⟨f, _, i, v, -, hi, hv, -, -, -, hws, -, -⟩ := one_op_setCC h
-  have hn := (BeamcProofs.CertCheck.AddSound.intern_node hv pre no).1
-  have hw : (wArena T)[v.val]? = some (.SetCC i f f) := by
-    simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
-  have hne : v ≠ ssa_sym.sym.NONE := by
-    intro e
-    have := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
-    exact this (by rw [e]; simp [ssa_sym.sym.NONE, noneIdx, core.num.U32.MAX, U32.rMax])
-  have mt := swf.1 0 (by simp [BeamcProofs.Ssa.deref_val, hws]) (by
-    simp only [BeamcProofs.Ssa.deref_val, hws, List.getElem_cons_zero]
-    exact hne)
-  simp only [BeamcProofs.Ssa.deref_val, hws, List.getElem_cons_zero] at mt
-  rcases mt with mt | ⟨-, _, _, _, _, hc, -⟩
-  · obtain ⟨hw', hal, -, -, -⟩ := mt
-    rw [hw] at hw'
-    cases hw'
-    have le : i.val ≤ 11 := by simpa [EvalStable.allowedW] using hal
-    refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> simp only [ssa_sym.sym.cond_code] at hi <;>
-      (obtain rfl := Result.ok_injective hi) <;> revert le <;> decide
-  · rw [hw] at hc
-    cases hc
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · rename_i hbt
+    subst hbt
+    cases cond <;> simp [mach_verify.segprod.setcc_cond_ok] at hb ⊢
+  · simp at h
 
 /-- **`eff` at a silent data step** (`HopMach.eff`, EFF-ENV-FIXED (c)): in every environment
 coherent with the walk's state that holds the activation's constants, the step's writes are the

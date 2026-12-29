@@ -27,6 +27,7 @@ def A64FlagSrcAgree : FlagSrc → NZCV → Prop
   | .add a b, f => f.z = decide (a + b = 0) ∧ f.v = decide ((a + b).toInt ≠ a.toInt + b.toInt)
   | .zero r, f => f.z = decide (r = 0)
   | .fcmp order, f => f = a64FloatFlags order
+  | .mul ov, f => (!f.z) = ov
 
 structure RegsRelCore (mregs : Nat → BitVec 64) (mflags : Option (BitVec 64 × BitVec 64))
     (mmem : Memory) (movf : Option Bool) (mx : Option FlagSrc) (menv : MachConsts)

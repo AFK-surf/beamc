@@ -1896,7 +1896,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let a = reg(p, ar, *dst, s);
             let b = reg(p, ar, *src, s);
             let r = ar.alu(AluOp::Mul, a, b);
-            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
+            let fl = ar.intern(Node::Mul(a, b));
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::Shift { op: sop, dst, amt } => {
             let a = reg(p, ar, *dst, s);

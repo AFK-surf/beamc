@@ -57,7 +57,7 @@ use beamc_core::ssa::verify::{instr_defs, instr_edge, instr_uses, term_succs, te
 use beamc_core::ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm, SwitchKind, ValId, ValType};
 use beamc_core::ssa_sym::ssa::{
     term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64,
-    OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64,
+    OP_MUL_I64, OP_MUL_TERM, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64,
 };
 use beamc_core::ssa_sym::sym::{Arena, Node};
 use beamc_core::witness::PhysLoc;
@@ -276,11 +276,11 @@ fn derive_rows(op: Option<u16>, fails: bool) -> Vec<u16> {
 fn rules_of_op(op: u16, fails: bool) -> Vec<u16> {
     if fails {
         let o = op;
-        if o == OP_ADD_TERM || o == OP_SUB_TERM {
+        if o == OP_ADD_TERM || o == OP_SUB_TERM || o == OP_MUL_TERM {
             vec![W_TERM_ADD]
         } else if o == OP_UNBOX_I64 {
             vec![W_UNBOX]
-        } else if o == OP_ADD_I64 || o == OP_SUB_I64 {
+        } else if o == OP_ADD_I64 || o == OP_SUB_I64 || o == OP_MUL_I64 {
             vec![W_I64_ARITH]
         } else {
             Vec::new()

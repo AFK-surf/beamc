@@ -30,13 +30,26 @@ theorem x86_flagSrc_condition {src : FlagSrc} {f : X86Flags} {c r}
     change X86Flags at f
     rw [show f = x86FloatFlags order from ha]
     exact x86_float_condition' hc
+  | mul ov =>
+    change f.overflow = some ov at ha
+    cases c <;> simp only [FlagSrc.condition, reduceCtorEq] at hc <;> cases hc <;>
+      simpa [x86CondHolds, condX86] using ha
 
 theorem x86_condition {m s c r} (hr : RegsRelX86 m s) (hc : m.condition c = some r) :
     x86CondHolds s.flags (condX86 c) = some r := by
   by_cases hm : c = .MulOvf
   · subst c
     change s.flags.overflow = some r
-    exact hr.overflow r hc
+    cases hf : m.flags with
+    | some _ => simp [MState.condition, hf] at hc
+    | none =>
+      cases hx : m.xflags with
+      | none =>
+        simp [MState.condition, hf, hx] at hc
+        exact hr.overflow r hc
+      | some src =>
+        simp [MState.condition, hf, hx] at hc
+        exact x86_flagSrc_condition (hr.xflags src hx) hc
   · cases hf : m.flags with
     | none =>
       cases hx : m.xflags with

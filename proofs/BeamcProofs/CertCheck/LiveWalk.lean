@@ -248,6 +248,9 @@ theorem cov_substFlags (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' :
   | Sub a b =>
     exact two a b (fun x y => .Sub x y) (fun x y => ⟨by simp [decodeLeaf], by simp [ofExtracted, isValueNode],
       by simp [ofExtracted, kidsW]⟩) (fun _ => by simp [ofExtracted, kidsW]) hn1' h
+  | Mul a b =>
+    exact two a b (fun x y => .Mul x y) (fun x y => ⟨by simp [decodeLeaf], by simp [ofExtracted, isValueNode],
+      by simp [ofExtracted, kidsW]⟩) (fun _ => by simp [ofExtracted, kidsW]) hn1' h
   | _ =>
     try dsimp only at h
     obtain ⟨c', r'⟩ := cov_subst R ba h c

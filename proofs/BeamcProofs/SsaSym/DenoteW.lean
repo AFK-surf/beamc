@@ -236,7 +236,11 @@ def Reads.ofState (m : MState) : Reads :=
 
 /-- The condition `c` of a flag state (as `MState.condition`). -/
 def Reads.condition (r : Reads) : beamc_core.mach.Cond → Option Bool
-  | .MulOvf => r.mulOverflow
+  | .MulOvf =>
+    match r.flags, r.xflags with
+    | none, none => r.mulOverflow
+    | none, some x => x.condition .MulOvf
+    | some _, _ => none
   | c =>
     match r.flags with
     | some (a, b) => cmpCond c a b
@@ -327,6 +331,10 @@ inductive FlagsW (ar : WArena) (E : WEnv) (R : Reads) : Nat → Reads → Prop w
   | add {i a b wa wb R'} (hn : ar[i]? = some (.Add a b))
       (ha : DenoteW ar E R (u a) wa) (hb : DenoteW ar E R (u b) wb)
       (hf : R'.flags = none) (hx : R'.xflags = some (.add wa wb)) (hm : R'.mulOverflow = none) :
+      FlagsW ar E R i R'
+  | mul {i a b wa wb R'} (hn : ar[i]? = some (.Mul a b))
+      (ha : DenoteW ar E R (u a) wa) (hb : DenoteW ar E R (u b) wb)
+      (hf : R'.flags = none) (hx : R'.xflags = none) (hm : R'.mulOverflow = some (mulOverflow64 wa wb)) :
       FlagsW ar E R i R'
   | same {i R'} (hn : ar[i]? = some .InFlags) (hf : R'.flags = R.flags)
       (hx : R'.xflags = R.xflags) (hm : R'.mulOverflow = R.mulOverflow) : FlagsW ar E R i R'

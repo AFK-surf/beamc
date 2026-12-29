@@ -15,11 +15,15 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.ArenaFrame
 open BeamcProofs.SsaSym.Ext (absArena)
-open BeamcProofs.RouteB.Cut.Wexpand (no_ovf_grows is_small_grows eq_lit_grows shift_grows)
+open BeamcProofs.RouteB.Cut.Wexpand (no_ovf_grows no_ovf_mul_grows is_small_grows eq_lit_grows shift_grows)
 
 theorem gt_no_ovf {ar : Arena} {lits : certcheck_word.Lits} {a b : U32} {neg : Bool} :
     GT ar (certcheck_word.no_ovf ar lits a b neg) (fun x => x.2) := by
   rintro ⟨_, ar'⟩ h; exact Fr.of_grows (no_ovf_grows h)
+
+theorem gt_no_ovf_mul {ar : Arena} {lits : certcheck_word.Lits} {a b : U32} :
+    GT ar (certcheck_word.no_ovf_mul ar lits a b) (fun x => x.2) := by
+  rintro ⟨_, ar'⟩ h; exact Fr.of_grows (no_ovf_mul_grows h)
 
 theorem gt_is_small {ar : Arena} {lits : certcheck_word.Lits} {x : U32} :
     GT ar (certcheck_word.is_small ar lits x) (fun x => x.2) := by
@@ -148,8 +152,8 @@ elab "jknown" : tactic => withMainContext do
   let goal ← getMainGoal
   let some hd ← gtHeadOf (← goal.getType) | throwError "jknown: not a frame goal"
   let mut cands : Array Expr := #[]
-  for n in [``gt_imm, ``gt_intern, ``gt_add, ``gt_wexpand, ``gt_no_ovf, ``gt_is_small, ``gt_eq_lit,
-      ``gt_shift] do
+  for n in [``gt_imm, ``gt_intern, ``gt_add, ``gt_wexpand, ``gt_no_ovf, ``gt_no_ovf_mul, ``gt_is_small,
+      ``gt_eq_lit, ``gt_shift] do
     cands := cands.push (← mkConstWithFreshMVarLevels n)
   for ld in ← getLCtx do
     if !ld.isImplementationDetail && ld.userName.toString.startsWith "j" then
@@ -1069,6 +1073,12 @@ theorem gtw_no_ovf {ar : Arena} {lits : certcheck_word.Lits} {a b : U32} {neg : 
   unfold certcheck_word.no_ovf
   wcrawl
 
+theorem gtw_no_ovf_mul {ar : Arena} {lits : certcheck_word.Lits} {a b : U32} :
+    GTW ar (certcheck_word.no_ovf_mul ar lits a b) (fun x => x.2) := by
+  have jw0 := @gtw_imm
+  unfold certcheck_word.no_ovf_mul
+  wcrawl
+
 set_option maxHeartbeats 3000000 in
 theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
     {memo : Slice (U32 × U32)} {n epoch : U32} :
@@ -1077,6 +1087,7 @@ theorem gtw_row {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
   have jw1 := @gtw_add
   have jw2 := @gtw_is_small
   have jw3 := @gtw_no_ovf
+  have jw3m := @gtw_no_ovf_mul
   have jw4 := @gtw_shift
   have jw5 := @gtw_alu
   have jw6 := @gtw_eq_lit
@@ -1125,6 +1136,7 @@ theorem gtw_lit_says {ar : Arena} {lit : U32} {pol : Bool} {i : U8} {wa wb : U32
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1144,6 +1156,7 @@ theorem gtw_exact_eq_imm_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol hol
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1165,6 +1178,7 @@ theorem gtw_term_order_rule {ar : Arena} {pre : certcheck_word.Lits} {op : U16} 
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1187,6 +1201,7 @@ theorem gtw_term_cmp_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol holds :
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1210,6 +1225,7 @@ theorem gtw_term_eq_fast_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol hol
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1234,6 +1250,7 @@ theorem gtw_header_subtag_of {ar : Arena} {lit w ep : U32} :
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1258,6 +1275,7 @@ theorem gtw_header_operands {ar : Arena} {l : certcheck_word.Lits} {w ep : U32} 
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1288,6 +1306,7 @@ theorem gtw_hdr_says {ar : Arena} {l : certcheck_word.Lits} {hdrs : Slice U32} {
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1315,6 +1334,7 @@ theorem gtw_hnl00 {ar : Arena} {l : certcheck_word.Lits} {hdrs : Slice U32} {sub
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1348,6 +1368,7 @@ theorem gtw_hnl0 {ar : Arena} {l : certcheck_word.Lits} {hdrs : Slice U32} {subs
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1381,6 +1402,7 @@ theorem gtw_hdr_none_of {ar : Arena} {l : certcheck_word.Lits} {hdrs : Slice U32
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1411,6 +1433,7 @@ theorem gtw_masked_word_says {ar : Arena} {l : certcheck_word.Lits} {w : U32} {o
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1442,6 +1465,7 @@ theorem gtw_tsl0 {ar : Arena} {l : certcheck_word.Lits} {w : U32} {imms : Slice 
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1479,6 +1503,7 @@ theorem gtw_tsl1l0 {ar : Arena} {l : certcheck_word.Lits} {subs : Slice U64} {hd
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1517,6 +1542,7 @@ theorem gtw_tsl1 {ar : Arena} {l : certcheck_word.Lits} {subs : Slice U64} {hdrs
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1555,6 +1581,7 @@ theorem gtw_pre_header_is {ar : Arena} {pre : certcheck_word.Lits} {w : U32} {hd
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1591,6 +1618,7 @@ theorem gtw_binary_rule {ar : Arena} {l : certcheck_word.Lits} {bytes : Bool} {w
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1628,6 +1656,7 @@ theorem gtw_hdr_arity_rule {ar : Arena} {pre : certcheck_word.Lits} {op : U16} {
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1666,6 +1695,7 @@ theorem gtw_type_set_rule {ar : Arena} {pre : certcheck_word.Lits} {op : U16} {w
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1717,6 +1747,7 @@ theorem gtw_word_rule_W_I64_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} 
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1761,6 +1792,7 @@ theorem gtw_word_rule_W_TERM_ORDER {ar : Arena} {ps : certcheck_mach.path_check.
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1805,6 +1837,7 @@ theorem gtw_word_rule_W_TERM_CMP {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1849,6 +1882,7 @@ theorem gtw_word_rule_W_EXACT_EQ_IMM {ar : Arena} {ps : certcheck_mach.path_chec
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1893,6 +1927,7 @@ theorem gtw_word_rule_W_TERM_ADD {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1937,6 +1972,7 @@ theorem gtw_word_rule_W_HDR_ARITY {ar : Arena} {ps : certcheck_mach.path_check.P
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -1981,6 +2017,7 @@ theorem gtw_word_rule_W_TYPE_SET {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -2025,6 +2062,7 @@ theorem gtw_word_rule_W_UNBOX {ar : Arena} {ps : certcheck_mach.path_check.P} {p
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -2069,6 +2107,7 @@ theorem gtw_word_rule_W_I64_ARITH {ar : Arena} {ps : certcheck_mach.path_check.P
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand
@@ -2113,6 +2152,7 @@ theorem gtw_word_rule_other {ar : Arena} {ps : certcheck_mach.path_check.P} {pre
   have jw7 := @gtw_eq_lit
   have jw8 := @gtw_nol
   have jw9 := @gtw_no_ovf
+  have jw9m := @gtw_no_ovf_mul
   have jw10 := @gtw_row
   have jw11 := @gtw_wl0
   have jw12 := @gtw_wexpand

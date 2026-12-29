@@ -289,6 +289,7 @@ theorem rebuild_goodB (R : Reads) : RebuildSound GoodB Step := by
       · obtain ⟨fl, hfl, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨n3, hn3, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
+        all_goals (try split at h)
         all_goals first
           | (try dsimp only at h
              obtain ⟨ci0, hci0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -336,7 +337,9 @@ theorem substFlags_lt (R : Reads) {ar : Arena} {st : MState} {n v : U32} {ar' : 
     (h : certcheck_mach.subst_flags ar st n = ok (v, ar', st')) (ia : InArena (ar, st))
     (no : ar'.overflow = false) (wf : Arena.WF (wArena ar')) (hv : v ≠ ssa_sym.sym.NONE) :
     v.val < ar'.nodes.val.length := by
-  rcases (substFlags R h).2 hv with ⟨_, _, _, _, -, hn, -⟩ | ⟨_, _, _, _, -, hn, -⟩ | ⟨n1, hn, ns, na, -⟩
+  rcases (substFlags R h).2 hv with ⟨_, _, _, _, -, hn, -⟩ | ⟨_, _, _, _, -, hn, -⟩ |
+      ⟨_, _, _, _, -, hn, -⟩ | ⟨n1, hn, ns, na, nm, -⟩
+  · exact lt_of_node (hn no)
   · exact lt_of_node (hn no)
   · exact lt_of_node (hn no)
   unfold certcheck_mach.subst_flags at h
@@ -347,6 +350,7 @@ theorem substFlags_lt (R : Reads) {ar : Arena} {st : MState} {n v : U32} {ar' : 
   cases n1
   case Add a b => exact absurd rfl (na a b)
   case Sub a b => exact absurd rfl (ns a b)
+  case Mul a b => exact absurd rfl (nm a b)
   all_goals exact subst_lt R h ia no wf hv
 
 open BeamcProofs.CertCheck.ApplyWrites (writeVal writeAddr loc_eq_flags) in

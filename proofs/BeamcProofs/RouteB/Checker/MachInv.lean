@@ -179,23 +179,39 @@ def FlagState.condition (f : FlagState) (c : beamc_core.mach.Cond) : Option Bool
 (V2 / P1 12-14 00:23). -/
 def FlagState.Equiv (f g : FlagState) : Prop := ∀ c, f.condition c = g.condition c
 
-/-- The flag state of a machine read. -/
-def _root_.BeamcProofs.SsaSym.W.Reads.flagState (R : Reads) : FlagState := (R.flags, R.xflags)
+/-- A machine read's condition agrees with a flag state on every condition (including `MulOvf`). -/
+def _root_.BeamcProofs.SsaSym.W.Reads.CondEquiv (R : Reads) (g : FlagState) : Prop :=
+  ∀ c, R.condition c = g.condition c
 
-theorem _root_.BeamcProofs.SsaSym.W.Reads.condition_eq (R : Reads) (c : beamc_core.mach.Cond) (hc : c ≠ .MulOvf) :
+/-- The flag state of a machine read. -/
+def _root_.BeamcProofs.SsaSym.W.Reads.flagState (R : Reads) : FlagState :=
+  match R.flags, R.xflags, R.mulOverflow with
+  | none, none, some ov => (none, some (.mul ov))
+  | f, x, _ => (f, x)
+
+theorem _root_.BeamcProofs.SsaSym.W.Reads.condition_eq_all (R : Reads) (c : beamc_core.mach.Cond) :
     R.condition c = R.flagState.condition c := by
-  cases c <;> first | exact absurd rfl hc | rfl
+  unfold Reads.flagState
+  cases hf : R.flags <;> cases hx : R.xflags <;> cases hm : R.mulOverflow <;>
+    cases c <;> simp [Reads.condition, FlagState.condition, FlagSrc.condition, hf, hx, hm]
+  all_goals rfl
+
+theorem _root_.BeamcProofs.SsaSym.W.Reads.condition_eq (R : Reads) (c : beamc_core.mach.Cond) (_hc : c ≠ .MulOvf) :
+    R.condition c = R.flagState.condition c :=
+  R.condition_eq_all c
 
 /-- **The flags valuation** (V2 / P1 12-13 21:25, with ρ: chosen once per path, only extended):
 `φ fl` is the machine flag state while the checker's flags node is `fl`. A flags node built from a
-compare (`Sub p q`) or an addition (`Add p q`) fixes it; any other (a clobber's `Fresh`, the
-segment's `InFlags`) leaves it free. The branch condition the walk builds on non-compare flags,
-`Opaque(OPQ_FLAGS_COND, Imm c, fl)` (codes `c ≤ 11`, `Eq` … `NoOvf`), is `φ fl`'s condition `c`. -/
+compare (`Sub p q`), an addition (`Add p q`), or a multiply (`Mul p q`) fixes it; any other (a
+clobber's `Fresh`, the segment's `InFlags`) leaves it free. The branch condition the walk builds on
+non-compare flags, `Opaque(OPQ_FLAGS_COND, Imm c, fl)` (codes `c ≤ 12`, `Eq` … `MulOvf`), is
+`φ fl`'s condition `c`. -/
 structure FlagsVal (ar : WArena) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop where
   sub : ∀ fl p q, ar[fl]? = some (.Sub p q) → (φ fl).1 = some (ρ (u p), ρ (u q))
   add : ∀ fl p q, ar[fl]? = some (.Add p q) → φ fl = (none, some (.add (ρ (u p)) (ρ (u q))))
+  mul : ∀ fl p q, ar[fl]? = some (.Mul p q) → φ fl = (none, some (.mul (mulOverflow64 (ρ (u p)) (ρ (u q)))))
   cond : ∀ i k ci fl c cond, ar[i]? = some (.Opaque k ci fl) → k.val = 61862 →
-    ar[u ci]? = some (.Imm c) → c.val ≤ 11 → condOfCode c.val = some cond →
+    ar[u ci]? = some (.Imm c) → c.val ≤ 12 → condOfCode c.val = some cond →
     ρ i = optWord ((φ (u fl)).condition cond)
 
 /-- `AddrVal` (V2's `MemReadSem`): `base_off`'s shapes, `Add` / `Sub` of an `Imm`. -/
@@ -227,7 +243,7 @@ structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
     (st : BeamcCore.CertCheck.certcheck_mach.MState) (R' : Reads) : Prop where
   regs : ∀ r x, RegHolds st r x → R'.reg r = ρ x
   /-- The flags: while the checker has a flags node, the machine's flag state reads as `φ` of it. -/
-  flags : st.flags.val ≠ 4294967295 → R'.flagState.Equiv (φ st.flags.val)
+  flags : st.flags.val ≠ 4294967295 → R'.CondEquiv (φ st.flags.val)
   mem : ∃ M, E.memAt st.epoch.val = some M ∧ R'.mem = applyWrites ρ M st.mem.val
   /-- The first `mem_facts` entries of the write list are facts about the epoch's entry memory
   (#1754: the start contract's memory locations, the frame slots a collection carried): they hold

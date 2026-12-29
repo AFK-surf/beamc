@@ -246,8 +246,8 @@ pub fn check_segment(ar: &Arena, s: &Segment) -> bool {
 /// carries is built only from `Imm`, environment leaves (`Fresh`, `SpEntry`, `Ctx`, `Csr`,
 /// `CallRet`, `CallExc`, `Literal`, `XEntry`, `XRet`, `PrimDesc`), the word ops
 /// `Add` / `Sub` / `And` / `Or` / `Xor` / `Mul`, a `Shift` with a shift code `ssa_sym::sym`
-/// defines, a `SetCC` on the ordinary flags (`Eq` .. `NoOvf`, codes 0..=11; not `MulOvf` /
-/// `Unord` / `Ord`), and the three read leaves (`in_reg`, `in_flags`,
+/// defines, a `SetCC` on the ordinary flags (`Eq` .. `NoOvf`, codes 0..=11) or `MulOvf` (code 12;
+/// not `Unord` / `Ord`), and the three read leaves (`in_reg`, `in_flags`,
 /// `in_mem` of width 1, 2, 4 or 8; `in_flags` only as both operands of a `SetCC`). Value-side nodes (`Val`, `Int`,
 /// `AtomC`, ... , `Op`, `Fails`: a target step never computes a src value; src values meet
 /// target words only through the entry contract and barrier results), `Load` and every other
@@ -292,15 +292,15 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
                 (a, NONE)
             }
             Node::SetCC(c, a, b) => {
-                ok = c <= 11;
                 // The flags read leaf only as both operands of a `SetCC` (a branch on the
-                // flags before the step); never one-sided.
+                // flags before the step); never one-sided. `MulOvf` (code 12) reads flags only.
                 let fa = is_in_flags(ar, a);
                 let fb = is_in_flags(ar, b);
                 if fa || fb {
-                    ok = ok && fa && fb;
+                    ok = c <= 12 && fa && fb;
                     (NONE, NONE)
                 } else {
+                    ok = c <= 11;
                     (a, b)
                 }
             }
@@ -477,7 +477,7 @@ fn step_shape(k: &StepKind) -> (u8, u32, u32) {
     }
 }
 
-/// Every `Loc::Flags` write is `Sub(a, b)`, `Add(a, b)`, `InFlags` or a clobber (`NONE`).
+/// Every `Loc::Flags` write is `Sub(a, b)`, `Add(a, b)`, `Mul(a, b)`, `InFlags` or a clobber (`NONE`).
 pub fn flags_shape_ok(ar: &Arena, ws: &[Write]) -> bool {
     let mut ok = true;
     let mut w = 0;
@@ -500,6 +500,7 @@ fn flags_write_ok(ar: &Arena, wr: &Write) -> bool {
     match n {
         Node::Sub(_, _) => true,
         Node::Add(_, _) => true,
+        Node::Mul(_, _) => true,
         _ => n == crate::certcheck_mach::in_flags(),
     }
 }

@@ -89,7 +89,8 @@ theorem row_alive (small : T.nodes.val.length ≤ 4294967295) {lits : certcheck_
       obtain ⟨a, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       rw [if_neg (nop c3 (by decide)), if_neg (nop c19 (by decide)), if_neg (nop c4 (by decide)),
-        if_neg (nop c20 (by decide)), if_neg (nop c1 (by decide)), if_neg (nop c2 (by decide)),
+        if_neg (nop c20 (by decide)), if_neg (nop c12 (by decide)), if_neg (nop c21 (by decide)),
+        if_neg (nop c1 (by decide)), if_neg (nop c2 (by decide)), if_neg (nop c13 (by decide)),
         if_neg (nop c5 (by decide)), if_neg (nop c6 (by decide)), if_pos rfl] at h
       obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
       have hbT : T.nodes.val[b0.val]? = some n2 :=

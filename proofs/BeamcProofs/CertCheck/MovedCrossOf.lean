@@ -141,11 +141,13 @@ private theorem lt_of_coh_mem {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Rea
     · intro i k x ei c m hi hk1 hk2 hei hm; have hlt := hlt_of hi; have hw := wf i _ hi
       rw [hρ i hlt, hρ _ (lt_trans hw.1 hlt)]; exact hc.pv.loadNarrow i k x ei c m hi hk1 hk2 hei hm
   have fv' : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena ar) ρ' φ := by
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro fl p q hi; have hlt := hlt_of hi; have hw := wf fl _ hi
       rw [hρ _ (lt_trans hw.1 hlt), hρ _ (lt_trans hw.2 hlt)]; exact hc.fv.sub fl p q hi
     · intro fl p q hi; have hlt := hlt_of hi; have hw := wf fl _ hi
       rw [hρ _ (lt_trans hw.1 hlt), hρ _ (lt_trans hw.2 hlt)]; exact hc.fv.add fl p q hi
+    · intro fl p q hi; have hlt := hlt_of hi; have hw := wf fl _ hi
+      rw [hρ _ (lt_trans hw.1 hlt), hρ _ (lt_trans hw.2 hlt)]; exact hc.fv.mul fl p q hi
     · intro i k ci fl c cond hi hk hci hcle hco
       rw [hρ i (hlt_of hi)]; exact hc.fv.cond i k ci fl c cond hi hk hci hcle hco
   have hm' : BeamcProofs.RouteB.Checker.MachInv.HoldsM ρ' φ E st R := by
