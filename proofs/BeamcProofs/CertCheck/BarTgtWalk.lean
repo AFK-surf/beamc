@@ -1291,7 +1291,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       (by rw [← show st2.epoch = stB0.epoch by rw [stAsp]]
           exact memOpen.trans (congrArg some memR.symm)) resNodes termsRes (fun E ρ φ _ t htm htn => resV t (dm htm) htn.1)
       (BeamcProofs.CertCheck.BarResNew.resOne_of run out faB0.2.2.1 faB (fun t htm h => (resV t (dm htm) h).1) nd)
-      (fun E hE p y hm hr k hkB _ => by
+      (fun E hE p y hm hr k hkB => by
         rw [ctxE E hE]
         exact BeamcProofs.CertCheck.BarResPin.resFresh_of R R' pin.ctx run out hl valsVal ba faB0.2.2.1 fa1.2.2.2.1 fa1.2.2.1 gB pn p y hm hr k hkB)
       (fun E hE p y hm hr k hkB _ => by
