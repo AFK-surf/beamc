@@ -427,35 +427,34 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
           have hle : core.num.I64.saturating_add (IScalar.cast .I64 off) 8#i64 ≤ X.abi.stack_hi := by
             simpa using hli
           have hguard_val : (18544#i64 + 16#i64 : Result Std.I64) = ok 18560#i64 := by
-            scalar_tac
-          have hmin_ge : 0 ≤ (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val := by
+            decide
+          let lo : Std.I64 := if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64
+          have hmin_ge : 0 ≤ lo.val := by
+            change 0 ≤ (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val
             rw [hslo]
             split
             · exact hlo0
             · decide
-          have hmin_le : (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val ≤ 18560 := by
+          have hmin_le : lo.val ≤ 18560 := by
+            change (if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val ≤ 18560
             split
-            · rename_i hlt; omega
+            · rename_i hlt
+              exact le_of_lt (show st.stack_lo.val < 18560 from hlt)
             · decide
-          have hneg : (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64) : Result Std.I64) =
-              ok (IScalar.ofInt (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val) .I64) := by
-            scalar_tac
+          have hlo_ne : lo.val ≠ IScalar.cMin .I64 := by
+            have : IScalar.cMin .I64 = -(2 ^ 63) := by decide
+            omega
+          obtain ⟨nl, hneg, hnlv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (IScalar.neg_spec lo (by omega))
           have hsw : BeamcProofs.CertCheck.Region.StackWord (IScalar.cast .I64 off) 8#u8 st := by
-            refine ⟨18560#i64, _, ?_, hneg, ?_, ?_⟩
+            refine ⟨18560#i64, nl, ?_, hneg, ?_, ?_⟩
             · simp only [mach_verify.cert.STACK_GUARD, lift, bind_ok]
               exact hguard_val
-            · show _ ≤ (IScalar.cast .I64 off).val
-              have h1 : (IScalar.ofInt (-(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val) : Std.I64).val =
-                  -(if st.stack_lo < 18560#i64 then st.stack_lo else 18560#i64).val := by
-                scalar_tac
-              rw [h1]
+            · show nl.val ≤ (IScalar.cast .I64 off).val
               have hge' : X.abi.stack_lo.val ≤ (IScalar.cast .I64 off).val := hge
               omega
             · simpa [hshi] using hle
           have hst := hz.stack (IScalar.cast .I64 off) 8#u8 (by decide) hsw
-          have hdisp : slotDisp off = (IScalar.cast .I64 off).bv := by
-            simp [slotDisp]
-          rw [hxb, hcw, hdisp, h8]
+          rw [hxb, hcw, h8]
           exact ⟨hst.1, .inl hst.2⟩
         · cases Result.ok_injective hli
       | CtxWord off =>
@@ -466,8 +465,9 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
         unfold certcheck_mach.path_check.loc_in_stack at hli
         simp only [lift, bind_ok] at hli
         have hct := hz.ctx (UScalar.hcast .I64 off) hli
-        have hdisp : ctxDisp off = (UScalar.hcast .I64 off).bv := by
-          simp [ctxDisp, BitVec.eq_of_toNat_eq, UScalar.val_hcast]
+        have hdisp : (UScalar.cast .U64 off : U64).bv = (UScalar.hcast .I64 off : I64).bv := by
+          apply BitVec.eq_of_toNat_eq
+          simp [IScalar.bv, UScalar.bv]
         rw [hxb, hcw, hdisp, h8]
         exact ⟨hct.1, .inr hct.2⟩)
   refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,

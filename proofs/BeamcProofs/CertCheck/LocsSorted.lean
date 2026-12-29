@@ -24,11 +24,12 @@ theorem loop0_locsSorted {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pt rt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {blocks : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock} {vt : alloc.vec.Vec BeamcCore.Opt.ssa.ValType}
     {segs : Slice opt_verify.seg.Segment}
-    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt} {abi : certcheck_mach.path_check.Abi}
+    {cuts : alloc.vec.Vec (Std.U32 × Std.U32)}
     {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {n : Std.Usize}
     (hn : cs.val.length = n.val)
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar fi m0 f0 ar0 cc pt rt blocks vt segs cs
-      cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
+      abi cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
     ∀ i (hi : i < cs.val.length), certcheck_mach.path_check.locs_sorted cs.val[i] = ok true := by
   unfold certcheck_mach.path_check.check_mach_listed_loop0 at h
   have post := loop_success _
@@ -205,7 +206,7 @@ theorem checkMach_locsSorted {f : BeamcCore.Opt.ssa.SsaFunction}
   rw [if_neg hcv] at h
   have hcode : code = opt_verify.VALID := UScalar.eq_of_val_eq (by simpa using hcv)
   subst hcode
-  exact loop0_locsSorted (n := alloc.vec.Vec.len cert.cut.cuts) (by simpa using hcnl) hc0
+  exact loop0_locsSorted (n := alloc.vec.Vec.len cert.cut.cuts) (abi := abi) (by simpa using hcnl) hc0
 
 /-- **`locs_in_stack` returning `true` checks every location in `k.mach_locs`.** -/
 theorem locs_in_stack_of_mem {abi : certcheck_mach.path_check.Abi}
@@ -245,7 +246,7 @@ theorem locs_in_stack_of_mem {abi : certcheck_mach.path_check.Abi}
         · exact hinv hok j hji hjl
         · have : j = i.val := by omega
           subst this
-          have hfst : k.mach_locs.val[i.val].1 = ml := by rw [he]
+          have hfst : k.mach_locs.val[i.val].1 = ml := congrArg Prod.fst he
           rw [hfst, ← hv]
           exact hok2
       · rw [if_neg hok] at step
@@ -289,7 +290,7 @@ theorem loop0_locsInStack {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hn : cs.val.length = n.val)
     (abi : certcheck_mach.path_check.Abi)
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar fi m0 f0 ar0 cc pt rt blocks vt segs cs
-      cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
+      abi cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
     ∀ i (hi : i < cs.val.length), certcheck_mach.path_check.locs_in_stack abi cs.val[i] = ok true := by
   unfold certcheck_mach.path_check.check_mach_listed_loop0 at h
   have post := loop_success _

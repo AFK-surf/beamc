@@ -248,6 +248,7 @@ theorem valid_ne {x : U8} (h : x = certcheck.CC_FORMAT ∨ x = certcheck.CC_STRU
 /-- The checks after the label order: the segment and the contract. -/
 theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt}
+    {abi : certcheck_mach.path_check.Abi}
     {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {i : Usize} {l b : U32} {code : U8}
     (h : (do
       let ci ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -263,12 +264,15 @@ theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.Ss
           if b3 then
             let bn ← certcheck_mach.path_check.locs_named f ce
             if bn then
-              if b = 0#u32 then
-                if l != 0#u32 then
-                  let b4 ← certcheck_mach.path_check.label0_ok f ce
-                  if b4 then ok code else ok certcheck.CC_FORMAT
+              let bs ← certcheck_mach.path_check.locs_in_stack abi ce
+              if bs then
+                if b = 0#u32 then
+                  if l != 0#u32 then
+                    let b4 ← certcheck_mach.path_check.label0_ok f ce
+                    if b4 then ok code else ok certcheck.CC_FORMAT
+                  else ok code
                 else ok code
-              else ok code
+              else ok certcheck.CC_FORMAT
             else ok certcheck.CC_FORMAT
           else ok certcheck.CC_FORMAT
         else ok certcheck.CC_STRUCTURE
@@ -303,6 +307,11 @@ theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.Ss
   swap
   · rw [if_neg h5] at h; exact nf h
   rw [if_pos h5] at h
+  obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h6 : bs = true
+  swap
+  · rw [if_neg h6] at h; exact nf h
+  rw [if_pos h6] at h
   obtain ⟨hsl, es⟩ := sidx_ok _ _ _ hs
   obtain ⟨hcl, ec⟩ := vidx_ok _ _ _ hce
   refine ⟨s, ce, by rw [es]; exact List.getElem?_eq_getElem hsl, by rw [ec]; exact List.getElem?_eq_getElem hcl,
@@ -321,9 +330,10 @@ theorem tail_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.Ss
 /-- **`check_mach_listed`'s first loop**: an accepting run found every cut's row in order. -/
 theorem loop0_cutRow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {segs : Slice opt_verify.seg.Segment} {cs : alloc.vec.Vec BeamcCore.Opt.certfmt.ContractExt}
+    {abi : certcheck_mach.path_check.Abi}
     {cuts : alloc.vec.Vec (U32 × U32)} {inv : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.CutInv} {n : Usize}
     (h : certcheck_mach.path_check.check_mach_listed_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types
-      f.ret_types f.blocks f.val_types segs cs cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
+      f.ret_types f.blocks f.val_types segs cs abi cuts inv n 0#usize opt_verify.VALID = ok opt_verify.VALID) :
     ∀ i, i < n.val → CutRow ar f segs cs cuts i := by
   unfold certcheck_mach.path_check.check_mach_listed_loop0 at h
   have post := loop_success _
@@ -488,7 +498,7 @@ theorem checkMach_cutRow {f : BeamcCore.Opt.ssa.SsaFunction}
   have hcode : code = opt_verify.VALID := UScalar.eq_of_val_eq (by simpa using hcv)
   subst hcode
   refine ⟨hcn, fun i hi => ?_⟩
-  exact loop0_cutRow (f := f) (n := alloc.vec.Vec.len cert.cut.cuts) hc0 i (by simpa [alloc.vec.Vec.len] using hi)
+  exact loop0_cutRow (f := f) (abi := abi) (n := alloc.vec.Vec.len cert.cut.cuts) hc0 i (by simpa [alloc.vec.Vec.len] using hi)
 
 /-- The labels of the listed cuts are strictly increasing. -/
 theorem cuts_lt {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}

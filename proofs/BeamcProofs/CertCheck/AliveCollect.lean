@@ -650,7 +650,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   have hcar := hcar0 rfl
   obtain ⟨Tnk, -, -, hne2⟩ := hst2
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases ho : arA.overflow
     · rfl

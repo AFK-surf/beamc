@@ -486,7 +486,8 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
           fun hf => by rw [hflags]; exact hco.2.2.2.2.1.hm.flags (by rwa [← hflags]),
           by rw [hmf_ep, hmem]; exact hco.2.2.2.2.1.hm.mem,
           by rw [hmemf, hmem, hmf_ep]; exact hco.2.2.2.2.1.hm.facts⟩,
-        hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, by rw [hmem]; exact hco.2.2.2.2.1.mem8, hregM⟩,
+        hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, by rw [hmem]; exact hco.2.2.2.2.1.mem8, hregM,
+        by rw [hmem]; exact hco.2.2.2.2.1.memSpCtx⟩,
       hco.2.2.2.2.2.1, cov_must hco.2.2.2.2.2.2.1, hco.2.2.2.2.2.2.2.1, hco.2.2.2.2.2.2.2.2⟩
   obtain ⟨E', ρ', φ', hco', -, hval, hcsr', hsp', hctx', hvw', hks⟩ := cohAtE_grow _ hcoM ⟨g.1, g.2⟩ fa4 hlb
   have hcsrE : E'.csr = fun r => some (entryCsr r) := by
@@ -521,7 +522,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
           X.f.val_types.val[u.val]? = some .Term := fun t ht => by
         obtain ⟨u, hu, hty⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 t ht
         exact ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hu, hty⟩
-      have hsm4 : ma pi ar0 w0 st.epoch.val = some σt.m.mem := by
+      have hsm4 : ma pi ar0 w0 stM.epoch.val = some σt.m.mem := by
         simpa [y0, hst2s] using hsm
       exact asp0 pi ci ar0 w0 y0 psT lits w1 ar3 st env rd ar4 br bf tr sp ar4s st2s
         { startP env rd lits bf br tr al with src_projs := sp } al
@@ -625,6 +626,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     obtain ⟨-, -, rfl⟩ := e
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have hpre4s : ar4'.nodes.val <+: ar4s.nodes.val ∧ st2s.epoch = st'.epoch := by
+    have hmf' := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm'
+    have hep' : stM'.epoch = st'.epoch := by
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf'; rw [hmf']
     unfold certcheck_mach.path_check.apply_src_projs at hasp
     obtain ⟨⟨a', s', w'⟩, hl', hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
     have e := Result.ok_injective hasp
@@ -634,7 +638,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => ar4'.nodes.val <+: y.1.nodes.val ∧ y.2.1.epoch = st'.epoch)
       (fun y => ar4'.nodes.val <+: y.1.nodes.val ∧ y.2.1.epoch = st'.epoch)
-      ?_ ?_ _ _ ⟨List.prefix_refl _, rfl⟩ hl'
+      ?_ ?_ _ _ ⟨List.prefix_refl _, hep'⟩ hl'
     · rintro ⟨a, s, ws, j⟩ x' ⟨p, hep⟩ step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
@@ -732,7 +736,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exfalso
     obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
       (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) (.inr (fun k hk => by cases hk))
-      (e0 := st.epoch.val) (.inr ⟨.inl rfl, congrArg (·.val) (hst2s.trans hmf_ep)⟩)
+      (e0 := st.epoch.val) (.inr ⟨.inl rfl, by show st2s.epoch.val = st.epoch.val; rw [hst2s, hmf_ep]⟩)
       ⟨(fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.1] at hx; cases hx),
        (fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.2.1] at hx; cases hx),
        (by dsimp only; rw [hps0.2.2.2.2.2.2]; exact AliveRun.epoch_le hal)⟩
