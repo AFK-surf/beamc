@@ -128,14 +128,15 @@ theorem remap_src_projs_mem {st : MState} {ps ps' : certcheck_mach.path_check.P}
         res.1 = st.regs ∧ res.2.1 = st.flags ∧ res.2.2.1 = st.mem ∧ res.2.2.2.1 = st.epoch ∧
         res.2.2.2.2.1 = st.epoch_regs ∧ res.2.2.2.2.2.1 = st.stack_lo ∧
         res.2.2.2.2.2.2.1 = st.stack_hi ∧ res.2.2.2.2.2.2.2.1 = st.terms ∧
-        res.2.2.2.2.2.2.2.2.1 = st.unboxed ∧ res.2.2.2.2.2.2.2.2.2.1 = st.tags ∧
-        res.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧ res.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap_reg ∧
-        res.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
-        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
-        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
-        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.moved ∧
-        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.past ∧
-        ∀ q ∈ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, ∃ w', (st.epoch, w', q.2) ∈ st.moved.val := by
+        res.2.2.2.2.2.2.2.2.1 = st.unboxed ∧ res.2.2.2.2.2.2.2.2.2.1 = st.raw ∧
+        res.2.2.2.2.2.2.2.2.2.2.1 = st.tags ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap_reg ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.moved ∧
+        res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.past ∧
+        ∀ q ∈ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, ∃ w', (st.epoch, w', q.2) ∈ st.moved.val := by
       intro out0 v w m found res hl0 hinv0
       unfold certcheck_mach.path_check.remap_src_projs_loop0_loop0 at hl0
       refine BeamcProofs.Opt.Escape.loop_success _
@@ -143,14 +144,15 @@ theorem remap_src_projs_mem {st : MState} {ps ps' : certcheck_mach.path_check.P}
         (fun res => res.1 = st.regs ∧ res.2.1 = st.flags ∧ res.2.2.1 = st.mem ∧ res.2.2.2.1 = st.epoch ∧
           res.2.2.2.2.1 = st.epoch_regs ∧ res.2.2.2.2.2.1 = st.stack_lo ∧
           res.2.2.2.2.2.2.1 = st.stack_hi ∧ res.2.2.2.2.2.2.2.1 = st.terms ∧
-          res.2.2.2.2.2.2.2.2.1 = st.unboxed ∧ res.2.2.2.2.2.2.2.2.2.1 = st.tags ∧
-          res.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧ res.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap_reg ∧
-          res.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
-          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
-          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
-          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.moved ∧
-          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.past ∧
-          ∀ q ∈ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, ∃ w', (st.epoch, w', q.2) ∈ st.moved.val)
+          res.2.2.2.2.2.2.2.2.1 = st.unboxed ∧ res.2.2.2.2.2.2.2.2.2.1 = st.raw ∧
+          res.2.2.2.2.2.2.2.2.2.2.1 = st.tags ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.1 = st.sizes ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap_reg ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.moved ∧
+          res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.past ∧
+          ∀ q ∈ res.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, ∃ w', (st.epoch, w', q.2) ∈ st.moved.val)
         ?_ ?_ _ _ hinv0 hl0
       · rintro ⟨o1, m1, f1⟩ ⟨o2, m2, f2⟩ hi step
         unfold certcheck_mach.path_check.remap_src_projs_loop0_loop0.body at step; dsimp only at step
