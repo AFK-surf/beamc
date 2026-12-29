@@ -1057,11 +1057,12 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
     obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
-    have hsrt2 : BeamcProofs.CertCheck.RegFile.Sorted st2.regs.val :=
-      (BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2).2.2.1
     refine ⟨⟨⟨ra, rb⟩, hm, hra.trans (by
       rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩, hsrt2, ?_⟩
+      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩,
+      (BeamcProofs.CertCheck.FinishBarrier.loop2_spec
+        (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
+        rfl hs0 h2).2.2.1, ?_⟩
     intro hnd ⟨kf, hfr⟩ hnk hnst hcsr hroots pl hpl
     have hnn : flag.val ≠ ssa_sym.sym.NONE.val := fun heq => hflag_ne (UScalar.eq_of_val_eq heq)
     have hnk1 : BeamcProofs.CertCheck.PendFresh.NoKid flag.val ar1' := by
@@ -3798,14 +3799,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       exact hret1, nmd, fun bar hb r hr u hu hhas => by
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
                       have hrf : r.val = flag0.val :=
-                        BeamcProofs.CertCheck.HeapRegFrom.regHolds_unique hsrt2 hhas hflag_at
+                        BeamcProofs.CertCheck.YoungBelowHeap0.regHolds_unique hsrt2 hhas hflag_at
                       rw [hrf, hkf] at hu; cases hu⟩))
                   · exact .inr (.inr (.inl ⟨false, by
                       simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, Place.word, S.prod.cret g, Bool.false_eq_true, ↓reduceIte]
                       exact hret0, nmd, fun bar hb r hr u hu hhas => by
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
                       have hrf : r.val = flag0.val :=
-                        BeamcProofs.CertCheck.HeapRegFrom.regHolds_unique hsrt2 hhas hflag_at
+                        BeamcProofs.CertCheck.YoungBelowHeap0.regHolds_unique hsrt2 hhas hflag_at
                       rw [hrf, hkf] at hu; cases hu⟩))
                 · rcases hres_br with ⟨vs, -, -, -, hds_vs, -, -, hreps, -, -, -⟩ | ⟨-, -, -, -, -, -, -, hret0, -, -, -⟩
                   · refine .inl ⟨?_, resTyT⟩
