@@ -47,8 +47,8 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
       TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem)
     (pwAll : PairedWords X c pw) :
     StartLiftOb X entryCsr pin c cm ma pw σt := by
-  intro pi ci ar0 w0 y psT lits w1 ar3 st env rd ar4 br bf tr sp ar4s st2s ps0 al
-    hci hacc ht hpc hpx hsr hal hpr htr hbf hsps hasp hps0eq fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
+  intro pi ci ar0 w0 y psT lits w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al
+    hci hacc ht hpc hpx hsr hal hpr htr hsm hbf hsps hasp hps0eq fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
   have hm := hma pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
@@ -61,6 +61,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hsps] at hsps'; obtain rfl := Result.ok_injective hsps'
   rw [hps0eq] at hasp
@@ -808,8 +809,8 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World} :
     SrcProjsStartOb X entryCsr pin c cm ma σs σt := by
-  intro pi ci ar0 w0 y psT lits w1 ar3 st env rd ar4 br bf tr sp ar4s st2s ps0 al
-    hci hacc ht hpc hpx hsr hal hpr htr hbf hsp hasp hps0 fa4 fa4s Zn E' npin hco
+  intro pi ci ar0 w0 y psT lits w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al
+    hci hacc ht hpc hpx hsr hal hpr htr hsm hbf hsp hasp hps0 fa4 fa4s Zn E' npin hco
     hEview hzi hviewZ hTermTy hfin hHasMem hMem hValTy hTerms0 hst4 hEs
   have hviewLe : E'.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) := by
     obtain ⟨_, _, _, _, E0, _, _, _, _, _, _, _, vw0, _, _, _, _, _, hPE0⟩ := hco
