@@ -772,9 +772,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exfalso
     obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
       (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) (.inr (fun k hk => by cases hk))
-      (e0 := st.epoch.val) (.inr ⟨.inl rfl, by
-        have hep2s' : st2s.epoch = stM.epoch := by rw [hst2s]
-        exact congrArg UScalar.val (hep2s'.trans hmf_ep)⟩)
+      (e0 := st.epoch.val) (.inr ⟨.inl rfl, congrArg UScalar.val hpre4s.2⟩)
       ⟨(fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.1] at hx; cases hx),
        (fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.2.1] at hx; cases hx),
        (by dsimp only; rw [hps0.2.2.2.2.2.2]; exact AliveRun.epoch_le hal)⟩
