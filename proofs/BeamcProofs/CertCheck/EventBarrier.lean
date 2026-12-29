@@ -211,7 +211,7 @@ theorem remap_src_projs_mem {st : MState} {ps ps' : certcheck_mach.path_check.P}
         · have e := Result.ok_injective step
           simp only [ControlFlow.done.injEq] at e
           subst e
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hi⟩
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hi⟩
     unfold certcheck_mach.path_check.remap_src_projs_loop0 at hloop
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun x => x.1 = st ∧ ∀ q ∈ x.2.1.val, ∃ w', (st.epoch, w', q.2) ∈ st.moved.val)

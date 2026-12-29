@@ -1102,8 +1102,13 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
                 · obtain ⟨hlt_r, -⟩ := resB _ hres; rw [hbe'] at hlt_r; omega
                 · rw [hbe'] at hlo; omega
               have hw_eq : (Classical.choose hexP).word E.ctx R' = R'.reg (Classical.choose hex).1.val := by
-                have := retW_eq (Classical.choose hexP) (Classical.choose_spec hexP) (Has.of_reg heR) (.inl hge)
-                simpa [retW, dif_pos hexP, hbe] using this
+                have h1 : (Classical.choose hexP).word E.ctx R' = retW (wArena arB) E.ctx R' st' b.val := by
+                  unfold retW; rw [dif_pos hexP]
+                have h2 : retW (wArena arB) E.ctx R' st' b.val = R'.reg (Classical.choose hex).1.val := by
+                  have hreg' : Has (wArena arB) st' (.reg (Classical.choose hex).1) b.val := by
+                    simpa [hbe] using Has.of_reg heR
+                  simpa [Place.word] using retW_eq (.reg (Classical.choose hex).1) b.val hreg' (.inl hge)
+                exact h1.trans h2
               rw [hw_eq, hr_eq, hreg_j.1]
               obtain ⟨tag_b, hft_b, hbc_b⟩ := ht.2.2
               obtain ⟨et, het, het1, het2⟩ := htag_mem_of hbc_b hft_b
@@ -1246,6 +1251,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
           abi.CTX_OFF_HEAP_LIMIT, abi.CTX_OFF_STACK_LIMIT, abi.CTX_OFF_REDS_LEFT,
           abi.CTX_OFF_EXC_CLASS, abi.CTX_OFF_EXC_REASON, abi.CTX_OFF_EXC_TRACE
           ]
+        have hlen : (Array.to_slice named).len.val = 9 := by simp [named, Array.to_slice, Slice.len]
         have hstep : ∀ (n : Nat) (f : Bool) (i : Usize), 9 - i.val = n → i.val ≤ 9 →
             ∃ bv : Bool, certcheck_mach.ctx_real_offset_loop k named f i = ok bv := by
           intro n
@@ -1253,53 +1259,59 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
           | zero =>
             intro f i hn hi
             refine ⟨f, ?_⟩
-            rw [certcheck_mach.ctx_real_offset_loop, loop]
-            simp only [certcheck_mach.ctx_real_offset_loop.body, bind_tc_ok]
-            rw [if_neg (by show ¬ i.val < 9; omega)]
-            rfl
+            rw [certcheck_mach.ctx_real_offset_loop, loop.eq_1]
+            simp only [certcheck_mach.ctx_real_offset_loop.body, bind_ok, lift]
+            have hlt : ¬ i < (Array.to_slice named).len := by
+              show ¬ i.val < (Array.to_slice named).len.val; omega
+            rw [if_neg hlt]
+            simp
           | succ n ih =>
             intro f i hn hi
+            have hi9 : i.val < 9 := by omega
+            have hlt : i < (Array.to_slice named).len := by
+              show i.val < (Array.to_slice named).len.val; omega
             cases f with
             | true =>
               refine ⟨true, ?_⟩
-              rw [certcheck_mach.ctx_real_offset_loop, loop]
-              simp only [certcheck_mach.ctx_real_offset_loop.body, bind_tc_ok]
-              rw [if_pos (by show i.val < 9; omega)]
-              rfl
+              rw [certcheck_mach.ctx_real_offset_loop, loop.eq_1]
+              simp only [certcheck_mach.ctx_real_offset_loop.body, bind_ok, lift]
+              rw [if_pos hlt]
+              simp
             | false =>
-              have hi9 : i.val < 9 := by omega
-              obtain ⟨i2, hi2, -⟩ := Array.index_usize_spec named i (by simpa [named] using hi9)
+              have hlenN : named.val.length = 9 := by simp [named]
+              let i2 := named.val[i.val]'(by omega)
+              have hi2 : Array.index_usize named i = ok i2 := by
+                unfold Array.index_usize
+                rw [List.getElem?_eq_getElem (by omega)]
               have hi4 : ∃ i4 : Usize, i + 1#usize = ok i4 ∧ i4.val = i.val + 1 := by
-                have hlt : i.val + 1 ≤ Usize.max := by
+                have hmax : i.val + 1 ≤ Usize.max := by
                   have : 9 ≤ Usize.max := by scalar_tac
                   omega
-                obtain ⟨i4, hadd, hval4⟩ := Usize.add_spec (x := i) (y := 1#usize) (by simpa using hlt)
+                obtain ⟨i4, hadd, hval4⟩ := Usize.add_spec (x := i) (y := 1#usize) (by simpa using hmax)
                 exact ⟨i4, hadd, by simpa using hval4⟩
               obtain ⟨i4, hadd, hval4⟩ := hi4
               obtain ⟨bv, hbv⟩ := ih (decide (IScalar.cast .I64 i2 = k)) i4 (by omega) (by omega)
               refine ⟨bv, ?_⟩
-              rw [certcheck_mach.ctx_real_offset_loop, loop]
-              simp only [certcheck_mach.ctx_real_offset_loop.body, bind_tc_ok]
-              rw [if_pos (by show i.val < 9; omega)]
-              simp only [hi2, hadd, bind_tc_ok]
+              rw [certcheck_mach.ctx_real_offset_loop, loop.eq_1]
+              simp only [certcheck_mach.ctx_real_offset_loop.body, bind_ok, lift]
+              rw [if_pos hlt]
+              simp only [hi2, hadd, bind_ok]
               simpa [certcheck_mach.ctx_real_offset_loop] using hbv
         obtain ⟨found, hfound⟩ := hstep 9 false 0#usize rfl (by decide)
         unfold certcheck_mach.ctx_real_offset
         change (do let found ← certcheck_mach.ctx_real_offset_loop k named false 0#usize; _) = ok true
-        simp only [hfound, bind_tc_ok]
+        simp only [hfound, bind_ok]
         cases found
         · simpa [certcheck_mach.ctx_x_reg_offset] using hxr
-        · simp; rfl
+        · simp [lift]
       have hboB : certcheck_mach.base_off arB e.1 = ok (b', k) :=
         Coh.base_off_prefix' pB hbo'
       have hbB : arB.nodes.val[b'.val]? = some .Ctx :=
         BeamcProofs.CertCheck.AddSound.prefix_getElem? pB hgn'
       have hev : ρ e.1.val = E.ctx + k.bv := by
         have hsd := BeamcProofs.CertCheck.MemReadSem.base_off_sound hval hboB
-        have hρb : ρ b'.val = E.ctx := by
-          have hw : (wArena arB)[b'.val]? = some .Ctx := by simp [wArena, hbB]
-          simpa [WNode.eval] using hc.pv b'.val .Ctx hw
-        rw [← hsd, hρb]
+        have hρb : ρ b'.val = E.ctx := hc.pv.ctx b'.val (by simp [wArena, hbB])
+        rw [hsd, hρb]
       obtain ⟨hb, hz⟩ := hc.region.ctx k hro
       rw [hρe, hev, h8, site.ctx]
       exact ⟨hb, .inr hz⟩
