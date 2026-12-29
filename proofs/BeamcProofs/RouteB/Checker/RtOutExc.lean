@@ -4131,7 +4131,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hraw : ar.nodes.val[i]? = some (.Op o a b) := by
                   simp only [wArena, List.getElem?_map, Option.map_eq_some_iff] at hnd'
                   obtain ⟨rn, hrn, hmap⟩ := hnd'
-                  cases rn <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf] at hmap
+                  cases rn <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                    BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+                    BeamcProofs.SsaSym.W.ofExtracted] at hmap
                   · rcases hmap with ⟨rfl, rfl, rfl⟩; exact hrn
                 have hvk := (H.facts.2.2.2.2 i o a b).1 hraw
                 rcases hch with rfl | rfl
@@ -4142,7 +4144,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hraw : ar.nodes.val[i]? = some (.Fails o a b) := by
                   simp only [wArena, List.getElem?_map, Option.map_eq_some_iff] at hnd'
                   obtain ⟨rn, hrn, hmap⟩ := hnd'
-                  cases rn <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf] at hmap
+                  cases rn <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                    BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+                    BeamcProofs.SsaSym.W.ofExtracted] at hmap
                   · rcases hmap with ⟨rfl, rfl, rfl⟩; exact hrn
                 have hvk := (H.facts.2.2.2.2 i o a b).2 hraw
                 rcases hch with rfl | rfl
