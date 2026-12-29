@@ -1867,8 +1867,8 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
     (framePost : ∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
       PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                    csr := fun k => some (homeCsr Arch.x86 P { s' with m := mF } k),
-                   live := GcLive (Reads.ofState m0) roots ar1 E ρ })
-    (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
+                   live := GcLiveAt en (Reads.ofState m0) roots ar1 E ρ })
+    (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) (hEn : en = true) :
     GcSite Zn Zn' (Reads.ofState m0) (Reads.ofState mF) (heapView Arch.x86 P s) (heapView Arch.x86 P s')
       vn roots saved ar1 st1 st' (homeCsr Arch.x86 P { s' with m := mF }) en PE PE' ∧
     ∀ r ∈ Arch.x86.csrs,
@@ -1971,7 +1971,7 @@ theorem e2_gcStubProd {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runtime
       refine ⟨_, rootOf_reg_mach hin hop hn hl (hmore _ h).1 hne, ?_, hun _ hnl⟩
       show m0.regs r.val = s.m.regs r.val
       exact (pre_run_reg harg hpre hpc0).symm
-  refine ⟨gcSite_collect_at sat hcol hres hws xg rootsAt.1 rootsAt.2 (heapZone rootsAt) ?_ ?_ framePost zStack zCtx,
+  refine ⟨gcSite_collect_at sat hcol hres hws xg rootsAt.1 rootsAt.2 (heapZone rootsAt) ?_ ?_ framePost zStack zCtx hEn,
     ?_⟩
   · -- keptReg: a `kept` register comes back from its save slot; a callee-saved one is the call's
     intro e he hs hnr hst
