@@ -405,8 +405,8 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
       (fun j hj hne => hresLt _ ((wall' j hj (by omega)).2.2 hne) noA) noB r x hr
   obtain ⟨gA2, cv2⟩ := cov_finish run nm memA
     (fun r hr => (hres r (by rwa [BeamcProofs.Ssa.deref_val] at hr)).mono g1A)
-    (fun t ht => by simpa [BeamcProofs.Ssa.deref_val] using
-      trm t (by simpa [BeamcProofs.Ssa.deref_val] using ht)) g1A hltB
+    (fun t ht => by
+      simpa [BeamcProofs.Ssa.deref_val] using trm t (by simpa [BeamcProofs.Ssa.deref_val] using ht)) g1A hltB
   have hpwB : ∀ q ∈ psB.src_proj_words.val, RL (fun i => ¬ Pend ps1 i) arB q.2.val := by
     intro q hq
     rcases hrm with heq | hm
