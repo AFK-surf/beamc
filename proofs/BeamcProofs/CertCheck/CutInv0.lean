@@ -529,11 +529,11 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         · rw [hstFacts.1] at h0; cases h0
         · exact Nat.lt_of_lt_of_le (hterm3 e.1 htM) g.1.length_le
       · intro e he
-        rcases hSizesS e he with h0 | ⟨htM, _, _, _, _, _⟩
+        rcases hSizesS e he with h0 | ⟨_, htM, _, _, _, _⟩
         · rw [hstFacts.2] at h0; cases h0
         · exact Nat.lt_of_lt_of_le (hterm3 e.1 htM) g.1.length_le
       · intro e he
-        rcases hSizesS e he with h0 | ⟨_, _, _, _, hpos, _⟩
+        rcases hSizesS e he with h0 | ⟨hpos, _, _, _, _, _⟩
         · rw [hstFacts.2] at h0; cases h0
         · exact hpos
       · intro t x _ hv
@@ -546,14 +546,14 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
             have hes_v : Es.val ov.val = some x :=
               hdenote_val (hpre_get hlt3 hn4) (hlink t.val .Term x hlt3 hv)
             exact (hp x hes_v).2
-        · rcases hSizesS e he with h0 | ⟨htM, ov, hn4, _, _, hp⟩
+        · rcases hSizesS e he with h0 | ⟨_, htM, ov, hn4, _, _, hp⟩
           · rw [hstFacts.2] at h0; cases h0
           · rw [h1] at hn4
             rw [hvn' t (by rwa [← h1]), hval] at hv
             have hlt3 := hterm3 t (by rwa [← h1])
             have hes_v : Es.val ov.val = some x :=
               hdenote_val (hpre_get hlt3 hn4) (hlink t.val .Term x hlt3 hv)
-            exact (hp x hes_v).2
+            exact hp x hes_v
     · have hst4 : ∀ t ∈ st.terms.val, ∃ u, ar4.nodes.val[t.val]? = some (.Val u) ∧
           X.f.val_types.val[u.val]? = some .Term := fun t ht => by
         obtain ⟨u, hu, hty⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 t ht
@@ -772,7 +772,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exfalso
     obtain ⟨-, -, -, -, ⟨A, hA, lA⟩, -, -, -⟩ := BeamcProofs.CertCheck.WalkRecord.run_rec R
       (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) (.inr (fun k hk => by cases hk))
-      (e0 := st.epoch.val) (.inr ⟨.inl rfl, congrArg UScalar.val (hst2s.trans hmf_ep)⟩)
+      (e0 := st.epoch.val) (.inr ⟨.inl rfl, by
+        have hep2s' : st2s.epoch = stM.epoch := by rw [hst2s]
+        exact congrArg UScalar.val (hep2s'.trans hmf_ep)⟩)
       ⟨(fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.1] at hx; cases hx),
        (fun x hx => by dsimp only at hx; rw [hps0.2.2.2.2.2.1] at hx; cases hx),
        (by dsimp only; rw [hps0.2.2.2.2.2.2]; exact AliveRun.epoch_le hal)⟩
