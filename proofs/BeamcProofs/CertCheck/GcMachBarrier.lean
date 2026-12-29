@@ -338,7 +338,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     rcases memCase e he with h | ⟨-, h⟩
     · rcases hcar e h with ⟨-, -, -, _, -, -, w, hw, -⟩ | ⟨-, -, ⟨_, -, -, hn⟩, -⟩
       · exact lt1 hw
-      · exact lt1 (hn noB hc.small)
+      · exact lt1 (hn noB)
     · exact (resB _ h).1
   have moved_uniq : ∀ {ep1 ep2 w1 w2 b : U32},
       ep1.val = stB.epoch.val + 1 → ep2.val = stB.epoch.val + 1 →
@@ -442,7 +442,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     show (if _ then _ else if h' : ∃ p : Place, Has (wArena arB) st' p i then (Classical.choose h').word E.ctx R' else _) =
       retW (wArena arB) E.ctx R' st' i
     rw [if_neg (by rintro ⟨hi, hr⟩; rcases h with h | h <;> first | omega | exact hr h), dif_pos hex]
-    rfl
+    unfold retW
+    rw [dif_pos hex]
   have fv_barW : ∀ {i : Nat}, i < arB.nodes.val.length →
       fv i = barW (wArena arB) E g ρ R' results st' i := by
     intro i hi
@@ -799,8 +800,18 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     have hmemM : (ep', w0, b) ∈ Mv.val := by rw [hstA] at hmem; exact hmem
     have hexM : ∃ m ∈ Mv.val, m.1.val = stB.epoch.val + 1 ∧ m.2.2.val = y :=
       ⟨(ep', w0, b), hmemM, hep', hby⟩
+    have hnrP : ¬ ∃ p : Place, Has (wArena arB) st' p y := by
+      rintro ⟨p, hp⟩
+      cases p with
+      | reg r =>
+        obtain ⟨e, he, -, hy⟩ := hp
+        exact hnr ⟨e, he, hy⟩
+      | ctx o =>
+        obtain ⟨e, he, -, hy⟩ := hp
+        have := memLt e he
+        omega
     dsimp only [fv]
-    rw [if_neg (by rintro ⟨hlt, -⟩; omega), dif_neg hnr, dif_pos hexM]
+    rw [if_neg (by rintro ⟨hlt, -⟩; omega), dif_neg hnrP, dif_pos hexM]
     obtain ⟨hmc, hep_c, hb_c⟩ := Classical.choose_spec hexM
     have hb_eq : (Classical.choose hexM).2.2 = b := UScalar.eq_of_val_eq (hb_c.trans hby.symm)
     have hmc' : ((Classical.choose hexM).1, (Classical.choose hexM).2.1, b) ∈ Mv.val := by
@@ -875,7 +886,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       rcases hk with hv | ⟨kf, hkf⟩
       · simp [isValueNode] at hv
       · cases hkf
-    · rw [fv_ret (.inl hl) ⟨e, he, rfl⟩, retW_eq _ _ (Has.of_reg he) (.inl hl)]
+    · rw [fv_ret (.inl hl) ⟨.reg e.1, Has.of_reg he⟩, retW_eq _ _ (Has.of_reg he) (.inl hl)]
       first | done | rfl
     · exact (resWord _ _ hres (Has.of_reg he)).symm
     · exact (resWord _ _ hres (Has.of_reg he)).symm
@@ -1002,7 +1013,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
       rw [cvOld _ hb (notResS _ (carryLive e he hv1)) (.inr hv1), relocW, if_pos ht]
       rw [hev, (gSlot ad e.2.1 hm).1 (.inr ⟨val, by rw [← hev, hrd]; exact hval⟩), ← hev, hrd]
-    · have hcn := hn noB hc.small
+    · have hcn := hn noB
       have hb := lt1 hcn
       show _ = ρx (wArena ar') 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf' (Nat.zero_le _), old hb, hcn]
@@ -1074,14 +1085,13 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
           have hR_w0 : R.reg stB.regs.val[j].1.val = ρ w0.val := by
             rw [← h2B]; exact holds _ (List.getElem_mem hj)
           have hfv_eq : fv b.val = g (ρ w0.val) := by
-            show (if _ then _ else if h : ∃ e ∈ st'.regs.val, e.2.val = b.val then
-              R'.reg (Classical.choose h).1.val
-              else if h : ∃ m ∈ Mv.val, m.1.val = stB.epoch.val + 1 ∧ m.2.2.val = b.val then
-                g (ρ (Classical.choose h).2.1.val)
-              else 0) = g (ρ w0.val)
-            rw [ite_eq_right (by rintro ⟨hlt, -⟩; omega)]
+            dsimp only [fv]
+            rw [if_neg (by rintro ⟨hlt, -⟩; omega)]
             by_cases hex : ∃ e ∈ st'.regs.val, e.2.val = b.val
-            · rw [dite_eq_left hex]
+            · have hexP : ∃ p : Place, Has (wArena arB) st' p b.val := by
+                obtain ⟨e, he, hbe⟩ := hex
+                exact ⟨.reg e.1, e, he, rfl, hbe⟩
+              rw [dif_pos hexP]
               obtain ⟨heR, hbe⟩ := Classical.choose_spec hex
               have hbe' : (Classical.choose hex).2 = b := UScalar.eq_of_val_eq hbe
               have hr_eq : (Classical.choose hex).1.val = vv.val[j].1.val := by
@@ -1091,7 +1101,10 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
                   rw [← h1, this]
                 · obtain ⟨hlt_r, -⟩ := resB _ hres; rw [hbe'] at hlt_r; omega
                 · rw [hbe'] at hlo; omega
-              rw [hr_eq, hreg_j.1]
+              have hw_eq : (Classical.choose hexP).word E.ctx R' = R'.reg (Classical.choose hex).1.val := by
+                have := retW_eq (Classical.choose hexP) (Classical.choose_spec hexP) (Has.of_reg heR) (.inl hge)
+                simpa [retW, dif_pos hexP, hbe] using this
+              rw [hw_eq, hr_eq, hreg_j.1]
               obtain ⟨tag_b, hft_b, hbc_b⟩ := ht.2.2
               obtain ⟨et, het, het1, het2⟩ := htag_mem_of hbc_b hft_b
               rw [tags'] at het
@@ -1107,10 +1120,20 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
                     exact absurd hmax hne1
                 obtain ⟨val0, hrep0, ho0⟩ := termRep w0 hw0_T ⟨stB.regs.val[j], List.getElem_mem hj, h2B⟩ E ρ φ hc hP evn vw cv hpin
                 rw [(gReg stB.regs.val[j].1 hroot).1 (.inr ⟨val0, by rw [hR_w0]; exact hrep0⟩), hR_w0]
-            · rw [dite_eq_right hex]
+            · have hnrP : ¬ ∃ p : Place, Has (wArena arB) st' p b.val := by
+                rintro ⟨p, hp⟩
+                cases p with
+                | reg r =>
+                  obtain ⟨e, he, -, hy⟩ := hp
+                  exact hex ⟨e, he, hy⟩
+                | ctx o =>
+                  obtain ⟨e, he, -, hy⟩ := hp
+                  have := memLt e he
+                  omega
+              rw [dif_neg hnrP]
               have hexM : ∃ m ∈ Mv.val, m.1.val = stB.epoch.val + 1 ∧ m.2.2.val = b.val :=
                 ⟨(ep', w0, b), hm, hep', rfl⟩
-              rw [dite_eq_left hexM]
+              rw [dif_pos hexM]
               obtain ⟨hmc, hep_c, hb_c⟩ := Classical.choose_spec hexM
               have ew : (Classical.choose hexM).2.1 = w0 :=
                 moved_uniq hep_c hep' (by
@@ -1210,8 +1233,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       exact ApplyGcMem.memSpCtx_of_same hc.memSpCtx site.stack site.ctx pre wf' he' hsm helt hρe hval hbo hbc
     · obtain ⟨h8, ha, -⟩ := mr.vals e hnew
       unfold certcheck_mach.ctx_x_reg_addr at ha
-      obtain ⟨⟨b', k⟩, hbo', ha⟩ := (bind_eq_ok _ _ _).mp ha
-      obtain ⟨n', hn', ha⟩ := (bind_eq_ok _ _ _).mp ha
+      obtain ⟨⟨b', k⟩, hbo', ha⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ha
+      obtain ⟨n', hn', ha⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ha
       have hxr : certcheck_mach.ctx_x_reg_offset k = ok true := by
         cases n' <;> simp at ha; exact ha
       have hgn' : ar.nodes.val[b'.val]? = some .Ctx := by

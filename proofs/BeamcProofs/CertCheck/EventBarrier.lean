@@ -203,7 +203,7 @@ theorem remap_src_projs_mem {st : MState} {ps ps' : certcheck_mach.path_check.P}
           · have e := Result.ok_injective step
             simp only [ControlFlow.done.injEq] at e
             subst e
-            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hi⟩
+            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hi⟩
           · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
@@ -226,10 +226,10 @@ theorem remap_src_projs_mem {st : MState} {ps ps' : certcheck_mach.path_check.P}
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl⟩ := e
-        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, ho⟩ :=
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, ho⟩ :=
           hinner hres hi
         refine ⟨?_, ho⟩
-        rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18]
+        rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19]
       · simp at step
     · rintro ⟨st2, o1, i1⟩ res ⟨_, hi⟩ step
       unfold certcheck_mach.path_check.remap_src_projs_loop0.body at step; dsimp only at step
