@@ -649,7 +649,7 @@ def MovedInv (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
       arS0.nodes.val <+: a.nodes.val → BeamcProofs.SsaSym.Ext.Held q = BeamcProofs.SsaSym.Ext.Held psS0 →
       EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → ValLinkV ar a vn Es →
       BeamcProofs.CertCheck.MovedWords.PastVal X.f Es a q mv cur npin
-        (BeamcProofs.CertCheck.MovedWords.trim hv m)
+        (BeamcProofs.CertCheck.MovedWords.trim hv m) hv ma (fun n => some (X.syms.literal n))
 
 /-- `MovedInv` moves inside an epoch: the arena and the view grow, the names and the pins stay. -/
 theorem MovedInv.keep {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -663,7 +663,7 @@ theorem MovedInv.keep {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
   intro m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link
   exact (h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names
     fun i t v hi hv => link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv).keep hp
-      (BeamcProofs.CertCheck.MovedWords.trim_mono le)
+      (BeamcProofs.CertCheck.MovedWords.trim_mono le) le
 
 /-- `MovedInv` under more pins. -/
 theorem MovedInv.pins {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -684,6 +684,89 @@ theorem MovedInv.of_le {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     (le : ∀ x p, vn x = some p → vn' x = some p) : MovedInv X pi ci ar0 w0 vn' ar mv cur npin hv ma :=
   fun m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link =>
     h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names fun i t v hi hv => link i t v hi (le _ _ hv)
+
+/-- The current epoch's `alive` leaves and `heap0` (when `room > 0`) are pinned in `npin`, so closing it across a
+non-collecting boundary preserves them in `PastVal.hpin`. -/
+def CurPinned (ps : certcheck_mach.path_check.P) (st : certcheck_mach.MState)
+    (npin : Nat → Option (BitVec 64)) : Prop :=
+  (∀ alv, certcheck_mach.path_check.alive_at ps st.epoch = ok alv →
+    ∀ z ∈ alv.val, ∃ b, npin z.val = some b) ∧
+  (st.room > 0#i64 → st.heap0 ≠ ssa_sym.sym.NONE → ∃ b, npin st.heap0.val = some b)
+
+theorem CurPinned.mono {ps : certcheck_mach.path_check.P} {st : certcheck_mach.MState}
+    {npin npin' : Nat → Option (BitVec 64)} (h : CurPinned ps st npin)
+    (more : ∀ x w, npin x = some w → npin' x = some w) : CurPinned ps st npin' :=
+  ⟨fun alv ha z hz => let ⟨b, hb⟩ := h.1 alv ha z hz; ⟨b, more _ _ hb⟩,
+   fun hpos hne => let ⟨b, hb⟩ := h.2 hpos hne; ⟨b, more _ _ hb⟩⟩
+
+open Classical in
+/-- Pin every node in `alive_at ps st.epoch` and `st.heap0` (when `room > 0 ∧ ≠ NONE`) to `ρ`. -/
+noncomputable def pinCur (ps : certcheck_mach.path_check.P) (st : certcheck_mach.MState)
+    (ρ : Nat → BitVec 64) (npin : Nat → Option (BitVec 64)) (x : Nat) : Option (BitVec 64) :=
+  (npin x).or (if (∃ alv, certcheck_mach.path_check.alive_at ps st.epoch = ok alv ∧
+        ∃ z ∈ alv.val, z.val = x) ∨ (st.room > 0#i64 ∧ st.heap0 ≠ ssa_sym.sym.NONE ∧ st.heap0.val = x)
+      then some (ρ x) else none)
+
+theorem pinCur_of {ps : certcheck_mach.path_check.P} {st : certcheck_mach.MState}
+    {ρ : Nat → BitVec 64} {npin : Nat → Option (BitVec 64)} {x : Nat} {w : BitVec 64}
+    (h : npin x = some w) : pinCur ps st ρ npin x = some w := by
+  simp only [pinCur, h, Option.some_or]
+
+theorem curPinned_pinCur {ps : certcheck_mach.path_check.P} {st : certcheck_mach.MState}
+    {ρ : Nat → BitVec 64} {npin : Nat → Option (BitVec 64)} :
+    CurPinned ps st (pinCur ps st ρ npin) := by
+  refine ⟨fun alv ha z hz => ?_, fun hpos hne => ?_⟩
+  · cases h0 : npin z.val with
+    | some b => exact ⟨b, pinCur_of h0⟩
+    | none =>
+      refine ⟨ρ z.val, ?_⟩
+      simp only [pinCur, h0, Option.none_or]
+      rw [ite_eq_left (Or.inl ⟨alv, ha, z, hz, rfl⟩)]
+  · cases h0 : npin st.heap0.val with
+    | some b => exact ⟨b, pinCur_of h0⟩
+    | none =>
+      refine ⟨ρ st.heap0.val, ?_⟩
+      simp only [pinCur, h0, Option.none_or]
+      rw [ite_eq_left (Or.inr ⟨hpos, hne, rfl⟩)]
+
+/-- Extend `npin` with `pinCur` at the witness `(E, ρ, φ)` of `CohAtP`. -/
+theorem cohAtP_pinCur {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
+    {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {ps : certcheck_mach.path_check.P}
+    (hco : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn npin lits (ar, st))
+    (hal : BeamcProofs.CertCheck.Walk.AliveIn ar ps st.epoch)
+    {P' : (Nat → Option (BitVec 64)) → WEnv → Prop}
+    (hP : ∀ npin', (∀ x w, npin x = some w → npin' x = some w) → ∀ E, P E → P' npin' E) :
+    ∃ npin', (∀ x w, npin x = some w → npin' x = some w) ∧
+      CurPinned ps st npin' ∧
+      BeamcProofs.CertCheck.Walk.CohAtP (P' npin') Zn R hv cm ma vn npin' lits (ar, st) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hPE⟩ := hco
+  let npin' := pinCur ps st ρ npin
+  have more : ∀ x w, npin x = some w → npin' x = some w := fun _ _ h => pinCur_of h
+  have pn' : BeamcProofs.CertCheck.Walk.Pinned npin' ar.nodes.val.length ρ := by
+    intro x w hw
+    cases h0 : npin x with
+    | some w0 =>
+      dsimp only [npin'] at hw
+      rw [pinCur_of h0] at hw
+      cases hw
+      exact pn x w h0
+    | none =>
+      simp only [npin', pinCur, h0, Option.none_or] at hw
+      split at hw
+      · rename_i hor
+        cases hw
+        refine ⟨?_, rfl⟩
+        rcases hor with ⟨alv, ha, z, hz, rfl⟩ | ⟨hpos, _, rfl⟩
+        · exact (hal alv ha z hz).1
+        · exact rb.1 hpos
+      · cases hw
+  exact ⟨npin', more, curPinned_pinCur,
+    ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn', hP npin' more E hPE⟩⟩
 
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
@@ -714,7 +797,8 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
     (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt ∧
       BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0)) ∧
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
+      CurPinned psT y.2.1 npin) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧

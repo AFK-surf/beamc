@@ -190,7 +190,7 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   have hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT :=
     hI pi ci ar0 w0 tr hci hA ct (by omega)
       (fun j hj => (hpre j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hrun
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := id hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   exact ⟨pi, ci, ar0, w0, psT, ps', st2, npin, vn, _, arS0, psS0, wS0,
@@ -286,7 +286,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   refine ⟨?_, ?_⟩
   · -- the row is no tail call's
-    obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := id hb
+    obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := id hb
     replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
     obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs0, -⟩ := src_walk_of_accepted hA
     obtain ⟨_, _, -, -, -, -, nl, -⟩ :=

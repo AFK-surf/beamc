@@ -393,17 +393,24 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     have h2 := h.2.mono (Av' := BeamcProofs.CertCheck.Walk.AliveVal y'.1 psT y.2.1.epoch)
       fun u hu => hu.back hfr.2 pre
     exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.1.keep pre terms hkeep kept, h2.known.2⟩
-  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
-      hpc.2.2.2.1.keep kept pre, hpc.2.2.2.2.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2⟩, hpp.keep pre
-      (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
-      by rw [he]; exact hfr.2.mono pre⟩,
+  obtain ⟨npinC, moreC, hcpC, hcoC⟩ := cohAtP_pinCur hco2 (by rw [he]; exact hfr.2.mono pre)
+    (P' := fun np => CutEnvV X entryCsr pin (ma pi ar0 w0) Zn np y' psT)
+    (fun _ hm _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins hm, h.2.known.2⟩ }⟩)
+  refine ⟨Zn, vn, npinC, hcoC, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
+      hpc.2.2.2.1.keep kept pre,
+      (hpc.2.2.2.2.1.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2).pins moreC, hcpC⟩,
+    hpp.keep pre (fun x hx => by
+      obtain ⟨_, w, -, -, hw⟩ := hpp x hx
+      have h1 : npin' x = some w := (hkeep x).trans hw
+      rw [hw]; exact moreC x w h1),
+    ⟨pf Zn (hop Zn) hr' hco.1 hfr.1, by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
   refine hsrc.imp (fun h => h.mono_rv fun r v h => ?_)
-    fun h => h.mono_pin fun x w hx => (hkeep x).trans hx
+    fun h => h.mono_pin fun x w hx => moreC x w ((hkeep x).trans hx)
   obtain ⟨w, hw, hrep⟩ := h
   obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'
-  exact ⟨w, (hkeep r.val).trans hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle hrep⟩
+  exact ⟨w, moreC r.val w ((hkeep r.val).trans hw), BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle hrep⟩
 
 /-- **`Inv` from `i` to `i + 1`.** `hop`: for every accepted path with the choices `π` up to `i`,
 its walk step `i` is realized by the hop `σt → σt'`; `silent`: a silent step leaves the src state

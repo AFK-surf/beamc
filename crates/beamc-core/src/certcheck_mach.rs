@@ -10035,17 +10035,59 @@ mod path_check {
         }
     }
 
-    /// The name of `n`'s word in the view `q`: of the word the rows give, else of the object built.
+    /// Whether epoch `i` opened by a barrier that does not collect (`!barrier_collects(op)`).
+    fn is_nc_bar_ep(ps: &P, i: u32) -> bool {
+        if i == 0 {
+            return false;
+        }
+        let mut out = false;
+        let mut j = 0;
+        while j < ps.bars.len() && !out {
+            if ps.bars[j].epoch == i - 1 && !barrier_collects(ps.bars[j].op) {
+                out = true;
+            }
+            j += 1;
+        }
+        out
+    }
+
+    /// The earliest epoch `<= ep` with no collecting boundary in `(lo, ep]`: stops only at an
+    /// epoch in `gc_epochs` that was not opened by a non-collecting barrier (`!barrier_collects`).
+    fn move_floor(ps: &P, ep: u32) -> u32 {
+        let mut y = ep;
+        while y > 0 && (!is_gc_ep(ps, y) || is_nc_bar_ep(ps, y)) {
+            y -= 1;
+        }
+        y
+    }
+
+    /// The name of `n`'s word in the view `q`: of the word the rows give, else of the object built,
+    /// else of any uncollected earlier epoch back to `move_floor`.
     fn view_name(ar: &mut Arena, ps: &P, q: &P, n: u32, work: &mut u64) -> u32 {
         let alive = alive_at(q, q.epoch);
         let w = wexpand_from(ar, &q.lits, &alive, &q.seed, n, q.epoch, work);
         let k = name_of(ps, q.epoch + 1, w);
         if k != NONE {
-            k
-        } else {
-            let o = alloc_word(ar, q, n, 0, work);
-            name_of(ps, q.epoch + 1, o)
+            return k;
         }
+        let o = alloc_word(ar, q, n, 0, work);
+        let mut out = name_of(ps, q.epoch + 1, o);
+        let lo = move_floor(ps, q.epoch);
+        let mut y = q.epoch;
+        while y > lo && out == NONE {
+            y -= 1;
+            let qy = epoch_view(ps, y, &[]);
+            let alive_y = alive_at(&qy, y);
+            let wy = wexpand_from(ar, &qy.lits, &alive_y, &[], n, y, work);
+            let ky = name_of(ps, q.epoch + 1, wy);
+            if ky != NONE {
+                out = ky;
+            } else {
+                let oy = alloc_word(ar, &qy, n, 0, work);
+                out = name_of(ps, q.epoch + 1, oy);
+            }
+        }
+        out
     }
 
     /// The name the collection that opened epoch `ep` gave a root holding `w`, `NONE` without one.
@@ -10170,10 +10212,26 @@ mod path_check {
         let q = epoch_view(ps, ep, seed);
         let alive = alive_at(&q, ep);
         if wexpand_from(ar, &q.lits, &alive, &q.seed, v, ep, work) == got {
-            true
-        } else {
-            alloc_word(ar, &q, v, 0, work) == got
+            return true;
         }
+        if alloc_word(ar, &q, v, 0, work) == got {
+            return true;
+        }
+        let lo = move_floor(ps, ep);
+        let mut y = ep;
+        let mut found = false;
+        while y > lo && !found {
+            y -= 1;
+            let qy = epoch_view(ps, y, &[]);
+            let alive_y = alive_at(&qy, y);
+            #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
+            if wexpand_from(ar, &qy.lits, &alive_y, &[], v, y, work) == got {
+                found = true;
+            } else if alloc_word(ar, &qy, v, 0, work) == got {
+                found = true;
+            }
+        }
+        found
     }
 
     /// **`W_ALLOC`**: the word of a fresh `MakeTuple(vs)` (`Op(OP_MAKE_TUPLE, list, Int(n))`) or
@@ -12053,6 +12111,7 @@ mod path_check {
             assert!(moved_is(&mut ar, &ps, get, 3, k2, &mut w));
             ps.gc_epochs.push(3);
             assert!(!moved_is(&mut ar, &ps, get, 3, k2, &mut w));
+            ps.gc_epochs = alloc::vec![1, 2];
             // A value that reads it: the head of the cons `k2` points to.
             let m1 = ar.imm(1u64.wrapping_neg());
             let b = ar.add(k2, m1, false);
@@ -12197,6 +12256,52 @@ mod path_check {
             // A field written wrong: no object, no name.
             ps.past[0].mem[1].2 = h;
             assert!(!moved_is(&mut ar, &ps, cons, 1, k, &mut w));
+        }
+
+        /// A cons built in epoch 0 stays named across a non-collecting epoch 1 (not in
+        /// `gc_epochs`) and into the collecting epoch 2 that relocates it.
+        #[test]
+        fn moved_is_bridges_non_collecting_epoch() {
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let h = ar.val(0);
+            let nil = ar.intern(Node::NilC);
+            let cons = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_MAKE_CONS, h, nil));
+            let mut st = MState::new();
+            st.heap_reg = 9;
+            let top = ar.fresh();
+            reg_set(&mut st, 9, top);
+            st.heap0 = top;
+            st.room = 16;
+            let k8 = ar.imm(8);
+            let k16 = ar.imm(16);
+            let one = ar.imm(crate::abi::TAG_PRIMARY_LIST);
+            let a1 = ar.add(top, k8, false);
+            let end = ar.add(top, k16, false);
+            let ptr = ar.add(top, one, false);
+            let nilw = ar.imm(crate::abi::TERM_NIL);
+            st.mem = alloc::vec![(top, 8, h), (a1, 8, nilw)];
+            reg_set(&mut st, 9, end);
+            reg_set(&mut st, 1, ptr);
+            // Epoch 0 -> 1: non-collecting boundary (not recorded in `gc_epochs`).
+            let p0 = closed_epoch(&st);
+            st.past.push(p0);
+            new_epoch(&mut st);
+            // Epoch 1 -> 2: collecting boundary moves `ptr` to `k`.
+            assert!(gc_boundary(&mut ar, &mut st, &[Loc::Reg(1)], &[], true).is_some());
+            new_epoch(&mut st);
+            let k = reg_get(&mut ar, &mut st, 1);
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = st.epoch;
+            ps.gc_epochs = alloc::vec![2];
+            ps.moved = st.moved.clone();
+            ps.past = st.past.clone();
+            ps.alive.push((0, alloc::vec![h]));
+            ps.alive.push((1, alloc::vec![h]));
+            assert!(moved_is(&mut ar, &ps, cons, 2, k, &mut w));
+            // If epoch 1 were a collecting boundary, epoch 0's object cannot bridge it.
+            ps.gc_epochs = alloc::vec![1, 2];
+            assert!(!moved_is(&mut ar, &ps, cons, 2, k, &mut w));
         }
 
         /// A path's src state in epoch 0, before any step.

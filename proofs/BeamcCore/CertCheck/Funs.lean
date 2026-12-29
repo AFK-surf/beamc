@@ -45003,6 +45003,184 @@ def certcheck_mach.path_check.epoch_view
           seed := v
       }
 
+/-- [beamc_core::certcheck_mach::path_check::is_nc_bar_ep]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.is_nc_bar_ep_loop.body
+  (ps : certcheck_mach.path_check.P) (i : Std.U32) (out : Bool) (j : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ps.bars
+  if j < i1
+  then
+    if out
+    then ok (done out)
+    else
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          certcheck_mach.path_check.Bar) ps.bars j
+      let i2 ← i - 1#u32
+      let out1 ←
+        if b.epoch = i2
+        then
+          do
+          let b1 ← certcheck_mach.barrier_collects b.op
+          if b1
+          then ok out
+          else ok true
+        else ok out
+      let j1 ← j + 1#usize
+      ok (cont (out1, j1))
+  else ok (done out)
+
+/-- [beamc_core::certcheck_mach::path_check::is_nc_bar_ep]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.is_nc_bar_ep_loop
+  (ps : certcheck_mach.path_check.P) (i : Std.U32) (out : Bool) (j : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (out1, j1) => certcheck_mach.path_check.is_nc_bar_ep_loop.body ps i
+      out1 j1)
+    (out, j)
+
+/-- [beamc_core::certcheck_mach::path_check::is_nc_bar_ep]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.is_nc_bar_ep
+  (ps : certcheck_mach.path_check.P) (i : Std.U32) : Result Bool := do
+  if i = 0#u32
+  then ok false
+  else certcheck_mach.path_check.is_nc_bar_ep_loop ps i false 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.is_gc_ep_loop.body
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ps.gc_epochs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ps.gc_epochs i
+      let i3 ← i + 1#usize
+      ok (cont (i2 = ep, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.is_gc_ep_loop
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) => certcheck_mach.path_check.is_gc_ep_loop.body ps ep
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.is_gc_ep
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Bool := do
+  certcheck_mach.path_check.is_gc_ep_loop ps ep false 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::move_floor]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.move_floor_loop.body
+  (ps : certcheck_mach.path_check.P) (y : Std.U32) :
+  Result (ControlFlow Std.U32 Std.U32)
+  := do
+  if y > 0#u32
+  then
+    let b ← certcheck_mach.path_check.is_gc_ep ps y
+    if b
+    then
+      let b1 ← certcheck_mach.path_check.is_nc_bar_ep ps y
+      if b1
+      then let y1 ← y - 1#u32
+           ok (cont y1)
+      else ok (done y)
+    else let y1 ← y - 1#u32
+         ok (cont y1)
+  else ok (done y)
+
+/-- [beamc_core::certcheck_mach::path_check::move_floor]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.move_floor_loop
+  (ps : certcheck_mach.path_check.P) (y : Std.U32) : Result Std.U32 := do
+  loop
+    (fun y1 => certcheck_mach.path_check.move_floor_loop.body ps y1)
+    y
+
+/-- [beamc_core::certcheck_mach::path_check::move_floor]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.move_floor
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Std.U32 := do
+  certcheck_mach.path_check.move_floor_loop ps ep
+
+/-- [beamc_core::certcheck_mach::path_check::view_is]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.view_is_loop.body
+  (ps : certcheck_mach.path_check.P) (v : Std.U32) (got : Std.U32)
+  (lo : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (y : Std.U32)
+  (found : Bool) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Bool) (Bool
+    × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+  := do
+  if y > lo
+  then
+    if found
+    then ok (done (found, ar, work))
+    else
+      let y1 ← y - 1#u32
+      let s ← lift (Array.to_slice (Std.Array.empty (Std.U32 × Std.U32)))
+      let qy ← certcheck_mach.path_check.epoch_view ps y1 s
+      let alive_y ← certcheck_mach.path_check.alive_at qy y1
+      let s1 := alloc.vec.Vec.deref alive_y
+      let s2 ← lift (Array.to_slice (Std.Array.empty (Std.U32 × Std.U32)))
+      let (i, ar1, work1) ←
+        certcheck_word.wexpand_from ar qy.lits s1 s2 v y1 work
+      if i = got
+      then ok (cont (ar1, work1, y1, true))
+      else
+        let (i1, ar2, work2) ←
+          certcheck_mach.path_check.alloc_word ar1 qy v 0#u32 work1
+        if i1 = got
+        then ok (cont (ar2, work2, y1, true))
+        else ok (cont (ar2, work2, y1, found))
+  else ok (done (found, ar, work))
+
+/-- [beamc_core::certcheck_mach::path_check::view_is]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.view_is_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P) (v : Std.U32)
+  (got : Std.U32) (work : Std.U64) (lo : Std.U32) (y : Std.U32) (found : Bool)
+  :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
+  := do
+  loop
+    (fun (ar1, work1, y1, found1) =>
+      certcheck_mach.path_check.view_is_loop.body ps v got lo ar1 work1 y1
+      found1)
+    (ar, work, y, found)
+
 /-- [beamc_core::certcheck_mach::path_check::view_is]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.view_is
@@ -45021,7 +45199,11 @@ def certcheck_mach.path_check.view_is
   else
     let (i1, ar2, work2) ←
       certcheck_mach.path_check.alloc_word ar1 q v 0#u32 work1
-    ok (i1 = got, ar2, work2)
+    if i1 = got
+    then ok (true, ar2, work2)
+    else
+      let lo ← certcheck_mach.path_check.move_floor ps ep
+      certcheck_mach.path_check.view_is_loop ar2 ps v got work2 lo ep false
 
 /-- [beamc_core::certcheck_mach::path_check::name_of]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -45076,6 +45258,54 @@ def certcheck_mach.path_check.name_of
   := do
   certcheck_mach.path_check.name_of_loop ps ep w ssa_sym.sym.NONE 0#usize
 
+/-- [beamc_core::certcheck_mach::path_check::view_name]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.view_name_loop.body
+  (ps : certcheck_mach.path_check.P) (y : Std.U32) (n : Std.U32) (lo : Std.U32)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (out : Std.U32) (y1 : Std.U32) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Std.U32 × Std.U32)
+    (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+  := do
+  if y1 > lo
+  then
+    if out = ssa_sym.sym.NONE
+    then
+      let y2 ← y1 - 1#u32
+      let s ← lift (Array.to_slice (Std.Array.empty (Std.U32 × Std.U32)))
+      let qy ← certcheck_mach.path_check.epoch_view ps y2 s
+      let alive_y ← certcheck_mach.path_check.alive_at qy y2
+      let s1 := alloc.vec.Vec.deref alive_y
+      let s2 ← lift (Array.to_slice (Std.Array.empty (Std.U32 × Std.U32)))
+      let (wy, ar1, work1) ←
+        certcheck_word.wexpand_from ar qy.lits s1 s2 n y2 work
+      let i ← y + 1#u32
+      let ky ← certcheck_mach.path_check.name_of ps i wy
+      if ky != ssa_sym.sym.NONE
+      then ok (cont (ar1, work1, ky, y2))
+      else
+        let (oy, ar2, work2) ←
+          certcheck_mach.path_check.alloc_word ar1 qy n 0#u32 work1
+        let out1 ← certcheck_mach.path_check.name_of ps i oy
+        ok (cont (ar2, work2, out1, y2))
+    else ok (done (out, ar, work))
+  else ok (done (out, ar, work))
+
+/-- [beamc_core::certcheck_mach::path_check::view_name]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.view_name_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P) (y : Std.U32)
+  (n : Std.U32) (work : Std.U64) (out : Std.U32) (lo : Std.U32) (y1 : Std.U32)
+  :
+  Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
+  := do
+  loop
+    (fun (ar1, work1, out1, y2) =>
+      certcheck_mach.path_check.view_name_loop.body ps y n lo ar1 work1 out1
+      y2)
+    (ar, work, out, y1)
+
 /-- [beamc_core::certcheck_mach::path_check::view_name]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.view_name
@@ -45095,8 +45325,10 @@ def certcheck_mach.path_check.view_name
   else
     let (o, ar2, work2) ←
       certcheck_mach.path_check.alloc_word ar1 q n 0#u32 work1
-    let k1 ← certcheck_mach.path_check.name_of ps i o
-    ok (k1, ar2, work2)
+    let out ← certcheck_mach.path_check.name_of ps i o
+    let lo ← certcheck_mach.path_check.move_floor ps q.epoch
+    certcheck_mach.path_check.view_name_loop ar2 ps q.epoch n work2 out lo
+      q.epoch
 
 /-- [beamc_core::certcheck_mach::path_check::moves]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -45311,47 +45543,6 @@ def certcheck_mach.path_check.sorted
       Std.U32)) 0#usize
   certcheck_mach.path_check.sorted_loop1 out (alloc.vec.Vec.new Std.U32)
     0#usize
-
-/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop body 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop_body]
-def certcheck_mach.path_check.is_gc_ep_loop.body
-  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
-  (i : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i1 := alloc.vec.Vec.len ps.gc_epochs
-  if i < i1
-  then
-    if found
-    then ok (done found)
-    else
-      let i2 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          ps.gc_epochs i
-      let i3 ← i + 1#usize
-      ok (cont (i2 = ep, i3))
-  else ok (done found)
-
-/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop]
-def certcheck_mach.path_check.is_gc_ep_loop
-  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
-  (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (found1, i1) => certcheck_mach.path_check.is_gc_ep_loop.body ps ep
-      found1 i1)
-    (found, i)
-
-/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[reducible]
-def certcheck_mach.path_check.is_gc_ep
-  (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Bool := do
-  certcheck_mach.path_check.is_gc_ep_loop ps ep false 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::has_moved]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/

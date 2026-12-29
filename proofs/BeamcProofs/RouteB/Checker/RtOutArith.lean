@@ -1939,7 +1939,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               (.inr (.inr ⟨_, _, _, _, rfl⟩)) src0
             rw [seenA] at coh0
             exact arith_resTy R0 CutStepGlue.gcGrows hA ht' hpc hsg (F.fwd ci' hsg) ct hi' hte'
-              (by obtain ⟨e, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args hi' ha' hkA; rw [e]; exact .inl hia) coh0 zi0 mvi0 al0 srcP faAr' fa2' nnv
+              (by obtain ⟨e, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args hi' ha' hkA; rw [e]; exact .inl hia) coh0 zi0 mvi0.1 al0 srcP faAr' fa2' nnv
               F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hresR
               (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
               wordsR
@@ -1956,7 +1956,20 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               rw [seenV, eA, eP, eq, hcret_val]
               exact hres⟩)
             hresTy coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
-          exact ⟨Zn', fz, .inr ⟨hcoh', hfz⟩, zin'⟩
+          exact ⟨Zn', fz, .inr ⟨hcoh', hfz, fun m m' hm hm' => by
+            have hvl : (heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
+                (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
+              rw [eA, eP]; exact sat.viewLe_of_nc coll fun _ => hereS.extra
+            have hm'_eq : m' = (R.T.st k'.1).m.mem := Option.some.inj (hm'.symm.trans memOpen.1)
+            refine ⟨hvl, BeamcProofs.CertCheck.MovedWords.le_trim
+              (BeamcProofs.CertCheck.MovedWords.trim_le.trans hvl)
+              fun a' x' hx' => ?_⟩
+            have hst := hvl.1 a' x' (BeamcProofs.CertCheck.MovedWords.trim_le.1 a' x' hx')
+            rw [hm'_eq]; rw [eA, eP] at hst
+            unfold heapView at hst; dsimp only at hst
+            split at hst
+            · exact hst
+            · exact M'.omem a' x' hst⟩, zin'⟩
         · -- ret value held
           intro bar hbar r' hr'
           have hcret_val : (UScalar.cast .U32 cl.pB.ri.cret).val = P.arch.retReg := by
@@ -2246,7 +2259,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
       have hw := BeamcProofs.CertCheck.SegprodSound.arith_writes (R := Reads.ofState (τ.st n).m) hcE.pv htree nsp rfl hne'
       rw [heval E ρ hcE.pv smAr, ← hsp_eq] at hw
       exact hw
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := srcPart_of_stop (Reads.ofState (τ.st n).m) ht hpc hs hi
     (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   rw [hseen] at coh

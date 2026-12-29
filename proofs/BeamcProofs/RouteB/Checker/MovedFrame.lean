@@ -20,18 +20,46 @@ open BeamcProofs.RouteB.Checker.AllocFrame (gt_alloc_word)
 
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 
+theorem gt_view_is_loop {ar : Arena} {ps : certcheck_mach.path_check.P} {v got : U32} {work : U64}
+    {lo y : U32} {found : Bool} :
+    GT ar (certcheck_mach.path_check.view_is_loop ar ps v got work lo y found) (fun x => x.2.1) := by
+  have j0 := @gt_wexpand_from
+  have j1 := @gt_alloc_word
+  unfold certcheck_mach.path_check.view_is_loop
+  refine gt_loop (ga := fun (x : Arena × U64 × U32 × Bool) => x.1)
+    (gb := fun (z : Bool × Arena × U64) => z.2.1) _ ?_ (ar, work, y, found)
+  rintro ⟨ar1, w1, y1, f1⟩
+  dsimp only
+  unfold certcheck_mach.path_check.view_is_loop.body
+  kcrawl
+
 theorem gt_view_is {ar : Arena} {ps : certcheck_mach.path_check.P} {seed : Slice (U32 × U32)}
     {v ep got : U32} {work : U64} :
     GT ar (certcheck_mach.path_check.view_is ar ps seed v ep got work) (fun x => x.2.1) := by
   have j0 := @gt_wexpand_from
   have j1 := @gt_alloc_word
+  have jl := @gt_view_is_loop
   unfold certcheck_mach.path_check.view_is
+  kcrawl
+
+theorem gt_view_name_loop {ar : Arena} {ps : certcheck_mach.path_check.P} {y n : U32}
+    {work : U64} {out lo y1 : U32} :
+    GT ar (certcheck_mach.path_check.view_name_loop ar ps y n work out lo y1) (fun x => x.2.1) := by
+  have j0 := @gt_wexpand_from
+  have j1 := @gt_alloc_word
+  unfold certcheck_mach.path_check.view_name_loop
+  refine gt_loop (ga := fun (x : Arena × U64 × U32 × U32) => x.1)
+    (gb := fun (z : U32 × Arena × U64) => z.2.1) _ ?_ (ar, work, out, y1)
+  rintro ⟨ar1, w1, o1, y2⟩
+  dsimp only
+  unfold certcheck_mach.path_check.view_name_loop.body
   kcrawl
 
 theorem gt_view_name {ar : Arena} {ps q : certcheck_mach.path_check.P} {n : U32} {work : U64} :
     GT ar (certcheck_mach.path_check.view_name ar ps q n work) (fun x => x.2.1) := by
   have j0 := @gt_wexpand_from
   have j1 := @gt_alloc_word
+  have jl := @gt_view_name_loop
   unfold certcheck_mach.path_check.view_name
   kcrawl
 
