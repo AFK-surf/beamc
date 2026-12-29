@@ -2013,7 +2013,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           ∃ (p : certcheck_mach.path_check.SrcProj) (hss : (r0 :: rs')[idx] < 2 ^ 32)
             (b k : Std.Usize) (sb : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr),
             (sp.val.filter (fun p => p.at == ssa_sym.sym.NONE))[idx]? = some p ∧
-            certcheck_mach.path_check.src_row_at X.f _ (Std.U32.ofNatCore (r0 :: rs')[idx] hss) = ok (some (b, k, false)) ∧
+            certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] (Std.U32.ofNatCore (r0 :: rs')[idx] hss) = ok (some (b, k, false)) ∧
             X.f.blocks.val[b.val]? = some sb ∧
             sb.instrs.val[k.val]? = some ins ∧
             BeamcProofs.CertCheck.SrcProjSound.ProjMatches p ins := by
