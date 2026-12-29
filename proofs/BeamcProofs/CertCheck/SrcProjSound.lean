@@ -358,7 +358,8 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         | none =>
           dsimp only at hbr
           peel_bind hbr as cb2
-          ok_inj hbr
+          replace hbr := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at hbr
           refine ⟨by exact hbr.1.symm, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
             by rw [← hbr.2.2.1]; rfl,
             by rw [← hbr.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1',
@@ -367,7 +368,8 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         | some ⟨b, k, left⟩ =>
           dsimp only at hbr
           peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hsm
-          ok_inj hbr
+          replace hbr := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at hbr
           refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, ?_, by dsimp only; omega⟩
           · rw [← hbr.1]
             split at hsm
@@ -571,7 +573,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         peel_bind step as ss1; simp at step
       · rename_i hge
         ok_inj step; subst step
-        exact outOk_mono (by have : n.val ≤ ss.val := by simpa using hge; omega) ho
+        exact outOk_mono hle ho
   rw [← hpc_eq]; exact this
 
 end BeamcProofs.CertCheck.SrcProjSound
