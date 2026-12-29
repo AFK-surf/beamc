@@ -87,6 +87,7 @@ theorem FlagsVal.of_prefix {ar ar' : WArena} (pre : ar <+: ar') {ρ : Nat → Bi
     {φ : Nat → FlagState} (h : FlagsVal ar' ρ φ) : FlagsVal ar ρ φ :=
   ⟨fun fl p q hi => h.sub fl p q (prefix_getElem? pre hi),
    fun fl p q hi => h.add fl p q (prefix_getElem? pre hi),
+   fun fl p q hi => h.mul fl p q (prefix_getElem? pre hi),
    fun i k ci fl c cond hi hk hc => h.cond i k ci fl c cond (prefix_getElem? pre hi) hk
      (prefix_getElem? pre hc)⟩
 
@@ -127,7 +128,7 @@ is the machine's flag state; any other node to a node whose word is the segment 
 this step. -/
 def GoodV (R : Reads) (ar : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
     (x r : U32) : Prop :=
-  if isFlagsLeaf ((wArena ar)[x.val]?) = true then R.flagState.Equiv (φ r.val)
+  if isFlagsLeaf ((wArena ar)[x.val]?) = true then R.CondEquiv (φ r.val)
   else ρ r.val = evalC (wArena ar) E ρ R x.val
 
 /-- **The per-entry invariant of `subst`**: `x` is a node of the arena, and on a machine tree the

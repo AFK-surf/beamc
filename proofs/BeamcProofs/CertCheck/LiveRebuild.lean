@@ -290,19 +290,35 @@ theorem rebuild_goodL (R : Reads) : RebuildSound (GoodL L) Step := by
         by_cases hsub : ∃ p q, n3 = .Sub p q
         · obtain ⟨p, q, rfl⟩ := hsub
           try dsimp only at h
-          obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
-          okv h
-          have ks := kid_sub hn3'
-          have preW := wArena_prefix preT
-          have rp : ReachL L (wArena T) p.val := fun y hy hv =>
-            rfa y ((Reaches.of_prefix preW (Relation.ReflTransGen.single ks.1)).trans hy) hv
-          have rq : ReachL L (wArena T) q.val := fun y hy hv =>
-            rfa y ((Reaches.of_prefix preW (Relation.ReflTransGen.single ks.2)).trans hy) hv
-          exact rl_node L (intern_at hint hs2 no) (by simp [decodeLeaf])
-            (by simp [ofExtracted, isValueNode])
-            (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl
-                · exact rp
-                · exact rq)
+          split at h
+          · obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+            okv h
+            have ks := kid_sub hn3'
+            have preW := wArena_prefix preT
+            have rp : ReachL L (wArena T) p.val := fun y hy hv =>
+              rfa y ((Reaches.of_prefix preW (Relation.ReflTransGen.single ks.1)).trans hy) hv
+            have rq : ReachL L (wArena T) q.val := fun y hy hv =>
+              rfa y ((Reaches.of_prefix preW (Relation.ReflTransGen.single ks.2)).trans hy) hv
+            exact rl_node L (intern_at hint hs2 no) (by simp [decodeLeaf])
+              (by simp [ofExtracted, isValueNode])
+              (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl
+                  · exact rp
+                  · exact rq)
+          · obtain ⟨ci0, hci0, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨ci, ar1, himm, h⟩ := bind2 h
+            obtain ⟨x1, ar2, hint, h⟩ := bind2 h
+            okv h
+            have hs1 : Step (ar1, st) (T, st2) := step_trans _ _ _
+              (step_of_grows (BeamcProofs.CertCheck.AddSound.intern_grows hint)) hs2
+            unfold ssa_sym.sym.Arena.imm at himm
+            have rci : ReachL L (wArena T) ci.val :=
+              rl_node L (intern_at himm hs1 no) (by simp [decodeLeaf])
+                (by simp [ofExtracted, isValueNode]) (by intro k hk; simp [ofExtracted, kidsW] at hk)
+            obtain ⟨nv, ks⟩ := opaque_leaf certcheck_mach.OPQ_FLAGS_COND ci fl
+            exact rl_built L (intern_at hint hs2 no) nv (fun k hk => by
+              rcases ks k hk with rfl | rfl
+              · exact rci
+              · exact rfa)
         · split at h
           all_goals first
             | (exfalso; exact hsub ⟨_, _, by assumption⟩)

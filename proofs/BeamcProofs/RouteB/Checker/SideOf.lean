@@ -335,7 +335,9 @@ theorem rowSem_loadOp (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length
     rw [(op_iff hc).1 e] at hP; omega
   rw [if_neg (nk c3 (by decide) (by decide) (by decide)), if_neg (nk c19 (by decide) (by decide) (by decide)),
     if_neg (nk c4 (by decide) (by decide) (by decide)), if_neg (nk c20 (by decide) (by decide) (by decide)),
+    if_neg (nk c12 (by decide) (by decide) (by decide)), if_neg (nk c21 (by decide) (by decide) (by decide)),
     if_neg (nk c1 (by decide) (by decide) (by decide)), if_neg (nk c2 (by decide) (by decide) (by decide)),
+    if_neg (nk c13 (by decide) (by decide) (by decide)),
     if_neg (nk c5 (by decide) (by decide) (by decide)), if_neg (nk c6 (by decide) (by decide) (by decide))] at h
   rcases hP with h7 | h8 | h9
   · rw [if_pos ((op_iff c7).2 h7)] at h
@@ -456,12 +458,28 @@ theorem flags_noOvf {n ci fl a b k : U32} {c : U64} {pol : Bool} (hf : LitFlag (
     (ρ a.val).saddOverflow (ρ b.val) = false := by
   unfold LitTrue at ht
   rcases hc with ⟨hc, rfl⟩ | ⟨hc, rfl⟩
-  · have e := hf k ci fl a b c .NoOvf hn hk hci (by omega) (by rw [hc]; rfl) hfl
+  · have e := hf.1 k ci fl a b c .NoOvf hn hk hci (by omega) (by rw [hc]; rfl) hfl
     rw [ht] at e
     exact sadd_of_toInt (of_decide_eq_true (boolWord_inj e).symm)
-  · have e := hf k ci fl a b c .Ovf hn hk hci (by omega) (by rw [hc]; rfl) hfl
+  · have e := hf.1 k ci fl a b c .Ovf hn hk hci (by omega) (by rw [hc]; rfl) hfl
     rw [ht] at e
     exact sadd_of_toInt (not_not.mp (of_decide_eq_false (boolWord_inj e).symm))
+
+/-- A false flags condition `MulOvf` over `Mul(a, b)`: no signed overflow of `a * b`. -/
+theorem flags_noOvfMul {n ci fl a b k : U32} {c : U64} (hf : LitFlag (wArena T) ρ n.val)
+    (hn : (wArena T)[n.val]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
+    (hci : (wArena T)[ci.val]? = some (.Imm c)) (hfl : (wArena T)[fl.val]? = some (.Mul a b))
+    (ht : LitTrue ρ n.val false) (hc : c.val = 12) :
+    BeamcProofs.Sim.mulOverflow64 (ρ a.val) (ρ b.val) = false := by
+  unfold LitTrue at ht
+  have e := hf.2 k ci fl a b c .MulOvf hn hk hci hc (by rw [hc]; rfl) hfl
+  rw [ht] at e
+  simp only [BeamcProofs.Sim.FlagSrc.condition, optWord, boolWord] at e
+  exact boolWord_inj e.symm
+
+theorem mulOverflow64_comm (a b : BitVec 64) :
+    BeamcProofs.Sim.mulOverflow64 a b = BeamcProofs.Sim.mulOverflow64 b a := by
+  simp only [BeamcProofs.Sim.mulOverflow64, BitVec.mul_comm, Int.mul_comm]
 
 theorem saddOverflow_comm (a b : BitVec 64) : a.saddOverflow b = b.saddOverflow a := by
   simp only [BitVec.saddOverflow, Int.add_comm]
@@ -543,110 +561,177 @@ theorem no_ovf_loop_found {ar ar' : Arena} {lits : certcheck_word.Lits} {kn ko s
       ok_inj step
     · ok_inj step; subst step; exact inv
 
-/-- **NOOVF**: the `no_ovf` literal's meaning, for literals with `LitFlag`. -/
+/-- **NOOVF**: the `no_ovf` and `no_ovf_mul` literals' meaning, for literals with `LitFlag`. -/
 theorem noOvfSem_of (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     {lits : certcheck_word.Lits} (hf : ∀ p ∈ lits.v.val, LitFlag (wArena T) ρ p.1.val) :
     @NoOvfSem T E ρ lits := by
-  intro ar ar' a b neg h hg hl
-  unfold certcheck_word.no_ovf at h
-  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨no, hno, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ov, hov, h⟩ := (bind_eq_ok _ _ _).mp h
-  -- no `subst` of the codes: it would reorder the shadowed `h`s
-  simp only [lift, cond_noOvf hi] at hno
-  simp only [lift, cond_ovf hi1] at hov
-  replace hno := Result.ok_injective hno
-  replace hov := Result.ok_injective hov
-  have hnov : no.val = 11 := by rw [← hno]; rfl
-  have hovv : ov.val = 10 := by rw [← hov]; rfl
-  split at h
-  · -- `a - b`: a compare literal
-    rename_i hneg
-    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨n1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨n2, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [lift] at hi2 hi3
-    replace hi2 := Result.ok_injective hi2
-    replace hi3 := Result.ok_injective hi3
-    have hi2v : i2.val = 11 := by rw [← hi2, ← hno]; rfl
-    have hi3v : i3.val = 10 := by rw [← hi3, ← hov]; rfl
-    have key : ∃ (n : U32) (i : U8) (pol : Bool), (n, pol) ∈ lits.v.val ∧
-        T.nodes.val[n.val]? = some (.SetCC i a b) ∧
-        ((i.val = 11 ∧ pol = true) ∨ (i.val = 10 ∧ pol = false)) := by
-      split at h
-      · rename_i hbt
-        ok_inj h
-        obtain ⟨-, rfl⟩ := h
-        have g1 : Grows ar1 T := (intern_grows h2).trans hg
-        obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h1 g1.1
-          (not_overflow_of_grows g1 hovT)
-        exact ⟨n1, i2, true, lits_has_mem hb1 hbt, hn, .inl ⟨hi2v, rfl⟩⟩
-      · obtain ⟨ok1, hok, h⟩ := (bind_eq_ok _ _ _).mp h
-        ok_inj h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h2 hg.1
-          (not_overflow_of_grows hg hovT)
-        exact ⟨n2, i3, false, lits_has_mem hok rfl, hn, .inr ⟨hi3v, rfl⟩⟩
-    obtain ⟨n, i, pol, hm, hn, hc⟩ := key
-    have hw : (wArena T)[n.val]? = some (.SetCC i a b) := by rw [wArena_get, hn]; rfl
-    refine ⟨?_, fun ll => ?_⟩
-    · rw [if_pos hneg]; exact setCC_noOvf hp hw (hl _ hm) hc
-    · have l := ll _ hm
-      exact ⟨l.kid hw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
-        l.kid hw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])⟩
-  · -- `a + b`: a flags condition over `Add(a, b)` or `Add(b, a)`
-    rename_i hneg
-    obtain ⟨⟨s1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨s2, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨kn, ar3⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨ko, ar4⟩, h4, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    have g4 : Grows ar4 T := (no_ovf_loop_grows h).trans hg
-    have g3 : Grows ar3 T := (imm_grows' h4).trans g4
-    have g2 : Grows ar2 T := (imm_grows' h3).trans g3
-    have g1 : Grows ar1 T := (intern_grows h2).trans g2
-    obtain ⟨hs1, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h1 g1.1
-      (not_overflow_of_grows g1 hovT)
-    obtain ⟨hs2, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h2 g2.1
+  refine ⟨?_, ?_⟩
+  · intro ar ar' a b neg h hg hl
+    unfold certcheck_word.no_ovf at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨no, hno, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨ov, hov, h⟩ := (bind_eq_ok _ _ _).mp h
+    -- no `subst` of the codes: it would reorder the shadowed `h`s
+    simp only [lift, cond_noOvf hi] at hno
+    simp only [lift, cond_ovf hi1] at hov
+    replace hno := Result.ok_injective hno
+    replace hov := Result.ok_injective hov
+    have hnov : no.val = 11 := by rw [← hno]; rfl
+    have hovv : ov.val = 10 := by rw [← hov]; rfl
+    split at h
+    · -- `a - b`: a compare literal
+      rename_i hneg
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨n1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨n2, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [lift] at hi2 hi3
+      replace hi2 := Result.ok_injective hi2
+      replace hi3 := Result.ok_injective hi3
+      have hi2v : i2.val = 11 := by rw [← hi2, ← hno]; rfl
+      have hi3v : i3.val = 10 := by rw [← hi3, ← hov]; rfl
+      have key : ∃ (n : U32) (i : U8) (pol : Bool), (n, pol) ∈ lits.v.val ∧
+          T.nodes.val[n.val]? = some (.SetCC i a b) ∧
+          ((i.val = 11 ∧ pol = true) ∨ (i.val = 10 ∧ pol = false)) := by
+        split at h
+        · rename_i hbt
+          ok_inj h
+          obtain ⟨-, rfl⟩ := h
+          have g1 : Grows ar1 T := (intern_grows h2).trans hg
+          obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h1 g1.1
+            (not_overflow_of_grows g1 hovT)
+          exact ⟨n1, i2, true, lits_has_mem hb1 hbt, hn, .inl ⟨hi2v, rfl⟩⟩
+        · obtain ⟨ok1, hok, h⟩ := (bind_eq_ok _ _ _).mp h
+          ok_inj h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h2 hg.1
+            (not_overflow_of_grows hg hovT)
+          exact ⟨n2, i3, false, lits_has_mem hok rfl, hn, .inr ⟨hi3v, rfl⟩⟩
+      obtain ⟨n, i, pol, hm, hn, hc⟩ := key
+      have hw : (wArena T)[n.val]? = some (.SetCC i a b) := by rw [wArena_get, hn]; rfl
+      refine ⟨?_, fun ll => ?_⟩
+      · rw [if_pos hneg]; exact setCC_noOvf hp hw (hl _ hm) hc
+      · have l := ll _ hm
+        exact ⟨l.kid hw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          l.kid hw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])⟩
+    · -- `a + b`: a flags condition over `Add(a, b)` or `Add(b, a)`
+      rename_i hneg
+      obtain ⟨⟨s1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨⟨s2, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨⟨kn, ar3⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨⟨ko, ar4⟩, h4, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      have g4 : Grows ar4 T := (no_ovf_loop_grows h).trans hg
+      have g3 : Grows ar3 T := (imm_grows' h4).trans g4
+      have g2 : Grows ar2 T := (imm_grows' h3).trans g3
+      have g1 : Grows ar1 T := (intern_grows h2).trans g2
+      obtain ⟨hs1, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h1 g1.1
+        (not_overflow_of_grows g1 hovT)
+      obtain ⟨hs2, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h2 g2.1
+        (not_overflow_of_grows g2 hovT)
+      have hkn : T.nodes.val[kn.val]? = some (.Imm no) :=
+        (BeamcProofs.CertCheck.AddSound.intern_node (n := .Imm no) h3 g3.1
+          (not_overflow_of_grows g3 hovT)).1
+      have hko : T.nodes.val[ko.val]? = some (.Imm ov) :=
+        (BeamcProofs.CertCheck.AddSound.intern_node (n := .Imm ov) h4 g4.1
+          (not_overflow_of_grows g4 hovT)).1
+      obtain ⟨n, s, ci, pol, hm, hs, hc, hn⟩ := no_ovf_loop_found hovT h hg
+      have opq : certcheck_mach.OPQ_FLAGS_COND.val = 61862 := by
+        unfold certcheck_mach.OPQ_FLAGS_COND; rfl
+      have hw : (wArena T)[n.val]? = some (.Opaque certcheck_mach.OPQ_FLAGS_COND ci s) := by
+        rw [wArena_get, hn]
+        simp [ofExtractedLeaf, decodeLeaf, opq, ofExtracted]
+      have hci : ∃ c : U64, (wArena T)[ci.val]? = some (.Imm c) ∧
+          ((c.val = 11 ∧ pol = true) ∨ (c.val = 10 ∧ pol = false)) := by
+        rcases hc with ⟨rfl, hp⟩ | ⟨rfl, hp⟩
+        · exact ⟨no, by rw [wArena_get, hkn]; rfl, .inl ⟨hnov, hp⟩⟩
+        · exact ⟨ov, by rw [wArena_get, hko]; rfl, .inr ⟨hovv, hp⟩⟩
+      obtain ⟨c, hci, hcv⟩ := hci
+      have hadd : ∃ x y : U32, (wArena T)[s.val]? = some (.Add x y) ∧
+          ((x = a ∧ y = b) ∨ (x = b ∧ y = a)) := by
+        rcases hs with rfl | rfl
+        · exact ⟨a, b, by rw [wArena_get, hs1]; rfl, .inl ⟨rfl, rfl⟩⟩
+        · exact ⟨b, a, by rw [wArena_get, hs2]; rfl, .inr ⟨rfl, rfl⟩⟩
+      obtain ⟨x, y, hxy, hab⟩ := hadd
+      have nov := flags_noOvf (hf _ hm) hw opq hci hxy (hl _ hm) hcv
+      refine ⟨?_, fun ll => ?_⟩
+      · rw [if_neg hneg]
+        rcases hab with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact nov
+        · rw [saddOverflow_comm]; exact nov
+      · have l := (ll _ hm).kid hw rfl (c := s) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+        have lx := l.kid hxy rfl (c := x) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+        have ly := l.kid hxy rfl (c := y) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+        rcases hab with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact ⟨lx, ly⟩
+        · exact ⟨ly, lx⟩
+  · intro ar ar' a b h hg hl
+    unfold certcheck_word.no_ovf_mul at h
+    obtain ⟨i, hi, ha1⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [ssa_sym.sym.cond_code] at hi; ok_inj hi; subst hi
+    obtain ⟨cm, hcm, ha2⟩ := (bind_eq_ok _ _ _).mp ha1
+    simp only [lift] at hcm; ok_inj hcm; subst hcm
+    obtain ⟨⟨km, ar1⟩, h0, ha3⟩ := (bind_eq_ok _ _ _).mp ha2
+    obtain ⟨⟨m1, ar2⟩, h1, ha4⟩ := (bind_eq_ok _ _ _).mp ha3
+    obtain ⟨⟨m2, ar3⟩, h2, ha5⟩ := (bind_eq_ok _ _ _).mp ha4
+    obtain ⟨⟨p1, ar4⟩, h3, ha6⟩ := (bind_eq_ok _ _ _).mp ha5
+    obtain ⟨⟨p2, ar5⟩, h4, ha7⟩ := (bind_eq_ok _ _ _).mp ha6
+    obtain ⟨b1, hb1, h8⟩ := (bind_eq_ok _ _ _).mp ha7
+    have g4 : Grows ar4 T := (intern_grows h4).trans (by
+      split at h8
+      · ok_inj h8; exact h8.2 ▸ hg
+      · obtain ⟨_, -, h9⟩ := (bind_eq_ok _ _ _).mp h8
+        ok_inj h9; exact h9.2 ▸ hg)
+    have g3 : Grows ar3 T := (intern_grows h3).trans g4
+    have g2 : Grows ar2 T := (intern_grows h2).trans g3
+    have g1 : Grows ar1 T := (intern_grows h1).trans g2
+    have hkm : T.nodes.val[km.val]? = some (.Imm 12#u64) := by
+      unfold ssa_sym.sym.Arena.imm at h0
+      have hn := (BeamcProofs.CertCheck.AddSound.intern_node h0 g1.1
+        (not_overflow_of_grows g1 hovT)).1
+      have : UScalar.cast .U64 12#u8 = 12#u64 := by apply UScalar.eq_of_val_eq; decide
+      rwa [this] at hn
+    obtain ⟨hm1, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h1 g2.1
       (not_overflow_of_grows g2 hovT)
-    have hkn : T.nodes.val[kn.val]? = some (.Imm no) :=
-      (BeamcProofs.CertCheck.AddSound.intern_node (n := .Imm no) h3 g3.1
-        (not_overflow_of_grows g3 hovT)).1
-    have hko : T.nodes.val[ko.val]? = some (.Imm ov) :=
-      (BeamcProofs.CertCheck.AddSound.intern_node (n := .Imm ov) h4 g4.1
-        (not_overflow_of_grows g4 hovT)).1
-    obtain ⟨n, s, ci, pol, hm, hs, hc, hn⟩ := no_ovf_loop_found hovT h hg
+    obtain ⟨hm2, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h2 g3.1
+      (not_overflow_of_grows g3 hovT)
+    have key : ∃ (n s : U32), (n, false) ∈ lits.v.val ∧ (s = m1 ∨ s = m2) ∧
+        T.nodes.val[n.val]? = some (.Opaque certcheck_mach.OPQ_FLAGS_COND km s) := by
+      split at h8
+      · rename_i hbt
+        ok_inj h8; obtain ⟨-, rfl⟩ := h8
+        obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h3 g4.1
+          (not_overflow_of_grows g4 hovT)
+        exact ⟨p1, m1, lits_has_mem hb1 hbt, .inl rfl, hn⟩
+      · obtain ⟨b2, hb2, h9⟩ := (bind_eq_ok _ _ _).mp h8
+        ok_inj h9; obtain ⟨rfl, rfl⟩ := h9
+        obtain ⟨hn, -, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node h4 hg.1
+          (not_overflow_of_grows hg hovT)
+        exact ⟨p2, m2, lits_has_mem hb2 rfl, .inr rfl, hn⟩
+    obtain ⟨n, s, hm, hs, hn⟩ := key
     have opq : certcheck_mach.OPQ_FLAGS_COND.val = 61862 := by
       unfold certcheck_mach.OPQ_FLAGS_COND; rfl
-    have hw : (wArena T)[n.val]? = some (.Opaque certcheck_mach.OPQ_FLAGS_COND ci s) := by
-      rw [wArena_get, hn]
-      simp [ofExtractedLeaf, decodeLeaf, opq, ofExtracted]
-    have hci : ∃ c : U64, (wArena T)[ci.val]? = some (.Imm c) ∧
-        ((c.val = 11 ∧ pol = true) ∨ (c.val = 10 ∧ pol = false)) := by
-      rcases hc with ⟨rfl, hp⟩ | ⟨rfl, hp⟩
-      · exact ⟨no, by rw [wArena_get, hkn]; rfl, .inl ⟨hnov, hp⟩⟩
-      · exact ⟨ov, by rw [wArena_get, hko]; rfl, .inr ⟨hovv, hp⟩⟩
-    obtain ⟨c, hci, hcv⟩ := hci
-    have hadd : ∃ x y : U32, (wArena T)[s.val]? = some (.Add x y) ∧
+    have hw : (wArena T)[n.val]? = some (.Opaque certcheck_mach.OPQ_FLAGS_COND km s) := by
+      rw [wArena_get, hn]; simp [ofExtractedLeaf, decodeLeaf, opq, ofExtracted]
+    have hkm' : (wArena T)[km.val]? = some (.Imm 12#u64) := by rw [wArena_get, hkm]; rfl
+    have hmul : ∃ x y : U32, (wArena T)[s.val]? = some (.Mul x y) ∧
         ((x = a ∧ y = b) ∨ (x = b ∧ y = a)) := by
       rcases hs with rfl | rfl
-      · exact ⟨a, b, by rw [wArena_get, hs1]; rfl, .inl ⟨rfl, rfl⟩⟩
-      · exact ⟨b, a, by rw [wArena_get, hs2]; rfl, .inr ⟨rfl, rfl⟩⟩
-    obtain ⟨x, y, hxy, hab⟩ := hadd
-    have nov := flags_noOvf (hf _ hm) hw opq hci hxy (hl _ hm) hcv
+      · exact ⟨a, b, by rw [wArena_get, hm1]; rfl, .inl ⟨rfl, rfl⟩⟩
+      · exact ⟨b, a, by rw [wArena_get, hm2]; rfl, .inr ⟨rfl, rfl⟩⟩
+    obtain ⟨x, y, hxy, hab⟩ := hmul
+    have nov := flags_noOvfMul (hf _ hm) hw opq hkm' hxy (hl _ hm) rfl
     refine ⟨?_, fun ll => ?_⟩
-    · rw [if_neg hneg]
-      rcases hab with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rcases hab with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · exact nov
-      · rw [saddOverflow_comm]; exact nov
+      · rw [mulOverflow64_comm]; exact nov
     · have l := (ll _ hm).kid hw rfl (c := s) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
       have lx := l.kid hxy rfl (c := x) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
       have ly := l.kid hxy rfl (c := y) (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])

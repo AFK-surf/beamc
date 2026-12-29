@@ -24,7 +24,7 @@ none at those codes).
 namespace BeamcProofs.CertCheck.Extend
 
 open Aeneas.Std
-open BeamcProofs.Sim (shiftVal cmpCond boolWord)
+open BeamcProofs.Sim (shiftVal cmpCond boolWord mulOverflow64)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.EvalStable
@@ -41,13 +41,14 @@ section
 variable (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
   (fv : Nat → BitVec 64) (flv : Nat → FlagState)
 
-/-- The flag state of node `x` under the words `g`: the old one below `n0`, a compare's or an
-addition's from its operands, else the caller's. -/
+/-- The flag state of node `x` under the words `g`: the old one below `n0`, a compare's, an
+addition's, or a multiply's from its operands, else the caller's. -/
 def phiOf (g : Nat → BitVec 64) (x : Nat) : FlagState :=
   if x < n0 then φ x else
   match A[x]? with
   | some (.Sub p q) => (some (g (u p), g (u q)), none)
   | some (.Add p q) => (none, some (.add (g (u p)) (g (u q))))
+  | some (.Mul p q) => (none, some (.mul (mulOverflow64 (g (u p)) (g (u q)))))
   | _ => flv x
 
 /-- An opaque node's word when no uninterpreted operation applies: the narrow load, the flags
@@ -63,7 +64,7 @@ def opqVal (g : Nat → BitVec 64) (dflt : BitVec 64) (k a b : U32) : BitVec 64 
   else if k.val = 61862 then
     match A[u a]? with
     | some (.Imm c) =>
-      if c.val ≤ 11 then
+      if c.val ≤ 12 then
         match condOfCode c.val with
         | some cond => optWord ((phiOf A n0 φ flv g (u b)).condition cond)
         | none => dflt
@@ -496,7 +497,7 @@ theorem extend_flagsVal (wf : Arena.WF A) (opq : OpqFree E) {old : WArena} (pre 
     rw [← old_at pre (by omega)]; exact hw
   have kid : ∀ {c i : Nat}, c < i → i < n0 → ρx A n0 E ρ φ fv flv c = ρ c :=
     fun hc hi => ρx_old (lt_trans hc hi)
-  refine ⟨fun fl p q hw => ?_, fun fl p q hw => ?_, fun i k ci fl c cond hw hk hci hc11 hcond => ?_⟩
+  refine ⟨fun fl p q hw => ?_, fun fl p q hw => ?_, fun fl p q hw => ?_, fun i k ci fl c cond hw hk hci hc11 hcond => ?_⟩
   · have hc := wf fl _ hw
     by_cases hi : fl < n0
     · rw [φx_old hi, kid hc.1 hi, kid hc.2 hi]; exact fvl.sub fl p q (oldN hw hi)
@@ -504,6 +505,10 @@ theorem extend_flagsVal (wf : Arena.WF A) (opq : OpqFree E) {old : WArena} (pre 
   · have hc := wf fl _ hw
     by_cases hi : fl < n0
     · rw [φx_old hi, kid hc.1 hi, kid hc.2 hi]; exact fvl.add fl p q (oldN hw hi)
+    · unfold φx phiOf; rw [if_neg hi, hw]
+  · have hc := wf fl _ hw
+    by_cases hi : fl < n0
+    · rw [φx_old hi, kid hc.1 hi, kid hc.2 hi]; exact fvl.mul fl p q (oldN hw hi)
     · unfold φx phiOf; rw [if_neg hi, hw]
   · have hc := wf i _ hw
     by_cases hi : i < n0

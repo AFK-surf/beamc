@@ -135,10 +135,10 @@ theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
       exact hc.hm.flags hne'
     · obtain ⟨-, hx0, k, hk⟩ := af.2.2 hf
       rw [freshF _ k hx0 hk]
-      show R.flagState.Equiv (moveFlags R st st1 st1.flags.val)
+      show R.CondEquiv (moveFlags R st st1 st1.flags.val)
       unfold moveFlags
       rw [if_pos ⟨hf, rfl⟩]
-      exact fun c => rfl
+      exact fun c => R.condition_eq_all c
   · obtain ⟨M, hM, hmem⟩ := hc.hm.mem
     refine ⟨M, by rw [step_]; exact hM, ?_⟩
     rw [hmem, stmem, memOld]
@@ -231,10 +231,21 @@ theorem opaqueFlagsCond_add {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
     (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
-    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
+    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h12 : c.val ≤ 12)
     (hcc : condOfCode c.val = some cond) (hfl : (wArena ar)[u fl]? = some (.Add p q)) :
     ρ i = optWord ((BeamcProofs.Sim.FlagSrc.add (ρ (u p)) (ρ (u q))).condition cond) := by
-  rw [hc.fv.cond i k ci fl c cond hi hk hci h11 hcc, hc.fv.add _ p q hfl]
+  rw [hc.fv.cond i k ci fl c cond hi hk hci h12 hcc, hc.fv.add _ p q hfl]
+  rfl
+
+/-- `OpaqueFlagsCond` over a multiply's flags: the multiply overflow condition. -/
+theorem opaqueFlagsCond_mul {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
+    {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
+    (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
+    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h12 : c.val ≤ 12)
+    (hcc : condOfCode c.val = some cond) (hfl : (wArena ar)[u fl]? = some (.Mul p q)) :
+    ρ i = optWord ((BeamcProofs.Sim.FlagSrc.mul (BeamcProofs.Sim.mulOverflow64 (ρ (u p)) (ρ (u q)))).condition cond) := by
+  rw [hc.fv.cond i k ci fl c cond hi hk hci h12 hcc, hc.fv.mul _ p q hfl]
   rfl
 
 /-- `OpaqueFlagsCond` over a compare's flags: the compare's condition. -/
@@ -242,10 +253,10 @@ theorem opaqueFlagsCond_sub {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
     {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
     (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
-    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
+    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h12 : c.val ≤ 12)
     (hcc : condOfCode c.val = some cond) (hfl : (wArena ar)[u fl]? = some (.Sub p q)) :
     ρ i = optWord (cmpCond cond (ρ (u p)) (ρ (u q))) := by
-  rw [hc.fv.cond i k ci fl c cond hi hk hci h11 hcc]
+  rw [hc.fv.cond i k ci fl c cond hi hk hci h12 hcc]
   unfold FlagState.condition
   rw [hc.fv.sub _ p q hfl]
 

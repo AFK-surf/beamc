@@ -84,7 +84,7 @@ theorem good_word {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R
 theorem good_flags {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R ar st x r)
     (mt : MachTree (wArena ar) x.val) (fl : isFlagsLeaf ((wArena ar)[x.val]?) = true)
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ) :
-    R.flagState.Equiv (φ r.val) := by
+    R.CondEquiv (φ r.val) := by
   have := g.2 mt E ρ φ hc
   unfold GoodV at this
   rw [if_pos fl] at this
@@ -380,6 +380,9 @@ theorem cond_ok {c : Nat} {cond : beamc_core.mach.Cond} (hc : c ≤ 11)
 theorem cond_some {c : Nat} (hc : c ≤ 11) : ∃ cond, condOfCode c = some cond := by
   interval_cases c <;> simp [condOfCode]
 
+theorem cond_some12 {c : Nat} (hc : c ≤ 12) : ∃ cond, condOfCode c = some cond := by
+  interval_cases c <;> simp [condOfCode]
+
 /-! ## `rebuild_sound` -/
 
 open BeamcProofs.CertCheck.AddSound (add_sound alu_sound intern_grows aluW sgn Grows) in
@@ -648,17 +651,16 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         have common : ∀ ar1 : Arena, Grows ar ar1 → ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ →
             MachTree (wArena ar1) top.val → (∀ p ∈ memo.val, Good R ar st p.1 p.2) →
             KidsDone ar memo top →
-            ∃ cond, condOfCode c.val = some cond ∧ c.val ≤ 11 ∧ R.flagState.Equiv (φ fl.val) ∧
-              evalC (wArena ar1) E ρ R top.val = optWord (R.condition cond) ∧
-              cond ≠ .MulOvf := by
+            ∃ cond, condOfCode c.val = some cond ∧ c.val ≤ 12 ∧ R.CondEquiv (φ fl.val) ∧
+              evalC (wArena ar1) E ρ R top.val = optWord (R.condition cond) := by
           intro ar1 g _ E ρ φ hc mt hgood kd
           have hw1 : (wArena ar1)[top.val]? = some (.SetCC c a b) := by
             rw [wArena_getElem?_of_lt g.1 hlt, hw]; rfl
-          obtain ⟨w', hw', hal, -, hklt, hkmt⟩ := machTree_inv mt
+          obtain ⟨w', hw', hal, hfp, hklt, hkmt⟩ := machTree_inv mt
           rw [hw1] at hw'
           cases hw'
-          have hc11 : c.val ≤ 11 := by simpa [allowedW] using hal
-          obtain ⟨cond, hcond⟩ := cond_some hc11
+          have hc12 : c.val ≤ 12 := by simpa [allowedW] using hal
+          obtain ⟨cond, hcond⟩ := cond_some12 hc12
           have ha : a ∈ kidsW (.SetCC c a b) := by simp [kidsW]
           have topSmall : top.val < 4294967295 := by
             have h1 := hc.small
@@ -672,8 +674,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
             (flags_leaf_iff ar1 a.val).mpr (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hA)
           have flb : isFlagsLeaf ((wArena ar1)[b.val]?) = true :=
             (flags_leaf_iff ar1 b.val).mpr (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hB)
-          refine ⟨cond, hcond, hc11, good_flags ga (hkmt a ha) fla hc, ?_,
-            (cond_ok hc11 hcond).1⟩
+          refine ⟨cond, hcond, hc12, good_flags ga (hkmt a ha) fla hc, ?_⟩
           unfold evalC
           simp only [evalW]
           rw [hw1]
@@ -681,28 +682,66 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         by_cases hsub : ∃ p q, n3 = .Sub p q
         · obtain ⟨p, q, rfl⟩ := hsub
           try dsimp only at h
-          obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
-          okv h
-          have g := intern_grows hint
-          refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
-            fun mt {_} E ρ φ hc => ?_⟩⟩
-          obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar1 g E ρ φ hc mt hgood kd
-          unfold GoodV
-          rw [wArena_getElem?_of_lt g.1 hlt, hw, if_neg (by simp [isFlagsLeaf, ofExtracted]), hev,
-            R.condition_eq cond hne, hflag cond]
-          have hsubW : (wArena ar1)[fl.val]? = some (.Sub p q) := by
-            have := BeamcProofs.CertCheck.PathValBridge.w_of
-              (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hn3')
-            simpa [ofExtractedLeaf, decodeLeaf, ofExtracted] using this
-          have h1 := hc.fv.sub fl.val p q hsubW
-          obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
-          have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
-          simp only [ofExtractedLeaf, decodeLeaf, Option.getD, ofExtracted] at hx
-          obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (ρ (u p)) (ρ (u q))
-          rw [hc.pv.setCC x1.val c p q cond r0 hx hcond hr0]
-          unfold FlagState.condition
-          rw [h1]
-          simp [hr0, optWord]
+          split at h
+          · rename_i hc11b
+            have hc11 : c.val ≤ 11 := by simpa using hc11b
+            obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+            okv h
+            have g := intern_grows hint
+            refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
+              fun mt {_} E ρ φ hc => ?_⟩⟩
+            obtain ⟨cond, hcond, hc12, hflag, hev⟩ := common ar1 g E ρ φ hc mt hgood kd
+            unfold GoodV
+            rw [wArena_getElem?_of_lt g.1 hlt, hw, if_neg (by simp [isFlagsLeaf, ofExtracted]), hev,
+              hflag cond]
+            have hsubW : (wArena ar1)[fl.val]? = some (.Sub p q) := by
+              have := BeamcProofs.CertCheck.PathValBridge.w_of
+                (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hn3')
+              simpa [ofExtractedLeaf, decodeLeaf, ofExtracted] using this
+            have h1 := hc.fv.sub fl.val p q hsubW
+            obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
+            have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
+            simp only [ofExtractedLeaf, decodeLeaf, Option.getD, ofExtracted] at hx
+            obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (ρ (u p)) (ρ (u q))
+            rw [hc.pv.setCC x1.val c p q cond r0 hx hcond hr0]
+            unfold FlagState.condition
+            rw [h1]
+            simp [hr0, optWord]
+          · obtain ⟨ci0, hci0, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨ci, ar1, himm, h⟩ := bind2 h
+            obtain ⟨x1, ar2, hint, h⟩ := bind2 h
+            okv h
+            have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
+            have g2 := intern_grows hint
+            have g : Grows ar ar2 := ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
+            refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
+              fun mt {_} E ρ φ hc => ?_⟩⟩
+            obtain ⟨cond, hcond, hc12, hflag, hev⟩ := common ar2 g E ρ φ hc mt hgood kd
+            unfold GoodV
+            rw [wArena_getElem?_of_lt g.1 hlt, hw,
+              if_neg (by simp [isFlagsLeaf, ofExtracted]), hev, hflag cond]
+            have hciv : ci0.val = c.val := by
+              have e := Result.ok_injective hci0
+              rw [← e]
+              exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+            have hci : (wArena ar2)[ci.val]? = some (.Imm ci0) := by
+              unfold ssa_sym.sym.Arena.imm at himm
+              obtain ⟨-, -, hn1⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok himm
+              have ho1 : ar1.overflow = false := by
+                cases e : ar1.overflow
+                · rfl
+                · have := g2.2 e; rw [hc.noOvf] at this; cases this
+              have := BeamcProofs.CertCheck.PathValBridge.w_of
+                (BeamcProofs.CertCheck.AddSound.prefix_getElem? g2.1 (hn1 ho1))
+              simpa [ofExtractedLeaf, decodeLeaf, ofExtracted] using this
+            obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
+            have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
+            have hx' : (wArena ar2)[x1.val]? =
+                some (.Opaque certcheck_mach.OPQ_FLAGS_COND ci fl) := by
+              rw [hx]
+              simp [ofExtractedLeaf, decodeLeaf, ofExtracted, certcheck_mach.OPQ_FLAGS_COND]
+            exact hc.fv.cond x1.val _ ci fl _ cond hx' (by unfold certcheck_mach.OPQ_FLAGS_COND; rfl) hci (by omega)
+              (by rw [hciv]; exact hcond)
         · split at h
           all_goals first
             | (exfalso; exact hsub ⟨_, _, by assumption⟩)
@@ -717,10 +756,10 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
                have g : Grows ar ar2 := ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
                refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
                  fun mt {_} E ρ φ hc => ?_⟩⟩
-               obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar2 g E ρ φ hc mt hgood kd
+               obtain ⟨cond, hcond, hc12, hflag, hev⟩ := common ar2 g E ρ φ hc mt hgood kd
                unfold GoodV
                rw [wArena_getElem?_of_lt g.1 hlt, hw,
-                 if_neg (by simp [isFlagsLeaf, ofExtracted]), hev, R.condition_eq cond hne, hflag cond]
+                 if_neg (by simp [isFlagsLeaf, ofExtracted]), hev, hflag cond]
                have hciv : ci0.val = c.val := by
                  have e := Result.ok_injective hci0
                  rw [← e]
@@ -751,39 +790,57 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         okv h
         have g := intern_grows hint
         have hfF := faF (by cases fa <;> simp_all)
-        refine ⟨step_of_grows g, fun _ hgood kd =>
-          binop_good (f := fun x y => match condOfCode c.val with
-            | some cond => (match cmpCond cond x y with | some r => boolWord r | none => 0)
-            | none => 0) hgood kd hn rfl hw rfl ?_ rfl ?_ hi hi1 (step_of_grows g) ?_⟩
-        · intro hal hbl hf
-          have hf' : isFlagsLeaf (wArena ar1)[a.val]? = isFlagsLeaf (wArena ar1)[b.val]? := hf
-          have ea := wArena_getElem?_of_lt g.1 (by omega : a.val < ar.nodes.val.length)
-          have eb := wArena_getElem?_of_lt g.1 (by omega : b.val < ar.nodes.val.length)
-          cases hfa' : isFlagsLeaf (wArena ar1)[a.val]?
-          · exact ⟨rfl, by rw [← hf', hfa']⟩
-          · exfalso
-            apply hfF
-            have hfb' : isFlagsLeaf (wArena ar1)[b.val]? = true := by rw [← hf', hfa']
-            rw [ea] at hfa'
-            rw [eb] at hfb'
+        refine ⟨step_of_grows g, fun _ hgood kd => ?_⟩
+        refine ⟨lt_of_lt_of_le hlt g.1.length_le, fun mt {_} E ρ φ hc => ?_⟩
+        have hw1 : (wArena ar1)[top.val]? = some (.SetCC c a b) := by
+          rw [wArena_getElem?_of_lt g.1 hlt, hw]; rfl
+        unfold GoodV
+        rw [hw1, if_neg (by simp [isFlagsLeaf, ofExtracted])]
+        obtain ⟨w', hw', hal, hfp, hklt, hkmt⟩ := machTree_inv mt
+        rw [hw1] at hw'
+        cases hw'
+        have ha : a ∈ kidsW (.SetCC c a b) := by simp [kidsW]
+        have hb : b ∈ kidsW (.SetCC c a b) := by simp [kidsW]
+        have halt : a.val < ar.nodes.val.length := lt_trans (hklt a ha) hlt
+        have hblt : b.val < ar.nodes.val.length := lt_trans (hklt b hb) hlt
+        have nfa : isFlagsLeaf (wArena ar1)[a.val]? = false := by
+          rw [wArena_getElem?_of_lt g.1 halt]
+          cases hfa' : isFlagsLeaf (wArena ar)[a.val]?
+          · rfl
+          · exfalso; apply hfF
+            have hfb' : isFlagsLeaf (wArena ar1)[b.val]? = true := by
+              rw [← hfp.1, wArena_getElem?_of_lt g.1 halt, hfa']
+            rw [wArena_getElem?_of_lt g.1 hblt] at hfb'
             exact ⟨(flags_leaf_iff ar a.val).mp hfa', (flags_leaf_iff ar b.val).mp hfb'⟩
-        · intro A E ρ g' nfa nfb hal
-          have hc11 : c.val ≤ 11 := by simpa [allowedW, ofExtracted] using hal
-          obtain ⟨cond, hcond⟩ := cond_some hc11
-          obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (g' a.val) (g' b.val)
-          simp only [evalNode, ofExtracted, hcond, u, nfa, nfb]
-          simp [hr0]
-        · intro _ E ρ φ hc hal
-          have hc11 : c.val ≤ 11 := by simpa [allowedW, ofExtracted] using hal
-          obtain ⟨cond, hcond⟩ := cond_some hc11
-          obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
-          have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
-          simp only [ofExtractedLeaf, decodeLeaf, Option.getD, ofExtracted] at hx
-          obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (ρ (u i)) (ρ (u i1))
-          rw [hc.pv.setCC x1.val c i i1 cond r0 hx hcond hr0]
-          simp only [hcond]
-          simp [u] at hr0
-          simp [hr0]
+        have nfb : isFlagsLeaf (wArena ar1)[b.val]? = false := by
+          rw [← hfp.1, nfa]
+        have hc11 : c.val ≤ 11 := hfp.2 nfa
+        obtain ⟨cond, hcond⟩ := cond_some hc11
+        obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (ρ i.val) (ρ i1.val)
+        have topSmall : top.val < 4294967295 := by
+          have h1 := hc.small; have h2 := g.1.length_le; omega
+        have hane : a ≠ ssa_sym.sym.NONE := fun e => by
+          have := hklt a ha; rw [e, none_val] at this; omega
+        have hbne : b ≠ ssa_sym.sym.NONE := fun e => by
+          have := hklt b hb; rw [e, none_val] at this; omega
+        have ga := kid_good (k := 0) (by simp [Array.make]) hgood kd hn rfl hane hi (step_of_grows g)
+        have gb := kid_good (k := 1) (by simp [Array.make]) hgood kd hn rfl hbne hi1 (step_of_grows g)
+        have wa := good_word ga (hkmt a ha) nfa hc
+        have wb := good_word gb (hkmt b hb) nfb hc
+        obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
+        have hx := BeamcProofs.CertCheck.PathValBridge.w_of (hnode hc.noOvf)
+        simp only [ofExtractedLeaf, decodeLeaf, Option.getD, ofExtracted] at hx
+        rw [hc.pv.setCC x1.val c i i1 cond r0 hx hcond hr0]
+        unfold evalC
+        simp only [evalW]
+        rw [hw1]
+        simp only [evalNode, ofExtracted, hcond, u, nfa, nfb, Bool.false_eq_true, and_self, ↓reduceIte]
+        have hwa : evalW (wArena ar1) E ρ R top.val a.val = ρ i.val :=
+          (evalW_stable (List.prefix_refl _) (hkmt a ha) top.val (hklt a ha)).trans wa.symm
+        have hwb : evalW (wArena ar1) E ρ R top.val b.val = ρ i1.val :=
+          (evalW_stable (List.prefix_refl _) (hkmt b hb) top.val (hklt b hb)).trans wb.symm
+        rw [hwa, hwb]
+        simp [hr0]
     all_goals
       try dsimp only at h
       okc h

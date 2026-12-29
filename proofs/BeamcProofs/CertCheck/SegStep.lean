@@ -241,10 +241,10 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
         exact hc.hm.flags hne'
       · obtain ⟨-, hx0, k, hk⟩ := af.2.2 hf
         rw [freshF _ k hx0 hk]
-        show R.flagState.Equiv (freshFlags R R' st st1 ws.val vals.val st1.flags.val)
+        show R.CondEquiv (freshFlags R R' st st1 ws.val vals.val st1.flags.val)
         unfold freshFlags
         rw [if_pos ⟨hf, rfl⟩]
-        exact fun c => rfl
+        exact fun c => R.condition_eq_all c
     · obtain ⟨M, hM, hmem⟩ := hc.hm.mem
       refine ⟨M, by rw [step_]; exact hM, ?_⟩
       rw [hmem, stmem, memOld]
@@ -386,10 +386,10 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
       · -- a flags clobber: the flag state after the step
         obtain ⟨⟨hx0, kk, hkk⟩, -, nfl⟩ := hcl hval noOvf
         rw [freshF _ kk hx0 hkk]
-        show R'.flagState.Equiv (freshFlags R R' st st1 ws.val vals.val vals.val[k].val)
+        show R'.CondEquiv (freshFlags R R' st st1 ws.val vals.val vals.val[k].val)
         unfold freshFlags
         rw [if_neg (fun ⟨_, h2⟩ => nfl h2), if_pos ⟨k, hkw, hkf, hval, by rw [List.getD_eq_getElem]⟩]
-        exact fun c => rfl
+        exact fun c => R'.condition_eq_all c
       · have lw : LastWrite ws.val .Flags ws.val[k].val.val :=
           ⟨k, hkw, hkf, rfl, fun e => hval (UScalar.eq_of_val_eq (by rw [e, none_val]; rfl)),
             fun k' hk' hlt => hlast k' hk' hlt (by omega)⟩
@@ -399,7 +399,8 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
         set n := ws.val[k].val
         set v := vals.val[k]
         rcases hloc hval with ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ |
-            ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ | ⟨n1, hn, ns, na, gn⟩
+            ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ | ⟨a, b, x, y, hn, hv, hx, hy, ga, gb⟩ |
+            ⟨n1, hn, ns, na, nm, gn⟩
         · -- a compare
           have hnA : (wArena ar')[n.val]? = some (.Sub a b) := wArena_plain hn (by simp [decodeLeaf])
           have hvA : (wArena ar')[v.val]? = some (.Sub x y) :=
@@ -421,8 +422,9 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
             intro c
             unfold FlagState.condition
             rw [h1]
-            simp only [Reads.flagState, hfl, wa, wb, evalC, ex1, ex2, u]
+            cases c <;> simp only [Reads.condition, BeamcProofs.Sim.cmpCond, hfl, hm, wa, wb, evalC, ex1, ex2, u]
           | add hn' => rw [hw0] at hn'; cases hn'
+          | mul hn' => rw [hw0] at hn'; cases hn'
           | same hn' => rw [hw0] at hn'; cases hn'
           | clobber hn' => rw [hw0] at hn'; cases hn'
         · -- an addition
@@ -445,8 +447,34 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
             have ex2 := wordAt b y gb mb fb
             intro c
             rw [h1]
-            simp only [Reads.flagState, hfl, hx', wa, wb, evalC, ex1, ex2, u]
+            cases c <;> simp only [Reads.condition, FlagState.condition, BeamcProofs.Sim.FlagSrc.condition, hfl, hx', hm, wa, wb, evalC, ex1, ex2, u, Option.bind_some]
           | cmp hn' => rw [hw0] at hn'; cases hn'
+          | mul hn' => rw [hw0] at hn'; cases hn'
+          | same hn' => rw [hw0] at hn'; cases hn'
+          | clobber hn' => rw [hw0] at hn'; cases hn'
+        · -- a multiply
+          have hnA : (wArena ar')[n.val]? = some (.Mul a b) := wArena_plain hn (by simp [decodeLeaf])
+          have hvA : (wArena ar')[v.val]? = some (.Mul x y) :=
+            wArena_plain (hv noOvf) (by simp [decodeLeaf])
+          obtain ⟨w0, hw0, -, hfp, hklt, hkmt⟩ := machTree_inv' mt
+          have e0 : w0 = .Mul a b := by
+            rw [prefix_getElem? preW hw0] at hnA; exact Option.some.inj hnA
+          subst e0
+          cases fw with
+          | mul hn' ha hb hfl hx' hm =>
+            rw [hw0] at hn'; cases hn'
+            have ma := hkmt a (by simp [kidsW]); have mb := hkmt b (by simp [kidsW])
+            have fa := hfp a (by simp [kidsW]); have fb := hfp b (by simp [kidsW])
+            have wa := DenoteEval.denote_eval hc.pv ha ma
+            have wb := DenoteEval.denote_eval hc.pv hb mb
+            have h1 := fv'.mul v.val x y hvA
+            have ex1 := wordAt a x ga ma fa
+            have ex2 := wordAt b y gb mb fb
+            intro c
+            rw [h1]
+            cases c <;> simp only [Reads.condition, FlagState.condition, BeamcProofs.Sim.FlagSrc.condition, hfl, hx', hm, wa, wb, evalC, ex1, ex2, u, Option.bind_some, Option.bind_none]
+          | cmp hn' => rw [hw0] at hn'; cases hn'
+          | add hn' => rw [hw0] at hn'; cases hn'
           | same hn' => rw [hw0] at hn'; cases hn'
           | clobber hn' => rw [hw0] at hn'; cases hn'
         · -- the flags leaf (or nothing else: `FLAGS-VAL-NOT-FRESH`)
@@ -458,16 +486,17 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
             have := good_flags gn (MachTree.mono preW mt) fl coh1
             intro c
             rw [← this c]
-            simp only [Reads.flagState, hfl, hx']
+            cases c <;> simp only [Reads.condition, hfl, hx', hm]
           | cmp hn' =>
             have h1 := prefix_getElem? preW hn'
             rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn] at h1
             simp only [Option.map_some, Option.some.injEq] at h1
             cases n1 <;> (try simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, Option.getD_none,
-              Option.getD_some, reduceCtorEq] at h1) <;>
+              reduceCtorEq] at h1) <;>
               first
                 | exact absurd rfl (ns _ _)
                 | exact absurd rfl (na _ _)
+                | exact absurd rfl (nm _ _)
                 | (split_ifs at h1 <;> simp at h1)
                 | skip
           | add hn' =>
@@ -475,10 +504,23 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
             rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn] at h1
             simp only [Option.map_some, Option.some.injEq] at h1
             cases n1 <;> (try simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, Option.getD_none,
-              Option.getD_some, reduceCtorEq] at h1) <;>
+              reduceCtorEq] at h1) <;>
               first
                 | exact absurd rfl (ns _ _)
                 | exact absurd rfl (na _ _)
+                | exact absurd rfl (nm _ _)
+                | (split_ifs at h1 <;> simp at h1)
+                | skip
+          | mul hn' =>
+            have h1 := prefix_getElem? preW hn'
+            rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn] at h1
+            simp only [Option.map_some, Option.some.injEq] at h1
+            cases n1 <;> (try simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, Option.getD_none,
+              reduceCtorEq] at h1) <;>
+              first
+                | exact absurd rfl (ns _ _)
+                | exact absurd rfl (na _ _)
+                | exact absurd rfl (nm _ _)
                 | (split_ifs at h1 <;> simp at h1)
                 | skip
           | clobber hn' => exact absurd hn' (nfr k hkw hkf hval _)
@@ -486,9 +528,10 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
         intro w hw hl
         obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
         exact hno k hk (by omega) hl
-      rw [eff.flagsK nw, hf]
-      rw [hf] at hne
-      exact coh1.hm.flags hne
+      rw [hf] at hne ⊢
+      intro c
+      rw [R'.condition_eq_all c, eff.flagsK nw, ← R.condition_eq_all c]
+      exact coh1.hm.flags hne c
   case mem =>
     obtain ⟨M, hM, hmem⟩ := hc.hm.mem
     refine ⟨M, by rw [hep.1, step_]; exact hM, ?_⟩

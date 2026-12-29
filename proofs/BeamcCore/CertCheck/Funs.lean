@@ -20693,6 +20693,31 @@ def certcheck_word.Lits.has
 @[global_simps, irreducible]
 def certcheck_mach.OPQ_FLAGS_COND : Std.U32 := 61862#u32
 
+/-- [beamc_core::certcheck_word::no_ovf_mul]:
+    Source: 'crates/beamc-core/src/certcheck_word.rs'
+    Visibility: public -/
+def certcheck_word.no_ovf_mul
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (lits : certcheck_word.Lits) (a : Std.U32)
+  (b : Std.U32) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.MulOvf
+  let i1 ← lift (UScalar.cast .U64 i)
+  let (km, ar1) ← ssa_sym.sym.Arena.imm ar i1
+  let (m1, ar2) ← ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Mul a b)
+  let (m2, ar3) ← ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Mul b a)
+  let (p1, ar4) ←
+    ssa_sym.sym.Arena.intern ar3 (BeamcCore.Opt.ssa_sym.sym.Node.Opaque
+      certcheck_mach.OPQ_FLAGS_COND km m1)
+  let (p2, ar5) ←
+    ssa_sym.sym.Arena.intern ar4 (BeamcCore.Opt.ssa_sym.sym.Node.Opaque
+      certcheck_mach.OPQ_FLAGS_COND km m2)
+  let b1 ← certcheck_word.Lits.has lits p1 false
+  if b1
+  then ok (true, ar5)
+  else let b2 ← certcheck_word.Lits.has lits p2 false
+       ok (b2, ar5)
+
 /-- [beamc_core::certcheck_word::no_ovf]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_word.rs'
     Visibility: public -/
@@ -21169,200 +21194,306 @@ def certcheck_word.row
           if op = ssa_sym.ssa.OP_SUB_I64_WRAP
           then ssa_sym.sym.Arena.add ar a b true
           else
-            if op = ssa_sym.ssa.OP_ADD_TERM
-            then
-              let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
-              let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
-              let (b1, ar3) ← certcheck_word.is_small ar2 lits a
-              if b1
-              then
-                let (b2, ar4) ← certcheck_word.is_small ar3 lits b
-                if b2
-                then
-                  if op = ssa_sym.ssa.OP_ADD_TERM
-                  then
-                    let (b3, ar5) ←
-                      certcheck_word.no_ovf ar4 lits a b15 false
-                    if b3
-                    then ssa_sym.sym.Arena.add ar5 a b15 false
-                    else ok (ssa_sym.sym.NONE, ar5)
-                  else
-                    let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 true
-                    if b3
-                    then ssa_sym.sym.Arena.add ar5 a b15 true
-                    else ok (ssa_sym.sym.NONE, ar5)
-                else ok (ssa_sym.sym.NONE, ar4)
-              else ok (ssa_sym.sym.NONE, ar3)
+            if op = ssa_sym.ssa.OP_MUL_I64
+            then ssa_sym.sym.Arena.alu ar beamc_core.mach.AluOp.Mul a b
             else
-              if op = ssa_sym.ssa.OP_SUB_TERM
-              then
-                let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
-                let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
-                let (b1, ar3) ← certcheck_word.is_small ar2 lits a
-                if b1
-                then
-                  let (b2, ar4) ← certcheck_word.is_small ar3 lits b
-                  if b2
-                  then
-                    if op = ssa_sym.ssa.OP_ADD_TERM
-                    then
-                      let (b3, ar5) ←
-                        certcheck_word.no_ovf ar4 lits a b15 false
-                      if b3
-                      then ssa_sym.sym.Arena.add ar5 a b15 false
-                      else ok (ssa_sym.sym.NONE, ar5)
-                    else
-                      let (b3, ar5) ←
-                        certcheck_word.no_ovf ar4 lits a b15 true
-                      if b3
-                      then ssa_sym.sym.Arena.add ar5 a b15 true
-                      else ok (ssa_sym.sym.NONE, ar5)
-                  else ok (ssa_sym.sym.NONE, ar4)
-                else ok (ssa_sym.sym.NONE, ar3)
+              if op = ssa_sym.ssa.OP_MUL_I64_WRAP
+              then ssa_sym.sym.Arena.alu ar beamc_core.mach.AluOp.Mul a b
               else
-                if op = ssa_sym.ssa.OP_EQ_I64
+                if op = ssa_sym.ssa.OP_ADD_TERM
                 then
-                  let c ←
-                    if op = ssa_sym.ssa.OP_EQ_I64
-                    then ok beamc_core.mach.Cond.Eq
-                    else ok beamc_core.mach.Cond.Lt
-                  let i ← ssa_sym.sym.cond_code c
-                  ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i a b)
-                else
-                  if op = ssa_sym.ssa.OP_LT_I64
+                  let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
+                  let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
+                  let (b1, ar3) ← certcheck_word.is_small ar2 lits a
+                  if b1
                   then
-                    let c ←
-                      if op = ssa_sym.ssa.OP_EQ_I64
-                      then ok beamc_core.mach.Cond.Eq
-                      else ok beamc_core.mach.Cond.Lt
-                    let i ← ssa_sym.sym.cond_code c
-                    ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i a b)
-                  else
-                    if op = ssa_sym.ssa.OP_TUPLE_GET
+                    let (b2, ar4) ← certcheck_word.is_small ar3 lits b
+                    if b2
                     then
-                      let n2 ← ssa_sym.sym.Arena.get ar b0
-                      match n2 with
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Int i =>
-                        if i >= 0#i64
-                        then
-                          let i1 ← lift (IScalar.hcast .U64 i)
-                          let i2 ← i1 + 1#u64
-                          let i3 ← 8#u64 * i2
-                          let i4 ← lift (core.num.U64.wrapping_sub i3 2#u64)
-                          let (d, ar1) ← ssa_sym.sym.Arena.imm ar i4
-                          let (addr, ar2) ←
-                            ssa_sym.sym.Arena.add ar1 a d false
-                          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                            addr epoch)
-                        else ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
-                        ok (ssa_sym.sym.NONE, ar)
-                    else
-                      if op = ssa_sym.ssa.OP_CONS_HEAD
+                      if op = ssa_sym.ssa.OP_ADD_TERM
                       then
-                        let d ←
-                          if op = ssa_sym.ssa.OP_CONS_HEAD
-                          then core.num.U64.wrapping_neg 1#u64
-                          else ok 7#u64
-                        let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-                        let (addr, ar2) ←
-                          ssa_sym.sym.Arena.add ar1 a dd false
-                        ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                          addr epoch)
+                        let (b3, ar5) ←
+                          certcheck_word.no_ovf ar4 lits a b15 false
+                        if b3
+                        then ssa_sym.sym.Arena.add ar5 a b15 false
+                        else ok (ssa_sym.sym.NONE, ar5)
                       else
-                        if op = ssa_sym.ssa.OP_CONS_TAIL
+                        if op = ssa_sym.ssa.OP_SUB_TERM
                         then
-                          let d ←
-                            if op = ssa_sym.ssa.OP_CONS_HEAD
-                            then core.num.U64.wrapping_neg 1#u64
-                            else ok 7#u64
-                          let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
-                          let (addr, ar2) ←
-                            ssa_sym.sym.Arena.add ar1 a dd false
-                          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Load
-                            addr epoch)
+                          let (b3, ar5) ←
+                            certcheck_word.no_ovf ar4 lits a b15 true
+                          if b3
+                          then ssa_sym.sym.Arena.add ar5 a b15 true
+                          else ok (ssa_sym.sym.NONE, ar5)
                         else
-                          if op = ssa_sym.ssa.OP_UNBOX_I64
+                          let (a4, ar5) ←
+                            ssa_sym.sym.Arena.shift ar4 beamc_core.mach.ShiftOp.Sar a 4#u8
+                          let (b3, ar6) ←
+                            certcheck_word.no_ovf_mul ar5 lits a4 b15
+                          if b3
                           then
-                            let (b1, ar1) ← certcheck_word.is_small ar lits a
-                            if b1
-                            then
-                              ssa_sym.sym.Arena.shift ar1 beamc_core.mach.ShiftOp.Sar a
-                                4#u8
-                            else ok (ssa_sym.sym.NONE, ar1)
+                            let (p, ar7) ←
+                              ssa_sym.sym.Arena.alu ar6 beamc_core.mach.AluOp.Mul a4 b15
+                            ssa_sym.sym.Arena.alu ar7 beamc_core.mach.AluOp.Or p f
+                          else ok (ssa_sym.sym.NONE, ar6)
+                    else ok (ssa_sym.sym.NONE, ar4)
+                  else ok (ssa_sym.sym.NONE, ar3)
+                else
+                  if op = ssa_sym.ssa.OP_SUB_TERM
+                  then
+                    let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
+                    let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
+                    let (b1, ar3) ← certcheck_word.is_small ar2 lits a
+                    if b1
+                    then
+                      let (b2, ar4) ← certcheck_word.is_small ar3 lits b
+                      if b2
+                      then
+                        if op = ssa_sym.ssa.OP_ADD_TERM
+                        then
+                          let (b3, ar5) ←
+                            certcheck_word.no_ovf ar4 lits a b15 false
+                          if b3
+                          then ssa_sym.sym.Arena.add ar5 a b15 false
+                          else ok (ssa_sym.sym.NONE, ar5)
+                        else
+                          if op = ssa_sym.ssa.OP_SUB_TERM
+                          then
+                            let (b3, ar5) ←
+                              certcheck_word.no_ovf ar4 lits a b15 true
+                            if b3
+                            then ssa_sym.sym.Arena.add ar5 a b15 true
+                            else ok (ssa_sym.sym.NONE, ar5)
                           else
-                            if op = ssa_sym.ssa.OP_BOX_I64
+                            let (a4, ar5) ←
+                              ssa_sym.sym.Arena.shift ar4 beamc_core.mach.ShiftOp.Sar a
+                                4#u8
+                            let (b3, ar6) ←
+                              certcheck_word.no_ovf_mul ar5 lits a4 b15
+                            if b3
                             then
-                              let (shl, ar1) ←
-                                ssa_sym.sym.Arena.shift ar beamc_core.mach.ShiftOp.Shl a
+                              let (p, ar7) ←
+                                ssa_sym.sym.Arena.alu ar6 beamc_core.mach.AluOp.Mul a4 b15
+                              ssa_sym.sym.Arena.alu ar7 beamc_core.mach.AluOp.Or p f
+                            else ok (ssa_sym.sym.NONE, ar6)
+                      else ok (ssa_sym.sym.NONE, ar4)
+                    else ok (ssa_sym.sym.NONE, ar3)
+                  else
+                    if op = ssa_sym.ssa.OP_MUL_TERM
+                    then
+                      let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
+                      let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
+                      let (b1, ar3) ← certcheck_word.is_small ar2 lits a
+                      if b1
+                      then
+                        let (b2, ar4) ← certcheck_word.is_small ar3 lits b
+                        if b2
+                        then
+                          if op = ssa_sym.ssa.OP_ADD_TERM
+                          then
+                            let (b3, ar5) ←
+                              certcheck_word.no_ovf ar4 lits a b15 false
+                            if b3
+                            then ssa_sym.sym.Arena.add ar5 a b15 false
+                            else ok (ssa_sym.sym.NONE, ar5)
+                          else
+                            if op = ssa_sym.ssa.OP_SUB_TERM
+                            then
+                              let (b3, ar5) ←
+                                certcheck_word.no_ovf ar4 lits a b15 true
+                              if b3
+                              then ssa_sym.sym.Arena.add ar5 a b15 true
+                              else ok (ssa_sym.sym.NONE, ar5)
+                            else
+                              let (a4, ar5) ←
+                                ssa_sym.sym.Arena.shift ar4 beamc_core.mach.ShiftOp.Sar a
                                   4#u8
-                              let (back, ar2) ←
-                                ssa_sym.sym.Arena.shift ar1 beamc_core.mach.ShiftOp.Sar
-                                  shl 4#u8
-                              let o ← ssa_sym.sym.Arena.imm_of ar2 a
-                              let fits ←
-                                match o with
-                                | none => ok false
-                                | some c =>
-                                  do
-                                  let i ← lift (UScalar.hcast .I64 c)
-                                  let i1 ← 1#i64 <<< 59#i32
-                                  let i2 ← -. i1
-                                  if i >= i2
-                                  then
-                                    let i3 ← lift (UScalar.hcast .I64 c)
-                                    ok (i3 < i1)
-                                  else ok false
-                              if fits
+                              let (b3, ar6) ←
+                                certcheck_word.no_ovf_mul ar5 lits a4 b15
+                              if b3
                               then
-                                let (f, ar3) ←
-                                  ssa_sym.sym.Arena.imm ar2 15#u64
-                                ssa_sym.sym.Arena.alu ar3 beamc_core.mach.AluOp.Or shl f
+                                let (p, ar7) ←
+                                  ssa_sym.sym.Arena.alu ar6 beamc_core.mach.AluOp.Mul a4
+                                    b15
+                                ssa_sym.sym.Arena.alu ar7 beamc_core.mach.AluOp.Or p f
+                              else ok (ssa_sym.sym.NONE, ar6)
+                        else ok (ssa_sym.sym.NONE, ar4)
+                      else ok (ssa_sym.sym.NONE, ar3)
+                    else
+                      if op = ssa_sym.ssa.OP_EQ_I64
+                      then
+                        let c ←
+                          if op = ssa_sym.ssa.OP_EQ_I64
+                          then ok beamc_core.mach.Cond.Eq
+                          else ok beamc_core.mach.Cond.Lt
+                        let i ← ssa_sym.sym.cond_code c
+                        ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i a
+                          b)
+                      else
+                        if op = ssa_sym.ssa.OP_LT_I64
+                        then
+                          let c ←
+                            if op = ssa_sym.ssa.OP_EQ_I64
+                            then ok beamc_core.mach.Cond.Eq
+                            else ok beamc_core.mach.Cond.Lt
+                          let i ← ssa_sym.sym.cond_code c
+                          ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC i
+                            a b)
+                        else
+                          if op = ssa_sym.ssa.OP_TUPLE_GET
+                          then
+                            let n2 ← ssa_sym.sym.Arena.get ar b0
+                            match n2 with
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Int i =>
+                              if i >= 0#i64
+                              then
+                                let i1 ← lift (IScalar.hcast .U64 i)
+                                let i2 ← i1 + 1#u64
+                                let i3 ← 8#u64 * i2
+                                let i4 ←
+                                  lift (core.num.U64.wrapping_sub i3 2#u64)
+                                let (d, ar1) ← ssa_sym.sym.Arena.imm ar i4
+                                let (addr, ar2) ←
+                                  ssa_sym.sym.Arena.add ar1 a d false
+                                ssa_sym.sym.Arena.intern ar2
+                                  (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
+                              else ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                            | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+                              ok (ssa_sym.sym.NONE, ar)
+                          else
+                            if op = ssa_sym.ssa.OP_CONS_HEAD
+                            then
+                              let d ←
+                                if op = ssa_sym.ssa.OP_CONS_HEAD
+                                then core.num.U64.wrapping_neg 1#u64
+                                else ok 7#u64
+                              let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
+                              let (addr, ar2) ←
+                                ssa_sym.sym.Arena.add ar1 a dd false
+                              ssa_sym.sym.Arena.intern ar2
+                                (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
+                            else
+                              if op = ssa_sym.ssa.OP_CONS_TAIL
+                              then
+                                let d ←
+                                  if op = ssa_sym.ssa.OP_CONS_HEAD
+                                  then core.num.U64.wrapping_neg 1#u64
+                                  else ok 7#u64
+                                let (dd, ar1) ← ssa_sym.sym.Arena.imm ar d
+                                let (addr, ar2) ←
+                                  ssa_sym.sym.Arena.add ar1 a dd false
+                                ssa_sym.sym.Arena.intern ar2
+                                  (BeamcCore.Opt.ssa_sym.sym.Node.Load addr epoch)
                               else
-                                let (b1, ar3) ←
-                                  certcheck_word.eq_lit ar2 lits back a
-                                if b1
+                                if op = ssa_sym.ssa.OP_UNBOX_I64
                                 then
-                                  let (f, ar4) ←
-                                    ssa_sym.sym.Arena.imm ar3 15#u64
-                                  ssa_sym.sym.Arena.alu ar4 beamc_core.mach.AluOp.Or shl f
-                                else ok (ssa_sym.sym.NONE, ar3)
-                            else ok (ssa_sym.sym.NONE, ar)
+                                  let (b1, ar1) ←
+                                    certcheck_word.is_small ar lits a
+                                  if b1
+                                  then
+                                    ssa_sym.sym.Arena.shift ar1
+                                      beamc_core.mach.ShiftOp.Sar a 4#u8
+                                  else ok (ssa_sym.sym.NONE, ar1)
+                                else
+                                  if op = ssa_sym.ssa.OP_BOX_I64
+                                  then
+                                    let (shl, ar1) ←
+                                      ssa_sym.sym.Arena.shift ar
+                                        beamc_core.mach.ShiftOp.Shl a 4#u8
+                                    let (back, ar2) ←
+                                      ssa_sym.sym.Arena.shift ar1
+                                        beamc_core.mach.ShiftOp.Sar shl 4#u8
+                                    let o ← ssa_sym.sym.Arena.imm_of ar2 a
+                                    let fits ←
+                                      match o with
+                                      | none => ok false
+                                      | some c =>
+                                        do
+                                        let i ← lift (UScalar.hcast .I64 c)
+                                        let i1 ← 1#i64 <<< 59#i32
+                                        let i2 ← -. i1
+                                        if i >= i2
+                                        then
+                                          let i3 ←
+                                            lift (UScalar.hcast .I64 c)
+                                          ok (i3 < i1)
+                                        else ok false
+                                    if fits
+                                    then
+                                      let (f, ar3) ←
+                                        ssa_sym.sym.Arena.imm ar2 15#u64
+                                      ssa_sym.sym.Arena.alu ar3 beamc_core.mach.AluOp.Or
+                                        shl f
+                                    else
+                                      let (b1, ar3) ←
+                                        certcheck_word.eq_lit ar2 lits back a
+                                      if b1
+                                      then
+                                        let (f, ar4) ←
+                                          ssa_sym.sym.Arena.imm ar3 15#u64
+                                        ssa_sym.sym.Arena.alu ar4 beamc_core.mach.AluOp.Or
+                                          shl f
+                                      else ok (ssa_sym.sym.NONE, ar3)
+                                  else ok (ssa_sym.sym.NONE, ar)
   | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ssa_sym.sym.NONE, ar)
   | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ssa_sym.sym.NONE, ar)
   | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
@@ -30633,9 +30764,18 @@ def certcheck_mach.rebuild
               certcheck_mach.OPQ_FLAGS_COND ci fl)
           ok (x1, ar2, st)
         | BeamcCore.Opt.ssa_sym.sym.Node.Sub p q =>
-          let (x1, ar1) ←
-            ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC c p q)
-          ok (x1, ar1, st)
+          if c <= 11#u8
+          then
+            let (x1, ar1) ←
+              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.SetCC c p q)
+            ok (x1, ar1, st)
+          else
+            let i ← lift (UScalar.cast .U64 c)
+            let (ci, ar1) ← ssa_sym.sym.Arena.imm ar i
+            let (x1, ar2) ←
+              ssa_sym.sym.Arena.intern ar1 (BeamcCore.Opt.ssa_sym.sym.Node.Opaque
+                certcheck_mach.OPQ_FLAGS_COND ci fl)
+            ok (x1, ar2, st)
         | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
           let i ← lift (UScalar.cast .U64 c)
           let (ci, ar1) ← ssa_sym.sym.Arena.imm ar i
@@ -34219,7 +34359,18 @@ def certcheck_mach.subst_flags
   | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => certcheck_mach.subst ar st n
   | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => certcheck_mach.subst ar st n
   | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => certcheck_mach.subst ar st n
-  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => certcheck_mach.subst ar st n
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul a b =>
+    let (x, ar1, st1) ← certcheck_mach.subst ar st a
+    let (y, ar2, st2) ← certcheck_mach.subst ar1 st1 b
+    if x = ssa_sym.sym.NONE
+    then ok (ssa_sym.sym.NONE, ar2, st2)
+    else
+      if y = ssa_sym.sym.NONE
+      then ok (ssa_sym.sym.NONE, ar2, st2)
+      else
+        let (i, ar3) ←
+          ssa_sym.sym.Arena.intern ar2 (BeamcCore.Opt.ssa_sym.sym.Node.Mul x y)
+        ok (i, ar3, st2)
   | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => certcheck_mach.subst ar st n
   | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => certcheck_mach.subst ar st n
   | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => certcheck_mach.subst ar st n
@@ -42916,9 +43067,7 @@ def opt_verify.seg.flags_write_ok
         | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
           let n1 ← certcheck_mach.in_flags
           ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq n n1
-        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
-          let n1 ← certcheck_mach.in_flags
-          ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq n n1
+        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok true
         | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
           let n1 ← certcheck_mach.in_flags
           ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq n n1
@@ -43167,7 +43316,7 @@ def opt_verify.seg.mach_tree_ok_loop.body
                 let fb ← opt_verify.seg.is_in_flags ar b4
                 if fa
                 then
-                  if c <= 11#u8
+                  if c <= 12#u8
                   then
                     let b5 ← if fa
                                then ok fb
@@ -43177,7 +43326,7 @@ def opt_verify.seg.mach_tree_ok_loop.body
                 else
                   if fb
                   then
-                    if c <= 11#u8
+                    if c <= 12#u8
                     then
                       let b5 ← if fa
                                  then ok fb
@@ -48755,20 +48904,48 @@ def certcheck_mach.path_check.word_rule
                                           let i2 ←
                                             lift (ssa_sym.ssa.OP_SUB_I64 |||
                                               32768#u16)
+                                          let i3 ←
+                                            lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                              32768#u16)
                                           if op = i1
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op = i2)
-                                            ok (b2, ar3, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
                                           else
                                             if op = i2
                                             then
                                               let (b2, ar3) ←
                                                 certcheck_word.no_ovf ar2 pre
                                                   wa wb (op = i2)
-                                              ok (b2, ar3, work2)
-                                            else ok (false, ar2, work2)
+                                              if b2
+                                              then ok (true, ar3, work2)
+                                              else
+                                                if op = i3
+                                                then
+                                                  let (b3, ar4) ←
+                                                    certcheck_word.no_ovf_mul
+                                                      ar3 pre wa wb
+                                                  ok (b3, ar4, work2)
+                                                else ok (false, ar3, work2)
+                                            else
+                                              if op = i3
+                                              then
+                                                let (b2, ar3) ←
+                                                  certcheck_word.no_ovf_mul ar2
+                                                    pre wa wb
+                                                ok (b2, ar3, work2)
+                                              else ok (false, ar2, work2)
                                       else ok (false, ar2, work2)
                                     else
                                       let i1 ←
@@ -48792,20 +48969,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                               else
                                 if rule = certcheck_word.W_UNBOX
@@ -48823,20 +49028,48 @@ def certcheck_mach.path_check.word_rule
                                         let i1 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i2 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op = i
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i1)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op = i1
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op = i1)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op = i2
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i ←
@@ -48860,20 +49093,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -48891,20 +49152,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -48928,26 +49217,56 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                         else
                           let i ←
                             lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
                           let i1 ←
                             lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+                          let i2 ←
+                            lift (ssa_sym.ssa.OP_MUL_TERM ||| 32768#u16)
                           if op = i
                           then
                             let (b2, ar3) ←
@@ -48962,10 +49281,19 @@ def certcheck_mach.path_check.word_rule
                                   ssa_sym.sym.Arena.imm ar4 15#u64
                                 let (b15, ar6) ←
                                   ssa_sym.sym.Arena.add ar5 wb fif true
-                                let (b4, ar7) ←
-                                  certcheck_word.no_ovf ar6 pre wa b15 (op =
-                                    i1)
-                                ok (b4, ar7, work2)
+                                if op = i2
+                                then
+                                  let (a4, ar7) ←
+                                    ssa_sym.sym.Arena.shift ar6
+                                      beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                  let (b4, ar8) ←
+                                    certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                  ok (b4, ar8, work2)
+                                else
+                                  let (b4, ar7) ←
+                                    certcheck_word.no_ovf ar6 pre wa b15 (op =
+                                      i1)
+                                  ok (b4, ar7, work2)
                               else ok (false, ar4, work2)
                             else ok (false, ar3, work2)
                           else
@@ -48983,13 +49311,53 @@ def certcheck_mach.path_check.word_rule
                                     ssa_sym.sym.Arena.imm ar4 15#u64
                                   let (b15, ar6) ←
                                     ssa_sym.sym.Arena.add ar5 wb fif true
-                                  let (b4, ar7) ←
-                                    certcheck_word.no_ovf ar6 pre wa b15 (op =
-                                      i1)
-                                  ok (b4, ar7, work2)
+                                  if op = i2
+                                  then
+                                    let (a4, ar7) ←
+                                      ssa_sym.sym.Arena.shift ar6
+                                        beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                    let (b4, ar8) ←
+                                      certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                    ok (b4, ar8, work2)
+                                  else
+                                    let (b4, ar7) ←
+                                      certcheck_word.no_ovf ar6 pre wa b15 (op
+                                        = i1)
+                                    ok (b4, ar7, work2)
                                 else ok (false, ar4, work2)
                               else ok (false, ar3, work2)
-                            else ok (false, ar2, work2)
+                            else
+                              if op = i2
+                              then
+                                let (b2, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                if b2
+                                then
+                                  let (b3, ar4) ←
+                                    certcheck_word.is_small ar3 pre wb
+                                  if b3
+                                  then
+                                    let (fif, ar5) ←
+                                      ssa_sym.sym.Arena.imm ar4 15#u64
+                                    let (b15, ar6) ←
+                                      ssa_sym.sym.Arena.add ar5 wb fif true
+                                    if op = i2
+                                    then
+                                      let (a4, ar7) ←
+                                        ssa_sym.sym.Arena.shift ar6
+                                          beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                      let (b4, ar8) ←
+                                        certcheck_word.no_ovf_mul ar7 pre a4
+                                          b15
+                                      ok (b4, ar8, work2)
+                                    else
+                                      let (b4, ar7) ←
+                                        certcheck_word.no_ovf ar6 pre wa b15
+                                          (op = i1)
+                                      ok (b4, ar7, work2)
+                                  else ok (false, ar4, work2)
+                                else ok (false, ar3, work2)
+                              else ok (false, ar2, work2)
                       else
                         if rule = certcheck_word.W_HDR_ARITY
                         then
@@ -49032,20 +49400,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i1 ←
@@ -49069,20 +49465,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -49100,20 +49524,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -49137,20 +49589,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -49168,20 +49648,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -49202,20 +49710,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op =
                                         i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
             else ok (false, ar2, work2)
         else
@@ -49330,20 +49865,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i1 ←
@@ -49367,20 +49930,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -49398,20 +49989,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -49435,20 +50054,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -49466,20 +50113,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -49500,24 +50175,52 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op =
                                         i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                       else
                         let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
                         let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+                        let i2 ← lift (ssa_sym.ssa.OP_MUL_TERM ||| 32768#u16)
                         if op = i
                         then
                           let (b2, ar3) ← certcheck_word.is_small ar2 pre wa
@@ -49531,9 +50234,19 @@ def certcheck_mach.path_check.word_rule
                                 ssa_sym.sym.Arena.imm ar4 15#u64
                               let (b15, ar6) ←
                                 ssa_sym.sym.Arena.add ar5 wb fif true
-                              let (b4, ar7) ←
-                                certcheck_word.no_ovf ar6 pre wa b15 (op = i1)
-                              ok (b4, ar7, work2)
+                              if op = i2
+                              then
+                                let (a4, ar7) ←
+                                  ssa_sym.sym.Arena.shift ar6 beamc_core.mach.ShiftOp.Sar
+                                    wa 4#u8
+                                let (b4, ar8) ←
+                                  certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                ok (b4, ar8, work2)
+                              else
+                                let (b4, ar7) ←
+                                  certcheck_word.no_ovf ar6 pre wa b15 (op =
+                                    i1)
+                                ok (b4, ar7, work2)
                             else ok (false, ar4, work2)
                           else ok (false, ar3, work2)
                         else
@@ -49551,13 +50264,52 @@ def certcheck_mach.path_check.word_rule
                                   ssa_sym.sym.Arena.imm ar4 15#u64
                                 let (b15, ar6) ←
                                   ssa_sym.sym.Arena.add ar5 wb fif true
-                                let (b4, ar7) ←
-                                  certcheck_word.no_ovf ar6 pre wa b15 (op =
-                                    i1)
-                                ok (b4, ar7, work2)
+                                if op = i2
+                                then
+                                  let (a4, ar7) ←
+                                    ssa_sym.sym.Arena.shift ar6
+                                      beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                  let (b4, ar8) ←
+                                    certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                  ok (b4, ar8, work2)
+                                else
+                                  let (b4, ar7) ←
+                                    certcheck_word.no_ovf ar6 pre wa b15 (op =
+                                      i1)
+                                  ok (b4, ar7, work2)
                               else ok (false, ar4, work2)
                             else ok (false, ar3, work2)
-                          else ok (false, ar2, work2)
+                          else
+                            if op = i2
+                            then
+                              let (b2, ar3) ←
+                                certcheck_word.is_small ar2 pre wa
+                              if b2
+                              then
+                                let (b3, ar4) ←
+                                  certcheck_word.is_small ar3 pre wb
+                                if b3
+                                then
+                                  let (fif, ar5) ←
+                                    ssa_sym.sym.Arena.imm ar4 15#u64
+                                  let (b15, ar6) ←
+                                    ssa_sym.sym.Arena.add ar5 wb fif true
+                                  if op = i2
+                                  then
+                                    let (a4, ar7) ←
+                                      ssa_sym.sym.Arena.shift ar6
+                                        beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                    let (b4, ar8) ←
+                                      certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                    ok (b4, ar8, work2)
+                                  else
+                                    let (b4, ar7) ←
+                                      certcheck_word.no_ovf ar6 pre wa b15 (op
+                                        = i1)
+                                    ok (b4, ar7, work2)
+                                else ok (false, ar4, work2)
+                              else ok (false, ar3, work2)
+                            else ok (false, ar2, work2)
                     else
                       if rule = certcheck_word.W_HDR_ARITY
                       then
@@ -49600,20 +50352,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i1 ←
@@ -49637,20 +50417,48 @@ def certcheck_mach.path_check.word_rule
                                     let i2 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i3 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i2)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i3
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i2
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i2)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i3
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -49668,20 +50476,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -49702,20 +50538,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op =
                                         i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                         else
                           if rule = certcheck_word.W_UNBOX
@@ -49731,20 +50594,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op =
                                         i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb (op
                                           = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                             else
                               let i ←
@@ -49765,20 +50655,45 @@ def certcheck_mach.path_check.word_rule
                                   lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                 let i1 ←
                                   lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                let i2 ←
+                                  lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                 if op = i
                                 then
                                   let (b2, ar3) ←
                                     certcheck_word.no_ovf ar2 pre wa wb (op =
                                       i1)
-                                  ok (b2, ar3, work2)
+                                  if b2
+                                  then ok (true, ar3, work2)
+                                  else
+                                    if op = i2
+                                    then
+                                      let (b3, ar4) ←
+                                        certcheck_word.no_ovf_mul ar3 pre wa wb
+                                      ok (b3, ar4, work2)
+                                    else ok (false, ar3, work2)
                                 else
                                   if op = i1
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op =
                                         i1)
-                                    ok (b2, ar3, work2)
-                                  else ok (false, ar2, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
+                                  else
+                                    if op = i2
+                                    then
+                                      let (b2, ar3) ←
+                                        certcheck_word.no_ovf_mul ar2 pre wa wb
+                                      ok (b2, ar3, work2)
+                                    else ok (false, ar2, work2)
                             else ok (false, ar2, work2)
           else ok (false, ar2, work2)
     | BeamcCore.Opt.ssa_sym.sym.Node.Fails op a b =>
@@ -49916,20 +50831,48 @@ def certcheck_mach.path_check.word_rule
                                           let i2 ←
                                             lift (ssa_sym.ssa.OP_SUB_I64 |||
                                               32768#u16)
+                                          let i3 ←
+                                            lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                              32768#u16)
                                           if op1 = i1
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op1 = i2)
-                                            ok (b2, ar3, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op1 = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
                                           else
                                             if op1 = i2
                                             then
                                               let (b2, ar3) ←
                                                 certcheck_word.no_ovf ar2 pre
                                                   wa wb (op1 = i2)
-                                              ok (b2, ar3, work2)
-                                            else ok (false, ar2, work2)
+                                              if b2
+                                              then ok (true, ar3, work2)
+                                              else
+                                                if op1 = i3
+                                                then
+                                                  let (b3, ar4) ←
+                                                    certcheck_word.no_ovf_mul
+                                                      ar3 pre wa wb
+                                                  ok (b3, ar4, work2)
+                                                else ok (false, ar3, work2)
+                                            else
+                                              if op1 = i3
+                                              then
+                                                let (b2, ar3) ←
+                                                  certcheck_word.no_ovf_mul ar2
+                                                    pre wa wb
+                                                ok (b2, ar3, work2)
+                                              else ok (false, ar2, work2)
                                       else ok (false, ar2, work2)
                                     else
                                       let i1 ←
@@ -49953,20 +50896,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op1 = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op1 = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op1 = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                               else
                                 if rule = certcheck_word.W_UNBOX
@@ -49984,20 +50955,48 @@ def certcheck_mach.path_check.word_rule
                                         let i1 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i2 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op1 = i
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i1)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op1 = i1
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op1 = i1)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op1 = i2
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i ←
@@ -50021,20 +51020,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -50052,20 +51079,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -50089,26 +51144,56 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                         else
                           let i ←
                             lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
                           let i1 ←
                             lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+                          let i2 ←
+                            lift (ssa_sym.ssa.OP_MUL_TERM ||| 32768#u16)
                           if op1 = i
                           then
                             let (b2, ar3) ←
@@ -50123,10 +51208,19 @@ def certcheck_mach.path_check.word_rule
                                   ssa_sym.sym.Arena.imm ar4 15#u64
                                 let (b15, ar6) ←
                                   ssa_sym.sym.Arena.add ar5 wb fif true
-                                let (b4, ar7) ←
-                                  certcheck_word.no_ovf ar6 pre wa b15 (op1 =
-                                    i1)
-                                ok (b4, ar7, work2)
+                                if op1 = i2
+                                then
+                                  let (a4, ar7) ←
+                                    ssa_sym.sym.Arena.shift ar6
+                                      beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                  let (b4, ar8) ←
+                                    certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                  ok (b4, ar8, work2)
+                                else
+                                  let (b4, ar7) ←
+                                    certcheck_word.no_ovf ar6 pre wa b15 (op1 =
+                                      i1)
+                                  ok (b4, ar7, work2)
                               else ok (false, ar4, work2)
                             else ok (false, ar3, work2)
                           else
@@ -50144,13 +51238,53 @@ def certcheck_mach.path_check.word_rule
                                     ssa_sym.sym.Arena.imm ar4 15#u64
                                   let (b15, ar6) ←
                                     ssa_sym.sym.Arena.add ar5 wb fif true
-                                  let (b4, ar7) ←
-                                    certcheck_word.no_ovf ar6 pre wa b15 (op1 =
-                                      i1)
-                                  ok (b4, ar7, work2)
+                                  if op1 = i2
+                                  then
+                                    let (a4, ar7) ←
+                                      ssa_sym.sym.Arena.shift ar6
+                                        beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                    let (b4, ar8) ←
+                                      certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                    ok (b4, ar8, work2)
+                                  else
+                                    let (b4, ar7) ←
+                                      certcheck_word.no_ovf ar6 pre wa b15 (op1
+                                        = i1)
+                                    ok (b4, ar7, work2)
                                 else ok (false, ar4, work2)
                               else ok (false, ar3, work2)
-                            else ok (false, ar2, work2)
+                            else
+                              if op1 = i2
+                              then
+                                let (b2, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                if b2
+                                then
+                                  let (b3, ar4) ←
+                                    certcheck_word.is_small ar3 pre wb
+                                  if b3
+                                  then
+                                    let (fif, ar5) ←
+                                      ssa_sym.sym.Arena.imm ar4 15#u64
+                                    let (b15, ar6) ←
+                                      ssa_sym.sym.Arena.add ar5 wb fif true
+                                    if op1 = i2
+                                    then
+                                      let (a4, ar7) ←
+                                        ssa_sym.sym.Arena.shift ar6
+                                          beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                      let (b4, ar8) ←
+                                        certcheck_word.no_ovf_mul ar7 pre a4
+                                          b15
+                                      ok (b4, ar8, work2)
+                                    else
+                                      let (b4, ar7) ←
+                                        certcheck_word.no_ovf ar6 pre wa b15
+                                          (op1 = i1)
+                                      ok (b4, ar7, work2)
+                                  else ok (false, ar4, work2)
+                                else ok (false, ar3, work2)
+                              else ok (false, ar2, work2)
                       else
                         if rule = certcheck_word.W_HDR_ARITY
                         then
@@ -50193,20 +51327,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op1 = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op1 = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op1 = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i1 ←
@@ -50230,20 +51392,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -50261,20 +51451,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -50298,20 +51516,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -50329,20 +51575,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -50363,20 +51637,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op1 = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op1
                                         = i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op1 = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
             else ok (false, ar2, work2)
         else
@@ -50491,20 +51792,48 @@ def certcheck_mach.path_check.word_rule
                                         let i2 ←
                                           lift (ssa_sym.ssa.OP_SUB_I64 |||
                                             32768#u16)
+                                        let i3 ←
+                                          lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                            32768#u16)
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
                                         else
                                           if op1 = i2
                                           then
                                             let (b2, ar3) ←
                                               certcheck_word.no_ovf ar2 pre wa
                                                 wb (op1 = i2)
-                                            ok (b2, ar3, work2)
-                                          else ok (false, ar2, work2)
+                                            if b2
+                                            then ok (true, ar3, work2)
+                                            else
+                                              if op1 = i3
+                                              then
+                                                let (b3, ar4) ←
+                                                  certcheck_word.no_ovf_mul ar3
+                                                    pre wa wb
+                                                ok (b3, ar4, work2)
+                                              else ok (false, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b2, ar3) ←
+                                                certcheck_word.no_ovf_mul ar2
+                                                  pre wa wb
+                                              ok (b2, ar3, work2)
+                                            else ok (false, ar2, work2)
                                     else ok (false, ar2, work2)
                                   else
                                     let i1 ←
@@ -50528,20 +51857,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                             else
                               if rule = certcheck_word.W_UNBOX
@@ -50559,20 +51916,48 @@ def certcheck_mach.path_check.word_rule
                                       let i1 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i1
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i1)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i2
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i ←
@@ -50596,20 +51981,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -50627,20 +52040,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -50661,24 +52102,52 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op1 = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op1
                                         = i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op1 = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                       else
                         let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
                         let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+                        let i2 ← lift (ssa_sym.ssa.OP_MUL_TERM ||| 32768#u16)
                         if op1 = i
                         then
                           let (b2, ar3) ← certcheck_word.is_small ar2 pre wa
@@ -50692,9 +52161,19 @@ def certcheck_mach.path_check.word_rule
                                 ssa_sym.sym.Arena.imm ar4 15#u64
                               let (b15, ar6) ←
                                 ssa_sym.sym.Arena.add ar5 wb fif true
-                              let (b4, ar7) ←
-                                certcheck_word.no_ovf ar6 pre wa b15 (op1 = i1)
-                              ok (b4, ar7, work2)
+                              if op1 = i2
+                              then
+                                let (a4, ar7) ←
+                                  ssa_sym.sym.Arena.shift ar6 beamc_core.mach.ShiftOp.Sar
+                                    wa 4#u8
+                                let (b4, ar8) ←
+                                  certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                ok (b4, ar8, work2)
+                              else
+                                let (b4, ar7) ←
+                                  certcheck_word.no_ovf ar6 pre wa b15 (op1 =
+                                    i1)
+                                ok (b4, ar7, work2)
                             else ok (false, ar4, work2)
                           else ok (false, ar3, work2)
                         else
@@ -50712,13 +52191,52 @@ def certcheck_mach.path_check.word_rule
                                   ssa_sym.sym.Arena.imm ar4 15#u64
                                 let (b15, ar6) ←
                                   ssa_sym.sym.Arena.add ar5 wb fif true
-                                let (b4, ar7) ←
-                                  certcheck_word.no_ovf ar6 pre wa b15 (op1 =
-                                    i1)
-                                ok (b4, ar7, work2)
+                                if op1 = i2
+                                then
+                                  let (a4, ar7) ←
+                                    ssa_sym.sym.Arena.shift ar6
+                                      beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                  let (b4, ar8) ←
+                                    certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                  ok (b4, ar8, work2)
+                                else
+                                  let (b4, ar7) ←
+                                    certcheck_word.no_ovf ar6 pre wa b15 (op1 =
+                                      i1)
+                                  ok (b4, ar7, work2)
                               else ok (false, ar4, work2)
                             else ok (false, ar3, work2)
-                          else ok (false, ar2, work2)
+                          else
+                            if op1 = i2
+                            then
+                              let (b2, ar3) ←
+                                certcheck_word.is_small ar2 pre wa
+                              if b2
+                              then
+                                let (b3, ar4) ←
+                                  certcheck_word.is_small ar3 pre wb
+                                if b3
+                                then
+                                  let (fif, ar5) ←
+                                    ssa_sym.sym.Arena.imm ar4 15#u64
+                                  let (b15, ar6) ←
+                                    ssa_sym.sym.Arena.add ar5 wb fif true
+                                  if op1 = i2
+                                  then
+                                    let (a4, ar7) ←
+                                      ssa_sym.sym.Arena.shift ar6
+                                        beamc_core.mach.ShiftOp.Sar wa 4#u8
+                                    let (b4, ar8) ←
+                                      certcheck_word.no_ovf_mul ar7 pre a4 b15
+                                    ok (b4, ar8, work2)
+                                  else
+                                    let (b4, ar7) ←
+                                      certcheck_word.no_ovf ar6 pre wa b15 (op1
+                                        = i1)
+                                    ok (b4, ar7, work2)
+                                else ok (false, ar4, work2)
+                              else ok (false, ar3, work2)
+                            else ok (false, ar2, work2)
                     else
                       if rule = certcheck_word.W_HDR_ARITY
                       then
@@ -50761,20 +52279,48 @@ def certcheck_mach.path_check.word_rule
                                       let i2 ←
                                         lift (ssa_sym.ssa.OP_SUB_I64 |||
                                           32768#u16)
+                                      let i3 ←
+                                        lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                          32768#u16)
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i2)
-                                        ok (b2, ar3, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
                                       else
                                         if op1 = i2
                                         then
                                           let (b2, ar3) ←
                                             certcheck_word.no_ovf ar2 pre wa wb
                                               (op1 = i2)
-                                          ok (b2, ar3, work2)
-                                        else ok (false, ar2, work2)
+                                          if b2
+                                          then ok (true, ar3, work2)
+                                          else
+                                            if op1 = i3
+                                            then
+                                              let (b3, ar4) ←
+                                                certcheck_word.no_ovf_mul ar3
+                                                  pre wa wb
+                                              ok (b3, ar4, work2)
+                                            else ok (false, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b2, ar3) ←
+                                              certcheck_word.no_ovf_mul ar2 pre
+                                                wa wb
+                                            ok (b2, ar3, work2)
+                                          else ok (false, ar2, work2)
                                   else ok (false, ar2, work2)
                                 else
                                   let i1 ←
@@ -50798,20 +52344,48 @@ def certcheck_mach.path_check.word_rule
                                     let i2 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i3 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i2)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i3
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i2
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i2)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i3
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i3
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                           else
                             if rule = certcheck_word.W_UNBOX
@@ -50829,20 +52403,48 @@ def certcheck_mach.path_check.word_rule
                                     let i1 ←
                                       lift (ssa_sym.ssa.OP_SUB_I64 |||
                                         32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_MUL_I64 |||
+                                        32768#u16)
                                     if op1 = i
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
                                     else
                                       if op1 = i1
                                       then
                                         let (b2, ar3) ←
                                           certcheck_word.no_ovf ar2 pre wa wb
                                             (op1 = i1)
-                                        ok (b2, ar3, work2)
-                                      else ok (false, ar2, work2)
+                                        if b2
+                                        then ok (true, ar3, work2)
+                                        else
+                                          if op1 = i2
+                                          then
+                                            let (b3, ar4) ←
+                                              certcheck_word.no_ovf_mul ar3 pre
+                                                wa wb
+                                            ok (b3, ar4, work2)
+                                          else ok (false, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b2, ar3) ←
+                                            certcheck_word.no_ovf_mul ar2 pre
+                                              wa wb
+                                          ok (b2, ar3, work2)
+                                        else ok (false, ar2, work2)
                                 else ok (false, ar2, work2)
                               else
                                 let i ←
@@ -50863,20 +52465,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op1 = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op1
                                         = i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op1 = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                         else
                           if rule = certcheck_word.W_UNBOX
@@ -50892,20 +52521,47 @@ def certcheck_mach.path_check.word_rule
                                     lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                   let i1 ←
                                     lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                   if op1 = i
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op1
                                         = i1)
-                                    ok (b2, ar3, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
                                   else
                                     if op1 = i1
                                     then
                                       let (b2, ar3) ←
                                         certcheck_word.no_ovf ar2 pre wa wb
                                           (op1 = i1)
-                                      ok (b2, ar3, work2)
-                                    else ok (false, ar2, work2)
+                                      if b2
+                                      then ok (true, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b3, ar4) ←
+                                            certcheck_word.no_ovf_mul ar3 pre
+                                              wa wb
+                                          ok (b3, ar4, work2)
+                                        else ok (false, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b2, ar3) ←
+                                          certcheck_word.no_ovf_mul ar2 pre wa
+                                            wb
+                                        ok (b2, ar3, work2)
+                                      else ok (false, ar2, work2)
                               else ok (false, ar2, work2)
                             else
                               let i ←
@@ -50926,20 +52582,45 @@ def certcheck_mach.path_check.word_rule
                                   lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
                                 let i1 ←
                                   lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                let i2 ←
+                                  lift (ssa_sym.ssa.OP_MUL_I64 ||| 32768#u16)
                                 if op1 = i
                                 then
                                   let (b2, ar3) ←
                                     certcheck_word.no_ovf ar2 pre wa wb (op1 =
                                       i1)
-                                  ok (b2, ar3, work2)
+                                  if b2
+                                  then ok (true, ar3, work2)
+                                  else
+                                    if op1 = i2
+                                    then
+                                      let (b3, ar4) ←
+                                        certcheck_word.no_ovf_mul ar3 pre wa wb
+                                      ok (b3, ar4, work2)
+                                    else ok (false, ar3, work2)
                                 else
                                   if op1 = i1
                                   then
                                     let (b2, ar3) ←
                                       certcheck_word.no_ovf ar2 pre wa wb (op1
                                         = i1)
-                                    ok (b2, ar3, work2)
-                                  else ok (false, ar2, work2)
+                                    if b2
+                                    then ok (true, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b3, ar4) ←
+                                          certcheck_word.no_ovf_mul ar3 pre wa
+                                            wb
+                                        ok (b3, ar4, work2)
+                                      else ok (false, ar3, work2)
+                                  else
+                                    if op1 = i2
+                                    then
+                                      let (b2, ar3) ←
+                                        certcheck_word.no_ovf_mul ar2 pre wa wb
+                                      ok (b2, ar3, work2)
+                                    else ok (false, ar2, work2)
                             else ok (false, ar2, work2)
           else ok (false, ar2, work2)
     | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (false, ar, work)
@@ -79154,20 +80835,23 @@ def mach_verify.segprod.one_op
     let (a, ar1) ← mach_verify.segprod.reg p ar dst sp
     let (b, ar2) ← mach_verify.segprod.reg p ar1 src sp
     let (r, ar3) ← ssa_sym.sym.Arena.alu ar2 beamc_core.mach.AluOp.Mul a b
+    let (fl, ar4) ← ssa_sym.sym.Arena.intern ar3 (BeamcCore.Opt.ssa_sym.sym.Node.Mul a b)
     let r1 ← mach_verify.segprod.reg_write p dst r
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let w ← mach_verify.segprod.flags_none
-      let v ← mach_verify.segprod.two val w
+      let v ←
+        mach_verify.segprod.two val
+          ({ loc := opt_verify.seg.Loc.Flags, val := fl } :
+          opt_verify.seg.Write)
       ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-        opt_verify.seg.StepKind.Float v), p, ar3, sp, on_path, first, prev,
+        opt_verify.seg.StepKind.Float v), p, ar4, sp, on_path, first, prev,
         sub)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r2 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
-      ok (r2, p, ar3, sp, on_path, first, prev, sub)
+      ok (r2, p, ar4, sp, on_path, first, prev, sub)
   | beamc_core.mach.MachOp.Shift sop dst amt =>
     let (a, ar1) ← mach_verify.segprod.reg p ar dst sp
     let (r, ar2) ← ssa_sym.sym.Arena.shift ar1 sop a amt

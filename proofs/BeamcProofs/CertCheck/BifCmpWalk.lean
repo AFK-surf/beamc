@@ -504,7 +504,7 @@ theorem cohAtP_regs {P : WEnv → Prop} {R1 R2 : Reads} {ar : Arena} {st : MStat
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, rest⟩ := c
   exact ⟨ba, bm, rb, lb, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regs r x hx]; exact hc.hm.regs r x hx,
-      fun hne => by rw [flags]; exact hc.hm.flags hne, by rw [mem]; exact hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
+      fun hne c => by rw [R2.condition_eq_all c, flags, ← R1.condition_eq_all c]; exact hc.hm.flags hne c, by rw [mem]; exact hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
       hc.noOvf, hc.small, hc.mem8, hc.region⟩, rest⟩
 
 set_option maxHeartbeats 3000000 in

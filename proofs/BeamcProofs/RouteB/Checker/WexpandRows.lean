@@ -221,6 +221,72 @@ theorem row_i64arith (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length 
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr]
     rw [hr, ra, rb, i64_word]
 
+set_option maxHeartbeats 800000 in
+theorem ev_mul12 {names : List String} {va vb v : FullVal}
+    (h : BeamcProofs.SsaSym.evalOpX names 12 va (some vb) = some v) :
+    ∃ x y : Int64, va = .i64 x ∧ vb = .i64 y ∧ v = .i64 (x * y) := by
+  rw [BeamcProofs.SsaSym.evalOpX_of_opRow (r := (_, [va, vb])) rfl] at h
+  cases va <;> cases vb <;>
+    simp [BeamcProofs.SsaSym.evalOp, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.pureEval,
+      I64Op.eval] at h
+  rename_i x y
+  refine ⟨x, y, rfl, rfl, ?_⟩
+  first | exact h.symm | (split_ifs at h <;> simp_all)
+
+set_option maxHeartbeats 800000 in
+theorem ev_mul21 {names : List String} {va vb v : FullVal}
+    (h : BeamcProofs.SsaSym.evalOpX names 21 va (some vb) = some v) :
+    ∃ x y : Int64, va = .i64 x ∧ vb = .i64 y ∧ v = .i64 (x * y) := by
+  rw [BeamcProofs.SsaSym.evalOpX_of_opRow (r := (_, [va, vb])) rfl] at h
+  cases va <;> cases vb <;>
+    simp [BeamcProofs.SsaSym.evalOp, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.pureEval,
+      I64Op.eval] at h
+  rename_i x y
+  refine ⟨x, y, rfl, rfl, ?_⟩
+  first | exact h.symm | (split_ifs at h <;> simp_all)
+
+theorem i64_mul_word (wa wb : BitVec 64) :
+    Int64.ofInt wa.toInt * Int64.ofInt wb.toInt = Int64.ofInt (wa * wb).toInt := by
+  apply Int64.toBitVec.inj
+  simp only [Int64.toBitVec_mul, Int64.toBitVec_ofInt, BitVec.ofInt_toInt]
+
+/-- **The `I64` mul rows** (`OP_MUL_I64`, `OP_MUL_I64_WRAP`): `Arena::alu Mul` of the operand
+words is the wrapping product, which is the checked or wrapping `I64` result whenever the value
+layer gives one. -/
+theorem row_i64mul (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
+    (hovT : T.overflow = false)
+    {ar ar' : Arena} {top a0 b0 a b r : U32} {o : U16}
+    (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
+    (ho : o.val = 12 ∨ o.val = 21)
+    (ga : Good T E V ρ L ar a0 a) (gb : Good T E V ρ L ar b0 b)
+    (h : ssa_sym.sym.Arena.alu ar .Mul a b = ok (r, ar')) :
+    Good T E V ρ L ar' top r := by
+  obtain ⟨gr, sound⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) h
+  intro hg hl v hv
+  have g0 : Grows ar T := Grows.trans gr hg
+  have hT := node_in_T hn g0
+  have lab := BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT
+  have h14 : o.val ≠ 14 := by omega
+  obtain ⟨va, hva, hcase⟩ := BeamcProofs.RouteB.Cut.Word.denote_op_some (absArena_op' hT h14) hv
+  rcases hcase with ⟨-, he⟩ | ⟨-, vb, hvb, he⟩
+  · exfalso
+    have z : ∀ k ∈ [12, 21], BeamcProofs.SsaSym.evalOpX V.names k va none = none := by
+      intro k hk; simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl <;> cases va <;> rfl
+    rcases ho with e | e <;> (rw [e, z _ (by simp)] at he; cases he)
+  · obtain ⟨x, y, rfl, rfl, rfl⟩ :=
+      ho.elim (fun e => ev_mul12 (e ▸ he)) (fun e => ev_mul21 (e ▸ he))
+    have ra := ga g0 lab.1 _ hva
+    have rb := gb g0 lab.2 _ hvb
+    simp only [BeamcProofs.SsaSym.valLane, LaneRepr, FullVal.i64.injEq] at ra rb
+    have hr := sound T (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small) hg.1
+      (by cases e : ar'.overflow
+          · rfl
+          · have := hg.2 e; rw [hovT] at this; cases this)
+    simp only [BeamcProofs.SsaSym.valLane, LaneRepr]
+    rw [hr, ra, rb, i64_mul_word]
+    rfl
+
 /-! ### The `I64` compare rows (`EQ_I64`, `LT_I64`) -/
 
 theorem boolWord_lane (b : Bool) :
@@ -1268,10 +1334,10 @@ theorem fullRepr_tag15 {h : HeapView} {w : BitVec 64} {v : FullVal}
   | entity h8 hlt _ => simp only [BitVec.toNat_ofNat] at ht; omega
   | port hn => simp only [BitVec.toNat_ofNat] at ht; omega
 
-/-- The operands of a term add / sub have term lanes (`TypedOps`, `denoteTyped`). -/
+/-- The operands of a term add / sub / mul have term lanes (`TypedOps`, `denoteTyped`). -/
 theorem term_lanes {f : BeamcCore.Opt.ssa.SsaFunction}
     (vs : BeamcProofs.RouteB.Cut.Word.ValSem f V T E) {i o a b : Nat}
-    (hT : (BeamcProofs.SsaSym.Ext.absArena T)[i]? = some (.op o a b)) (ho : o = 1 ∨ o = 2)
+    (hT : (BeamcProofs.SsaSym.Ext.absArena T)[i]? = some (.op o a b)) (ho : o = 1 ∨ o = 2 ∨ o = 13)
     {va vb : FullVal}
     (hva : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena T) V a = some va)
     (hb : b ≠ BeamcProofs.SsaSym.NONE)
@@ -1279,7 +1345,7 @@ theorem term_lanes {f : BeamcCore.Opt.ssa.SsaFunction}
     BeamcProofs.SsaSym.valLane va = .Term ∧ BeamcProofs.SsaSym.valLane vb = .Term := by
   obtain ⟨ins, out, hs, hm⟩ := vs.typed i o a b (.inl hT)
   have : BeamcProofs.SsaSym.opSig o = some ([some .Term, some .Term], .Term) := by
-    rcases ho with rfl | rfl <;> rfl
+    rcases ho with rfl | rfl | rfl <;> rfl
   rw [this] at hs
   simp only [Option.some.injEq, Prod.mk.injEq] at hs
   obtain ⟨rfl, rfl⟩ := hs
@@ -1362,7 +1428,7 @@ theorem row_term (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
       intro k hk; simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> cases va <;> rfl
     rcases ho with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e, z _ (by simp)] at he <;> cases he
-  · have hoN : o.val = 1 ∨ o.val = 2 := by omega
+  · have hoN : o.val = 1 ∨ o.val = 2 ∨ o.val = 13 := by omega
     obtain ⟨la, lb⟩ := term_lanes vs hTa hoN hva hbn hvb
     have a0n := ne_none_of_denote small hva
     have b0n := ne_none_of_denote small hvb
@@ -1395,6 +1461,93 @@ theorem row_term (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     · simp only [ite_true, BeamcProofs.CertCheck.AddSound.sgn] at hovf ⊢
       rw [← BitVec.sub_eq_add_neg]
       exact BeamcProofs.Sim.ReprRules.rule_term_sub_noOvf fx fy hovf
+
+set_option maxHeartbeats 800000 in
+theorem ev_term_mul {names : List String} {x y : Int} {v : FullVal}
+    (h : BeamcProofs.SsaSym.evalOpX names 13 (.int x) (some (.int y)) = some v) :
+    v = .int (x * y) := by
+  rw [BeamcProofs.SsaSym.evalOpX_of_opRow (r := (_, [.int x, .int y])) rfl] at h
+  simp only [BeamcProofs.SsaSym.evalOp, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.pureEval,
+    BeamcProofs.SsaSym.pureArith, BeamcProofs.SsaSym.pureArithOutcome, mixedArithmetic] at h
+  split_ifs at h <;> simp_all
+
+/-- **The term mul row** (`OP_MUL_TERM`): both operand words carry the small tag, the flag literal
+says the signed product `(a >> 4) * (b - 15)` does not overflow, so `((a >> 4) * (b - 15)) | 15`
+is the small word of `x * y`. -/
+theorem row_term_mul (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
+    (hovT : T.overflow = false) {f' : BeamcCore.Opt.ssa.SsaFunction}
+    (vs : BeamcProofs.RouteB.Cut.Word.ValSem f' V T E)
+    {lits : certcheck_word.Lits} (hlits : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits)
+    {ar ar1 ar2 ar3 ar4 ar5 ar6 ar7 ar' : Arena} {top a0 b0 a b f b15 a4 p r : U32} {o : U16}
+    (hn : ar.nodes.val[top.val]? = some (.Op o a0 b0))
+    (ho : o.val = 13)
+    (ga : Good T E V ρ L ar a0 a) (gb : Good T E V ρ L ar b0 b)
+    (na : a0 ≠ ssa_sym.sym.NONE → a ≠ ssa_sym.sym.NONE)
+    (nb : b0 ≠ ssa_sym.sym.NONE → b ≠ ssa_sym.sym.NONE)
+    (hf : ssa_sym.sym.Arena.imm ar 15#u64 = ok (f, ar1))
+    (h15 : ssa_sym.sym.Arena.add ar1 b f true = ok (b15, ar2))
+    (hsa : certcheck_word.is_small ar2 lits a = ok (true, ar3))
+    (hsb : certcheck_word.is_small ar3 lits b = ok (true, ar4))
+    (hs4 : ssa_sym.sym.Arena.shift ar4 .Sar a 4#u8 = ok (a4, ar5))
+    (g56 : Grows ar5 ar6)
+    (hov : Grows ar6 T → BeamcProofs.Sim.mulOverflow64 (ρ a4.val) (ρ b15.val) = false)
+    (hmul : ssa_sym.sym.Arena.alu ar6 .Mul a4 b15 = ok (p, ar7))
+    (hor : ssa_sym.sym.Arena.alu ar7 .Or p f = ok (r, ar')) :
+    Grows ar ar' ∧ Good T E V ρ L ar' top r := by
+  obtain ⟨g01, hf15⟩ := imm_val hp hovT hf
+  obtain ⟨p12, o12, s15⟩ := BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h15
+  obtain ⟨g23, sa⟩ := is_small_sound hp hovT hsa
+  obtain ⟨g34, sb⟩ := is_small_sound hp hovT hsb
+  obtain ⟨g45, sa4⟩ := shift4_sound hp hovT (.inl rfl) hs4
+  obtain ⟨g67, sp⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hmul
+  obtain ⟨g7', sr⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hor
+  have g12 : Grows ar1 ar2 := ⟨p12, o12⟩
+  have g2' : Grows ar2 ar' := Grows.trans g23 (Grows.trans g34 (Grows.trans g45 (Grows.trans g56 (Grows.trans g67 g7'))))
+  have g : Grows ar ar' := Grows.trans g01 (Grows.trans g12 g2')
+  refine ⟨g, fun hg hl v hv => ?_⟩
+  have g0 : Grows ar T := Grows.trans g hg
+  have hT := node_in_T hn g0
+  have l12 := BeamcProofs.RouteB.Cut.Word.LiveBy.op2 hl hT
+  have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small
+  have hTa := absArena_op' hT (by omega)
+  obtain ⟨va, hva, hcase⟩ := BeamcProofs.RouteB.Cut.Word.denote_op_some hTa hv
+  rcases hcase with ⟨-, he⟩ | ⟨hbn, vb, hvb, he⟩
+  · exfalso
+    rw [ho] at he
+    cases va <;> cases he
+  · have hoN : o.val = 1 ∨ o.val = 2 ∨ o.val = 13 := by omega
+    obtain ⟨la, lb⟩ := term_lanes vs hTa hoN hva hbn hvb
+    have a0n := ne_none_of_denote small hva
+    have b0n := ne_none_of_denote small hvb
+    have ta := (sa rfl (Grows.trans (Grows.trans g34 (Grows.trans g45 (Grows.trans g56 (Grows.trans g67 g7')))) hg) (na a0n) hlits).1
+    have tb := (sb rfl (Grows.trans (Grows.trans g45 (Grows.trans g56 (Grows.trans g67 g7'))) hg) (nb b0n) hlits).1
+    have ra := ga g0 l12.1 _ hva
+    have rb := gb g0 l12.2 _ hvb
+    rw [la] at ra; rw [lb] at rb
+    simp only [LaneRepr] at ra rb
+    obtain ⟨x, rfl, fx⟩ := fullRepr_tag15 ra (tag15_toNat ta)
+    obtain ⟨y, rfl, fy⟩ := fullRepr_tag15 rb (tag15_toNat tb)
+    have wa := fullRepr_int_small ra fx
+    have wb := fullRepr_int_small rb fy
+    have ovT : ∀ z : Arena, Grows z T → z.overflow = false := fun z h => not_overflow_of_grows h hovT
+    have e15 : ρ b15.val = BeamcProofs.Sim.ReprRules.smallWord y - 15#64 := by
+      rw [s15 T sv (Grows.trans g2' hg).1 (ovT _ (Grows.trans g2' hg)), hf15 (Grows.trans (Grows.trans g12 g2') hg), wb]
+      simp only [BeamcProofs.CertCheck.AddSound.sgn, ite_true]
+      rw [BitVec.sub_eq_add_neg]; rfl
+    have ea4 : ρ a4.val = (BeamcProofs.Sim.ReprRules.smallWord x).sshiftRight 4 := by
+      rw [sa4 (Grows.trans g56 (Grows.trans g67 (Grows.trans g7' hg))), wa]; rfl
+    have ep : ρ p.val = ρ a4.val * ρ b15.val :=
+      sp T sv (Grows.trans g7' hg).1 (ovT _ (Grows.trans g7' hg))
+    have er : ρ r.val = ρ p.val ||| ρ f.val :=
+      sr T sv hg.1 (ovT _ hg)
+    rw [ho] at he
+    have hv' := ev_term_mul he
+    subst hv'
+    have hovf := hov (Grows.trans (Grows.trans g67 g7') hg)
+    rw [ea4, e15] at hovf
+    simp only [BeamcProofs.SsaSym.valLane, LaneRepr]
+    rw [er, ep, ea4, e15, hf15 (Grows.trans (Grows.trans g12 g2') hg)]
+    exact BeamcProofs.Sim.ReprRules.rule_term_mul_noOvf fx fy hovf
 
 /-- The `fits` test of the `BOX_I64` row: an immediate operand in the fixnum range survives the
 shift round trip. -/
@@ -1511,6 +1664,25 @@ theorem no_ovf_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {a b : U32} {
     have g4 : Grows ar3 ar4 := BeamcProofs.CertCheck.AddSound.imm_grows h4
     exact (intern_grows h1).trans ((intern_grows h2).trans (g3.trans (g4.trans (no_ovf_loop_grows h))))
 
+theorem no_ovf_mul_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {a b : U32} {r : Bool}
+    (h : certcheck_word.no_ovf_mul ar lits a b = ok (r, ar')) : Grows ar ar' := by
+  unfold certcheck_word.no_ovf_mul at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨km, ar1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨m1, ar2⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨m2, ar3⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p1, ar4⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨p2, ar5⟩, h4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have g0' : Grows ar ar1 := BeamcProofs.CertCheck.AddSound.imm_grows h0
+  have g := g0'.trans
+    ((intern_grows h1).trans ((intern_grows h2).trans ((intern_grows h3).trans (intern_grows h4))))
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact g
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    ok_inj h; obtain ⟨-, rfl⟩ := h; exact g
+
 /-! ### Operation codes -/
 
 theorem c1 : ssa_sym.ssa.OP_ADD_TERM.val = 1 := by unfold ssa_sym.ssa.OP_ADD_TERM; rfl
@@ -1522,10 +1694,13 @@ theorem c6 : ssa_sym.ssa.OP_LT_I64.val = 6 := by unfold ssa_sym.ssa.OP_LT_I64; r
 theorem c7 : ssa_sym.ssa.OP_TUPLE_GET.val = 7 := by unfold ssa_sym.ssa.OP_TUPLE_GET; rfl
 theorem c8 : ssa_sym.ssa.OP_CONS_HEAD.val = 8 := by unfold ssa_sym.ssa.OP_CONS_HEAD; rfl
 theorem c9 : ssa_sym.ssa.OP_CONS_TAIL.val = 9 := by unfold ssa_sym.ssa.OP_CONS_TAIL; rfl
+theorem c12 : ssa_sym.ssa.OP_MUL_I64.val = 12 := by unfold ssa_sym.ssa.OP_MUL_I64; rfl
+theorem c13 : ssa_sym.ssa.OP_MUL_TERM.val = 13 := by unfold ssa_sym.ssa.OP_MUL_TERM; rfl
 theorem c17 : ssa_sym.ssa.OP_BOX_I64.val = 17 := by unfold ssa_sym.ssa.OP_BOX_I64; rfl
 theorem c18 : ssa_sym.ssa.OP_UNBOX_I64.val = 18 := by unfold ssa_sym.ssa.OP_UNBOX_I64; rfl
 theorem c19 : ssa_sym.ssa.OP_ADD_I64_WRAP.val = 19 := by unfold ssa_sym.ssa.OP_ADD_I64_WRAP; rfl
 theorem c20 : ssa_sym.ssa.OP_SUB_I64_WRAP.val = 20 := by unfold ssa_sym.ssa.OP_SUB_I64_WRAP; rfl
+theorem c21 : ssa_sym.ssa.OP_MUL_I64_WRAP.val = 21 := by unfold ssa_sym.ssa.OP_MUL_I64_WRAP; rfl
 
 theorem op_iff {o c : U16} {k : Nat} (hc : c.val = k) : o = c ↔ o.val = k :=
   ⟨fun e => e ▸ hc, fun e => UScalar.eq_of_val_eq (e.trans hc.symm)⟩
@@ -1573,13 +1748,19 @@ def RowSem (lits : certcheck_word.Lits) (alive : Slice U32) (epoch : U32)
     certcheck_word.row ar lits alive memo top epoch = ok (r, ar') → r ≠ ssa_sym.sym.NONE →
     (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) → KidsDone ar memo top → Good T E V ρ L ar' top r
 
-/-- The flag literal `no_ovf` reads: the word add / sub of the operands does not overflow. -/
+/-- The flag literals `no_ovf` and `no_ovf_mul` read: the word add / sub / mul of the operands
+does not overflow. -/
 def NoOvfSem (lits : certcheck_word.Lits) : Prop :=
-  ∀ ar ar' a b neg, certcheck_word.no_ovf ar lits a b neg = ok (true, ar') → Grows ar' T →
+  (∀ ar ar' a b neg, certcheck_word.no_ovf ar lits a b neg = ok (true, ar') → Grows ar' T →
     BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits →
     (if neg then (ρ a.val).ssubOverflow (ρ b.val) else (ρ a.val).saddOverflow (ρ b.val)) = false ∧
     (BeamcProofs.RouteB.Cut.Word.LitsLive E T lits →
-      BeamcProofs.RouteB.Cut.Word.LiveSub E T a ∧ BeamcProofs.RouteB.Cut.Word.LiveSub E T b)
+      BeamcProofs.RouteB.Cut.Word.LiveSub E T a ∧ BeamcProofs.RouteB.Cut.Word.LiveSub E T b)) ∧
+  (∀ ar ar' a b, certcheck_word.no_ovf_mul ar lits a b = ok (true, ar') → Grows ar' T →
+    BeamcProofs.RouteB.Cut.Word.LitsTrue ρ lits →
+    BeamcProofs.Sim.mulOverflow64 (ρ a.val) (ρ b.val) = false ∧
+    (BeamcProofs.RouteB.Cut.Word.LitsLive E T lits →
+      BeamcProofs.RouteB.Cut.Word.LiveSub E T a ∧ BeamcProofs.RouteB.Cut.Word.LiveSub E T b))
 
 def IsLitC : BeamcCore.Opt.ssa_sym.sym.Node → Prop
   | .LitC _ => True
@@ -1703,8 +1884,26 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     by_cases t20 : o.val = 20
     · rw [if_pos ((op_iff c20).2 t20)] at h; exact arith true 20 (.inr (.inr (.inr ⟨rfl, rfl⟩))) t20 h
     rw [if_neg (fun e => t20 ((op_iff c20).1 e))] at h
-    -- term add / sub
-    have term : ∀ (neg : Bool), ((o.val = 1 ∧ neg = false) ∨ (o.val = 2 ∧ neg = true)) →
+    -- I64 mul
+    have mul : ∀ (k : Nat), (k = 12 ∨ k = 21) → o.val = k →
+        ssa_sym.sym.Arena.alu ar .Mul a b = ok (r, ar') →
+        Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+          KidsDone ar memo top → Good T E V ρ L ar' top r) := by
+      intro k hk ok h
+      have hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET := fun e => by
+        rw [(op_iff c7).1 e] at ok
+        rcases hk with rfl | rfl <;> omega
+      refine ⟨(BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) h).1, fun _ hm hkd => ?_⟩
+      exact row_i64mul hp small hovT hn (by rw [ok]; exact hk) (A hm hkd).1 (B hnt hm hkd).1 h
+    by_cases t12 : o.val = 12
+    · rw [if_pos ((op_iff c12).2 t12)] at h; exact mul 12 (.inl rfl) t12 h
+    rw [if_neg (fun e => t12 ((op_iff c12).1 e))] at h
+    by_cases t21 : o.val = 21
+    · rw [if_pos ((op_iff c21).2 t21)] at h; exact mul 21 (.inr rfl) t21 h
+    rw [if_neg (fun e => t21 ((op_iff c21).1 e))] at h
+    -- term add / sub / mul
+    have term : ∀ (P Q : Prop) [Decidable P] [Decidable Q],
+        (o.val = 1 ∧ P) ∨ (o.val = 2 ∧ ¬ P ∧ Q) ∨ (o.val = 13 ∧ ¬ P ∧ ¬ Q) →
         (do
           let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
           let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
@@ -1712,22 +1911,29 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           if b1 then
             let (b2, ar4) ← certcheck_word.is_small ar3 lits b
             if b2 then
-              if o = ssa_sym.ssa.OP_ADD_TERM then
+              if P then
                 let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 false
                 if b3 then ssa_sym.sym.Arena.add ar5 a b15 false
                 else ok (ssa_sym.sym.NONE, ar5)
-              else
+              else if Q then
                 let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 true
                 if b3 then ssa_sym.sym.Arena.add ar5 a b15 true
                 else ok (ssa_sym.sym.NONE, ar5)
+              else
+                let (a4, ar5) ← ssa_sym.sym.Arena.shift ar4 beamc_core.mach.ShiftOp.Sar a 4#u8
+                let (b3, ar6) ← certcheck_word.no_ovf_mul ar5 lits a4 b15
+                if b3 then
+                  let (p, ar7) ← ssa_sym.sym.Arena.alu ar6 beamc_core.mach.AluOp.Mul a4 b15
+                  ssa_sym.sym.Arena.alu ar7 beamc_core.mach.AluOp.Or p f
+                else ok (ssa_sym.sym.NONE, ar6)
             else ok (ssa_sym.sym.NONE, ar4)
           else ok (ssa_sym.sym.NONE, ar3) : Result (U32 × Arena)) = ok (r, ar') →
         Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
           KidsDone ar memo top → Good T E V ρ L ar' top r) := by
-      intro neg ho h
+      intro P Q _ _ ho h
       have hnt : ¬ o = ssa_sym.ssa.OP_TUPLE_GET := fun e => by
         rw [(op_iff c7).1 e] at ho
-        rcases ho with ⟨e1, -⟩ | ⟨e1, -⟩ <;> omega
+        rcases ho with ⟨e1, -⟩ | ⟨e1, -⟩ | ⟨e1, -⟩ <;> omega
       obtain ⟨⟨f, ar1⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨b15, ar2⟩, h15, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨b1, ar3⟩, hsa, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1746,45 +1952,63 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
       case isFalse => exact none_row (g01.trans (g12.trans (g23.trans g34))) h
       rename_i hb2
       subst hb2
-      have h' : (do
-          let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 neg
-          if b3 then ssa_sym.sym.Arena.add ar5 a b15 neg
-          else ok (ssa_sym.sym.NONE, ar5) : Result (U32 × Arena)) = ok (r, ar') := by
+      have g04 := g01.trans (g12.trans (g23.trans g34))
+      have finAS : ∀ neg, ((o.val = 1 ∧ neg = false) ∨ (o.val = 2 ∧ neg = true)) →
+          (do
+            let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 neg
+            if b3 then ssa_sym.sym.Arena.add ar5 a b15 neg
+            else ok (ssa_sym.sym.NONE, ar5) : Result (U32 × Arena)) = ok (r, ar') →
+          Grows ar ar' ∧ (r ≠ ssa_sym.sym.NONE → (∀ p ∈ memo.val, Good T E V ρ L ar p.1 p.2) →
+            KidsDone ar memo top → Good T E V ρ L ar' top r) := by
+        intro neg hneg h'
+        obtain ⟨⟨b3, ar5⟩, hno, h'⟩ := (bind_eq_ok _ _ _).mp h'
+        change (if _ then _ else _) = _ at h'
+        have g45 := no_ovf_grows hno
+        split at h'
+        case isFalse => exact none_row (g04.trans g45) h'
+        rename_i hb3
+        subst hb3
+        refine ⟨g04.trans (g45.trans (add_grows h')), fun _ hm hkd => ?_⟩
+        obtain ⟨ga, na⟩ := A hm hkd
+        obtain ⟨gb, nb⟩ := B hnt hm hkd
+        exact (row_term hp small hovT vs hlits hn hneg ga gb na nb hf h15 hsa hsb g45
+          (fun hg => (novf.1 _ _ _ _ _ hno hg hlits).1) h').2
+      rcases ho with ⟨o1, hP⟩ | ⟨o2, hnP, hQ⟩ | ⟨o13, hnP, hnQ⟩
+      · rw [if_pos hP] at h
+        exact finAS false (.inl ⟨o1, rfl⟩) h
+      · rw [if_neg hnP, if_pos hQ] at h
+        exact finAS true (.inr ⟨o2, rfl⟩) h
+      · rw [if_neg hnP, if_neg hnQ] at h
+        obtain ⟨⟨a4, ar5⟩, hs4, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨b3, ar6⟩, hno, h⟩ := (bind_eq_ok _ _ _).mp h
+        change (if _ then _ else _) = _ at h
+        have g45 := (shift4_sound hp hovT (.inl rfl) hs4).1
+        have g56 := no_ovf_mul_grows hno
         split at h
-        · rename_i hc
-          have : neg = false := by
-            rcases ho with ⟨-, e⟩ | ⟨e2, -⟩
-            · exact e
-            · rw [(op_iff c1).1 hc] at e2; omega
-          subst this; exact h
-        · rename_i hc
-          have : neg = true := by
-            rcases ho with ⟨e1, -⟩ | ⟨-, e⟩
-            · exact absurd ((op_iff c1).2 e1) hc
-            · exact e
-          subst this; exact h
-      clear h
-      obtain ⟨⟨b3, ar5⟩, hno, h⟩ := (bind_eq_ok _ _ _).mp h'
-      change (if _ then _ else _) = _ at h
-      have g45 := no_ovf_grows hno
-      split at h
-      case isFalse => exact none_row (g01.trans (g12.trans (g23.trans (g34.trans g45)))) h
-      rename_i hb3
-      subst hb3
-      refine ⟨g01.trans (g12.trans (g23.trans (g34.trans (g45.trans (add_grows h))))),
-        fun _ hm hkd => ?_⟩
-      obtain ⟨ga, na⟩ := A hm hkd
-      obtain ⟨gb, nb⟩ := B hnt hm hkd
-      exact (row_term hp small hovT vs hlits hn ho ga gb na nb hf h15 hsa hsb g45
-        (fun hg => (novf _ _ _ _ _ hno hg hlits).1) h).2
+        case isFalse => exact none_row (g04.trans (g45.trans g56)) h
+        rename_i hb3
+        subst hb3
+        obtain ⟨⟨p, ar7⟩, hmul, hor⟩ := (bind_eq_ok _ _ _).mp h
+        change ssa_sym.sym.Arena.alu ar7 .Or p f = ok (r, ar') at hor
+        have g67 : Grows ar6 ar7 := (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hmul).1
+        have g7' : Grows ar7 ar' := (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hor).1
+        refine ⟨g04.trans (g45.trans (g56.trans (g67.trans g7'))), fun _ hm hkd => ?_⟩
+        obtain ⟨ga, na⟩ := A hm hkd
+        obtain ⟨gb, nb⟩ := B hnt hm hkd
+        exact (row_term_mul hp small hovT vs hlits hn o13 ga gb na nb hf h15 hsa hsb hs4 g56
+          (fun hg => (novf.2 _ _ _ _ hno hg hlits).1) hmul hor).2
     by_cases t1 : o.val = 1
     · rw [if_pos ((op_iff c1).2 t1)] at h
-      exact term false (.inl ⟨t1, rfl⟩) h
+      exact term _ _ (.inl ⟨t1, (op_iff c1).2 t1⟩) h
     rw [if_neg (fun e => t1 ((op_iff c1).1 e))] at h
     by_cases t2 : o.val = 2
     · rw [if_pos ((op_iff c2).2 t2)] at h
-      exact term true (.inr ⟨t2, rfl⟩) h
+      exact term _ _ (.inr (.inl ⟨t2, fun e => t1 ((op_iff c1).1 e), (op_iff c2).2 t2⟩)) h
     rw [if_neg (fun e => t2 ((op_iff c2).1 e))] at h
+    by_cases t13 : o.val = 13
+    · rw [if_pos ((op_iff c13).2 t13)] at h
+      exact term _ _ (.inr (.inr ⟨t13, fun e => t1 ((op_iff c1).1 e), fun e => t2 ((op_iff c2).1 e)⟩)) h
+    rw [if_neg (fun e => t13 ((op_iff c13).1 e))] at h
     -- I64 compare
     have cmp : ∀ (c : beamc_core.mach.Cond) (k : Nat) (i0 : Nat),
         ((k = 5 ∧ c = .Eq ∧ i0 = 0) ∨ (k = 6 ∧ c = .Lt ∧ i0 = 2)) → o.val = k →
@@ -2132,7 +2356,15 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U
     · rw [if_pos e4] at h
       exact add_grows h
     rw [if_neg e4] at h
-    have termG : ∀ (P : Prop) [Decidable P],
+    by_cases e4m : o = ssa_sym.ssa.OP_MUL_I64
+    · rw [if_pos e4m] at h
+      exact (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := fun _ => 0#64) h).1
+    rw [if_neg e4m] at h
+    by_cases e4mw : o = ssa_sym.ssa.OP_MUL_I64_WRAP
+    · rw [if_pos e4mw] at h
+      exact (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := fun _ => 0#64) h).1
+    rw [if_neg e4mw] at h
+    have termG : ∀ (P Q : Prop) [Decidable P] [Decidable Q],
         (do
           let (f, ar1) ← ssa_sym.sym.Arena.imm ar 15#u64
           let (b15, ar2) ← ssa_sym.sym.Arena.add ar1 b f true
@@ -2144,13 +2376,20 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U
                 let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 false
                 if b3 then ssa_sym.sym.Arena.add ar5 a b15 false
                 else ok (ssa_sym.sym.NONE, ar5)
-              else
+              else if Q then
                 let (b3, ar5) ← certcheck_word.no_ovf ar4 lits a b15 true
                 if b3 then ssa_sym.sym.Arena.add ar5 a b15 true
                 else ok (ssa_sym.sym.NONE, ar5)
+              else
+                let (a4, ar5) ← ssa_sym.sym.Arena.shift ar4 beamc_core.mach.ShiftOp.Sar a 4#u8
+                let (b3, ar6) ← certcheck_word.no_ovf_mul ar5 lits a4 b15
+                if b3 then
+                  let (p, ar7) ← ssa_sym.sym.Arena.alu ar6 beamc_core.mach.AluOp.Mul a4 b15
+                  ssa_sym.sym.Arena.alu ar7 beamc_core.mach.AluOp.Or p f
+                else ok (ssa_sym.sym.NONE, ar6)
             else ok (ssa_sym.sym.NONE, ar4)
           else ok (ssa_sym.sym.NONE, ar3) : Result (U32 × Arena)) = ok (r, ar') → Grows ar ar' := by
-      intro P _ h
+      intro P Q _ _ h
       obtain ⟨⟨f, ar1⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨b15, ar2⟩, h15, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨b1, ar3⟩, hsa, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2177,15 +2416,31 @@ theorem row_grows {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U
         · exact none_grows g5 h
       split at h
       · exact fin false h
-      · exact fin true h
+      · split at h
+        · exact fin true h
+        · obtain ⟨⟨a4, ar5⟩, hs4, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨b3, ar6⟩, hno, h⟩ := (bind_eq_ok _ _ _).mp h
+          change (if _ then _ else _) = _ at h
+          have g6 := g4.trans ((shift_grows hs4).trans (no_ovf_mul_grows hno))
+          split at h
+          · obtain ⟨⟨p, ar7⟩, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+            have ga7 : Grows ar6 ar7 := (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := fun _ => 0#64) hp).1
+            change ssa_sym.sym.Arena.alu ar7 .Or p f = ok (r, ar') at h
+            have ga' : Grows ar7 ar' := (BeamcProofs.CertCheck.AddSound.alu_sound (ρ := fun _ => 0#64) h).1
+            exact g6.trans (ga7.trans ga')
+          · exact none_grows g6 h
     by_cases e5 : o = ssa_sym.ssa.OP_ADD_TERM
     · rw [if_pos e5] at h
-      exact termG _ h
+      exact termG _ _ h
     rw [if_neg e5] at h
     by_cases e6 : o = ssa_sym.ssa.OP_SUB_TERM
     · rw [if_pos e6] at h
-      exact termG _ h
+      exact termG _ _ h
     rw [if_neg e6] at h
+    by_cases e6m : o = ssa_sym.ssa.OP_MUL_TERM
+    · rw [if_pos e6m] at h
+      exact termG _ _ h
+    rw [if_neg e6m] at h
     by_cases e7 : o = ssa_sym.ssa.OP_EQ_I64
     · rw [if_pos e7] at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

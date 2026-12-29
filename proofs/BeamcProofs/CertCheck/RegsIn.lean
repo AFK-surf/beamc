@@ -244,6 +244,7 @@ theorem rebuild_keys {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U3
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
         all_goals (try dsimp only at h)
+        all_goals (try split at h)
         all_goals first
           | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
              obtain ⟨_, _, -, h⟩ := bind2 h
@@ -371,6 +372,7 @@ theorem ks_substFlags (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} 
   cases n1
   case Add a b => exact two a b .Add h
   case Sub a b => exact two a b .Sub h
+  case Mul a b => exact two a b .Mul h
   all_goals exact ks_subst P R h
 
 theorem ks_writeVal (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st' : MState} {w : SegWrite}

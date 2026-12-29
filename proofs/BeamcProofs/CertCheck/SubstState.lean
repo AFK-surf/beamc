@@ -86,6 +86,13 @@ theorem rebuild_state {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U
              stok h)
           | (obtain ⟨_, _, -, h⟩ := bind2 h
              stok h)
+          | (split at h
+             · obtain ⟨_, _, -, h⟩ := bind2 h
+               stok h
+             · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+               obtain ⟨_, _, -, h⟩ := bind2 h
+               obtain ⟨_, _, -, h⟩ := bind2 h
+               stok h)
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, -, h⟩ := bind2 h
@@ -290,7 +297,7 @@ theorem sstep_intern {ar ar' : Arena} {st : MState} {n : BeamcCore.Opt.ssa_sym.s
   sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows
     (BeamcProofs.CertCheck.AddSound.intern_grows h)) rfl
 
-/-- The flags-write shapes of `subst_flags`: a compare or an addition rebuilt over the
+/-- The flags-write shapes of `subst_flags`: a compare, an addition, or a multiply rebuilt over the
 substituted operands, or the plain `subst`. -/
 def FlagsRes (R : Reads) (ar : Arena) (n : U32) (ar' : Arena) (st' : MState) (v : U32) : Prop :=
   (∃ a b x y, ar.nodes.val[n.val]? = some (.Sub a b) ∧
@@ -299,8 +306,11 @@ def FlagsRes (R : Reads) (ar : Arena) (n : U32) (ar' : Arena) (st' : MState) (v 
   (∃ a b x y, ar.nodes.val[n.val]? = some (.Add a b) ∧
     (ar'.overflow = false → ar'.nodes.val[v.val]? = some (.Add x y)) ∧
     x ≠ ssa_sym.sym.NONE ∧ y ≠ ssa_sym.sym.NONE ∧ Good R ar' st' a x ∧ Good R ar' st' b y) ∨
+  (∃ a b x y, ar.nodes.val[n.val]? = some (.Mul a b) ∧
+    (ar'.overflow = false → ar'.nodes.val[v.val]? = some (.Mul x y)) ∧
+    x ≠ ssa_sym.sym.NONE ∧ y ≠ ssa_sym.sym.NONE ∧ Good R ar' st' a x ∧ Good R ar' st' b y) ∨
   (∃ n1, ar.nodes.val[n.val]? = some n1 ∧ (∀ a b, n1 ≠ .Sub a b) ∧ (∀ a b, n1 ≠ .Add a b) ∧
-    Good R ar' st' n v)
+    (∀ a b, n1 ≠ .Mul a b) ∧ Good R ar' st' n v)
 
 set_option maxHeartbeats 3000000 in
 /-- **`subst_flags` is sound.** -/
@@ -310,10 +320,10 @@ theorem substFlags (R : Reads) {ar : Arena} {st : MState} {n v : U32} {ar' : Are
   unfold certcheck_mach.subst_flags at h
   obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
-  have plain : (∀ a b, n1 ≠ .Sub a b) → (∀ a b, n1 ≠ .Add a b) →
+  have plain : (∀ a b, n1 ≠ .Sub a b) → (∀ a b, n1 ≠ .Add a b) → (∀ a b, n1 ≠ .Mul a b) →
       certcheck_mach.subst ar st n = ok (v, ar', st') →
       SStep (ar, st) (ar', st') ∧ (v ≠ ssa_sym.sym.NONE → FlagsRes R ar n ar' st' v) :=
-    fun ns na h => ⟨(substS R h).1, fun hv => .inr (.inr ⟨n1, hn1', ns, na, (substS R h).2 hv⟩)⟩
+    fun ns na nm h => ⟨(substS R h).1, fun hv => .inr (.inr (.inr ⟨n1, hn1', ns, na, nm, (substS R h).2 hv⟩))⟩
   -- the two rebuilt shapes
   have two : ∀ (a b : U32) (mk : U32 → U32 → BeamcCore.Opt.ssa_sym.sym.Node),
       (do
@@ -370,11 +380,16 @@ theorem substFlags (R : Reads) {ar : Arena} {st : MState} {n v : U32} {ar' : Are
     exact ⟨hs, fun hv => by
       obtain ⟨x, y, hn, hx, hy, ga, gb⟩ := hr hv
       exact .inr (.inl ⟨a, b, x, y, hn1', hn, hx, hy, ga, gb⟩)⟩
+  case Mul a b =>
+    obtain ⟨hs, hr⟩ := two a b .Mul h
+    exact ⟨hs, fun hv => by
+      obtain ⟨x, y, hn, hx, hy, ga, gb⟩ := hr hv
+      exact .inr (.inr (.inl ⟨a, b, x, y, hn1', hn, hx, hy, ga, gb⟩))⟩
   case Sub a b =>
     obtain ⟨hs, hr⟩ := two a b .Sub h
     exact ⟨hs, fun hv => by
       obtain ⟨x, y, hn, hx, hy, ga, gb⟩ := hr hv
       exact .inl ⟨a, b, x, y, hn1', hn, hx, hy, ga, gb⟩⟩
-  all_goals exact plain (by simp) (by simp) h
+  all_goals exact plain (by simp) (by simp) (by simp) h
 
 end BeamcProofs.CertCheck.SubstState

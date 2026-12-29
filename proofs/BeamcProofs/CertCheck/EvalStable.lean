@@ -35,7 +35,7 @@ def allowedW : WNode → Bool
   -- #1490 `b0031f88` (B): no value-side leaf in a target tree
   | .Val _ | .Int _ | .AtomC _ | .NilC | .FloatC _ | .LitC _ | .I64C _ | .BoolC _ | .F64C _ => false
   | .Shift s _ _ => (shiftOfCode s.val).isSome
-  | .SetCC c _ _ => decide (c.val ≤ 11)
+  | .SetCC c _ _ => decide (c.val ≤ 12)
   -- `readSized` reads 8 bytes for any other width, while `disjoint` compares the declared width
   | .InMem _ w => decide (w.val = 1 ∨ w.val = 2 ∨ w.val = 4 ∨ w.val = 8)
   | _ => true
@@ -43,7 +43,9 @@ def allowedW : WNode → Bool
 /-- Where the flags read leaf may stand: as both operands of a `SetCC` (a branch on the flags) or
 not at all (`rebuild` resolves it to the flags node, not a word). -/
 def flagsPlaced (ar : WArena) : WNode → Prop
-  | .SetCC _ a b => isFlagsLeaf ar[a.val]? = isFlagsLeaf ar[b.val]?
+  | .SetCC c a b =>
+      isFlagsLeaf ar[a.val]? = isFlagsLeaf ar[b.val]? ∧
+      (isFlagsLeaf ar[a.val]? = false → c.val ≤ 11)
   | w => ∀ k ∈ kidsW w, isFlagsLeaf ar[k.val]? = false
 
 /-- **A machine tree** (on the word arena). -/

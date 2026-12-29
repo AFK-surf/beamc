@@ -32,7 +32,8 @@ use crate::abi::{TAG_ATOM, TERM_NIL};
 use crate::mach::{AluOp, Cond, ShiftOp};
 use crate::ssa_sym::ssa::{
     OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CONS_HEAD, OP_CONS_TAIL, OP_EQ_I64,
-    OP_LT_I64, OP_SUB_I64, OP_SUB_I64_WRAP, OP_SUB_TERM, OP_TUPLE_GET, OP_UNBOX_I64,
+    OP_LT_I64, OP_MUL_I64, OP_MUL_I64_WRAP, OP_MUL_TERM, OP_SUB_I64, OP_SUB_I64_WRAP, OP_SUB_TERM,
+    OP_TUPLE_GET, OP_UNBOX_I64,
 };
 use crate::ssa_sym::sym::{cond_code, Arena, Node, NONE};
 use alloc::vec::Vec;
@@ -200,6 +201,17 @@ pub fn no_ovf(ar: &mut Arena, lits: &Lits, a: u32, b: u32, neg: bool) -> bool {
     }
 }
 
+/// `¬ovf` of the machine signed product `a * b`: a `Mul` flags literal with condition `MulOvf`
+/// not holding.
+pub fn no_ovf_mul(ar: &mut Arena, lits: &Lits, a: u32, b: u32) -> bool {
+    let km = ar.imm(cond_code(Cond::MulOvf) as u64);
+    let m1 = ar.intern(Node::Mul(a, b));
+    let m2 = ar.intern(Node::Mul(b, a));
+    let p1 = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, km, m1));
+    let p2 = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, km, m2));
+    lits.has(p1, false) || lits.has(p2, false)
+}
+
 fn memo_find(memo: &[(u32, u32)], x: u32) -> usize {
     let mut lo = 0;
     let mut hi = memo.len();
@@ -292,7 +304,9 @@ fn row(ar: &mut Arena, lits: &Lits, alive: &[u32], memo: &[(u32, u32)], n: u32, 
                 ar.add(a, b, false)
             } else if op == OP_SUB_I64 || op == OP_SUB_I64_WRAP {
                 ar.add(a, b, true)
-            } else if op == OP_ADD_TERM || op == OP_SUB_TERM {
+            } else if op == OP_MUL_I64 || op == OP_MUL_I64_WRAP {
+                ar.alu(AluOp::Mul, a, b)
+            } else if op == OP_ADD_TERM || op == OP_SUB_TERM || op == OP_MUL_TERM {
                 let f = ar.imm(15);
                 let b15 = ar.add(b, f, true);
                 if !(is_small(ar, lits, a) && is_small(ar, lits, b)) {
@@ -303,9 +317,17 @@ fn row(ar: &mut Arena, lits: &Lits, alive: &[u32], memo: &[(u32, u32)], n: u32, 
                     } else {
                         NONE
                     }
-                } else {
+                } else if op == OP_SUB_TERM {
                     if no_ovf(ar, lits, a, b15, true) {
                         ar.add(a, b15, true)
+                    } else {
+                        NONE
+                    }
+                } else {
+                    let a4 = ar.shift(ShiftOp::Sar, a, 4);
+                    if no_ovf_mul(ar, lits, a4, b15) {
+                        let p = ar.alu(AluOp::Mul, a4, b15);
+                        ar.alu(AluOp::Or, p, f)
                     } else {
                         NONE
                     }
@@ -676,6 +698,31 @@ mod tests {
         let l = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, kn, sum));
         lits.push(l, true);
         let want = ar.add(a, b15, false);
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), want);
+        assert!(w > 0);
+    }
+
+    #[test]
+    fn term_mul_needs_small_and_no_overflow() {
+        let mut ar = Arena::new();
+        let a = ar.val(1);
+        let b = ar.val(2);
+        let n = op(&mut ar, OP_MUL_TERM, a, b);
+        let mut lits = Lits::new();
+        let mut w = 0u64;
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), NONE);
+        small_lit(&mut ar, &mut lits, a);
+        small_lit(&mut ar, &mut lits, b);
+        assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), NONE);
+        let f = ar.imm(15);
+        let b15 = ar.add(b, f, true);
+        let a4 = ar.shift(ShiftOp::Sar, a, 4);
+        let prod = ar.intern(Node::Mul(a4, b15));
+        let km = ar.imm(cond_code(Cond::MulOvf) as u64);
+        let l = ar.intern(Node::Opaque(crate::certcheck_mach::OPQ_FLAGS_COND, km, prod));
+        lits.push(l, false);
+        let p = ar.alu(AluOp::Mul, a4, b15);
+        let want = ar.alu(AluOp::Or, p, f);
         assert_eq!(wx(&mut ar, &lits, n, 0, &mut w), want);
         assert!(w > 0);
     }

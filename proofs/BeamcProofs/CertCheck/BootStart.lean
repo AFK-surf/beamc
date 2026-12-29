@@ -76,7 +76,7 @@ theorem ρb_fresh {A : WArena} (wf : Arena.WF A) {E : WEnv} {ρ : Nat → BitVec
 
 /-- The empty arena has every flags valuation. -/
 theorem flagsVal_nil (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : FlagsVal [] ρ φ :=
-  ⟨fun _ _ _ h => by simp at h, fun _ _ _ h => by simp at h,
+  ⟨fun _ _ _ h => by simp at h, fun _ _ _ h => by simp at h, fun _ _ _ h => by simp at h,
     fun _ _ _ _ _ _ h => by simp at h⟩
 
 theorem Eb_memAt {A E ρ φ w d flv L} : (Eb A E ρ φ w d flv L).memAt = E.memAt := rfl

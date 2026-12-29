@@ -51,6 +51,7 @@ theorem flagsW_congr {A : WArena} {E : WEnv} {R R1 R2 : Reads} {i : Nat} (h : Fl
   cases h with
   | cmp hn ha hb h1 h2 => exact .cmp hn ha hb (hf.trans h1) (hm.trans h2)
   | add hn ha hb h1 h2 h3 => exact .add hn ha hb (hf.trans h1) (hx.trans h2) (hm.trans h3)
+  | mul hn ha hb h1 h2 h3 => exact .mul hn ha hb (hf.trans h1) (hx.trans h2) (hm.trans h3)
   | same hn h1 h2 h3 => exact .same hn (hf.trans h1) (hx.trans h2) (hm.trans h3)
   | clobber hn => exact .clobber hn
 
@@ -92,7 +93,8 @@ theorem _root_.BeamcProofs.CertCheck.Walk.CohAtP.congrReads {a : Arena × MState
   refine ⟨ba, bm, rb, lb, E, ρ, φ, ?_, rest⟩
   have h0 := hc.hm
   exact ⟨hc.pv, hc.fv,
-    ⟨fun r x h => (hr r x h).trans (h0.regs r x h), fun h => by rw [hf]; exact h0.flags h,
+    ⟨fun r x h => (hr r x h).trans (h0.regs r x h),
+      fun h c => by rw [R1.condition_eq_all c, hf, ← R.condition_eq_all c]; exact h0.flags h c,
       by rw [hm]; exact h0.mem, h0.facts, h0.view⟩,
     hc.noOvf, hc.small, hc.mem8, hc.region⟩
 
