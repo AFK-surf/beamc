@@ -132,7 +132,8 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
     (old : ∀ x, x < ar.nodes.val.length → ρ' x = ρ x) (spE : E'.spEntry = E.spEntry) (ctxE : E'.ctx = E.ctx)
     (vle : E'.view.Le hv) (em : E'.memAt = E.memAt) {M : Memory}
     (hM : E.memAt st.epoch.val = some M) (src : SrcFreshNone V) (H : HeapTop RT hv Zn yl ar st) (r : RecOf psT st q) :
-    ∃ Ew, EpochAt f V a q st.epoch Ew ρ' hv M ∧ Ew.view = trim hv M ∧ E'.view.Le Ew.view := by
+    ∃ Ew, EpochAt f V a q st.epoch Ew ρ' hv M ∧ Ew.view = trim hv M ∧ E'.view.Le Ew.view ∧
+      Ew.memAt = E'.memAt ∧ Ew.literal = E'.literal := by
   obtain ⟨m, hm, inM⟩ := es.view
   have hM' : E'.memAt E'.epoch = some M := by rw [em, hep]; exact hM
   obtain rfl : m = M := Option.some.inj (hm.symm.trans hM')
@@ -155,10 +156,11 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
         exact ⟨w, hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono le h⟩
       ptr := es.ptr
       cmp := BeamcProofs.RouteB.E2.TermCmp.cmpLaw_of_viewCmp rfl }
-  refine ⟨Ew, ⟨pvw, vsw, trim_le, fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
+  refine ⟨Ew, ⟨pvw, vsw, trim_le, by show E'.memAt st.epoch.val = some m; rw [em]; exact hM,
+    fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun lits alv hl ha y hy ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pv fF.1.2.2.2.1 spE ctxE old hM H (r.now e),
-    fun ne p hp e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pv fF.1.2.2.2.1 spE ctxE old hM H (r.past ne p hp e)⟩, rfl, le⟩
+    fun ne p hp e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pv fF.1.2.2.2.1 spE ctxE old hM H (r.past ne p hp e)⟩, rfl, le, rfl, rfl⟩
   all_goals have el := r.lits lits hl
   swap
   · obtain ⟨s, hs, h'⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_eq h

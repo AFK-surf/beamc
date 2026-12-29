@@ -273,7 +273,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have hregs : σt'.m.regs = σt.m.regs := by rw [hm]
   have hmem : σt'.m.mem = σt.m.mem := by rw [hm]
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   -- the walk's end is an edge
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -, hedge, -⟩ := src_walk_end hA

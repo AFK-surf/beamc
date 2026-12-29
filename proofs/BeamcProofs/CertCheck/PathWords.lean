@@ -131,7 +131,8 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
   obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog hh
     (hpsS.1.trans hstW.1.symm) (hpsS.2.trans hstW.2.symm)
     (srcStart_seed hs) coh4 fa0 pre0 fF
-    BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2.1
+    BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k)
+    (fun E h n => congrFun h.1.2.2.2.2.1 n) envT hnames.2.1
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
     (fun hn a h1 h2 => by
@@ -199,7 +200,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
         npin entryCsr st4 arF psE E ρ ∧
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk

@@ -179,7 +179,8 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
         LitFlag (wArena a') ρ' p.1.val) ∧
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-      ∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x := by
+      (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
+      ∀ n w, E.literal n = some w → E'.literal n = some w := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -214,7 +215,8 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
     BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'.1⟩, ?_,
     al.grow len (fun _ h hi => ⟨h, hi⟩), one, hold, rfl, rfl,
     fun _ _ h => congrArg some (getD_of_some h), rfl, rfl,
-    fun x hx => extV_old (.inr (by simpa [wArena] using hx))⟩
+    fun x hx => extV_old (.inr (by simpa [wArena] using hx)),
+    fun _ _ h => congrArg some (getD_of_some h)⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
         (extEnv E a.nodes.val.length).valNode i else none) = some (t, v) := hv
     split at hv'
@@ -259,7 +261,7 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
     coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
@@ -291,7 +293,8 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
         LitFlag (wArena a') ρ' p.1.val) ∧
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
-      ∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x := by
+      (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
+      ∀ n w, E.literal n = some w → E'.literal n = some w := by
   let E1 : WEnv := { E with
     live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
   have pv1 : PathVal (wArena a) E1 ρ :=
@@ -324,7 +327,7 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
     coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,

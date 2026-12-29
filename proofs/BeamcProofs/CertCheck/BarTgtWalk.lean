@@ -971,7 +971,35 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR cxE retW memNamed resTy coh0.1 pf0 al0 vo coh M
-  exact ⟨Zn', fz, .inl h, M.zones⟩
+  have hnnc : ¬ BeamcProofs.CertCheck.MovedWords.isNcBar ps' st2.epoch.val := by
+    rintro ⟨_, b, hb, hbe, hbf⟩
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+    have hblt := walkRun_bars_lt (Reads.ofState σt.m) (fun _ h0 => by cases h0) hwr
+      (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+    have hss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
+    have hep : st.epoch = y.2.1.epoch := hss.1.2.2.2.2.1
+    have hcol : certcheck_mach.barrier_collects op = ok true := by
+      rw [← BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi hstp hk]
+      exact hcol'
+    have hbars_eq : ∃ bar, bar.epoch = st.epoch ∧ bar.op = op ∧ ps'.bars.val = psT.bars.val ++ [bar] := by
+      cases BeamcProofs.CertCheck.WalkRecord.tgt_event_rec (Reads.ofState σt.m) hte with
+      | same _ hnb _ _ => exact absurd rfl (hnb _ _ _ _)
+      | lit _ _ _ _ hnb _ _ _ _ _ _ => exact absurd rfl (hnb _ _ _ _)
+      | barrier _ _ _ _ _ _ _ _ hbars _ _ _ =>
+        exact ⟨_, rfl, rfl, hbars⟩
+    obtain ⟨bar, hbep, hbop, hbars⟩ := hbars_eq
+    rw [hbars] at hb
+    rcases List.mem_append.mp hb with h1 | h2
+    · have hlt' := hblt b h1
+      have hsucc : st2.epoch.val = st.epoch.val + 1 := by
+        obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+        exact BeamcProofs.CertCheck.WalkEpoch.finishBarrier_epoch (Reads.ofState σt.m) bp.2.2.2.1
+      rw [hsucc, hep] at hbe
+      omega
+    · simp only [List.mem_singleton] at h2; subst h2
+      rw [hbop, hcol] at hbf
+      exact Bool.noConfusion (Result.ok_injective hbf)
+  exact ⟨Zn', fz, .inl ⟨h, hnnc⟩, M.zones⟩
 
 /-- `barTgt_places` at a call that returns in the registers `rets`. -/
 theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryPin} {c : Nat}

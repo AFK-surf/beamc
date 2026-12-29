@@ -460,7 +460,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (sm : SlotMem (cm pi ar0 w0) st2 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
   unfold BranchFactsAt at facts
@@ -546,7 +546,15 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
     (mvi.pins more).keep pre
       (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
-      hop.view⟩, hpp.keep pre fun x hx => by
+      hop.view,
+    ⟨fun alv ha z hz => by
+      obtain ⟨b, hb⟩ := hcp.1 alv (by rw [← hep]; exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) z hz
+      exact ⟨b, more _ _ hb⟩,
+     fun hpos hne => by
+      obtain ⟨b, hb⟩ := hcp.2
+        (by rw [est] at hpos; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).2.1])
+        (by rw [est] at hne; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])
+      exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩⟩, hpp.keep pre fun x hx => by
         obtain ⟨k, w, -, -, hw⟩ := hpp x hx
         exact (more _ _ hw).trans hw.symm,
     ⟨pf, al'⟩, ?_, hop.tgt⟩

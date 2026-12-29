@@ -216,7 +216,7 @@ theorem past_stop (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal) (hnames : X.SrcNames Es)
     (link : ValLinkV y.1 a vn Es) :
     ∀ m, ma st.epoch.val = some m → BeamcProofs.CertCheck.MovedWords.PastVal X.f Es a q st.moved.val st.epoch npin
-      (BeamcProofs.CertCheck.MovedWords.trim hv m) := by
+      (BeamcProofs.CertCheck.MovedWords.trim hv m) hv ma (fun n => some (X.syms.literal n)) := by
   have k : BeamcProofs.CertCheck.TagsWalk.RecEq y.2.1 st := by
     rcases iter_rec R hi (.inr nb) with ⟨k, -⟩ | ⟨-, e⟩
     · exact k
@@ -243,6 +243,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
         ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
+    (hlitE : ∀ E, P E → ∀ n, E.literal n = some (X.syms.literal n))
     (envT : EnvTyped X.f Es) (src : SrcFreshNone Es) (link : ValLinkV ar a vn Es) {yl : Nat}
     (top : BeamcProofs.CertCheck.MovedWords.HeapTop RT hv Zn yl ar st) :
     ∃ (E Ew : WEnv) (ρ0 ρ : Nat → BitVec 64) (φ : Nat → FlagState), P E ∧
@@ -253,13 +254,13 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
         WexpandSound Es Ew ρ a ls (alloc.vec.Vec.deref alv) st.epoch ∧
           ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val) ∧
       ∀ q, RecAt psT st q → (∀ m, ma st.epoch.val = some m → BeamcProofs.CertCheck.MovedWords.PastVal X.f Es a q
-        st.moved.val st.epoch npin (BeamcProofs.CertCheck.MovedWords.trim hv m)) →
+        st.moved.val st.epoch npin (BeamcProofs.CertCheck.MovedWords.trim hv m) hv ma (fun n => some (X.syms.literal n))) →
         MovedIsSound Es ρ a q st.epoch hv := by
   obtain ⟨srt, bm, rb, lb, E, ρ, φ, hc, -, -, lt, ll, vw, -, -, ema, evn, pn, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   obtain ⟨kids, -⟩ := finPre_of_facts fa _ (List.prefix_refl _)
   obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, -⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, -, litK⟩ :=
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
@@ -272,11 +273,13 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
     obtain ⟨M, hM, -⟩ := hc.hm.mem
-    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
+    obtain ⟨Ew, hEw, vw', -, emW, litW⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
       ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
       (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old spE ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd
-      fF.1.2.2.2.1 hEw (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
+      fF.1.2.2.2.1 fF.1.1 hEw (by rw [emW, memAt', ema])
+      (by rw [litW]; funext n; exact litK n (X.syms.literal n) (hlitE E hP n))
+      (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) rc.moved
   have dv : (alloc.vec.Vec.deref alv).val = alv.val := by
     show (Slice.from alv.val alv.property).val = alv.val

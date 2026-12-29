@@ -184,7 +184,8 @@ abbrev StartBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
     (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt ∧
       BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
-        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0)) ∧
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
+      CurPinned psT y.2.1 npin) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
@@ -420,15 +421,24 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
               exact Nat.le_antisymm hy.1 (by rw [hmf_ep] at *; exact h0.le.trans (Nat.zero_le y)))
             ⟨by rw [hE.2, hvw', hvw]; exact hsm.2, _, hsm.1, fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx)⟩⟩⟩
   -- nothing is moved yet
-  have hmv : ∀ {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {hv' : BeamcProofs.Sim.HeapView},
-      MovedInv X pi ci ar0 w0 vn' ar4 stM.moved.val stM.epoch npin hv' (ma pi ar0 w0) :=
+  have hmv : ∀ {np : Nat → Option (BitVec 64)}
+      {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {hv' : BeamcProofs.Sim.HeapView},
+      MovedInv X pi ci ar0 w0 vn' ar4 stM.moved.val stM.epoch np hv' (ma pi ar0 w0) :=
     fun m _ _ _ _ _ a q Es' _ _ _ _ _ _ _ => by
       rw [hmf_mv, (BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).2.1]
       exact BeamcProofs.CertCheck.MovedWords.pastVal_nil E'
         (by rw [hmf_ep]; exact (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr g hov4).epoch)
-  refine ⟨Zn, _, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoS), hzi.zin,
+  obtain ⟨npinC, moreC, hcpC, hcoC⟩ := cohAtP_pinCur hcoS hsa
+    (P' := fun np => CutEnvV X entryCsr pin (ma pi ar0 w0) Zn np
+      (ar4, stM, _) (startP env rd lits bf br tr al))
+    (fun _ hm _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins hm, h.2.known.2⟩ }⟩)
+  refine ⟨Zn, _, npinC, (by rw [seen_zero (by first | rfl | simp)]; exact hcoC), hzi.zin,
     ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0,
-      ?_, hmv⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
+      ?_, hmv, hcpC⟩,
+    hpp.keep (List.prefix_refl _) fun x hx => by
+      obtain ⟨k, w, -, -, hw⟩ := hpp x hx
+      exact (moreC x w hw).trans hw.symm,
+    ⟨hpf, hsa⟩, ?_, htpc⟩
   · refine BeamcProofs.CertCheck.SrcMustFacts.nodeFacts_of_sound hstFacts.1 hstFacts.2 hTagsS hSizesS hterm4 ?_
     intro w ov v hw hnode _ _ hvnw
     have hlt3 := hterm3 w hw

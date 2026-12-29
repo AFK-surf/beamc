@@ -517,7 +517,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
           LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ps[j]
             (argAt cl.pB.ri.args.val pin σt.m j) vs[j] := by
   obtain ⟨np, nr, xs, arW, hopE, himm, haw, gW, hres, nn⟩ := call_words I ne hc hop direct hi
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, hT⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, hT⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨hseen, hctx, hsp⟩ := callOp_at hT hc hop direct
   rw [hseen] at coh
@@ -686,7 +686,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     exact own r hr u hu
   -- the words
   obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
-    BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2.1
+    BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h n => congrFun h.1.2.2.2.2.1 n) envT hnames.2.1
     (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
     (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
   obtain ⟨-, rec2, rec3⟩ := id (hrec psz logZ)
