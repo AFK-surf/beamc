@@ -1247,8 +1247,29 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
       | some tail =>
         simp [hbody, htail] at hblk
         subst hblk
-        have hlen_b : body.length = blk.instrs.val.length :=
-          BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt_length hbody
+        have hlen_b : body.length = blk.instrs.val.length := by
+          have : ∀ {ins : List BeamcCore.Opt.ssa.SsaInstr} {rows : List FullSsa.Block},
+              BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt X.names X.f X.base X.entry X.link
+                (BeamcProofs.Opt.Extracted.CoreToFullSsa.resumeEdge X.f X.base X.entry blk.term) ins = some rows →
+              rows.length = ins.length := by
+            intro ins
+            induction ins with
+            | nil => intro rows h; simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt] at h; subst h; rfl
+            | cons i rest ih =>
+              intro rows h
+              unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt at h
+              cases h1 : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt X.names X.f X.base X.entry i X.link
+                  (if rest = [] then BeamcProofs.Opt.Extracted.CoreToFullSsa.resumeEdge X.f X.base X.entry blk.term else none) with
+              | none => simp [List.isEmpty_iff, h1] at h
+              | some row =>
+                cases h2 : BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt X.names X.f X.base X.entry X.link
+                    (BeamcProofs.Opt.Extracted.CoreToFullSsa.resumeEdge X.f X.base X.entry blk.term) rest with
+                | none => simp [List.isEmpty_iff, h1, h2] at h
+                | some rows' =>
+                  simp [List.isEmpty_iff, h1, h2] at h
+                  subst h
+                  simp [ih h2]
+          exact this hbody
         refine ⟨tail, hcode_all blk.instrs.val.length tail ?_, rfl⟩
         rw [List.getElem?_append_right (by omega), hlen_b, Nat.sub_self]
         rfl
@@ -1291,7 +1312,7 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
       rw [hm]
       simp only [regs', tr_j, σ_j, State.withRegs]
       by_cases hbe : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ≤ σ.frame.point.pc <;>
-        simp only [hbe, ite_true, ite_false]
+        simp only [hbe, ite_true, ite_false] <;> rfl
     have hfa : List.Forall₂ (fun (p : Std.U32 × Std.U32) (q : Nat × FullVal) =>
         q.1 = BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.1 ∧
         σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.2) = some q.2)
@@ -1321,7 +1342,7 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
         cases h with
         | cons hp hrest =>
           obtain ⟨hdst, hval⟩ := hp
-          subst hdst
+          rw [hdst]
           simp only [List.foldl_cons, List.reverse_cons, List.find?_append]
           rw [ih _ regs0 (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry hd.1) _) w hrest]
           cases hf : tl.reverse.find? (fun p => p.1 == w) with
