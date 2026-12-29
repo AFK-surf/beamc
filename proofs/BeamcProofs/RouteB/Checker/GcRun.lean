@@ -416,7 +416,7 @@ theorem gcTgt_of (R0 : Reads)
   rw [e]
   have F := S.fn g hg
   obtain ⟨_, _, _, -, -, -, -, ⟨-, alive⟩, -⟩ := id hb
-  exact ⟨h, movedCross_gc CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk
+  exact ⟨h, movedCross_gc CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs alive hi hte fa2 sT.at_ hk pre (G.chk ci hs) F.call.lk
     F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)
     (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen.1 site⟩
 

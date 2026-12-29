@@ -145,12 +145,13 @@ theorem WritesP.inj {A : WArena} {ws : List SegWrite} {j : Nat} {p p' : Place} (
 results. -/
 theorem carry_ne {R : Reads} {lits : certcheck_word.Lits} {ar arA arB : Arena} {st stA stB : MState}
     {roots sv : Slice opt_verify.seg.Loc} {c : alloc.vec.Vec (U32 × U8 × U32)}
-    (out : BoundaryOut R lits ar st roots sv true c true arB stB arA stA) (noB : arB.overflow = false) {x : Nat}
+    (out : BoundaryOut R lits ar st roots sv true c true arB stB arA stA) (noB : arB.overflow = false)
+    (noA : arA.overflow = false) {x : Nat} (hxB : x < arB.nodes.val.length)
     (new : ¬ StateNode stB x ∨ ∃ k, (wArena arB)[x]? = some (.Fresh k))
     (nc : ∀ k, (wArena arB)[x]? ≠ some (.Csr k)) : ∀ e ∈ c.val, e.2.2.val ≠ x := by
   obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   rintro e he rfl
-  rcases hcar rfl e he with ⟨-, -, hwr, ad, -, -, w, hw, hv, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩
+  rcases hcar rfl e he with ⟨-, -, hwr, ad, -, -, w, hw, hv, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
   · rcases new with ns | ⟨k, hk⟩
     · obtain ⟨e', he', heq⟩ := hwr noB
       exact ns (.inr (.inl ⟨e', he', .inr (by rw [heq])⟩))
@@ -159,6 +160,7 @@ theorem carry_ne {R : Reads} {lits : certcheck_word.Lits} {ar arA arB : Arena} {
       simp [isValueNode] at hv
   · exact nc _ (hn noB)
   · cases hen
+  · have := (hfr noA).1; omega
 
 /-- **A `ctx` word holding, after the barrier, a node that no carried word is was written with it.** -/
 theorem written_ctx {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState} {step : U32}

@@ -52,28 +52,32 @@ theorem subst_sorted {ar ar' : Arena} {st st' : MState} {n r : U32}
 
 /-- `gc_boundary`'s loop 0 keeps the register table sorted. -/
 theorem loop0_sorted {ar ar' : Arena} {st st' : MState} {ep : U32} {ok1 ok' : Bool}
-    {carry carry' : alloc.vec.Vec (U32 × U8 × U32)} {rs : alloc.vec.Vec (U32 × U8)} {i : Usize}
-    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok1 carry rs i = ok (ar', st', ok', carry'))
+    {carry carry' uncarried uncarried' : alloc.vec.Vec (U32 × U8 × U32)}
+    {rs : alloc.vec.Vec (U32 × U8)} {i : Usize}
+    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok1 carry uncarried rs i =
+      ok (ar', st', ok', carry', uncarried'))
     (hs : Sorted st.regs.val) : Sorted st'.regs.val := by
   unfold certcheck_mach.gc_boundary_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
-      certcheck_mach.gc_boundary_loop0.body ep rs x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2)
+    (fun (x : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
+      certcheck_mach.gc_boundary_loop0.body ep rs x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1 x.2.2.2.2.2)
     (fun x => Sorted x.2.1.regs.val)
-    (fun (y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) => Sorted y.2.1.regs.val)
+    (fun (y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32)) => Sorted y.2.1.regs.val)
     ?_ ?_ _ _ hs h
-  · rintro ⟨a1, s1, o1, c1, i1⟩ ⟨a2, s2, o2, c2, i2⟩ I step
+  · rintro ⟨a1, s1, o1, c1, u1, i1⟩ ⟨a2, s2, o2, c2, u2, i2⟩ I step
     dsimp only at I ⊢
     unfold certcheck_mach.gc_boundary_loop0.body at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨a, ar1, st1⟩, hsub, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨ar2, st2, ok2, carry1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar2, st2, ok2, carry1, unc1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
         have hs1 := subst_sorted hsub I
         have est : st2 = st1 := by
           split at hb
@@ -81,21 +85,21 @@ theorem loop0_sorted {ar ar' : Arena} {st st' : MState} {ep : U32} {ok1 ok' : Bo
             simp only [Prod.mk.injEq] at e
             exact e.2.1.symm
           · obtain ⟨b, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-            obtain ⟨⟨a1', b1, v⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨⟨a1', b1, v, vu⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
             have e := Result.ok_injective hb
             simp only [Prod.mk.injEq] at e
             exact e.2.1.symm
         rw [est]; exact hs1
       · okc step
     · okc step
-  · rintro ⟨a1, s1, o1, c1, i1⟩ y I step
+  · rintro ⟨a1, s1, o1, c1, u1, i1⟩ y I step
     dsimp only at I ⊢
     unfold certcheck_mach.gc_boundary_loop0.body at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨a, ar1, st1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨ar2, st2, ok2, carry1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar2, st2, ok2, carry1, unc1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
         okc step
       · have e := Result.ok_injective step
@@ -119,8 +123,9 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
     obtain ⟨-, -, rfl⟩ := e
     exact hs
   obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
-    (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
+    (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
     (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, -, h⟩ :=
@@ -149,7 +154,10 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
   split at h
-  · have e := Result.ok_injective h
+  · obtain ⟨⟨ar4, st4, c4⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨-, ⟨Mv2, -, -, rfl, -, -, -, -⟩, -⟩ :=
+      BeamcProofs.CertCheck.ApplyGcMem.carry_moved_root_slots_spec hcm
+    have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, rfl⟩ := e
     exact hv8
