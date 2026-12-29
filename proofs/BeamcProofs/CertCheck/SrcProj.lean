@@ -166,7 +166,10 @@ theorem tupleGet_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
   obtain ⟨es, hreg, hlt, htag, hsize⟩ :=
     tupleGet_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.tuple es) := by
-    rw [(env'.1 tuple i hi hne).2, hreg]
+    by_cases hraw : RawId f tuple
+    · obtain ⟨_, _, _, hb, _⟩ := (env'.1 tuple i hi hne).2.2 hraw
+      rw [hreg] at hb; cases hb
+    · rw [(env'.1 tuple i hi hne).2.1 hraw, hreg]
   have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
   exact ⟨es, by rwa [← denote_prefix E pre i hIn0], hlt, htag, hsize⟩
 
@@ -199,7 +202,10 @@ theorem consHead_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
   obtain ⟨hd, tl, hreg, htag⟩ :=
     consHead_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.cons hd tl) := by
-    rw [(env'.1 list i hi hne).2, hreg]
+    by_cases hraw : RawId f list
+    · obtain ⟨_, _, _, hb, _⟩ := (env'.1 list i hi hne).2.2 hraw
+      rw [hreg] at hb; cases hb
+    · rw [(env'.1 list i hi hne).2.1 hraw, hreg]
   have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
   exact ⟨hd, tl, by rwa [← denote_prefix E pre i hIn0], htag⟩
 
@@ -232,7 +238,10 @@ theorem consTail_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
   obtain ⟨hd, tl, hreg, htag⟩ :=
     consTail_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.cons hd tl) := by
-    rw [(env'.1 list i hi hne).2, hreg]
+    by_cases hraw : RawId f list
+    · obtain ⟨_, _, _, hb, _⟩ := (env'.1 list i hi hne).2.2 hraw
+      rw [hreg] at hb; cases hb
+    · rw [(env'.1 list i hi hne).2.1 hraw, hreg]
   have pre : absArena ar <+: absArena ar' := rowsNext_prefix just run nov (by dsimp only; omega)
   exact ⟨hd, tl, by rwa [← denote_prefix E pre i hIn0], htag⟩
 
