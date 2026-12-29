@@ -504,6 +504,7 @@ structure StartWords (f : BeamcCore.Opt.ssa.SsaFunction) (locs : List (MachLoc �
   mem : ∀ x ∈ st.mem.val, LocMem ar locs x
   epoch : st.epoch = 0#u32
   tags : st.tags.val = []
+  ctx_slots : st.ctx_slots.val = []
   sizes : st.sizes.val = []
   room : st.room = 0#i64
   heap0 : st.heap0 = ssa_sym.sym.NONE
@@ -575,7 +576,7 @@ theorem startRun_words {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     · ok_inj hhr; obtain ⟨rfl, rfl⟩ := hhr
       exact ⟨Grows.refl _, srt2, rfl, fun _ _ _ hx => Or.inl hx⟩
   obtain ⟨g3, srt3, frm3, reg3⟩ := heap
-  refine ⟨⟨g0.trans (g2.trans g3), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨g0.trans (g2.trans g3), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
   all_goals try (rw [frm3]; exact Nat.le_refl _)
   · intro x hx

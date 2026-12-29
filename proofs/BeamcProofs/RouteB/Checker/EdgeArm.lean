@@ -150,7 +150,14 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h.1
   obtain ⟨ec, hfc, hne, out⟩ := edge_cut (σt' := R.T.st k'.1) (pc' := q) R0 gcG hci hA hT hpc hsg hi hb nl fa lk lf
-    S.stat S.heap S.ret al8 S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
+    S.stat S.heap S.ret al8
+    (fun a h1 h2 => by
+      have := sep.2.2.2.2.2 a (by rw [hst]; exact h1) (by
+        have h1' := sep.1
+        rw [hst] at h1' ⊢
+        exact h2.trans h1')
+      rwa [hst] at this)
+    S.entry S.callee S.wf S.sig S.mean S.facts S.params S.typed (S.contracts _ hsg)
     (seen_edge hc het) (by rw [hst] <;> rfl) (by rw [hst]) (by rw [hst] <;> rfl) (by rw [hst] <;> rfl)
     (by rw [hst]; exact hf) sep osep
   have hq := edge_pc F hs I hc het hy hi hfc hne

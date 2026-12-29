@@ -311,7 +311,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                 certcheck_mach.path_check.path_loop5 ar8 X.f.id X.f.mod_atom X.f.fun_atom X.f.arity X.f.conv
                   X.f.param_types X.f.ret_types X.f.blocks X.f.val_types work3 stH3.regs stH3.flags stH3.mem
                   stH3.epoch stH3.epoch_regs stH3.stack_lo stH3.stack_hi stH3.terms stH3.unboxed stH3.raw stH3.tags stH3.sizes
-                  stH3.heap_reg stH3.heap0 stH3.room stH3.csr_homes stH3.mem_facts stH3.moved stH3.past
+                  stH3.heap_reg stH3.heap0 stH3.room stH3.csr_homes stH3.mem_facts stH3.moved stH3.past stH3.ctx_slots
                   v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch
                   ps1.bifs ps1.mem ps1.heap ps1.heap0 ps1.room ps1.bar_res ps1.decided ps1.term_res ps1.gc_epochs

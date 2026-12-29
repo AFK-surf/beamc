@@ -207,6 +207,7 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
   have elo : st2.stack_lo = st.stack_lo := (sf (·.stack_lo) fun _ _ => rfl).trans (by rw [est3])
   have ehi : st2.stack_hi = st.stack_hi := (sf (·.stack_hi) fun _ _ => rfl).trans (by rw [est3])
   have eroom : st2.room = 0#i64 := (sf (·.room) fun _ _ => rfl).trans (by rw [est3])
+  have ectx : st2.ctx_slots = st.ctx_slots := (sf (·.ctx_slots) fun _ _ => rfl).trans (by rw [est3])
   have emf : st2.mem_facts.val = st2.mem.val.length := by
     have e1 : st3.mem = cc := (sf (·.mem) fun _ _ => rfl).symm.trans emem
     have e2 : st3.mem_facts = alloc.vec.Vec.len st3.mem := congrArg certcheck_mach.MState.mem_facts est3
@@ -424,7 +425,7 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
         · exact .inl (TermLeaf.mono fg2.1 h1)
   obtain ⟨spW, fr, spA⟩ := M.frame
   refine ⟨fz, cohAtP_ncState R R' c2 sia2 M.view eflags emf (fun e he => memSub e (by rwa [emem] at he)) etags esizes
-    elo ehi eroom eregs (by rw [memR]; exact memOpen) L ?_ regsK termsK ?_ M.stack M.ctx M.old env, fzOld⟩
+    elo ehi eroom ectx eregs (by rw [memR]; exact memOpen) L ?_ regsK termsK ?_ M.stack M.ctx M.old env, fzOld⟩
   · rintro _ ⟨e, he, rfl, hm, h⟩
     obtain ⟨t, x, hx, hrp⟩ := retP e he hm h
     have h2 : ∃ k, ar2.nodes.val[e.2.val]? = some (.Val k) := h.imp fun k h => prefix_getElem? fg2.1 h

@@ -80,7 +80,9 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     {Es : Env} (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal) (hnames : X.SrcNames Es)
     (link : ValLinkV arE arE vn Es) (vin : VnIn arE vn)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ st4 E ρ, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧
       EndVal X Es (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Reads.ofState (seen X W ci σt y).m) ma npin
         entryCsr st4 arF psF E ρ ∧
@@ -137,8 +139,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (fun hn => by rw [hreg' hn]; exact al8)
     (fun hn a h1 h2 => by
       rw [hreg' hn] at h2
-      show (if _ then _ else _) = _
-      rw [if_pos ⟨h1, h2⟩]
+      simp only [BeamcProofs.Sim.MachEv.heapView, hnc a h1 h2, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
       show _ = BeamcProofs.Sim.Memory.words (seen X W ci σt y).m.mem a
       rw [seen_mem])
     (fun ls h => by
@@ -183,7 +184,9 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
     (hex : certcheck_mach.path_check.exit_ok arE psE ts e wE = ok (opt_verify.VALID, arF, wF))
     (fF : EndFacts X.f X.linked arF)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (npin : Nat → Option (BitVec 64)) (Es : Env) (arT : BeamcCore.Opt.ssa_sym.sym.Arena) (σ1 : State World)
       (tr : BeamcProofs.Spec.Trace) (t : FullSsa.Term) (st4 : certcheck_mach.MState) (E : WEnv)
       (ρ : Nat → BitVec 64),
@@ -209,7 +212,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk (fun _ h => by cases h)
-    rfl g fF envT hlit hnames link vin hreg hret al8
+    rfl g fF envT hlit hnames link vin hreg hret al8 hnc
   exact ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, st1, er1, pk1, hstep, safe, frT, finE, g.2 fF.1.2.2.1 bdF, sound,
     ety, er, ev, ec, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep
       ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws⟩

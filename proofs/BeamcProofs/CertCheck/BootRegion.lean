@@ -231,11 +231,11 @@ theorem entry_regionFacts_at {arch : BeamcProofs.Sim.MachEv.Arch} {s : BeamcProo
       Zn.ctx (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat 8)
     {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
-    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hroom : st.room = 0#i64) (htags : st.tags.val = []) (hcs : st.ctx_slots.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts Zn E ρ st := by
   have hg : abiReal.stackGuard = 18544 := rfl
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, Region.no_cursor_of_nil hcs⟩
   · rintro k w hw ⟨guard, nl, hgd, hn, hk, hs⟩
     have hw8 : w.val < 256 := w.bv.isLt
     obtain ⟨i1, hi1, hg2⟩ := (bind_eq_ok _ _ _).mp hgd
@@ -322,11 +322,11 @@ theorem entry_regionFacts {arch : BeamcProofs.Sim.MachEv.Arch} {prog : BeamcProo
       Zn.ctx (s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat 8)
     {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
-    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hroom : st.room = 0#i64) (htags : st.tags.val = []) (hcs : st.ctx_slots.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts Zn E ρ st := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hsptop, -, hguard, hlimsp, sep⟩ := init
-  exact entry_regionFacts_at hsptop hguard hlimsp sep hst hcx hsp hctx hroom htags hlo0 hhi hra
+  exact entry_regionFacts_at hsptop hguard hlimsp sep hst hcx hsp hctx hroom htags hcs hlo0 hhi hra
 
 /-- **`hrg` at the machine's zones**: `entry_regionFacts` with `Zn := zonesOf …` at heap top `top`
 (`youngLo ≤ top ≤ heap_limit`, e.g. the boot heap register), from the boot state (`Init`, which
@@ -338,13 +338,13 @@ theorem entry_regionFacts_zonesOf {arch : BeamcProofs.Sim.MachEv.Arch}
     (htop2 : top ≤ (BeamcProofs.Sim.MachEv.ctxWord abiReal s .heapLimit).toNat)
     {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
-    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hroom : st.room = 0#i64) (htags : st.tags.val = []) (hcs : st.ctx_slots.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts
       (BeamcProofs.CertCheck.ZonesOf.zonesOf arch abiReal prog s init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 top htop htop2) E ρ st :=
   by
-  refine entry_regionFacts init.entry ?_ ?_ hsp hctx hroom htags hlo0 hhi hra
+  refine entry_regionFacts init.entry ?_ ?_ hsp hctx hroom htags hcs hlo0 hhi hra
   · intro a w hw hl hu
     exact ⟨hw, hl, hu⟩
   · intro f hf
@@ -359,13 +359,13 @@ theorem entry_regionFacts_heapReg {arch : BeamcProofs.Sim.MachEv.Arch}
     (hyh : s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat)
     {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
     (hsp : E.spEntry = s.m.regs arch.spReg) (hctx : E.ctx = s.proc.ctxAddr)
-    (hroom : st.room = 0#i64) (htags : st.tags.val = [])
+    (hroom : st.room = 0#i64) (htags : st.tags.val = []) (hcs : st.ctx_slots.val = [])
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts
       (BeamcProofs.CertCheck.ZonesOf.zonesOf arch abiReal prog s init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (s.m.regs arch.heapReg).toNat hyh
         init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1) E ρ st :=
-  entry_regionFacts_zonesOf init hyh init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 hsp hctx hroom htags
+  entry_regionFacts_zonesOf init hyh init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 hsp hctx hroom htags hcs
     hlo0 hhi hra
 
 open BeamcProofs.Spec BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered in
@@ -404,6 +404,7 @@ def f0EntryState : certcheck_mach.MState where
   mem_facts := 0#usize
   moved := alloc.vec.Vec.new _
   past := alloc.vec.Vec.new _
+  ctx_slots := alloc.vec.Vec.new _
 
 /-- **A non-empty stack window** (hand-built state, not a `StartRun` output): with the `cut_abi`
 window of F0's 8-byte frame, the state premises of `entry_regionFacts` hold on x86-64

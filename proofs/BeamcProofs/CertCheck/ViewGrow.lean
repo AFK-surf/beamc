@@ -92,32 +92,69 @@ theorem WriteOk.mono {c c' : Arena × MState} {w : SegWrite} {v a : U32} (h : Wr
   obtain ⟨ar2, st2, h1, h2⟩ := h
   exact ⟨ar2, st2, sstep_trans _ _ _ h1 s, h2⟩
 
+private theorem cursor_write_ok_ne_true {ar : Arena} {st : MState} {a v : U32} {w : SegWrite}
+    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR)
+    (h : certcheck_mach.cursor_write_ok ar st a v w = ok true) : False := by
+  unfold certcheck_mach.cursor_write_ok at h
+  cases hloc : w.loc with
+  | Reg _ => rw [hloc] at h; exact absurd (Result.ok_injective h) (by simp)
+  | Flags => rw [hloc] at h; exact absurd (Result.ok_injective h) (by simp)
+  | Mem _ width =>
+    rw [hloc] at h
+    dsimp only at h
+    by_cases hwd : (width != 8#u8) = true
+    · rw [if_pos hwd] at h; exact absurd (Result.ok_injective h) (by decide)
+    · rw [if_neg hwd] at h
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact absurd (Result.ok_injective h) (by decide)
+      · rename_i hne
+        have hir : i = certcheck_mach.RG_CURSOR := by
+          by_contra hc
+          exact hne (by simpa [bne_iff_ne] using hc)
+        subst hir
+        rw [BeamcProofs.CertCheck.Region.region_of_eq] at hi
+        obtain ⟨⟨b, k⟩, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
+        obtain ⟨n, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
+        have hc := BeamcProofs.CertCheck.Region.regionAt_cases hi (by
+          simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_NONE])
+        rcases hc with ⟨-, r, -⟩ | ⟨-, r, -⟩ | ⟨-, -, ⟨r, -⟩ | ⟨r, -⟩⟩ | ⟨-, -, -, -, hcur⟩
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_STACK])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_CTX])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_ALLOC])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_HEAP])
+        · exact hnc b k width hcur
+
 set_option maxHeartbeats 3000000 in
 /-- **Every write of an accepted loop 0 passed the region checks**, at the nodes the loop returns for it. -/
 theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
     {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
     (h : certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
-      (alloc.vec.Vec.new U32) true 0#usize = ok y) :
+      (alloc.vec.Vec.new U32) true 0#usize = ok y)
+    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR) :
     y.2.2.2.2 = true → ∀ k (hv : k < y.2.2.1.val.length) (ha : k < y.2.2.2.1.val.length) (hw : k < ws.val.length),
       WriteOk (y.1, y.2.1) ws.val[k] y.2.2.1.val[k] y.2.2.2.1.val[k] := by
   unfold certcheck_mach.apply_writes_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize =>
-      x.2.2.2.2.1 = true → x.2.2.1.val.length = x.2.2.2.2.2.val ∧ x.2.2.2.1.val.length = x.2.2.2.2.2.val ∧
+      x.2.1.ctx_slots = st.ctx_slots ∧
+      (x.2.2.2.2.1 = true → x.2.2.1.val.length = x.2.2.2.2.2.val ∧ x.2.2.2.1.val.length = x.2.2.2.2.2.val ∧
         ∀ k (hv : k < x.2.2.1.val.length) (ha : k < x.2.2.2.1.val.length) (hw : k < ws.val.length),
-          WriteOk (x.1, x.2.1) ws.val[k] x.2.2.1.val[k] x.2.2.2.1.val[k])
+          WriteOk (x.1, x.2.1) ws.val[k] x.2.2.1.val[k] x.2.2.2.1.val[k]))
     (fun y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool =>
       y.2.2.2.2 = true → ∀ k (hv : k < y.2.2.1.val.length) (ha : k < y.2.2.2.1.val.length) (hw : k < ws.val.length),
         WriteOk (y.1, y.2.1) ws.val[k] y.2.2.1.val[k] y.2.2.2.1.val[k]) ?cont ?done _ _
-    (fun _ => ⟨by simp, by simp, fun k hv => absurd hv (by simp)⟩) h
+    ⟨rfl, fun _ => ⟨by simp, by simp, fun k hv => absurd hv (by simp)⟩⟩ h
   case done =>
-    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y hinv hb
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨_, hinv⟩ hb
     dsimp only at hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -128,21 +165,25 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         ok_inj hb
-      · ok_inj hb
-        subst hb
-        rename_i hok
+      · rw [if_neg hok] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
         intro e; exact absurd e (by simpa using hok)
-    · ok_inj hb
-      subst hb
+    · rw [if_neg hlt] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
       exact fun hok => (hinv hok).2.2
   case cont =>
-    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' hinv hb
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hcsC, hinv⟩ hb
     dsimp only at hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · rename_i hlt hok
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
         have hi : i.val < ws.val.length := by simpa [Slice.len] using hlt
         obtain ⟨hlv, hla, hall⟩ := hinv hok
         obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
@@ -198,7 +239,21 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
                     cases b5 with
                     | false =>
                       simp only [Bool.false_eq_true, ↓reduceIte] at hb4
-                      cases Result.ok_injective hb4
+                      obtain ⟨b6, hb6, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
+                      cases b6 with
+                      | true =>
+                        exfalso
+                        have hcs2 : st2.ctx_slots = st.ctx_slots := by
+                          have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+                          have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+                          exact e2.trans (e1.trans hcsC)
+                        exact cursor_write_ok_ne_true
+                          (fun b k wd he => hnc b k wd (by
+                            unfold certcheck_mach.cursor_region_of at he ⊢
+                            rw [hcs2] at he; exact he)) hb6
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hb4
+                        cases Result.ok_injective hb4
                     | true =>
                       simp only [↓reduceIte] at hb4
                       obtain ⟨b6, h6, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
@@ -217,7 +272,12 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
                             simp only [↓reduceIte] at hb4
                             cases Result.ok_injective hb4
                           | false => exact ⟨h5, h8, h6⟩
+        have hcs2 : st2.ctx_slots = st.ctx_slots := by
+          have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          exact e2.trans (e1.trans hcsC)
         obtain ⟨rfl, rfl, reg⟩ := hst
+        refine ⟨hcs2, ?_⟩
         intro hok2
         dsimp only at hok2 ⊢
         refine ⟨by simp [hv', hlv, hi2v], by simp [ha', hla, hi2v], fun k hvk hak hwk => ?_⟩
@@ -237,8 +297,8 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
             simp only [ha']; rw [List.getElem_append_right (by omega)]; simp [hla]
           rw [ek, ek']
           exact ⟨_, _, sstep_refl _, reg hok2⟩
-      · ok_inj hb
-    · ok_inj hb
+      · rw [if_neg hok] at hb; exact absurd (Result.ok_injective hb) (by simp)
+    · rw [if_neg hlt] at hb; exact absurd (Result.ok_injective hb) (by simp)
 
 /-- An entry of loop 1's write list is the resolved address and value of a memory write. -/
 theorem memList_mem {ws : List SegWrite} {vs ads : List U32} {e : U32 × U8 × U32} (h : e ∈ memList ws vs ads) :
@@ -300,7 +360,7 @@ theorem storeAbove_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState
   · subst r0
     rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
     cases Result.ok_injective h
-  rcases regionAt_cases hr r0 with ⟨rfl, -, hst⟩ | ⟨rfl, rfl, -, -⟩ | ⟨-, -, ⟨rfl, ha⟩ | ⟨rfl, -⟩⟩
+  rcases regionAt_cases hr r0 with ⟨rfl, -, hst⟩ | ⟨rfl, rfl, -, -⟩ | ⟨-, -, ⟨rfl, ha⟩ | ⟨rfl, -⟩⟩ | ⟨-, -, -, rfl, -⟩
   · left
     rw [ea, ← ew]
     exact (h2.region.stack k 8#u8 h8 hst).2
@@ -369,6 +429,8 @@ theorem storeAbove_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState
     omega
   · rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
     cases Result.ok_injective h
+  · rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
+    cases Result.ok_injective h
 
 /-- **The word an accepted write leaves in the heap register** is at or above the one before. -/
 theorem rises_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState} {E : WEnv} {ρ : Nat → BitVec 64}
@@ -434,7 +496,7 @@ theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.Heap
   have ectx : E'.ctx = E.ctx := keeps.2.2.2.1
   have bl : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64 := fun a w hz => lt_of_le_of_lt (below a w hz) hL
   -- the two loops
-  have ok1 := loop0_writeOk R h0 rfl
+  have ok1 := loop0_writeOk R h0 hc.region.no_cursor rfl
   obtain ⟨s01, hpost⟩ := loop0_spec R ba h0
   dsimp only at s01 hpost ok1
   obtain ⟨hlv, hla, wok, -⟩ := hpost rfl
@@ -532,21 +594,27 @@ theorem heapView_le_of_writes {World : Type} {arch : Arch} {abi : Abi} {prog : P
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [proc]
-  by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
-  · rw [if_pos hin] at hx
-    rw [if_pos ⟨hin.1, by omega⟩, ← hx, mem]
-    have hp := (s.m.regs arch.heapReg).isLt
-    have ea : (BitVec.ofNat 64 a).toNat = a := by
-      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
-    unfold Memory.words
-    rw [read64_writes _ l _ fun p hp' => BeamcProofs.Sim.F0.apart_of_sep (by
-      rw [ea]
-      rcases (out p hp').2 with h | h <;> omega) (by rw [ea]; omega) (out p hp').1]
-  · rw [if_neg hin] at hx
-    rw [if_neg fun hin' => ?_]
-    · exact hx
-    · obtain ⟨-, h, -⟩ := os a (by rw [hx]; rfl)
-      omega
+  by_cases hca : s.proc.ctxAddrs a = true
+  · simp [hca] at hx
+  · have hcaf : s.proc.ctxAddrs a = false := by cases h : s.proc.ctxAddrs a <;> simp_all
+    simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at hx ⊢
+    by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
+    · rw [if_pos hin] at hx
+      have hin' : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs arch.heapReg).toNat :=
+        ⟨hin.1, by omega⟩
+      rw [if_pos hin', ← hx, mem]
+      have hp := (s.m.regs arch.heapReg).isLt
+      have ea : (BitVec.ofNat 64 a).toNat = a := by
+        rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+      unfold Memory.words
+      rw [read64_writes _ l _ fun p hp' => BeamcProofs.Sim.F0.apart_of_sep (by
+        rw [ea]
+        rcases (out p hp').2 with h | h <;> omega) (by rw [ea]; omega) (out p hp').1]
+    · rw [if_neg hin] at hx
+      rw [if_neg fun hin' => ?_]
+      · exact hx
+      · obtain ⟨-, h, -⟩ := os a (by rw [hx]; rfl)
+        omega
 
 /-- A `StoreAbove` word is outside the heap view, the machine's regions being separated. -/
 theorem out_of_storeAbove {World : Type} {arch : Arch} {s : State World} {Zn : Zones} {E : WEnv} {a : BitVec 64}

@@ -484,7 +484,11 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   unfold Iter at h
   rw [hy] at h
   refine ⟨?_, movedCross_bifcmp CutStepGlue.gcGrows hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk F.call.lf F.edge.heap
-    F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)⟩
+    F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)
+    (by
+      have hm := r.mem k.1 (WTrace.hop_in hop).1
+      rw [eA]
+      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))⟩
   have view' : (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
       (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by rw [eA, eP]; exact view
   have omem' : MachEv.OffInMem (P.X g).prog (R.T.st k'.1) := by rw [eP]; exact M.omem

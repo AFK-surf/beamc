@@ -80,7 +80,8 @@ theorem step_tags {a b : Arena × MState} (h : Step a b) : b.2.tags = a.2.tags :
   h.2.2.2.2.2.2.2.2.1
 
 theorem step_facts {a b : Arena × MState} (h : Step a b) : FactsEq a.2 b.2 :=
-  ⟨⟨step_tags h, h.2.2.2.2.2.2.2.2.2.1⟩, h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+  ⟨⟨step_tags h, h.2.2.2.2.2.2.2.2.2.1⟩,
+    ⟨h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩⟩
 
 /-- `reg_set` changes only the register table. -/
 theorem regSet_facts {st st' : MState} {r x : U32} (h : certcheck_mach.reg_set st r x = ok st') :
@@ -189,8 +190,8 @@ theorem applyGc_facts (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF 
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     FactsKept st stF := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
-    -, -, hG, -, hZ, -, -, hfin⟩ :=
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, hst2, -, ch, -, -, -, -,
+    -, -, hG, -, hZ, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : FactsEq st st1 := step_facts (a := (ar, st)) (b := (ar1, st1)) ch.1
   have sub : FactsKept st st2 := by
@@ -270,7 +271,7 @@ theorem barrierGcStep_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -, -, -, -, -, -, hG, -, hZ, -⟩
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, C, rfl, -, ch, -, -, -, -, -, -, hG, -, hZ, -⟩
       · exact .of_eq ⟨rfl, rfl⟩
       · have eh := step_facts (a := (ar, st)) (b := (arA, stA)) ch.1
         exact ⟨fun e he => by rw [← eh.1.1]; exact (hG e he).1, fun e he => by rw [← eh.1.2]; exact (hZ e he).1⟩

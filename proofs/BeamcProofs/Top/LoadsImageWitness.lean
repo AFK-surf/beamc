@@ -380,7 +380,7 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       offSep := fun _ h => by simp [bootProc, noLiterals, ConstArea.empty] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_, by rw [heapLimit, top]; unfold youngBase; omega⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_, by rw [heapLimit, top]; unfold youngBase; omega, fun _ _ _ => rfl⟩
     rotate_right
     · show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
       rw [yb, top]; omega
@@ -661,9 +661,9 @@ def forget {World : Type} (ms : MachEv.State World) : MachEv.State Unit where
   entered := ms.entered
   proc :=
     { ctxAddr := ms.proc.ctxAddr, youngLo := ms.proc.youngLo, off := ms.proc.off,
-      bins := ms.proc.bins, excTrace := ms.proc.excTrace, mbox := ms.proc.mbox,
-      dict := ms.proc.dict, peers := ms.proc.peers, pendingExit := ms.proc.pendingExit,
-      liveX := ms.proc.liveX, world := (), pid := ms.proc.pid }
+      bins := ms.proc.bins, ctxAddrs := ms.proc.ctxAddrs, excTrace := ms.proc.excTrace,
+      mbox := ms.proc.mbox, dict := ms.proc.dict, peers := ms.proc.peers,
+      pendingExit := ms.proc.pendingExit, liveX := ms.proc.liveX, world := (), pid := ms.proc.pid }
 
 theorem ghostSub_forget {World : Type} {ms : MachEv.State World} {s : X86St}
     (g : GhostSub x86View Arch.x86 abiReal noLiterals ms s) :

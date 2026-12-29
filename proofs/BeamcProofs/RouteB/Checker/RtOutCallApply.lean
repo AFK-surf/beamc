@@ -151,10 +151,13 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, j, sb, dst, m, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
   have hereS := X.here
   have md := X.md
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, -, -⟩ := apply_pair R0 S hg G H hcop al8
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, -, -⟩ := apply_pair R0 S hg G H hcop al8 hnc
   have free : σ1.frame.caught = none := by
     have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
@@ -409,7 +412,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        apply_pair R0 S hg G H hcop al8
+        apply_pair R0 S hg G H hcop al8 hnc
       exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg

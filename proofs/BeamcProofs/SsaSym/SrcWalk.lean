@@ -2533,7 +2533,6 @@ theorem branch_join_step_join {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · have e := Result.ok_injective (iteB_t ha h); simp at e
 
 set_option maxHeartbeats 800000 in
-set_option maxHeartbeats 800000 in
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

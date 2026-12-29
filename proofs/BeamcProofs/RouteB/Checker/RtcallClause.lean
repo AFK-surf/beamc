@@ -497,6 +497,8 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (hreg : (P.X g).abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE →
       (P.X g).abi.heap_reg.val = (P.X g).arch.heapReg)
     (al8 : ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false)
     (arithOut : ∀ ci y cl, RtAt P g pin (R.T.st k.1) ci y cl → ¬ NotArith cl → k.2 = R.E k.1 →
       (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
         t[i]? = some (y.2.2.1.step.val, ch)) →
@@ -556,11 +558,11 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   swap
   · -- the runtime's addition or subtraction
     obtain ⟨o, va, vb, reads, O⟩ := arithOut ci y cl A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩
-    have nc := arith_free R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads (by rw [e5]; exact pos)
+    have nc := arith_free R0 gcG CS hreg al8 hnc F.paths F.acc hp hx hl hsrc hI reads (by rw [e5]; exact pos)
     rcases O with ⟨land, eC', v, ret, val, runs, silent, stack, ent'⟩ | ⟨e, err, site, above⟩
     · -- it returned: every path's source is past its own row
       have nx := next_of land
-      obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 F.paths F.acc hp hx hl hsrc hI
+      obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 hnc F.paths F.acc hp hx hl hsrc hI
         reads nh.frame nc val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
       rw [e4, e5] at plus
       have hplus : (semW P mabi R).SrcPlus σs trs σs' := by
@@ -571,7 +573,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         (CutWhole.safeFrom_of_srcPlus safe hplus)⟩
     · -- it raised, and so does the row of a path
       obtain ⟨σ1, tr1, run, er, pk, last⟩ :=
-        arith_raises R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads nh.frame err
+        arith_raises R0 gcG CS hreg al8 hnc F.paths F.acc hp hx hl hsrc hI reads nh.frame err
       rw [e4, e5] at run last
       have site := site σ1 last
       have above := above σ1 last pk (nh.keep pk.handlers pk.stack) nc (StackRun.safeFrom_of_resVia safe run)

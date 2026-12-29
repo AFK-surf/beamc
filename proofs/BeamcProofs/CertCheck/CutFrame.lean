@@ -90,12 +90,13 @@ theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.
     | some v =>
       have := off.offLitsApart x (by rw [e]; rfl) x hl
       omega
-  obtain ⟨-, hy, -⟩ := off x (by rw [hoff]; exact hl)
+  obtain ⟨-, hy, -, -, -, hctx⟩ := off x (by rw [hoff]; exact hl)
   have hr := sep.1
   refine ⟨?_, hl⟩
-  show (if s.proc.youngLo.toNat ≤ x ∧ x + 8 ≤ (s.m.regs arch.heapReg).toNat then Memory.words s.m.mem x
+  show (if s.proc.ctxAddrs x = true then none
+    else if s.proc.youngLo.toNat ≤ x ∧ x + 8 ≤ (s.m.regs arch.heapReg).toNat then Memory.words s.m.mem x
     else (s.proc.off x).orElse fun _ => prog.literals x) = some w
-  rw [if_neg (by omega), hoff]
+  rw [if_neg (by rw [hctx]; decide), if_neg (by omega), hoff]
   exact h
 
 /-- **The heap at a cut whose pinned view is the machine's own**: every cut the run enters. -/

@@ -107,7 +107,7 @@ theorem sep_of (s : MachEv.State Bool) (proc : s.proc = procB) (top : s.stackTop
   have hlim : ctxWord abiReal s .heapLimit = limG := by
     show s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 8) = _
     rw [hc, hl]
-  refine ⟨?_, ?_, ?_, ?_, by rw [hlim]; decide⟩
+  refine ⟨?_, ?_, ?_, ?_, by rw [hlim]; decide, fun _ _ _ => by rw [proc]; rfl⟩
   · show (s.m.regs 13).toNat ≤ _
     rw [h13, hlim]; decide
   · left; rw [top, hy]; decide

@@ -227,14 +227,14 @@ theorem read_exc' : msA.read (.slot (CTX + 0x38)) = 0x1B ∧ msA.read (.slot (CT
 /-! ## Placement -/
 
 theorem sep_before : Separated Arch.x86 abiReal msB := by
-  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel⟩
+  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel, fun _ _ _ => rfl⟩
   obtain ⟨h1, h2⟩ := ctx_far hf
   show (CTX + _).toNat + 8 ≤ _ ∧ ((CTX + _).toNat + 8 ≤ 0x200000 ∨ _) ∧ (_ ∨ 0x10000 ≤ (CTX + _).toNat)
   rw [h1]
   exact ⟨by omega, .inl (by omega), .inr (by omega)⟩
 
 theorem sep_after : Separated Arch.x86 abiReal msA := by
-  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel⟩
+  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel, fun _ _ _ => rfl⟩
   obtain ⟨h1, h2⟩ := ctx_far hf
   show (CTX + _).toNat + 8 ≤ _ ∧ ((CTX + _).toNat + 8 ≤ 0x200000 ∨ _) ∧ (_ ∨ 0x10000 ≤ (CTX + _).toNat)
   rw [h1]
@@ -278,13 +278,14 @@ theorem off_after : OffInMem progMk msA := by
 
 /-- The `FunEntry` lies apart from the young generation (up to a limit of `0x200400`), the stack and `ctx`. -/
 theorem offSep_of {s : State Unit} (off : s.proc.off = funEntry) (ctx : s.proc.ctxAddr = CTX)
-    (lim : (ctxWord abiReal s .heapLimit).toNat = 0x200400) (top : s.stackTop = 0x10000) :
+    (lim : (ctxWord abiReal s .heapLimit).toNat = 0x200400) (top : s.stackTop = 0x10000)
+    (hca : ∀ a, s.proc.ctxAddrs a = false) :
     OffSeparated abiReal progMk s := by
   intro a ha
   rw [off] at ha
   obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp ha
   obtain ⟨h1, h2⟩ := off_range hx
-  refine ⟨by omega, .inr (by omega), .inr ?_, fun f hf => .inr ?_, fun _ b hb => (Bool.false_ne_true hb).elim⟩
+  refine ⟨by omega, .inr (by omega), .inr ?_, fun f hf => .inr ?_, fun _ b hb => (Bool.false_ne_true hb).elim, hca a⟩
   · rw [top]
     show 0x10000 ≤ a
     omega
@@ -292,9 +293,9 @@ theorem offSep_of {s : State Unit} (off : s.proc.off = funEntry) (ctx : s.proc.c
     rw [ctx, h3]
     omega
 
-theorem offSep_before : OffSeparated abiReal progMk msB := offSep_of rfl rfl limit_word.1 rfl
+theorem offSep_before : OffSeparated abiReal progMk msB := offSep_of rfl rfl limit_word.1 rfl (fun _ => rfl)
 
-theorem offSep_after : OffSeparated abiReal progMk msA := offSep_of rfl rfl limit_word.2 rfl
+theorem offSep_after : OffSeparated abiReal progMk msA := offSep_of rfl rfl limit_word.2 rfl (fun _ => rfl)
 
 /-- The overflow buffer is where `XExtraPlaced` wants it, before the call and after it. -/
 theorem placed_before : XExtraPlaced abiReal msB := by

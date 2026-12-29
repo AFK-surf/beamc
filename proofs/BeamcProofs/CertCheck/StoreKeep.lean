@@ -175,7 +175,7 @@ theorem storeZone_of_ok {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
   · subst r0
     rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
     cases Result.ok_injective h
-  rcases regionAt_cases hr r0 with ⟨rfl, -, hs⟩ | ⟨rfl, rfl, -, -⟩ | ⟨-, -, ⟨-, ha⟩ | ⟨rfl, -⟩⟩
+  rcases regionAt_cases hr r0 with ⟨rfl, -, hs⟩ | ⟨rfl, rfl, -, -⟩ | ⟨-, -, ⟨-, ha⟩ | ⟨rfl, -⟩⟩ | ⟨-, -, -, rfl, -⟩
   · obtain ⟨-, z⟩ := rf.stack k 8#u8 h8 hs
     left
     rw [ea, ← ew]
@@ -198,6 +198,8 @@ theorem storeZone_of_ok {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
     obtain ⟨-, z⟩ := rf.alloc b k 8#u8 h8 ha
     rw [ea]
     exact z
+  · rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
+    cases Result.ok_injective h
   · rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_pos (by decide +kernel)] at h
     cases Result.ok_injective h
 
@@ -317,29 +319,66 @@ theorem StoreOk.mono {R : Reads} {c c' : Arena × MState} {w : SegWrite} (h : St
   obtain ⟨ar2, st2, a, h1, h2, h3⟩ := h
   exact ⟨ar2, st2, a, sstep_trans _ _ _ h1 s, h2, h3⟩
 
+private theorem cursor_write_ok_ne_true {ar : Arena} {st : MState} {a v : U32} {w : SegWrite}
+    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR)
+    (h : certcheck_mach.cursor_write_ok ar st a v w = ok true) : False := by
+  unfold certcheck_mach.cursor_write_ok at h
+  cases hloc : w.loc with
+  | Reg _ => rw [hloc] at h; exact absurd (Result.ok_injective h) (by decide)
+  | Flags => rw [hloc] at h; exact absurd (Result.ok_injective h) (by decide)
+  | Mem _ width =>
+    rw [hloc] at h
+    dsimp only at h
+    by_cases hwd : (width != 8#u8) = true
+    · rw [if_pos hwd] at h; exact absurd (Result.ok_injective h) (by decide)
+    · rw [if_neg hwd] at h
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact absurd (Result.ok_injective h) (by decide)
+      · rename_i hne
+        have hir : i = certcheck_mach.RG_CURSOR := by
+          by_contra hc
+          exact hne (by simpa [bne_iff_ne] using hc)
+        subst hir
+        rw [BeamcProofs.CertCheck.Region.region_of_eq] at hi
+        obtain ⟨⟨b, k⟩, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
+        obtain ⟨n, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
+        have hc := BeamcProofs.CertCheck.Region.regionAt_cases hi (by
+          simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_NONE])
+        rcases hc with ⟨-, r, -⟩ | ⟨-, r, -⟩ | ⟨-, -, ⟨r, -⟩ | ⟨r, -⟩⟩ | ⟨-, -, -, -, hcur⟩
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_STACK])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_CTX])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_ALLOC])
+        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_HEAP])
+        · exact hnc b k width hcur
+
 set_option maxHeartbeats 3000000 in
 /-- **Every write of an accepted loop 0 passed STORE-REGION.** -/
 theorem stores_ok (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
     {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
     (h : certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
-      (alloc.vec.Vec.new U32) true 0#usize = ok y) (acc : y.2.2.2.2 = true) :
+      (alloc.vec.Vec.new U32) true 0#usize = ok y) (acc : y.2.2.2.2 = true)
+    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR) :
     ∀ k (hk : k < ws.val.length), StoreOk R (y.1, y.2.1) ws.val[k] := by
   unfold certcheck_mach.apply_writes_loop0 at h
-  refine BeamcProofs.Opt.Escape.loop_success _
+  refine (BeamcProofs.Opt.Escape.loop_success _
     (fun x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize =>
-      x.2.2.2.2.1 = true → ∀ k (_ : k < x.2.2.2.2.2.val) (hw : k < ws.val.length),
-        StoreOk R (x.1, x.2.1) ws.val[k])
+      x.2.1.ctx_slots = st.ctx_slots ∧
+      (x.2.2.2.2.1 = true → ∀ k (_ : k < x.2.2.2.2.2.val) (hw : k < ws.val.length),
+        StoreOk R (x.1, x.2.1) ws.val[k]))
     (fun y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool =>
       y.2.2.2.2 = true → ∀ k (hk : k < ws.val.length), StoreOk R (y.1, y.2.1) ws.val[k])
-    ?cont ?done _ _ (fun _ k hk => absurd hk (by simp)) h acc
+    ?cont ?done _ _ ⟨rfl, fun _ k hk => absurd hk (by simp)⟩ h) acc
   case done =>
-    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y inv hb
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨_, inv⟩ hb
     dsimp only at inv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -350,23 +389,22 @@ theorem stores_ok (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
-        rename_i hok
+      · rw [if_neg hok] at hb; okc hb
         exact fun e => absurd e (by simpa using hok)
-    · okc hb
-      rename_i hge
+    · rw [if_neg hlt] at hb; okc hb
       have hi : ws.val.length ≤ i.val := by
-        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hge
+        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hlt
         omega
       exact fun e k hk => inv e k (by omega) hk
   case cont =>
-    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' inv hb
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hcsC, inv⟩ hb
     dsimp only at inv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · rename_i hok
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
         obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := sidx_ok _ _ _ hw
@@ -427,9 +465,28 @@ theorem stores_ok (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
                       · okc hb4
                     | false =>
                       simp only [Bool.false_eq_true, ↓reduceIte] at hb4
-                      okc hb4
+                      obtain ⟨b6, hb6, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
+                      cases b6 with
+                      | true =>
+                        exfalso
+                        have hcs2 : st2.ctx_slots = st.ctx_slots := by
+                          have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+                          have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+                          exact e2.trans (e1.trans hcsC)
+                        exact cursor_write_ok_ne_true
+                          (fun b k wd he => hnc b k wd (by
+                            unfold certcheck_mach.cursor_region_of at he ⊢
+                            rw [hcs2] at he; exact he)) hb6
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hb4
+                        okc hb4
         obtain ⟨e3, e4, reg⟩ := hst
         subst ar3 st3
+        have hcs2 : st2.ctx_slots = st.ctx_slots := by
+          have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          exact e2.trans (e1.trans hcsC)
+        refine ⟨hcs2, ?_⟩
         dsimp only
         intro acc2 k hk hkw
         by_cases hki : k = i.val
@@ -437,8 +494,8 @@ theorem stores_ok (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
           exact ⟨ar2, st2, a, sstep_refl _, (reg acc2).2.1, (reg acc2).2.2,
             fun an wd hl => ga an wd hl (reg acc2).1⟩
         · exact (inv hok k (by omega) hkw).mono (sstep_trans _ _ _ s1 s2)
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
 
 /-- **The word an accepted write stores to** (`evalC` of the segment's address node, the machine's
 address by E2) is a `StoreZone` word, for a coherent valuation of the state after loop 0. -/
@@ -486,7 +543,7 @@ theorem storeZone_of_segStep {Zn : BeamcProofs.CertCheck.Region.Zones} (R R' : R
   obtain ⟨E', ρ', φ', ⟨-, -, -, -, -, -, keeps, -⟩, st1, vals, addrs, h0, coh1⟩ :=
     SegStep.segStep_full R R' hc ba bm rb h eff mtv cmp nfv mta nfr wf fu opq no sm nnv
   have fr : E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx := ⟨keeps.2.2.1, keeps.2.2.2.1⟩
-  have ok1 := stores_ok R h0 rfl k hk
+  have ok1 := stores_ok R h0 rfl hc.region.no_cursor k hk
   have pre : wArena ar <+: wArena ar' := wArena_prefix (loop0_sstep R h0).1.1.1
   obtain ⟨mt, nf⟩ := mta k hk an _ hl
   have hnl : an.val < (wArena ar).length := by

@@ -67,7 +67,7 @@ theorem heapPrem_set {Zn' : Zones} {R' : Reads} {arF : Arena} {st4 : certcheck_m
   have rf := hc.region
   obtain ⟨fit, hz⟩ := alloc E ρ φ hc
   refine ⟨fun k w hw hs => rf.stack k w hw hs, fun k hk => rf.ctx k hk, ?_,
-    fun b k w hw ht => rf.term b k w hw ht⟩
+    fun b k w hw ht => rf.term b k w hw ht, rf.no_cursor⟩
   intro b k w hw hH
   obtain ⟨rfl, -, hk, hs⟩ := hH
   obtain ⟨hk0, hkw⟩ := heapWord_nat hk hs

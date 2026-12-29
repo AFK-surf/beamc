@@ -408,10 +408,12 @@ theorem loop0_lt (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite} (i
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨-, hs⟩ hb
     dsimp only at hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -422,18 +424,20 @@ theorem loop0_lt (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite} (i
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb; okc hb
         exact hs
-    · okc hb
+    · rw [if_neg hlt] at hb; okc hb
       exact hs
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨s0, hs⟩ hb
     dsimp only at s0 hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨⟨v, ar1, st1⟩, hv, hb⟩ := (bind_eq_ok _ _ _).mp hb1
         try dsimp only at hb
@@ -485,8 +489,8 @@ theorem loop0_lt (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite} (i
           · exact c0.2 x hx hn
           · obtain rfl := List.mem_singleton.mp hx
             exact writeAddr_lt R ha ia1 no wf hn
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
 
 open BeamcProofs.CertCheck.ApplyWrites (loop0_spec loop1_spec memList) in
 set_option maxHeartbeats 1000000 in

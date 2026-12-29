@@ -427,7 +427,9 @@ theorem vals_here (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X 
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (hseen : seen X W ci σt y = σt)
     (CS : CallStat X) {sigs : Sigs} (wf : WfTyped sigs X.f)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) {a : SymStep}
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) {a : SymStep}
     (ha : X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm0 xs ro) {argWord : Nat → BitVec 64}
@@ -446,7 +448,7 @@ theorem vals_here (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X 
     have := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
     rwa [BeamcProofs.Ssa.deref_val] at this
   obtain ⟨vs, h⟩ := BeamcProofs.CertCheck.BifVals.bif_vals R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte hop hb hseen fa
-    nnv CS.lk CS.lf CS.stat CS.small wf hreg al8 hres nn (argWord := argWord)
+    nnv CS.lk CS.lf CS.stat CS.small wf hreg al8 hnc hres nn (argWord := argWord)
     (fun coh h1 h2 => words hres nn fa pre coh h1 h2)
   rw [hl] at h
   exact ⟨vs, h⟩
@@ -462,6 +464,8 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {s : Mach
 and that the words of the arguments represent values once the call's step is known. -/
 theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) :
     ∃ (ci : Usize) (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (n : Nat) (steps : List SymStep) (a : SymStep)
       (pin : EntryPin), s.func = g ∧
@@ -491,7 +495,7 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
   intro imm0 xs ro argWord hk words
   have pre := S.grow i pi ci ar0 w0 y psT lits hA ht
   obtain ⟨vs, h⟩ := vals_here (Reads.ofState s.m) hA ct ht hr hs (by omega) hb hseen S.call S.edge.wf
-    S.edge.heap (by rw [arch]; exact al8)
+    S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc)
     (List.getElem?_eq_getElem hlt) hk (argWord := argWord)
     (fun hres nn fa pr => fun coh h1 h2 => words hres nn fa (pre.trans pr) coh h1 h2)
   rw [arch, F.prog] at h
@@ -500,6 +504,8 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
 /-- **At a direct builtin call the C arguments `2, 3, …` represent values**, as many as the called builtin takes. -/
 theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0))
     (hf : mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (o : mach_verify.segprod.Op) (a1 : U8) (k : U64) (m fn : U32)
@@ -509,7 +515,7 @@ theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g)
       mach_verify.segprod.direct_bif_fun (P.W g).atoms (UScalar.cast .U32 k) = ok (.Ok (m, fn, n)) ∧
       2 + n.val ≤ P.arch.cArgs.length ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => P.arch.arg s.m (2 + i))) vs := by
-  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, -, -, rc, rs, vals⟩ := call_here F S arch h al8 hop
+  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, -, -, rc, rs, vals⟩ := call_here F S arch h al8 hnc hop
   obtain ⟨o, a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, h4, h5, hl, args, gr, hk, -⟩ :=
     direct_step I ne hc hf hcop ha
   have hri := S.args ci j c hc
@@ -523,7 +529,9 @@ theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g)
 
 /-- **At a packed resolver's call the first x registers represent values**, as many as its key says. -/
 theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
-    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {f k0 : U32}
+    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false) {f k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0))
     (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a1 : U8) (k : U64) (m fn n : U32),
@@ -531,7 +539,7 @@ theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
       c.pB.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k) ∧
       MfaDecode k m fn n ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => xWord mabi s i)) vs := by
-  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, tl, hctx, -, -, vals⟩ := call_here F S arch h al8 hop
+  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, tl, hctx, -, -, vals⟩ := call_here F S arch h al8 hnc hop
   obtain ⟨a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, hx, gr, hk, -⟩ := resolver_step I ne hc hf hcop ha tl
   refine ⟨c, a1, k, m, fn, n, hg, hcop, hp, S.args ci j c hc, h1, h2, h3, ?_⟩
   rw [← (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx).1]
@@ -544,9 +552,11 @@ theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
 other id is refused. -/
 theorem thunk_of_body (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) (big : 4294967040 ≤ f.val) :
     mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
-  obtain ⟨ci, c, j, steps, a, pin, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h al8 hop
+  obtain ⟨ci, c, j, steps, a, pin, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h al8 hnc hop
   rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, ho⟩
   swap
   · rw [hcop] at ho
@@ -708,12 +718,15 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
   have arch := (S.shared g hg).1
   have rows : (P.tbl.row (.thunk .bifDirect)).sem = .bifDirect ∧ (P.tbl.row (.thunk .bifDirect)).resumes = .next := by
     rw [tbl]; exact ⟨rfl, rfl⟩
-  have al8 := (FollowStub.memHere_run b n hin (so.mem n hin)).al8
+  have hm := FollowStub.memHere_run b n hin (so.mem n hin)
+  have al8 := hm.al8
+  have hnc : ∀ a, (τ.st n).proc.youngLo.toNat ≤ a → a + 8 ≤ ((τ.st n).m.regs P.arch.heapReg).toNat →
+      (τ.st n).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   rw [← x86]
-  rcases thunk_of_body F SF arch body al8 hop (BK.native f kind hth) with hf | hf
+  rcases thunk_of_body F SF arch body al8 hnc hop (BK.native f kind hth) with hf | hf
   · obtain rfl : kind = .bifDirect := Option.some.inj (hth.symm.trans (BK.direct f hf))
     obtain ⟨cl, o, a1, k, m, fn, a, hfn, hcop, hp, hri, h1, h2, h3, h4, h5, vs, hv⟩ :=
-      direct_vals F SF arch body al8 hop hf
+      direct_vals F SF arch body al8 hnc hop hf
     have ha := arg1_at init hin run hfn F.code hp hcop hri
       (fun cal h => by rw [hc] at h; cases h; rw [rows.2]; exact fun e => by cases e) h2 h3
     rw [rows.1]
@@ -721,7 +734,7 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
     exact ⟨m.val, fn.val, a.val, vs, by rw [ha]; exact BK.key g hg h1 h2 h3 h4, h5, hv⟩
   · obtain rfl : kind = .applyMfaPacked := Option.some.inj (hth.symm.trans (S.thunk f hf))
     obtain ⟨cl, a1, k, m, fn, a, hfn, hcop, hp, hri, h2, h3, h4, vs, hv⟩ :=
-      resolver_vals S.call F SF arch body al8 hop hf
+      resolver_vals S.call F SF arch body al8 hnc hop hf
     have ha := arg1_at init hin run hfn F.code hp hcop hri
       (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e) h2 h3
     obtain ⟨m', f', a', hu, hb⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)

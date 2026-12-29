@@ -133,6 +133,7 @@ structure EntryStart (ps : List U32) (al : List BeamcCore.Opt.certfmt.MachLoc) (
   epoch : st.epoch = 0#u32
   tags : st.tags.val = []
   sizes : st.sizes.val = []
+  ctx_slots : st.ctx_slots.val = []
   room : st.room = 0#i64
   heap0 : st.heap0 = ssa_sym.sym.NONE
   eregs : st.epoch_regs = st.regs
@@ -209,7 +210,7 @@ theorem startRun_entry' {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Op
     · rfl
     · rw [g.2 e1] at ov; cases ov
   have g4 : Grows ar2 ar2 := Grows.refl _
-  refine ⟨⟨g0.trans (g2.trans (g3.trans g4)), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨⟨g0.trans (g2.trans (g3.trans g4)), rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     rfl, srt3, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   all_goals try (rw [frm3, frm2] <;> rfl)
   all_goals try (rw [frm3]; exact Nat.le_refl _)

@@ -149,7 +149,7 @@ theorem carry_ne {R : Reads} {lits : certcheck_word.Lits} {ar arA arB : Arena} {
     (noA : arA.overflow = false) {x : Nat} (hxB : x < arB.nodes.val.length)
     (new : ¬ StateNode stB x ∨ ∃ k, (wArena arB)[x]? = some (.Fresh k))
     (nc : ∀ k, (wArena arB)[x]? ≠ some (.Csr k)) : ∀ e ∈ c.val, e.2.2.val ≠ x := by
-  obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, C, -, -, -, -, -, hcar, -⟩ := out
   rintro e he rfl
   rcases hcar rfl e he with ⟨-, -, hwr, ad, -, -, w, hw, hv, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
   · rcases new with ns | ⟨k, hk⟩

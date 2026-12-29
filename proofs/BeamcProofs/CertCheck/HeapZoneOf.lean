@@ -390,11 +390,15 @@ theorem zone_heapView {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog :
   intro a x h
   have hlt := (s.m.regs arch.heapReg).isLt
   simp only [MachEv.heapView] at h
-  split at h
-  · rename_i hr
-    exact ⟨by omega, by omega, .inl ⟨hr.1, by omega⟩⟩
-  · have hs : ((s.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [h]; rfl
-    exact ⟨(osep a hs).1, by omega, .inr ⟨a, hs, le_rfl, le_rfl⟩⟩
+  by_cases hca : s.proc.ctxAddrs a = true
+  · simp [hca] at h
+  · have hcaf : s.proc.ctxAddrs a = false := by cases hc' : s.proc.ctxAddrs a <;> simp_all
+    simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i hr
+      exact ⟨by omega, by omega, .inl ⟨hr.1, by omega⟩⟩
+    · have hs : ((s.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [h]; rfl
+      exact ⟨(osep a hs).1, by omega, .inr ⟨a, hs, le_rfl, le_rfl⟩⟩
 
 /-! ## The collected state's terms were held by roots -/
 
@@ -537,7 +541,7 @@ theorem heapZone_of_out {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.L
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -, -⟩ := out
   refine heapZone_of zone (fun b hb _ _ => ?_) (fun e he => tagV e (hG e he).1) (fun e he => sizeV e (hZ e he).1)
   rcases termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb with
     ⟨val, hvn, hr, hh⟩ | ⟨hen, val, hvn, hr⟩
@@ -583,7 +587,7 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
-  obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, C, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
   exact heapZone_of_held
     (fun b hb sn hval => (termHeld_core (hcar rfl) g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b
       ((newT b hb).resolve_right (fun h => h hval sn))).resolve_right (fun h => by cases h.1))

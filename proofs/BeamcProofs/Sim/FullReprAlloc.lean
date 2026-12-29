@@ -225,17 +225,21 @@ theorem heapView_le_bump {arch : Arch} {prog : Prog} {s s' : State W}
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [mem, proc]
-  by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
-  · rw [if_pos hin] at hx
-    rw [if_pos ⟨hin.1, by omega⟩]
-    exact hx
-  · rw [if_neg hin] at hx
-    by_cases hin' : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs arch.heapReg).toNat
-    · have := fresh a (by omega) hin'.2 hin'.1
-      rw [this] at hx
-      exact absurd hx (by simp)
-    · rw [if_neg hin']
+  by_cases hc : s.proc.ctxAddrs a = true
+  · simp [hc] at hx
+  · have hcf : s.proc.ctxAddrs a = false := Bool.eq_false_iff.mpr hc
+    rw [if_neg hc] at hx ⊢
+    by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
+    · rw [if_pos hin] at hx
+      rw [if_pos ⟨hin.1, by omega⟩]
       exact hx
+    · rw [if_neg hin] at hx
+      by_cases hin' : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs arch.heapReg).toNat
+      · have := fresh a (by omega) hin'.2 hin'.1
+        rw [this] at hx
+        exact absurd hx (by simp)
+      · rw [if_neg hin']
+        exact hx
 
 end MachEv
 

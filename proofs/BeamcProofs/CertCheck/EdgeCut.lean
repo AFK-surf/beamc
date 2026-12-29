@@ -58,9 +58,9 @@ theorem region_at {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.Ma
     (zin : ZonesIn.ZonesIn abi σ Zn) (sep : BeamcProofs.Sim.MachEv.Separated arch abi σ)
     (osep : BeamcProofs.Sim.MachEv.OffSeparated abi prog σ) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
     (lo : st'.stack_lo = st.stack_lo) (hi : st'.stack_hi = st.stack_hi) (room : st'.room = 0#i64)
-    (tags : st'.tags.val = []) : ∃ Zn', Region.RegionFacts Zn' E' ρ' st' ∧ ZonesAt arch abi prog σ Zn' := by
+    (tags : st'.tags.val = []) (hcs : st'.ctx_slots.val = []) : ∃ Zn', Region.RegionFacts Zn' E' ρ' st' ∧ ZonesAt arch abi prog σ Zn' := by
   obtain ⟨zin', es, ec⟩ := ZonesIn.zonesIn_collect zin sep osep sep.2.2.2.1 sep.1 rfl rfl rfl
-  refine ⟨_, ⟨?_, ?_, ?_, ?_⟩, zin', fun a x h => ZonesIn.heapView_heapZ (abi := abi) (le_refl _) h⟩
+  refine ⟨_, ⟨?_, ?_, ?_, ?_, Region.no_cursor_of_nil hcs⟩, zin', fun a x h => ZonesIn.heapView_heapZ (abi := abi) (le_refl _) h⟩
   · rintro k w hw ⟨guard, nl, hg, hn, hk, hs⟩
     rw [lo] at hn
     rw [hi] at hs
@@ -248,6 +248,8 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     (hentry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val)
     (callee : X.link.callee X.f.id = some (X.f, X.base)) {sigs : BeamcProofs.SsaSym.Sigs}
     (wf : WfTyped sigs X.f) (sig : sigs.params X.f.id = some X.f.param_types.val)
@@ -316,7 +318,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have g : Fr arE arF := EdgeEnd.endLocs_fr hl
   obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk
     (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin
-    hreg hret al8
+    hreg hret al8 hnc
   obtain ⟨-, rfl⟩ := EdgeEnd.endRead_of_endSt hes er
   have hep : st6.epoch = psE.epoch := by
     obtain ⟨_, er', hepS, -⟩ := src_end_st R gcG ht hs hpc hsg hi
@@ -344,7 +346,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (hfacts _) hloc hP S.names.2.2 (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
   · obtain ⟨sw, l0, h0⟩ := StartWords.startRun_words hdc (hk _ hdc) (hfacts _) hsr
     exact region_at hc0.region zin' sep osep hP0.1.1.2.1.symm hP0.1.1.2.2.symm (l0.trans wlo.symm) (h0.trans whi.symm)
-      sw.room sw.tags
+      sw.room sw.tags sw.ctx_slots
   · rw [hcb]
     exact constRegs_congr S.lit S.const
   · intro n x hn

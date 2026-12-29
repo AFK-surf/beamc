@@ -322,6 +322,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     have hterms : stM.terms = st.terms := by rw [heq]
     have hslo : stM.stack_lo = st.stack_lo := by rw [heq]
     have hshi : stM.stack_hi = st.stack_hi := by rw [heq]
+    have hcs : stM.ctx_slots = st.ctx_slots := by rw [heq]
     have hregM : BeamcProofs.CertCheck.Region.RegionFacts Zn Ew ρ stM := by
       have zone : ∀ a x, Ew.view.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8 := by
         intro a x hx
@@ -336,7 +337,8 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       refine ⟨fun k w h0 hw => hco.2.2.2.2.1.region.stack k w h0 ?_,
         hco.2.2.2.2.1.region.ctx,
         fun b k w h0 hw => hco.2.2.2.2.1.region.alloc b k w h0 ?_,
-        fun b k w h0 hw => ?_⟩
+        fun b k w h0 hw => ?_,
+        fun b k w => ?_⟩
       · unfold BeamcProofs.CertCheck.Region.StackWord at hw ⊢; rwa [hslo, hshi] at hw
       · unfold BeamcProofs.CertCheck.Region.HeapWord at hw ⊢; rwa [hroom, hheap0] at hw
       · have hb_mem : b ∈ st.terms.val := by
@@ -380,6 +382,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         have ht_term : t = .Term := (hvl b.val t v hvnw).trans (hvl_ov v hes_v)
         subst ht_term
         exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hlr (hnf3.val b v hisv hvnw) hw
+      · have hce : certcheck_mach.cursor_region_of stM b k w = certcheck_mach.cursor_region_of st b k w := by
+          unfold certcheck_mach.cursor_region_of; rw [hcs]
+        rw [hce]; exact hco.2.2.2.2.1.region.no_cursor b k w
     exact ⟨⟨by rw [hregs]; exact hco.1.1,
         fun r x hx => hco.1.2.1 r x (by unfold RegHolds at *; rwa [hregs] at hx),
         by rw [hflags]; exact hco.1.2.2⟩,

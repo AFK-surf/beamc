@@ -54,11 +54,12 @@ theorem isField_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mac
     have ne : ∀ {r1 r2 : U8}, r1.val ≠ r2.val → r1 ≠ r2 := fun h e => h (congrArg _ e)
     refine ⟨a, b, k, by rw [← he]; exact hn', hb, by simpa using hk, ?_⟩
     rcases regionAt_cases hr (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_NONE; decide)) with
-      ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, -, ⟨e, -⟩ | ⟨-, tw⟩⟩
+      ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, -, ⟨e, -⟩ | ⟨-, tw⟩⟩ | ⟨-, -, -, e, -⟩
     · exact absurd e (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_STACK; decide))
     · exact absurd e (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_CTX; decide))
     · exact absurd e (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_ALLOC; decide))
     · exact tw
+    · exact absurd e (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_CURSOR; decide))
   all_goals cases Result.ok_injective h
 
 /-! ## No fact is about a node -/

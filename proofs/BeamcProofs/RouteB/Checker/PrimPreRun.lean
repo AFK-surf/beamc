@@ -55,7 +55,9 @@ variable {World : Type}
 silent rows on, at its row of the same primitive. -/
 theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs} {g : Nat}
     {s : MachEv.State World} {σs : State World} (S : ProgStat P mabi row sigs) (h : AtBodyAt P g s σs)
-    (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {k0 : U32}
+    (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim k0)) :
     ∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (code nr n : U32)
       (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World)
@@ -82,7 +84,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
       unfold mach_verify.segprod.B_BIFCMP
       decide)
   obtain ⟨a, code, nr, n, key, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, -, B, -, pk, -, safe, Q, len, hcase,
-    -⟩ := prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8
+    -⟩ := prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 hnc
   exact ⟨ci, _, c, a, code, nr, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, tp.1.trans F.func, hc, hcop, hp, B, pk, safe,
     Q, len, hcase⟩
 
@@ -135,7 +137,10 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
   have hg := body.1
   have F := S.facts g hg
   obtain ⟨ci, m, cl, a, code, nr, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, hf, hC, hcop, hp, B, pk, safe, Q, len,
-    hcase⟩ := prim_here S body (memHere_run b n hin (so.mem n hin)).al8 hop
+    hcase⟩ := prim_here S body (memHere_run b n hin (so.mem n hin)).al8
+      (by
+        have hm := memHere_run b n hin (so.mem n hin)
+        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
   -- the registers
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count

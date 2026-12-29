@@ -565,8 +565,12 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
     exact h
   refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_, one⟩, RR, HH, pw1, pw2, pw3⟩
   · exact movedCross_bar gcG hA ct hlt H.tgt H.hpc hs alive H.iter H.event H.facts2 hstp hka col pre (G.chk ci hs) F.call.lk
-      F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8) (by rw [eP]; exact M.omem)
-      memOpen.1 mach
+      F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8)
+      (by
+        have hm := r.mem k.1 (hin.le hk)
+        rw [eA]
+        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))
+      (by rw [eP]; exact M.omem) memOpen.1 mach
   exact barTgt_places gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col pre (G.chk ci hs)
     (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem)
     (by
@@ -775,6 +779,10 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     ⟨arS0, psS0, wS0, hsS, preS, rowD⟩, -⟩ := call_vals R0 gcG hA H.tgt H.hpc hs H.iter H.event H.body H.facts H.noNew
       F.call.lk F.call.lf F.edge.stat I ne F.room pre H.call H.isCall H.direct F.edge.wf F.edge.heap
       (by rw [eA]; exact (r.mem k.1 hin0).al8)
+      (by
+        have hm := r.mem k.1 hin0
+        rw [eA]
+        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))
   have L := F.callees
   obtain ⟨cf, pcf, vs, hcal, -, -, -⟩ := call_run (runtime := (P.X g).runtime) (code := (P.X g).code) low
     (md.trans L.self) (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

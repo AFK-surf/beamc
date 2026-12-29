@@ -363,7 +363,9 @@ def ApplySrc (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W
 function terms: the source is at its `TailCallApply` or its `CallApply`, its operands the call's words. -/
 theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : MoveStat P g)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    {n : U32} (hop : cl.op = .CallRt .ApplyMfa n) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0) :
+    {n : U32} (hop : cl.op = .CallRt .ApplyMfa n) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (a : SymStep) (op0 : U32) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
       (ro : alloc.vec.Vec opt_verify.seg.Loc) (a3 : U8) (k : U64) (σ1 : State World) (tr1 : Trace) (vm vf : FullVal)
       (vs : List FullVal),
@@ -412,7 +414,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
           simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
             mach_verify.segprod.B_MUL] <;>
           decide) H.body seenA H.facts
-      H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
+      H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := applyWord P.arch mabi σt)
       (fun coh e1 e2 => apply_words S.call.xr S.call.hoff hx (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx)
@@ -662,10 +664,13 @@ theorem apply_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j hinj (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, a3, nr, σ1', tr1', vm, vf, vs, -, -, run', stop', md, safe, src, -, h3, hk3, h16, rm,
-    rf, same⟩ := apply_pair R0 S hg G H hcop al8
+    rf, same⟩ := apply_pair R0 S hg G H hcop al8 hnc
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe src
   have len : nr.val = vs.length := by
@@ -756,10 +761,13 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       cases h
   have hereS := X.here
   have md := X.md
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, -, -⟩ := apply_pair R0 S hg G H hcop al8
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, -, -⟩ := apply_pair R0 S hg G H hcop al8 hnc
   have free : σ1.frame.caught = none := free_apply aRow md (by
     rw [e5]
     exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
@@ -999,7 +1007,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        apply_pair R0 S hg G H hcop al8
+        apply_pair R0 S hg G H hcop al8 hnc
       exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br

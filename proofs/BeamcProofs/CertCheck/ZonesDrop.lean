@@ -25,14 +25,15 @@ def dropAlloc (Zn : Zones) : Zones :=
     alloc := fun _ _ => False
     stack_alloc := fun _ _ _ _ _ h => h.elim
     ctx_alloc := fun _ _ _ _ _ h => h.elim
-    alloc_heap := fun _ _ _ _ h => h.elim }
+    alloc_heap := fun _ _ _ _ h => h.elim
+    alloc_cursor := fun _ _ _ _ h => h.elim }
 
 /-- **An epoch without room needs no allocation zone**: `new_epoch` sets `room = 0`, so right after
 a `B_BIFCMP` barrier the walk may drop the allocation zone. -/
 theorem regionFacts_dropAlloc {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
     {st : certcheck_mach.MState} (hr : ¬ st.room > 0#i64) (rf : RegionFacts Zn E ρ st) :
     RegionFacts (dropAlloc Zn) E ρ st :=
-  ⟨rf.stack, rf.ctx, fun _ _ _ _ h => absurd h.2.1 hr, rf.term⟩
+  ⟨rf.stack, rf.ctx, fun _ _ _ _ h => absurd h.2.1 hr, rf.term, rf.no_cursor⟩
 
 /-- **`CohAtP` with the allocation zone dropped**, at a state without room (LV's composition of the
 `B_BIFCMP` event, after P1's `cohAtP_bifcmp`). -/

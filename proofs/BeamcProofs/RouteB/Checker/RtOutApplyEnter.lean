@@ -185,7 +185,10 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     have := hret.2.2.2.2.2 (kr - 1) (by omega) m hm
     omega
   have hin : InLen R.T.len k.1 := hin'.le (by omega)
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have cbV : CallContract.CallBack P.arch abiReal P.prog row (movePc (R.T.st k.1) cl.pos.val)
       (movePc (R.T.st kr) (cl.pos.val + 1)) :=
     CallTrans.callBack_trans S.ret.row (t := movePc (R.T.st k.1) cl.pos.val) (b := t3) (c := R.T.st kr) ent top cb1
@@ -204,7 +207,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-      apply_pair R0 S hg G H hcop al8
+      apply_pair R0 S hg G H hcop al8 hnc
     have hs := H.hs
     have I := F.table.inv ci hs
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
@@ -306,7 +309,10 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, jj, sb, dst, m, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
   have hereS := X.here
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   -- the resolver's check and the `CallInd`
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
@@ -447,7 +453,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS cb1 sl lims3
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
-    obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -⟩ := apply_pair R0 S hg G H hcop al8
+    obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -⟩ := apply_pair R0 S hg G H hcop al8 hnc
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
       fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)

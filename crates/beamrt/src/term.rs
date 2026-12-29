@@ -504,6 +504,12 @@ impl Eterm {
     pub fn is_port(self) -> bool {
         self.is_local_port() || self.has_subtag(abi::HDR_EXT_PORT)
     }
+    pub(crate) fn is_match_ctx(self) -> bool {
+        use beamc_core::abi_names::term_layout::{MATCH_CTX_FLAG, SUB_BIN_OFFSET};
+        self.is_boxed()
+            && self.subtag() == abi::HDR_SUB_BIN
+            && self.word(SUB_BIN_OFFSET - 1) & MATCH_CTX_FLAG != 0
+    }
     pub fn is_bitstring(self) -> bool {
         self.is_boxed()
             && matches!(

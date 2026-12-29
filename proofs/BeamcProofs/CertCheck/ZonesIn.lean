@@ -68,9 +68,11 @@ theorem heapView_heapZ {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {to
   refine ⟨by omega, ?_⟩
   simp only [heapView] at h
   split at h
-  · rename_i hy
-    exact .inl ⟨hy.1, by omega⟩
-  · exact .inr ⟨a, by rw [h]; rfl, le_refl _, le_refl _⟩
+  · cases h
+  · split at h
+    · rename_i hy
+      exact .inl ⟨hy.1, by omega⟩
+    · exact .inr ⟨a, by rw [h]; rfl, le_refl _, le_refl _⟩
 
 /-- **The zones where an epoch opens**: the machine's (`ZonesIn`), and the heap zone has every word the
 machine's heap view reads there. So it covers every object a term of that moment names, which a branch's tag

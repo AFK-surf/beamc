@@ -275,7 +275,9 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {s : Mach
 /-- **At a `CallRt ApplyFun` C argument 1 and the first `k` x registers represent values**, `k` the count the producer
 read before the call, where the walk's invariant holds. -/
 theorem applyFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
-    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {k0 : U32}
+    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .ApplyFun k0)) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a2 : U8) (k : U64) (vf : FullVal) (vs : List FullVal),
       s.func = g ∧ c.op = .CallRt .ApplyFun k0 ∧ s.m.pc = c.pos.val ∧ c.pB.ri.args.val.map (·.val) = P.arch.cArgs ∧
@@ -317,7 +319,7 @@ theorem applyFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
           (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
              mach_verify.segprod.B_MUL]
            decide)) hb hseen fa nnv
-      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
+      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := funWord P.arch mabi s)
       (fun coh e1 e2 => fun_words A.xr A.hoff hx hri hres nn fa.1 (gr.1.trans grown)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh (e1.trans hctx)
@@ -417,8 +419,10 @@ theorem rtPre_applyFun {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
     rw [tbl]
     exact ⟨ex, rfl, rfl⟩
   have F := S.facts g body.1
+  have hm := memHere_run b n hin (so.mem n hin)
   obtain ⟨c, a2, k, vf, vs, hf, hcop, hp, hri, h2, hk2, k16, rf, rv⟩ :=
-    applyFun_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body (memHere_run b n hin (so.mem n hin)).al8 hop
+    applyFun_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body hm.al8
+      (fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have ar := funArity_at init hin run hf F.code hp hcop hri
     (fun cal h => by

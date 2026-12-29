@@ -87,8 +87,10 @@ theorem heapView_stackRange {arch : Arch} {prog : Prog} {s : MachEv.State W} {m'
   congr 1
   funext a
   split
-  · rename_i h; exact key a h
   · rfl
+  · split
+    · rename_i h; exact key a h
+    · rfl
 
 /-- **The certificate of the entry template from the frame on**, at op `q` of function `g`:
 `FrameEnter FRAME` iff the frame is nonzero, then moves to the first row's boundary that put each
