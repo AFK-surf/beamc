@@ -7612,36 +7612,15 @@ mod path_check {
             }
             bi += 1;
         }
-        // Follow block-parameter aliases along consecutive blocks of the path.
+        // Follow block-parameter aliases strictly forward within the current open straight-line
+        // segment: an alias from edge (b -> t) only applies to rows after that edge, and never
+        // retroactively to earlier rows (e.g. a loop back-edge to a block dominating f_blocks[0]).
         let mut al: Vec<(u32, u32)> = Vec::new();
-        let mut wi = 0;
-        while wi + 1 < pc.f_blocks.len() {
-            let b = pc.f_blocks[wi] as usize;
-            let t = pc.f_blocks[wi + 1];
-            let mut seen = false;
-            let mut si = 0;
-            while si <= wi && !seen {
-                if pc.f_blocks[si] == t {
-                    seen = true;
-                }
-                si += 1;
-            }
-            if !seen && b < f.blocks.len() && (t as usize) < f.blocks.len() {
-                let args = edge_args(&f.blocks[b].term, t);
-                let ps = &f.blocks[t as usize].params;
-                let mut pi = 0;
-                while pi < ps.len() && pi < args.len() {
-                    let src = alias_lookup(&al, args[pi].0);
-                    al.push((ps[pi].0, src));
-                    pi += 1;
-                }
-            }
-            wi += 1;
-        }
         let mut at = NONE;
         let mut open = true;
         let mut first: usize = 0;
         let deferred = NONE - 1;
+        let mut cur_bi: usize = 0;
         let mut ss: u32 = 0;
         while ss < n {
             let mut pi = 0;
@@ -7657,12 +7636,14 @@ mod path_check {
                     }
                     first = out.len();
                     open = true;
+                    al = Vec::new();
                 }
                 pi += 1;
             }
             match src_row_at(f, pc, ss) {
                 None => {
-                    // Block terminator: only an unconditional Jump keeps open facts.
+                    // Block terminator: only an unconditional Jump to an unvisited block keeps
+                    // open facts (and extends the forward alias map for subsequent rows).
                     let mut q = ss;
                     let mut b = NONE;
                     while q > 0 && b == NONE {
@@ -7674,13 +7655,39 @@ mod path_check {
                             }
                         }
                     }
-                    if b == NONE || !matches!(f.blocks[b as usize].term, SsaTerm::Jump { .. }) {
+                    if !open || b == NONE || !matches!(f.blocks[b as usize].term, SsaTerm::Jump { .. }) {
                         open = false;
+                        al = Vec::new();
+                    } else if cur_bi + 1 < pc.f_blocks.len() {
+                        let t = pc.f_blocks[cur_bi + 1];
+                        let mut seen = false;
+                        let mut si = 0;
+                        while si <= cur_bi && !seen {
+                            if pc.f_blocks[si] == t {
+                                seen = true;
+                            }
+                            si += 1;
+                        }
+                        if seen || (t as usize) >= f.blocks.len() {
+                            open = false;
+                            al = Vec::new();
+                        } else {
+                            let args = edge_args(&f.blocks[b as usize].term, t);
+                            let ps = &f.blocks[t as usize].params;
+                            let mut pi = 0;
+                            while pi < ps.len() && pi < args.len() {
+                                let src = alias_lookup(&al, args[pi].0);
+                                al.push((ps[pi].0, src));
+                                pi += 1;
+                            }
+                        }
                     }
+                    cur_bi += 1;
                 }
                 Some((b, k, left)) => {
                     if left {
                         open = false;
+                        al = Vec::new();
                     } else {
                         let slot_at = if open { at } else { deferred };
                         let ins = &f.blocks[b].instrs[k];
@@ -7719,6 +7726,7 @@ mod path_check {
                         }
                         if row_closes_proj(ins) {
                             open = false;
+                            al = Vec::new();
                         }
                     }
                 }
