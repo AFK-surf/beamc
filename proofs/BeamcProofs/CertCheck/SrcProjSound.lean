@@ -126,98 +126,53 @@ theorem outOk_mono {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : ce
   obtain ⟨ss', hlt, rest⟩ := h p hp hnone
   exact ⟨ss', Nat.lt_of_lt_of_le hlt hle, rest⟩
 
-private theorem patch_loop_preserves_outOk {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
-    {px : certfmt.PathExt} {ss : Nat}
-    {out out1 : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
-    {at_ deferred : U32} {xi : Usize}
-    (h : certcheck_mach.path_check.src_projs_loop1_loop0_loop0 out at_ deferred xi = ok out1)
-    (hne : at_ ≠ NONE32)
-    (hok : OutOk f pc px ss out.val) :
-    OutOk f pc px ss out1.val := by
-  unfold certcheck_mach.path_check.src_projs_loop1_loop0_loop0 at h
-  refine BeamcProofs.Opt.Escape.loop_success _
-    (fun y => OutOk f pc px ss y.1.val)
-    (fun r => OutOk f pc px ss r.val)
-    ?_ ?_ _ _ hok h
-  · rintro ⟨o, j⟩ x' ho step
-    unfold certcheck_mach.path_check.src_projs_loop1_loop0_loop0.body at step
-    dsimp only at step
-    split at step
-    · peel_bind step as sp with hsp
-      peel_bind step as o1 with ho1
-      peel_bind step as j1 with hj1
-      ok_inj step; subst step
-      split at ho1
-      · obtain ⟨⟨sp1, back⟩, hmut, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
-        obtain ⟨_, _, hback⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ hmut
-        have heo1 := Result.ok_injective ho1
-        intro p hp hpnone
-        rw [← heo1, hback] at hp
-        dsimp only at hp
-        rw [alloc.vec.Vec.set_val_eq] at hp
-        rcases List.mem_or_eq_of_mem_set hp with hp_old | rfl
-        · exact ho p hp_old hpnone
-        · exact absurd hpnone hne
-      · ok_inj ho1; rw [← ho1]; exact ho
-    · simp at step
-  · rintro ⟨o, j⟩ r ho step
-    unfold certcheck_mach.path_check.src_projs_loop1_loop0_loop0.body at step
-    dsimp only at step
-    split at step
-    · peel_bind step as sp; peel_bind step as o1; peel_bind step as j1; simp at step
-    · ok_inj step; subst step; exact ho
-
 private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     {ss : Nat} {ss_u : U32} (hss_eq : ss_u.val = ss)
     {px : certfmt.PathExt}
-    {out out1 : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
     {al al1 : alloc.vec.Vec (U32 × U32)}
-    {at_ at1 : U32} {open_ open1 : Bool} {first first1 pi : Usize} {deferred : U32}
+    {at_ at1 : U32} {open_ open1 : Bool} {pi : Usize}
     {v4 v5 v6 i v7 v8}
-    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px out al at_ open_ first deferred ss_u pi =
-      ok (v4, v5, v6, i, v7, v8, out1, al1, at1, open1, first1))
+    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px al at_ open_ ss_u pi =
+      ok (v4, v5, v6, i, v7, v8, al1, at1, open1))
     (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32)
     (hal0 : al.val = [])
-    (hok : OutOk f pc px ss out.val)
     (hopen : open_ = true → at_ = NONE32 →
       OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss ≤ pr.2.val)
     (hpi : ∀ k < pi.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u) :
     v4 = px.pairs ∧
     al1.val = [] ∧
-    OutOk f pc px ss out1.val ∧
     (open1 = true → at1 = NONE32 →
       OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val) := by
   unfold certcheck_mach.path_check.src_projs_loop1_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun y => y.2.1.val = [] ∧ OutOk f pc px ss y.1.val ∧
-      (y.2.2.2.1 = true → y.2.2.1 = NONE32 →
+    (fun y => y.1.val = [] ∧
+      (y.2.2.1 = true → y.2.1 = NONE32 →
         open_ = true ∧ at_ = NONE32 ∧
         OpenBefore f pc ss ∧
-        ∀ k < y.2.2.2.2.2.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u))
+        ∀ k < y.2.2.2.val, ∀ pr, px.pairs.val[k]? = some pr → pr.2 ≠ ss_u))
     (fun r => r.1 = px.pairs ∧
-      r.2.2.2.2.2.2.2.1.val = [] ∧
-      OutOk f pc px ss r.2.2.2.2.2.2.1.val ∧
-      (r.2.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.2.1 = NONE32 →
+      r.2.2.2.2.2.2.1.val = [] ∧
+      (r.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = NONE32 →
         OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val))
-    ?_ ?_ (out, al, at_, open_, first, pi) _
-    ⟨hal0, hok, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
-  · rintro ⟨o, a, at0, op, fi, j⟩ x' ⟨ha0, ho, hop⟩ step
+    ?_ ?_ (al, at_, open_, pi) _
+    ⟨hal0, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
+  · rintro ⟨a, at0, op, j⟩ x' ⟨ha0, hop⟩ step
     unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩ with hp
       obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
       have hne : p1 ≠ NONE32 := hpx (p1, p2) (by rw [hget]; exact List.getElem_mem hjlt)
-      change (if p2 = ss_u then _ else _) = _ at step
-      split at step
-      · peel_bind step as o1 with ho1
-        peel_bind step as j1
-        ok_inj step; subst step
-        exact ⟨rfl, patch_loop_preserves_outOk ho1 hne ho, fun _ ha => absurd ha hne⟩
+      peel_bind step as ⟨a1, at1', op1'⟩ with hbr
+      peel_bind step as j1 with hj1
+      ok_inj step; subst step
+      split at hbr
+      · ok_inj hbr; simp only [Prod.mk.injEq] at hbr
+        refine ⟨by rw [← hbr.1]; rfl, fun _ ha => absurd (by rw [← hbr.2.1] at ha; exact ha) hne⟩
       · rename_i hne2
-        peel_bind step as j1 with hj1
-        ok_inj step; subst step
-        refine ⟨ha0, ho, fun hop' ha' => ?_⟩
+        ok_inj hbr; simp only [Prod.mk.injEq] at hbr
+        rw [← hbr.1, ← hbr.2.1, ← hbr.2.2]
+        refine ⟨ha0, fun hop' ha' => ?_⟩
         obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
         refine ⟨h1, h2, h3, fun k hk pr hpr => ?_⟩
         have hj1v := usize_add_one hj1
@@ -228,18 +183,16 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
           rw [List.getElem?_eq_getElem hjlt, ← hget] at hpr
           cases hpr; exact hne2
     · simp at step
-  · rintro ⟨o, a, at0, op, fi, j⟩ r ⟨ha0, ho, hop⟩ step
+  · rintro ⟨a, at0, op, j⟩ r ⟨ha0, hop⟩ step
     unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩
-      change (if p2 = ss_u then _ else _) = _ at step
-      split at step
-      · peel_bind step as o1; peel_bind step as j1; simp at step
-      · peel_bind step as j1; simp at step
+      peel_bind step as ⟨a1, at1', op1'⟩
+      peel_bind step as j1; simp at step
     · rename_i hge
       ok_inj step; subst step
-      refine ⟨rfl, ha0, ho, fun hop' ha' => ?_⟩
+      refine ⟨rfl, ha0, fun hop' ha' => ?_⟩
       obtain ⟨h1, h2, h3, h4⟩ := hop hop' ha'
       refine ⟨h3, fun pr hpr => ?_⟩
       obtain ⟨k, hget⟩ := List.mem_iff_getElem?.mp hpr
@@ -260,7 +213,6 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     ∃ (n : U32), OutOk f pc px n.val out.val := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  peel_bind h as deferred with hdef_eq
   have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
       opt_verify.cut.PathCert) = pc := by
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
@@ -295,10 +247,6 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         · peel_bind st as _; peel_bind st as _; peel_bind st as _; peel_bind st as _; simp at st
         · ok_inj st; subst st; rfl)
       _ _ trivial hl0
-  have hdef : deferred ≠ NONE32 := by
-    intro heq
-    have hs := UScalar.sub_equiv NONE32 1#u32
-    rw [hdef_eq, heq] at hs; simp at hs
   refine ⟨n, ?_⟩
   rw [hf1_eq] at h
   have : OutOk f { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
@@ -312,18 +260,18 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         y.2.1.pairs = px.pairs ∧
         (∀ pr ∈ y.2.1.pairs.val, pr.1 ≠ NONE32) ∧
         y.2.2.2.1.val = [] ∧
-        OutOk f pc' px y.2.2.2.2.2.2.2.2.val y.2.2.1.val ∧
+        OutOk f pc' px y.2.2.2.2.2.2.2.val y.2.2.1.val ∧
         (y.2.2.2.2.2.1 = true → y.2.2.2.2.1 = NONE32 →
-          OpenBefore f pc' y.2.2.2.2.2.2.2.2.val ∧
-          ∀ pr ∈ px.pairs.val, y.2.2.2.2.2.2.2.2.val ≤ pr.2.val) ∧
-        y.2.2.2.2.2.2.2.2.val ≤ n.val)
+          OpenBefore f pc' y.2.2.2.2.2.2.2.val ∧
+          ∀ pr ∈ px.pairs.val, y.2.2.2.2.2.2.2.val ≤ pr.2.val) ∧
+        y.2.2.2.2.2.2.2.val ≤ n.val)
       (fun r => OutOk f pc' px n.val r.val)
       ?_ ?_
-      (f, px, alloc.vec.Vec.new _, alloc.vec.Vec.new _, NONE32, true, 0#usize, 0#usize, 0#u32) out
+      (f, px, alloc.vec.Vec.new _, alloc.vec.Vec.new _, NONE32, true, 0#usize, 0#u32) out
       ⟨rfl, rfl, hpx, rfl, (fun _ hp _ => by simp [alloc.vec.Vec.new] at hp),
         (fun _ _ => ⟨fun _ hlt _ => absurd hlt (Nat.not_lt_zero _), fun _ _ => Nat.zero_le _⟩),
         Nat.zero_le _⟩ h
-    · rintro ⟨f0, px1, o, al, a, op, fi, cur_bi, ss⟩ x'
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ x'
         ⟨hf0, hpxeq, hpx1, hal0, ho, hop, hle⟩ step
       dsimp only at hf0 hal0
       rw [hf0] at step
@@ -332,18 +280,12 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
       split at step
       · rename_i hlt
         have hsslt : ss.val < n.val := by simpa using hlt
-        obtain ⟨⟨v4, v5, v6, i, v7, v8, o1, al1, slot_at, op1, fi1⟩, hpl, step⟩ :=
+        obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1⟩, hpl, step⟩ :=
           (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨hpx_eq, hal1, ho1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
-          (fun p hp hpnone => by
-            obtain ⟨ss', hlt', hss', hnp, rest⟩ := ho p hp hpnone
-            exact ⟨ss', hlt', hss', fun pr hpr => hnp pr (by dsimp only at hpxeq; rwa [← hpxeq]), rest⟩)
+        obtain ⟨hpx_eq, hal1, hop1⟩ := pairs_loop_preserves (ss := ss.val) rfl hpl hpx1 hal0
           (fun h1 h2 => ⟨(hop h1 h2).1, fun pr hpr => (hop h1 h2).2 pr (by dsimp only at hpxeq; rwa [← hpxeq])⟩)
           (fun k hk => absurd hk (Nat.not_lt_zero k))
-        have ho1' : OutOk f pc' px ss.val o1.val := fun p hp hpnone => by
-          obtain ⟨ss', hlt', hss', hnp, rest⟩ := ho1 p hp hpnone
-          exact ⟨ss', hlt', hss', fun pr hpr => hnp pr (by dsimp only at hpxeq; rwa [hpxeq]), rest⟩
-        have hop1' : op1 = true → slot_at = NONE32 →
+        have hop1' : op1 = true → at1 = NONE32 →
             OpenBefore f pc' ss.val ∧ ∀ pr ∈ px.pairs.val, ss.val < pr.2.val := fun h1 h2 =>
           ⟨(hop1 h1 h2).1, fun pr hpr => (hop1 h1 h2).2 pr (by dsimp only at hpxeq; rwa [hpxeq])⟩
         peel_bind step as row with hrow
@@ -359,7 +301,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           simp only [Prod.mk.injEq] at hbr
           refine ⟨by exact hbr.1.symm, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
             by rw [← hbr.2.2.1]; rfl,
-            by rw [← hbr.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1',
+            by rw [← hbr.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho,
             (fun h => by rw [← hbr.2.2.2.1] at h; cases h),
             by dsimp only; omega⟩
         | some ⟨b, k, left⟩ =>
@@ -371,7 +313,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           · rw [← hbr.1]
             split at hsm
             · ok_inj hsm; exact hsm.1.symm
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
               cases mp with | mk o3 ins1 =>
               peel_bind hsm as _; peel_bind hsm as bp
               cases bp with | mk v11 b3 =>
@@ -379,7 +321,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.2.1]; rfl
-            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
+            · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
               cases mp with | mk o3 ins1 =>
               peel_bind hsm as _; peel_bind hsm as bp with hbp
               cases bp with | mk v11 b3 =>
@@ -387,11 +329,10 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               split at hbp <;> (ok_inj hbp; rw [← hbp.1]; first | rfl | exact hal1)
           · dsimp only; rw [← hbr.2.1]
             split at hsm
-            · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1'
+            · ok_inj hsm; rw [← hsm.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
             · rename_i hnf
               have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
               subst hleft
-              peel_bind hsm as slot_at1 with hslot
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -404,110 +345,102 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
               have hsb' : f.blocks.val[b.val]? = some sb := by rw [hsbget]; exact List.getElem?_eq_getElem hblt
               have hins' : sb.instrs.val[k.val]? = some ins := by rw [hinsget]; exact List.getElem?_eq_getElem hklt
-              cases ins with
-              | TupleGet dst tuple idx =>
-                dsimp only at hmatch
-                peel_bind hmatch as i1 with hi1
-                peel_bind hmatch as i2 with hi2
-                peel_bind hmatch as i3 with hi3
-                peel_bind hmatch as i4 with hi4
-                peel_bind hmatch as i5 with hi5
-                peel_bind hmatch as i6 with hi6
-                peel_bind hmatch as o4 with ho4
-                ok_inj hmatch; rw [← hmatch.1]
-                have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
-                intro p hp hpnone
-                rw [ho4eq] at hp
-                rcases List.mem_append.mp hp with hp1 | hp2
-                · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1' p hp1 hpnone
-                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6 := by
-                    simpa using hp2
-                  subst hpEq
-                  have hopen_t : op1 = true ∧ slot_at = NONE32 := by
-                    split at hslot
-                    · ok_inj hslot; exact ⟨by assumption, by rw [hslot]; exact hpnone⟩
-                    · ok_inj hslot; rw [← hslot] at hpnone; exact absurd hpnone hdef
-                  have hi2v : i2.val = idx.val := by
-                    have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
-                    rw [← hcast, UScalar.hcast_val_eq]
-                    have hb : idx.val < 2 ^ 32 := idx.hBounds
-                    exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
-                  have hi3v : i3.val = 2 + idx.val := by
-                    have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
-                  have hi4v : i4.val = idx.val := by
-                    have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
-                    rw [← hcast, UScalar.hcast_val_eq]
-                    have hb : idx.val < 2 ^ 32 := idx.hBounds
-                    exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
-                  have hi5v : i5.val = 8 * idx.val := by
-                    have := IScalar.mul_equiv 8#i64 i4
-                    change (8#i64.mul i4) = ok i5 at hi5; simp [hi5] at this; omega
-                  have hi6v : i6.val = 8 * idx.val + 6 := by
-                    have := IScalar.add_equiv i5 6#i64; rw [hi6] at this; simp at this; omega
-                  have hi1eq : i1 = tuple := by
-                    rcases alias_lookup_mem hi1 with rfl | hmem
-                    · rfl
-                    · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
-                  obtain ⟨hopenB, hnp⟩ := hop1' hopen_t.1 hopen_t.2
-                  refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
-                    b, k, sb, .TupleGet dst tuple idx, ?_, hsb', hins', hi1eq, rfl, hi3v, rfl, hi6v⟩
-                  have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
-                  rw [hof]; exact hrow
-              | ConsHead dst list =>
-                dsimp only at hmatch
-                peel_bind hmatch as i1 with hi1
-                peel_bind hmatch as o4 with ho4
-                ok_inj hmatch; rw [← hmatch.1]
-                have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
-                intro p hp hpnone
-                rw [ho4eq] at hp
-                rcases List.mem_append.mp hp with hp1 | hp2
-                · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1' p hp1 hpnone
-                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64 := by
-                    simpa using hp2
-                  subst hpEq
-                  have hopen_t : op1 = true ∧ slot_at = NONE32 := by
-                    split at hslot
-                    · ok_inj hslot; exact ⟨by assumption, by rw [hslot]; exact hpnone⟩
-                    · ok_inj hslot; rw [← hslot] at hpnone; exact absurd hpnone hdef
-                  have hi1eq : i1 = list := by
-                    rcases alias_lookup_mem hi1 with rfl | hmem
-                    · rfl
-                    · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
-                  obtain ⟨hopenB, hnp⟩ := hop1' hopen_t.1 hopen_t.2
-                  refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
-                    b, k, sb, .ConsHead dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
-                  have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
-                  rw [hof]; exact hrow
-              | ConsTail dst list =>
-                dsimp only at hmatch
-                peel_bind hmatch as i1 with hi1
-                peel_bind hmatch as o4 with ho4
-                ok_inj hmatch; rw [← hmatch.1]
-                have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
-                intro p hp hpnone
-                rw [ho4eq] at hp
-                rcases List.mem_append.mp hp with hp1 | hp2
-                · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1' p hp1 hpnone
-                · have hpEq : p = certcheck_mach.path_check.SrcProj.mk slot_at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64 := by
-                    simpa using hp2
-                  subst hpEq
-                  have hopen_t : op1 = true ∧ slot_at = NONE32 := by
-                    split at hslot
-                    · ok_inj hslot; exact ⟨by assumption, by rw [hslot]; exact hpnone⟩
-                    · ok_inj hslot; rw [← hslot] at hpnone; exact absurd hpnone hdef
-                  have hi1eq : i1 = list := by
-                    rcases alias_lookup_mem hi1 with rfl | hmem
-                    · rfl
-                    · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
-                  obtain ⟨hopenB, hnp⟩ := hop1' hopen_t.1 hopen_t.2
-                  refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
-                    b, k, sb, .ConsTail dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
-                  have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
-                  rw [hof]; exact hrow
-              | _ =>
-                dsimp only at hmatch; ok_inj hmatch
-                rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1'
+              split at hmatch
+              · rename_i hop1_t
+                cases ins with
+                | TupleGet dst tuple idx =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as i2 with hi2
+                  peel_bind hmatch as i3 with hi3
+                  peel_bind hmatch as i4 with hi4
+                  peel_bind hmatch as i5 with hi5
+                  peel_bind hmatch as i6 with hi6
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi2v : i2.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i2 := Result.ok_injective hi2
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi3v : i3.val = 2 + idx.val := by
+                      have := IScalar.add_equiv 2#i64 i2; rw [hi3] at this; simp at this; omega
+                    have hi4v : i4.val = idx.val := by
+                      have hcast : UScalar.hcast .I64 idx = i4 := Result.ok_injective hi4
+                      rw [← hcast, UScalar.hcast_val_eq]
+                      have hb : idx.val < 2 ^ 32 := idx.hBounds
+                      exact Int.bmod_eq_of_le (by simp [IScalarTy.numBits]) (by simp [IScalarTy.numBits]; omega)
+                    have hi5v : i5.val = 8 * idx.val := by
+                      have := IScalar.mul_equiv 8#i64 i4
+                      change (8#i64.mul i4) = ok i5 at hi5; simp [hi5] at this; omega
+                    have hi6v : i6.val = 8 * idx.val + 6 := by
+                      have := IScalar.add_equiv i5 6#i64; rw [hi6] at this; simp at this; omega
+                    have hi1eq : i1 = tuple := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .TupleGet dst tuple idx, ?_, hsb', hins', hi1eq, rfl, hi3v, rfl, hi6v⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | ConsHead dst list =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .ConsHead dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | ConsTail dst list =>
+                  dsimp only at hmatch
+                  peel_bind hmatch as i1 with hi1
+                  peel_bind hmatch as o4 with ho4
+                  ok_inj hmatch; rw [← hmatch.1]
+                  have ho4eq := BeamcProofs.Ssa.push_ok _ _ _ ho4
+                  intro p hp hpnone
+                  rw [ho4eq] at hp
+                  rcases List.mem_append.mp hp with hp1 | hp2
+                  · exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho p hp1 hpnone
+                  · have hpEq : p = certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64 := by
+                      simpa using hp2
+                    subst hpEq
+                    have hi1eq : i1 = list := by
+                      rcases alias_lookup_mem hi1 with rfl | hmem
+                      · rfl
+                      · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
+                    obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hpnone
+                    refine ⟨ss.val, by show ss.val < ss1.val; omega, ss.hBounds, hnp, hopenB,
+                      b, k, sb, .ConsTail dst list, ?_, hsb', hins', hi1eq, rfl, rfl, rfl, rfl⟩
+                    have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
+                    rw [hof]; exact hrow
+                | _ =>
+                  dsimp only at hmatch; ok_inj hmatch
+                  rw [← hmatch.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
+              · ok_inj hmatch; rw [← hmatch.1]
+                exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho
           · intro hop2 ha1
             dsimp only at hop2 ha1
             rw [← hbr.2.2.2.1] at hop2
@@ -516,7 +449,6 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
             · rename_i hnf
               have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
               subst hleft
-              peel_bind hsm as _
               peel_bind hsm as sb with hsb
               peel_bind hsm as ins with hins
               peel_bind hsm as mp with hmatch
@@ -533,19 +465,21 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                   have hb2f : b2 = false := by cases b2 with | false => rfl | true => contradiction
                   exact ⟨hb2f, by rw [← hbp.2] at hop2e; exact hop2e⟩
               have hins1_eq : ins1 = ins := by
-                cases ins with
-                | TupleGet dst tuple idx =>
-                  dsimp only at hmatch
-                  peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
-                  peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
-                  exact hmatch.2.symm
-                | ConsHead dst list =>
-                  dsimp only at hmatch
-                  peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                | ConsTail dst list =>
-                  dsimp only at hmatch
-                  peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
-                | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                split at hmatch
+                · cases ins with
+                  | TupleGet dst tuple idx =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
+                    peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch
+                    exact hmatch.2.symm
+                  | ConsHead dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | ConsTail dst list =>
+                    dsimp only at hmatch
+                    peel_bind hmatch as _; peel_bind hmatch as _; ok_inj hmatch; exact hmatch.2.symm
+                  | _ => dsimp only at hmatch; ok_inj hmatch; exact hmatch.2.symm
+                · ok_inj hmatch; exact hmatch.2.symm
               obtain ⟨hopenB, hnp⟩ := hop1' hkept.2 ha1
               have hopen1 : OpenBefore f pc' ss1.val := fun ss' hlt' hss' => by
                 by_cases heq : ss' = ss.val
@@ -560,11 +494,11 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                 · exact hopenB ss' (by omega) hss'
               exact ⟨hopen1, fun pr hpr => by have := hnp pr hpr; show ss1.val ≤ pr.2.val; omega⟩
       · simp at step
-    · rintro ⟨f0, px1, o, al, a, op, fi, cur_bi, ss⟩ r ⟨_, _, _, _, ho, _, hle⟩ step
+    · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, _, ho, _, hle⟩ step
       unfold certcheck_mach.path_check.src_projs_loop1.body at step
       dsimp only at step
       split at step
-      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _, _, _⟩
+      · peel_bind step as ⟨_, _, _, _, _, _, _, _, _⟩
         peel_bind step as row
         peel_bind step as ⟨_, _, _, _, _⟩
         peel_bind step as ss1; simp at step

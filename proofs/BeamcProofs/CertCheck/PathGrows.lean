@@ -434,18 +434,18 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => Fr ar4 y.1) (fun y => Fr ar4 y.1) ?_ ?_ _ _ (.refl _) hl'
-    · rintro ⟨a', s', ws', i'⟩ x' hfr step
+    · rintro ⟨a', s', ws', kl', i'⟩ x' hfr step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
       dsimp only at step
       split at step
       · pb step as p
-        pb step as ⟨a1', s1', ws1⟩ with hbr
+        pb step as ⟨a1', s1', ws1, kl1⟩ with hbr
         pb step as i1'
         ok_inj step; subst step
         split at hbr
-        · pb hbr as w'
+        · pb hbr as bk
           pb hbr as ⟨s2', w1'⟩
-          change (if (w1' != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1) at hbr
+          change (if (w1' != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
           split at hbr
           · pb hbr as b'; pb hbr as v3'; pb hbr as b1'
             pb hbr as v4'; pb hbr as v5'; pb hbr as i1''
@@ -454,22 +454,23 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
             obtain ⟨⟨l', a4'⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             pb hbr as v6'
             have e3 := Result.ok_injective hbr
-            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
             have h1 := fr_grows (BeamcProofs.CertCheck.AddSound.imm_grows himm)
             have haddS := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
             have h2 := Fr.of_grows ⟨haddS.1, haddS.2.1⟩
             have h3 := fr_grows (BeamcProofs.CertCheck.AddSound.intern_grows hint)
             exact ((hfr.trans h1).trans h2).trans h3
-          · have e3 := Result.ok_injective hbr
-            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact hfr
+          · pb hbr as kl2
+            have e3 := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact hfr
         · have e3 := Result.ok_injective hbr
-          simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact hfr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact hfr
       · simp at step
-    · rintro ⟨a', s', ws', i'⟩ y hfr step
+    · rintro ⟨a', s', ws', kl', i'⟩ y hfr step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
       dsimp only at step
       split at step
-      · pb step as p; pb step as ⟨a1', s1', ws1⟩; pb step as i1'; simp at step
+      · pb step as p; pb step as ⟨a1', s1', ws1, kl1⟩; pb step as i1'; simp at step
       · ok_inj step; subst step; exact hfr
   -- the target walk
   have g7 : Fr ar4s ar5 := by

@@ -108,31 +108,32 @@ theorem proj_word_lookup_mem {ws : Slice (U32 × U32)} {v w : U32}
     (hne : w ≠ ssa_sym.sym.NONE) :
     (v, w) ∈ ws.val := by
   unfold certcheck_mach.path_check.proj_word_lookup certcheck_mach.path_check.proj_word_lookup_loop at h
+  simp only [bind_ok] at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun i => i.val ≤ ws.val.length)
     (fun r => r ≠ ssa_sym.sym.NONE → (v, r) ∈ ws.val)
-    ?_ ?_ _ _ (Nat.zero_le _) h hne
+    ?_ ?_ _ _ (Nat.le_refl _) h hne
   · intro i x' hi step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
     dsimp only at step
     split at step
-    · rename_i hlt
+    · rename_i hgt
+      peel_bind step as i1 with hi1
       peel_bind step as p with hp
       rcases p with ⟨i2, i3⟩
       change (if i2 = v then _ else _) = _ at step
       split at step
       · simp at step
-      · peel_bind step as i4 with hi4
-        ok_inj step; subst step
-        have := usize_add_one hi4
-        have hlt' : i.val < ws.val.length := by simpa using hlt
-        omega
+      · ok_inj step; subst step
+        have hsub := UScalar.sub_equiv i 1#usize
+        rw [hi1] at hsub; simp at hsub; omega
     · simp at step
   · intro i r _ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
     dsimp only at step
     split at step
-    · rename_i hlt
+    · rename_i hgt
+      peel_bind step as i1 with hi1
       peel_bind step as p with hp
       rcases p with ⟨i2, i3⟩
       change (if i2 = v then _ else _) = _ at step
@@ -144,7 +145,7 @@ theorem proj_word_lookup_mem {ws : Slice (U32 × U32)} {v w : U32}
         have hmem : (i2, i3) ∈ ws.val := by rw [he]; exact List.getElem_mem hi'
         have hp1 : i2 = v := hEq
         rwa [← hp1]
-      · peel_bind step as i4; simp at step
+      · simp at step
     · ok_inj step; subst step
       intro hne'; exact absurd rfl hne'
 
@@ -352,45 +353,53 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
             ∃ a, y.1.nodes.val[q.2.val]? = some (.Load a st.epoch)))
     ?_ ?_ _ _ ⟨List.prefix_refl _, rfl, fun _ =>
       ⟨htIn0, fun _ h => .inl h, fun _ h => .inl h, hpwIn0, fun _ h => .inl h, fun _ h => .inl h, fun _ h => .inl h⟩⟩ hl
-  · rintro ⟨a, s, ws, j⟩ x' ⟨pre, hep, hinv⟩ step
+  · rintro ⟨a, s, ws, kl, j⟩ x' ⟨pre, hep, hinv⟩ step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
     · peel_bind step as p with hp
       obtain ⟨hjlt, hpget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
       have hpmem : p ∈ ps.src_projs.val := by rw [hpget]; exact List.getElem_mem hjlt
-      peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
       peel_bind step as j1
       ok_inj step; subst step
       split at hbr
       · rename_i hpat
         have hpat' : p.at = at_ := hpat
-        peel_bind hbr as w with hpwl
+        peel_bind hbr as bk
         peel_bind hbr as ⟨s2, w1⟩ with hw1
         have hw1_src : w1 = ssa_sym.sym.NONE ∨
             (∃ q ∈ ws.val, q.1 = p.obj ∧ q.2 = w1) ∨
             (w1 ∈ s.terms.val ∧ a.nodes.val[w1.val]? = some (.Val p.obj)) := by
           split at hw1
-          · rename_i hwn
-            peel_bind hw1 as w2 with htvl
-            have e2 := Result.ok_injective hw1
+          · have e2 := Result.ok_injective hw1
             simp only [Prod.mk.injEq] at e2; obtain ⟨rfl, rfl⟩ := e2
-            by_cases h2 : w2 = ssa_sym.sym.NONE
-            · exact .inl h2
-            · have htv := term_val_lookup_mem (terms := s.terms.deref) htvl h2
-              rw [BeamcProofs.Ssa.deref_val] at htv
-              exact .inr (.inr htv)
-          · rename_i hwn
-            have e2 := Result.ok_injective hw1
-            simp only [Prod.mk.injEq] at e2; obtain ⟨rfl, rfl⟩ := e2
-            have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-            rw [BeamcProofs.Ssa.deref_val] at hpv
-            exact .inr (.inl ⟨(p.obj, w), hpv, rfl, rfl⟩)
+            exact .inl rfl
+          · peel_bind hw1 as w with hpwl
+            split at hw1
+            · rename_i hwn
+              peel_bind hw1 as w2 with htvl
+              have e2 := Result.ok_injective hw1
+              simp only [Prod.mk.injEq] at e2; obtain ⟨rfl, rfl⟩ := e2
+              by_cases h2 : w2 = ssa_sym.sym.NONE
+              · exact .inl h2
+              · have htv := term_val_lookup_mem (terms := s.terms.deref) htvl h2
+                rw [BeamcProofs.Ssa.deref_val] at htv
+                exact .inr (.inr htv)
+            · rename_i hwn
+              have e2 := Result.ok_injective hw1
+              simp only [Prod.mk.injEq] at e2; obtain ⟨rfl, rfl⟩ := e2
+              have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+              rw [BeamcProofs.Ssa.deref_val] at hpv
+              exact .inr (.inl ⟨(p.obj, w), hpv, rfl, rfl⟩)
         have es2 : s2 = s := by
           split at hw1
-          · peel_bind hw1 as w2
-            exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+          · peel_bind hw1 as w
+            split at hw1
+            · peel_bind hw1 as w2
+              exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
         split at hbr
         · rename_i hneB
           have hne : w1 ≠ ssa_sym.sym.NONE := by simpa using hneB
@@ -404,7 +413,7 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
           obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
           obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
           peel_bind hbr as v6 with hv6
-          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
           have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
           have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
           have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
@@ -532,16 +541,17 @@ theorem apply_src_projs_tts {ar ar1 : Coh.Arena} {st st1 : MState}
             · have : q = (p.dst, l) := by simpa using h2
               rw [this]
               exact .inr ⟨p, hpmem, hpat', rfl, ad, hl_node⟩
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+        · peel_bind hbr as kl2
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
           rw [es2]
           exact ⟨pre, hep, hinv⟩
-      · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+      · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
         exact ⟨pre, hep, hinv⟩
     · simp at step
-  · rintro ⟨a, s, ws, j⟩ y ⟨_, _, hinv⟩ step
+  · rintro ⟨a, s, ws, kl, j⟩ y ⟨_, _, hinv⟩ step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
-    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
     · ok_inj step; subst step
       intro ho
       obtain ⟨htIn, htWs, _, hpwIn, htg, hsz, hpw⟩ := hinv ho
@@ -570,22 +580,25 @@ theorem apply_src_projs_tts_sub {ar ar1 : Coh.Arena} {st st1 : MState}
       (∀ e ∈ st.tags.val, e ∈ y.2.1.tags.val) ∧
       (∀ e ∈ st.sizes.val, e ∈ y.2.1.sizes.val))
     ?_ ?_ _ _ ⟨fun _ h => h, fun _ h => h, fun _ h => h⟩ hl
-  · rintro ⟨a, s, ws, j⟩ x' ⟨ht, htg, hsz⟩ step
+  · rintro ⟨a, s, ws, kl, j⟩ x' ⟨ht, htg, hsz⟩ step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
     · peel_bind step as p
-      peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
       peel_bind step as j1
       ok_inj step; subst step
       split at hbr
-      · peel_bind hbr as w
+      · peel_bind hbr as bk
         peel_bind hbr as ⟨s2, w1⟩ with hw1
         have es2 : s2 = s := by
           split at hw1
-          · peel_bind hw1 as w2
-            exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+          · peel_bind hw1 as w_p
+            split at hw1
+            · peel_bind hw1 as w2
+              exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
         split at hbr
         · peel_bind hbr as b'
           peel_bind hbr as v3 with hv3
@@ -597,7 +610,7 @@ theorem apply_src_projs_tts_sub {ar ar1 : Coh.Arena} {st st1 : MState}
           obtain ⟨⟨ad, a3⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
           obtain ⟨⟨l, a4⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
           peel_bind hbr as v6
-          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, -⟩ := e3
           refine ⟨fun t ht0 => ?_, fun e he0 => ?_, fun e he0 => ?_⟩
           · have hts := ht t ht0
             split at hv3
@@ -611,15 +624,16 @@ theorem apply_src_projs_tts_sub {ar ar1 : Coh.Arena} {st st1 : MState}
             split at hv5
             · rw [es2] at hv5; rw [BeamcProofs.Ssa.push_ok _ _ _ hv5]; exact List.mem_append_left _ hss
             · rw [es2] at hv5; rwa [← Result.ok_injective hv5]
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+        · peel_bind hbr as kl2
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, -⟩ := e3
           rw [es2]; exact ⟨ht, htg, hsz⟩
-      · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+      · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, -⟩ := e3
         exact ⟨ht, htg, hsz⟩
     · simp at step
-  · rintro ⟨a, s, ws, j⟩ x' inv step
+  · rintro ⟨a, s, ws, kl, j⟩ x' inv step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
-    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
     · ok_inj step; subst step; exact inv
 
 /-- **`apply_src_projs` preserves `CohAtE`**: combines `CutWalk.cohAtE_grow`,
@@ -863,17 +877,17 @@ theorem noNewVal_apply_src_projs {ar ar1 : Coh.Arena} {st st1 : MState}
   exact BeamcProofs.Opt.Escape.loop_success _
     (fun s => ar.nodes.val <+: s.1.nodes.val ∧ NoNewVal (wArena ar) (wArena s.1))
     (fun r => ar.nodes.val <+: r.1.nodes.val ∧ NoNewVal (wArena ar) (wArena r.1))
-    (fun ⟨a, s, ws, j⟩ y hinv step => by
+    (fun ⟨a, s, ws, kl, j⟩ y hinv step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
       · peel_bind step as p
-        peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+        peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
         peel_bind step as j1
         ok_inj step; subst step
         dsimp only
         have hstep : a.nodes.val <+: a1.nodes.val ∧ NoNewVal (wArena a) (wArena a1) := by
           split at hbr
-          · peel_bind hbr as w
+          · peel_bind hbr as bk
             peel_bind hbr as ⟨s2, w1⟩
             change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = _ at hbr
             split at hbr
@@ -890,15 +904,15 @@ theorem noNewVal_apply_src_projs {ar ar1 : Coh.Arena} {st st1 : MState}
               cases Result.ok_injective hbr
               exact noNewVal_step (noNewVal_imm himm)
                 (noNewVal_step (noNewVal_add hadd) (noNewVal_intern hint rfl))
-            · cases Result.ok_injective hbr; exact noNewVal_refl' a
+            · peel_bind hbr as kl2; cases Result.ok_injective hbr; exact noNewVal_refl' a
           · cases Result.ok_injective hbr; exact noNewVal_refl' a
         exact noNewVal_step hinv hstep
       · simp at step)
-    (fun ⟨a, s, ws, j⟩ r hinv step => by
+    (fun ⟨a, s, ws, kl, j⟩ r hinv step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
       · peel_bind step as p
-        peel_bind step as ⟨a1, s1, ws1⟩
+        peel_bind step as ⟨a1, s1, ws1, kl1⟩
         peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact hinv)
     _ _ (noNewVal_refl' ar) hl
@@ -919,11 +933,11 @@ theorem apply_src_projs_noop {ar ar1 : Coh.Arena} {st st1 : MState}
   have hres := BeamcProofs.Opt.Escape.loop_success _
     (fun y => y.1 = ar ∧ y.2.1 = st ∧ y.2.2.1 = ps.src_proj_words)
     (fun y => y.1 = ar ∧ y.2.1 = st ∧ y.2.2 = ps.src_proj_words)
-    (fun ⟨a, s, ws, j⟩ x' ⟨ha, hs, hws⟩ step => by
+    (fun ⟨a, s, ws, kl, j⟩ x' ⟨ha, hs, hws⟩ step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
       · peel_bind step as p with hp
-        peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+        peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
         peel_bind step as j1
         ok_inj step; subst step
         obtain ⟨hj, hpe⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
@@ -933,10 +947,10 @@ theorem apply_src_projs_noop {ar ar1 : Coh.Arena} {st st1 : MState}
         cases e3
         exact ⟨ha, hs, hws⟩
       · simp at step)
-    (fun ⟨a, s, ws, j⟩ x' ⟨ha, hs, hws⟩ step => by
+    (fun ⟨a, s, ws, kl, j⟩ x' ⟨ha, hs, hws⟩ step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+      · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact ⟨ha, hs, hws⟩)
     _ _ ⟨rfl, rfl, rfl⟩ hl
   obtain ⟨rfl, rfl, rfl⟩ := hres
@@ -1126,21 +1140,21 @@ theorem objFacts_mono {st st1 : MState} {t : U32} {x : BeamcProofs.Spec.FullVal}
 private theorem apply_src_projs_loop_prefix
     {ar ar' : Coh.Arena} {st st' : MState}
     {ps : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
-    {ws ws' : alloc.vec.Vec (U32 × U32)} {at_ : U32} {count j : Usize}
-    (hl : certcheck_mach.path_check.apply_src_projs_loop ar st ps ws at_ count j = ok (ar', st', ws')) :
+    {ws ws' : alloc.vec.Vec (U32 × U32)} {killed : alloc.vec.Vec U32} {at_ : U32} {count j : Usize}
+    (hl : certcheck_mach.path_check.apply_src_projs_loop ar st ps ws at_ count killed j = ok (ar', st', ws')) :
     ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) := by
   unfold certcheck_mach.path_check.apply_src_projs_loop at hl
   exact BeamcProofs.Opt.Escape.loop_success _
     (fun y => ar.nodes.val <+: y.1.nodes.val ∧ (ar.overflow = true → y.1.overflow = true))
     (fun y => ar.nodes.val <+: y.1.nodes.val ∧ (ar.overflow = true → y.1.overflow = true))
-    (fun ⟨a, s, w, i⟩ _ ⟨pre, hov⟩ step => by
+    (fun ⟨a, s, w, kl, i⟩ _ ⟨pre, hov⟩ step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, w1⟩ with hbr; peel_bind step as i1
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, w1, kl1⟩ with hbr; peel_bind step as i1
         ok_inj step; subst step
         split at hbr
-        · peel_bind hbr as w0; peel_bind hbr as ⟨s2, w2⟩ with hw2
-          change (if (w2 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, w1) at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w2⟩ with hw2
+          change (if (w2 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, w1, kl1) at hbr
           split at hbr
           · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
             peel_bind hbr as v5; peel_bind hbr as i1'
@@ -1148,20 +1162,21 @@ private theorem apply_src_projs_loop_prefix
             obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             peel_bind hbr as v6
-            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
             have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
             have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
             have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
             exact ⟨pre.trans (g1.1.trans (g2.1.trans g3.1)), fun h => g3.2 (g2.2.1 (g1.2 (hov h)))⟩
-          · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
             exact ⟨pre, hov⟩
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
           exact ⟨pre, hov⟩
       · simp at step)
-    (fun ⟨a, s, w, i⟩ _ inv step => by
+    (fun ⟨a, s, w, kl, i⟩ _ inv step => by
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, w1⟩; peel_bind step as i1; simp at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, w1, kl1⟩; peel_bind step as i1; simp at step
       · ok_inj step; subst step; exact inv)
     _ _ ⟨List.prefix_refl _, id⟩ hl
 
@@ -1242,11 +1257,12 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
   obtain ⟨rfl, rfl, rfl⟩ := e
   suffices hloop :
       ∀ (m : Nat) (j : Usize) (a : Coh.Arena) (s : MState) (ws : alloc.vec.Vec (U32 × U32))
+        (kl : alloc.vec.Vec U32)
         (npinC : Nat → Option (BitVec 64)) (EC : WEnv) (ρC : Nat → BitVec 64) (φC : Nat → FlagState),
         ps.src_projs.val.length - j.val = m →
         j.val ≤ ps.src_projs.val.length →
         certcheck_mach.path_check.apply_src_projs_loop a s ps.src_projs ws at_
-          (alloc.vec.Vec.len ps.src_projs) j = ok (a', s', w') →
+          (alloc.vec.Vec.len ps.src_projs) kl j = ok (a', s', w') →
         s.epoch = st.epoch →
         (∀ i w, npin i = some w → npinC i = some w) →
         BeamcProofs.CertCheck.SubstState.Below (a, s) → BeamcProofs.CertCheck.SegStep.BelowM (a, s) → BeamcProofs.CertCheck.Region.RegionBelow s a.nodes.val.length →
@@ -1283,6 +1299,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     obtain ⟨ba0, bm0, rb0, lb0, E0, ρ0, φ0, hco0, opq0, cov0, lt0, lrl0, vw0, ci0,
       ecm0, ema0, evn0, pn0, hPE0⟩ := hc
     obtain ⟨npin', hmono, hc', nf', hws'⟩ := hloop ps.src_projs.val.length 0#usize ar st ps.src_proj_words
+      (alloc.vec.Vec.new U32)
       npin E0 ρ0 φ0 (by simp) (Nat.zero_le _) hl rfl (fun _ _ hw => hw)
       ba0 bm0 rb0 lb0 hco0 opq0 cov0 lt0 lrl0 vw0 ci0 ecm0 ema0 evn0 pn0 hPE0
       nf0 hVal hTermTy
@@ -1294,7 +1311,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
   intro m
   induction m with
   | zero =>
-    intro j a s ws npinC EC ρC φC hm hle hstep _ hmono
+    intro j a s ws kl npinC EC ρC φC hm hle hstep _ hmono
       baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC _ _ _ _ _ hwsC
     unfold certcheck_mach.path_check.apply_src_projs_loop at hstep
     rw [loop.eq_1] at hstep
@@ -1313,7 +1330,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       obtain ⟨h1, h2, h3, h4, h5, h6, _, _⟩ := hwsC q hq
       exact ⟨h1, h2, h3, h4, h5, h6⟩⟩
   | succ m' ih =>
-    intro j a s ws npinC EC ρC φC hm hle hstep hep hmono
+    intro j a s ws kl npinC EC ρC φC hm hle hstep hep hmono
       baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC
     unfold certcheck_mach.path_check.apply_src_projs_loop at hstep
     rw [loop.eq_1] at hstep
@@ -1324,7 +1341,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     peel_bind hbody as p with hp
     obtain ⟨hjlt, hpget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
     have hpmem : p ∈ ps.src_projs.val := by rw [hpget]; exact List.getElem_mem hjlt
-    peel_bind hbody as ⟨a4, s4, ws4⟩ with hbr
+    peel_bind hbody as ⟨a4, s4, ws4, kl4⟩ with hbr
     peel_bind hbody as j1 with hj1
     have hj1v : j1.val = j.val + 1 := usize_add_one hj1
     have hcf := Result.ok_injective hbody
@@ -1333,15 +1350,18 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     split at hbr
     · rename_i hpat
       have hpat' : p.at = at_ := hpat
-      peel_bind hbr as w with hpwl
+      peel_bind hbr as bk
       peel_bind hbr as ⟨s2, w1⟩ with hw1
       have es2 : s2 = s := by
         split at hw1
-        · peel_bind hw1 as w2
-          exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
         · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        · peel_bind hw1 as w_p
+          split at hw1
+          · peel_bind hw1 as w2
+            exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
       subst s2
-      change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a4, s4, ws4) at hbr
+      change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a4, s4, ws4, kl4) at hbr
       split at hbr
       · rename_i hneB
         have hne : w1 ≠ ssa_sym.sym.NONE := by simpa using hneB
@@ -1355,7 +1375,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
         obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
         obtain ⟨⟨l, a4'⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
         peel_bind hbr as v6 with hv6
-        have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
+        have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
         have ⟨pre4, hov4⟩ := apply_src_projs_loop_prefix hstep
         have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
         have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
@@ -1424,44 +1444,47 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
               (((wArena a)[w1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
                 ∀ x', vn w1.val = some (.Term, x') → x' = x) := by
           split at hw1
-          · rename_i hwn
-            peel_bind hw1 as w2 with htvl
-            have e2 := Result.ok_injective hw1
-            simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-            subst hweq
-            have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-            rw [BeamcProofs.Ssa.deref_val] at htv
-            have hcov_w1 : RL EC.live a w2.val :=
-              covC w2.val (.inl (.inr (.inr (.inr (.inr ⟨w2, htv.1, rfl⟩)))))
-            have hval_node : ((wArena a)[w2.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
-              have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-              simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
-            have hlive_w1 : EC.live w2.val := hcov_w1 a ⟨List.prefix_refl _, fun h => h⟩ ha_of ha_sm ha_wf w2.val .refl hval_node
-            obtain ⟨ty, x, hvnx, hlr⟩ := hcoC.pv.value w2.val hlive_w1 hval_node
-            have hvn_eq0 : vn w2.val = some (ty, x) := by rw [← evnC]; exact hvnx
-            have hty : ty = .Term := hTermTyC w2 htv.1 hval_node ty x hvn_eq0
-            subst hty
-            exact ⟨x, rbC.2 w2 htv.1, BeamcProofs.Sim.FullRepr.mono vwC hlr,
-              nfC.val w2 x hval_node hvn_eq0, hcov_w1, hValC w2 p.obj x htv.1 htv.2 hvn_eq0,
-              fun v hv => by rw [htv.2] at hv; cases hv; rfl,
-              fun _ x' hx' => by rw [hvn_eq0] at hx'; cases hx'; rfl⟩
-          · rename_i hwn
-            have e2 := Result.ok_injective hw1
-            simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-            subst hweq
-            have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-            rw [BeamcProofs.Ssa.deref_val] at hpv
-            obtain ⟨hwnode, w_obj, x, hpin_w, hlr, hobj, hvo, hrl_w⟩ := hwsC (p.obj, w) hpv
-            obtain ⟨hwlt, hρw⟩ := pnC w.val w_obj hpin_w
-            refine ⟨x, hwlt, hρw ▸ hlr, hobj, hrl_w, hvo, ?_, ?_⟩
-            · intro v hv
-              rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;> rw [hv] at hn <;> cases hn
-            · intro hvt
-              have hval_f : ((wArena a)[w.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
-                rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;>
-                · have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
-                  simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
-              rw [hval_f] at hvt; cases hvt
+          · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+          · peel_bind hw1 as w with hpwl
+            split at hw1
+            · rename_i hwn
+              peel_bind hw1 as w2 with htvl
+              have e2 := Result.ok_injective hw1
+              simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+              subst hweq
+              have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+              rw [BeamcProofs.Ssa.deref_val] at htv
+              have hcov_w1 : RL EC.live a w2.val :=
+                covC w2.val (.inl (.inr (.inr (.inr (.inr ⟨w2, htv.1, rfl⟩)))))
+              have hval_node : ((wArena a)[w2.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
+                have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
+                simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
+              have hlive_w1 : EC.live w2.val := hcov_w1 a ⟨List.prefix_refl _, fun h => h⟩ ha_of ha_sm ha_wf w2.val .refl hval_node
+              obtain ⟨ty, x, hvnx, hlr⟩ := hcoC.pv.value w2.val hlive_w1 hval_node
+              have hvn_eq0 : vn w2.val = some (ty, x) := by rw [← evnC]; exact hvnx
+              have hty : ty = .Term := hTermTyC w2 htv.1 hval_node ty x hvn_eq0
+              subst hty
+              exact ⟨x, rbC.2 w2 htv.1, BeamcProofs.Sim.FullRepr.mono vwC hlr,
+                nfC.val w2 x hval_node hvn_eq0, hcov_w1, hValC w2 p.obj x htv.1 htv.2 hvn_eq0,
+                fun v hv => by rw [htv.2] at hv; cases hv; rfl,
+                fun _ x' hx' => by rw [hvn_eq0] at hx'; cases hx'; rfl⟩
+            · rename_i hwn
+              have e2 := Result.ok_injective hw1
+              simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+              subst hweq
+              have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+              rw [BeamcProofs.Ssa.deref_val] at hpv
+              obtain ⟨hwnode, w_obj, x, hpin_w, hlr, hobj, hvo, hrl_w⟩ := hwsC (p.obj, w) hpv
+              obtain ⟨hwlt, hρw⟩ := pnC w.val w_obj hpin_w
+              refine ⟨x, hwlt, hρw ▸ hlr, hobj, hrl_w, hvo, ?_, ?_⟩
+              · intro v hv
+                rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;> rw [hv] at hn <;> cases hn
+              · intro hvt
+                have hval_f : ((wArena a)[w.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
+                  rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;>
+                  · have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
+                    simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
+                rw [hval_f] at hvt; cases hvt
         obtain ⟨x, hw1_lt, hx_rep, hx_obj, hw1_rl, hvo_x, hw1_val_eq, hw1_vn_eq⟩ := hw1_info
         obtain ⟨y, hpshape, hvo_y⟩ := hProj p hpmem hpat' x hvo_x
         obtain ⟨hptag, hpsz, w_elem, hstab, hy_rep⟩ := proj_field_repr hx_rep hpshape (fun ad x' h => (zone ad x' h).1)
@@ -1649,7 +1672,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                 BeamcProofs.SsaSym.W.isValueNode (.Load ad st.epoch) = false ∧ BeamcProofs.SsaSym.W.u ad = mid).2.symm
             rw [hmid] at hrest
             exact hrl_ad T gT ‹_› ‹_› ‹_› y hrest hv
-        refine ih j1 a4' { s with terms := v3, tags := v4, sizes := v5 } v6 npin1 E1 ρ1 φ1
+        refine ih j1 a4' { s with terms := v3, tags := v4, sizes := v5 } v6 kl npin1 E1 ρ1 φ1
           (by omega) (by omega) hstep hep hmono1
           ⟨baC.1, fun r x hx => Nat.lt_of_lt_of_le (baC.2.1 r x hx) pre14.length_le,
            baC.2.2.imp id fun h => Nat.lt_of_lt_of_le h pre14.length_le⟩
@@ -1703,25 +1726,28 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
             · exact hTermTyC t h0 hv_a ty x' hvnx
             · subst htw1
               split at hw1
-              · peel_bind hw1 as w2 with htvl
-                have e2 := Result.ok_injective hw1
-                simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                subst hweq
-                have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                rw [BeamcProofs.Ssa.deref_val] at htv
-                exact hTermTyC w2 htv.1 hv_a ty x' hvnx
-              · rename_i hwn
-                have e2 := Result.ok_injective hw1
-                simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                subst hweq
-                have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                rw [BeamcProofs.Ssa.deref_val] at hpv
-                obtain ⟨hwnode, _, _, _, _, _, _, _⟩ := hwsC (p.obj, w) hpv
-                have hval_f : ((wArena a)[w.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
-                  rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;>
-                  · have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
-                    simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
-                rw [hval_f] at hv_a; cases hv_a)
+              · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+              · peel_bind hw1 as w with hpwl
+                split at hw1
+                · peel_bind hw1 as w2 with htvl
+                  have e2 := Result.ok_injective hw1
+                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                  subst hweq
+                  have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+                  rw [BeamcProofs.Ssa.deref_val] at htv
+                  exact hTermTyC w2 htv.1 hv_a ty x' hvnx
+                · rename_i hwn
+                  have e2 := Result.ok_injective hw1
+                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                  subst hweq
+                  have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+                  rw [BeamcProofs.Ssa.deref_val] at hpv
+                  obtain ⟨hwnode, _, _, _, _, _, _, _⟩ := hwsC (p.obj, w) hpv
+                  have hval_f : ((wArena a)[w.val]?.any BeamcProofs.SsaSym.W.isValueNode) = false := by
+                    rcases hwnode with ⟨_, hn⟩ | ⟨_, _, hn⟩ <;>
+                    · have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
+                      simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]
+                  rw [hval_f] at hv_a; cases hv_a)
           (fun b0 hb0 hnv4 => by
             rcases hv3_sub b0 hb0 with h0 | hbw1
             · have hlt0 := rbC.2 b0 h0
@@ -1737,19 +1763,22 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                 rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
                   (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0] at hnv4
               split at hw1
-              · peel_bind hw1 as w2 with htvl
-                have e2 := Result.ok_injective hw1
-                simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                subst hweq
-                have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                rw [BeamcProofs.Ssa.deref_val] at htv
-                have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hnv_a
-              · rename_i hwn
-                have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                rw [BeamcProofs.Ssa.deref_val] at hpv
-                have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                exact ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
+              · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+              · peel_bind hw1 as w with hpwl
+                split at hw1
+                · peel_bind hw1 as w2 with htvl
+                  have e2 := Result.ok_injective hw1
+                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                  subst hweq
+                  have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+                  rw [BeamcProofs.Ssa.deref_val] at htv
+                  have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
+                  simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted] at hnv_a
+                · rename_i hwn
+                  have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+                  rw [BeamcProofs.Ssa.deref_val] at hpv
+                  have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
+                  exact ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
           (fun e he => by
             rcases hv4_sub e he with h0 | rfl
             · rcases hTagsWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
@@ -1762,19 +1791,22 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                 exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
                   (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
               · split at hw1
-                · peel_bind hw1 as w2 with htvl
-                  have e2 := Result.ok_injective hw1
-                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                  subst hweq
-                  have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                  rw [BeamcProofs.Ssa.deref_val] at htv
-                  have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                  exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
-                · rename_i hwn
-                  have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                  rw [BeamcProofs.Ssa.deref_val] at hpv
-                  have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                  exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
+                · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+                · peel_bind hw1 as w with hpwl
+                  split at hw1
+                  · peel_bind hw1 as w2 with htvl
+                    have e2 := Result.ok_injective hw1
+                    simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                    subst hweq
+                    have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+                    rw [BeamcProofs.Ssa.deref_val] at htv
+                    have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
+                    exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
+                  · rename_i hwn
+                    have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+                    rw [BeamcProofs.Ssa.deref_val] at hpv
+                    have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
+                    exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
           (fun e he => by
             rcases hv5_sub e he with h0 | ⟨_, rfl⟩
             · rcases hSizesWs e h0 with hv0 | ⟨q0, hq0, hq0e⟩
@@ -1787,19 +1819,22 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                 exact .inl (by rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre14)
                   (List.getElem?_eq_getElem hl0), ← List.getElem?_eq_getElem hl0])
               · split at hw1
-                · peel_bind hw1 as w2 with htvl
-                  have e2 := Result.ok_injective hw1
-                  simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
-                  subst hweq
-                  have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
-                  rw [BeamcProofs.Ssa.deref_val] at htv
-                  have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
-                  exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
-                · rename_i hwn
-                  have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
-                  rw [BeamcProofs.Ssa.deref_val] at hpv
-                  have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
-                  exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
+                · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
+                · peel_bind hw1 as w with hpwl
+                  split at hw1
+                  · peel_bind hw1 as w2 with htvl
+                    have e2 := Result.ok_injective hw1
+                    simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
+                    subst hweq
+                    have htv := term_val_lookup_mem (terms := s.terms.deref) htvl hne
+                    rw [BeamcProofs.Ssa.deref_val] at htv
+                    have := BeamcProofs.CertCheck.Rebuild.w_plain htv.2 (by simp [decodeLeaf])
+                    exact absurd (by simp [this, BeamcProofs.SsaSym.W.isValueNode, ofExtracted]) hvw1
+                  · rename_i hwn
+                    have hpv := proj_word_lookup_mem (ws := ws.deref) hpwl hwn
+                    rw [BeamcProofs.Ssa.deref_val] at hpv
+                    have ew := (Prod.mk.inj (Result.ok_injective hw1)).2
+                    exact .inr ⟨(p.obj, w), by rw [hv6_eq]; exact List.mem_append_left _ hpv, ew⟩)
           (fun q hq => by
             rw [hv6_eq] at hq
             rcases List.mem_append.mp hq with h0 | h1
@@ -1877,11 +1912,12 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
                   · dsimp only at hEq ⊢
                     rw [← hxy_of_eq hEq]
                     exact hpsz hpos⟩)
-      · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
-        exact ih j1 a s ws npinC EC ρC φC (by omega) (by omega) hstep hep hmono
+      · peel_bind hbr as kl2
+        have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
+        exact ih j1 a s ws kl2 npinC EC ρC φC (by omega) (by omega) hstep hep hmono
           baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC
-    · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl⟩ := e3
-      exact ih j1 a s ws npinC EC ρC φC (by omega) (by omega) hstep hep hmono
+    · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
+      exact ih j1 a s ws kl npinC EC ρC φC (by omega) (by omega) hstep hep hmono
         baC bmC rbC lbC hcoC opqC covC ltC lrlC vwC ciC ecmC emaC evnC pnC hPEC nfC hValC hTermTyC hTermsWs hTagsWs hSizesWs hwsC
 
 end BeamcProofs.CertCheck.ApplySrcProjs

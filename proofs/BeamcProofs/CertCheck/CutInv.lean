@@ -96,14 +96,14 @@ theorem apply_src_projs_fields {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => ar.nodes.val <+: y.1.nodes.val)
       (fun y => ar.nodes.val <+: y.1.nodes.val) ?_ ?_ _ _ (List.prefix_refl _) hl
-    · rintro ⟨a, s, ws, j⟩ x' p step
+    · rintro ⟨a, s, ws, kl, j⟩ x' p step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩ with hbr; peel_bind step as j1
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
         ok_inj step; subst step
         split at hbr
-        · peel_bind hbr as w; peel_bind hbr as ⟨s2, w1⟩
-          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
           split at hbr
           · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
             peel_bind hbr as v5; peel_bind hbr as i1'
@@ -111,30 +111,31 @@ theorem apply_src_projs_fields {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
             obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             peel_bind hbr as v6
-            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
             exact p.trans ((BeamcProofs.CertCheck.AddSound.imm_grows himm).1.trans
               ((BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd).1.trans
                 (BeamcProofs.CertCheck.AddSound.intern_grows hint).1))
-          · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact p
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact p
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact p
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact p
       · simp at step
-    · rintro ⟨a, s, ws, j⟩ y p step
+    · rintro ⟨a, s, ws, kl, j⟩ y p step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact p
   · unfold certcheck_mach.path_check.apply_src_projs_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => ar.overflow = true → y.1.overflow = true)
       (fun y => ar.overflow = true → y.1.overflow = true) ?_ ?_ _ _ id hl
-    · rintro ⟨a, s, ws, j⟩ x' ho step
+    · rintro ⟨a, s, ws, kl, j⟩ x' ho step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩ with hbr; peel_bind step as j1
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
         ok_inj step; subst step
         split at hbr
-        · peel_bind hbr as w; peel_bind hbr as ⟨s2, w1⟩
-          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
           split at hbr
           · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
             peel_bind hbr as v5; peel_bind hbr as i1'
@@ -142,53 +143,58 @@ theorem apply_src_projs_fields {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
             obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             peel_bind hbr as v6
-            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
             exact fun h => (BeamcProofs.CertCheck.AddSound.intern_grows hint).2
               ((BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd).2.1
                 ((BeamcProofs.CertCheck.AddSound.imm_grows himm).2 (ho h)))
-          · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact ho
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact ho
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact ho
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact ho
       · simp at step
-    · rintro ⟨a, s, ws, j⟩ y ho step
+    · rintro ⟨a, s, ws, kl, j⟩ y ho step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact ho
   · unfold certcheck_mach.path_check.apply_src_projs_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y => ∃ ts tg sz, y.2.1 = { st with terms := ts, tags := tg, sizes := sz })
       (fun y => ∃ ts tg sz, y.2.1 = { st with terms := ts, tags := tg, sizes := sz })
       ?_ ?_ _ _ ⟨st.terms, st.tags, st.sizes, by cases st; rfl⟩ hl
-    · rintro ⟨a, s, ws, j⟩ x' ⟨ts, tg, sz, hs⟩ step
+    · rintro ⟨a, s, ws, kl, j⟩ x' ⟨ts, tg, sz, hs⟩ step
       dsimp only at hs
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩ with hbr; peel_bind step as j1
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
         ok_inj step; subst step
         split at hbr
-        · peel_bind hbr as w; peel_bind hbr as ⟨s2, w1⟩ with hw1
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩ with hw1
           have es2 : s2 = s := by
             split at hw1
-            · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
             · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+            · peel_bind hw1 as w_p
+              split at hw1
+              · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+              · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
           split at hbr
           · peel_bind hbr as b'; peel_bind hbr as v3
             peel_bind hbr as b1'; peel_bind hbr as v4
             peel_bind hbr as v5; peel_bind hbr as i1'
             peel_bind hbr as ⟨k, a2⟩; peel_bind hbr as ⟨ad, a3⟩; peel_bind hbr as ⟨l, a4⟩
             peel_bind hbr as v6
-            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
             exact ⟨v3, v4, v5, by rw [es2, hs]⟩
-          · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
             exact ⟨ts, tg, sz, by rw [es2, hs]⟩
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -, -⟩ := e3
           exact ⟨ts, tg, sz, hs⟩
       · simp at step
-    · rintro ⟨a, s, ws, j⟩ y hI step
+    · rintro ⟨a, s, ws, kl, j⟩ y hI step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact hI
 
 /-- **The tgt walk of path `pi` from `(ar0, w0)` at index `i`**: state `y` and record `psT` after

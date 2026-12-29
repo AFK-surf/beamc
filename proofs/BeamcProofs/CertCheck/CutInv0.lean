@@ -675,18 +675,21 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       (fun y => ar4'.nodes.val <+: y.1.nodes.val ∧ y.2.1.epoch = st'.epoch)
       (fun y => ar4'.nodes.val <+: y.1.nodes.val ∧ y.2.1.epoch = st'.epoch)
       ?_ ?_ _ _ ⟨List.prefix_refl _, hep'⟩ hl'
-    · rintro ⟨a, s, ws, j⟩ x' ⟨p, hep⟩ step
+    · rintro ⟨a, s, ws, kl, j⟩ x' ⟨p, hep⟩ step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩ with hbr; peel_bind step as j1
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
         ok_inj step; subst step
         split at hbr
-        · peel_bind hbr as w; peel_bind hbr as ⟨s2, w1⟩ with hw1
+        · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩ with hw1
           have es2 : s2 = s := by
             split at hw1
-            · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
             · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+            · peel_bind hw1 as w_p
+              split at hw1
+              · peel_bind hw1 as w2; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+              · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
           split at hbr
           · peel_bind hbr as b'; peel_bind hbr as v3; peel_bind hbr as b1'; peel_bind hbr as v4
             peel_bind hbr as v5; peel_bind hbr as i1'
@@ -694,20 +697,21 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
             obtain ⟨⟨ad, a3⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
             peel_bind hbr as v6
-            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -⟩ := e3
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
             refine ⟨p.trans ((BeamcProofs.CertCheck.AddSound.imm_grows himm).1.trans
               ((BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd).1.trans
                 (BeamcProofs.CertCheck.AddSound.intern_grows hint).1)), ?_⟩
             show s2.epoch = st'.epoch; rw [es2]; exact hep
-          · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -⟩ := e3
+          · peel_bind hbr as kl2
+            have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
             exact ⟨p, by show s2.epoch = st'.epoch; rw [es2]; exact hep⟩
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -⟩ := e3
+        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, rfl, -, -⟩ := e3
           exact ⟨p, hep⟩
       · simp at step
-    · rintro ⟨a, s, ws, j⟩ y ⟨p, hep⟩ step
+    · rintro ⟨a, s, ws, kl, j⟩ y ⟨p, hep⟩ step
       unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
       split at step
-      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+      · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
       · ok_inj step; subst step; exact ⟨p, hep⟩
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'

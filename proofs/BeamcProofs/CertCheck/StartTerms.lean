@@ -221,18 +221,20 @@ theorem apply_src_projs_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       w = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = w := by
     intro ws v w hw
     unfold certcheck_mach.path_check.proj_word_lookup certcheck_mach.path_check.proj_word_lookup_loop at hw
+    simp only [bind_ok] at hw
     refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
       (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) (fun _ _ _ _ => trivial) ?_ _ _ trivial hw
     intro i r _ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step; dsimp only at step
     split at step
-    · obtain ⟨⟨p1, p2⟩, hp, step⟩ := (bind_eq_ok _ _ _).mp step
+    · obtain ⟨i1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨p1, p2⟩, hp, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨hlt, hpe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hp
       change (if p1 = v then _ else _) = ok (ControlFlow.done r) at step
       split at step
       · exact .inr ⟨(p1, p2), by rw [hpe]; exact List.getElem_mem hlt,
           ControlFlow.done.inj (Result.ok_injective step)⟩
-      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step; simp at step
+      · simp at step
     · exact .inl (ControlFlow.done.inj (Result.ok_injective step)).symm
   have htv : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena} {ts : Slice U32} {v w : U32},
       certcheck_mach.path_check.term_val_lookup a ts v = ok w →
@@ -262,30 +264,36 @@ theorem apply_src_projs_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (fun y => ∀ t ∈ y.2.1.terms.val, t ∈ st.terms.val ∨ ∃ p ∈ y.2.2.1.val, p.2 = t)
     (fun y => ∀ t ∈ y.2.1.terms.val, t ∈ st.terms.val ∨ ∃ p ∈ y.2.2.1.val, p.2 = t)
     ?_ ?_ _ _ (fun t ht => .inl ht) hl
-  · rintro ⟨a, s, ws, j⟩ x' hI step
+  · rintro ⟨a, s, ws, kl, j⟩ x' hI step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
     · obtain ⟨q, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨⟨a1, s1, ws1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨a1, s1, ws1, kl1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       have e' := Result.ok_injective step; simp only [ControlFlow.cont.injEq] at e'; subst e'
       intro t ht
       split at hbr
-      · obtain ⟨w, hw0, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+      · obtain ⟨bk, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
         obtain ⟨⟨s2, w1⟩, hw1, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
         have hw1_mem : w1 = ssa_sym.sym.NONE ∨ w1 ∈ s.terms.val ∨ ∃ p ∈ ws.val, p.2 = w1 := by
           split at hw1
-          · obtain ⟨w2, htw, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
-            rw [← (Prod.mk.inj (Result.ok_injective hw1)).2]
-            exact (htv htw).imp_right (fun hm => .inl (by simpa [BeamcProofs.Ssa.deref_val] using hm))
-          · rw [← (Prod.mk.inj (Result.ok_injective hw1)).2]
-            exact (hpw hw0).imp_right (fun hm => .inr (by simpa [BeamcProofs.Ssa.deref_val] using hm))
+          · rw [← (Prod.mk.inj (Result.ok_injective hw1)).2]; exact .inl rfl
+          · obtain ⟨w, hw0, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
+            split at hw1
+            · obtain ⟨w2, htw, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
+              rw [← (Prod.mk.inj (Result.ok_injective hw1)).2]
+              exact (htv htw).imp_right (fun hm => .inl (by simpa [BeamcProofs.Ssa.deref_val] using hm))
+            · rw [← (Prod.mk.inj (Result.ok_injective hw1)).2]
+              exact (hpw hw0).imp_right (fun hm => .inr (by simpa [BeamcProofs.Ssa.deref_val] using hm))
         have es2 : s2 = s := by
           split at hw1
-          · obtain ⟨_, -, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
-            exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+          · obtain ⟨_, -, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
+            split at hw1
+            · obtain ⟨_, -, hw1⟩ := (bind_eq_ok _ _ _).mp hw1
+              exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
         split at hbr
         · rename_i hne
           have hw1_ok := hw1_mem.resolve_left (fun he => by rw [he, bne_self_eq_false] at hne; cases hne)
@@ -300,7 +308,7 @@ theorem apply_src_projs_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           obtain ⟨⟨_, _⟩, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
           obtain ⟨v6, hv6, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
           have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-          obtain ⟨-, rfl, rfl⟩ := e3
+          obtain ⟨-, rfl, rfl, -⟩ := e3
           have hsub : ∀ p ∈ ws.val, p ∈ v6.val := fun p hp => by
             rw [BeamcProofs.CertCheck.WalkRecord.push_val hv6]
             exact List.mem_append_left _ hp
@@ -316,16 +324,17 @@ theorem apply_src_projs_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · exact .inl h1
             · exact .inr ⟨p, hsub p hp, rfl⟩
           · exact .inr ⟨p, hsub p hp, rfl⟩
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-          obtain ⟨-, rfl, rfl⟩ := e3; rw [es2] at ht; exact hI t ht
+        · obtain ⟨_, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
+          obtain ⟨-, rfl, rfl, -⟩ := e3; rw [es2] at ht; exact hI t ht
       · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-        obtain ⟨-, rfl, rfl⟩ := e3; exact hI t ht
+        obtain ⟨-, rfl, rfl, -⟩ := e3; exact hI t ht
     · simp at step
-  · rintro ⟨a, s, ws, j⟩ y hI step
+  · rintro ⟨a, s, ws, kl, j⟩ y hI step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨⟨_, _, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _, _, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step; simp at step
     · have e' := Result.ok_injective step; simp only [ControlFlow.done.injEq] at e'; subst e'; exact hI
 

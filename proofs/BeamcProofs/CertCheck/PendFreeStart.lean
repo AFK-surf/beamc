@@ -52,18 +52,20 @@ theorem apply_src_projs_cov {L : Nat → Prop} {ar ar' : BeamcCore.Opt.ssa_sym.s
       w = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = w := by
     intro ws v w hw
     unfold certcheck_mach.path_check.proj_word_lookup certcheck_mach.path_check.proj_word_lookup_loop at hw
+    simp only [bind_ok] at hw
     refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
       (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) (fun _ _ _ _ => trivial) ?_ _ _ trivial hw
     intro i r _ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step; dsimp only at step
     split at step
-    · obtain ⟨⟨p1, p2⟩, hp, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    · obtain ⟨i1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨p1, p2⟩, hp, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨hlt, hpe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hp
       change (if p1 = v then _ else _) = ok (ControlFlow.done r) at step
       split at step
       · exact .inr ⟨(p1, p2), by rw [hpe]; exact List.getElem_mem hlt,
           ControlFlow.done.inj (Result.ok_injective step)⟩
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step; simp at step
+      · simp at step
     · exact .inl (ControlFlow.done.inj (Result.ok_injective step)).symm
   have hrl_tv : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena} {ts : Slice Std.U32} {v w : Std.U32},
       certcheck_mach.path_check.term_val_lookup a ts v = ok w →
@@ -122,32 +124,39 @@ theorem apply_src_projs_cov {L : Nat → Prop} {ar ar' : BeamcCore.Opt.ssa_sym.s
     (fun y => BeamcProofs.CertCheck.LiveWalk.Cov L y.1 y.2.1 ∧
       ∀ p ∈ y.2.2.1.val, BeamcProofs.CertCheck.LiveWalk.RL L y.1 p.2.val)
     ?_ ?_ _ _ ⟨hc, hpw⟩ hl
-  · rintro ⟨a, s, ws, j⟩ x' ⟨hcv, hws⟩ step
+  · rintro ⟨a, s, ws, kl, j⟩ x' ⟨hcv, hws⟩ step
     dsimp only at hcv hws
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
-    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩ with hbr; peel_bind step as j1
+    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr; peel_bind step as j1
       ok_inj step; subst step
       split at hbr
-      · peel_bind hbr as w with hw0; peel_bind hbr as ⟨s2, w1⟩ with hw1
+      · peel_bind hbr as bk; peel_bind hbr as ⟨s2, w1⟩ with hw1
         have hw1_rl : w1 = ssa_sym.sym.NONE ∨ BeamcProofs.CertCheck.LiveWalk.RL L a w1.val := by
           split at hw1
-          · peel_bind hw1 as w2 with htw
-            have e' := Result.ok_injective hw1; simp only [Prod.mk.injEq] at e'
-            rw [← e'.2]
-            rcases hrl_tv htw with rfl | hmem
-            · exact .inl rfl
-            · exact .inr (hcv _ (.inl (.inr (.inr (.inr (.inr ⟨w2, by simpa [BeamcProofs.Ssa.deref_val] using hmem, rfl⟩))))))
           · have e' := Result.ok_injective hw1; simp only [Prod.mk.injEq] at e'
-            rw [← e'.2]
-            rcases hrl_pw hw0 with rfl | ⟨p, hp, rfl⟩
-            · exact .inl rfl
-            · exact .inr (hws p (by simpa [BeamcProofs.Ssa.deref_val] using hp))
+            rw [← e'.2]; exact .inl rfl
+          · peel_bind hw1 as w with hw0
+            split at hw1
+            · peel_bind hw1 as w2 with htw
+              have e' := Result.ok_injective hw1; simp only [Prod.mk.injEq] at e'
+              rw [← e'.2]
+              rcases hrl_tv htw with rfl | hmem
+              · exact .inl rfl
+              · exact .inr (hcv _ (.inl (.inr (.inr (.inr (.inr ⟨w2, by simpa [BeamcProofs.Ssa.deref_val] using hmem, rfl⟩))))))
+            · have e' := Result.ok_injective hw1; simp only [Prod.mk.injEq] at e'
+              rw [← e'.2]
+              rcases hrl_pw hw0 with rfl | ⟨p, hp, rfl⟩
+              · exact .inl rfl
+              · exact .inr (hws p (by simpa [BeamcProofs.Ssa.deref_val] using hp))
         have es2 : s2 = s := by
           split at hw1
-          · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
           · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
-        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+          · peel_bind hw1 as w_p
+            split at hw1
+            · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
         split at hbr
         · rename_i hne
           have hrl_w1 : BeamcProofs.CertCheck.LiveWalk.RL L a w1.val :=
@@ -216,15 +225,16 @@ theorem apply_src_projs_cov {L : Nat → Prop} {ar ar' : BeamcCore.Opt.ssa_sym.s
             rcases List.mem_append.mp hp with hp | hp
             · exact (hws p hp).mono g13
             · rw [List.mem_singleton] at hp; subst hp; exact hrl_l
-        · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-          obtain ⟨rfl, rfl, rfl⟩ := e3; rw [es2]; exact ⟨hcv, hws⟩
+        · peel_bind hbr as kl2
+          have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
+          obtain ⟨rfl, rfl, rfl, -⟩ := e3; rw [es2]; exact ⟨hcv, hws⟩
       · have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-        obtain ⟨rfl, rfl, rfl⟩ := e3; exact ⟨hcv, hws⟩
+        obtain ⟨rfl, rfl, rfl, -⟩ := e3; exact ⟨hcv, hws⟩
     · simp at step
-  · rintro ⟨a, s, ws, j⟩ y hI step
+  · rintro ⟨a, s, ws, kl, j⟩ y hI step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step; dsimp only at step
     split at step
-    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as j1; simp at step
+    · peel_bind step as q; peel_bind step as ⟨a1, s1, ws1, kl1⟩; peel_bind step as j1; simp at step
     · ok_inj step; subst step; exact hI
 
 /-- **`pendFree_start`** (`inv0`'s `pf0`): no node of the walk's start state nor literal reaches a

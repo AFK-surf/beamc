@@ -335,18 +335,18 @@ private theorem apply_src_projs_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun y => Grow (ar, st) (y.1, st))
     (fun y => Grow (ar, st) (y.1, st)) ?_ ?_ _ _ ⟨List.prefix_refl _, id⟩ hl
-  · rintro ⟨a, s, ws, i⟩ x' hg step
+  · rintro ⟨a, s, ws, kl, i⟩ x' hg step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
     dsimp only at step
     split at step
     · peel_bind step as p
-      peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩ with hbr
       peel_bind step as i1
       ok_inj step; subst step
       split at hbr
-      · peel_bind hbr as w
+      · peel_bind hbr as bk
         peel_bind hbr as ⟨s2, w1⟩
-        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1, kl1) at hbr
         split at hbr
         · peel_bind hbr as b
           peel_bind hbr as v3
@@ -360,24 +360,25 @@ private theorem apply_src_projs_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           peel_bind hbr as v6
           have e := Result.ok_injective hbr
           simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, -, -⟩ := e
+          obtain ⟨rfl, -, -, -⟩ := e
           have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
           have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
           have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
           exact grow_trans hg ⟨g1.1.trans (g2.1.trans g3.1), fun h => g3.2 (g2.2.1 (g1.2 h))⟩
-        · have e := Result.ok_injective hbr
+        · peel_bind hbr as kl2
+          have e := Result.ok_injective hbr
           simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, -, -⟩ := e; exact hg
+          obtain ⟨rfl, -, -, -⟩ := e; exact hg
       · have e := Result.ok_injective hbr
         simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, -, -⟩ := e; exact hg
+        obtain ⟨rfl, -, -, -⟩ := e; exact hg
     · simp at step
-  · rintro ⟨a, s, ws, i⟩ y hg step
+  · rintro ⟨a, s, ws, kl, i⟩ y hg step
     unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
     dsimp only at step
     split at step
     · peel_bind step as p
-      peel_bind step as ⟨a1, s1, ws1⟩
+      peel_bind step as ⟨a1, s1, ws1, kl1⟩
       peel_bind step as i1
       simp at step
     · ok_inj step; subst step; exact hg
