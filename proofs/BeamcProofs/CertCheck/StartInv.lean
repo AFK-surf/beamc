@@ -812,7 +812,7 @@ private theorem srcProjsStartOb_of_valOf {X : CutCtx World} {entryCsr : Nat → 
     nodeFacts_of_start_tags hasp fa4s.2.2.1 hTagsIn hSizesIn hpw0 hTermsIn hnf hpw, hpw⟩
 
 /-- Unfold a private definition of `Opt/Extracted/CoreToFullSsa.lean` in a hypothesis. -/
-private local elab "unfold_c2f " helper:ident " at " h:ident : tactic => do
+local elab "unfold_c2f " helper:ident " at " h:ident : tactic => do
   let declaration := Lean.mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
     (Lean.Name.append `BeamcProofs.Opt.Extracted.CoreToFullSsa helper.getId.eraseMacroScopes)
   Lean.Elab.Tactic.unfoldLocalDecl declaration (← Lean.Elab.Tactic.getFVarId h)
@@ -980,6 +980,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     have hstep : FullSsa.step X.runtime X.code σ = .next [] σ.advance := by
       simp [FullSsa.step, hmod, hpc, hcode, FullSsa.exec, FullSsa.execPrim,
         FullSsa.Operand.read, BeamcProofs.Spec.Prim.eval, FullSsa.bindResults]
+      rfl
     exact ⟨[], σ.advance, hstep, hmod, by simp [State.advance, State.atPc, hpc]; omega,
       safeFrom_next_local hsafe hstep, fun _ => rfl⟩
   | ConstSmall dst n =>
@@ -987,7 +988,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     cases hsm : BeamcProofs.Opt.Extracted.CoreToFullSsa.smallValue X.f dst n.val with
     | none => simp [hsm] at lowered
     | some v =>
@@ -1014,7 +1015,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     split at lowered <;> try cases lowered
     all_goals cases lowered
     all_goals exact step_prim1 .move _ dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons x xs => cases xs <;> cases h)
@@ -1023,7 +1024,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     cases hvt : BeamcProofs.Opt.Extracted.CoreToFullSsa.valueType X.f dst with
     | none => simp [hvt] at lowered
     | some t =>
@@ -1040,13 +1041,20 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
     unfold_c2f operation at lowered; dsimp only at lowered
     cases lowered
-    exact step_prim1 .boxI64 _ dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases x <;> cases h | cons _ _ => cases h)
+    exact step_prim1 .boxI64 _ dst hcode (by
+      intro vs exc proc tr h
+      cases vs with
+      | nil => cases h
+      | cons x xs =>
+        cases xs with
+        | nil => cases x <;> cases h
+        | cons _ _ => cases x <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h)
   | CmpEq dst lhs rhs =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     split at lowered
     · obtain ⟨op, hop, rfl⟩ := lowered
       exact step_prim1 op _ dst hcode (by
@@ -1062,7 +1070,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     split at lowered
     · obtain ⟨op, hop, rfl⟩ := lowered
       exact step_prim1 op _ dst hcode (by
@@ -1082,19 +1090,31 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     cases lowered
     exact step_prim1 .makeTuple _ dst hcode (by intro vs exc proc tr h; cases h)
   | MakeCons dst hd tl =>
-    simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt] at lowered
     cases lowered
-    exact step_prim1 .makeCons _ dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys <;> cases h)
+    simp only [FullSsa.step, hmod, hpc, hcode, FullSsa.exec, FullSsa.execExt,
+      FullSsa.execExtPrimitive, List.mapM_cons, List.mapM_nil] at hns
+    cases h1 : (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry hd).read σ.frame.regs with
+    | none => simp [h1] at hns
+    | some v1 =>
+      cases h2 : (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry tl).read σ.frame.regs with
+      | none => simp [h1, h2] at hns
+      | some v2 =>
+        have hstep : FullSsa.step X.runtime X.code σ =
+            .next [] (σ.advance.withRegs (σ.frame.regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst) (.cons v1 v2))) := by
+          simp [FullSsa.step, hmod, hpc, hcode, FullSsa.exec, FullSsa.execExt,
+            FullSsa.execExtPrimitive, h1, h2, FullSsa.ExtPrim.eval, FullSsa.bindResults]
+          rfl
+        refine ⟨[], _, hstep, hmod, by simp only [State.withRegs, State.advance, State.atPc, hpc]; omega,
+          safeFrom_next_local hsafe hstep, ?_⟩
+        intro r hr
+        simp only [State.withRegs, State.advance, RegFile.write, hr.symm, ite_false]
   | MakeFun dst id free =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-    unfold_c2f operation at lowered; dsimp only at lowered
+    unfold_c2f operation at lowered
     cases hc : X.link.callee id with
     | none => simp [hc] at lowered
     | some p =>
