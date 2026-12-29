@@ -480,14 +480,16 @@ theorem kept_pwIn_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : 
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1) :
     Kept X.abi.heap_reg y.1 y.2.1 ∧ ∀ q ∈ psT.src_proj_words.val, q.2.val < y.1.nodes.val.length := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, hpr, htr, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr
   obtain ⟨p4s, o4s, ⟨_, _, _, hst2s⟩, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
   have g4s : BeamcProofs.CertCheck.AddSound.Grows ar4 ar4s := ⟨p4s, o4s⟩
   have h4 : HomesInv ar1 (ar4s, st2s) :=
-    ⟨by rw [hst2s]; exact (BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
+    ⟨by rw [hst2s, hmf]; exact (BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
       BeamcProofs.CertCheck.AddReach.grows_trans' g13 (BeamcProofs.CertCheck.AddReach.grows_trans' g34 g4s)⟩
   have g := walkRun_grow R gcG (barGrows gcG) hw hy
   have nov4s : ar4s.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g fa.2.2.1
@@ -499,26 +501,27 @@ theorem kept_pwIn_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : 
       (ps := startP env rd lits bf br tr al) rfl hpr nov e he v hv
     exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
   obtain ⟨h1, h2, h3⟩ := startRun_kept hsr g34 nov
-  have htts := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp nov4s h1.2.2.2
-    (by intro q hq; simp [startP] at hq)
+  have htts := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp nov4s
+    (by rw [hmf]; exact h1.2.2.2) (by intro q hq; simp [startP] at hq)
   exact kept_run R gcG hw hy fa h4 h0 (by
     have h1s : InArena (ar4s, st2s) := by
       rw [hst2s]
-      exact ⟨⟨h1.1.1, fun r x hx => lt_of_lt_of_le (h1.1.2.1 r x hx) p4s.length_le,
-          h1.1.2.2.imp id fun h' => lt_of_lt_of_le h' p4s.length_le⟩,
-        fun e he => ⟨lt_of_lt_of_le (h1.2.1 e he).1 p4s.length_le, lt_of_lt_of_le (h1.2.1 e he).2 p4s.length_le⟩,
-        fun hr => lt_of_lt_of_le (h1.2.2.1 hr) p4s.length_le,
+      exact ⟨⟨by rw [hmf]; exact h1.1.1, fun r x hx => by rw [hmf] at hx; exact lt_of_lt_of_le (h1.1.2.1 r x hx) p4s.length_le,
+          by rw [hmf]; exact h1.1.2.2.imp id fun h' => lt_of_lt_of_le h' p4s.length_le⟩,
+        fun e he => by rw [hmf] at he; exact ⟨lt_of_lt_of_le (h1.2.1 e he).1 p4s.length_le, lt_of_lt_of_le (h1.2.1 e he).2 p4s.length_le⟩,
+        fun hr => by rw [hmf] at hr ⊢; exact lt_of_lt_of_le (h1.2.2.1 hr) p4s.length_le,
         fun t ht => htts.1 t (by rwa [hst2s])⟩
     have h2s : HeapRegFrom ar4s st2s := by
       rw [hst2s]
-      exact ⟨h2.1, h2.2.1, fun h0 hr hreg =>
-        ⟨(h2.2.2 h0 hr hreg).1, fun x hx =>
+      exact ⟨by rw [hmf]; exact h2.1, by rw [hmf]; exact h2.2.1, fun h0 hr hreg => by
+        rw [hmf] at h0 hr hreg ⊢
+        exact ⟨(h2.2.2 h0 hr hreg).1, fun x hx =>
           ((h2.2.2 h0 hr hreg).2 x hx).imp id fun ⟨kk, hb, h1', h2', h3'⟩ =>
             ⟨kk, BeamcProofs.CertCheck.YoungBelowHeap0.base_off_prefix p4s hb, h1', h2', h3'⟩⟩⟩
-    refine ⟨h1s, h2s, by rw [hst2s]; exact h3⟩)
+    refine ⟨h1s, h2s, by rw [hst2s, hmf]; exact h3⟩)
     (by
       obtain ⟨-, hm0, hp0⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
-      exact ⟨by rw [hst2s, hm0]; simp, by rw [hst2s, hp0]; simp⟩)
+      exact ⟨by rw [hst2s, hmf, hm0]; simp, by rw [hst2s, hmf, hp0]; simp⟩)
     htts.2.2.1
 
 theorem heapReg_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usize} {ar0 : Arena} {w0 : U64}
