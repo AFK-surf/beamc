@@ -75,7 +75,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
     rfl hpr no4
   have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr (paired_results_grow hpr) no4
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
-  have hstM_ep : stM.epoch = st.epoch := by
+  have hstM_ep : stM.epoch = st'.epoch := by
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
   have hbelow := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm
   have shM : BeamcProofs.CertCheck.StartLift.StartShape ar4 stM lits := by
@@ -831,9 +831,17 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
   have hValEs : ∀ w v x, w ∈ st.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
       E'.valNode w.val = some (.Term, x) → Es.val v.val = some x := by
     intro w v x hwm hw4 hvn
-    have hlt3 : w.val < ar3.nodes.val.length :=
-      (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr ⟨List.prefix_refl _, id⟩ fa3.2.2.1).named
+    have hlt3 : w.val < ar3.nodes.val.length := by
+      have hsn := (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr ⟨List.prefix_refl _, id⟩ fa3.2.2.1).named
         w.val (.inl (.inr (.inr (.inr (.inr ⟨w, hwm, rfl⟩)))))
+      have hwa : (wArena ar3)[w.val]?.isSome = true := by
+        rcases hsn with ⟨u, hu, -⟩ | hst'
+        · simp [hu]
+        · obtain ⟨u, hu, -⟩ := hst'.1; simp [hu]
+      rw [Option.isSome_iff_exists] at hwa
+      obtain ⟨u, hu⟩ := hwa
+      have := (List.getElem?_eq_some_iff.mp hu).1
+      simpa [wArena] using this
     have hw3 : ar3.nodes.val[w.val]? = some (.Val v) := by
       have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? g34.1
         (List.getElem?_eq_getElem hlt3)
@@ -1954,9 +1962,9 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
   · rcases ht_ev e he with h | ⟨hm, ov, hn, hne, hnr, hf⟩
     · exact .inl h
     · exact .inr ⟨hm, ov, hn, hne, hnr, fun v hv => hf v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
-  · rcases hz_ev e he with h | ⟨hm, ov, hn, hne, hnr, hf⟩
+  · rcases hz_ev e he with h | ⟨hpos, hm, ov, hn, hne, hnr, hf⟩
     · exact .inl h
-    · exact .inr ⟨hm, ov, hn, hne, hnr, fun v hv => hf.2 v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
+    · exact .inr ⟨hpos, hm, ov, hn, hne, hnr, fun v hv => hf v (by rw [hupgrade e.1 ov hm hn hne hnr]; exact hv)⟩
 
 end SmSoundProof
 
