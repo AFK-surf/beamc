@@ -58,7 +58,8 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : HeapView} 
 theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st E ρ φ)
     (srt : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
-    (pre : ar.nodes.val <+: a.nodes.val) (pv : PathVal (wArena a) E' ρ') (small : a.nodes.val.length ≤ 4294967295) (ctxE : E'.ctx = E.ctx)
+    (pre : ar.nodes.val <+: a.nodes.val) (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena a))
+    (pv : PathVal (wArena a) E' ρ') (small : a.nodes.val.length ≤ 4294967295) (ctxE : E'.ctx = E.ctx)
     (old : ∀ x, x < ar.nodes.val.length → ρ' x = ρ x) {M : Memory} (hM : E.memAt st.epoch.val = some M)
     (H : HeapTop RT hv Zn yl ar st) {mem : List (U32 × U8 × U32)} {heap heap0 : U32} {room : I64}
     (r : HeapRec st mem heap heap0 room) : RegionOK a ρ' hv M mem heap heap0 room := by
@@ -193,8 +194,8 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
       cmp := BeamcProofs.RouteB.E2.TermCmp.cmpLaw_of_viewCmp rfl }
   refine ⟨Ew, ⟨pvw, vsw, trim_le, fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun lits alv hl ha y hy ar0 arW u w work work1 h ne pre nov x hx => ?_,
-    fun e => regionOK_of hc srt bm rb pre pv fF.1.2.2.2.1 ctxE old hM H (r.now e),
-    fun ne p hp e => regionOK_of hc srt bm rb pre pv fF.1.2.2.2.1 ctxE old hM H (r.past ne p hp e)⟩, rfl, le⟩
+    fun e => regionOK_of hc srt bm rb pre fF.1.1 pv fF.1.2.2.2.1 ctxE old hM H (r.now e),
+    fun ne p hp e => regionOK_of hc srt bm rb pre fF.1.1 pv fF.1.2.2.2.1 ctxE old hM H (r.past ne p hp e)⟩, rfl, le⟩
   all_goals have el := r.lits lits hl
   swap
   · obtain ⟨s, hs, h'⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_eq h

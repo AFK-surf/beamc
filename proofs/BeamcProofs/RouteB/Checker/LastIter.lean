@@ -37,7 +37,7 @@ theorem last_iter {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   obtain ⟨a, w, h, -⟩ := id hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
     sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
-    hsr, hal, hsm, hsp, hasp, hloop, -, -, -, -, hbf, hpr, htr, -⟩ :=
+    hsr, hal, hsm, hsp, hasp, hloop, -, -, -, hbf, hpr, htr, -, -⟩ :=
     path_valid_start h
   obtain ⟨_, _, r⟩ := id ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
