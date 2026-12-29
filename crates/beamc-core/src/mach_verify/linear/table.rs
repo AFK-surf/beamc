@@ -576,8 +576,7 @@ pub(crate) struct RtEntry {
     pub(crate) suspends: bool,
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
-    /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd`,
+    /// The certified build may call it (`encode::verify::certified_rt_symbol`). `GcAlloc`, `MakeFun`, `ApplyFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd`,
     /// `BifSub` and `Send` are called on the cut route only (the strict certificate has no row for them).
     /// `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
@@ -667,7 +666,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
         admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     // R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers; neither reads the inbound queue.
-    // `MakeFun` is called on the cut route only. `ApplyFun` is not admitted (`U-RT-FUN-ROWS`).
+    // `MakeFun` and `ApplyFun` are called on the cut route only (`ApplyFun` proved in #2499; `APPLY-VIA-CALLFUN-MACH` closed by `ApplyUnwrapRow` / `ApplyFunRow`).
     // HARD GATE (lead and Fable, 12-17): while `MakeFun` is admitted,
     // `closure_rows::check_linked_keys_unique` must stay in `compile_program_with` (Lean:
     // `Top/ClosureKeyUnique.lean`, CLOSURE-KEY-UNIQUE, #2154). A certified build's local
@@ -681,7 +680,7 @@ pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
     // An export fun runs what `ApplyMfa` does, builtins included: `FP_WORLD`.
     RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: FP_WORLD, collects: true,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
     // The shared primitive thunk (`beamrt_prim` -> `prim_impl`, `beamrt/src/prim.rs:1676-1718`;
     // R-RT-ROW-DATA, `ADMITTED_PRIMS`): a dispatch row. Its columns are the dispatcher's

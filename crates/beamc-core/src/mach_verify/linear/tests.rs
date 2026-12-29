@@ -1971,7 +1971,7 @@ fn push_u64_matches_display() {
 /// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
 /// footprint, collects, ctx writes, suspends, may-exit, admitted (the certified build's column:
 /// the rows of the ABI table do not read it; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
-/// extracted table, and `certifiedRtName_thirteen` lists the admitted rows).
+/// extracted table, and `certifiedRtName_fourteen` lists the admitted rows).
 #[test]
 fn rt_entries_match_the_lean_table() {
     use super::table::*;
@@ -2164,7 +2164,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::ApplyFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,
@@ -2709,8 +2709,8 @@ fn make_fun_alone_makes_a_local_fun() {
     use super::table::{f0_builtin, rt_row};
     use crate::abi_names::native_thunk::NativeThunk;
     assert!(rt_row(NativeThunk::MakeFun).expect("a row").admitted);
-    // It calls one: the closures a program makes are not applied in a certified image yet.
-    assert!(!rt_row(NativeThunk::ApplyFun).expect("a row").admitted);
+    // `ApplyFun` is admitted on the cut route (proved in #2499; `APPLY-VIA-CALLFUN-MACH` closed by `ApplyUnwrapRow` / `ApplyFunRow`).
+    assert!(rt_row(NativeThunk::ApplyFun).expect("a row").admitted);
     let decoders = [
         ("erlang", "binary_to_term", 1),
         ("erlang", "binary_to_term", 2),
