@@ -4097,7 +4097,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1ar H.facts.2.2.1
               obtain ⟨_, _, _, hha⟩ := hsp idx (homes0.val[idx]'hidx) (List.getElem?_eq_getElem hidx)
               have hat := hha ar10 hwf1 (List.prefix_refl _) ho1 ho1
-              have hlt1 : (homes0.val[idx]'hidx).2.val < ar10.nodes.val.length := hat.1
+              have hlt1 : (homes0.val[idx]'hidx).2.val < ar10.nodes.val.length := by
+                simpa only [wArena, List.length_map] using BeamcProofs.CertCheck.SegprodSound.arith_lt hat.1
               have h13l := g13.1.length_le
               omega
             have hcsr_y := hcsr_walk i y psT hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
@@ -4114,42 +4115,57 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch ≠ ssa_sym.sym.NONE → ch.val < i := by
               intro i nd hnd ch hch hne
               have hpre3 : ar30.nodes.val <+: ar.nodes.val := g34.1.trans (g4y.1.trans gyar.1)
-              have hw := H.facts.1 i nd (BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpre3) hnd)
-              cases nd <;> simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch
-              · cases hch
-              · cases hch
-              · subst hch; exact hw
-              · subst hch; exact hw
-              · rcases hch with rfl | rfl
+              have hnd' := BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpre3) hnd
+              have hw := H.facts.1 i nd hnd'
+              cases nd with
+              | Add a b | Sub a b | And a b | Or a b | Xor a b | Mul a b | SetCC _ a b | Opaque _ a b =>
+                simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch
+                rcases hch with rfl | rfl
                 · exact hw.1
                 · exact hw.2
-              · rcases hch with rfl | rfl
-                · exact hw.1
-                · exact hw.2
-              · rcases hch with rfl | rfl
-                · exact hw.1
-                · exact hw.2
-              · rcases hch with rfl | rfl
-                · exact hw.1
-                · exact hw.2
-              · cases hch
+              | Shift _ a _ | Load a _ | InMem a _ =>
+                simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_singleton] at hch
+                subst hch; exact hw
+              | Op o a b =>
+                simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch
+                have hraw : ar.nodes.val[i]? = some (.Op o a b) := by
+                  simp only [wArena, List.getElem?_map, Option.map_eq_some_iff] at hnd'
+                  obtain ⟨rn, hrn, hmap⟩ := hnd'
+                  cases rn <;> simp [BeamcProofs.CertCheck.Coh.wNode] at hmap
+                  cases hmap.1; cases hmap.2.1; cases hmap.2.2; exact hrn
+                have hvk := (H.facts.2.2.2.2 i o a b).1 hraw
+                rcases hch with rfl | rfl
+                · exact hvk.1 hne
+                · exact hvk.2.1 hne
+              | Fails o a b =>
+                simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch
+                have hraw : ar.nodes.val[i]? = some (.Fails o a b) := by
+                  simp only [wArena, List.getElem?_map, Option.map_eq_some_iff] at hnd'
+                  obtain ⟨rn, hrn, hmap⟩ := hnd'
+                  cases rn <;> simp [BeamcProofs.CertCheck.Coh.wNode] at hmap
+                  cases hmap.1; cases hmap.2.1; cases hmap.2.2; exact hrn
+                have hvk := (H.facts.2.2.2.2 i o a b).2 hraw
+                rcases hch with rfl | rfl
+                · exact hvk.1 hne
+                · exact hvk.2.1 hne
+              | _ => simp [BeamcProofs.CertCheck.EvalStable.kidsW] at hch
             have nk0 := BeamcProofs.CertCheck.PendFresh.paired_results_noKid hwf3 hpr0 hge3 hnn
             have hnst0 : ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st00 flag0.val := by
               have g3ar : BeamcProofs.CertCheck.AddSound.Grows ar30 ar :=
                 BeamcProofs.CertCheck.LiveWalk.grows_trans g34 (BeamcProofs.CertCheck.LiveWalk.grows_trans g4y gyar)
-              have hkp := BeamcProofs.CertCheck.InArenaWalk.startRun_kept hsr0 ⟨List.prefix_refl _, id⟩
+              have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr0 ⟨List.prefix_refl _, id⟩
                 (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g3ar H.facts.2.2.1)
-              have hf0 := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr0
               intro hs
-              rcases hs with ((⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨t', ht', hx⟩) | ⟨hne, hx⟩)
-              · have := hkp.1.1.2.1 e'.1 e'.2 ⟨e', he', rfl, rfl⟩; omega
-              · rcases hx with hx | hx
-                · have := (hkp.1.2.1 e' he').1; omega
-                · have := (hkp.1.2.1 e' he').2; omega
-              · rw [hf0.2.1] at he'; cases he'
-              · rw [hf0.2.2] at he'; cases he'
-              · have := hkp.1.2.2.2 t' ht'; omega
-              · exact hne hkp.1.1.2.2
+              have hlt : flag0.val < ar30.nodes.val.length := by
+                have ex : ∃ w, (wArena ar30)[flag0.val]? = some w := by
+                  rcases sh.named flag0.val hs with ⟨w, hw, -⟩ | hsp'
+                  · exact ⟨w, hw⟩
+                  · obtain ⟨w, hw, -⟩ := hsp' flag0.val .refl
+                    exact ⟨w, hw⟩
+                obtain ⟨w, hw⟩ := ex
+                have := (List.getElem?_eq_some_iff.mp hw).1
+                simpa only [wArena, List.length_map] using this
+              omega
             obtain ⟨est_step, -⟩ := barrier_at H.iter
             have hba_walk : ∀ m z psz,
                 BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
@@ -4194,7 +4210,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 ∀ e' ∈ psz.bar_res.val, e'.1 = step' → ∀ t ∈ e'.2.val, t.val ≠ flag0.val := by
               intro m ar' st' cur' step' op' imm' args' psz ar2' st2' ps1' cur2' hwm htem hbu e' he' hst' t ht' heq
               have hbr_eq := BeamcProofs.CertCheck.ResVal.walkRun_barRes hwm
-              have he'_br0 : e' ∈ br0.val := by rw [← hbr_eq]; exact he'
+              have he'_br0 : e' ∈ br0.val := by rw [hbr_eq] at he'; exact he'
               have hne_e : e' ≠ e := by
                 intro heq_e; subst heq_e
                 obtain ⟨_, _, _, _, -, -, -, hbars1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish htem
@@ -4216,13 +4232,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have htv : t = flag0 := UScalar.eq_of_val_eq heq
               subst htv
               have heq_e : e' = e :=
-                BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr0 ho4 e' he'_br0 e he_br0 flag0 ht' hflag_br0
+                BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr0 ho4 e' he'_br0 e he_br0 t ht' hflag_br0
               exact absurd heq_e hne_e
             obtain ⟨nky, nsty⟩ := BeamcProofs.CertCheck.PendFresh.walkRun_noKid R0 CutStepGlue.gcGrows hw0
               (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter)) hoy hfr_ar4 hnn nk0 hnst0
               hba_walk hsrt_walk hcsr_walk hseg hbr_walk
             have ha2_s : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a2 := by
-              rwa [← est_step]
+              simpa [est_step] using ha2
             obtain ⟨hfails2, hws2, hkind2, hbar2⟩ := hseg step.val a2 ha2_s
             have hfr_y : y.1.nodes.val[flag0.val]? = some (.Fresh kf4) :=
               BeamcProofs.CertCheck.AddSound.prefix_getElem? g4y.1 hfr_ar4
