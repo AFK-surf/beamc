@@ -3329,7 +3329,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
     obtain ⟨nky, nsty⟩ := ih (.inl hrun0) ho0
       (fun m' z' psz' hw' hgr' => hba m' z' psz' hw' (BeamcProofs.CertCheck.Walk.grow_trans hgr' hgz))
       (fun m' z' psz' hw' hgr' => hsrt m' z' psz' hw' (BeamcProofs.CertCheck.Walk.grow_trans hgr' hgz))
-      hcsr hbr
+      hbr
     have g0 : BeamcProofs.CertCheck.Walk.Grow (x0.1, x0.2.1) (y0.1, y0.2.1) :=
       BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inl hrun0)
     have hfr_y : y0.1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
@@ -3374,7 +3374,6 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
     obtain ⟨nky, nsty⟩ := ih (.inr ⟨hb, hne_end⟩) ho0
       (fun m' z' psz' hw' hgr' => hba m' z' psz' hw' (BeamcProofs.CertCheck.Walk.grow_trans hgr' hge))
       (fun m' z' psz' hw' hgr' => hsrt m' z' psz' hw' (BeamcProofs.CertCheck.Walk.grow_trans hgr' hge))
-      hcsr
       (fun m' ar' st' cur' step' op' imm' args' psz' ar2' st2' ps1' cur2' hw' ht' hbu' =>
         hbr m' ar' st' cur' step' op' imm' args' psz' ar2' st2' ps1' cur2' hw' ht'
           (fun b hb' => BeamcProofs.CertCheck.RetWord.tgtEvent_barsUp ht b (hbu' b hb')))
