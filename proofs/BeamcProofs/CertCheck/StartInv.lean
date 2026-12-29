@@ -1207,6 +1207,89 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
   | CallFun _ _ _ _ => cases hpure_c
   | Prim _ _ _ _ => cases hpure_c
 
+/-- A `Jump` terminator steps deterministically from the end of block `b` to the start of `tgt`,
+writing each `tgt` parameter from its corresponding `args` register (via `foldl_write_regs`). -/
+private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCore.Opt.ssa.SsaBlock}
+    {tgt : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {σ : State World}
+    (rows : ∀ bi, bi < X.f.blocks.val.length →
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.RowsAt X.names X.code X.m X.f X.base X.entry X.link bi)
+    (hb : X.f.blocks.val[b]? = some blk)
+    (hterm : blk.term = .Jump tgt args)
+    (htb : X.f.blocks.val[tgt.val]? = some tblk)
+    (hlen : args.val.length = tblk.params.val.length)
+    (hmod : σ.currentModule = X.m)
+    (hpc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + blk.instrs.val.length)
+    (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ) :
+    ∃ tr σ',
+      FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      σ'.currentModule = X.m ∧
+      σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+      ∀ w, σ'.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w) =
+        match (tblk.params.val.zip args.val).reverse.find? (fun p => p.1 == w) with
+        | some (_, av) => σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry av)
+        | none => σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w) := by
+  have hblt : b < X.f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb).1
+  obtain ⟨tail, hcode, htail⟩ := rowsAt_tail (rows b hblt) hb
+  simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, hterm,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.edge, htb, hlen.symm, ite_true,
+    Bind.bind, Option.bind, Option.pure_def, Option.map] at htail
+  cases htail
+  have hns : FullSsa.step X.runtime X.code σ ≠ .stuck := hsafe 0 [] σ (.nil _)
+  let eargs := (tblk.params.val.zip args.val).map (fun (dst, arg) =>
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst, BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry arg))
+  cases hm : eargs.mapM (fun (dst, op) => (op.read σ.frame.regs).map (dst, ·)) with
+  | none =>
+    exfalso
+    exact hns (by
+      simp only [FullSsa.step, hmod, hpc, hcode, FullSsa.exec, FullSsa.execTerm, FullSsa.execEdge]
+      have hc : FullSsa.Operand.read σ.frame.regs (FullSsa.Operand.constant (FullVal.bool true)) =
+          some (FullVal.bool true) := rfl
+      rw [hc]
+      simp only [ite_true]
+      change (match eargs.mapM (fun (dst, op) => (op.read σ.frame.regs).map (dst, ·)) with
+        | none => _ | some _ => _) = _
+      rw [hm])
+  | some vals =>
+    let regs' := vals.foldl (fun r (dst, val) => r.write dst val) σ.frame.regs
+    let tr_j := if BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ≤ σ.frame.point.pc
+      then (State.charge (σ.withRegs regs') X.runtime 1).1 else []
+    let σ_j := (if BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ≤ σ.frame.point.pc
+      then (State.charge (σ.withRegs regs') X.runtime 1).2 else σ.withRegs regs').atPc
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val)
+    have hstep : FullSsa.step X.runtime X.code σ = .next tr_j σ_j := by
+      simp only [FullSsa.step, hmod, hpc, hcode, FullSsa.exec, FullSsa.execTerm, FullSsa.execEdge]
+      have hc : FullSsa.Operand.read σ.frame.regs (FullSsa.Operand.constant (FullVal.bool true)) =
+          some (FullVal.bool true) := rfl
+      rw [hc]
+      simp only [ite_true]
+      change (match eargs.mapM (fun (dst, op) => (op.read σ.frame.regs).map (dst, ·)) with
+        | none => _ | some _ => _) = _
+      rw [hm]
+      simp only [regs', tr_j, σ_j, State.withRegs]
+      by_cases hbe : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ≤ σ.frame.point.pc <;>
+        simp only [hbe, ite_true, ite_false]
+    have hfa : List.Forall₂ (fun (p : Std.U32 × Std.U32) (q : Nat × FullVal) =>
+        q.1 = BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.1 ∧
+        σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.2) = some q.2)
+        (tblk.params.val.zip args.val) vals := by
+      have := List.mapM_eq_some_iff_forall₂.mp hm
+      exact (List.forall₂_map_left_iff.mp this).imp fun _ _ h => by
+        simp only [Option.map_eq_some_iff, FullSsa.Operand.read, BeamcProofs.Opt.Extracted.CoreToFullSsa.operand] at h
+        obtain ⟨v, hv, hq⟩ := h
+        subst hq
+        exact ⟨rfl, by simpa using hv⟩
+    refine ⟨tr_j, σ_j, hstep,
+      by dsimp only [σ_j]; split_ifs <;> (simp [State.atPc, State.charge, State.withRegs]; exact hmod),
+      by simp [σ_j, State.atPc],
+      safeFrom_next_local hsafe hstep, ?_⟩
+    intro w
+    have hσ_j_regs : σ_j.frame.regs = regs' := by
+      dsimp only [σ_j]; split_ifs <;> simp [State.atPc, State.charge, State.withRegs]
+    rw [hσ_j_regs]
+    exact foldl_write_regs (w := w) hfa
+
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
