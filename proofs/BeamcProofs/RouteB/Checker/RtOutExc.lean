@@ -4090,9 +4090,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have hwf1 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar10) := by
                 intro i' nd hnd
                 exact H.facts.1 i' nd (BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpre1) hnd)
+              have g1ar : BeamcProofs.CertCheck.AddSound.Grows ar10 ar :=
+                BeamcProofs.CertCheck.LiveWalk.grows_trans g13
+                  (BeamcProofs.CertCheck.LiveWalk.grows_trans g34 (BeamcProofs.CertCheck.LiveWalk.grows_trans g4y gyar))
               have ho1 : ar10.overflow = false :=
-                BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hpre1 H.facts.2.2.1
-              have hat := (hsp idx hidx).2 ar10 hwf1 (List.prefix_refl _) ho1 ho1
+                BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1ar H.facts.2.2.1
+              obtain ⟨_, _, _, hha⟩ := hsp idx (homes0.val[idx]'hidx) (List.getElem?_eq_getElem hidx)
+              have hat := hha ar10 hwf1 (List.prefix_refl _) ho1 ho1
               have hlt1 : (homes0.val[idx]'hidx).2.val < ar10.nodes.val.length := hat.1
               have h13l := g13.1.length_le
               omega
@@ -4111,25 +4115,42 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               intro i nd hnd ch hch hne
               have hpre3 : ar30.nodes.val <+: ar.nodes.val := g34.1.trans (g4y.1.trans gyar.1)
               have hw := H.facts.1 i nd (BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpre3) hnd)
-              cases nd <;> simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch <;>
-                first | cases hch | (rcases hch with rfl | rfl <;> exact hw.1) | (rcases hch with rfl | rfl <;> exact hw.2) | (subst hch; exact hw)
+              cases nd <;> simp only [BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hch
+              · cases hch
+              · cases hch
+              · subst hch; exact hw
+              · subst hch; exact hw
+              · rcases hch with rfl | rfl
+                · exact hw.1
+                · exact hw.2
+              · rcases hch with rfl | rfl
+                · exact hw.1
+                · exact hw.2
+              · rcases hch with rfl | rfl
+                · exact hw.1
+                · exact hw.2
+              · rcases hch with rfl | rfl
+                · exact hw.1
+                · exact hw.2
+              · cases hch
             have nk0 := BeamcProofs.CertCheck.PendFresh.paired_results_noKid hwf3 hpr0 hge3 hnn
             have hnst0 : ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st00 flag0.val := by
-              have hpre3 : ar30.nodes.val <+: ar.nodes.val := g34.1.trans (g4y.1.trans gyar.1)
+              have g3ar : BeamcProofs.CertCheck.AddSound.Grows ar30 ar :=
+                BeamcProofs.CertCheck.LiveWalk.grows_trans g34 (BeamcProofs.CertCheck.LiveWalk.grows_trans g4y gyar)
               have hkp := BeamcProofs.CertCheck.InArenaWalk.startRun_kept hsr0 ⟨List.prefix_refl _, id⟩
-                (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hpre3 H.facts.2.2.1)
+                (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g3ar H.facts.2.2.1)
               have hf0 := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr0
               intro hs
-              rcases hs with ((⟨e', he', rfl⟩ | ⟨e', he', hx⟩ | ⟨e', he', rfl⟩ | ⟨e', he', rfl⟩ | ⟨t', ht', rfl⟩) | ⟨hne, rfl⟩)
+              rcases hs with ((⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨e', he', hx⟩ | ⟨t', ht', hx⟩) | ⟨hne, hx⟩)
               · have := hkp.1.1.2.1 e'.1 e'.2 ⟨e', he', rfl, rfl⟩; omega
-              · rcases hx with rfl | rfl
+              · rcases hx with hx | hx
                 · have := (hkp.1.2.1 e' he').1; omega
                 · have := (hkp.1.2.1 e' he').2; omega
               · rw [hf0.2.1] at he'; cases he'
               · rw [hf0.2.2] at he'; cases he'
               · have := hkp.1.2.2.2 t' ht'; omega
               · exact hne hkp.1.1.2.2
-            have ⟨est_step, -⟩ := barrier_at H.iter
+            obtain ⟨est_step, -⟩ := barrier_at H.iter
             have hba_walk : ∀ m z psz,
                 BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
                   (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
