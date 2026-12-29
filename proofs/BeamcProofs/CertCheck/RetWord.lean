@@ -327,8 +327,8 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
         have noB : arB.overflow = false := faB.2.2.1
         have hblB : arB.nodes.val.length ≤ 4294967295 := faB.2.2.2.1
         have pre : ar1.nodes.val <+: arB.nodes.val := ch.1.1.1
-        rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn'⟩
-        · obtain ⟨e', he', heq⟩ := hwr noB hblB
+        rcases hcar rfl e he with ⟨-, -, hwr⟩ | ⟨-, -, r, -, -, hn'⟩
+        · obtain ⟨e', he', heq, -⟩ := hwr noB hblB
           rw [← heq]
           exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
         · intro hey
@@ -410,8 +410,16 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have cov1 : Cov L ar1 st := cov.mono ⟨l1.1, l1.2.1⟩
   have hv' := BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hv
   have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨pB2, oB2⟩ fa
-  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hr
-  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hr'
+  have hrB : Has (wArena arB) stB r u.val := by
+    cases r with
+    | reg r => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rwa [← hregsB], h1, h2⟩
+    | ctx off => obtain ⟨e, he, h1, h2⟩ := hr; exact ⟨e, by rw [← hstB2]; exact he, h1, h2⟩
+  have hrB' : Has (wArena arB) stB r' u.val := by
+    cases r' with
+    | reg r => obtain ⟨e, he, h1, h2⟩ := hr'; exact ⟨e, by rwa [← hregsB], h1, h2⟩
+    | ctx off => obtain ⟨e, he, h1, h2⟩ := hr'; exact ⟨e, by rw [← hstB2]; exact he, h1, h2⟩
+  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB
+  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_old reads0 run faB ba1 hold cov1 hL hv' hrB'
   obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
