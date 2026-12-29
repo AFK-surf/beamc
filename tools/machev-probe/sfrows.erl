@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -416,6 +416,28 @@ bif_direct_rows13() ->
     MN = erlang:min(id(2), id(3)),
     MT = {maps:take(id(a), M0), maps:take(id(z), M0)},
     {bif_direct_rows13, E, MG, GE, MF, IMK, MS, MP, TS, MX, MN, MT}.
+
+bif_direct_rows14() ->
+    AD = id(2) + id(3),
+    ML = id(2) * id(3),
+    Fs = [fun() -> mul_tail(id(1) bsl 40000, id(1) bsl 20000) =:= (id(1) bsl 60000) end,
+          fun() -> mul_tail(id(ok), id(2)) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    Bothered = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    true = (Bothered =:= Alone),
+    _ = bothered(0),
+    NT = {not id(true), not id(false)},
+    SB = erlang:split_binary(id(<<"abcd">>), id(2)),
+    T = ets:new(sf_b14, [set]),
+    true = ets:insert(T, {a, 1}),
+    ET = ets:take(T, a),
+    true = ets:delete(T),
+    {bif_direct_rows14, AD, ML, NT, SB, ET}.
+
+mul_tail(A, B) -> try A * B catch error:R -> R end.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
