@@ -608,6 +608,9 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
     BeamcProofs.SsaSym.AllTy X.f us.val .Term ∧
     ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) ∧
     (pop = .HasMapFields → ∀ d ∈ ds.val, X.f.val_types.val[d.val]? = some .Bool)
+  /-- A primitive row's failure edge does not enter a handler landing (`handler_edge_unrelated`). -/
+  mapNc : ∀ ds pop us fl, ins = .Prim ds pop us fl →
+    BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
 
 /-- **The word `w` is operand `u`'s value `v`**: it represents `v`, or for a raw stack trace the tuple that `v` is in
 memory (EXC-RAW). -/
@@ -1906,7 +1909,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF hbz logZ p3 at1 frz hn runs
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hbn⟩ :=
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, hedge, s3, a2, hsym, nov2, hbn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
       ⟨⟨ds, pa, e, eins⟩, hkind, key, ps1, a3p, rr, w1p, ps2, ar4, flag, hkey, hpb, nov3, hlen, -, hpd, -, -, -, -, -, hara⟩
@@ -1935,7 +1938,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun ds' pop' us' fl' heq hmap => by
-              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
+              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
+            fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+              (by rintro ⟨_, _, _, _, _, h⟩; cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds pa e)),
           (fun nm => absurd rfl (nm ds pa e)),
@@ -2112,7 +2117,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
           fun ds' pop' us' fl' heq hmap => by
-            subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+            subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
+          fun _ _ _ _ heq => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+            (by rw [heq]; rintro ⟨_, _, _, _, _, h⟩; cases h)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun _ _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
@@ -2266,7 +2273,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   · -- a `CallBif` that the path says raised
     obtain ⟨z', t', a', hstep, hl, -⟩ := id hrais
     obtain ⟨psr, st1', -, hrow, frn, frv⟩ := raisedAt_step hstep hl
-    obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, -, hrow2, hins, huses, hsy, -, -, -, hsym, nov2, tk,
+    obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, -, hrow2, hins, huses, hsy, -, -, hedge, hsym, nov2, tk,
       hnil⟩ := raisedAt_exc h2 hrais
     rw [hrow] at hrow2
     have er := Result.ok_injective hrow2
@@ -2324,7 +2331,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun ds' pop' us' fl' heq hmap => by
-              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
+              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
+            fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+              (by rintro ⟨_, _, _, _, _, h⟩; cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds0 pa0 t')),
           (fun nm => absurd rfl (nm ds0 pa0 t')),

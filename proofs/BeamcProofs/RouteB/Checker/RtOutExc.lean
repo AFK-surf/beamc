@@ -4407,7 +4407,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   simp [target, hc]
                 · dsimp only [target] at hle
                   simp [hle, target]
-              | some _ => sorry
+              | some _ =>
+                have hnc := QM.nc
+                rw [hflM_eq] at hnc
+                simp only [BeamcProofs.SsaSym.Ext.NoCaughtEdge,
+                  BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure, Option.bind_some] at hnc
+                rw [hxt] at hnc; cases hnc
             have htr_j : eraseInternalEvents tr_j = [] := by
               dsimp only [tr_j, res_j]
               split

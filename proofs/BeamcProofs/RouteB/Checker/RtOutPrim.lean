@@ -298,6 +298,7 @@ structure SrcMapPrim (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (σ1 : Stat
     ∀ (j : Nat) u v, us.val[j]? = some u → vs[j]? = some v →
       WordIs (P.X g) u (heapView (P.X g).arch (P.X g).prog σt) (xWord mabi σt j) v
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs (P.X g).f
+  nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge (P.X g).f (P.X g).base (.Prim ds pop us fl)
 
 /-- **Both sides at a map primitive's call** (8/11/12/13, SAME-REQUEST). -/
 theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
@@ -419,7 +420,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       · exact .inr (.inr (.inr ⟨rfl, ep, l⟩))
       all_goals cases ep.symm.trans e
   refine ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, run, pk, stop, safe,
-    ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq⟩,
+    ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq, r.mapNc ds pop us fl rfl⟩,
     by rw [← hkus, ← klen]; exact hlen, hmap, hfl,
     r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp]), ?_⟩
   · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
@@ -687,7 +688,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
     rw [eσ] at Q
     have Q : SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl :=
-      ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.uniq⟩
+      ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.uniq, Q.nc⟩
     exact .inr (.inr ⟨a, code, n, immB, xs, ro, b, kb, sb, ds, pop, us, fl, B, Q, hlen, hmap, hfl, hmapOk.1, hmapOk.2.2⟩)
   obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, run', stop', safe, Q, -, hcase, -⟩ :=
     prim_pair R0 S hg H hcop (r.mem k.1 hin).al8 ha B
