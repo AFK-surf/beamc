@@ -578,18 +578,7 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
     apply BitVec.eq_of_toNat_eq
     simp only [BitVec.toNat_ofNat, BitVec.toNat_add]
     omega
-  refine ⟨by omega, by omega, fun k hk => ?_⟩
-  rw [hreg _ (by omega) (by omega)]
-  unfold BeamcProofs.Sim.Memory.words
-  rw [if_pos ⟨by omega, by omega⟩]
-  have hk' : k < (alloc.vec.Vec.deref want).val.length := by simpa [alloc.vec.Vec.deref] using hk
-  have hr := reads T hv hT ho
-    (fun x b hx hbo hsc m hm => by
-      have hm' : m < want.val.length := by simpa [alloc.vec.Vec.deref] using hm
-      rw [← haddr m]
-      exact spCtx x b hx hbo hsc ((ρ found.val).toNat + 8 * m) (by omega) (by omega))
-    M k hk'
-  rw [haddr k, hr]
+  rw [haddr, hr]
   simp [alloc.vec.Vec.deref]
 
 /-! ## The items' cells (`list_items`) -/

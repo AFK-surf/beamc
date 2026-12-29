@@ -150,7 +150,7 @@ theorem carry_ne {R : Reads} {lits : certcheck_word.Lits} {ar arA arB : Arena} {
     (nc : ∀ k, (wArena arB)[x]? ≠ some (.Csr k)) : ∀ e ∈ c.val, e.2.2.val ≠ x := by
   obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   rintro e he rfl
-  rcases hcar rfl e he with ⟨-, -, hwr, ad, -, -, w, hw, hv, -⟩ | ⟨-, -, r, -, -, hn⟩
+  rcases hcar rfl e he with ⟨-, -, hwr, ad, -, -, w, hw, hv, -⟩ | ⟨-, -, ⟨r, -, -, hn⟩, -⟩
   · rcases new with ns | ⟨k, hk⟩
     · obtain ⟨e', he', heq⟩ := hwr noB
       exact ns (.inr (.inl ⟨e', he', .inr (by rw [heq])⟩))
