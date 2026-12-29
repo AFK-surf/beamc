@@ -1940,9 +1940,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     have hu_lt : u.val < X.f.val_types.val.length := (List.getElem?_eq_some_iff.mp hty_u).1
     have hne : u ≠ ssa_sym.sym.NONE := by
       intro heq
-      have := named ci.val hc_lt u.val ⟨l, lane, hmem_loc, by
-        cases lane <;> simp [BeamcProofs.CertCheck.StartCoh.Named]⟩
-      exact this (by rw [heq]; rfl)
+      exact named ci.val hc_lt u.val ⟨l, lane, u, hmem_loc, rfl⟩ (by rw [heq])
     have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
       rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
     have hrd_u : rd.val[u.val]? = some true :=
