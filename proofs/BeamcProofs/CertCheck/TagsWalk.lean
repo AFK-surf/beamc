@@ -678,7 +678,6 @@ private theorem apply_src_projs_tags {ar ar' : Arena} {st st' : MState}
       (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) ?_ ?_ _ _ trivial hw
     · intro i i' _ step
       unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
-      dsimp only at step
       split at step
       · peel_bind step as i1
         peel_bind step as p
@@ -690,7 +689,6 @@ private theorem apply_src_projs_tags {ar ar' : Arena} {st st' : MState}
       · cases Result.ok_injective step
     · intro i r _ step
       unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
-      dsimp only at step
       split at step
       · peel_bind step as i1
         peel_bind step as p with hp
@@ -770,7 +768,7 @@ private theorem apply_src_projs_tags {ar ar' : Arena} {st st' : MState}
           peel_bind hbr as v6 with hv6
           have e3 := Result.ok_injective hbr
           simp only [Prod.mk.injEq] at e3
-          obtain ⟨rfl, rfl, rfl⟩ := e3
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
           have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
           have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
           have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint

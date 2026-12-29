@@ -225,7 +225,7 @@ theorem apply_src_projs_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
       (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) (fun _ _ _ _ => trivial) ?_ _ _ trivial hw
     intro i r _ step
-    unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step; dsimp only at step
+    unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
     split at step
     · obtain ⟨i1, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨p1, p2⟩, hp, step⟩ := (bind_eq_ok _ _ _).mp step

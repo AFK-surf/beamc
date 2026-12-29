@@ -56,7 +56,7 @@ theorem apply_src_projs_cov {L : Nat → Prop} {ar ar' : BeamcCore.Opt.ssa_sym.s
     refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
       (fun r => r = ssa_sym.sym.NONE ∨ ∃ p ∈ ws.val, p.2 = r) (fun _ _ _ _ => trivial) ?_ _ _ trivial hw
     intro i r _ step
-    unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step; dsimp only at step
+    unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
     split at step
     · obtain ⟨i1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨⟨p1, p2⟩, hp, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
@@ -169,7 +169,7 @@ theorem apply_src_projs_cov {L : Nat → Prop} {ar ar' : BeamcCore.Opt.ssa_sym.s
           obtain ⟨⟨l, a4⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
           peel_bind hbr as v6 with hv6
           have e3 := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e3
-          obtain ⟨rfl, rfl, rfl⟩ := e3
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := e3
           have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
           have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
           have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
