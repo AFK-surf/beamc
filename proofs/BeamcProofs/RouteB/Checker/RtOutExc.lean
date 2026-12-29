@@ -4223,10 +4223,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hmem_ps1 : { step := step', op := op', imm := imm', args := args', results := res', epoch := st'.epoch } ∈ ps1'.bars.val := by
                   rw [hbars1]; exact List.mem_append_right _ (List.mem_singleton_self _)
                 have hmem_psT := hbu _ hmem_ps1
-                obtain ⟨_, _, crun⟩ := H.path.2.2.1
+                obtain ⟨tr_ct, _, crun⟩ := H.path.2.2.1
                 have c0 : BeamcProofs.CertCheck.CutWalk.CurRun ((P.X g).segs.val[ci.val]'H.hs)
                     (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
-                    { step := 0#u32, choice := 0#u32 } _ := by
+                    { step := 0#u32, choice := 0#u32 } tr_ct := by
                   unfold BeamcProofs.CertCheck.CutWalk.CurRun
                   simpa [BeamcProofs.Ssa.deref_val] using crun
                 have hB := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk
