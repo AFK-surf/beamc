@@ -1771,6 +1771,73 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
             simp at hfalse
   · ok_inj hbody; subst hbody; simp at hrest
 
+/-- Step `FullSsa` through the first `m` open instructions of block `b` (all `TupleGet`,
+`ConsHead`, `ConsTail`, or `Line`), returning the trace `σs` of intermediate states and exact
+semantics of every instruction `j < m`. -/
+private theorem step_open_prefix {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb)
+    {m : Nat} {σ0 : State World}
+    (hopen : ∀ j < m, ∃ ins, sb.instrs.val[j]? = some ins ∧
+      certcheck_mach.path_check.row_closes_proj ins = ok false)
+    (hmod : σ0.currentModule = X.m)
+    (hpc : σ0.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b)
+    (hsafe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ0) :
+    ∃ (σs : Nat → State World),
+      σs 0 = σ0 ∧
+      (∀ j ≤ m, (σs j).currentModule = X.m ∧
+        (σs j).frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + j ∧
+        BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) (σs j)) ∧
+      (∀ j < m, ∀ ins, sb.instrs.val[j]? = some ins →
+        match ins with
+        | .TupleGet dst tuple idx =>
+          ∃ (es : List BeamcProofs.Spec.FullVal) (hlt : idx.val < es.length),
+            (σs j).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry tuple) = some (.tuple es) ∧
+            (σs (j + 1)).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst) = some es[idx.val] ∧
+            ∀ r, r ≠ BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst →
+              (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .ConsHead dst list =>
+          ∃ hd tl, (σs j).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry list) = some (.cons hd tl) ∧
+            (σs (j + 1)).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst) = some hd ∧
+            ∀ r, r ≠ BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst →
+              (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .ConsTail dst list =>
+          ∃ hd tl, (σs j).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry list) = some (.cons hd tl) ∧
+            (σs (j + 1)).frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst) = some tl ∧
+            ∀ r, r ≠ BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst →
+              (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | .Line _ => ∀ r, (σs (j + 1)).frame.regs r = (σs j).frame.regs r
+        | _ => False) := by
+  induction m with
+  | zero =>
+    exact ⟨fun _ => σ0, rfl, fun j hj => by
+      have : j = 0 := Nat.eq_zero_of_le_zero hj
+      subst this; exact ⟨hmod, by simpa using hpc, hsafe⟩,
+      fun _ hj => absurd hj (Nat.not_lt_zero _)⟩
+  | succ m' ih =>
+    obtain ⟨σs, h0, hst, hsem⟩ := ih (fun j hj => hopen j (Nat.lt_succ_of_lt hj))
+    obtain ⟨ins, hins, hpure⟩ := hopen m' (Nat.lt_succ_self m')
+    obtain ⟨hm', hp', hs'⟩ := hst m' (Nat.le_refl m')
+    obtain ⟨tr, σnext, _, hmN, hpN, hsN, hpost⟩ := pure_instr_step rows hb hins hpure hm' hp' hs'
+    let σs' : Nat → State World := fun j => if j = m' + 1 then σnext else σs j
+    refine ⟨σs', by simp [σs', h0], fun j hj => ?_, fun j hj ins' hins' => ?_⟩
+    · by_cases heq : j = m' + 1
+      · subst heq; simp [σs', hmN, hpN, hsN]
+      · simp [σs', heq]; exact hst j (by omega)
+    · by_cases heq : j = m'
+      · subst heq
+        rw [hins] at hins'; cases hins'
+        have h1 : σs' m' = σs m' := by simp [σs']
+        have h2 : σs' (m' + 1) = σnext := by simp [σs']
+        rw [h1, h2]
+        have hpure_c := BeamcProofs.CertCheck.SrcProjSound.row_closes_proj_false_pure hpure
+        cases ins <;> simp_all
+      · have hjlt : j < m' := by omega
+        have h1 : σs' j = σs j := by simp [σs', show j ≠ m' + 1 by omega]
+        have h2 : σs' (j + 1) = σs (j + 1) := by simp [σs', show j + 1 ≠ m' + 1 by omega]
+        rw [h1, h2]
+        exact hsem j hjlt ins' hins'
+
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
