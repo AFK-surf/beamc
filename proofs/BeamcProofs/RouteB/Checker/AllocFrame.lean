@@ -21,9 +21,9 @@ abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 
 /-! ## The writes of one allocation -/
 
-theorem gt_alloc_at_loop1_loop0 {ar : Arena} {h : Std.U32} {o : Std.I64} {n : Std.Usize} {ok1 : Bool}
+theorem gt_alloc_at_loop1_loop0 {ar : Arena} {sLo sHi : Std.I64} {h : Std.U32} {o : Std.I64} {n : Std.Usize} {ok1 : Bool}
     {a : Std.U32} {w : Std.U8} {k : Std.Usize} :
-    GT ar (certcheck_mach.path_check.alloc_at_loop1_loop0 ar h o n ok1 a w k) (fun x => x.1) := by
+    GT ar (certcheck_mach.path_check.alloc_at_loop1_loop0 ar sLo sHi h o n ok1 a w k) (fun x => x.1) := by
   unfold certcheck_mach.path_check.alloc_at_loop1_loop0
   refine gt_loop (ga := fun (x : Arena × Bool × Std.Usize) => x.1)
     (gb := fun (y : Arena × Bool) => y.1) _ ?_ (ar, ok1, k)
@@ -33,10 +33,10 @@ theorem gt_alloc_at_loop1_loop0 {ar : Arena} {h : Std.U32} {o : Std.I64} {n : St
   kcrawl
 
 set_option maxHeartbeats 1000000 in
-theorem gt_alloc_at_loop1 {ar : Arena} {v : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)} {h : Std.U32}
+theorem gt_alloc_at_loop1 {ar : Arena} {v : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)} {sLo sHi : Std.I64} {h : Std.U32}
     {o : Std.I64} {want : Slice Std.U32} {n : Std.Usize} {size : Std.I64} {first : Std.Usize}
     {seen : alloc.vec.Vec Bool} {ok1 : Bool} {i : Std.Usize} :
-    GT ar (certcheck_mach.path_check.alloc_at_loop1 ar v h o want n size first seen ok1 i) (fun x => x.1) := by
+    GT ar (certcheck_mach.path_check.alloc_at_loop1 ar v sLo sHi h o want n size first seen ok1 i) (fun x => x.1) := by
   have j0 := @gt_alloc_at_loop1_loop0
   unfold certcheck_mach.path_check.alloc_at_loop1
   refine gt_loop (ga := fun (x : Arena × alloc.vec.Vec Bool × Bool × Std.Usize) => x.1)
@@ -56,10 +56,10 @@ theorem gt_alloc_at {ar : Arena} {ps : certcheck_mach.path_check.P} {h : Std.U32
 /-! ## The search for the allocation -/
 
 set_option maxHeartbeats 1000000 in
-theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11 v12 v13 v14}
+theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14}
     {work : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {c : Std.Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8
-      v9 v10 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
+      v9 v10 i8 i9 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
   have j0 := @gt_alloc_at
   unfold certcheck_mach.path_check.alloc_word_loop0
   refine gt_loop (ga := fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => x.1)
@@ -70,10 +70,10 @@ theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5
   kcrawl
 
 set_option maxHeartbeats 1000000 in
-theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11 v12 v13 v14}
+theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14}
     {work : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {c : Std.Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8
-      v9 v10 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
+      v9 v10 i8 i9 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
   have j0 := @gt_alloc_at
   unfold certcheck_mach.path_check.alloc_word_loop1
   refine gt_loop (ga := fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => x.1)

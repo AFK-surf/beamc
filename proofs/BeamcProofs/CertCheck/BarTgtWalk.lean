@@ -123,7 +123,7 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vals⟩
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, isLo, isHi, v10a, vmv, vps, vsd, vals⟩
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩
   change (Std.bind _ _) = _ at h

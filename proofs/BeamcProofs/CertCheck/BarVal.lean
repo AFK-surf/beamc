@@ -59,6 +59,8 @@ structure RecAt (psT : certcheck_mach.path_check.P) (st : certcheck_mach.MState)
   alive : ∀ alv, certcheck_mach.path_check.alive_at q st.epoch = ok alv →
     certcheck_mach.path_check.alive_at psT st.epoch = ok alv
   gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ q.gc_epochs.val
+  slo : q.stack_lo = st.stack_lo
+  shi : q.stack_hi = st.stack_hi
 
 /-- **A src walk's record at a barrier.** -/
 theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -89,7 +91,7 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
   have hqm : q.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hq
   have hqp : q.past = psS0.past := congrArg (fun x => x.2.2.2.2.2.2.2.1) hq
-  have hqs : q.seed = psS0.seed := congrArg (fun x => x.2.2.2.2.2.2.2.2) hq
+  have hqs : q.seed = psS0.seed := congrArg (fun x => x.2.2.2.2.2.2.2.2.1) hq
   -- the record at the barrier is the last stop's
   have k0 : BeamcProofs.CertCheck.TagsWalk.RecEq y.2.1 st := by
     rcases iter_rec R hi (.inr fun k hk => by cases hk) with ⟨k, -⟩ | ⟨-, e⟩
@@ -103,8 +105,18 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     · exact (later_of_collected c he2).1
   obtain ⟨le2, ⟨nm, em, fm⟩, -⟩ := l1.trans lat
   obtain ⟨le3, -, np, ep, fp⟩ := lat
+  have hstW : st.stack_lo = X.abi.stack_lo ∧ st.stack_hi = X.abi.stack_hi := by
+    have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .Barrier step op imm args, false) psT lits := by
+      unfold TgtAt at ht ⊢
+      obtain ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+      exact ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, .iter hw hi⟩
+    exact BeamcProofs.CertCheck.HomesStart.window_tgtAt R hz (.inr fun k hk => by cases hk)
+  have hqW : q.stack_lo = X.abi.stack_lo ∧ q.stack_hi = X.abi.stack_hi := by
+    have hps := srcStart_stack hs
+    exact ⟨(congrArg (fun x => x.2.2.2.2.2.2.2.2.2.1) hq).trans hps.1,
+      (congrArg (fun x => x.2.2.2.2.2.2.2.2.2.2) hq).trans hps.2⟩
   refine ⟨fun m hm hle => ?_, fun p hp he => ?_, ?_, by rw [hqs]; exact srcStart_seed hs, hlits.1, hlits.2.2,
-    gcs_sub R ht hy hs (congrArg Prod.fst hq)⟩
+    gcs_sub R ht hy hs (congrArg Prod.fst hq), hqW.1.trans hstW.1.symm, hqW.2.trans hstW.2.symm⟩
   · rw [hqm, mE, em] at hm
     rcases List.mem_append.mp hm with hm | hm
     · exact hm
@@ -144,7 +156,7 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
 /-- `RecAt` as `epochAt_of` asks it. -/
 theorem RecAt.of {psT q : certcheck_mach.path_check.P} {st : certcheck_mach.MState} (h : RecAt psT st q) :
     BeamcProofs.CertCheck.MovedWords.RecOf psT st q :=
-  ⟨h.lits, h.alive, fun e => absurd h.later (by rw [e]; exact Nat.lt_irrefl _), fun _ => h.closed, h.gcs⟩
+  ⟨h.lits, h.alive, fun e => absurd h.later (by rw [e]; exact Nat.lt_irrefl _), fun _ => h.closed, h.gcs, h.slo, h.shi⟩
 
 /-- **The heap register at a stop of the target walk**: in its arena, above the epoch's allocation base, the ABI's. -/
 theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -262,7 +274,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     obtain ⟨M, hM, -⟩ := hc.hm.mem
     obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
       ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
-      (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
+      (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old spE ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd
       fF.1.2.2.2.1 hEw (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) rc.moved

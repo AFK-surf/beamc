@@ -121,7 +121,15 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     have k2 := (BeamcProofs.CertCheck.TagsWalk.step_facts cs).2.1
     simp only at k1 k2
     rw [e1, hmv, ← k1, k2]
+  have hstW : st.stack_lo = X.abi.stack_lo ∧ st.stack_hi = X.abi.stack_hi := by
+    have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .End stp e, false) psT lits := by
+      unfold TgtAt at ht ⊢
+      obtain ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+      exact ⟨hpc', hpx', hsg', w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, .iter hw hi⟩
+    exact BeamcProofs.CertCheck.HomesStart.window_tgtAt R hz (.inr fun k hk => by cases hk)
+  have hpsS := srcStart_stack hs
   obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog hh
+    (hpsS.1.trans hstW.1.symm) (hpsS.2.trans hstW.2.symm)
     (srcStart_seed hs) coh4 fa0 pre0 fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2.1
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr

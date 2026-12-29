@@ -78,7 +78,7 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       (ar4, stM, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br tr al) n
+      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) n
       (arE, stE, curE, .End stp e, false) psE
 
 /-- **The segment end the target walk of path `pi` stops at.** -/
@@ -315,7 +315,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                   v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch
                   ps1.bifs ps1.mem ps1.heap ps1.heap0 ps1.room ps1.bar_res ps1.decided ps1.term_res ps1.gc_epochs
-                  ps1.alive ps1.moved ps1.past ps1.seed ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
+                  ps1.stack_lo ps1.stack_hi ps1.alive ps1.moved ps1.past ps1.seed ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
             EdgeCheck X pi ci ar0 w0 (.Edge block args) ar8 ps1 t a' := by
           intro k1 h3 hk
           rw [hk] at h3
