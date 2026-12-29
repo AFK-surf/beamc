@@ -1500,7 +1500,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       simp [BeamcProofs.SsaSym.Ext.absArena, hw3, BeamcProofs.SsaSym.Ext.absNode]] at hd
     exact hd
   have hne_pairs := pairs_ne_none_of_accepted hacc hpx
-  obtain ⟨alP, nP, hout, hal_pref⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec_prefix hsp hne_pairs
+  obtain ⟨nP, hout⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec hsp hne_pairs
   have hEsC := hC.2.2.2.2.2.2.2.2.2 ar0 w0 w1 ar3 st env rd lits (hci ▸ hsr) fa3
   obtain ⟨_, EsC, _, _, _, _, _, _, hET, hEL, hSN, -⟩ := hEsC
   have S := stat EsC hET hEL hSN
