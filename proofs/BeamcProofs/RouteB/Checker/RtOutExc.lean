@@ -2477,7 +2477,8 @@ private theorem paired_results_fst_nodup
             simp only [ControlFlow.cont.injEq] at e2
             subst e2
             have hi2_val : i2.val = i.val + 1 := by
-              have := UScalar.add_ok hi2; simpa using this
+              have := UScalar.add_equiv i 1#usize
+              rw [hi2] at this; simp at this; exact this.2.1
             rcases r with o | _
             · obtain ⟨v, hpush, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
               have e3 := Result.ok_injective hm
@@ -2492,20 +2493,21 @@ private theorem paired_results_fst_nodup
                 refine ⟨?_, ?_⟩
                 · rw [List.map_append, List.map_singleton, List.nodup_append]
                   refine ⟨hno, List.nodup_singleton _, fun a ha b hb => ?_⟩
-                  simp only [List.mem_singleton] at hb; subst hb
+                  simp only [List.mem_singleton] at hb
                   obtain ⟨e0, he0, rfl⟩ := List.mem_map.mp ha
                   obtain ⟨k, hk, ss0, hpk⟩ := hpre e0 he0
                   intro heq_ts
                   have hpw := List.pairwise_iff_getElem.mp hnd
-                  have hkl : k < (px.pairs.val.map Prod.fst).length := by simp; omega
-                  have hil : i.val < (px.pairs.val.map Prod.fst).length := by simp; omega
+                  have hklt : k < px.pairs.val.length := (List.getElem?_eq_some_iff.mp hpk).1
+                  have hkl : k < (px.pairs.val.map Prod.fst).length := by simp; exact hklt
+                  have hil : i.val < (px.pairs.val.map Prod.fst).length := by simp; exact hlt
                   have hne := hpw k i.val hkl hil hk
                   simp only [List.getElem_map] at hne
-                  have hk_eq : (px.pairs.val[k]'(by omega)).1 = e0.1 := by
+                  have hk_eq : (px.pairs.val[k]'hklt).1 = e0.1 := by
                     have := (List.getElem?_eq_some_iff.mp hpk).2
                     exact congrArg Prod.fst this
                   have hi_eq : (px.pairs.val[i.val]'hlt).1 = ts := congrArg Prod.fst eq
-                  exact hne (hk_eq.trans (heq_ts.trans hi_eq.symm))
+                  exact hne (hk_eq.trans (heq_ts.trans (hb.trans hi_eq.symm)))
                 · intro e he
                   rcases List.mem_append.mp he with he | he
                   · obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
@@ -2536,14 +2538,14 @@ private theorem paired_results_fst_nodup
             simp only [ControlFlow.done.injEq] at e2
             subst e2
             exact ⟨hno, fun e he => by
-              obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
-              exact ⟨k, by omega, ss0, hpk⟩⟩
+              obtain ⟨k, -, ss0, hpk⟩ := hpre e he
+              exact ⟨k, (List.getElem?_eq_some_iff.mp hpk).1, ss0, hpk⟩⟩
         · have e2 := Result.ok_injective step
           simp only [ControlFlow.done.injEq] at e2
           subst e2
           exact ⟨hno, fun e he => by
-            obtain ⟨k, hk, ss0, hpk⟩ := hpre e he
-            exact ⟨k, by omega, ss0, hpk⟩⟩
+            obtain ⟨k, -, ss0, hpk⟩ := hpre e he
+            exact ⟨k, (List.getElem?_eq_some_iff.mp hpk).1, ss0, hpk⟩⟩
     exact inv.1
   · simp at h
 
