@@ -1557,7 +1557,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
   have onlyP : OnlyPlaces (wArena ar) (fun p => ∃ r ∈ rets, p = .reg r) stp.writes.val := by
     intro w hw hne
     obtain ⟨r, hr, hloc⟩ := onlyR w hw hne
-    exact ⟨.reg r.val, ⟨r, hr, rfl⟩, by rw [hloc]; rfl⟩
+    exact ⟨.reg r.val, ⟨r, hr, rfl⟩, ⟨r, hloc, rfl⟩⟩
   obtain ⟨fz, mv, h⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
