@@ -686,18 +686,20 @@ theorem newEpoch_keys {s s' : MState} (h : certcheck_mach.new_epoch s = ok s') :
 set_option maxHeartbeats 3000000 in
 /-- **Loop 0 of `gc_boundary` moves along `KS`** (a substitution per root slot, then reads). -/
 theorem ks_gcLoop0 (P : Nat → Prop) (R : Reads) {ep : U32} {rs : alloc.vec.Vec (U32 × U8)}
-    {ar ar1 : Arena} {st st1 : MState} {ok0 ok1 : Bool} {c0 carry : alloc.vec.Vec (U32 × U8 × U32)}
-    {i0 : Usize}
-    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok0 c0 rs i0 = ok (ar1, st1, ok1, carry)) :
+    {ar ar1 : Arena} {st st1 : MState} {ok0 ok1 : Bool}
+    {c0 u0 carry uncarried : alloc.vec.Vec (U32 × U8 × U32)} {i0 : Usize}
+    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok0 c0 u0 rs i0 =
+      ok (ar1, st1, ok1, carry, uncarried)) :
     KS P (ar, st) (ar1, st1) := by
   unfold certcheck_mach.gc_boundary_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) × Usize =>
-      KS P (ar, st) (x.1, x.2.1))
-    (fun y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) => KS P (ar, st) (y.1, y.2.1))
+    (fun x : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32) × Usize => KS P (ar, st) (x.1, x.2.1))
+    (fun y : Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32) => KS P (ar, st) (y.1, y.2.1))
     ?cont ?done _ _ (ks_refl P _) h
   case done =>
-    rintro ⟨ar', st', o, c, i⟩ y ch step
+    rintro ⟨ar', st', o, c, u, i⟩ y ch step
     unfold certcheck_mach.gc_boundary_loop0.body at step
     try dsimp only at step ch
     split at step
@@ -710,14 +712,14 @@ theorem ks_gcLoop0 (P : Nat → Prop) (R : Reads) {ep : U32} {rs : alloc.vec.Vec
       · okc step; exact ch
     · okc step; exact ch
   case cont =>
-    rintro ⟨ar', st', o, c, i⟩ ⟨ar'', st'', o', c', i'⟩ ch step
+    rintro ⟨ar', st', o, c, u, i⟩ ⟨ar'', st'', o', c', u', i'⟩ ch step
     unfold certcheck_mach.gc_boundary_loop0.body at step
     try dsimp only at step ch
     split at step
     · split at step
       · obtain ⟨⟨addr, w⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨a, ar1, st1⟩, hs, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨ar2, st2, ok2, carry1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar2, st2, ok2, carry1, unc1⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -726,14 +728,14 @@ theorem ks_gcLoop0 (P : Nat → Prop) (R : Reads) {ep : U32} {rs : alloc.vec.Vec
         split at hb
         · okc hb; exact k1
         · obtain ⟨b, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-          obtain ⟨⟨a1, b1, v⟩, hab, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨⟨a1, b1, v, vu⟩, hab, hb⟩ := (bind_eq_ok _ _ _).mp hb
           okc hb
           refine ks_trans k1 (ks_same ?_ rfl rfl)
           split at hab
           · try obtain ⟨_, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
             split at hab
             · obtain ⟨⟨v1, ar3⟩, hr, hab⟩ := (bind_eq_ok _ _ _).mp hab
-              obtain ⟨⟨b2, v2⟩, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
+              obtain ⟨⟨b2, v2, vu2⟩, -, hab⟩ := (bind_eq_ok _ _ _).mp hab
               okc hab
               have g := BeamcProofs.CertCheck.ApplyGcMem.mem_read_grows hr
               exact ⟨g.1, g.2⟩
@@ -757,8 +759,9 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
     obtain ⟨-, rfl, rfl⟩ := e
     exact ks_refl P _
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
-    (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
+    (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
+      alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
     (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, -, h⟩ :=
@@ -778,13 +781,22 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
-  have e2 : ar2 = ar3 ∧ st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } := by
-    split at h <;>
+  have e2 : (ar3.nodes.val <+: ar2.nodes.val ∧ (ar3.overflow = true → ar2.overflow = true)) ∧
+      ∃ Mv2, st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv2, past := Pa } := by
+    split at h
+    · obtain ⟨⟨ar4, st4, c4⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨fg4, ⟨Mv2, -, -, rfl, -, -, -, -⟩, -⟩ :=
+        BeamcProofs.CertCheck.ApplyGcMem.carry_moved_root_slots_spec hcm
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl⟩ := e
+      exact ⟨⟨fg4.1, fg4.2.1⟩, Mv2, rfl⟩
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
-      exact ⟨e.2.1.symm, e.2.2.symm⟩
-  obtain ⟨rfl, rfl⟩ := e2
-  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } q y →
+      obtain ⟨-, rfl, rfl⟩ := e
+      exact ⟨⟨List.prefix_refl _, id⟩, Mv, rfl⟩
+  obtain ⟨g34, Mv2, rfl⟩ := e2
+  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv2, past := Pa } q y →
       ∃ y', RegHolds st1 q y' := by
     intro q y hq
     obtain ⟨e, he, h1, -⟩ := hq
@@ -793,7 +805,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
     have hj1 : j < st1.regs.val.length := by rw [← hlen]; exact hj
     have e1 := (hreg j hj1 hj).1
     exact ⟨_, st1.regs.val[j], List.getElem_mem hj1, by rw [← e1]; exact h1, rfl⟩
-  exact ks_trans k0 ⟨⟨g1.1.trans fg.1, fun hh => fg.2.1 (g1.2 hh)⟩,
+  exact ks_trans k0 ⟨⟨(g1.1.trans fg.1).trans g34.1, fun hh => g34.2 (fg.2.1 (g1.2 hh))⟩,
     fun _ s => sIn_of (st := st1) rfl (fun q y hq => .inr (keys q y hq)) s, rfl⟩
 
 set_option maxHeartbeats 3000000 in

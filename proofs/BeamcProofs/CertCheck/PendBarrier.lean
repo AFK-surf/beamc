@@ -80,7 +80,7 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
       exact rl_fresh hk T' g no sm wf
   · refine ⟨fun T' g no sm wf => ?_, fun T' g no sm wf => ?_⟩ <;>
       (have no1 := ovf_of_grows (grows_trans g2 g) no)
-    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx
+    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
       · exact rl_spTerm hr.1.2 T' (grows_trans g2 g) no sm wf
       · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
         exact rl_spTerm (homes no1 r' _ hm) T' (grows_trans g2 g) no sm wf
@@ -109,7 +109,8 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
           rw [lift_get hw] at hv
           simp [hnv y w hy1 hw] at hv
         exact rl_noVal hcx.2.2.2.2.1 hcx.2.2.2.2.2.1 T' g no sm wf
-    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx
+      · exact rl_spTerm hsp T' (grows_trans g2 g) no sm wf
+    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx | ⟨-, -, -, -, hfr⟩
       · obtain ⟨e', he', eq⟩ := hr.2.2.1 no1
         rw [← eq]
         exact c1 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
@@ -117,6 +118,8 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
       · obtain ⟨e', he', eq⟩ := hcx.2.2.2.1 no1
         rw [← eq]
         exact c1 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
+      · obtain ⟨-, -, f, hf⟩ := hfr (ovf_of_grows g no)
+        exact rl_fresh hf T' g no sm wf
   · exact (c1 _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   · exact (c1 _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
 

@@ -94,7 +94,7 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
     intro e he
     refine ⟨fun T' g no sm wf => ?_, fun T' g no sm wf => ?_⟩ <;>
       (have no1 := ovf_of_grows (grows_trans g2 g) no)
-    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx
+    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
       · exact rl_spTerm hr.1.2 T' (grows_trans g2 g) no sm wf
       · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
         exact rl_spTerm (homes no1 r' _ hm) T' (grows_trans g2 g) no sm wf
@@ -123,7 +123,8 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
           rw [lift_get hw] at hv
           simp [hnv y w hy1 hw] at hv
         exact rl_noVal hcx.2.2.2.2.1 hcx.2.2.2.2.2.1 T' g no sm wf
-    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx
+      · exact rl_spTerm hsp T' (grows_trans g2 g) no sm wf
+    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx | ⟨-, -, -, -, hfr⟩
       · obtain ⟨e', he', eq⟩ := hr.2.2.1 no1
         rw [← eq]
         exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
@@ -131,6 +132,8 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
       · obtain ⟨e', he', eq⟩ := hcx.2.2.2.1 no1
         rw [← eq]
         exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
+      · obtain ⟨-, -, f, hf⟩ := hfr (ovf_of_grows g no)
+        exact rl_fresh hf T' g no sm wf
   have tag : ∀ e ∈ G.val, RL L ar2 e.1.val := fun e he =>
     (c _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   have trm : ∀ t ∈ T.val, RL L ar2 t.val := fun t ht =>
