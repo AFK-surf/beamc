@@ -995,17 +995,17 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     | none => simp [hvt] at lowered
     | some t =>
       cases t <;> simp [hvt] at lowered
-      · cases lowered
-        exact step_prim1 .move [.constant (.int n.val)] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
-      · cases lowered
-        exact step_prim1 .move [.constant (.i64 (Int64.ofInt n.val))] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
-      · split at lowered
-        · cases lowered
-          exact step_prim1 .move [.constant (.bool false)] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
-        · split at lowered
-          · cases lowered
-            exact step_prim1 .move [.constant (.bool true)] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
-          · cases lowered
+      all_goals
+        first
+        | (cases lowered
+           exact step_prim1 .move _ dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h))
+        | (by_cases h0 : n.val = 0
+           · simp [h0] at lowered; cases lowered
+             exact step_prim1 .move [.constant (.bool false)] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
+           · by_cases h1 : n.val = 1
+             · simp [h0, h1] at lowered; cases lowered
+               exact step_prim1 .move [.constant (.bool true)] dst hcode (by intro vs exc proc tr h; cases vs with | nil => cases h | cons a xs => cases xs <;> cases h)
+             · simp [h0, h1] at lowered)
   | ConstAtom dst a =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
@@ -1074,15 +1074,18 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     unfold_c2f operation at lowered
     unfold_c2f valueType at lowered
     split at lowered
-    · simp only [Option.map_eq_some_iff] at lowered
-      obtain ⟨op, hop, rfl⟩ := lowered
-      exact step_prim1 op _ dst hcode (by
-        intro vs exc proc tr h
-        cases hvt : X.f.val_types.val[dst.val]? with
-        | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hop
-        | some t =>
-          cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hop
-          all_goals subst hop; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
+    · cases hcmp : BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison true X.f.val_types.val[dst.val]? with
+      | none => simp [hcmp] at lowered
+      | some op =>
+        simp [hcmp] at lowered
+        cases lowered
+        exact step_prim1 op _ dst hcode (by
+          intro vs exc proc tr h
+          cases hvt : X.f.val_types.val[dst.val]? with
+          | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
+          | some t =>
+            cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
+            all_goals subst hcmp; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
     · cases lowered
   | CmpLt dst lhs rhs =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -1092,15 +1095,18 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
     unfold_c2f operation at lowered
     unfold_c2f valueType at lowered
     split at lowered
-    · simp only [Option.map_eq_some_iff] at lowered
-      obtain ⟨op, hop, rfl⟩ := lowered
-      exact step_prim1 op _ dst hcode (by
-        intro vs exc proc tr h
-        cases hvt : X.f.val_types.val[dst.val]? with
-        | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hop
-        | some t =>
-          cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hop
-          all_goals subst hop; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
+    · cases hcmp : BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison false X.f.val_types.val[dst.val]? with
+      | none => simp [hcmp] at lowered
+      | some op =>
+        simp [hcmp] at lowered
+        cases lowered
+        exact step_prim1 op _ dst hcode (by
+          intro vs exc proc tr h
+          cases hvt : X.f.val_types.val[dst.val]? with
+          | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
+          | some t =>
+            cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
+            all_goals subst hcmp; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
     · cases lowered
   | MakeTuple dst args _ =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -1147,7 +1153,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
         simp [hf] at lowered
         split at lowered
         · cases lowered
-          exact step_prim1 _ _ dst hcode (by intro vs exc proc tr h; cases h)
+          exact step_prim1 (.makeFun (.local callee.mod_atom.val (X.link.closureKey callee.mod_atom.val id.val) fe.signature.arity)) _ dst hcode (by intro vs exc proc tr h; cases h)
         · cases lowered
   | UnboxI64 _ _ _ => cases hpure_c
   | Add _ _ _ _ => cases hpure_c
