@@ -178,7 +178,7 @@ theorem inArena_barParts (R : Reads) {s : opt_verify.seg.Segment} {ar ar1 arB : 
     · rcases hTnk t h with ht0 | ⟨e0, he0, rfl⟩ | ⟨c0, hc0, rfl⟩
       · exact bA.trm t ht0
       · exact bA.reg e0 he0
-      · rcases BeamcProofs.CertCheck.PendBarrier.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, rfl, rfl⟩
+      · rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, rfl, rfl⟩
         · obtain ⟨_, _, _, _, _, _, rfl, -, ch, -, -, -, g12, -⟩ := out
           exact lt_of_lt_of_le (BeamcProofs.CertCheck.Walk.belowM_mono ch.1 ia1.2.1 c0 hc0).2 g12.1.length_le
         · exact (ia1.2.1 c0 hc0).2
