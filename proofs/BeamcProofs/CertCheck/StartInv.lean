@@ -1078,14 +1078,24 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       | none => simp [hcmp] at lowered
       | some op =>
         simp [hcmp] at lowered
-        cases lowered
+        rw [← Option.some.inj lowered] at hcode
         exact step_prim1 op _ dst hcode (by
           intro vs exc proc tr h
           cases hvt : X.f.val_types.val[dst.val]? with
           | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
           | some t =>
             cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
-            all_goals subst hcmp; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
+            all_goals
+              subst hcmp
+              cases vs with
+              | nil => cases h
+              | cons x xs =>
+                cases xs with
+                | nil => cases x <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h
+                | cons y ys =>
+                  cases ys with
+                  | nil => cases x <;> cases y <;> cases h
+                  | cons _ _ => cases x <;> cases y <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h)
     · cases lowered
   | CmpLt dst lhs rhs =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -1099,14 +1109,24 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       | none => simp [hcmp] at lowered
       | some op =>
         simp [hcmp] at lowered
-        cases lowered
+        rw [← Option.some.inj lowered] at hcode
         exact step_prim1 op _ dst hcode (by
           intro vs exc proc tr h
           cases hvt : X.f.val_types.val[dst.val]? with
           | none => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
           | some t =>
             cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.intComparison, hvt] at hcmp
-            all_goals subst hcmp; cases vs with | nil => cases h | cons x xs => cases xs with | nil => cases h | cons y ys => cases ys with | cons _ _ => cases h | nil => cases x <;> cases y <;> cases h)
+            all_goals
+              subst hcmp
+              cases vs with
+              | nil => cases h
+              | cons x xs =>
+                cases xs with
+                | nil => cases x <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h
+                | cons y ys =>
+                  cases ys with
+                  | nil => cases x <;> cases y <;> cases h
+                  | cons _ _ => cases x <;> cases y <;> simp only [BeamcProofs.Spec.Prim.eval] at h <;> cases h)
     · cases lowered
   | MakeTuple dst args _ =>
     simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -1152,7 +1172,7 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
       | some fe =>
         simp [hf] at lowered
         split at lowered
-        · cases lowered
+        · rw [← Option.some.inj lowered] at hcode
           exact step_prim1 (.makeFun (.local callee.mod_atom.val (X.link.closureKey callee.mod_atom.val id.val) fe.signature.arity)) _ dst hcode (by intro vs exc proc tr h; cases h)
         · cases lowered
   | UnboxI64 _ _ _ => cases hpure_c
