@@ -928,8 +928,11 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
     subst est
     rw [hst2s]
     rcases hh with ⟨r, hr, hh⟩ | ⟨e, he, hh⟩
-    · exact .inl ⟨r, hr, gh.2.1 _ _ hh⟩
-    · exact .inr ⟨e, by show e ∈ st2.mem.val; rw [gh.2.2]; exact he, hh⟩
+    · exact .inl ⟨r, hr, by
+        unfold RegHolds at *
+        have := gh.2.1 _ _ hh
+        dsimp only; rwa [hmf.1]⟩
+    · exact .inr ⟨e, by show e ∈ stM.mem.val; rw [hmf.2.2.1, gh.2.2]; exact he, hh⟩
   have h4 := prefix_getElem? g2.1 hnw
   have hv : ((BeamcProofs.RouteB.Checker.MachInv.wArena ar4s)[w.val]?.any isValueNode) = true := by
     rw [BeamcProofs.CertCheck.SegStep.wArena_plain h4 (by simp [BeamcProofs.RouteB.Checker.MachInv.decodeLeaf])]

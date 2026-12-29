@@ -222,7 +222,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   obtain ⟨opC, immC, argsC, rootsC, hkC, hcC⟩ := hcol
   rw [hTnk opC immC argsC rootsC hkC hcC] at hne2
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hne2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   obtain ⟨wf', fu', no', sm', -⟩ := fa
   -- the arenas
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
