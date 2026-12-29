@@ -279,11 +279,11 @@ theorem reg_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (nt : UnbLane ar1 st1 E) {arA
 theorem carry_gcLiveAt (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
-    {e : U32 × U8 × U32} (hcar : CarryOK R ar1 st1 en roots e) {k : U32}
+    {e : U32 × U8 × U32} {ar2 : Arena} (no2 : ar2.overflow = false) (hcar : CarryOK R ar1 st1 en roots e ar2) {k : U32}
     (hn : ar1.nodes.val[e.2.2.val]? = some (.Val k)) (hl : E.live e.2.2.val) :
     GcLiveAt en R roots ar1 E ρ e.2.2.val := by
   refine ⟨(List.getElem?_eq_some_iff.mp hn).1, hl, fun het _ => ?_⟩
-  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hcsr⟩ | ⟨hen, -⟩
+  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hcsr⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
   · have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
     unfold GoodV at hg
     rw [(slotTree ad _ hm).2] at hg
@@ -292,15 +292,19 @@ theorem carry_gcLiveAt (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = fal
   · have := hcsr no1
     rw [wVal hn] at this; cases this
   · cases hen.symm.trans het
+  · exfalso
+    have hlt := (List.getElem?_eq_some_iff.mp hn).1
+    have hge := (hfr no2).1
+    omega
 
 /-- **A carried word's value node** at a collecting boundary (`en = true`). -/
 theorem carry_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
-    {e : U32 × U8 × U32} (hcar : CarryOK R ar1 st1 true roots e) {k : U32}
+    {e : U32 × U8 × U32} {ar2 : Arena} (no2 : ar2.overflow = false) (hcar : CarryOK R ar1 st1 true roots e ar2) {k : U32}
     (hn : ar1.nodes.val[e.2.2.val]? = some (.Val k)) (hl : E.live e.2.2.val) :
     GcLive R roots ar1 E ρ e.2.2.val := by
-  simpa using carry_gcLiveAt hc no1 s8 slotTree hcar hn hl
+  simpa using carry_gcLiveAt hc no1 s8 slotTree no2 hcar hn hl
 
 /-! ## The heap register's read after a collection -/
 
@@ -546,7 +550,7 @@ theorem aliveVal_gc {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {a
         exact gcLiveAt_of_gcLive (reg_gcLive hc nt g12.1 no2 he0 hok hk1 hl)
       · rw [hkk] at hf; cases hf
     · rw [emem] at he
-      exact carry_gcLiveAt hc no1 s8 slotTree (hcar e he) hk1 hl
+      exact carry_gcLiveAt hc no1 s8 slotTree no2 (hcar e he) hk1 hl
   · rw [hs0] at hx; cases hx
 
 /-! ## Collecting barriers -/
@@ -690,7 +694,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       · rw [no] at ho; cases ho
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
-      · exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
+      · exact .inl (carry_gcLive hc noB s8 slotTree (by cases h : arA.overflow; rfl; rw [fg2.2.1 h] at no; cases no) (hcar e he) hkB hl)
       · have hm := (mr.vals e he).2.2
         obtain ⟨p, hp⟩ := resHeld e.2.2 (by simpa [BeamcProofs.Ssa.deref_val] using hm)
         exact .inr ⟨p, hp, ⟨_, hm, rfl⟩, kk, wVal hkB⟩

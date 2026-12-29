@@ -162,7 +162,7 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
       · exact absurd (Result.ok_injective (hn.symm.trans hr)) (by decide)
     · obtain ⟨-, k, hk⟩ := hf no2
       exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hk rfl) rfl hv
-  · rcases hcar e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨-, -, -, -, -, -, -, hvs⟩
+  · rcases hcar e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨-, -, -, -, -, -, -, hvs⟩ | ⟨-, -, -, -, hfr⟩
     · exact term _ (ht.mono g12.1) t x hx
     · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
     · rcases hvs no1 with ⟨-, htv⟩ | ⟨hst, hnf⟩
@@ -170,6 +170,8 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
       · obtain ⟨w, hw, -⟩ := hst _ .refl
         have hnv : isValueNode w = false := by rw [hw] at hnf; simpa using hnf
         exact nov (prefix_getElem? (wArena_prefix g12.1) hw) hnv hv
+    · obtain ⟨-, -, f, hf⟩ := hfr no2
+      exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hf rfl) rfl hv
 
 /-- **The arenas and the kept tables along a collection.** -/
 theorem gcOut_mid {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : Arena}
