@@ -38985,40 +38985,45 @@ def ssa.program.data_opcode (op : Std.U16) : Result Bool := do
                                             if op = 114#u16
                                             then ok true
                                             else
-                                              if op = 129#u16
+                                              if op = 115#u16
                                               then ok true
                                               else
-                                                if op = 136#u16
+                                                if op = 129#u16
                                                 then ok true
                                                 else
-                                                  if op = 154#u16
+                                                  if op = 136#u16
                                                   then ok true
                                                   else
-                                                    if op = 155#u16
+                                                    if op = 154#u16
                                                     then ok true
                                                     else
-                                                      if op = 156#u16
+                                                      if op = 155#u16
                                                       then ok true
                                                       else
-                                                        if op = 157#u16
+                                                        if op = 156#u16
                                                         then ok true
                                                         else
-                                                          if op = 158#u16
+                                                          if op = 157#u16
                                                           then ok true
                                                           else
-                                                            if op = 159#u16
+                                                            if op = 158#u16
                                                             then ok true
                                                             else
-                                                              if op = 162#u16
+                                                              if op = 159#u16
                                                               then ok true
                                                               else
-                                                                if op = 163#u16
+                                                                if op = 162#u16
                                                                 then ok true
                                                                 else
                                                                   if op =
-                                                                    164#u16
+                                                                    163#u16
                                                                   then ok true
                                                                   else
+                                                                    if op =
+                                                                    164#u16
+                                                                    then
+                                                                    ok true
+                                                                    else
                                                                     if op =
                                                                     169#u16
                                                                     then
@@ -39974,10 +39979,8 @@ def ssa.program.refused_instr
       ok (¬ b1)
     | ssa.PrimOp.IsFunctionArity =>
       let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
       let b := core.option.Option.is_none fail1
-      let b1 ←
-        ssa.program.nif_query_row val_types s ssa.PrimOp.IsFunctionArity s1 b
+      let b1 ← ssa.program.cmp_row_ok val_types s b
       ok (¬ b1)
     | ssa.PrimOp.TestArity _ =>
       let s := alloc.vec.Vec.deref dsts

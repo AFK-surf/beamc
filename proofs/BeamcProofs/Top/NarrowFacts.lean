@@ -292,7 +292,7 @@ theorem primRowsNarrow_of_narrow {prog : beam.BeamProgram}
     ⟨rfl, rfl, hargs, hd, _⟩ | hr
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
-    exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,
+    exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,
       by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]⟩))
   · left
     rw [Narrow.deref_val'] at typed
