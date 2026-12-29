@@ -368,14 +368,15 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           dsimp only at hbr
           peel_bind hbr as ⟨sf, v9, v10, b1⟩ with hsm
           ok_inj hbr
-          refine ⟨by rw [← hbr.1]; split at hsm
+          refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, ?_, by dsimp only; omega⟩
+          · rw [← hbr.1]
+            split at hsm
             · ok_inj hsm; exact hsm.1.symm
             · peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as _; peel_bind hsm as mp
               cases mp with | mk o3 ins1 =>
               peel_bind hsm as _; peel_bind hsm as bp
               cases bp with | mk v11 b3 =>
-              ok_inj hsm; exact hsm.1.symm,
-            by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, ?_, by dsimp only; omega⟩
+              ok_inj hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.2.1]; rfl
