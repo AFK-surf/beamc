@@ -837,7 +837,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       have hwa : (wArena ar3)[w.val]?.isSome = true := by
         rcases hsn with ⟨u, hu, -⟩ | hst'
         · simp [hu]
-        · obtain ⟨u, hu, -⟩ := hst'.1; simp [hu]
+        · obtain ⟨u, hu, -⟩ := hst' w.val .refl; simp [hu]
       rw [Option.isSome_iff_exists] at hwa
       obtain ⟨u, hu⟩ := hwa
       have := (List.getElem?_eq_some_iff.mp hu).1
@@ -850,7 +850,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     have hd := hvl w.val .Term x hlt3 hvn
     unfold BeamcProofs.SsaSym.denote at hd
     rw [show (BeamcProofs.SsaSym.Ext.absArena ar3)[w.val]? = some (.val v.val) by
-      simp [BeamcProofs.SsaSym.Ext.absArena, hw3]] at hd
+      simp [BeamcProofs.SsaSym.Ext.absArena, hw3, BeamcProofs.SsaSym.Ext.absNode]] at hd
     exact hd
   have hne_pairs := pairs_ne_none_of_accepted hacc hpx
   obtain ⟨alP, nP, hout, hal_eq⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec hsp hne_pairs
