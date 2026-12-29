@@ -35,7 +35,7 @@ open BeamcProofs.CertCheck.CutFrame (heapView_literal)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.EvalStable (MachTree)
 open BeamcProofs.CertCheck.FactDefs (FactsKept NodeFacts)
-open BeamcProofs.CertCheck.GcMachProd (GcLive GcSite)
+open BeamcProofs.CertCheck.GcMachProd (GcLive GcLiveAt GcSite)
 open BeamcProofs.CertCheck.GcTgtWalk (gcOut_mid gcRoots_ok gcRoots_tree)
 open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
 open BeamcProofs.CertCheck.RegFile (Sorted)
@@ -313,7 +313,7 @@ theorem GcAt.opens {eC csrW : Nat → BitVec 64} {Zn Zn' : BeamcProofs.CertCheck
       CutEnvV X csrW pin ma Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'
         { E with view := MachEv.heapView Arch.x86 X.prog σt', epoch := st3.epoch.val,
-                 csr := fun r => some (csrW r), live := GcLive R (alloc.vec.Vec.deref ro) ar1 E ρ } := by
+                 csr := fun r => some (csrW r), live := GcLiveAt en R (alloc.vec.Vec.deref ro) ar1 E ρ } := by
   intro E ρ φ coh hP evn
   obtain ⟨p01, p12, p23, -⟩ := gcOut_mid out
   obtain ⟨-, -, -, -, -, -, tree⟩ := H.base out nf
@@ -591,7 +591,7 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
   refine site sat hc hres hws xg mf' rfl nn noNone hsv fa1.1 (gA.trans p01) noA pinSp ?_ hm
     (BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc
       (by have h := (applyGc_at H.iter H.step.at_ H.kind).1; rw [ek] at h; exact h) out srt)
-    (H.opens out (nf vn npin vo) ub s8 fun q x h => (zone q x h).2) zst zct
+    (H.opens out (nf vn npin vo) ub s8 fun q x h => (zone q x h).2) zst zct rfl
   exact BeamcProofs.CertCheck.HeapZoneOf.heapZone_collect (R' := Reads.ofState σt'.m) sat hc hres hws xg out s8 tree
     fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
     (fun r h => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_reg_loc_in mf' hat nn hl hall noNone' r h, rfl,
@@ -599,7 +599,7 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     (fun E ρ φ coh hP ad w hm => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_slot_evalC mf' hat nn hl
       (hall _ hm) fa1.1 (gA.trans p01) noA fa1.2.2.2.1 coh.pv (Reads.ofState (movePc σt cl.pos.val).m)
       (pinSp E ρ φ coh hP), rfl, rfl⟩)
-    zone tagV sizeV
+    zone tagV sizeV rfl
 
 set_option maxHeartbeats 1000000 in
 /-- **The site of an inline `GrowStack`**: its row moves nothing, and keeps the argument registers, its roots. -/
@@ -609,6 +609,9 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (sat : MachEv.RowSat X.arch X.mabi X.prog runtime signals row (movePc σt cl.pos.val) tr σt')
     (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots (movePc σt cl.pos.val).m = [])
     (nb : ¬ row.TouchesBuf X.mabi (movePc σt cl.pos.val).m) (eC : Nat → BitVec 64)
+    (hctx : ∀ i, i < 16 → row.ctxWrites (.xReg i) = false)
+    (habi : ∀ i, i < 16 → i < X.mabi.xRegs ∧ X.mabi.ctxOff (.xReg i) = 0x68 + 8 * i)
+    (hctxAddr : pin.ctx = σt.proc.ctxAddr)
     (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn) :
     SiteAt X W ci eC pin ma σt σt' y psT ps' ar ar2 st st2 cur2 sp rm ro ke Vo := by
   obtain ⟨⟨⟨ws, hr⟩, last⟩, rfl, rfl, -, s8, hroots, eri, hke⟩ := H.grow hop
@@ -664,6 +667,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (BeamcProofs.CertCheck.CsrSiteMach.csrSite_homeCsr hm hfn2 hspS (fun h => hent.trans h)
       (fun h => .inl (hent.symm.trans h)) savedOk)
     (H.opens out (nf vn npin vo) ub s8 fun q x h => (zone q x h).2) zst zct
+    (fun _ => hctx) habi (fun E _ _ _ hP => hP.1.1.2.2.trans hctxAddr)
 
 end Site
 

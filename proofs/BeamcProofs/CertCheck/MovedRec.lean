@@ -41,7 +41,7 @@ def Collected (ar : Arena) (st : MState) (b : Arena) (st' : MState) : Prop :=
     Step (ar, st) (ar1, st1) ∧
     (ar1.nodes.val <+: b.nodes.val ∧ (ar1.overflow = true → b.overflow = true)) ∧
     ((ar.overflow = false → Below (ar, st)) → ar1.overflow = false → Below (ar1, st1)) ∧
-    Recorded st1 regs roots st'.moved st'.past
+    Recorded st1 regs roots st'.moved st'.past (fun m => m.1.val = st1.epoch.val + 1)
 
 /-- The arena grows on and the record stays. -/
 theorem Collected.next {ar b c : Arena} {st st' st2 : MState} (h : Collected ar st b st')
@@ -69,7 +69,8 @@ theorem applyGc_collected (R : Reads) {ar arF : Arena} {st stF : MState}
     fg, -, -, -, -, -, -, -, hfin⟩ := apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have c2 : Collected ar st ar2 st2 := by
     subst hst2
-    exact ⟨ar1, st1, v.val, roots, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
+    exact ⟨ar1, st1, v.val, roots, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1,
+      ⟨recd.1, recd.2.imp fun _ ⟨h1, h2⟩ => ⟨h1, fun m hm => (h2 m hm).imp_right fun hs => hs.1⟩⟩⟩
   rcases hfin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact c2
   · have s4 := (reg_get_holds hg).1
@@ -97,7 +98,8 @@ theorem barrierGcStep_rec (R : Reads) {ar ar1 : Arena} {st st1 : MState}
       rcases gc_boundary_spec (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
         ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, cov⟩
       · exact .inl ⟨rfl, rfl⟩
-      · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
+      · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1,
+          ⟨recd.1, recd.2.imp fun _ ⟨h1, h2⟩ => ⟨h1, fun m hm => (h2 m hm).imp_right fun hs => hs.2.1⟩⟩⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       split at hbg
       · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
@@ -278,7 +280,10 @@ theorem later_of_collected {ar b : Arena} {st st' : MState} (h : Collected ar st
   rw [k.2] at ep
   rw [k.1] at em
   have ce : c.epoch.val = st.epoch.val := by rw [hc.1, e1]
-  have ne : ∀ m ∈ nw, m.1.val = st.epoch.val + 1 := fun m hm => by rw [(hn m hm).1, e1]
+  have ne : ∀ m ∈ nw, m.1.val = st.epoch.val + 1 := fun m hm => by
+    rcases hn m hm with h1 | h2
+    · rw [h1.1, e1]
+    · rw [h2, e1]
   refine ⟨⟨by omega, ⟨nw, em, fun m hm => by rw [ne m hm]; omega⟩, [c], ep, fun p hp => ?_⟩, fun h =>
     ⟨fun m hm => ?_, fun p hp => ?_⟩⟩
   · rw [List.mem_singleton] at hp; subst hp; omega
