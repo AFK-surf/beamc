@@ -105,7 +105,7 @@ theorem bnd_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_v
     {arH : Arena} (hom : HomesInv arH (ar, st)) (no : ar1.overflow = false)
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     Bnd ar1.nodes.val.length st1.regs.val c.val st1.terms.val := by
-  rcases BeamcProofs.CertCheck.PendBarrier.barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨hc0, rfl, rfl⟩
+  rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨hc0, rfl, rfl⟩
   · exact bnd_boundary out ia hom no hMv
   · exact ⟨fun e he => ia.1.2.1 _ _ ⟨e, he, rfl, rfl⟩, fun e he => ia.2.1 _ (hc0 e he), ia.2.2.2⟩
 
@@ -139,7 +139,7 @@ theorem inArena_barParts (R : Reads) {s : opt_verify.seg.Segment} {ar ar1 arB : 
   obtain ⟨-, hg, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, hl2, srtA, -, mr⟩ := run
   obtain ⟨Tnk, hTnk, -, hne2⟩ := hst2
   obtain ⟨ie, ve, hie, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
-  obtain ⟨fg, est3, srt3, -, -, -⟩ := wi
+  obtain ⟨fg, est3, srt3, -, -⟩ := wi
   have gA2 : Grows arA arB := ⟨fg.1, fg.2.1⟩
   have noA := ovf_of_grows gA2 noB
   have no1 := ovf_of_grows g1A noA
@@ -229,7 +229,7 @@ theorem inArena_event_pw (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
       have hst3mv : st3.moved = stA.moved := by rw [est3]
       rw [hst3ep, hst3mv] at hwm
       have hie_val : ie.val = stA.epoch.val + 1 := add1_u32 _ _ hie
-      rcases BeamcProofs.CertCheck.PendBarrier.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, rfl, rfl⟩
+      rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, _, _, out⟩ | ⟨-, rfl, rfl⟩
       · obtain ⟨_, _, _, _, _, _, rfl, ⟨-, recd⟩, ch, hep1, -, -, -, -, -, -, -, -, -⟩ := out
         obtain ⟨reg, hregM, heqr⟩ := BeamcProofs.CertCheck.WalkGcStep.moved_reg_of_upTo recd
           (fun m hm => by
