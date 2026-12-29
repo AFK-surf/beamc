@@ -52,7 +52,10 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "element", 2), ("erlang", "map_get", 2), ("erlang", ">=", 2),
     ("maps", "find", 2), ("erlang", "is_map_key", 2), ("erlang", "map_size", 1),
     ("maps", "put", 3), ("erlang", "tuple_size", 1), ("erlang", "max", 2),
-    ("erlang", "min", 2), ("maps", "take", 2)]
+    ("erlang", "min", 2), ("maps", "take", 2),
+    ("erlang", "+", 2), ("erlang", "*", 2), ("erlang", "not", 1),
+    ("erlang", "split_binary", 2),
+    ("ets", "take", 2)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -130,6 +133,8 @@ arguments, `erlang:'bsl'/2`, `'bsr'/2` and `'div'/2` an integer, `lists:keymembe
 `erlang:element/2` returns a tuple element, `tuple_size/1` and `map_size/1` an integer, `map_get/2` a map value, `is_map_key/2` and `>=/2` a boolean,
 `maps:find/2` `{ok, Value}` or `error`, `maps:put/3` a map of its arguments, `maps:take/2` `{Value, Map}` or `error`, `max/2` and `min/2` one of their
 arguments; or they raise an atom, `{badmap, Argument}`, or `{badkey, Argument}`.
+`erlang:'+'/2` and `'*'/2` return an integer or number, `not/1` a boolean,
+`split_binary/2` a pair of sub-binaries; `ets:take/2` returns a list of stored terms; or they raise an atom.
 `erlang:hd/1` returns the head of its argument, a part of it and so
 `ApplyFree` because the argument is, or raises `badarg`; `erlang:self/0` returns a local pid.
 `erlang:list_to_atom/1` returns an atom, `is_atom/1` a boolean, `byte_size/1` an integer, `erlang:'-'/1` and `'-'/2` a number,
