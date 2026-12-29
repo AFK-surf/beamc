@@ -470,10 +470,10 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
       have hnv : pr.2.val ≠ ss := fun e => hne (UScalar.eq_of_val_eq (by omega))
       omega
 
+set_option maxHeartbeats 800000 in
 /-- Soundness of `src_projs`: assuming no barrier pair uses `NONE`, every entry emitted with
 `p.at = NONE` comes from an open `TupleGet`, `ConsHead`, or `ConsTail` in the forward open prefix
 with strictly forward aliases. -/
-set_option maxHeartbeats 800000 in
 theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
     {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
@@ -660,7 +660,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                             hedge wi ss_e q' hse b0 t0 bu k left s0 s1 ag pi param arg
                               (by omega) (by omega)
                         refine loop1_loop3_alias hal2 hprev fun pi param arg hp ha => ?_
-                        obtain ⟨q', hq'lt, bu, k, left, hprev_row, hbu_eq⟩ := loop1_loop1_ne_none hb hbn
+                        obtain ⟨q', hq'lt, bu, k, left, hprev_row, hbu_eq⟩ := loop1_loop1_ne_none (pc := pc') hb hbn
                         have hof : U32.ofNatCore ss.val ss.hBounds = ss := UScalar.eq_of_val_eq rfl
                         have ht_get : pc'.f_blocks.val[cur_bi.val + 1]? = some t := by
                           rw [← hi2v, htget]; exact List.getElem?_eq_getElem hi2lt
