@@ -846,4 +846,297 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
   rw [hf_eq, hv2_eq] at hl1
   exact loop1_alias hl1 heq (by intro p hp; simp [alloc.vec.Vec.new] at hp)
 
+/-- `EdgeEqUpTo` restricts `EdgeEq` to block edges with source index `wi < K`. -/
+def EdgeEqUpTo {α : Type} (f : ssa.SsaFunction) (fb : List U32) (K : Nat) (val : Nat → α) : Prop :=
+  ∀ (wi : Nat) (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId)
+    (pi : Nat) (param arg : ssa.ValId),
+    wi < K →
+    fb[wi]? = some b → fb[wi + 1]? = some t →
+    (∀ si ≤ wi, fb[si]? ≠ some t) →
+    f.blocks.val[b.val]? = some sb → f.blocks.val[t.val]? = some sb1 →
+    certcheck_mach.path_check.edge_args sb.term t = ok args →
+    sb1.params.val[pi]? = some param → args.val[pi]? = some arg →
+    val param.val = val arg.val
+
+/-- Every pair `(u, r)` inserted by `src_projs_loop1_loop1` either satisfies `val u = val r`
+(from `hnew`) or satisfies `P u`. -/
+private theorem loop1_loop1_alias_or_param {α : Type} {val : Nat → α}
+    {args ps : alloc.vec.Vec ssa.ValId} {al al1 : alloc.vec.Vec (U32 × U32)} {pi0 : Usize}
+    (h : certcheck_mach.path_check.src_projs_loop1_loop1 al args ps pi0 = ok al1)
+    {P : U32 → Prop}
+    (h0 : ∀ p ∈ al.val, val p.1.val = val p.2.val ∨ P p.1)
+    (hnew : ∀ (pi : Nat) (param arg : ssa.ValId), ps.val[pi]? = some param → args.val[pi]? = some arg →
+      (val param.val = val arg.val ∧ ¬ P arg) ∨ P param) :
+    ∀ p ∈ al1.val, val p.1.val = val p.2.val ∨ P p.1 := by
+  unfold certcheck_mach.path_check.src_projs_loop1_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => ∀ p ∈ y.1.val, val p.1.val = val p.2.val ∨ P p.1)
+    (fun r => ∀ p ∈ r.val, val p.1.val = val p.2.val ∨ P p.1)
+    ?_ ?_ (al, pi0) al1 h0 h
+  · rintro ⟨a, pi⟩ x' inv step
+    unfold certcheck_mach.path_check.src_projs_loop1_loop1.body at step; dsimp only at step
+    split at step
+    · split at step
+      · peel_bind step as vi with hvi
+        peel_bind step as src with hsrc
+        peel_bind step as vi1 with hvi1
+        peel_bind step as a1 with ha1
+        peel_bind step as pi1
+        ok_inj step; subst step
+        obtain ⟨hilt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        obtain ⟨hplt, hgetp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi1
+        intro p hp
+        rw [BeamcProofs.Ssa.push_ok _ _ _ ha1] at hp
+        rcases List.mem_append.mp hp with hp | hp
+        · exact inv p hp
+        · have : p = (vi1, src) := by simpa using hp
+          subst this
+          rcases hnew pi.val vi1 vi (by rw [List.getElem?_eq_getElem hplt, ← hgetp])
+            (by rw [List.getElem?_eq_getElem hilt, ← hget]) with ⟨heq_p, hnP⟩ | hpar
+          · rcases alias_lookup_mem hsrc with rfl | hm
+            · exact .inl heq_p
+            · rw [BeamcProofs.Ssa.deref_val] at hm
+              rcases inv (vi, src) hm with heq_s | hpar_s
+              · exact .inl (heq_p.trans heq_s)
+              · exact absurd hpar_s hnP
+          · exact .inr hpar
+      · simp at step
+    · simp at step
+  · rintro ⟨a, pi⟩ r inv step
+    unfold certcheck_mach.path_check.src_projs_loop1_loop1.body at step; dsimp only at step
+    split at step
+    · split at step
+      · peel_bind step as _; peel_bind step as _; peel_bind step as _; peel_bind step as _; peel_bind step as _; simp at step
+      · ok_inj step; subst step; exact inv
+    · ok_inj step; subst step; exact inv
+
+/-- Prefix version of `loop1_alias`: every `(u, r)` in `al1` either satisfies `val u = val r`
+or has `u` as a parameter of a first-visited block at some index `wi + 1 > K`. -/
+theorem loop1_alias_prefix {α : Type} {f : ssa.SsaFunction} {v : alloc.vec.Vec U32}
+    {f1 : ssa.SsaFunction} {al0 al1 : alloc.vec.Vec (U32 × U32)} {wi0 : Usize} {K : Nat}
+    (h : certcheck_mach.path_check.src_projs_loop1 f v al0 wi0 = ok (f1, al1))
+    {val : Nat → α}
+    (h0 : ∀ p ∈ al0.val, val p.1.val = val p.2.val ∨
+      ∃ wi ≥ K, ∃ (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId),
+        v.val[wi]? = some b ∧ v.val[wi + 1]? = some t ∧
+        (∀ si ≤ wi, v.val[si]? ≠ some t) ∧
+        f.blocks.val[b.val]? = some sb ∧ f.blocks.val[t.val]? = some sb1 ∧
+        certcheck_mach.path_check.edge_args sb.term t = ok args ∧
+        p.1 ∈ sb1.params.val)
+    (heq : ∀ (wi : Nat) (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId)
+      (pi : Nat) (param arg : ssa.ValId),
+      wi < K →
+      v.val[wi]? = some b → v.val[wi + 1]? = some t →
+      (∀ si ≤ wi, v.val[si]? ≠ some t) →
+      f.blocks.val[b.val]? = some sb → f.blocks.val[t.val]? = some sb1 →
+      certcheck_mach.path_check.edge_args sb.term t = ok args →
+      sb1.params.val[pi]? = some param → args.val[pi]? = some arg →
+      val param.val = val arg.val ∧
+      ¬ (∃ wi' ≥ K, ∃ (b' t' : U32) (sb' sb1' : ssa.SsaBlock) (args' : alloc.vec.Vec ssa.ValId),
+          v.val[wi']? = some b' ∧ v.val[wi' + 1]? = some t' ∧
+          (∀ si ≤ wi', v.val[si]? ≠ some t') ∧
+          f.blocks.val[b'.val]? = some sb' ∧ f.blocks.val[t'.val]? = some sb1' ∧
+          certcheck_mach.path_check.edge_args sb'.term t' = ok args' ∧
+          arg ∈ sb1'.params.val)) :
+    ∀ p ∈ al1.val, val p.1.val = val p.2.val ∨
+      ∃ wi ≥ K, ∃ (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId),
+        v.val[wi]? = some b ∧ v.val[wi + 1]? = some t ∧
+        (∀ si ≤ wi, v.val[si]? ≠ some t) ∧
+        f.blocks.val[b.val]? = some sb ∧ f.blocks.val[t.val]? = some sb1 ∧
+        certcheck_mach.path_check.edge_args sb.term t = ok args ∧
+        p.1 ∈ sb1.params.val := by
+  let P : U32 → Prop := fun u =>
+    ∃ wi ≥ K, ∃ (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId),
+      v.val[wi]? = some b ∧ v.val[wi + 1]? = some t ∧
+      (∀ si ≤ wi, v.val[si]? ≠ some t) ∧
+      f.blocks.val[b.val]? = some sb ∧ f.blocks.val[t.val]? = some sb1 ∧
+      certcheck_mach.path_check.edge_args sb.term t = ok args ∧
+      u ∈ sb1.params.val
+  unfold certcheck_mach.path_check.src_projs_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => ∀ p ∈ y.1.val, val p.1.val = val p.2.val ∨ P p.1)
+    (fun r => ∀ p ∈ r.2.val, val p.1.val = val p.2.val ∨ P p.1)
+    ?_ ?_ (al0, wi0) (f1, al1) h0 h
+  · rintro ⟨a, wi⟩ x' inv step
+    unfold certcheck_mach.path_check.src_projs_loop1.body at step; dsimp only at step
+    peel_bind step as i with hi
+    split at step
+    · rename_i hlt
+      peel_bind step as i2 with hi2
+      peel_bind step as b with hb
+      peel_bind step as t with ht
+      peel_bind step as seen with hseen
+      split at step
+      · peel_bind step as wi1; ok_inj step; subst step; exact inv
+      · rename_i hns
+        have hsf : seen = false := by cases seen with | false => rfl | true => exact absurd rfl hns
+        subst hsf
+        split at step
+        · peel_bind step as i4 with hi4
+          split at step
+          · peel_bind step as sb with hsb
+            peel_bind step as args with hargs
+            peel_bind step as i6 with hi6
+            peel_bind step as sb1 with hsb1
+            peel_bind step as a1 with ha1
+            peel_bind step as wi1
+            ok_inj step; subst step
+            have hiv : i.val = wi.val + 1 := by
+              have hs := UScalar.add_equiv wi 1#usize
+              rw [hi] at hs; simp at hs; omega
+            have hbv : b.val = i2.val := by simpa [lift] using congrArg UScalar.val (Result.ok_injective hb).symm
+            have hi6v : i6.val = t.val := by simpa [lift] using congrArg UScalar.val (Result.ok_injective hi6).symm
+            obtain ⟨hwilt, hgetw⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi2
+            obtain ⟨hilt, hgett⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ht
+            obtain ⟨hblt, hgetb⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+            obtain ⟨htlt, hgetsb1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb1
+            have hfresh := loop1_loop0_false hseen
+            have hvb : v.val[wi.val]? = some i2 := by rw [List.getElem?_eq_getElem hwilt, ← hgetw]
+            have hvt : v.val[wi.val + 1]? = some t := by rw [← hiv, List.getElem?_eq_getElem hilt, ← hgett]
+            have hfb : f.blocks.val[i2.val]? = some sb := by rw [← hbv, List.getElem?_eq_getElem hblt, ← hgetb]
+            have hft : f.blocks.val[t.val]? = some sb1 := by rw [← hi6v, List.getElem?_eq_getElem htlt, ← hgetsb1]
+            exact loop1_loop1_alias_or_param ha1 inv fun pi param arg hparam harg => by
+              by_cases hltK : wi.val < K
+              · exact .inl (heq wi.val i2 t sb sb1 args pi param arg hltK hvb hvt hfresh hfb hft hargs hparam harg)
+              · exact .inr ⟨wi.val, by omega, i2, t, sb, sb1, args, hvb, hvt, hfresh, hfb, hft, hargs,
+                  List.mem_of_getElem? hparam⟩
+          · peel_bind step as wi1; ok_inj step; subst step; exact inv
+        · peel_bind step as wi1; ok_inj step; subst step; exact inv
+    · simp at step
+  · rintro ⟨a, wi⟩ r inv step
+    unfold certcheck_mach.path_check.src_projs_loop1.body at step; dsimp only at step
+    peel_bind step as i
+    split at step
+    · peel_bind step as i2; peel_bind step as b; peel_bind step as t; peel_bind step as seen
+      split at step
+      · peel_bind step as wi1; simp at step
+      · split at step
+        · peel_bind step as i4
+          split at step
+          · peel_bind step as sb; peel_bind step as args; peel_bind step as i6; peel_bind step as sb1
+            peel_bind step as a1; peel_bind step as wi1; simp at step
+          · peel_bind step as wi1; simp at step
+        · peel_bind step as wi1; simp at step
+    · ok_inj step; subst step; exact inv
+
+/-- Prefix variant of `src_projs_none_spec`: exposes `loop1_alias_prefix` for any prefix length `K`. -/
+theorem src_projs_none_spec_prefix {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
+    {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    (h : certcheck_mach.path_check.src_projs f pc px = ok out)
+    (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32) :
+    ∃ (al : alloc.vec.Vec (U32 × U32)) (n : U32),
+      OutOk f pc px al.deref n.val out.val ∧
+      ∀ {α : Type} (K : Nat) (val : Nat → α),
+        (∀ (wi : Nat) (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId)
+          (pi : Nat) (param arg : ssa.ValId),
+          wi < K →
+          pc.f_blocks.val[wi]? = some b → pc.f_blocks.val[wi + 1]? = some t →
+          (∀ si ≤ wi, pc.f_blocks.val[si]? ≠ some t) →
+          f.blocks.val[b.val]? = some sb → f.blocks.val[t.val]? = some sb1 →
+          certcheck_mach.path_check.edge_args sb.term t = ok args →
+          sb1.params.val[pi]? = some param → args.val[pi]? = some arg →
+          val param.val = val arg.val ∧
+          ¬ (∃ wi' ≥ K, ∃ (b' t' : U32) (sb' sb1' : ssa.SsaBlock) (args' : alloc.vec.Vec ssa.ValId),
+              pc.f_blocks.val[wi']? = some b' ∧ pc.f_blocks.val[wi' + 1]? = some t' ∧
+              (∀ si ≤ wi', pc.f_blocks.val[si]? ≠ some t') ∧
+              f.blocks.val[b'.val]? = some sb' ∧ f.blocks.val[t'.val]? = some sb1' ∧
+              certcheck_mach.path_check.edge_args sb'.term t' = ok args' ∧
+              arg ∈ sb1'.params.val)) →
+        ∀ p ∈ al.deref.val, val p.1.val = val p.2.val ∨
+          ∃ wi ≥ K, ∃ (b t : U32) (sb sb1 : ssa.SsaBlock) (args : alloc.vec.Vec ssa.ValId),
+            pc.f_blocks.val[wi]? = some b ∧ pc.f_blocks.val[wi + 1]? = some t ∧
+            (∀ si ≤ wi, pc.f_blocks.val[si]? ≠ some t) ∧
+            f.blocks.val[b.val]? = some sb ∧ f.blocks.val[t.val]? = some sb1 ∧
+            certcheck_mach.path_check.edge_args sb.term t = ok args ∧
+            p.1 ∈ sb1.params.val := by
+  unfold certcheck_mach.path_check.src_projs at h
+  obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨f2, al⟩, hl1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  peel_bind h as deferred with hdef_eq
+  have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
+      opt_verify.cut.PathCert) = pc := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => ({ g_blocks := r.2.1, g_arms := r.2.2.1, f_blocks := r.2.2.2.1, f_arms := r.2.2.2.2.1, «end» := r.2.2.2.2.2.1 } : opt_verify.cut.PathCert) = pc)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as i1; peel_bind st as b; peel_bind st as n1; peel_bind st as bi1
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as i1; peel_bind st as b; peel_bind st as n1; peel_bind st as bi1; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  have hf1_eq : f1 = f := by
+    unfold certcheck_mach.path_check.src_projs_loop0 at hl0
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => r.1 = f)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as i1; peel_bind st as b; peel_bind st as n1; peel_bind st as bi1
+          ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as i1; peel_bind st as b; peel_bind st as n1; peel_bind st as bi1; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl0
+  have hf2_eq : f2 = f1 := by
+    unfold certcheck_mach.path_check.src_projs_loop1 at hl1
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun _ => True)
+      (fun r => r.1 = f1)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
+        peel_bind st as i
+        split at st
+        · peel_bind st as i2; peel_bind st as b; peel_bind st as t
+          peel_bind st as seen
+          split at st
+          · peel_bind st as wi1; ok_inj st; subst st; trivial
+          · split at st
+            · peel_bind st as i4
+              split at st
+              · peel_bind st as sb; peel_bind st as args; peel_bind st as i6; peel_bind st as sb1
+                peel_bind st as al1; peel_bind st as wi1; ok_inj st; subst st; trivial
+              · peel_bind st as wi1; ok_inj st; subst st; trivial
+            · peel_bind st as wi1; ok_inj st; subst st; trivial
+        · simp at st)
+      (fun _ _ _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
+        peel_bind st as i
+        split at st
+        · peel_bind st as i2; peel_bind st as b; peel_bind st as t
+          peel_bind st as seen
+          split at st
+          · peel_bind st as wi1; simp at st
+          · split at st
+            · peel_bind st as i4
+              split at st
+              · peel_bind st as sb; peel_bind st as args; peel_bind st as i6; peel_bind st as sb1
+                peel_bind st as al1; peel_bind st as wi1; simp at st
+              · peel_bind st as wi1; simp at st
+            · peel_bind st as wi1; simp at st
+        · ok_inj st; subst st; rfl)
+      _ _ trivial hl1
+  have hdef : deferred ≠ NONE32 := by
+    intro heq
+    have hs := UScalar.sub_equiv NONE32 1#u32
+    rw [hdef_eq, heq] at hs; simp at hs
+  have hout := src_projs_loop2_none_spec h hpx hdef (by simp [alloc.vec.Vec.new])
+  rw [hpc_eq, hf2_eq, hf1_eq] at hout
+  refine ⟨al, n, hout, fun K val heq => ?_⟩
+  rw [BeamcProofs.Ssa.deref_val]
+  have hf_eq : f1 = f := hf1_eq
+  have hv2_eq : v2 = pc.f_blocks := congrArg opt_verify.cut.PathCert.f_blocks hpc_eq
+  rw [hf_eq, hv2_eq] at hl1
+  exact loop1_alias_prefix hl1 (by intro p hp; simp [alloc.vec.Vec.new] at hp) heq
+
 end BeamcProofs.CertCheck.SrcProjSound
