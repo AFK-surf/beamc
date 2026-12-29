@@ -1650,11 +1650,11 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
         obtain ⟨cf2, hb2, hr2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrest
         unfold certcheck_mach.path_check.src_row_at_loop.body at hb2; dsimp only at hb2
         split at hb2
-        · simp [core.option.Option.is_none] at hb2; subst hb2; simp at hr2; subst hr2; rfl
-        · ok_inj hb2; subst hb2; simp at hr2; subst hr2; rfl
+        · simp [core.option.Option.is_none] at hb2; subst hb2; simp at hr2; exact hr2.2.symm
+        · ok_inj hb2; subst hb2; simp at hr2; exact hr2.2.symm
       rw [hres, hbadf, hr1]
       simp only [Option.some.injEq, Prod.mk.injEq, Bool.false_eq_true, ite_false]
-      refine ⟨rfl, UScalar.eq_of_val_eq hkv32v, ?_⟩
+      refine ⟨rfl, UScalar.eq_of_val_eq hkvv, ?_⟩
       apply decide_eq_decide.mpr
       constructor
       · intro h; exact (congrArg UScalar.val h).symm.trans hkv32v |>.symm
@@ -1675,11 +1675,11 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
         simp at this; omega
       have hst2v : step2.val = n.val := by
         have := Result.ok_injective hstep2
-        rw [← this, u32_sat_add_val]; omega
+        rw [← this, u32_sat_add_val, hn32v]; change min (0 + n.val) (2 ^ 32 - 1) = n.val; omega
       rw [ite_eq_right (show ¬ ((fr != ssa_sym.sym.NONE) = true) by simp [hfrnone])] at hstep3
       have hst3v : step3.val = step2.val + 1 := by
         have := Result.ok_injective hstep3
-        rw [← this, u32_sat_add_val]; omega
+        rw [← this, u32_sat_add_val, hst2v]; change min (n.val + 1) (2 ^ 32 - 1) = n.val + 1; omega
       have hult_st3 : u.val < step3.val := by omega
       have hr1n := src_row_at_loop_lt_step hrest hult_st3
       dsimp only at hr1n
