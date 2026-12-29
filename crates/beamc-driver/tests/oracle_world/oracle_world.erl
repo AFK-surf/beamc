@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), head_cases(), self_cases(), text_and_map_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), pure_tuple_map_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), head_cases(), self_cases(), text_and_map_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), pure_tuple_map_cases(), batch14_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -139,7 +139,14 @@ s({maps, put}, [K, V, M]) -> R = maps:put(K, V, M), id(R);
 s({maps, take}, [K, M]) -> R = maps:take(K, M), id(R);
 s({erlang, '>='}, [X, Y]) -> R = erlang:'>='(X, Y), id(R);
 s({erlang, max}, [X, Y]) -> R = erlang:max(X, Y), id(R);
-s({erlang, min}, [X, Y]) -> R = erlang:min(X, Y), id(R).
+s({erlang, min}, [X, Y]) -> R = erlang:min(X, Y), id(R);
+s({erlang, '+'}, [X, Y]) -> R = erlang:'+'(X, Y), id(R);
+s({erlang, '*'}, [X, Y]) -> R = erlang:'*'(X, Y), id(R);
+s({erlang, 'not'}, [X]) -> R = erlang:'not'(X), id(R);
+s({erlang, split_binary}, [B, P]) -> R = erlang:split_binary(B, P), id(R);
+s({ets, match}, [T, P]) -> R = ets:match(T, P), id(R);
+s({ets, select}, [T, M]) -> R = ets:select(T, M), id(R);
+s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -220,7 +227,14 @@ t({maps, put}, [K, V, M]) -> maps:put(K, V, M);
 t({maps, take}, [K, M]) -> maps:take(K, M);
 t({erlang, '>='}, [X, Y]) -> erlang:'>='(X, Y);
 t({erlang, max}, [X, Y]) -> erlang:max(X, Y);
-t({erlang, min}, [X, Y]) -> erlang:min(X, Y).
+t({erlang, min}, [X, Y]) -> erlang:min(X, Y);
+t({erlang, '+'}, [X, Y]) -> erlang:'+'(X, Y);
+t({erlang, '*'}, [X, Y]) -> erlang:'*'(X, Y);
+t({erlang, 'not'}, [X]) -> erlang:'not'(X);
+t({erlang, split_binary}, [B, P]) -> erlang:split_binary(B, P);
+t({ets, match}, [T, P]) -> ets:match(T, P);
+t({ets, select}, [T, M]) -> ets:select(T, M);
+t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -1013,6 +1027,18 @@ pure_tuple_map_cases() ->
     bifs("erlang:>=/2", {erlang, '>='}, [{eq, [2, 2]}, {lt, [1, 2]}, {gt, [3, 2]}, {float_int, [1.0, 1]}]),
     bifs("erlang:max/2", {erlang, max}, [{num, [2, 3]}, {eq, [1, 1.0]}, {eq_rev, [1.0, 1]}]),
     bifs("erlang:min/2", {erlang, min}, [{num, [2, 3]}, {eq, [1, 1.0]}, {eq_rev, [1.0, 1]}]).
+
+batch14_cases() ->
+    bifs("erlang:+/2", {erlang, '+'}, [{int, [2, 3]}, {float, [1, 2.5]}, {bad, [a, 1]}]),
+    bifs("erlang:*/2", {erlang, '*'}, [{int, [2, 3]}, {float, [2, 1.5]}, {bad, [a, 2]}]),
+    bifs("erlang:not/1", {erlang, 'not'}, [{true, [true]}, {false, [false]}, {bad, [1]}]),
+    bifs("erlang:split_binary/2", {erlang, split_binary}, [{mid, [<<"abcd">>, 2]}, {zero, [<<"ab">>, 0]}, {past, [<<"ab">>, 5]}, {bad, [ok, 0]}]),
+    [record({"ets:match/2", hit, Form}, fun() -> T = ets:new(ow_m14, [set]), true = ets:insert(T, {a, 1}), R = bif({ets, match}, [T, {a, '$1'}], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:match/2", {ets, match}, [{bad, [no_such_table_ow_m14, {a, '$1'}]}]),
+    [record({"ets:select/2", hit, Form}, fun() -> T = ets:new(ow_s14, [set]), true = ets:insert(T, {a, 1}), R = bif({ets, select}, [T, [{{a, '$1'}, [], ['$1']}]], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:select/2", {ets, select}, [{bad, [no_such_table_ow_s14, []]}]),
+    [record({"ets:take/2", hit, Form}, fun() -> T = ets:new(ow_t14, [set]), true = ets:insert(T, {a, 1}), R = bif({ets, take}, [T, a], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:take/2", {ets, take}, [{bad, [no_such_table_ow_t14, a]}]).
 
 %% ---- send
 
