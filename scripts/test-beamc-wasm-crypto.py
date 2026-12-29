@@ -2,8 +2,9 @@
 """Check the Wasm targets' `crypto` subset against OTP 29's crypto.
 
 Runs crates/beamrt/tests/wasm/crypto_subset.erl on the reactor and on WASI: digests, MACs,
-streaming, hash_equals, strong_rand_bytes and their errors byte-for-byte against `erl`; the
-subset's notsup and bad-state errors; low_entropy from a failing host source; reactor steps under 50 ms
+streaming, hash_equals, exor, strong_rand_bytes and their errors byte-for-byte against `erl`;
+ML-DSA-87 against OTP's recorded results; the subset's notsup and bad-state errors;
+low_entropy from a failing host source; reactor steps under 50 ms
 over 64 MiB inputs; a program linked with OTP's crypto modules (which beamc leaves out) and
 gleam_crypto's own tests. Requires Node 24, OTP 29 (erl, erlc), both Rust Wasm targets
 and, for gleam_crypto, gleam.
@@ -43,9 +44,49 @@ def notsup(file, line, message):
     return f'{{error,{{notsup,{{"{file}",{line}}},"{message}"}}}}'
 
 
+# What OTP 29.1.3 prints for crypto_subset:main(["mldsa"]) with its crypto built on OpenSSL 3.5.
+# The OTP that runs this script may have an older OpenSSL, without ML-DSA.
+MLDSA = r"""
+{mldsa_sizes,{2592,4896,false}}
+{mldsa_random,{4627,true}}
+{mldsa_keys,[4627,4627,4627]}
+{{mldsa_verify,1},{ok,true}}
+{{mldsa_verify,2},{ok,true}}
+{{mldsa_verify,3},{ok,true}}
+{{mldsa_verify,4},{ok,false}}
+{{mldsa_verify,5},{ok,false}}
+{{mldsa_verify,6},{ok,false}}
+{{mldsa_verify,7},{ok,false}}
+{{mldsa_verify,8},{ok,false}}
+{{mldsa_verify,9},{ok,false}}
+{{mldsa_verify,10},{ok,false}}
+{{mldsa_verify,11},{error,{badarg,{"pkey.c",1041},"Expected a binary"}}}
+{{mldsa_verify,12},{error,{error,{"pkey.c",649},"Can't create PKEY fromdata"}}}
+{{mldsa_verify,13},{error,{error,{"pkey.c",621},"Invalid public key"}}}
+{{mldsa_verify,14},{error,{badarg,{"pkey.c",346},"Expected a binary or a list"}}}
+{{mldsa_verify,15},{error,{badarg,{"pkey.c",346},"Expected a binary or a list"}}}
+{{mldsa_verify,16},{error,{badarg,{"pkey.c",331},"Expected 'digest' as head"}}}
+{{mldsa_verify,17},{error,{badarg,{"pkey.c",329},"Bad list"}}}
+{{mldsa_sign_error,1},{error,{error,{"pkey.c",649},"Can't create PKEY fromdata"}}}
+{{mldsa_sign_error,2},{error,{error,{"pkey.c",649},"Can't create PKEY fromdata"}}}
+{{mldsa_sign_error,3},{error,{error,{"pkey.c",649},"Can't create PKEY fromdata"}}}
+{{mldsa_sign_error,4},{error,{error,{"pkey.c",621},"Invalid public key"}}}
+{{mldsa_sign_error,5},{error,{badarg,{"pkey.c",556},"Invalid key tuple format"}}}
+{{mldsa_sign_error,6},{error,{error,{"pkey.c",621},"Invalid public key"}}}
+{{mldsa_sign_error,7},{error,{badarg,{"pkey.c",346},"Expected a binary or a list"}}}
+{{mldsa_sign_error,8},{error,{badarg,{"pkey.c",346},"Expected a binary or a list"}}}
+{{mldsa_sign_error,9},{error,{badarg,{"pkey.c",278},"Bad digest type"}}}
+{{mldsa_sign_error,10},{error,{badarg,{"pkey.c",278},"Bad digest type"}}}
+{mldsa_params,{error,function_clause}}
+"""
+
+
 def expected_wasm_only():
-    """What crypto_subset:main(["wasm_only"]) prints on Wasm (OTP's NIF has these digests)."""
-    lines = []
+    """What crypto_subset:main(["wasm_only"]) prints on Wasm (OTP's NIF has these algorithms)."""
+    lines = MLDSA.strip().splitlines()
+    lines.append(f"{{notsup_generate_key,{notsup('evp.c', 259, 'Unsupported key type')}}}")
+    for op in ("sign", "verify"):
+        lines.append(f"{{notsup_{op},{notsup('pkey.c', 230, 'Unsupported algorithm')}}}")
     for alg in OTHER_ALGS:
         for size in (0, 3, 20000, 20001, 100000):
             reply = (notsup("hash.c", 115, "Digest type not supported in this cryptolib") if size <= 20000
@@ -141,7 +182,7 @@ def main():
         reference = subset("diff")
         text = reference.decode()
         counts = {kind: len(re.findall(rf"(?m)^\{{\{{{kind},", text))
-                  for kind in ("vector", "boundary", "hmac", "random", "equals", "strong_rand_bytes",
+                  for kind in ("vector", "boundary", "hmac", "random", "equals", "exor", "strong_rand_bytes",
                                "error", "immutable")}
         assert all(counts.values()), counts
         for target in TARGETS:
@@ -155,7 +196,7 @@ def main():
         expected = expected_wasm_only()
         for target in TARGETS:
             compare(wasm(target, programs[target], "wasm_only").stdout, expected, f"{target} wasm_only")
-            print(f"ok {target} notsup for {len(OTHER_ALGS)} other digests, cmac and poly1305; "
+            print(f"ok {target} ML-DSA-87 as OTP 29 over OpenSSL 3.5; notsup for {len(OTHER_ALGS)} other digests, cmac and poly1305; "
                   f"Bad state for {len(ALGS) * 5} corrupt states ({len(expected.splitlines())} results)")
 
         # 4. A failing host random source raises error:low_entropy.
@@ -203,7 +244,7 @@ def main():
             "-module(crypto_outside).\n-export([main/0]).\n"
             "main() ->\n    _ = crypto:hash(sha256, <<>>),\n"
             "    try crypto:pbkdf2_hmac(sha256, <<\"p\">>, <<\"s\">>, 1, 32) catch error:undef -> ok end,\n"
-            "    try crypto:generate_key(ecdh, x25519) catch error:undef -> ok end.\n")
+            "    try crypto:compute_key(ecdh, <<>>, <<>>, x25519) catch error:undef -> ok end.\n")
         run([erlc, "-o", scratch, scratch / "crypto_outside.erl"])
         outside = re.compile(r"(?m)^beamc: \S+: crypto:(\S+) is outside the runtime's crypto subset "
                              r"and raises undef if called \(imported by crypto_outside; from import "
@@ -211,7 +252,7 @@ def main():
         for target in TARGETS:
             listed = outside.findall(link([scratch / "crypto_outside.beam"], "crypto_outside:main/0", target,
                                           scratch / f"crypto_outside.{target}.wasm"))
-            assert listed == ["generate_key/2", "pbkdf2_hmac/5"], listed
+            assert listed == ["compute_key/4", "pbkdf2_hmac/5"], listed
             print(f"ok {target} lists crypto calls outside the subset at link time: {', '.join(listed)}")
         machine = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[
             platform.machine().lower()]

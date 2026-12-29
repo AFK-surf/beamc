@@ -520,7 +520,7 @@ impl HostReason {
 /// The `crypto` functions both Wasm runtimes implement as BIFs (`beamrt`'s `WASM_BIFS`).
 /// Any other `crypto:F/A` raises `undef` in a Wasm program, so the driver lists such calls
 /// at link time. A const assertion in `beamrt`'s `bif.rs` locks the runtime table to it.
-pub const WASM_CRYPTO_BIFS: [(&str, u8); 7] = [
+pub const WASM_CRYPTO_BIFS: [(&str, u8); 11] = [
     ("hash", 2),
     ("hash_init", 1),
     ("hash_update", 2),
@@ -528,6 +528,10 @@ pub const WASM_CRYPTO_BIFS: [(&str, u8); 7] = [
     ("mac", 4),
     ("hash_equals", 2),
     ("strong_rand_bytes", 1),
+    ("exor", 2),
+    ("generate_key", 2),
+    ("sign", 4),
+    ("verify", 5),
 ];
 
 /// Layout of the runtime's inline stack binary-match state, including its GC root.

@@ -195,7 +195,8 @@ reactors in one JavaScript process repeats its run.
 
 Both Wasm targets implement a subset of OTP's `crypto` API as runtime functions written in
 Rust, without OpenSSL: `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` with `hmac`,
-`hash_equals/2` and `strong_rand_bytes/1`. The digests are `sha`, `sha224`, `sha256`,
+`hash_equals/2`, `exor/2`, `strong_rand_bytes/1`, and `generate_key/2`, `sign/4` and `verify/5` for
+`mldsa87` with digest type `none`. The digests are `sha`, `sha224`, `sha256`,
 `sha384`, `sha512` and `md5`. Results and exceptions match OTP 29. Other digests that OTP
 knows raise its `notsup` error, and other `crypto` functions are `undef`. A hash state is an
 immutable binary: `hash_update/2` returns a new state, and an abandoned state needs no

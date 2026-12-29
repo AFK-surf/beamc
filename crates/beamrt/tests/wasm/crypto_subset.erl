@@ -16,11 +16,14 @@ main(["diff"]) ->
     hmacs(),
     random_iodata(),
     equals(),
+    exors(),
     random_sizes(),
     errors(),
     immutability();
 main(["wasm_only"]) ->
     wasm_only();
+main(["mldsa"]) ->
+    mldsa();
 main(["low_entropy"]) ->
     %% The host fails random bytes from this first write on.
     line("armed"),
@@ -111,6 +114,19 @@ equals() ->
     [out({equals, I}, try_(fun() -> crypto:hash_equals(X, Y) end)) || {I, {X, Y}} <- enum(Cases)],
     ok.
 
+exors() ->
+    _ = rand:seed(exsss, {4, 5, 6}),
+    [begin
+         {X, Y} = {rand:bytes(Size), rand:bytes(Size)},
+         out({exor, Size}, crypto:exor(iodata(X), iodata(Y)))
+     end || Size <- [0, 1, 7, 8, 9, 64, 1000, 19999, 20000, 20001, 40000, 70001]],
+    P = pattern(40000),
+    Cases = [{<<"a">>, <<>>}, {<<>>, <<"a">>}, {<<"ab">>, <<"a">>}, {P, binary:part(P, 0, 39999)},
+             {P, binary:part(P, 0, 20000)}, {binary:part(P, 0, 20000), P}, {foo, <<"a">>}, {<<"a">>, foo},
+             {[256], <<"a">>}, {<<1:3>>, <<1:3>>}, {[<<"a">> | foo], <<"a">>}],
+    [out({exor_error, I}, try_(fun() -> crypto:exor(X, Y) end)) || {I, {X, Y}} <- enum(Cases)],
+    ok.
+
 random_sizes() ->
     [begin
          R = try_(fun() -> crypto:strong_rand_bytes(N) end),
@@ -175,6 +191,10 @@ immutability() ->
 
 %% Algorithms OTP knows but the subset leaves out, and states that are not one.
 wasm_only() ->
+    mldsa(),
+    out(notsup_generate_key, try_(fun() -> crypto:generate_key(ecdh, x25519) end)),
+    out(notsup_sign, try_(fun() -> crypto:sign(ecdsa, sha256, <<"m">>, [<<1>>, secp256r1]) end)),
+    out(notsup_verify, try_(fun() -> crypto:verify(ecdsa, sha256, <<"m">>, <<"s">>, [<<1>>, secp256r1]) end)),
     [begin
          [out({notsup_hash, A, N}, try_(fun() -> crypto:hash(A, binary:copy(<<"a">>, N)) end))
           || N <- [0, 3, 20000, 20001, 100000]],
@@ -196,6 +216,30 @@ wasm_only() ->
           end || {Kind, B} <- Bad]
      end || A <- ?ALGS],
     ok.
+
+%% ML-DSA-87. OTP gives these results too, over OpenSSL 3.5 or later.
+mldsa() ->
+    {Pub, Priv} = crypto:generate_key(mldsa87, []),
+    out(mldsa_sizes, {byte_size(Pub), byte_size(Priv), element(1, crypto:generate_key(mldsa87, [])) =:= Pub}),
+    Msg = pattern(100000),
+    Sign = fun(Data, Key) -> crypto:sign(mldsa87, none, Data, Key) end,
+    Verify = fun(Data, Sig, Key) -> crypto:verify(mldsa87, none, Data, Sig, Key) end,
+    Sig = Sign(iodata(Msg), Priv),
+    <<First, Rest/binary>> = Sig,
+    out(mldsa_random, {byte_size(Sig), Sign(Msg, Priv) =/= Sig}),
+    Seed = pattern(32),
+    out(mldsa_keys, [byte_size(Sign(Msg, Key)) || Key <- [{expandedkey, Priv}, {seed, Seed}, unaligned(Priv)]]),
+    Checks = [{Msg, Sig, Pub}, {iodata(Msg), unaligned(Sig), unaligned(Pub)}, {{digest, Msg}, Sig, Pub},
+              {<<Msg/binary, 0>>, Sig, Pub}, {<<>>, Sig, Pub}, {Msg, <<(First bxor 1), Rest/binary>>, Pub},
+              {Msg, Rest, Pub}, {Msg, <<>>, Pub}, {Msg, Sign(Msg, {seed, Seed}), Pub},
+              {Msg, <<Sig/binary, 0>>, Pub}, {Msg, foo, Pub}, {Msg, Sig, <<"x">>}, {Msg, Sig, foo},
+              {foo, Sig, Pub}, {[Msg, foo], Sig, Pub}, {{digits, Msg}, Sig, Pub}, {{digest}, Sig, Pub}],
+    [out({mldsa_verify, I}, try_(fun() -> Verify(D, S, K) end)) || {I, {D, S, K}} <- enum(Checks)],
+    Bad = [{none, Msg, <<1, 2>>}, {none, Msg, {seed, <<1, 2>>}}, {none, Msg, {expandedkey, Seed}},
+           {none, Msg, {seed, foo}}, {none, Msg, {foo, Priv}}, {none, Msg, foo}, {none, foo, Priv},
+           {none, foo, foo}, {shafoo, Msg, Priv}, {"none", Msg, Priv}],
+    [out({mldsa_sign_error, I}, try_(fun() -> crypto:sign(mldsa87, T, D, K) end)) || {I, {T, D, K}} <- enum(Bad)],
+    out(mldsa_params, try_(fun() -> crypto:generate_key(mldsa87, foo) end)).
 
 %% OTP's crypto application starts from its own crypto.app. A standalone program has no
 %% boot script or code server: kernel and stdlib stand in as library applications and

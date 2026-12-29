@@ -842,6 +842,8 @@ pub(crate) const BIF_RE_COMPILE: usize = 42;
 pub(crate) const BIF_SYSTEM_CHECK: usize = 43;
 pub(crate) const BIF_WALL_TIME: usize = 44;
 pub(crate) const BIF_GROUP_LEADER: usize = 45;
+pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
+pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -856,7 +858,7 @@ const CONTINUATION_IDS: &[usize] = &[
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
-    BIF_WALL_TIME, BIF_GROUP_LEADER,
+    BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
 ];
 
 struct SuspendTrap {
@@ -4367,7 +4369,7 @@ pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
 }
 
 /// Wasm-only BIFs for OTP library functions that native programs get from a NIF: the
-/// `crypto` subset of [`crate::bif_crypto`]. They follow [`BIFS`], which stays the same on
+/// `crypto` subset of [`crate::bif_crypto`] and [`crate::bif_mldsa`]. They follow [`BIFS`], which stays the same on
 /// every target.
 #[cfg(target_arch = "wasm32")]
 static WASM_BIFS: &[BifEntry] = &[
@@ -4378,6 +4380,10 @@ static WASM_BIFS: &[BifEntry] = &[
     crypto_bif("mac", 4, crate::bif_crypto::mac),
     crypto_bif("hash_equals", 2, crate::bif_crypto::hash_equals),
     crypto_bif("strong_rand_bytes", 1, crate::bif_crypto::strong_rand_bytes),
+    crypto_bif("exor", 2, crate::bif_crypto::exor),
+    crypto_bif("generate_key", 2, crate::bif_mldsa::generate_key),
+    crypto_bif("sign", 4, crate::bif_mldsa::sign),
+    crypto_bif("verify", 5, crate::bif_mldsa::verify),
 ];
 // The Wasm table only adds MFAs: an entry that shadowed a BIF would silently replace it.
 #[cfg(target_arch = "wasm32")]

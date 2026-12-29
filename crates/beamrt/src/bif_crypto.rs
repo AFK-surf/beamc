@@ -1,6 +1,6 @@
 //! The `crypto` subset that Wasm programs get as runtime BIFs instead of OTP's OpenSSL NIF:
-//! `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` (HMAC), `hash_equals/2`
-//! and `strong_rand_bytes/1` over `sha`, `sha224`, `sha256`, `sha384`, `sha512` and `md5`.
+//! `hash/2`, `hash_init/1`, `hash_update/2`, `hash_final/1`, `mac/4` (HMAC), `hash_equals/2`,
+//! `exor/2` and `strong_rand_bytes/1` over `sha`, `sha224`, `sha256`, `sha384`, `sha512` and `md5`.
 //!
 //! Results and exceptions match OTP 29's `crypto` (`hash.c`, `mac.c`). A hash state is an
 //! immutable binary, so `hash_update/2` returns a new state and the garbage collector frees
@@ -58,7 +58,7 @@ const OTHER_DIGESTS: [&str; 13] = [
 /// larger `hash/2` inputs go through `hash_init/1`, which reports a bad type differently.
 const MAX_BYTES_TO_NIF: u64 = 20_000;
 
-fn atom_is(t: Eterm, name: &str) -> bool {
+pub(crate) fn atom_is(t: Eterm, name: &str) -> bool {
     t.is_atom() && crate::atom::lookup(name) == Some(t.atom_id())
 }
 
@@ -448,7 +448,7 @@ fn read_words<'a, W: Word>(words: &mut [W], bytes: &'a [u8]) -> Option<&'a [u8]>
 
 /// OTP's `{Id, {CFile, CLine}, Message}` error from a crypto NIF (`EXCP_BADARG_N`,
 /// `EXCP_NOTSUP_N`), with OTP 29.1.2's file and line.
-fn nif_error(p: &mut Process, id: &str, file: &str, line: i64, message: &str) -> Exc {
+pub(crate) fn nif_error(p: &mut Process, id: &str, file: &str, line: i64, message: &str) -> Exc {
     let id = Eterm::from_atom(crate::atom::intern(id));
     let file = heap::make_charlist(p, file);
     let location = heap::make_tuple(p, &[file, Eterm::small(line)]);
@@ -770,6 +770,51 @@ pub fn hash_equals(p: &mut Process, x: &[Eterm]) -> BifResult {
     } else {
         Eterm::FALSE
     })
+}
+
+// ------------------------------------------------------------------------------------------
+// exor/2
+// ------------------------------------------------------------------------------------------
+
+/// `exor/2` while it reads its operands, one after the other.
+struct ExorJob {
+    walk: IodataWalk,
+    bytes: Vec<u8>,
+    /// How many bytes of the second operand were read, once the first was.
+    second: Option<usize>,
+}
+
+/// `crypto:exor/2`: `badarg` for operands of different sizes, as OTP's NIF.
+pub fn exor(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use crate::bif::BIF_CRYPTO_EXOR;
+    let mut job = match take_trap::<ExorJob>(p, BIF_CRYPTO_EXOR) {
+        Some(job) => *job,
+        None => ExorJob { walk: IodataWalk::new(x[0]), bytes: Vec::new(), second: None },
+    };
+    loop {
+        let ExorJob { walk, bytes, second } = &mut job;
+        let done = walk.run(p, &mut |chunk| match second {
+            None => bytes.extend_from_slice(chunk),
+            Some(at) => {
+                let rest = bytes.get_mut(*at..).unwrap_or_default();
+                rest.iter_mut().zip(chunk).for_each(|(a, b)| *a ^= b);
+                *at += chunk.len();
+            }
+        })?;
+        if !done {
+            return Err(set_trap(p, BIF_CRYPTO_EXOR, job));
+        }
+        match job.second {
+            None => {
+                job.walk = IodataWalk::new(x[1]);
+                job.second = Some(0);
+            }
+            Some(size) if size == job.bytes.len() => {
+                return Ok(heap::make_binary_from_vec(p, job.bytes));
+            }
+            Some(_) => return Err(Exc::badarg()),
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------

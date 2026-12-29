@@ -30,6 +30,8 @@ pub mod bif_ext;
 // Registered on Wasm only; native unit tests cover the digests.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod bif_crypto;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod bif_mldsa;
 mod bif_fast;
 pub mod bignum;
 pub mod binary;
