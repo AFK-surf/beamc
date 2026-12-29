@@ -1305,7 +1305,7 @@ private theorem contains_false_not_mem {xs : Slice U32} {x : U32}
         have hne : v ≠ x := by simpa using hf'
         by_cases hjeq : j = i.val
         · subst hjeq; rw [← he]; exact hne
-        · exact inv hf j hj (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (by dsimp only at hltj ⊢; rwa [← hi1v])) hjeq)
+        · exact inv hf j hj (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (by dsimp only at hltj ⊢; rw [Nat.succ_eq_add_one, ← hi1v]; exact hltj)) hjeq)
     · simp at step
   · rintro ⟨i, found⟩ r inv step
     unfold certcheck_mach.contains_loop.body at step; dsimp only at step
