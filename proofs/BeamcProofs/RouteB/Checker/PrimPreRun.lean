@@ -202,7 +202,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
     obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, hmo, -⟩ :=
       map_prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 ha B
     exact .inr ⟨ci, _, c, a, code, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, fl, tp.1.trans F.func, hc, hcop, hp,
-      B, pk, safe, Q, len, hmap, hmo⟩
+      B, pk, safe, Q, len, hmap, hmo.1, hmo.2.1⟩
 
 /-- **GUARD-PRE at `CallRt Prim`** (`GuardPreRun.RtPre` for that symbol): at every primitive call of a followed run the
 row's domain holds: a pending exception at `GetException`, a raw stack trace and a reason at `ReRaise`, and
