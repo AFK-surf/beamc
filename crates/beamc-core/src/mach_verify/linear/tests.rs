@@ -927,7 +927,7 @@ fn f0_builtins_match_the_lean_spec() {
 }
 
 /// `direct_bif::INLINE_BIFS` mirrors the patterns of the selector's `inline_call` match row by row: the default
-/// build's inline forms. What an arm answers is not read: under `no_tables` those of `self/0` and `hd/1` give `None`.
+/// build's inline forms. What an arm answers is not read: under `no_tables` `inline_call` returns `None` for all.
 #[test]
 fn inline_bifs_match_the_selector() {
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mach/inline_bif.rs"));

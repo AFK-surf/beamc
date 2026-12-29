@@ -71,30 +71,17 @@ pub(super) fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<()
     }
 }
 
-/// The inline form of a builtin call, if it has one. The certified build (`no_tables`) calls `self/0` and `hd/1`: they are
-/// admitted builtins, and the inline forms read `NIF_MODULES_PTR` (`check_nif_override`), which the certificate checkers
-/// refuse. The others stay inline there too, since none of them is admitted.
+/// The inline form of a builtin call, if it has one. The certified build (`no_tables`) calls every builtin directly:
+/// the inline forms read `NIF_MODULES_PTR` (`check_nif_override`), which the certificate checkers refuse.
 fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
-    if s.compact_cold {
+    if s.compact_cold || s.no_tables {
         return None;
     }
     let Some(module) = s.prog.atom_table.get(module as usize) else { return None };
     let Some(function) = s.prog.atom_table.get(function as usize) else { return None };
     match (module.as_str(), function.as_str(), arity) {
-        ("erlang", "self", 0) => {
-            if s.no_tables {
-                None
-            } else {
-                Some(InlineCall::SelfPid)
-            }
-        }
-        ("erlang", "hd", 1) => {
-            if s.no_tables {
-                None
-            } else {
-                Some(InlineCall::Hd)
-            }
-        }
+        ("erlang", "self", 0) => Some(InlineCall::SelfPid),
+        ("erlang", "hd", 1) => Some(InlineCall::Hd),
         ("erlang", "tl", 1) => Some(InlineCall::Tl),
         ("erlang", "not", 1) => Some(InlineCall::Not),
         ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(InlineCall::MapSize),
@@ -1279,41 +1266,23 @@ mod tests {
             .ops
     }
 
-    /// The certified build calls `self/0` and `hd/1` directly and does not read `NIF_MODULES_PTR` for them. What it
-    /// does not admit stays inline (`tl/1`, as in the default build).
+    /// The certified build (`no_tables`) calls every inlineable builtin directly and does not read
+    /// `NIF_MODULES_PTR`, `CTX_OFF_PID` or a cons cell directly.
     #[test]
-    fn the_certified_build_calls_self_and_hd() {
+    fn the_certified_build_calls_inline_bifs_directly() {
         let direct = NativeThunk::CallBifDirect.func_id();
         for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
             for tail in [false, true] {
-                for (name, arity) in [("self", 0), ("hd", 1)] {
-                    let ops = select_bif_mode(target, "erlang", name, arity, tail, false, true);
+                for &(module, name, arity) in &crate::abi_names::direct_bif::INLINE_BIFS {
+                    let ops = select_bif_mode(target, module, name, arity, tail, false, true);
                     let calls = ops.iter().filter(|op| matches!(**op, MachOp::CallFunc { func, .. } if func == direct));
-                    assert_eq!(calls.count(), 1, "{name} {target:?} tail={tail}: {ops:?}");
+                    assert_eq!(calls.count(), 1, "{module}:{name}/{arity} {target:?} tail={tail}: {ops:?}");
                     let inline = ops.iter().any(|op| {
                         matches!(*op, MachOp::Load { off, .. }
                             if off == NIF_MODULES_PTR || off == CTX_OFF_PID || off == -(TAG_PRIMARY_LIST as i32))
                     });
-                    assert!(!inline, "{name} {target:?} tail={tail}: {ops:?}");
+                    assert!(!inline, "{module}:{name}/{arity} {target:?} tail={tail}: {ops:?}");
                 }
-                let certified = select_bif_mode(target, "erlang", "tl", 1, tail, false, true);
-                // `tl` stays inline: the two builds differ only from the slow call's failure check on
-                // (`direct_checks`).
-                let plain = select_bif(target, "erlang", "tl", 1, tail, false);
-                let same = certified.iter().zip(&plain).take_while(|(a, b)| a == b).count();
-                assert!(
-                    certified == plain
-                        || matches!(
-                            (&certified[same - 1], &certified[same], &certified[same + 1], &plain[same]),
-                            (
-                                MachOp::CmpRI { .. },
-                                MachOp::Jcc { cond: Cond::Eq, .. },
-                                MachOp::Jmp { label },
-                                MachOp::Jcc { cond: Cond::Ne, label: past }
-                            ) if label == past
-                        ),
-                    "tl {target:?} tail={tail}: {certified:?}"
-                );
             }
         }
     }
