@@ -1419,8 +1419,9 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           split at h
           · ok_inj h; simp at h
           · rename_i heq
-            have hi4t : i4 = t := by simpa using heq
+            have hi4t : i4 = t := UScalar.eq_of_val_eq (by simpa using heq)
             peel_bind h as ⟨b2, ps3⟩ with hbp
+            dsimp only at h
             split at h
             · rename_i hb2
               subst hb2
