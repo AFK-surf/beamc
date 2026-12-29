@@ -55,7 +55,7 @@ theorem row_closes_proj_false_pure {ins : ssa.SsaInstr}
   unfold certcheck_mach.path_check.row_closes_proj at h
   peel_bind h as o with ho
   split at h
-  · ok_inj h; cases h
+  · ok_inj h
   · cases ins <;> simp at h ⊢
 
 /-- Provenance of entries in `out`: either `p.at ≠ NONE` (belongs to some barrier step or is
