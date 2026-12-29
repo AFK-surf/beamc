@@ -280,6 +280,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {st st4 : certcheck_mach.MState} {psT psS0 psE : certcheck_mach.path_check.P}
     (er : EndRead X.abi.heap_reg ar st arS0 st4 psS0) (hepS : psS0.epoch = st.epoch)
     (hmem : psS0.mem.val = st.mem.val) (hlog : Log psS0 = Log psT) (held : Held psE = Held psS0)
+    (hsloS : psS0.stack_lo = st.stack_lo) (hshiS : psS0.stack_hi = st.stack_hi)
     (seed0 : psS0.seed.val = [])
     {entryCsr : Nat → BitVec 64} {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
@@ -309,7 +310,9 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   have hs := er.step.1
   have hl : Log psE = Log psT := (congrArg Prod.fst held).trans hlog
   simp only [Held, Prod.mk.injEq] at held
-  obtain ⟨-, hepE, hmemE, hheap, hheap0, hroom, -, -, hseed⟩ := held
+  obtain ⟨-, hepE, hmemE, hheap, hheap0, hroom, -, -, hseed, hsloE, hshiE⟩ := held
+  have slo4 : psE.stack_lo = st4.stack_lo := by rw [hsloE, hsloS, hs.2.2.2.2.2.1]
+  have shi4 : psE.stack_hi = st4.stack_hi := by rw [hshiE, hshiS, hs.2.2.2.2.2.2.1]
   simp only [Log, Prod.mk.injEq] at hl
   have e4 : st4.epoch = st.epoch := hs.2.2.2.2.1
   have m4 : st4.mem = st.mem := hs.2.2.2.1
@@ -362,7 +365,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       ⟨hH4, hA4, fun hn => by rw [hr4] at hn ⊢; exact al8 hn, fun hn => by rw [hr4] at hn ⊢; exact stab hn⟩
     have rcd : BeamcProofs.CertCheck.MovedWords.RecOf psT st4 psE := by
       refine ⟨by rw [e4]; exact litsE, fun alv ha => by rw [ale] at ha; exact ha, fun _ => ⟨mp, ?_⟩,
-        fun ne => absurd (e4.trans ep.symm) ne, fun g hg => by rw [hl.2.2.2.2.2]; exact hg⟩
+        fun ne => absurd (e4.trans ep.symm) ne, fun g hg => by rw [hl.2.2.2.2.2]; exact hg, slo4, shi4⟩
       by_cases h0 : psE.heap0 = ssa_sym.sym.NONE
       · exact .inl h0
       obtain ⟨hn, e0, er4, -, hold⟩ := er.heap (by rw [← hheap0]; exact h0)
@@ -372,7 +375,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       exact regHolds_unique srt.1 hh hold
     obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
       (by rw [e4]; exact hep') vs ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩
-      (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE vle'
+      (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old spE ctxE vle'
       memAt' hM src top rcd
     have r := BeamcProofs.CertCheck.MovedWords.movedIsSound_of
       (by rw [e4]; exact mvi M (by rw [← e4, ← ema]; exact hM)) fF.1.2.2.1 bdF fF.1.2.2.2.1 hEw
@@ -458,22 +461,39 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [ehp, ← hreg] at h2
       rw [stab hn a (le_trans low h1) h2, hMr']
     ctx_apart := fun x w hca rel hr hrel hle' => by
-      obtain ⟨hw8, ba, ka, hbo, hn_ctx, hctx_off⟩ :=
-        BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca
-      subst hw8
       have regE' := hc.region.extend (E' := E') (ρ' := ρ') spE ctxE rb old
         (BeamcProofs.CertCheck.Region.RegionSame.refl _)
-      have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
-        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
-          (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv' fF.1.2.2.2.1) (List.prefix_refl _)) hbo
-      have hba : ρ' ba.val = E'.ctx :=
-        pv'.ctx ba (BeamcProofs.CertCheck.PathValBridge.w_of (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx))
-      have ha_eq : ρ' x.val = E'.ctx + ka.bv := by rw [hpa, hba]
-      obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off
       obtain ⟨o2, z2⟩ := regE'.alloc st4.heap0 rel 8#u8 (by decide)
         ⟨rfl, by rwa [← er4, ← hroom], hrel, by rwa [← er4, ← hroom]⟩
-      rw [ha_eq, hheap0, e0]
-      exact BeamcProofs.CertCheck.Region.byteApart_of_disjoint o1 o2 (Zn.ctx_alloc _ _ _ _ z1 z2) }
+      rcases hca with hca | hsa
+      · obtain ⟨hw8, ba, ka, hbo, hn_ctx, hctx_off⟩ :=
+          BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca
+        subst hw8
+        have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
+          (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
+            (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv' fF.1.2.2.2.1) (List.prefix_refl _)) hbo
+        have hba : ρ' ba.val = E'.ctx :=
+          pv'.ctx ba (BeamcProofs.CertCheck.PathValBridge.w_of (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx))
+        have ha_eq : ρ' x.val = E'.ctx + ka.bv := by rw [hpa, hba]
+        obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off
+        rw [ha_eq, hheap0, e0]
+        exact BeamcProofs.CertCheck.Region.byteApart_of_disjoint o1 o2 (Zn.ctx_alloc _ _ _ _ z1 z2)
+      · obtain ⟨hw8, ba, ka, hbo, hn_sp, guard, lo, nl, hguard, hlo, hnl, _, hge, _, hendh⟩ :=
+          BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_stack_sound hsa
+        subst hw8
+        have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
+          (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
+            (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv' fF.1.2.2.2.1) (List.prefix_refl _)) hbo
+        have hba : ρ' ba.val = E'.spEntry :=
+          pv'.spEntry ba (BeamcProofs.CertCheck.PathValBridge.w_of (BeamcProofs.CertCheck.MemReadSem.get_ok hn_sp))
+        have ha_eq : ρ' x.val = E'.spEntry + ka.bv := by rw [hpa, hba]
+        have hsw : BeamcProofs.CertCheck.Region.StackWord ka 8#u8 st4 :=
+          ⟨guard, nl, by simpa only [lift, bind_ok] using hguard,
+            by rw [← slo4, ← hlo]; exact hnl, hge,
+            by rw [← shi4, show UScalar.hcast IScalarTy.I64 8#u8 = 8#i64 by decide]; exact hendh⟩
+        obtain ⟨o1, z1⟩ := regE'.stack ka 8#u8 (by decide) hsw
+        rw [ha_eq, hheap0, e0]
+        exact BeamcProofs.CertCheck.Region.byteApart_of_disjoint o1 o2 (Zn.stack_alloc _ _ _ _ z1 z2) }
   exact BeamcProofs.RouteB.Checker.AllocWord.AllocWordSoundThm C a a1 v w work work1 run ne fr x hx
 
 end BeamcProofs.CertCheck.CutWalk

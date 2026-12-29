@@ -5929,6 +5929,9 @@ mod path_check {
         /// order (BIFCMP-EPOCH-CARRY): from one of them until the next no value moves and no call
         /// builds an object.
         gc_epochs: Vec<u32>,
+        /// The function's stack region bounds (constant for the path, copied from `Abi`).
+        stack_lo: i64,
+        stack_hi: i64,
         /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
         /// (`start_alive`); each boundary: `boundary_alive`.
@@ -7090,6 +7093,8 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            stack_lo: abi.stack_lo,
+            stack_hi: abi.stack_hi,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -10077,6 +10082,8 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            stack_lo: ps.stack_lo,
+            stack_hi: ps.stack_hi,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -10301,6 +10308,17 @@ mod path_check {
         w == 8 && matches!(ar.get(ba), Node::Ctx) && ctx_real_offset(ka)
     }
 
+    /// Is the 8-byte write at `a` in `RG_STACK` within the frame below `SpEntry`
+    /// (`SpEntry + k` with `k >= -min(stack_lo, STACK_GUARD + 16)` and `k + 8 <= 0`, also
+    /// bounded by `stack_hi`)? Under SEP, `RG_STACK` is separated from `RG_ALLOC`.
+    fn alloc_apart_stack(ar: &Arena, a: u32, w: u8, stack_lo: i64, stack_hi: i64) -> bool {
+        let (ba, ka) = base_off(ar, a);
+        let guard = crate::mach_verify::cert::STACK_GUARD as i64 + 16;
+        let lo = if stack_lo < guard { stack_lo } else { guard };
+        let end = ka.saturating_add(w as i64);
+        w == 8 && matches!(ar.get(ba), Node::SpEntry) && stack_lo > 0 && ka >= -lo && end <= 0 && end <= stack_hi
+    }
+
     /// Base `h` holds exactly `want` (word `k` at `h + 8k`): every epoch write on base `h`
     /// overlapping `[h, h + 8 len)` is an aligned 8-byte write of one word, each word is written
     /// exactly once with its value, and every write on another base after the first of them is
@@ -10346,7 +10364,9 @@ mod path_check {
                 while k < n && ok {
                     let kk = ar.imm((o as u64).wrapping_add(8 * k as u64));
                     let wa = ar.add(h, kk, false);
-                    ok = disjoint(ar, a, w, wa, 8) || alloc_apart_ctx(ar, a, w);
+                    ok = disjoint(ar, a, w, wa, 8)
+                        || alloc_apart_ctx(ar, a, w)
+                        || alloc_apart_stack(ar, a, w, ps.stack_lo, ps.stack_hi);
                     k += 1;
                 }
             }
@@ -11028,7 +11048,9 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
-            gc_epochs: Vec::new(),
+                gc_epochs: Vec::new(),
+                stack_lo: 0,
+                stack_hi: 0,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -11100,7 +11122,9 @@ mod path_check {
                 bar_res: Vec::new(),
                 decided: Vec::new(),
                 term_res: Vec::new(),
-            gc_epochs: Vec::new(),
+                gc_epochs: Vec::new(),
+                stack_lo: 0,
+                stack_hi: 0,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -12194,6 +12218,8 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
                 gc_epochs: Vec::new(),
+                stack_lo: 0,
+                stack_hi: 0,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -12860,6 +12886,27 @@ mod path_check {
             ps2.mem.push((a8, 8, v1));
             ps2.mem.push((ar.add(ctx, k16, false), 4, v0));
             assert!(!alloc_at(&mut ar, &ps2, h, 0, &[v0, v1]));
+
+            // An 8-byte write into the function's own stack frame below SpEntry is apart from
+            // RG_ALLOC when bounded by stack_lo / STACK_GUARD; crossing SpEntry or unframed fails.
+            let sp = ar.intern(Node::SpEntry);
+            let neg88 = ar.imm((-88i64) as u64);
+            let neg4 = ar.imm((-4i64) as u64);
+            let pos8 = ar.imm(8);
+            let mut ps3 = start_p(Vec::new(), Vec::new());
+            ps3.stack_lo = 128;
+            ps3.stack_hi = 0;
+            let s88 = ar.add(sp, neg88, false);
+            let s4 = ar.add(sp, neg4, false);
+            let s8 = ar.add(sp, pos8, false);
+            ps3.mem.push((a0, 8, v0));
+            ps3.mem.push((a8, 8, v1));
+            ps3.mem.push((s88, 8, v0));
+            assert!(alloc_at(&mut ar, &ps3, h, 0, &[v0, v1]));
+            assert!(!alloc_apart_stack(&ar, s4, 8, 128, 0));
+            assert!(!alloc_apart_stack(&ar, s8, 8, 128, 8));
+            assert!(!alloc_apart_stack(&ar, s88, 8, 0, 0));
+            assert!(!alloc_apart_stack(&ar, s88, 8, 64, 0));
         }
 
         #[test]

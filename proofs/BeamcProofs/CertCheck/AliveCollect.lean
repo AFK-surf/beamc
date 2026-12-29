@@ -576,7 +576,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
   obtain rfl := Result.ok_injective (hss.symm.trans hss0)
   peel_bind h as nres with hn
   obtain rfl := Result.ok_injective (hn.symm.trans hn0)
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals'⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals'⟩ with h0
   obtain rfl := Result.ok_injective (h0.symm.trans h00)
   simp only at hv0
   subst hv0

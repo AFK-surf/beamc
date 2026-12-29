@@ -26,7 +26,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.CertCheck.Coh
-open BeamcProofs.CertCheck.HomesWalk (step_homes regSet_homes)
+open BeamcProofs.CertCheck.HomesWalk (fixedPart step_fixed regSet_fixed step_homes regSet_homes)
 open BeamcProofs.CertCheck.HomesSp (HomesInv homesInv_start)
 open BeamcProofs.CertCheck.CutWalk
 
@@ -40,10 +40,10 @@ local macro "injh " h:ident : tactic =>
              rfl))
 
 /-- `start_term` only adds to the state's terms. -/
-theorem startTerm_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem startTerm_fixed {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState}
     (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   unfold certcheck_mach.path_check.start_term at h
   cases mng with
   | EntryWord _ =>
@@ -72,11 +72,16 @@ theorem startTerm_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       try simp only at h
       injh h
 
-/-- **`start_loc` keeps the homes.** -/
-theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem startTerm_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {mng : BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState}
+    (h : certcheck_mach.path_check.start_term ar f mng st = ok (ar', st')) :
+    st'.csr_homes = st.csr_homes := congrArg Prod.fst (startTerm_fixed h)
+
+/-- **`start_loc` keeps the fixed part (`csr_homes`, `stack_lo`, `stack_hi`).** -/
+theorem startLoc_fixed {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
     {alive : Slice U32} (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
-    st'.csr_homes = st.csr_homes := by
+    fixedPart st' = fixedPart st := by
   obtain ⟨l, mng⟩ := p
   unfold certcheck_mach.path_check.start_loc at h
   change Aeneas.Std.bind (certcheck_mach.path_check.meaning_node ar f mng) _ = _ at h
@@ -102,7 +107,7 @@ theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     rfl
   rw [if_neg hw] at h
   obtain ⟨⟨ar3, st1⟩, hst, h⟩ := (bind_eq_ok _ _ _).mp h
-  have eh := startTerm_homes hst
+  have eh := startTerm_fixed hst
   cases l with
   | Reg r =>
     change Aeneas.Std.bind (certcheck_mach.reg_set st1 r w) _ = _ at h
@@ -111,7 +116,7 @@ theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, e2, -⟩ := e
     subst e2
-    exact (regSet_homes hs2).trans eh
+    exact (regSet_fixed hs2).trans eh
   | Slot a =>
     change Aeneas.Std.bind (certcheck_mach.path_check.loc_node ar3 _) _ = _ at h
     obtain ⟨⟨o, ar4⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -153,20 +158,25 @@ theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       subst e2
       exact eh
 
-/-- **The start-contract loop keeps the homes.** -/
-theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem startLoc_homes {ar ar' : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {p : BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning} {st st' : MState} {work work' : U64} {code : U8}
+    {alive : Slice U32} (h : certcheck_mach.path_check.start_loc ar f p st alive work = ok (code, ar', st', work')) :
+    st'.csr_homes = st.csr_homes := congrArg Prod.fst (startLoc_fixed h)
+
+/-- **The start-contract loop keeps the fixed part (`csr_homes`, `stack_lo`, `stack_hi`).** -/
+theorem pathLoop0_fixed {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize}
     {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
       alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
       alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
     (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
-    r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes := by
+    fixedPart r.2.2.2.2.2.2.2.2.2.1 = fixedPart st := by
   unfold certcheck_mach.path_check.path_loop0 at h
   refine loop_success
     (fun (y : Arena × U64 × MState × U8 × Usize) =>
       certcheck_mach.path_check.path_loop0.body f k alive0 y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2)
-    (fun y => y.2.2.1.csr_homes = st.csr_homes)
-    (fun r => r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes)
+    (fun y => fixedPart y.2.2.1 = fixedPart st)
+    (fun r => fixedPart r.2.2.2.2.2.2.2.2.2.1 = fixedPart st)
     ?_ ?_ (ar, work, st, code, i) r rfl h
   · rintro ⟨a1, w1, s1, c1, i1⟩ y' hy hb
     unfold certcheck_mach.path_check.path_loop0.body at hb
@@ -183,7 +193,7 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
         have e := Result.ok_injective hb
         simp only [ControlFlow.cont.injEq] at e
         subst e
-        exact (startLoc_homes hsl).trans hy
+        exact (startLoc_fixed hsl).trans hy
       · rw [if_neg hv] at hb
         cases Result.ok_injective hb
     · rw [if_neg hc] at hb
@@ -211,6 +221,15 @@ theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
       simp only [ControlFlow.done.injEq] at e
       subst e
       exact hy
+
+/-- **The start-contract loop keeps the homes.** -/
+theorem pathLoop0_homes {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {work : U64} {k : BeamcCore.Opt.certfmt.ContractExt} {st : MState} {alive0 : alloc.vec.Vec U32} {code : U8} {i : Usize}
+    {r : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec BeamcCore.Opt.certfmt.Claim ×
+      alloc.vec.Vec (U32 × U32) × alloc.vec.Vec U32 × alloc.vec.Vec U32 × BeamcCore.Opt.certfmt.MachCarry ×
+      alloc.vec.Vec (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.certfmt.LocMeaning) × MState × U8}
+    (h : certcheck_mach.path_check.path_loop0 ar f work k st alive0 code i = ok r) :
+    r.2.2.2.2.2.2.2.2.2.1.csr_homes = st.csr_homes := congrArg Prod.fst (pathLoop0_fixed h)
 
 /-- **The preamble's homes are `csr_home_nodes`'.** -/
 theorem startRun_homes {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
@@ -269,5 +288,47 @@ theorem homesInv_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cut
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
     exact ⟨by rw [hch_eq]; exact h1.1, BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34⟩
   exact ⟨ar1, BeamcProofs.CertCheck.HomesWalk.homesInv_run R gcG hw hy h4⟩
+
+/-- **The preamble keeps the ABI's stack bounds.** -/
+theorem startRun_window {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.certfmt.Cert}
+    {abi : certcheck_mach.path_check.Abi} {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
+    {ar0 : Arena} {work work1 : U64} {ar : Arena} {st : MState} {env : alloc.vec.Vec U32}
+    {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
+    (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
+    st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
+  obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
+    -, -, hch, ⟨alive0, arA, -, _, -, hloop⟩, hheapRd, -, hst, -⟩ := h
+  have e1 : fixedPart st1 = (homes, abi.stack_lo, abi.stack_hi) := pathLoop0_fixed hloop
+  have e2 : fixedPart st2 = fixedPart st1 := by
+    by_cases hc : (abi.heap_reg != ssa_sym.sym.NONE) = true
+    · rw [if_pos hc] at hheapRd
+      obtain ⟨⟨_, a, s⟩, hg, hheapRd⟩ := (bind_eq_ok _ _ _).mp hheapRd
+      have e := Result.ok_injective hheapRd
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl⟩ := e
+      exact step_fixed (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
+    · rw [if_neg hc] at hheapRd
+      have e := Result.ok_injective hheapRd
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl⟩ := e
+      rfl
+  rw [hst]
+  have ef := congrArg Prod.snd (e2.trans e1)
+  exact ⟨congrArg Prod.fst ef, congrArg Prod.snd ef⟩
+
+/-- **The stack window at every state of an accepted path's target walk.** -/
+theorem window_tgtAt (R : BeamcProofs.SsaSym.W.Reads) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
+    y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
+  unfold TgtAt at ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, -, -, hsm, -, hw⟩ := ht
+  obtain ⟨l0, h0⟩ := startRun_window hsr
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+  obtain ⟨l1, h1⟩ := BeamcProofs.CertCheck.HomesWalk.walkRun_window R hw hy
+  exact ⟨l1.trans (by rw [hmf]; exact l0), h1.trans (by rw [hmf]; exact h0)⟩
 
 end BeamcProofs.CertCheck.HomesStart

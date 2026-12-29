@@ -46,7 +46,8 @@ results `br` and their term results `tr`). -/
 def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certcheck_word.Lits)
     (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
     (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-    (tr : alloc.vec.Vec Std.U32) (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)) :
+    (tr : alloc.vec.Vec Std.U32) (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
+    (stack_lo : Std.I64 := 0#i64) (stack_hi : Std.I64 := 0#i64) :
     certcheck_mach.path_check.P :=
   { env := env, readable := rd, lits := lits,
     lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
@@ -56,7 +57,8 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
     heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
     decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-    gc_epochs := alloc.vec.Vec.new Std.U32, alive := al,
+    gc_epochs := alloc.vec.Vec.new Std.U32,
+    stack_lo := stack_lo, stack_hi := stack_hi, alive := al,
     moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32), past := alloc.vec.Vec.new certcheck_mach.Past,
     seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
 
@@ -201,7 +203,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       AliveRun f cert abi ci.val ar al ∧
       BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 f cert ci st = ok stM ∧
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] stM
-          opt_verify.VALID (startP env rd lits bf br tr al)
+          opt_verify.VALID (startP env rd lits bf br tr al abi.stack_lo abi.stack_hi)
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧

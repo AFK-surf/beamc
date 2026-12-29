@@ -154,7 +154,8 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
             epoch := 0#u32, bifs := bf, mem := alloc.vec.Vec.new (Std.U32 × Std.U8 × Std.U32),
             heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE, room := 0#i64, bar_res := br,
             decided := alloc.vec.Vec.new (Std.U32 × Bool), term_res := tr,
-            gc_epochs := alloc.vec.Vec.new Std.U32, alive := al,
+            gc_epochs := alloc.vec.Vec.new Std.U32,
+            stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, alive := al,
             moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32),
             past := alloc.vec.Vec.new certcheck_mach.Past, seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
           { step := 0#u32, choice := 0#u32 } none true =

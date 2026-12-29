@@ -355,6 +355,8 @@ structure certcheck_mach.path_check.P where
   decided : alloc.vec.Vec (Std.U32 × Bool)
   term_res : alloc.vec.Vec Std.U32
   gc_epochs : alloc.vec.Vec Std.U32
+  stack_lo : Std.I64
+  stack_hi : Std.I64
   alive : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
   moved : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   past : alloc.vec.Vec certcheck_mach.Past

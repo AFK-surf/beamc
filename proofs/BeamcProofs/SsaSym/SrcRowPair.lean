@@ -36,7 +36,7 @@ abbrev Log (p : BeamcCore.CertCheck.certcheck_mach.path_check.P) :=
 /-- What the src walk only reads of the record: the target's log, and what `path` handed over from the target walk's
 last state (its epoch, memory, heap words, room and the collections' names). -/
 abbrev Held (p : BeamcCore.CertCheck.certcheck_mach.path_check.P) :=
-  (Log p, p.epoch, p.mem, p.heap, p.heap0, p.room, p.moved, p.past, p.seed)
+  (Log p, p.epoch, p.mem, p.heap, p.heap0, p.room, p.moved, p.past, p.seed, p.stack_lo, p.stack_hi)
 
 /-- What one row or terminator keeps of the record: the target's part and the step counter, which `src_block`
 advances after each. -/

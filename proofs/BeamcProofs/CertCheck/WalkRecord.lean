@@ -209,11 +209,11 @@ theorem loop0_log {ps : certcheck_mach.path_check.P} {step : Std.U32}
     {vals : alloc.vec.Vec Std.U32} {j : Std.Usize} {r}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step vals j = ok r) :
     r.2.2.1 = ps.lits ∧ r.2.2.2.1 = ps.lit_at ∧ r.2.2.2.2.1 = ps.lits_ep ∧ r.2.2.2.2.2.1 = ps.bars ∧
-      r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.alive := by
+      r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.alive := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
     (fun r => r.2.2.1 = ps.lits ∧ r.2.2.2.1 = ps.lit_at ∧ r.2.2.2.2.1 = ps.lits_ep ∧
-      r.2.2.2.2.2.1 = ps.bars ∧ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.alive)
+      r.2.2.2.2.2.1 = ps.bars ∧ r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.alive)
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   rintro ⟨v, k⟩ y - step
   unfold certcheck_mach.path_check.tgt_event_loop0.body at step
@@ -241,7 +241,7 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
     have k := loop0_log h0
     simp only at k
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k
@@ -389,7 +389,7 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
     have k := loop0_gcs h0
     simp only at k
     subst k

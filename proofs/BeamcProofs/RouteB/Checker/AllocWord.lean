@@ -165,22 +165,22 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)} {v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)}
     {i5 i6 : Std.U32} {i7 : Std.I64}
     {v6 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {v7 : alloc.vec.Vec (Std.U32 × Bool)}
-    {v8 v9 : alloc.vec.Vec Std.U32} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    {v8 v9 : alloc.vec.Vec Std.U32} {sLo sHi : Std.I64} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
     {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 sLo sHi v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found ar3) := by
+      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop0 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -201,7 +201,7 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -298,7 +298,7 @@ theorem awl0_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop0 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
       work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
@@ -311,22 +311,22 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)} {v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)}
     {i5 i6 : Std.U32} {i7 : Std.I64}
     {v6 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {v7 : alloc.vec.Vec (Std.U32 × Bool)}
-    {v8 v9 : alloc.vec.Vec Std.U32} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    {v8 v9 : alloc.vec.Vec Std.U32} {sLo sHi : Std.I64} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
     {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 sLo sHi v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found ar3) := by
+      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop1 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -347,7 +347,7 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -444,7 +444,7 @@ theorem awl1_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop1 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
       work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
@@ -476,7 +476,9 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
     (hreg : ∀ a, (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap.val).toNat →
       hview.stable a = BeamcProofs.Sim.Memory.words
         (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a)
-    (hctx_ap : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+    (hctx_ap : ∀ a w,
+      (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true ∨
+        certcheck_mach.path_check.alloc_apart_stack T a w ps.stack_lo ps.stack_hi = ok true) →
       ∀ (rel : Std.I64), ps.room > 0#i64 → rel >= 0#i64 →
         core.num.I64.saturating_add rel 8#i64 <= ps.room →
         BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (ρ ps.heap0.val + rel.bv) 8) :
@@ -510,7 +512,9 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
     rw [eh, e0, hDv, core.num.I64.wrapping_sub_bv_eq]; bv_omega
   obtain ⟨hp, hhp⟩ := obj_arith _ _ _ _ _ rel.val.toNat (8 * want.val.length) D.val.toNat hfb hhb
     (by omega) (by omega) (by omega) (by omega) hle
-  have hctx_obj : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+  have hctx_obj : ∀ a w,
+      (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true ∨
+        certcheck_mach.path_check.alloc_apart_stack T a w ps.stack_lo ps.stack_hi = ok true) →
       ∀ k, k < (alloc.vec.Vec.deref want).val.length →
         BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val
           (BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k) 8 := by
@@ -656,7 +660,9 @@ structure Ctx (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
   hreg : ∀ a, (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap.val).toNat →
     hv.stable a = BeamcProofs.Sim.Memory.words
       (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a
-  ctx_apart : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx ar' a w = ok true →
+  ctx_apart : ∀ a w,
+    (certcheck_mach.path_check.alloc_apart_ctx ar' a w = ok true ∨
+      certcheck_mach.path_check.alloc_apart_stack ar' a w ps.stack_lo ps.stack_hi = ok true) →
     ∀ (rel : Std.I64), ps.room > 0#i64 → rel >= 0#i64 →
       core.num.I64.saturating_add rel 8#i64 <= ps.room →
       BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (ρ ps.heap0.val + rel.bv) 8
@@ -886,7 +892,7 @@ theorem aw_cons_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
     (hwant : want1.val = [a, b]) (hsz : size.val = 16)
     (hl1 : certcheck_mach.path_check.alloc_word_loop1 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
       work2 want1 size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work3, found))
     (hfound : found ≠ ssa_sym.sym.NONE)
@@ -1019,7 +1025,7 @@ theorem aw_tuple_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
     {i9 : Std.I64} (hi9 : UScalar.hcast .I64 (alloc.vec.Vec.len ws) = i9) (hmul : 8#i64 * i9 = ok size)
     (hl0 : certcheck_mach.path_check.alloc_word_loop0 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed
       work1 ws size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found))
     (hfound : found ≠ ssa_sym.sym.NONE)

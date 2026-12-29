@@ -1154,6 +1154,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         mem := alloc.vec.Vec.new _, heap := ssa_sym.sym.NONE, heap0 := ssa_sym.sym.NONE,
         room := 0#i64, bar_res := alloc.vec.Vec.new _, decided := alloc.vec.Vec.new _,
         term_res := alloc.vec.Vec.new _, gc_epochs := alloc.vec.Vec.new _,
+        stack_lo := 0#i64, stack_hi := 0#i64,
         alive := alloc.vec.Vec.new _, moved := alloc.vec.Vec.new _,
         past := alloc.vec.Vec.new _, seed := alloc.vec.Vec.new _ }
     have henv0 := (henv ps0 rfl rfl).2.1 v

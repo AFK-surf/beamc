@@ -105,6 +105,7 @@ theorem epoch_view_spec {ps q : P} {e : U32} {seed : Slice (U32 × U32)}
     (h : certcheck_mach.path_check.epoch_view ps e seed = ok q) :
     ∃ l alv, certcheck_mach.path_check.lits_at ps e = ok l ∧ certcheck_mach.path_check.alive_at ps e = ok alv ∧
       q.lits = l ∧ q.alive.val = [(e, alv)] ∧ q.epoch = e ∧ q.seed.val = seed.val ∧
+      q.stack_lo = ps.stack_lo ∧ q.stack_hi = ps.stack_hi ∧
       ((e = ps.epoch ∧ q.mem.val = ps.mem.val ∧ q.heap = ps.heap ∧ q.heap0 = ps.heap0 ∧ q.room = ps.room) ∨
         (e ≠ ps.epoch ∧ (q.heap0 = ssa_sym.sym.NONE ∨ ∃ p ∈ ps.past.val, p.epoch = e ∧ q.mem.val = p.mem.val ∧
           q.heap = p.heap ∧ q.heap0 = p.heap0 ∧ q.room = p.room))) := by
@@ -120,11 +121,11 @@ theorem epoch_view_spec {ps q : P} {e : U32} {seed : Slice (U32 × U32)}
   · rename_i he
     obtain ⟨v3, hm, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-    exact ⟨rfl, ep, rfl, ev, .inl ⟨he, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hm, rfl, rfl, rfl⟩⟩
+    exact ⟨rfl, ep, rfl, ev, rfl, rfl, .inl ⟨he, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hm, rfl, rfl, rfl⟩⟩
   · rename_i he
     obtain ⟨⟨v3, i, i1, i2⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-    exact ⟨rfl, ep, rfl, ev, .inr ⟨he, epoch_view_loop_spec hm⟩⟩
+    exact ⟨rfl, ep, rfl, ev, rfl, rfl, .inr ⟨he, epoch_view_loop_spec hm⟩⟩
 
 /-- `alloc_word` gives a word only in an epoch with an allocation region. -/
 theorem alloc_word_room {ar a1 : Arena} {q : P} {v d w : U32} {work work1 : U64}
@@ -181,12 +182,12 @@ theorem alloc_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e : U32} (le : e.val �
     LaneRepr (hv e.val) (valLane x) (rv e.val w.val) x := by
   obtain ⟨n1, n2, pos⟩ := alloc_word_room run ne
   have E := G.all e le
-  have reg : RegionOK a (rv e.val) (hv e.val) (Mv e.val) q.mem.val q.heap q.heap0 q.room := by
-    obtain ⟨l, alv, -, -, -, -, -, -, ⟨he, h1, h2, h3, h4⟩ | ⟨he, h | ⟨p, hp, pe, h1, h2, h3, h4⟩⟩⟩ :=
+  have reg : RegionOK a (rv e.val) (hv e.val) (Mv e.val) q.mem.val q.heap q.heap0 q.room q.stack_lo q.stack_hi := by
+    obtain ⟨l, alv, -, -, -, -, -, -, hslo, hshi, ⟨he, h1, h2, h3, h4⟩ | ⟨he, h | ⟨p, hp, pe, h1, h2, h3, h4⟩⟩⟩ :=
       epoch_view_spec hq
-    · rw [h1, h2, h3, h4]; exact E.now he
+    · rw [h1, h2, h3, h4, hslo, hshi]; exact E.now he
     · exact absurd h n2
-    · rw [h1, h2, h3, h4]; exact E.past he p hp pe
+    · rw [h1, h2, h3, h4, hslo, hshi]; exact E.past he p hp pe
   obtain ⟨m8, r63, hle, hal, hst, hctx_ap⟩ := reg n1 n2 pos
   have C : Ctx f V (Ev e.val) (rv e.val) a q (hv e.val) (Mv e.val) :=
     { nov := G.nov, bd := G.bd, pv := E.pv, small := G.small, vsem := E.vsem, wfrom := from_sound G le sd hq

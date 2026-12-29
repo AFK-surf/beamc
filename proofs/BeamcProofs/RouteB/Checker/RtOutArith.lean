@@ -845,7 +845,7 @@ private theorem tgt_event_bar_len {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {se
   obtain ⟨ss, hss, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨nres, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨t0, h0, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ := t0
+  obtain ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ := t0
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
   simp only at k
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k
