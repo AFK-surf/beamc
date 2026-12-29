@@ -893,8 +893,8 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
         have hsr' := hsr
         obtain ⟨hc_lt, _, _, _, _, _, _, _, _, _, _, v14, _, _,
           _, _, _, _, _, _, _, _, _, henv_res, hv14_res, hmr_res, _⟩ := hsr'
-        have hsw := (BeamcProofs.CertCheck.StartWords.startRun_words hc_lt (mean c hc_lt)
-          (fun hi => facts c hi) hsr).1
+        have hsw := (BeamcProofs.CertCheck.StartWords.startRun_words hc_lt (mean ci.val hc_lt)
+          (fun hi => facts ci.val hi) hsr).1
         obtain ⟨l, lane, u, hmem_loc, hty_u, har3_node⟩ := hsw.terms w hwm
         have hov_eq : u = v := by
           have hsub := BeamcProofs.CertCheck.AddSound.prefix_getElem? g34.1 (har3_node fa3.2.2.1)
@@ -904,7 +904,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
         have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
           rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
         have hrd_u : rd.val[u.val]? = some true :=
-          BeamcProofs.CertCheck.StartReadsOf.mark_readable_marks (mean c hc_lt) hlen_v14
+          BeamcProofs.CertCheck.StartReadsOf.mark_readable_marks (mean ci.val hc_lt) hlen_v14
             hmr_res l lane u hmem_loc hu_lt hne
         have henv_u : env.val[u.val]? = some ssa_sym.sym.NONE := by
           have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
@@ -913,11 +913,11 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
           have content : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
             simpa [List.resize] using (WP.spec_ok env).mp spec
           rw [content, List.getElem?_replicate, ite_eq_left hu_lt]
-        have hreg := hEnvEs.2.1 u (by simp [BeamcProofs.SsaSym.Ext.envOf, BeamcProofs.CertCheck.CutWalk.startP, henv_u])
+        have hreg := hEnvEs.2.1 u (by
+            simp only [BeamcProofs.SsaSym.Ext.envOf, BeamcProofs.CertCheck.CutWalk.startP,
+              List.getElem?_map, henv_u, Option.map_some]; rfl)
           (by simp [BeamcProofs.CertCheck.CutWalk.startP, hrd_u])
-        have hraw_eq := hreg.1 hnr
-        rw [hraw_eq]
-        exact hValEs w u x hwm hw4 hvn
+        exact (hreg.1 hnr).symm.trans (hValEs w u x hwm hw4 hvn)
       sorry
     · exact ⟨Es.val, hValEs, fun p hp hnone => absurd ⟨p, hp, hnone⟩ hnone_ex⟩
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
