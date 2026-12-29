@@ -330,10 +330,10 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
         rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, -, hwr⟩
         · obtain ⟨e', he', heq, -⟩ := hwr noB
           rw [← heq]
-          exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
+          exact key gB pre _ ((base.1 L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
         · obtain ⟨e', he', heq, -⟩ := hwr noB hblB
           rw [← heq]
-          exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
+          exact key gB pre _ ((base.1 L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
       · have g1 : Grow (ar1, st) (ar', st') := by rw [← h1, ← h2]; exact gA
         exact key g1 (List.prefix_refl _) _ (cov _ (.inl (.inr (.inl ⟨e, hc0 e he, .inr rfl⟩))))
     obtain ⟨j, hj, hw, hv⟩ := written_ctx run nc hr
