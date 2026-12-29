@@ -154,17 +154,17 @@ theorem proj_word_lookup_spec {ws : Slice (U32 × U32)} {v w : U32}
     (h : certcheck_mach.path_check.proj_word_lookup ws v = ok w)
     (hnoNone : ∀ q ∈ ws.val, q.2 ≠ ssa_sym.sym.NONE) :
     (w = ssa_sym.sym.NONE ∧ ∀ q ∈ ws.val, q.1 ≠ v) ∨
-    (w ≠ ssa_sym.sym.NONE ∧ ∃ i (hi : i < ws.val.length),
-      ws.val[i] = (v, w) ∧ ∀ j, i < j → ∀ (hj : j < ws.val.length), ws.val[j].1 ≠ v) := by
+    (w ≠ ssa_sym.sym.NONE ∧ ∃ (i : Nat) (hi : i < ws.val.length),
+      ws.val[i] = (v, w) ∧ ∀ (j : Nat) (hj : j < ws.val.length), i < j → ws.val[j].1 ≠ v) := by
   unfold certcheck_mach.path_check.proj_word_lookup certcheck_mach.path_check.proj_word_lookup_loop at h
   simp only [bind_ok] at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun i => i.val ≤ ws.val.length ∧
-      ∀ j, i.val ≤ j → ∀ (hj : j < ws.val.length), ws.val[j].1 ≠ v)
+      ∀ (j : Nat) (hj : j < ws.val.length), i.val ≤ j → ws.val[j].1 ≠ v)
     (fun r => (r = ssa_sym.sym.NONE ∧ ∀ q ∈ ws.val, q.1 ≠ v) ∨
-      (r ≠ ssa_sym.sym.NONE ∧ ∃ i (hi : i < ws.val.length),
-        ws.val[i] = (v, r) ∧ ∀ j, i < j → ∀ (hj : j < ws.val.length), ws.val[j].1 ≠ v))
-    ?_ ?_ _ _ ⟨Nat.le_refl _, fun _ hj hlt => absurd (Nat.lt_of_le_of_lt hj hlt) (Nat.lt_irrefl _)⟩ h
+      (r ≠ ssa_sym.sym.NONE ∧ ∃ (i : Nat) (hi : i < ws.val.length),
+        ws.val[i] = (v, r) ∧ ∀ (j : Nat) (hj : j < ws.val.length), i < j → ws.val[j].1 ≠ v))
+    ?_ ?_ _ _ ⟨Nat.le_refl _, fun _ hlt hj => absurd (Nat.lt_of_le_of_lt hj hlt) (Nat.lt_irrefl _)⟩ h
   · intro i x' ⟨hi, htail⟩ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
     split at step
@@ -181,12 +181,12 @@ theorem proj_word_lookup_spec {ws : Slice (U32 × U32)} {v w : U32}
         rw [hi1] at hsub; simp at hsub
         have hi1v : i1.val = i.val - 1 := by omega
         obtain ⟨hi1lt, he⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hp
-        refine ⟨by omega, fun j hj hlt => ?_⟩
+        refine ⟨by omega, fun j hlt hj => ?_⟩
         by_cases hjeq : j = i1.val
         · subst hjeq
           have : ws.val[i1.val] = (i2, i3) := he
           rw [this]; exact hne2
-        · exact htail j (by omega) hlt
+        · exact htail j hlt (by omega)
     · simp at step
   · intro i r ⟨hi, htail⟩ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
@@ -205,13 +205,13 @@ theorem proj_word_lookup_spec {ws : Slice (U32 × U32)} {v w : U32}
         rw [hi1] at hsub; simp at hsub
         have hi1v : i1.val = i.val - 1 := by omega
         exact .inr ⟨hnoNone (i2, i3) hmem, i1.val, hi1lt, by rw [← hEq]; exact he,
-          fun j hj hlt => htail j (by omega) hlt⟩
+          fun j hlt hj => htail j hlt (by omega)⟩
       · simp at step
     · ok_inj step; subst step
       have hi0 : i.val = 0 := by omega
       exact .inl ⟨rfl, fun q hq => by
         obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hq
-        exact htail j (by omega) hj⟩
+        exact htail j hj (by omega)⟩
 
 theorem tag_list_has_false {tags : Slice (U32 × U64)} {w : U32}
     (h : certcheck_mach.path_check.tag_list_has tags w = ok false) :
