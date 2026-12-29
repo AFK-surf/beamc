@@ -546,7 +546,8 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         Nat.zero_le _⟩ h
     · rintro ⟨f0, px1, o, al, a, op, fi, cur_bi, ss⟩ x'
         ⟨hf0, hpxeq, hpx1, ho, hop, hle⟩ step
-      subst f0
+      dsimp only at hf0
+      rw [hf0] at step
       unfold certcheck_mach.path_check.src_projs_loop1.body at step
       dsimp only at step
       split at step
