@@ -31,7 +31,7 @@ open BeamcProofs.SsaSym (Env denote valLane laneOf NONE)
 open BeamcProofs.SsaSym.Ext (absArena absNode ext_prefix)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites)
-open BeamcProofs.RouteB.Cut.Word (ValSem)
+open BeamcProofs.RouteB.Cut.Word (ValSem NoGc)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.ExitFrame (fr_down)
 open BeamcProofs.RouteB.Checker.AllocWord (Ctx FromSound AllocWordSoundThm)
@@ -52,6 +52,9 @@ structure Epochs (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps :
   all : ∀ e : U32, e.val ≤ ep.val → EpochAt f V a ps e (Ev e.val) (rv e.val) (hv e.val) (Mv e.val)
   link : ∀ m ∈ ps.moved.val, 0 < m.1.val → m.1.val ≤ ep.val → ∀ x,
     FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr (Ev m.1.val).view (rv m.1.val m.2.2.val) x
+  noGc : ∀ m ∈ ps.moved.val, 0 < m.1.val → ∀ e : Nat, m.1.val ≤ e → e ≤ ep.val →
+    NoGc ps.gc_epochs.val m.1.val e → ∀ x,
+      FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr (Ev e).view (rv e m.2.2.val) x
 
 /-! ## The record of one epoch alone -/
 
@@ -239,6 +242,115 @@ theorem name_of_spec {i w k : U32} (h : certcheck_mach.path_check.name_of ps i w
       · cases Result.ok_injective step; exact inv
     · cases Result.ok_injective step; exact inv
 
+/-- **`is_gc_ep`** returns false only for an epoch not in `gc_epochs`. -/
+theorem is_gc_ep_false {i : U32} (h : certcheck_mach.path_check.is_gc_ep ps i = ok false) :
+    i ∉ ps.gc_epochs.val := by
+  unfold certcheck_mach.path_check.is_gc_ep certcheck_mach.path_check.is_gc_ep_loop at h
+  refine loop_success _
+    (fun x : Bool × Usize => x.1 = false → ∀ j : Nat, j < x.2.val → ps.gc_epochs.val[j]? ≠ some i)
+    (fun y => y = false → i ∉ ps.gc_epochs.val) ?_ ?_ _ _
+    (fun _ _ hj => by simp at hj) h rfl
+  · rintro ⟨found, j⟩ x' inv step
+    unfold certcheck_mach.path_check.is_gc_ep_loop.body at step
+    try dsimp only at step inv
+    split at step
+    swap
+    · cases Result.ok_injective step
+    split at step
+    · cases Result.ok_injective step
+    rename_i hf
+    obtain ⟨g, hg, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨j1, hj1, step⟩ := (bind_eq_ok _ _ _).mp step
+    cases Result.ok_injective step
+    intro heq
+    have hneq : g ≠ i := by simpa using heq
+    have hv : j1.val = j.val + 1 := by
+      have := UScalar.add_equiv j 1#usize
+      rw [hj1] at this; simp at this; simpa using this.2.1
+    obtain ⟨hl, hg'⟩ := vidx_ok _ _ _ hg
+    intro k hk
+    by_cases hlt : k < j.val
+    · exact inv (Bool.eq_false_iff.mpr hf) k hlt
+    · dsimp only at hk
+      have : k = j.val := by omega
+      subst this
+      rw [show ps.gc_epochs.val[j.val]? = some g by rw [List.getElem?_eq_getElem hl, hg']]
+      exact fun he => hneq (Option.some.inj he)
+  · rintro ⟨found, j⟩ y inv step
+    unfold certcheck_mach.path_check.is_gc_ep_loop.body at step
+    try dsimp only at step inv
+    split at step
+    · split at step
+      · cases Result.ok_injective step
+        rename_i hf; exact fun h => absurd h (by simp [hf])
+      · obtain ⟨g, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i hge
+      cases Result.ok_injective step
+      intro hf hmem
+      obtain ⟨k, hk, hgk⟩ := List.getElem_of_mem hmem
+      have hlen : j.val ≥ ps.gc_epochs.val.length := by simpa using hge
+      exact inv hf k (by omega) (by rw [List.getElem?_eq_getElem hk, hgk])
+
+/-- **`step_carries_moved`**: either a moved entry exists, or the epoch is not in `gc_epochs`. -/
+theorem step_carries_moved_spec {i : U32} (h : certcheck_mach.path_check.step_carries_moved ps i = ok true) :
+    certcheck_mach.path_check.has_moved ps i = ok true ∨ i ∉ ps.gc_epochs.val := by
+  unfold certcheck_mach.path_check.step_carries_moved at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · exact .inr (is_gc_ep_false hb1)
+    · simp at h
+  · exact .inl hb
+
+/-- Provenance of a seed: every pair `(n, k)` comes from an entry `m` of `ps.moved` opened at or before `e`, with no
+collection in between (`NoGc`), and whose old word represented `n`'s term value. -/
+def SeedProv (V : Env) (a : Arena) (ps : P) (hv : Nat → HeapView) (rv : Nat → Nat → BitVec 64) (e : Nat)
+    (seed : List (U32 × U32)) : Prop :=
+  ∀ p ∈ seed, ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = p.2 ∧
+    NoGc ps.gc_epochs.val m.1.val e ∧
+    ∀ x, denote (absArena a) V p.1.val = some x →
+      valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x
+
+theorem seedProv_nil {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64} {e : Nat} :
+    SeedProv V a ps hv rv e [] := fun _ h => absurd h List.not_mem_nil
+
+theorem seedProv_to_ok (G : Epochs f V a ps ep Ev rv hv Mv) {e : Nat} (he : e ≤ ep.val)
+    {seed : List (U32 × U32)} (sp : SeedProv V a ps hv rv e seed) :
+    SeedOK V (Ev e) (rv e) a seed := fun p hp v hv0 => by
+  obtain ⟨m, hm, h0, hle, hk, hng, hrep⟩ := sp p hp
+  obtain ⟨term, hfull⟩ := hrep v hv0
+  have r := G.noGc m hm h0 e hle he hng v hfull
+  rw [hk] at r
+  rw [term]
+  exact r
+
+theorem SeedProv.noGc_step {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
+    {e i : U32} (hi : e + 1#u32 = ok i) (hng : i ∉ ps.gc_epochs.val) {seed : List (U32 × U32)}
+    (sp : SeedProv V a ps hv rv e.val seed) : SeedProv V a ps hv rv i.val seed := by
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
+  intro p hp
+  obtain ⟨m, hm, h0, hle, hk, ng, hrep⟩ := sp p hp
+  refine ⟨m, hm, h0, by omega, hk, ⟨by omega, fun g hg => ?_⟩, hrep⟩
+  rcases ng.2 g hg with l | r
+  · exact .inl l
+  · right
+    by_contra hcon
+    exact hng ((UScalar.eq_of_val_eq (by omega : g.val = i.val)) ▸ hg)
+
+theorem SeedProv.put {V : Env} {a : Arena} {ps : P} {hv : Nat → HeapView} {rv : Nat → Nat → BitVec 64}
+    {e : Nat} {v v' : alloc.vec.Vec (U32 × U32)} {n k : U32}
+    (h : SeedProv V a ps hv rv e v.val) (hp : certcheck_mach.memo_put v n k = ok v')
+    (hn : ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ e ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val e ∧
+      ∀ x, denote (absArena a) V n.val = some x →
+        valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x) :
+    SeedProv V a ps hv rv e v'.val := fun p hm => by
+  rcases BeamcProofs.CertCheck.SubstMemo.memo_put_adds hp p hm with hm | rfl
+  · exact h p hm
+  · exact hn
+
 /-- A name found of a word that represents a term where epoch `e` ended represents it where the next one opened. -/
 theorem Epochs.named (G : Epochs f V a ps ep Ev rv hv Mv) {e i w k : U32} (hi : e + 1#u32 = ok i)
     (le : i.val ≤ ep.val) (h : certcheck_mach.path_check.name_of ps i w = ok k) (ne : k ≠ ssa_sym.sym.NONE)
@@ -351,13 +463,89 @@ theorem SeedOK.put {Ew : WEnv} {ρ : Nat → BitVec 64} {v v' : alloc.vec.Vec (U
   · exact h p hm
   · exact hn
 
-/-- **One epoch's look**: the names found are right where the next epoch opened. -/
-theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e + 1#u32 = ok i)
+/-- Provenance of a name returned by `view_name`. -/
+theorem view_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e + 1#u32 = ok i) (le : i.val ≤ ep.val)
+    {seed : Slice (U32 × U32)} (sd : SeedOK V (Ev e.val) (rv e.val) a seed.val) {q : P}
+    (hq : certcheck_mach.path_check.epoch_view ps e seed = ok q) {ar a1 : Arena} {n k : U32} {work work1 : U64}
+    (h : certcheck_mach.path_check.view_name ar ps q n work = ok (k, a1, work1)) (ne : k ≠ ssa_sym.sym.NONE)
+    (fr : Fr a1 a) (term_of : ∀ x, denote (absArena a) V n.val = some x → valLane x = .Term) :
+    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val i.val ∧
+      ∀ x, denote (absArena a) V n.val = some x →
+        valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x := by
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
+  have le0 : e.val ≤ ep.val := by omega
+  obtain ⟨-, -, -, -, -, -, ee, -, -⟩ := epoch_view_spec hq
+  have fs := from_sound G le0 sd hq
+  unfold certcheck_mach.path_check.view_name at h
+  obtain ⟨alive, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨w, ar1, w1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨i', hi', h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [ee, hi] at hi'
+  obtain rfl := Result.ok_injective hi'
+  obtain ⟨k0, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+    obtain ⟨hm, wne⟩ := name_of_spec hk ne
+    refine ⟨(i, w, k), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+    obtain ⟨p, nv⟩ := G.pre fr
+    have t := term_of x hx
+    have r := laneRepr_mono (G.all e le0).vle (fs alive ha _ _ _ _ _ _ hw wne p nv x hx)
+    rw [t] at r
+    have eidx : i.val - 1 = e.val := by omega
+    exact ⟨t, by dsimp only; rw [eidx]; exact r⟩
+  · obtain ⟨⟨o, ar2, w2⟩, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    obtain ⟨hm, wne⟩ := name_of_spec hk1 ne
+    refine ⟨(i, o, k), hm, by dsimp only; omega, le_rfl, rfl, ⟨le_rfl, fun g _ => by dsimp only; omega⟩, fun x hx => ?_⟩
+    have t := term_of x hx
+    have r := alloc_sound G le0 sd hq ho wne fr hx
+    rw [t] at r
+    have eidx : i.val - 1 = e.val := by omega
+    exact ⟨t, by dsimp only; rw [eidx]; exact r⟩
+
+/-- Provenance of a name returned by `moved_name`. -/
+theorem moved_name_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e + 1#u32 = ok i)
+    (le : i.val ≤ ep.val) {sl sf : Slice (U32 × U32)} (hl : SeedOK V (Ev e.val) (rv e.val) a sl.val)
+    (hf : SeedOK V (Ev e.val) (rv e.val) a sf.val) {last first : P}
+    (ql : certcheck_mach.path_check.epoch_view ps e sl = ok last)
+    (qf : certcheck_mach.path_check.epoch_view ps e sf = ok first) {ar a1 : Arena} {n k : U32} {work work1 : U64}
+    (h : certcheck_mach.path_check.moved_name ar ps last first n work = ok (k, a1, work1))
+    (ne : k ≠ ssa_sym.sym.NONE) (fr : Fr a1 a) :
+    ∃ m ∈ ps.moved.val, 0 < m.1.val ∧ m.1.val ≤ i.val ∧ m.2.2 = k ∧ NoGc ps.gc_epochs.val m.1.val i.val ∧
+      ∀ x, denote (absArena a) V n.val = some x →
+        valLane x = .Term ∧ FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x := by
+  have fr0 : Fr ar a := (gt_moved_name _ h).trans fr
+  unfold certcheck_mach.path_check.moved_name at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · exact absurd (congrArg Prod.fst (Result.ok_injective h)).symm ne
+  rename_i hbt
+  subst hbt
+  have term_of := fun x hx => moves_term G hb fr0 (x := x) hx
+  obtain ⟨⟨k0, ar1, w1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  try change (if _ then _ else _) = _ at h
+  split at h
+  · cases Result.ok_injective h
+    exact view_name_prov G hi le hl ql h1 ne fr term_of
+  rename_i k0e
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+    exact absurd (UScalar.eq_of_val_eq (by simpa using k0e)) ne
+  · exact view_name_prov G hi le hf qf h ne fr term_of
+
+/-- **One epoch's look**: preserves `SeedProv` for the next epoch. -/
+theorem moved_step_prov (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e + 1#u32 = ok i)
     (le : i.val ≤ ep.val) {m m' : certcheck_mach.path_check.Moves}
     (hf : SeedOK V (Ev e.val) (rv e.val) a m.first.val) (hl : SeedOK V (Ev e.val) (rv e.val) a m.last.val)
     {ar a1 : Arena} {nodes : Slice U32} {work work1 : U64}
     (h : certcheck_mach.path_check.moved_step ar ps m nodes e work = ok (m', a1, work1)) (fr : Fr a1 a) :
-    SeedOK V (Ev i.val) (rv i.val) a m'.first.val ∧ SeedOK V (Ev i.val) (rv i.val) a m'.last.val := by
+    SeedProv V a ps hv rv i.val m'.first.val ∧ SeedProv V a ps hv rv i.val m'.last.val := by
   unfold certcheck_mach.path_check.moved_step at h
   try dsimp only at h
   obtain ⟨last, ql, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -372,12 +560,11 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
   have hf' : SeedOK V (Ev e.val) (rv e.val) a (alloc.vec.Vec.deref m.first).val := by
     rw [BeamcProofs.Ssa.deref_val]; exact hf
   unfold certcheck_mach.path_check.moved_step_loop at hloop
-  -- both lists are right, if the arena they were found in is one of the run's
   refine loop_success _
     (fun x : Arena × U64 × alloc.vec.Vec (U32 × U32) × alloc.vec.Vec (U32 × U32) × Usize => Fr x.1 a →
-      SeedOK V (Ev i.val) (rv i.val) a x.2.2.1.val ∧ SeedOK V (Ev i.val) (rv i.val) a x.2.2.2.1.val)
-    (fun y => Fr y.1 a → SeedOK V (Ev i.val) (rv i.val) a y.2.2.1.val ∧
-      SeedOK V (Ev i.val) (rv i.val) a y.2.2.2.val) ?_ ?_ _ _ (fun _ => ⟨seedOK_nil, seedOK_nil⟩) hloop fr
+      SeedProv V a ps hv rv i.val x.2.2.1.val ∧ SeedProv V a ps hv rv i.val x.2.2.2.1.val)
+    (fun y => Fr y.1 a → SeedProv V a ps hv rv i.val y.2.2.1.val ∧
+      SeedProv V a ps hv rv i.val y.2.2.2.val) ?_ ?_ _ _ (fun _ => ⟨seedProv_nil, seedProv_nil⟩) hloop fr
   · rintro ⟨ar0, w0, v, v1, j⟩ x' inv step frN
     unfold certcheck_mach.path_check.moved_step_loop.body at step
     try dsimp only at step inv
@@ -401,7 +588,7 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
       cases Result.ok_injective hc
       have frK : Fr arN a := (BeamcProofs.RouteB.Checker.ArenaFrame.gt_wexpand_from _ hw).trans frN
       obtain ⟨s1, s2⟩ := inv ((gt_moved_name _ hk).trans frK)
-      have right := fun x hx => moved_name_sound G hi le hl' hf' ql qf hk kne' frK (x := x) hx
+      have right := moved_name_prov G hi le hl' hf' ql qf hk kne' frK
       refine ⟨s1.put h4 right, ?_⟩
       split at h5
       · exact s2.put h5 right
@@ -421,23 +608,36 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
 
 /-! ## The epochs in turn -/
 
-theorem moved_start_le {e : U32} (h : certcheck_mach.path_check.moved_start ps ep = ok e) : e.val ≤ ep.val := by
+theorem moved_start_le {e : U32} (h : certcheck_mach.path_check.moved_start ps ep = ok e) :
+    e.val ≤ ep.val ∧ ∀ j : U32, e.val < j.val → j.val ≤ ep.val →
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val := by
   unfold certcheck_mach.path_check.moved_start certcheck_mach.path_check.moved_start_loop at h
-  refine loop_success _ (fun x : U32 => x.val ≤ ep.val) (fun y : U32 => y.val ≤ ep.val) ?_ ?_ _ _ le_rfl h
-  · intro x x' inv step
+  refine loop_success _
+    (fun x : U32 => x.val ≤ ep.val ∧ ∀ j : U32, x.val < j.val → j.val ≤ ep.val →
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val)
+    (fun y : U32 => y.val ≤ ep.val ∧ ∀ j : U32, y.val < j.val → j.val ≤ ep.val →
+      certcheck_mach.path_check.has_moved ps j = ok true ∨ j ∉ ps.gc_epochs.val)
+    ?_ ?_ _ _ ⟨le_rfl, fun _ h1 h2 => by omega⟩ h
+  · rintro x x' ⟨hle, hcov⟩ step
     unfold certcheck_mach.path_check.moved_start_loop.body at step
     split at step
-    · obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    · obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
       split at step
-      · obtain ⟨e1, he, step⟩ := (bind_eq_ok _ _ _).mp step
+      · rename_i hbt
+        subst hbt
+        obtain ⟨e1, he, step⟩ := (bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
-        have := UScalar.sub_equiv x 1#u32
-        rw [he] at this
-        simp at this
-        omega
+        have hsub := UScalar.sub_equiv x 1#u32
+        rw [he] at hsub
+        simp at hsub
+        refine ⟨by omega, fun j h1 h2 => ?_⟩
+        by_cases hje : j.val = x.val
+        · obtain rfl : j = x := UScalar.eq_of_val_eq hje
+          exact step_carries_moved_spec hb
+        · exact hcov j (by omega) h2
       · cases Result.ok_injective step
     · cases Result.ok_injective step
-  · intro x y inv step
+  · rintro x y inv step
     unfold certcheck_mach.path_check.moved_start_loop.body at step
     split at step
     · obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -463,36 +663,51 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
   swap
   · cases Result.ok_injective h; exact ⟨seedOK_nil, seedOK_nil⟩
   obtain ⟨nodes1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hele, hcov⟩ := moved_start_le he
   unfold certcheck_mach.path_check.moved_words_loop at h
-  refine loop_success _
-    (fun x : Arena × U64 × certcheck_mach.path_check.Moves × U32 => x.2.2.2.val ≤ ep.val ∧ (Fr x.1 a →
-      SeedOK V (Ev x.2.2.2.val) (rv x.2.2.2.val) a x.2.2.1.first.val ∧
-        SeedOK V (Ev x.2.2.2.val) (rv x.2.2.2.val) a x.2.2.1.last.val))
-    (fun y => Fr y.2.1 a → SeedOK V (Ev ep.val) (rv ep.val) a y.1.first.val ∧
-      SeedOK V (Ev ep.val) (rv ep.val) a y.1.last.val) ?_ ?_ _ _
-    ⟨moved_start_le he, fun _ => ⟨seedOK_nil, seedOK_nil⟩⟩ h fr
-  · rintro ⟨ar0, w0, m0, e0⟩ x' ⟨le0, inv⟩ step
+  have ⟨p1, p2⟩ := loop_success _
+    (fun x : Arena × U64 × certcheck_mach.path_check.Moves × U32 =>
+      e.val ≤ x.2.2.2.val ∧ x.2.2.2.val ≤ ep.val ∧ (Fr x.1 a →
+        SeedProv V a ps hv rv x.2.2.2.val x.2.2.1.first.val ∧
+          SeedProv V a ps hv rv x.2.2.2.val x.2.2.1.last.val))
+    (fun y => Fr y.2.1 a → SeedProv V a ps hv rv ep.val y.1.first.val ∧
+      SeedProv V a ps hv rv ep.val y.1.last.val) ?_ ?_ _ _
+    ⟨le_rfl, hele, fun _ => ⟨seedProv_nil, seedProv_nil⟩⟩ h fr
+  · exact ⟨seedProv_to_ok G le_rfl p1, seedProv_to_ok G le_rfl p2⟩
+  · rintro ⟨ar0, w0, m0, e0⟩ x' ⟨ge0, le0, inv⟩ step
     unfold certcheck_mach.path_check.moved_words_loop.body at step
-    try dsimp only at step le0 inv
+    try dsimp only at step ge0 le0 inv
     split at step
     swap
     · cases Result.ok_injective step
     rename_i lt
-    obtain ⟨⟨m1, ar1, w1⟩, hs, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨e1, h1, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨bm, hbm, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨ar1, w1, m1⟩, hbranch, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
     have ev : e1.val = e0.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ h1
     have lt' : e0.val < ep.val := lt
     have le1 : e1.val ≤ ep.val := by omega
-    refine ⟨le1, fun frN => ?_⟩
-    obtain ⟨sf, sl⟩ := inv ((gt_moved_step _ hs).trans frN)
-    exact moved_step_sound G h1 le1 sf sl hs frN
-  · rintro ⟨ar0, w0, m0, e0⟩ y ⟨le0, inv⟩ step
+    refine ⟨by dsimp only; omega, le1, fun frN => ?_⟩
+    cases bm
+    · cases Result.ok_injective hbranch
+      obtain ⟨p1, p2⟩ := inv frN
+      have hng : e1 ∉ ps.gc_epochs.val := by
+        rcases hcov e1 (by omega) le1 with hm | hng
+        · rw [hbm] at hm; exact absurd (Result.ok_injective hm) (by decide)
+        · exact hng
+      exact ⟨p1.noGc_step h1 hng, p2.noGc_step h1 hng⟩
+    · obtain ⟨⟨m2, ar2, w2⟩, hs, hbranch⟩ := (bind_eq_ok _ _ _).mp hbranch
+      cases Result.ok_injective hbranch
+      obtain ⟨pf, pl⟩ := inv ((gt_moved_step _ hs).trans frN)
+      exact moved_step_prov G h1 le1 (seedProv_to_ok G (by omega) pf) (seedProv_to_ok G (by omega) pl) hs frN
+  · rintro ⟨ar0, w0, m0, e0⟩ y ⟨ge0, le0, inv⟩ step
     unfold certcheck_mach.path_check.moved_words_loop.body at step
-    try dsimp only at step le0 inv
+    try dsimp only at step ge0 le0 inv
     split at step
-    · obtain ⟨⟨m1, ar1, w1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨e1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    · obtain ⟨e1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨bm, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨ar1, w1, m1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
     · rename_i ge
       cases Result.ok_injective step
@@ -643,7 +858,8 @@ theorem epochs_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q :
   obtain ⟨Ev, rv, hv, Mv, hP, hm⟩ := h
   refine ⟨fun n => if n = ep.val then E else Ev n, fun n => if n = ep.val then ρ else rv n,
     fun n => if n = ep.val then hvc else hv n, fun n => if n = ep.val then M else Mv n,
-    ⟨nov, bd, small, fun e he => ?_, fun m hmem h0 hle x hx => ?_⟩, by simp only [if_true], by simp only [if_true]⟩
+    ⟨nov, bd, small, fun e he => ?_, fun m hmem h0 hle x hx => ?_, fun m hmem h0 e hme he ng x hx => ?_⟩,
+    by simp only [if_true], by simp only [if_true]⟩
   · by_cases hx : e.val = ep.val
     · obtain rfl : e = ep := UScalar.eq_of_val_eq hx
       simp only [if_true]
@@ -654,13 +870,23 @@ theorem epochs_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q :
     have n1 : ¬ m.1.val - 1 = ep.val := by omega
     simp only [if_neg n1] at hx
     by_cases hc1 : m.1.val = ep.val
-    · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2 hc1
+    · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2.2 hle ⟨by omega, fun _ _ => by omega⟩
       simp only [if_pos hc1]
       rw [pins _ _ hb]
-      rw [hc1] at hx
       exact FullRepr.mono le (r x hx)
     · simp only [if_neg hc1]
       exact (hm m hm0 h0).1 (by omega) x hx
+  · have hm0 := sub m hmem (by omega)
+    have n1 : ¬ m.1.val - 1 = ep.val := by omega
+    simp only [if_neg n1] at hx
+    by_cases hec : e = ep.val
+    · subst hec
+      obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2.2 (by omega) ng
+      simp only [if_true]
+      rw [pins _ _ hb]
+      exact FullRepr.mono le (r x hx)
+    · simp only [if_neg hec]
+      exact (hm m hm0 h0).2.1 e hme (by omega) ng x hx
 
 /-- **`MovedIsSound`** from the same. -/
 theorem movedIsSound_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q : P}

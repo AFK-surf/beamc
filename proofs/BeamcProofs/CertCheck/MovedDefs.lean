@@ -111,7 +111,8 @@ theorem trim_mono {hv hv' : HeapView} {m : Memory} (le : hv.Le hv') : (trim hv m
 
 /-- **What the walk knows of its closed epochs**, those before `cur`, at the final arena `a` of the record `q`: each has
 a valuation (`EpochAt`), and an entry `(e, w, k)` of `mv` renames right: what `w` represented where epoch `e - 1` ended,
-`k` represents where `e` opened. For the open epoch `cur` this is said at the word `k` is pinned to, in its view `v`. -/
+`k` represents where `e` opened, and stays valid at every later epoch with no collection in between (`NoGc`). For the
+open epoch `cur` this is said at the word `k` is pinned to, in its view `v`. -/
 def PastVal (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (q : P) (mv : List (U32 × U32 × U32)) (cur : U32)
     (npin : Nat → Option (BitVec 64)) (v : HeapView) : Prop :=
   ∃ (Ev : Nat → WEnv) (rv : Nat → Nat → BitVec 64) (hv : Nat → HeapView) (Mv : Nat → Memory),
@@ -119,8 +120,11 @@ def PastVal (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (q : P) (m
     ∀ m ∈ mv, 0 < m.1.val →
       (m.1.val < cur.val → ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
         FullRepr (Ev m.1.val).view (rv m.1.val m.2.2.val) x) ∧
-      (m.1.val = cur.val → ∃ b, npin m.2.2.val = some b ∧
-        ∀ x, FullRepr (hv (cur.val - 1)) (rv (cur.val - 1) m.2.1.val) x → FullRepr v b x)
+      (∀ e : Nat, m.1.val ≤ e → e < cur.val → NoGc q.gc_epochs.val m.1.val e →
+        ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
+          FullRepr (Ev e).view (rv e m.2.2.val) x) ∧
+      (m.1.val ≤ cur.val → NoGc q.gc_epochs.val m.1.val cur.val → ∃ b, npin m.2.2.val = some b ∧
+        ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x → FullRepr v b x)
 
 section Past
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q : P} {mv : List (U32 × U32 × U32)} {cur : U32}
@@ -136,16 +140,16 @@ theorem pastVal_nil (E0 : WEnv) (h : cur.val = 0) : PastVal f V a q [] cur npin 
 theorem PastVal.keep (h : PastVal f V a q mv cur npin v) (hp : ∀ x, npin' x = npin x) (le : v.Le v') :
     PastVal f V a q mv cur npin' v' := by
   obtain ⟨Ev, rv, hv, Mv, hE, hm⟩ := h
-  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
-  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
+  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, (hm m hmem h0).2.1, fun leM ng => ?_⟩⟩
+  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2.2 leM ng
   exact ⟨b, (hp _).trans hb, fun x hx => FullRepr.mono le (r x hx)⟩
 
 /-- More nodes pinned. -/
 theorem PastVal.pins (h : PastVal f V a q mv cur npin v) (more : ∀ x w, npin x = some w → npin' x = some w) :
     PastVal f V a q mv cur npin' v := by
   obtain ⟨Ev, rv, hv, Mv, hE, hm⟩ := h
-  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
-  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
+  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, (hm m hmem h0).2.1, fun leM ng => ?_⟩⟩
+  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2.2 leM ng
   exact ⟨b, more _ _ hb, r⟩
 
 /-- **The epoch closes** at a valuation `(E, ρ)` that has the pinned words, in a view above the one the names were
@@ -154,7 +158,8 @@ theorem PastVal.close (h : PastVal f V a q mv cur npin v) {cur' : U32} (hc : cur
     {ρ : Nat → BitVec 64} {hvc : HeapView} {M : Memory} (hE : EpochAt f V a q cur E ρ hvc M) (le : v.Le E.view)
     (pins : ∀ x w, npin x = some w → ρ x = w) (up : ∀ m ∈ mv, m.1.val ≤ cur.val) {nw : List (U32 × U32 × U32)}
     (new : ∀ m ∈ nw, m.1.val = cur'.val ∧ ∃ b, npin' m.2.2.val = some b ∧
-      ∀ x, FullRepr hvc (ρ m.2.1.val) x → FullRepr v' b x) :
+      ∀ x, FullRepr hvc (ρ m.2.1.val) x → FullRepr v' b x)
+    (carry : cur' ∈ q.gc_epochs.val ∨ ((∀ x w, npin x = some w → npin' x = some w) ∧ v.Le v')) :
     PastVal f V a q (mv ++ nw) cur' npin' v' := by
   obtain ⟨Ev, rv, hv, Mv, hP, hm⟩ := h
   refine ⟨fun n => if n = cur.val then E else Ev n, fun n => if n = cur.val then ρ else rv n,
@@ -168,21 +173,42 @@ theorem PastVal.close (h : PastVal f V a q mv cur npin v) {cur' : U32} (hc : cur
       exact hP e (by omega)
   · rcases List.mem_append.mp hmem with hm0 | hm0
     · have u := up m hm0
-      refine ⟨fun _ x hx => ?_, fun e => by omega⟩
       have n1 : ¬ m.1.val - 1 = cur.val := by omega
-      simp only [if_neg n1] at hx
-      by_cases hc1 : m.1.val = cur.val
-      · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2 hc1
-        simp only [if_pos hc1]
-        rw [pins _ _ hb]
-        rw [hc1] at hx
-        exact FullRepr.mono le (r x hx)
-      · simp only [if_neg hc1]
-        exact (hm m hm0 h0).1 (by omega) x hx
+      have hopen : ∀ (ng : NoGc q.gc_epochs.val m.1.val cur.val),
+          ∃ b, npin m.2.2.val = some b ∧ ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
+            FullRepr v b x := fun ng => (hm m hm0 h0).2.2 u ng
+      refine ⟨fun _ x hx => ?_, fun e hme he ng x hx => ?_, fun _ ng => ?_⟩
+      · simp only [if_neg n1] at hx
+        by_cases hc1 : m.1.val = cur.val
+        · obtain ⟨b, hb, r⟩ := hopen ⟨by omega, fun _ _ => by omega⟩
+          simp only [if_pos hc1]
+          rw [pins _ _ hb]
+          exact FullRepr.mono le (r x hx)
+        · simp only [if_neg hc1]
+          exact (hm m hm0 h0).1 (by omega) x hx
+      · simp only [if_neg n1] at hx
+        by_cases hec : e = cur.val
+        · subst hec
+          obtain ⟨b, hb, r⟩ := hopen ng
+          simp only [if_true]
+          rw [pins _ _ hb]
+          exact FullRepr.mono le (r x hx)
+        · simp only [if_neg hec]
+          exact (hm m hm0 h0).2.1 e hme (by omega) ng x hx
+      · rcases carry with hgc | ⟨mpin, vle⟩
+        · rcases ng.2 cur' hgc with hle | hlt <;> omega
+        · have ng0 : NoGc q.gc_epochs.val m.1.val cur.val := ⟨u, fun g hg => by
+            rcases ng.2 g hg with l | r
+            · exact .inl l
+            · exact .inr (by omega)⟩
+          obtain ⟨b, hb, r⟩ := hopen ng0
+          refine ⟨b, mpin _ _ hb, fun x hx => ?_⟩
+          simp only [if_neg n1] at hx
+          exact FullRepr.mono vle (r x hx)
     · obtain ⟨e1, b, hb, r⟩ := new m hm0
-      refine ⟨fun lt => by omega, fun _ => ⟨b, hb, fun x hx => r x ?_⟩⟩
+      refine ⟨fun lt => by omega, fun e hme he => by omega, fun _ _ => ⟨b, hb, fun x hx => r x ?_⟩⟩
       have n1 : cur'.val - 1 = cur.val := by omega
-      simp only [n1, if_true] at hx
+      simp only [e1, n1, if_true] at hx
       exact hx
 
 end Past

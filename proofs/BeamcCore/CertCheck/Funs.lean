@@ -45144,6 +45144,47 @@ def certcheck_mach.path_check.sorted
   certcheck_mach.path_check.sorted_loop1 out (alloc.vec.Vec.new Std.U32)
     0#usize
 
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.is_gc_ep_loop.body
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ps.gc_epochs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          ps.gc_epochs i
+      let i3 ← i + 1#usize
+      ok (cont (i2 = ep, i3))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.is_gc_ep_loop
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) (found : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) => certcheck_mach.path_check.is_gc_ep_loop.body ps ep
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::certcheck_mach::path_check::is_gc_ep]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.is_gc_ep
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Bool := do
+  certcheck_mach.path_check.is_gc_ep_loop ps ep false 0#usize
+
 /-- [beamc_core::certcheck_mach::path_check::has_moved]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -45185,6 +45226,16 @@ def certcheck_mach.path_check.has_moved
   (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Bool := do
   certcheck_mach.path_check.has_moved_loop ps ep false 0#usize
 
+/-- [beamc_core::certcheck_mach::path_check::step_carries_moved]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.step_carries_moved
+  (ps : certcheck_mach.path_check.P) (ep : Std.U32) : Result Bool := do
+  let b ← certcheck_mach.path_check.has_moved ps ep
+  if b
+  then ok true
+  else let b1 ← certcheck_mach.path_check.is_gc_ep ps ep
+       ok (¬ b1)
+
 /-- [beamc_core::certcheck_mach::path_check::moved_start]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -45194,7 +45245,7 @@ def certcheck_mach.path_check.moved_start_loop.body
   := do
   if e > 0#u32
   then
-    let b ← certcheck_mach.path_check.has_moved ps e
+    let b ← certcheck_mach.path_check.step_carries_moved ps e
     if b
     then let e1 ← e - 1#u32
          ok (cont e1)
@@ -45230,11 +45281,18 @@ def certcheck_mach.path_check.moved_words_loop.body
   := do
   if e < ep
   then
-    let s := alloc.vec.Vec.deref nodes
-    let (m1, ar1, work1) ←
-      certcheck_mach.path_check.moved_step ar ps m s e work
-    let e1 ← e + 1#u32
-    ok (cont (ar1, work1, m1, e1))
+    let i ← e + 1#u32
+    let b ← certcheck_mach.path_check.has_moved ps i
+    let (ar1, work1, m1) ←
+      if b
+      then
+        do
+        let s := alloc.vec.Vec.deref nodes
+        let (m2, ar2, work2) ←
+          certcheck_mach.path_check.moved_step ar ps m s e work
+        ok (ar2, work2, m2)
+      else ok (ar, work, m)
+    ok (cont (ar1, work1, m1, i))
   else ok (done (m, ar, work))
 
 /-- [beamc_core::certcheck_mach::path_check::moved_words]: loop 0:
