@@ -3604,14 +3604,19 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc,
                   target, res_j, tr_j, σ']
                 by_cases hle : target ≤ σ1.frame.point.pc
-                · simp [hle]
-                · simp [hle]
+                · simp only [hle, ↓reduceIte, TracedStep.next.injEq, and_true, true_and]
+                  cases hc : σ1.charge (P.X g).runtime 1
+                  simp [target, hc]
+                · simp [hle, target]
               | some _ => sorry
             have htr_j : eraseInternalEvents tr_j = [] := by
               dsimp only [tr_j, res_j]
               split
-              · unfold State.charge Spec.charge
-                split <;> simp [Spec.yieldTrace, eraseInternalEvents]
+              · unfold State.charge
+                cases hch : Spec.charge (P.X g).runtime.sliceReds σ1.process.reds 1 with
+                | mk tr reds =>
+                  unfold Spec.charge at hch
+                  split at hch <;> simp only [Prod.mk.injEq] at hch <;> (rw [← hch.1]; simp [Spec.yieldTrace, eraseInternalEvents])
               · rfl
             have hcm' : σ'.currentModule = σ1.currentModule := by
               dsimp only [σ', res_j, State.atPc]; split <;> rfl
