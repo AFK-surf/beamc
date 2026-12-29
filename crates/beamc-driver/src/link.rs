@@ -605,7 +605,7 @@ fn wasm_command<T>(
 ) -> Result<(Command, Vec<PathBuf>), String> {
     use beamc_wasm_abi::{
         SYM_ABI_VERSION, SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FATAL, SYM_FREE, SYM_INIT,
-        SYM_INIT_ARGV, SYM_PORT_EXIT, SYM_SETENV, SYM_SET_STRESS, SYM_STEP,
+        SYM_INIT_ARGV, SYM_PORT_EXIT, SYM_SETENV, SYM_SET_SCHEDULE_SEED, SYM_SET_STRESS, SYM_STEP,
     };
 
     let mut cmd = Command::new(wasm_linker(target, config)?);
@@ -621,6 +621,7 @@ fn wasm_command<T>(
         "--stack-first",
     ])
     .arg(format!("--export={SYM_SET_STRESS}"))
+    .arg(format!("--export={SYM_SET_SCHEDULE_SEED}"))
     .arg(format!("--export={SYM_FATAL}"));
     let wasi = (target == BuildTarget::Wasm32Wasi)
         .then(|| wasi_link_libraries(config))
@@ -1602,6 +1603,7 @@ mod tests {
             "--export=beamrt_wasm_port_exit",
             "--export=beamrt_wasm_setenv",
             "--export=beamrt_wasm_fatal",
+            "--export=beamrt_wasm_set_schedule_seed",
         ] {
             assert!(args.contains(&OsStr::new(required)));
         }

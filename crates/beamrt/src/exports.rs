@@ -1649,6 +1649,12 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             let args: Vec<Eterm> = (0..arity as usize).map(|i| p.x(i)).collect();
             crate::trace::calls::on_call(p, m, f, &args);
         }
+        // A seeded schedule may run other processes before the target, once per call.
+        #[cfg(target_arch = "wasm32")]
+        if !resumed && crate::wasm::schedule::preempt(p) {
+            p.apply_resume = Some((m, f, arity));
+            return BLOCK;
+        }
         resumed = false;
         let key = (m.atom_id(), f.atom_id(), arity as u32);
         if let Some(nif) = crate::nif::lookup_export(key.0, key.1, key.2) {
@@ -2046,16 +2052,28 @@ crate::os_thunk!(
 
 extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
+    // Resumes here with the same arguments. No collection runs meanwhile: `collect_at_suspend`
+    // defers it while a helper's continuation is pending.
+    #[cfg(target_arch = "wasm32")]
+    if crate::wasm::schedule::preempt(p) {
+        return BLOCK;
+    }
     p.ctx.reds_left -= 1;
     match scheduler::send(Some(p), Eterm(dest), Eterm(msg), false) {
         Ok(()) => msg,
         Err(_) => fail(p, Exc::badarg()),
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_send(ctx, Dest, Msg, MoveUnique) -> Msg` (or THE_NON_VALUE with `badarg`).
     /// `MoveUnique` is the compiler's hint that `Msg` is not used afterwards (copy anyway).
     beamrt_send => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
+);
+#[cfg(target_arch = "wasm32")]
+crate::blocking_thunk!(
+    /// As on native targets. A seeded schedule may suspend the sender before it sends.
+    beamrt_send, beamrt_send_legacy => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
 );
 
 pub(crate) extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {

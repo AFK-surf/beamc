@@ -175,7 +175,7 @@ helpers! {
     BuildStacktrace => Safepoint,
     Prim => Safepoint,
     MakeFun => Safepoint,
-    Send => Safepoint,
+    Send => Suspend,
     RecvPeek => Safepoint,
     RecvNext => Safepoint,
     RecvRemove => Safepoint,
@@ -355,6 +355,10 @@ pub const SYM_STACK_GROW_DIRECT: &str = "beamrt_wasm_stack_grow_direct";
 pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
 pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";
 pub const SYM_SET_STRESS: &str = "beamrt_wasm_set_stress";
+/// Export `(seed: i64) -> i32` of both Wasm targets. A nonzero seed makes the scheduler draw its
+/// choices from a generator seeded by it (`docs/wasm-host-contract.md`); zero restores the
+/// default order.
+pub const SYM_SET_SCHEDULE_SEED: &str = "beamrt_wasm_set_schedule_seed";
 
 /// Export `() -> u32` of both Wasm targets: the address of the runtime's [`FatalBlock`].
 /// After the instance traps (`step` or `_start` throws), the host calls it once: a block whose

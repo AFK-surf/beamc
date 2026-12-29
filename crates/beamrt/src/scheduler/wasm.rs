@@ -89,6 +89,7 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             budget = budget.saturating_sub(1);
             continue;
         };
+        let slice_limit = crate::wasm::schedule::slice_limit(slice_limit);
         let budget_here = budget.min(slice_limit as u64) as i64;
         let p = unsafe { pr.proc_mut() };
         let slice_budget = refill_reductions(p, budget_here);

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check the reactor host ABI v2 and the driver's adaptive Wasm initial memory.
+"""Check the reactor host ABI v2, seeded schedules and the driver's adaptive Wasm initial memory.
 
 Runs crates/beamrt/tests/wasm/host_abi.erl on the reactor (host_abi.mjs) and on WASI,
+and schedule_seed.erl on the reactor under many seeds (schedule_seed.mjs),
 then links a program with more than 8 MiB of static data without and with
 BEAMC_WASM_INITIAL_MEMORY. Requires Node 24, OTP 29 erlc and both Rust Wasm targets.
 """
@@ -73,6 +74,12 @@ def main():
         mjs = FIXTURES / "host_abi.mjs"
         subprocess.run(["node", mjs, abi, "reactor", scratch / "host_abi.wasm"], check=True, timeout=120)
         subprocess.run(["node", mjs, abi, "wasi", scratch / "host_abi_wasi.wasm"], check=True, timeout=120)
+
+        subprocess.run([erlc, "-o", scratch, FIXTURES / "schedule_seed.erl"], check=True)
+        linked(scratch / "schedule_seed.beam", "schedule_seed:main/0", TARGETS[0],
+               scratch / "schedule_seed.wasm")
+        subprocess.run(["node", FIXTURES / "schedule_seed.mjs", abi, scratch / "schedule_seed.wasm"],
+                       check=True, timeout=120)
 
         # Static data alone exceeds the former 8 MiB default initial memory.
         size = 9 << 20

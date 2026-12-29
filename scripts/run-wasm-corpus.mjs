@@ -13,8 +13,10 @@ async function run(params, stdin, stdout, stderr) {
   const abi = await import(pathToFileURL(abiPath));
   const stress = mode === 'triple'
     ? abi.STRESS_GC | abi.STRESS_REDS | abi.STRESS_STACK
-    : mode === 'normal' ? 0 : abi[`STRESS_${mode.toUpperCase()}`];
+    : mode === 'normal' || mode === 'schedule' ? 0 : abi[`STRESS_${mode.toUpperCase()}`];
   assert(Number.isInteger(stress), `unknown stress mode ${mode}`);
+  // A seeded schedule switches processes at calls and sends; correct output does not change.
+  const seed = mode === 'schedule' ? BigInt(process.env.BEAMC_WASM_SCHEDULE_SEED ?? 1) : 0n;
   const bytes = readFileSync(file);
   assert(WebAssembly.validate(bytes), `${file}: WebAssembly.validate failed`);
   const module = new WebAssembly.Module(bytes);
@@ -40,6 +42,7 @@ async function run(params, stdin, stdout, stderr) {
     const wasi = new WASI({ version: 'preview1', args: argv, returnOnExit: true, stdin, stdout, stderr });
     const instance = new WebAssembly.Instance(module, wasi.getImportObject());
     assert.equal(instance.exports.beamrt_wasm_set_stress(stress), abi.HOST_OK);
+    if (seed) assert.equal(instance.exports.beamrt_wasm_set_schedule_seed(seed), abi.HOST_OK);
     memoryToReport = instance.exports.memory;
     try {
       status = wasi.start(instance);
@@ -80,6 +83,7 @@ async function run(params, stdin, stdout, stderr) {
     memoryToReport = wasm.memory;
     assert.equal(wasm.beamrt_wasm_abi_version(), abi.HOST_ABI_VERSION);
     assert.equal(wasm.beamrt_wasm_set_stress(stress), abi.HOST_OK);
+    if (seed) assert.equal(wasm.beamrt_wasm_set_schedule_seed(seed), abi.HOST_OK);
     const desc = wasm.beamc_program_desc.value;
     const strings = argv.map((arg) => Buffer.from(`${arg}\0`));
     const vectorSize = (strings.length + 1) * 4;

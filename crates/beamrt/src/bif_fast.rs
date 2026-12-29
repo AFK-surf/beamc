@@ -267,6 +267,11 @@ fn dispatch_direct(
     if crate::nif::module_may_override(module) || p.gc_wanted() || crate::trace::calls::active() {
         return static_bif_slow(ctx, module, entry, args, false);
     }
+    #[cfg(target_arch = "wasm32")]
+    if crate::wasm::schedule::preempt(p) {
+        // Resumes in `resolve_static_bif`, which makes the call.
+        return static_bif_slow(ctx, module, entry, args, true);
+    }
     match crate::bif::call_entry(p, entry, args) {
         Ok(value) => value.0,
         Err(error) => {

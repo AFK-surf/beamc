@@ -52,6 +52,18 @@ check them. The `wasm_chunk_entry` fixture in `scripts/test-beamc-wasm.py`
 tail-calls direct-tier functions from Scheme S continuations, a million frames
 deep, with stack stress.
 
+## Helpers that suspend
+
+A helper of class `Suspend` can return `BLOCK`. Compiled code then materializes its frame,
+installs the continuation of the call and returns to the scheduler, which calls the helper again
+with the saved arguments. Only calls that the CFG splits (`splits_call`, or `cold_after` for the
+ones that rarely suspend) have a continuation. A helper called elsewhere must not return `BLOCK`
+unless the process ends.
+
+`beamrt_send` and `beamrt_call_bif_direct` suspend before they act when a schedule seed asks for
+it ([`wasm-host-contract.md`](wasm-host-contract.md#seeded-schedules)). The saved arguments are not
+collector roots: `gc::collect_at_suspend` defers a collection until the helper has resumed.
+
 ## Rematerialized constants
 
 Values defined by `ConstSmall`, `ConstAtom`, `ConstNil`, `ConstLiteral`, and

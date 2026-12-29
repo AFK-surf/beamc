@@ -107,6 +107,7 @@ impl Graph {
     ) -> Self {
         let cold_after = |instr: &SsaInstr| {
             trapping_arith(fun, instr).is_some()
+                || matches!(instr, SsaInstr::Send { .. })
                 || matches!(instr, SsaInstr::CallBif { mod_atom, fun_atom, args, .. }
                     if direct_bif_key(atoms, *mod_atom, *fun_atom, args.len()).is_some())
         };
@@ -796,6 +797,20 @@ mod tests {
         assert_eq!(cfg.owner, [0, 0, 0, 3]);
         assert_eq!(cfg.cold, [false, true, true, false]);
         assert!(cfg.nodes[1].cold_resume && cfg.nodes[2].cold_resume);
+    }
+
+    #[test]
+    fn a_send_resumes_in_a_cold_continuation() {
+        let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
+        f.blocks[0].instrs = vec![SsaInstr::Send {
+            dst: ValId(0),
+            pid: ValId(0),
+            msg: ValId(0),
+            move_unique: false,
+        }];
+        let cfg = Graph::new(&f, false, |_| false, &[]);
+        assert_eq!(cfg.entries, [0]);
+        assert!(cfg.nodes[1].cold_resume && !cfg.nodes[1].resumes);
     }
 
     #[test]
