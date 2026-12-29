@@ -2446,7 +2446,7 @@ private theorem paired_results_fst_nodup
   unfold certcheck_mach.path_check.paired_results at h
   obtain ⟨seen0, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, out1, ok1⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  change (if ok1 = true then _ else _) = _ at h
   split at h
   · have e1 := Result.ok_injective h
     simp only [Prod.mk.injEq, Option.some.injEq] at e1
@@ -2613,9 +2613,9 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
     rw [hbars_eq] at hb1 hb2
     simp only [List.getElem_map] at hij
     have hq1_val : q1.1 = (X.cert.paths.val[pi.val].pairs.val[i1]'hi1').1 := by
-      have := (List.getElem?_eq_some_iff.mp hb1q).2; exact congrArg Prod.fst this
+      have := (List.getElem?_eq_some_iff.mp hb1q).2; exact congrArg Prod.fst this.symm
     have hq2_val : q2.1 = (X.cert.paths.val[pi.val].pairs.val[i2]'hi2').1 := by
-      have := (List.getElem?_eq_some_iff.mp hb2q).2; exact congrArg Prod.fst this
+      have := (List.getElem?_eq_some_iff.mp hb2q).2; exact congrArg Prod.fst this.symm
     have hb_step_eq : b1.step = b2.step := hqb1.symm.trans (hq1_val.trans (hij.trans (hq2_val.symm.trans hqb2)))
     have hpw := List.pairwise_iff_getElem.mp hpwS
     obtain ⟨l1, eb1⟩ := List.getElem?_eq_some_iff.mp hb1
@@ -2627,15 +2627,14 @@ private theorem bar_res_step_uniq (R0 : Reads) (gcG : GcGrows)
   have hbr_nd : (psT.bar_res.val.map Prod.fst).Nodup := by
     rw [hbr]
     exact paired_results_fst_nodup hpr hnd
-  obtain ⟨k1, hk1, he1⟩ := List.mem_iff_getElem?.mp h1
-  obtain ⟨k2, hk2, he2⟩ := List.mem_iff_getElem?.mp h2
+  obtain ⟨k1, hk1, he1⟩ := List.getElem_of_mem h1
+  obtain ⟨k2, hk2, he2⟩ := List.getElem_of_mem h2
   have hk_eq : k1 = k2 := by
     have hinj := List.nodup_iff_injective_getElem.mp hbr_nd
     have h := @hinj ⟨k1, by simpa using hk1⟩ ⟨k2, by simpa using hk2⟩
       (by simp only [List.getElem_map]; rw [he1, he2]; exact heq)
     simpa [Fin.mk.injEq] using h
-  rw [hk_eq] at he1
-  exact Option.some.inj (he1.symm.trans he2)
+  rw [← he1, ← he2]; congr 1
 
 set_option maxHeartbeats 2000000 in
 /-- **What a primitive's call did** (`StepFacts.out` there): a `ReRaise` raised; a `GetException` returned, the source
