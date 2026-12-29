@@ -2184,19 +2184,31 @@ private theorem iter_fails_event (R : Reads) {s : opt_verify.seg.Segment} {choic
     simp only [decide_eq_true_eq] at h
     split at h
     · obtain ⟨⟨a, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+      · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨b3, ar2, st2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+          · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+        · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+    · obtain ⟨⟨a, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
       · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
-    · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
-  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if b = true then _ else _) = _ at h
+      · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+        · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+  · obtain ⟨⟨b, ar1, st1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
-    · exact absurd h (no_ev (.inl rfl))
     · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
-  · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
+    · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
   · split at h
     · exact absurd h (no_ev (.inr (by intro _ _ _; intro hh; cases hh)))
     · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2363,7 +2375,7 @@ private theorem walkRun_lits_ne (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk
             rw [← e.2.2.2.1, hpush] at hlits
             have := List.append_inj_right hlits (by simp)
             simp only [List.cons.injEq, Prod.mk.injEq] at this
-            exact this.1.1
+            exact this.1.1.symm
           rw [hlit_eq]; exact hev_y.resolve_left (by simp)
         | Fails step' c' failed' =>
           have hlit_eq : l = c' := by
@@ -2383,7 +2395,7 @@ private theorem walkRun_lits_ne (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk
               rw [← e.2.2.2.1, hpush] at hlits
               have := List.append_inj_right hlits (by simp)
               simp only [List.cons.injEq, Prod.mk.injEq] at this
-              exact this.1.1
+              exact this.1.1.symm
           rw [hlit_eq]; exact hev_y.resolve_left (by simp)
         | Gc _ => exact absurd rfl (hng _)
         | Barrier _ _ _ _ => exact absurd rfl (hnb _ _ _ _)
@@ -4693,7 +4705,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (fun npin => by
               refine ⟨flag0, UScalar.cast .U32 (P.W g).p0.ri.cret,
                 ⟨hflag0_fresh,
-                 fun e' he' hst' => by
+                 (fun e' he' hst' => by
                    have heq_e : e' = hbar_res0.choose := by sorry
                    subst heq_e
                    refine ⟨by rw [hbar_res0.choose_spec.2.2]; exact hflag0, fun j hj t ht' kf' hkf' => ?_⟩
@@ -4707,11 +4719,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                    have hval := hflag0_shape.2 j' _ t (List.getElem?_eq_getElem hlen_t)
                      (by rwa [← hbar_res0.choose_spec.2.2])
                    rw [hval] at hkf'
-                   nomatch hkf',
-                 fun hs => hflag_pre.2.1 (.inl hs),
+                   nomatch hkf'),
+                 (fun hs => hflag_pre.2.1 (.inl hs)),
                  hflag_pre.1,
                  hflag_pre.2.2.2.2.1,
-                 fun b o sz hsz hhw heq => by
+                 (fun b o sz hsz hhw heq => by
                    have hb_eq : b = flag0 := UScalar.eq_of_val_eq heq
                    subst hb_eq
                    have hkept := hflag_pre.2.2.2.2.2
@@ -4736,14 +4748,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                          obtain ⟨e_r, he_r, hr1, hr2⟩ := hyv
                          have : e_r = (st.heap_reg, yu) := Prod.ext (UScalar.eq_of_val_eq hr1) (UScalar.eq_of_val_eq (hr2.trans hyu_val.symm))
                          rwa [← this], this⟩))
-                     · exact hflag_pre.1 yu.val nd hnd st.heap0 (by rwa [← hhw.1]) hhw.1.symm,
-                 fun b o sz _ htw => by
-                   intro heq
+                     · exact hflag_pre.1 yu.val nd hnd st.heap0 (by rwa [← hhw.1]) hhw.1.symm),
+                 (fun b o sz _ htw heq => by
                    have hb_eq : b = flag0 := UScalar.eq_of_val_eq heq
                    rw [hb_eq] at htw
                    have hmem : flag0 ∈ st.terms.val := by
                      simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem htw.1
-                   exact hflag_pre.2.1 (.inl (.inr (.inr (.inr (.inr ⟨flag0, hmem, rfl⟩)))))⟩,
+                   exact hflag_pre.2.1 (.inl (.inr (.inr (.inr (.inr ⟨flag0, hmem, rfl⟩))))))⟩,
                 fun bar hb y hy => by
                   obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hb)
                   obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hy
