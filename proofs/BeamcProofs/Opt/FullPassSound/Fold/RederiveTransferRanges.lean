@@ -69,6 +69,12 @@ private theorem usual_remainder_fact_range {left right result : witness.ValFact}
   case SmallInt.SmallInt a b c d =>
     exact (reference_remainder_fact (left := .SmallInt a b) (right := .SmallInt c d) (x := a.val) (y := c.val)
       ⟨le_rfl, leftFits.2.1⟩ ⟨le_rfl, rightFits.2.1⟩ ran).2
+  all_goals
+    rename_i c d
+    have ranAny : opt.facts.rem_fact .Any (.SmallInt c d) = ok result := by
+      simpa only [opt.facts.rem_fact, FactsProofs.int_range_eq, bind_ok] using ran
+    exact (reference_remainder_fact (left := .Any) (right := .SmallInt c d) (x := 0) (y := c.val)
+      trivial ⟨le_rfl, rightFits.2.1⟩ ranAny).2
 
 private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals : Slice witness.ValFact}
     {result : witness.ValFact}
@@ -79,6 +85,13 @@ private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals
     get_fact_range valsFit read
   cases op <;> try (cases Result.ok_injective computed; trivial)
   case TypeTest =>
+    simp only [opt.facts.prim_fact] at computed
+    split at computed
+    · obtain ⟨_, _, _, _, _, _, read⟩ := by simpa only [bind_eq_ok] using computed
+      exact well_formed_bool read
+    · cases Result.ok_injective computed
+      trivial
+  case TestArity =>
     simp only [opt.facts.prim_fact] at computed
     split at computed
     · obtain ⟨_, _, _, _, _, _, read⟩ := by simpa only [bind_eq_ok] using computed
@@ -160,7 +173,21 @@ private theorem prim_fact_range {op : ssa.PrimOp} {args : Slice ssa.ValId} {vals
         obtain ⟨_, _, vf, hvf, hbnot⟩ := computed
         exact bnot_fact_well_formed (validArg hvf) hbnot
       · cases Result.ok_injective computed; trivial
-    | Element | Hd | Tl | MathSqrt | Trunc | Rem | Div =>
+    | Rem =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, _, _, vf1, hvf1, hrem⟩ := computed
+        exact usual_remainder_fact_range (validArg hvf) (validArg hvf1) hrem
+      · cases Result.ok_injective computed; trivial
+    | Div =>
+      simp only [opt.facts.prim_fact] at computed
+      split at computed
+      · simp only [bind_eq_ok] at computed
+        obtain ⟨_, _, vf, hvf, _, _, vf1, hvf1, hdiv⟩ := computed
+        exact usual_division_fact_range (validArg hvf) (validArg hvf1) hdiv
+      · cases Result.ok_injective computed; trivial
+    | Element | Hd | Tl | MathSqrt | Trunc =>
       cases Result.ok_injective computed; trivial
   case BsGet kind unit flags =>
     cases kind <;> try (cases Result.ok_injective computed; trivial)

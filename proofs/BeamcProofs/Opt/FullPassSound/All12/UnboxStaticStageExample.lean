@@ -125,6 +125,23 @@ theorem unbox_phi_stage (contract : ProgramPassContract) :
     (Fold.ContractCalleesNotApply.of_arity fun _ member => by
       cases List.mem_singleton.mp member
       constructor <;> simp)
+    (fun _ _ _ _ h => by cases h)
+    (fun stages hcmp hcf => by
+      have hf := stages.floatRun
+      rw [hcmp, hcf] at hf
+      have hfl : stages.floated = intPhiTargetProg :=
+        congrArg (fun x => x.2.1) (Result.ok_injective (hf.symm.trans float_run))
+      have hfn : stages.floatedFn = intPhiTargetFn :=
+        Option.some.inj ((hfl ▸ stages.floatedAt).symm.trans rfl)
+      have hfin : stages.finalFn = intPhiTargetFn := by
+        have h0 := congrArg (fun p : ssa.SsaProgram => p.functions.val[0]?) stages.outEq
+        have hlt : 0 < stages.floated.functions.val.length := (List.getElem?_eq_some_iff.mp stages.floatedAt).1
+        simp only [alloc.vec.Vec.set_val_eq] at h0
+        change some intPhiTargetFn = (stages.floated.functions.val.set 0 stages.finalFn)[0]? at h0
+        rw [List.getElem?_set_self hlt] at h0
+        exact Option.some.inj h0.symm
+      exact ⟨intPhiTarget, hfl.symm ▸ intPhi_target_proj,
+        by rw [hfn, hfin]; exact TrivialPhis.StaticSteps.refl _ _⟩)
   intro i fn stored
   cases i with
   | zero =>

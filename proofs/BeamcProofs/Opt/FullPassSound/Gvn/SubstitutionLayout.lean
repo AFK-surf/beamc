@@ -254,7 +254,7 @@ theorem production_apply_substitution {f output : ssa.SsaFunction}
 theorem GvnExecution.rewritten_blocks {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32}
     (execution : GvnExecution input optimized fi removed) :
-    RewrittenBlocks execution.resolved execution.compacted execution.updated.blocks :=
+    RewrittenBlocks execution.resolved execution.compacted execution.afterSubst.blocks :=
   (production_apply_substitution execution.substitution).2
 
 end BeamcProofs.Opt.FullPassSound.Gvn

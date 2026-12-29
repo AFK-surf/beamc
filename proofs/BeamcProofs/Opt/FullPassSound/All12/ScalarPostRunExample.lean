@@ -45,7 +45,19 @@ theorem cleanup_keeps_returned_constant {st : opt.OptStats} (off : st.opt_verify
   ValidatedSteps.cleanup_then_schedule_off off cleanup_core_keeps_returned_constant
     schedule_keeps_returned_constant
 
-theorem licm_has_no_loop : opt.licm.licm output 0#usize facts = ok (0#u32, output, facts) := by
+def afterFacts : opt.facts.Facts :=
+  { facts with
+    vals := alloc.vec.Vec.from
+      [alloc.vec.Vec.from [.Any, .SmallInt 7#i64 7#i64, .Any] (by scalar_tac)] (by scalar_tac) }
+
+theorem local_fixpoint_refines_constant :
+    opt.fold.local_fixpoint output 0#usize facts = ok (true, afterFacts) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem licm_has_no_loop : opt.licm.licm output 0#usize afterFacts = ok (0#u32, output, afterFacts) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
@@ -75,9 +87,15 @@ theorem after_verified : ssa.verify.verify_code afterFn = ok 0#u8 := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
+private theorem local_fixpoint_after_writeback :
+    opt.fold.local_fixpoint { output with functions := output.functions.set 0#usize afterFn }
+      0#usize facts = ok (true, afterFacts) := by
+  rw [writeback]
+  exact local_fixpoint_refines_constant
+
 private theorem licm_after_writeback :
-    opt.licm.licm { output with functions := output.functions.set 0#usize afterFn } 0#usize facts =
-      ok (0#u32, output, facts) := by
+    opt.licm.licm { output with functions := output.functions.set 0#usize afterFn } 0#usize afterFacts =
+      ok (0#u32, output, afterFacts) := by
   rw [writeback]
   exact licm_has_no_loop
 
@@ -94,14 +112,15 @@ private theorem add_zero (x : U32) : x + 0#u32 = ok x := by
   simpa only [same] using run
 
 /-- The full extracted post-pass removes the duplicate constant and records
-one GVN deletion. The remaining counters and fact rows retain their values. -/
+one GVN deletion. The remaining counters retain their values and `local_fixpoint`
+records the constant fact. -/
 theorem scalar_post_removes_duplicate (stats : opt.OptStats) {nextCount : U32}
     (next : stats.gvn_removed + 1#u32 = ok nextCount) (off : stats.opt_verify_on = false) :
     opt.scalar_post input facts 0#usize stats =
-      ok (output, facts, { stats with gvn_removed := nextCount }) := by
+      ok (output, afterFacts, { stats with gvn_removed := nextCount }) := by
   simp only [opt.scalar_post, peephole_keeps_constants, removed_one, next, read_output,
-    cleanup_keeps_returned_constant, off, licm_after_writeback, read_after_writeback, sink_has_no_box,
-    bind_ok, k_prod_cases, add_zero]
+    cleanup_keeps_returned_constant, off, local_fixpoint_after_writeback, licm_after_writeback,
+    read_after_writeback, sink_has_no_box, bind_ok, k_prod_cases, add_zero]
   rw [writeback]
 
 theorem default_stats_start_at_zero :

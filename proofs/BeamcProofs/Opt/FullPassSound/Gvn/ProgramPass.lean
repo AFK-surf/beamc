@@ -61,6 +61,12 @@ private theorem moveSimulation_related {first second : StepFn T} {source : StepF
   cases same
   rfl
 
+private theorem moveSimulation_rank {first second : StepFn T} {source : StepFn S}
+    (same : first = second) (simulation : StutteringSimulation first source) :
+    (moveSimulation same simulation).rank = simulation.rank := by
+  cases same
+  rfl
+
 private noncomputable def linkedSimulation
     (simulate : ∀ {W : Type} (runtime : Runtime W),
       StutteringSimulation (step runtime target) (step runtime source))
@@ -174,6 +180,21 @@ theorem LinkedReference.programPass_apply (linked : LinkedReference edit source 
     (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime) :
     (linked.programPass replay).apply source = target :=
   applyLinked_at _ _
+
+theorem LinkedReference.programPass_bounded (linked : LinkedReference edit source target)
+    (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime)
+    {W : Type} (runtime : Runtime W) (program : Program) (compatible : program.RuntimeLinked runtime)
+    (t s : State W) :
+    ((linked.programPass replay).simulation runtime program compatible).rank t s ≤ 0 := by
+  change (linkedSimulation (fun rt => linked.simulationOfReplay (replay rt)) runtime program).rank t s ≤ 0
+  unfold linkedSimulation
+  split
+  · rename_i hEq
+    subst hEq
+    rw [moveSimulation_rank]
+    exact Nat.le_refl 0
+  · rw [moveSimulation_rank]
+    exact Nat.le_refl 0
 
 /-- The replay behind `LinkedGvn.programPass`, exposed so that the stage can hand over its
 simulation (`Gvn/ReplayHop.lean`). -/

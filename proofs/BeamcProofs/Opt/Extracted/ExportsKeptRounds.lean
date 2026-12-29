@@ -79,9 +79,13 @@ theorem unbox {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, p6, _⟩, floats, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Pipeline.function_writeback read
+  obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective run
-  exact (unbox_floats floats).trans ((unbox_float_cmp cmp).trans ((unbox_trunc trunc).trans
-    ((unbox_sqrt sqrt).trans ((unbox_float_conv conv).trans (unbox_ints ints)))))
+  exact (replace _ _ _).trans ((unbox_floats floats).trans ((unbox_float_cmp cmp).trans
+    ((unbox_trunc trunc).trans ((unbox_sqrt sqrt).trans
+      ((unbox_float_conv conv).trans (unbox_ints ints))))))
 
 /-- The whole pre-pass of one row. -/
 theorem scalar_pre {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
@@ -117,6 +121,7 @@ theorem licm {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} 
   clear run
   induction rounds with
   | start => exact .refl p
+  | trivialPhis _ _ _ prior => exact (replace _ _ _).trans prior
   | hoist _ round prior => exact (licm_round round).trans prior
 
 /-- The whole post-pass of one row. -/

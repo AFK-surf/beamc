@@ -181,10 +181,52 @@ structure SupportedScalar (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.
   truncation : NoTrunc stages.squareRoot fi stages.squareRootFacts
   comparison : NoComparison stages.truncated fi stages.truncFacts
 
+private theorem trivial_phis_steps_refines {World : Type} (runtime : Runtime World)
+    {fi : Usize} {facts : opt.facts.Facts}
+    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    {before : ssa.SsaProgram} {f out : ssa.SsaFunction}
+    (steps : TrivialPhis.Steps facts fi f out)
+    (sourceAt : before.functions.val[fi.val]? = some f)
+    (stepLink : ∀ {prog : ssa.SsaProgram} {a b : ssa.SsaFunction},
+      prog.functions.val[fi.val]? = some a →
+      TrivialPhis.Step a facts fi b →
+      Refines runtime (program prog) (program { prog with functions := prog.functions.set fi b })
+        (initial prog) (initial { prog with functions := prog.functions.set fi b })) :
+    Refines runtime (program before) (program { before with functions := before.functions.set fi out })
+      (initial before) (initial { before with functions := before.functions.set fi out }) := by
+  induction steps generalizing before with
+  | refl f =>
+    have same : ({ before with functions := before.functions.set fi f } : ssa.SsaProgram) = before := by
+      have h : before.functions.set fi f = before.functions := by
+        apply alloc.vec.Vec.ext
+        rw [alloc.vec.Vec.set_val_eq]
+        obtain ⟨hi, hx⟩ := List.getElem?_eq_some_iff.mp sourceAt
+        subst hx
+        exact List.set_getElem_self hi
+      rw [h]
+    rw [same]
+    exact ⟨fun _ visible => visible, fun fuel events _ done => ⟨fuel, events, done, rfl⟩⟩
+  | @step f mid out first rest ih =>
+    have r1 := stepLink sourceAt first
+    have midAt : ({ before with functions := before.functions.set fi mid } : ssa.SsaProgram).functions.val[fi.val]? =
+        some mid := by
+      obtain ⟨hi, _⟩ := List.getElem?_eq_some_iff.mp sourceAt
+      simp [alloc.vec.Vec.set_val_eq, hi]
+    have r2 := ih midAt
+    have outEq : ({ { before with functions := before.functions.set fi mid } with
+        functions := (before.functions.set fi mid).set fi out } : ssa.SsaProgram) =
+        { before with functions := before.functions.set fi out } := by
+      dsimp only
+      congr 1
+      apply alloc.vec.Vec.ext
+      simp [alloc.vec.Vec.set_val_eq, List.set_set]
+    rw [outEq] at r2
+    exact r1.trans r2
+
 /-- Semantic refinement of the actual scalar-unbox entry point. Integer
-rewrites and float-phi rewrites use reachable-site links for their actual
-results. The remaining float stages preserve supported executions under
-their production search conditions. -/
+rewrites, float-phi rewrites, and trailing trivial-phi elimination use
+reachable-site links for their actual results. The remaining float stages
+preserve supported executions under their production search conditions. -/
 theorem semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram} {fi : Usize}
     {facts next : opt.facts.Facts} {count : U32}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
@@ -194,8 +236,14 @@ theorem semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram} {fi
       ∀ edit : IntRewrite p stages.ints fi facts stages.intFacts stages.nInt,
         Nonempty (IntegerLink runtime (program p) (program stages.ints) (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (Unbox.Linked runtime (program stages.compared) (program q) (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivialPhisLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      Refines runtime (program before) (program { before with functions := before.functions.set fi out })
+        (initial before) (initial { before with functions := before.functions.set fi out })) :
     Refines runtime (program p) (program q) (initial p) (initial q) := by
   obtain ⟨stages⟩ := production run
   have scope := supported stages
@@ -207,7 +255,10 @@ theorem semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram} {fi
   have integers := integer_refinement runtime stages.intRun program initial (intLink stages)
   have floats := Unbox.semantic_refinement runtime stages.floatRun program initial (floatLink stages)
   rw [middle] at floats
-  exact integers.trans floats
+  have triv := trivial_phis_steps_refines runtime program initial
+    stages.trivialPhisSteps stages.floatedAt trivialPhisLink
+  rw [← stages.outEq] at triv
+  exact (integers.trans floats).trans triv
 
 /-- The projected integer result supplies the float comparison search
 condition. Conversion and builtin candidates use their explicit
@@ -228,10 +279,16 @@ theorem semantic_refinement_on_projection (runtime : Runtime World) {p q : ssa.S
       ∀ edit : IntRewrite p stages.ints fi facts stages.intFacts stages.nInt,
         Nonempty (IntegerLink runtime (program p) (program stages.ints) (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (Unbox.Linked runtime (program stages.compared) (program q) (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivialPhisLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      Refines runtime (program before) (program { before with functions := before.functions.set fi out })
+        (initial before) (initial { before with functions := before.functions.set fi out })) :
     Refines runtime (program p) (program q) (initial p) (initial q) := by
-  apply semantic_refinement runtime run program initial ?_ intLink floatLink
+  apply semantic_refinement runtime run program initial ?_ intLink floatLink trivialPhisLink
   intro stages
   have conv := conversion stages
   have converted := (float_conv_unchanged conv stages.conversionRun).2.1

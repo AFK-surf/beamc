@@ -6,7 +6,7 @@ use super::cfg::{self, DefSite};
 use super::facts::Facts;
 use super::ir;
 use super::util::{BitSet, Stack};
-use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -536,7 +536,7 @@ pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
 }
 
 /// Incoming edges (side exits + terminator arms) of every block, in one pass.
-fn pred_counts(f: &SsaFunction) -> Vec<u32> {
+pub(crate) fn pred_counts(f: &SsaFunction) -> Vec<u32> {
     let nb = f.blocks.len();
     let mut c: Vec<u32> = Vec::new();
     c.resize(nb, 0);
@@ -565,6 +565,118 @@ fn pred_counts(f: &SsaFunction) -> Vec<u32> {
         x += 1;
     }
     c
+}
+
+/// True when `d` defines a `BsStartMatch` context. Binary-match loop headers carry their
+/// mutable match context as a self-referencing block parameter (`bs_loop` and `spec_loops`
+/// require it to remain in `H.params` rather than becoming an outer capture).
+fn is_bs_start_match(f: &SsaFunction, d: DefSite) -> bool {
+    match d {
+        DefSite::Instr { block, idx } => {
+            let bi = block as usize;
+            let ii = idx as usize;
+            bi < f.blocks.len()
+                && ii < f.blocks[bi].instrs.len()
+                && matches!(
+                    &f.blocks[bi].instrs[ii],
+                    SsaInstr::Prim {
+                        op: PrimOp::BsStartMatch,
+                        ..
+                    }
+                )
+        }
+        _ => false,
+    }
+}
+
+/// Multi-predecessor trivial-phi elimination: a reachable non-entry block parameter `pv`
+/// whose every incoming edge passes either `pv` itself or the same value `x` (of the same
+/// type, with `fact(x) <= fact(pv)` so no narrowed fact is lost, and whose defining block
+/// strictly dominates `b`) always equals `x`. Replaces `pv` with `x` and runs DCE to drop
+/// the dead parameter and its incoming edge arguments.
+pub fn eliminate_trivial_phis(f: &mut SsaFunction, fx: &super::facts::Facts, fi: usize) -> u32 {
+    let mut total: u32 = 0;
+    let mut iter = 0;
+    let mut progress = true;
+    while progress && iter < 8 {
+        progress = false;
+        iter += 1;
+        let g = cfg::build(f);
+        let defs = cfg::def_sites(f);
+        let edges = in_edges(f);
+        let preds = pred_counts(f);
+        let mut subst = identity_subst(f.val_types.len());
+        let mut changed: u32 = 0;
+        let mut b = 1;
+        while b < f.blocks.len() {
+            if g.reachable(b)
+                && !f.blocks[b].params.is_empty()
+                && edges[b].len() >= 2
+                && preds[b] as usize == edges[b].len()
+            {
+                let es = &edges[b];
+                let mut k = 0;
+                while k < f.blocks[b].params.len() {
+                    let pv = f.blocks[b].params[k];
+                    let mut uniq: Option<ValId> = None;
+                    let mut ok = true;
+                    let mut e = 0;
+                    while ok && e < es.len() {
+                        match edge_arg(f, es[e].0, es[e].1, k) {
+                            Some(a) => {
+                                if a != pv {
+                                    match uniq {
+                                        None => uniq = Some(a),
+                                        Some(u) => {
+                                            if u != a {
+                                                ok = false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            None => ok = false,
+                        }
+                        e += 1;
+                    }
+                    if ok {
+                        if let Some(x) = uniq {
+                            let xi = x.0 as usize;
+                            let pi = pv.0 as usize;
+                            if xi < f.val_types.len()
+                                && pi < f.val_types.len()
+                                && f.val_types[xi] == f.val_types[pi]
+                                && super::facts::leq(fx.val(fi, x), fx.val(fi, pv))
+                            {
+                                let def_b = match defs[xi] {
+                                    DefSite::Param { block, .. }
+                                    | DefSite::Instr { block, .. } => block as usize,
+                                    _ => usize::MAX,
+                                };
+                                if def_b != usize::MAX
+                                    && def_b != b
+                                    && g.dominates(def_b, b)
+                                    && !is_bs_start_match(f, defs[xi])
+                                {
+                                    subst[pi] = x;
+                                    changed += 1;
+                                }
+                            }
+                        }
+                    }
+                    k += 1;
+                }
+            }
+            b += 1;
+        }
+        if changed > 0 {
+            apply_subst(f, &mut subst);
+            dce(f);
+            total += changed;
+            progress = true;
+        }
+    }
+    total
 }
 
 /// Trivial-phi elimination: a non-entry block with exactly one incoming edge (a `Branch` /

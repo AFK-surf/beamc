@@ -84,6 +84,16 @@ def pureEval : Prim → List FullVal → PureOutcome
     if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)]
     else .failed ⟨.error, .atom atomBadarg, .nil⟩
   | .unboxI64, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .isFloat boxed, [.floatBits _] => .values [FullVal.ofBool boxed true]
+  | .isFloat boxed, [_] => .values [FullVal.ofBool boxed false]
+  | .floatUnbox, [.floatBits bits] => .values [.f64 bits]
+  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .floatFromTerm, [.floatBits bits] => .values [.f64 bits]
+  | .floatFromTerm, [.int value] =>
+    match integerFloatBits value with
+    | some bits => .values [.f64 bits]
+    | none => .failed badarithExc
+  | .floatFromTerm, [_] => .failed badarithExc
   | .checkedI64 op, [.i64 a, .i64 b] =>
     let result := op.eval a.toInt b.toInt
     if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then

@@ -24,6 +24,8 @@ theorem postStable : opt.scalar_post stable.p stable.fx 0#usize stable.st =
   rw [gvnCount, bind_ok, selectLoop, bind_ok]
   change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule tcoAfterFn _) _ = _
   rw [cleanupStable, bind_ok]
+  change Aeneas.Std.bind (opt.fold.local_fixpoint stable.p 0#usize stable.fx) _ = _
+  rw [localFixpointStable, bind_ok]
   change Aeneas.Std.bind (opt.licm.licm stable.p 0#usize stable.fx) _ = _
   rw [licmStable, bind_ok]
   change Aeneas.Std.bind (stable.st.licm_hoisted + 0#u32) _ = _

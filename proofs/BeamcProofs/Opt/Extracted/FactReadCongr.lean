@@ -24,6 +24,16 @@ private theorem primitive_reads {a b : Slice VF} {args : Slice ssa.ValId}
       rw [read]
       simp only [bind_ok, same arg (atIndex.symm ▸ List.getElem_mem _)]
     · rfl
+  case TestArity ar =>
+    simp only [opt.facts.prim_fact]
+    split
+    · rename_i arity
+      have len : args.val.length = 1 := by
+        simpa using congrArg UScalar.val arity
+      obtain ⟨arg, read, atIndex⟩ := index (i := 0#usize) (by rw [len]; decide)
+      rw [read]
+      simp only [bind_ok, same arg (atIndex.symm ▸ List.getElem_mem _)]
+    · rfl
   case Cmp cmp =>
     simp only [opt.facts.prim_fact]
     split

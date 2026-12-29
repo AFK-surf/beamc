@@ -259,7 +259,10 @@ def answerBlockSel : mach.Sel :=
       raw_pos := alloc.vec.Vec.from [false] (by scalar_tac)
       fused := alloc.vec.Vec.from [core.num.Usize.MAX] (by scalar_tac)
       npred := alloc.vec.Vec.from [0#u32] (by scalar_tac)
-      last_pred := alloc.vec.Vec.from [core.num.Usize.MAX] (by scalar_tac) }
+      last_pred := alloc.vec.Vec.from [core.num.Usize.MAX] (by scalar_tac)
+      box_skip := alloc.vec.Vec.from [false] (by scalar_tac)
+      box_zero_alloc := alloc.vec.Vec.from [false] (by scalar_tac)
+      box_src := alloc.vec.Vec.from [core.num.U32.MAX] (by scalar_tac) }
     use_counts := alloc.vec.Vec.new _
     ops := alloc.vec.Vec.from [.FrameEnter 8#u32, .Label 0#u32] (by scalar_tac)
     cold := alloc.vec.Vec.new _, in_cold := false, next_label := 1#u32
@@ -300,7 +303,10 @@ def fixtureState (types resultTypes : List ssa.ValType) (ins : ssa.SsaInstr)
       consts := fixtureVec [none, none, none]
       lit_idx := fixtureVec [none, none, none]
       skip_def := fixtureVec [false, false, false]
-      raw_pos := fixtureVec [false, false, false] } }
+      raw_pos := fixtureVec [false, false, false]
+      box_skip := fixtureVec [false, false, false]
+      box_zero_alloc := fixtureVec [false, false, false]
+      box_src := fixtureVec [core.num.U32.MAX, core.num.U32.MAX, core.num.U32.MAX] } }
 
 def fixtureRows (s : mach.Sel) (rows : List mach.MachOp)
     (bound : rows.length ≤ Usize.max := by scalar_tac) : mach.Sel :=

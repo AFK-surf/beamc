@@ -454,6 +454,30 @@ theorem StateAgreement.conditional {layout : PcLayout} {omitted : Nat → Bool}
         reads pair.2 (by simp [controlOperands, List.mem_map_of_mem m]))
   · exact .stuck
 
+theorem StateAgreement.folded_conditional {layout : PcLayout} {omitted : Nat → Bool}
+    {masks : List (Nat → Bool)} {source target : State World} {a b : Program}
+    (same : StateAgreement layout omitted masks source target) (runtime : Runtime World)
+    (condition : Operand) (yes no : Edge) (truth : Bool) (rewrite : Operand → Operand)
+    (condHolds : condition.read source.frame.regs = some (.bool truth))
+    (direction : ∀ pc, pc = (if truth then yes else no).target →
+      (layout source.currentModule pc ≤ target.frame.point.pc ↔
+      pc ≤ source.frame.point.pc))
+    (reads : ∀ arg ∈ controlOperands (.condBr condition yes no),
+      (rewrite arg).read target.frame.regs = arg.read source.frame.regs) :
+    StepAgreement layout omitted masks (execTerm runtime a source (.condBr condition yes no))
+      (execTerm runtime b target (.condBr (.constant (.bool true))
+        ⟨layout source.currentModule (if truth then yes else no).target,
+          (if truth then yes else no).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩
+        ⟨layout source.currentModule (if truth then yes else no).target,
+          (if truth then yes else no).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩)) := by
+  simp only [execTerm, condHolds]
+  simp only [Operand.read]
+  cases truth
+  · exact same.edge runtime no rewrite (direction _ rfl) (fun pair m =>
+      reads pair.2 (by simp [controlOperands, List.mem_map_of_mem m]))
+  · exact same.edge runtime yes rewrite (direction _ rfl) (fun pair m =>
+      reads pair.2 (by simp [controlOperands, List.mem_map_of_mem m]))
+
 theorem StateAgreement.checkReductions {layout : PcLayout} {omitted : Nat → Bool}
     {masks : List (Nat → Bool)} {source target : State World} {a b : Program}
     (same : StateAgreement layout omitted masks source target) (runtime : Runtime World)

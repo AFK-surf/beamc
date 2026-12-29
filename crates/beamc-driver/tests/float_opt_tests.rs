@@ -1371,3 +1371,72 @@ fn t11c_fpr_sets_agree() {
         assert!(a.falloc.iter().all(|&r| !(40..48).contains(&r) && r != a.fs0 && r != a.fs1));
     }
 }
+
+/// `BoxI64` fused only into `FloatFromTerm` never allocates on any path, so its 2-word
+/// `HeapCheck` budget may be dropped. `BoxI64` fused into `InlineBif::Element` still takes
+/// `sel_bif_dynamic -> store_xargs -> emit_box_raw_into_s0` on the cold slow path, which
+/// allocates a 2-word bignum when the raw `i64` is outside fixnum range; its `HeapCheck`
+/// must be preserved.
+#[test]
+fn mach_element_fused_box_preserves_heap_check_for_cold_bignum() {
+    use beamc_core::ssa::InlineBif;
+    let t = ValType::Term;
+    let i = ValType::I64;
+    let f = ValType::F64;
+
+    // Case 1: BoxI64 fused into Element -> HeapCheck must remain (1 GcAlloc).
+    let (mut fb1, ps1) = Fb::new(0, &[i, t], &[t]);
+    let b0 = BlockId(0);
+    let boxed1 = fb1.val(t);
+    fb1.push(b0, SsaInstr::BoxI64 { dst: boxed1, src: ps1[0] });
+    let elem = fb1.val(t);
+    fb1.push(
+        b0,
+        SsaInstr::Prim {
+            dsts: vec![elem],
+            op: PrimOp::Bif {
+                mod_atom: 0,
+                fun_atom: 1,
+                bif: InlineBif::Element,
+            },
+            args: vec![boxed1, ps1[1]],
+            fail: None,
+        },
+    );
+    fb1.term(b0, SsaTerm::Return(vec![elem]));
+    let p1 = program(vec![fb1.finish()], &[0], vec![]);
+
+    // Case 2: BoxI64 fused only into FloatFromTerm -> HeapCheck drops (0 GcAlloc).
+    let (mut fb2, ps2) = Fb::new(0, &[i], &[f]);
+    let boxed2 = fb2.val(t);
+    fb2.push(b0, SsaInstr::BoxI64 { dst: boxed2, src: ps2[0] });
+    let flt = fb2.prim(b0, PrimOp::FloatFromTerm, &[boxed2], f);
+    fb2.term(b0, SsaTerm::Return(vec![flt]));
+    let p2 = program(vec![fb2.finish()], &[0], vec![]);
+
+    for target in [
+        beamc_core::Target::LinuxX86_64,
+        beamc_core::Target::LinuxAArch64,
+        beamc_core::Target::MacOSAArch64,
+    ] {
+        let low1 = lower_rt::lower_program(&p1, target).unwrap();
+        let m1 = mach::select_and_validate(&low1, target, &[]).unwrap();
+        let gc1 = m1.functions[0]
+            .ops
+            .iter()
+            .filter(|o| matches!(o, MachOp::CallRt { sym: RtSym::GcAlloc, .. }))
+            .count();
+        assert_eq!(gc1, 1, "{target:?}: Element-fused BoxI64 dropped HeapCheck");
+        beamc_core::encode::encode_program(&m1, target).unwrap();
+
+        let low2 = lower_rt::lower_program(&p2, target).unwrap();
+        let m2 = mach::select_and_validate(&low2, target, &[]).unwrap();
+        let gc2 = m2.functions[0]
+            .ops
+            .iter()
+            .filter(|o| matches!(o, MachOp::CallRt { sym: RtSym::GcAlloc, .. }))
+            .count();
+        assert_eq!(gc2, 0, "{target:?}: FloatFromTerm-only BoxI64 kept redundant HeapCheck");
+        beamc_core::encode::encode_program(&m2, target).unwrap();
+    }
+}

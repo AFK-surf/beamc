@@ -486,6 +486,7 @@ pub fn scalar_post(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut
     fold::peephole(p, i, fx);
     st.gvn_removed += gvn::gvn(p, i);
     rewrite::cleanup_then_schedule(&mut p.functions[i], st);
+    fold::local_fixpoint(p, i, fx);
     st.licm_hoisted += licm::licm(p, i, fx);
     rewrite::cleanup_then_schedule(&mut p.functions[i], st);
     st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);

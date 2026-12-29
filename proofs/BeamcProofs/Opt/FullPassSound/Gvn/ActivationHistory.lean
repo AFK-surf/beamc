@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.StepAgreement
 import BeamcProofs.Opt.FullPassSound.Gvn.Coordinates
 import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
+import BeamcProofs.Opt.FullPassSound.Gvn.DomBranchSound
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -257,17 +258,26 @@ private theorem matching_operand {mask : Nat → Bool} {source target : RegFile}
 private theorem selected_retained_reads {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime)
     {initial : Process World} {args : List FullVal} {state : State World} {targetRegs : RegFile}
-    (walk : ReferenceRun linked.selected.original.cfg runtime source initial args state.stack state)
+    (walk : ReachableReferenceRun linked.selected.original.cfg runtime source initial args state.stack state)
     (registers : RegistersAgree
       (deletedSlot run.original run.marks linked.selected.original.entry.params.val) state.frame.regs targetRegs)
     {block : Block} (sourceAt : (source.blocks state.currentModule)[state.frame.point.pc]? = some block)
     (lookup : ReferenceInstructionAt linked.selected.original state.frame.point.pc block)
     (retained : run.keepPc run.referenceBase state.currentModule state.frame.point.pc = true) :
     ∃ rewrite : Operand → Operand,
-      (target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
-        some (rewriteBlock (run.pcLayout state.currentModule) rewrite block) ∧
-      ∀ argument ∈ blockOperands block, (rewrite argument).read targetRegs = argument.read state.frame.regs := by
-  have moduleAt : state.currentModule = run.original.mod_atom.val := walk.functionRun.inModule
+      (∀ argument ∈ blockOperands block, (rewrite argument).read targetRegs = argument.read state.frame.regs) ∧
+      ((target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
+        some (rewriteBlock (run.pcLayout state.currentModule) rewrite block) ∨
+       ∃ condOp yesEdge noEdge truth,
+         block = .control (.condBr condOp yesEdge noEdge) ∧
+         condOp.read state.frame.regs = some (.bool truth) ∧
+         (target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
+           some (.control (.condBr (.constant (.bool true))
+             ⟨run.pcLayout state.currentModule (if truth then yesEdge else noEdge).target,
+               (if truth then yesEdge else noEdge).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩
+             ⟨run.pcLayout state.currentModule (if truth then yesEdge else noEdge).target,
+               (if truth then yesEdge else noEdge).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩))) := by
+  have moduleAt : state.currentModule = run.original.mod_atom.val := walk.run.functionRun.inModule
   cases lookup with
   | instruction row column b instruction actual atRow atColumn pc decoded =>
     have within := (List.getElem?_eq_some_iff.mp atColumn).1
@@ -277,24 +287,41 @@ private theorem selected_retained_reads {linked : LinkedGvn run source target}
       linked.selected.instruction sound.operands sound.resolved atRow atColumn retained
     rw [moduleAt, pc, readSource] at sourceAt
     cases Option.some.inj sourceAt
-    refine ⟨selectedOperandRewrite linked.selected.original.entry.params.val run.resolved snapshot, ?_, ?_⟩
-    · rwa [moduleAt, pc]
+    refine ⟨selectedOperandRewrite linked.selected.original.entry.params.val run.resolved snapshot, ?_, .inl ?_⟩
     · intro argument belongs
       apply matching_operand registers (selected_instruction_operand_live run sound.checked sound.fits
         decoded snapshot belongs)
       exact selected_instruction_reads sound.checked sound.fits sound.verifierEdgesFit atRow atColumn
-        decoded walk pc sound.resolved aliasSound belongs
+        decoded walk.run pc sound.resolved aliasSound belongs
+    · rwa [moduleAt, pc]
   | terminator row b term atRow pc decoded =>
-    obtain ⟨original, readSource, readTarget⟩ := linked.selected.terminator atRow
+    obtain ⟨original, readSource, selTerm⟩ := linked.selected.terminator atRow
     rw [moduleAt, pc, readSource] at sourceAt
     obtain rfl := Block.control.inj (Option.some.inj sourceAt)
-    refine ⟨rewriteReferenceOperand linked.selected.original.entry.params.val run.resolved, ?_, ?_⟩
-    · rwa [moduleAt, pc]
-    · intro argument belongs
+    have hreads : ∀ argument ∈ blockOperands (.control original),
+        (rewriteReferenceOperand linked.selected.original.entry.params.val run.resolved argument).read targetRegs =
+          argument.read state.frame.regs := by
+      intro argument belongs
       apply matching_operand registers (selected_terminator_operand_live run sound.checked sound.fits
         decoded belongs)
       exact selected_terminator_reads sound.checked sound.fits sound.verifierEdgesFit atRow
-        decoded walk pc sound.resolved belongs
+        decoded walk.run pc sound.resolved belongs
+    cases selTerm with
+    | unchanged readTarget =>
+      refine ⟨rewriteReferenceOperand linked.selected.original.entry.params.val run.resolved, hreads, .inl ?_⟩
+      rwa [moduleAt, pc]
+    | @folded bUsize kp karm g preds origCond cond _ _ _ _ truth yesEdge noEdge
+        hbUsize hBlockTerm hCondR builtG countedPreds known _ domOk origEq readTarget =>
+      have condHolds : (CoreToFullSsa.operand linked.selected.original.entry.params.val origCond).read
+          state.frame.regs = some (.bool truth) := by
+        exact gvn_dom_branch_condition_holds linked.selected.original runtime sound.checked sound.fits
+          sound.verifierEdgesFit sound.resolved sound.marks walk
+          (by simpa [hbUsize] using atRow) (by simpa [hbUsize] using pc) hBlockTerm hCondR
+          builtG countedPreds known domOk
+      refine ⟨rewriteReferenceOperand linked.selected.original.entry.params.val run.resolved, hreads, .inr ?_⟩
+      refine ⟨CoreToFullSsa.operand linked.selected.original.entry.params.val origCond,
+        yesEdge, noEdge, truth, congrArg Block.control origEq, condHolds, ?_⟩
+      rwa [moduleAt, pc]
 
 /-- A selected activation has the actual reference history of the edit's
 source function, independently of the optimization's register mask. -/
@@ -335,9 +362,9 @@ private theorem ActivationHistory.selected_coordinates {linked : LinkedGvn run s
     {state : State World} (activation : ActivationHistory linked.reference runtime state)
     (selected : activation.start = ⟨run.original.mod_atom.val, run.referenceBase⟩) :
     ∃ (initial : Process World) (args : List FullVal),
-      ReferenceRun linked.selected.original.cfg runtime source initial args state.stack state ∧
+      ReachableReferenceRun linked.selected.original.cfg runtime source initial args state.stack state ∧
         activation.mask = deletedSlot run.original run.marks linked.selected.original.entry.params.val := by
-  obtain ⟨initial, args, walk⟩ := activation.selected_run linked.selected.original
+  obtain ⟨initial, args, walk⟩ := activation.selected_reachable_run linked.selected.original
     linked.selected.originalResolve linked.selected.originalLink selected
   refine ⟨initial, args, walk, ?_⟩
   change linked.maskAt activation.start = _
@@ -350,18 +377,27 @@ theorem ActivationHistory.retained_code {linked : LinkedGvn run source target}
     (retained : run.keepPc run.referenceBase state.currentModule state.frame.point.pc = true) :
     ∃ (block : Block) (rewrite : Operand → Operand),
       (source.blocks state.currentModule)[state.frame.point.pc]? = some block ∧
-      (target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
-        some (rewriteBlock (run.pcLayout state.currentModule) rewrite block) ∧
-      ∀ argument ∈ blockOperands block, (rewrite argument).read regs = argument.read state.frame.regs := by
+      (∀ argument ∈ blockOperands block, (rewrite argument).read regs = argument.read state.frame.regs) ∧
+      ((target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
+        some (rewriteBlock (run.pcLayout state.currentModule) rewrite block) ∨
+       ∃ condOp yesEdge noEdge truth,
+         block = .control (.condBr condOp yesEdge noEdge) ∧
+         condOp.read state.frame.regs = some (.bool truth) ∧
+         (target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
+           some (.control (.condBr (.constant (.bool true))
+             ⟨run.pcLayout state.currentModule (if truth then yesEdge else noEdge).target,
+               (if truth then yesEdge else noEdge).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩
+             ⟨run.pcLayout state.currentModule (if truth then yesEdge else noEdge).target,
+               (if truth then yesEdge else noEdge).arguments.map (fun pair => (pair.1, rewrite pair.2))⟩))) := by
   by_cases selected : activation.start = ⟨run.original.mod_atom.val, run.referenceBase⟩
   · obtain ⟨initial, args, history, mask⟩ := activation.selected_coordinates selected
     rw [mask] at agrees
-    have modAtom : state.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+    have modAtom : state.currentModule = run.original.mod_atom.val := history.run.functionRun.inModule
     obtain ⟨block, read, atInstruction⟩ := linked.selected.original.instruction_location
-      (history.functionRun.inFunction linked.selected.original.closed)
+      (history.run.functionRun.inFunction linked.selected.original.closed)
     rw [← modAtom] at read
-    obtain ⟨rewrite, after, reads⟩ := selected_retained_reads sound history agrees read atInstruction retained
-    exact ⟨block, rewrite, read, after, reads⟩
+    obtain ⟨rewrite, reads, after⟩ := selected_retained_reads sound history agrees read atInstruction retained
+    exact ⟨block, rewrite, read, reads, after⟩
   · obtain ⟨block, read, atInstruction⟩ := activation.location
     have lowered : (target.blocks state.currentModule)[run.pcLayout state.currentModule state.frame.point.pc]? =
         some (rewriteBlock (run.pcLayout state.currentModule) id block) :=
@@ -369,7 +405,7 @@ theorem ActivationHistory.retained_code {linked : LinkedGvn run source target}
     have allLive : activation.mask = fun _ => false := by
       change linked.maskAt activation.start = _
       exact ite_eq_right selected
-    refine ⟨block, id, read, lowered, ?_⟩
+    refine ⟨block, id, read, ?_, .inl lowered⟩
     intro argument member
     exact (agrees.read (live := fun index _ => by rw [allLive]) (operand := argument)).symm
 
@@ -404,9 +440,9 @@ private theorem erase_production_duplicate {linked : LinkedGvn run source target
     rw [omitted] at kept
     contradiction
   obtain ⟨initial, arguments, walk, mask⟩ := activation.selected_coordinates selected
-  have inModule : before.currentModule = run.original.mod_atom.val := walk.functionRun.inModule
+  have inModule : before.currentModule = run.original.mod_atom.val := walk.run.functionRun.inModule
   obtain ⟨block, _, atBlock⟩ := linked.selected.original.instruction_location
-    (walk.functionRun.inFunction linked.selected.original.closed)
+    (walk.run.functionRun.inFunction linked.selected.original.closed)
   cases atBlock with
   | terminator row block term rowAt pc lowered =>
     have kept := run.keepPc_instruction run.referenceBase rowAt (Nat.le_refl block.instrs.val.length)
@@ -417,7 +453,7 @@ private theorem erase_production_duplicate {linked : LinkedGvn run source target
     rw [inModule, pc, run.keepPc_instruction run.referenceBase rowAt within.le,
       ite_eq_left within] at omitted
     obtain ⟨after, full, localStep, advanced, _, stack, process, images⟩ :=
-      selected_duplicate_step (retainedAt_false_iff.mp omitted) sound.marks walk pc
+      selected_duplicate_step (retainedAt_false_iff.mp omitted) sound.marks walk.run pc
     have noHandlers := (empty_reference_handlers linked.sourceTranslation reached).1
     obtain ⟨next, sameMask⟩ := activation.localStep reached noHandlers localStep
     have relocated : StateAgreement run.pcLayout activation.mask masks after compared :=

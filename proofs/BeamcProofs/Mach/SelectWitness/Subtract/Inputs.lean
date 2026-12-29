@@ -228,7 +228,10 @@ def SubtractFixture.subtractPlan : mach.Plan :=
     raw_pos := falseRows
     fused := fixtureVec [noFuse, noFuse, noFuse]
     npred := fixtureVec [0#u32, 1#u32, 1#u32]
-    last_pred := fixtureVec [noFuse, 0#usize, 0#usize] }
+    last_pred := fixtureVec [noFuse, 0#usize, 0#usize]
+    box_skip := falseRows
+    box_zero_alloc := falseRows
+    box_src := fixtureVec [noRaw, noRaw, noRaw, noRaw] }
 
 theorem SubtractFixture.subtractPlanRun :
     mach.make_plan subtractFunc webs subtractLocs .LinuxX86_64 subtractProgram.literals.deref false =

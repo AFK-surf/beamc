@@ -208,6 +208,11 @@ inductive PeepholeLiteralConversion : ssa.SsaInstr → ssa.SsaInstr → Prop
       {fail : Option ssa.BlockId} {bits : U64} :
       conversion.unboxes = true → destinations.val = [dst] → arguments.val = [src] →
       PeepholeLiteralConversion (.Prim destinations conversion.opcode arguments fail) (.ConstFloatBits dst bits)
+  | floatFailElide {dst src used : ssa.ValId} {conversion : FloatConversion}
+      {destinations arguments substArgs : alloc.vec.Vec ssa.ValId} {fail : ssa.BlockId} :
+      conversion.unboxes = true → destinations.val = [dst] → arguments.val = [src] → substArgs.val = [used] →
+      PeepholeLiteralConversion (.Prim destinations conversion.opcode arguments (some fail))
+        (.Prim destinations conversion.opcode substArgs none)
 
 /-- The original instruction and the actual emitted literal at a source PC. -/
 private def LiteralPrimitiveAt (run : PeepholeExecution input output fi initial final)
@@ -411,6 +416,117 @@ private theorem ConstantPrefixAt.execute {linked : LinkedPeephole run coordinate
   exact linked.scoped_integer_prefix rowsFit rowAt chunk constants (@emits) typed (encodable checked)
     known fresh declared available read
 
+/-- `CoreToFullSsa.prim` does not lower `FloatArith`, so any `FloatArith.Div`
+chunk is unreachable on lowered functions. -/
+private theorem float_div_not_lowered {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {instruction : ssa.SsaInstr} {aliases : Slice ssa.ValId}
+    {dsts args : alloc.vec.Vec ssa.ValId} {exit : Option ssa.BlockId} {compiled : Block}
+    (hsub : opt.ir.instr_subst_uses instruction aliases = ok (.Prim dsts (.FloatArith .Div) args exit))
+    (hlow : CoreToFullSsa.instr f base entry instruction link = some compiled) : False := by
+  cases instruction
+  case' RecvWait timeout _ => cases timeout
+  case Prim d op a ex =>
+    obtain ⟨na, heq, _⟩ := remap_primitive_args hsub
+    rcases ssa.SsaInstr.Prim.inj heq with ⟨rfl, rfl, rfl, rfl⟩
+    change (none : Option Block) = some compiled at hlow
+    cases hlow
+  all_goals
+    simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok,
+      BeamcProofs.Ssa.bind_eq_ok] at hsub
+    repeat' first
+      | obtain ⟨_, _, hsub⟩ := hsub
+      | change Std.bind (opt.ir.r_all _ aliases) _ = _ at hsub
+        rw [BeamcProofs.Ssa.bind_eq_ok] at hsub
+    cases Result.ok_injective hsub
+
+private theorem exponent_ofNat_lt_aux (P Q : Nat) (hP : 0 < P) (hQ : 2047 ≤ Q)
+    (s e f : Nat) (hs : s = 0 ∨ s = Q * P) (he : e < 2047) (hf : f < P) :
+    (((s + e * P + f) % (Q * P + Q * P)) / P) % Q < 2047 := by
+  have heQ : e < Q := Nat.lt_of_lt_of_le he hQ
+  have hmul : e * P + f < Q * P := by
+    have hle : e + 1 ≤ Q := heQ
+    have hmul1 : (e + 1) * P ≤ Q * P := Nat.mul_le_mul_right P hle
+    rw [Nat.add_mul, Nat.one_mul] at hmul1
+    exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hf (e * P)) hmul1
+  have h1 : s + e * P + f < Q * P + Q * P := by
+    rcases hs with rfl | rfl
+    · rw [Nat.zero_add]
+      exact Nat.lt_of_lt_of_le hmul (Nat.le_add_right _ _)
+    · rw [Nat.add_assoc]
+      exact Nat.add_lt_add_left hmul (Q * P)
+  rw [Nat.mod_eq_of_lt h1]
+  rcases hs with rfl | rfl
+  · rw [Nat.zero_add, Nat.mul_comm e P, Nat.mul_add_div hP, Nat.div_eq_of_lt hf, Nat.add_zero,
+      Nat.mod_eq_of_lt heQ]
+    exact he
+  · rw [← Nat.add_mul, Nat.mul_comm (Q + e) P, Nat.mul_add_div hP, Nat.div_eq_of_lt hf, Nat.add_zero,
+      Nat.add_mod, Nat.mod_self, Nat.zero_add, Nat.mod_mod, Nat.mod_eq_of_lt heQ]
+    exact he
+
+private theorem exponent_ofNat_lt (s e f : Nat) (hs : s = 0 ∨ s = 2 ^ 63) (he : e < 2047) (hf : f < 2 ^ 52) :
+    Sim.F64.exponent (BitVec.ofNat 64 (s + e * 2 ^ 52 + f)) < 2047 := by
+  unfold Sim.F64.exponent
+  rw [BitVec.extractLsb'_toNat, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow]
+  have h63 : 2 ^ 63 = 2 ^ 11 * 2 ^ 52 := by rw [← Nat.pow_add]
+  have h64 : 2 ^ 64 = 2 ^ 11 * 2 ^ 52 + 2 ^ 11 * 2 ^ 52 := by
+    rw [← h63, Nat.pow_succ, Nat.mul_two]
+  rw [h64]
+  rw [h63] at hs
+  exact exponent_ofNat_lt_aux (2 ^ 52) (2 ^ 11) (Nat.pow_pos Nat.zero_lt_two) (by decide) s e f hs he hf
+
+private theorem integerFloatBits_isSome_of_i64 {lo hi : I64} {value : Int}
+    (hlo : lo.val ≤ value) (hhi : value ≤ hi.val) :
+    ∃ bits, Spec.integerFloatBits value = some bits := by
+  unfold Spec.integerFloatBits
+  split
+  · exact ⟨_, rfl⟩
+  · have hloB : -(2 ^ 63 : Int) ≤ lo.val := lo.hBounds.1
+    have hhiB : hi.val < 2 ^ 63 := hi.hBounds.2
+    have hnat : value.natAbs ≤ 2 ^ 63 := by omega
+    have hlt : Sim.F64.exponent (Sim.F64.rounded (Rat.ofInt value) false) < 2047 := by
+      change Sim.F64.exponent (
+        let q := Rat.ofInt value
+        let sign := if q.num < 0 ∨ (q.num = 0 ∧ false) then 2 ^ 63 else 0
+        if q.num = 0 then BitVec.ofNat 64 sign
+        else
+          let e := Sim.F64.floorExp q.num.natAbs q.den
+          let (n, d) := Sim.F64.units q.num.natAbs q.den (max (-1074) (e - 52))
+          let m := Sim.F64.roundQuot n d
+          if m < 2 ^ 52 then BitVec.ofNat 64 (sign + m)
+          else
+            let e' := max (-1022) e + if m = 2 ^ 53 then 1 else 0
+            if 1024 ≤ e' then BitVec.ofNat 64 (sign + 2047 * 2 ^ 52)
+            else BitVec.ofNat 64 (sign + (e' + 1023).toNat * 2 ^ 52 + m % 2 ^ 52)) < 2047
+      dsimp only [Rat.ofInt]
+      have hsign : (if value < 0 ∨ (value = 0 ∧ false) then 2 ^ 63 else 0) = 0 ∨
+          (if value < 0 ∨ (value = 0 ∧ false) then 2 ^ 63 else 0) = 2 ^ 63 := by split <;> simp
+      split
+      · simpa only [Nat.zero_mul, Nat.add_zero] using exponent_ofNat_lt _ 0 0 hsign (by decide) (by decide)
+      · rename_i hne
+        have hlog : value.natAbs.log2 ≤ 63 := by
+          have hlt64 : value.natAbs < 2 ^ 64 := by omega
+          have hnz : value.natAbs ≠ 0 := by omega
+          have := (Nat.log2_lt hnz).mpr hlt64
+          omega
+        have he : Sim.F64.floorExp value.natAbs 1 ≤ 63 := by
+          unfold Sim.F64.floorExp
+          dsimp only
+          have h1 : Nat.log2 1 = 0 := by decide
+          rw [h1]
+          split <;> omega
+        split
+        · rename_i hm
+          simpa only [Nat.zero_mul, Nat.add_zero] using exponent_ofNat_lt _ 0 _ hsign (by decide) hm
+        · have he' : max (-1022) (Sim.F64.floorExp value.natAbs 1) +
+              (if Sim.F64.roundQuot (Sim.F64.units value.natAbs 1 (max (-1074) (Sim.F64.floorExp value.natAbs 1 - 52))).1
+                (Sim.F64.units value.natAbs 1 (max (-1074) (Sim.F64.floorExp value.natAbs 1 - 52))).2 = 2 ^ 53 then 1 else 0) < 1024 := by
+            split <;> omega
+          rw [ite_eq_right (by omega)]
+          exact exponent_ofNat_lt _ _ _ hsign (by omega) (Nat.mod_lt _ (Nat.pow_pos (by omega)))
+    rw [ite_eq_left hlt]
+    exact ⟨_, rfl⟩
+
 /-- The scan evidence for an expanded arithmetic prefix. The produced
 bounds are the exact intervals read at the original instruction. -/
 structure ArithmeticPrefixCode (run : PeepholeExecution input output fi initial final)
@@ -525,7 +641,8 @@ private theorem PeepholeSourceAtChunk.classify_positive
     (positive : 0 < count)
     (rowsFit : run.original.blocks.val.length < 2 ^ 32)
     (typesFit : run.scanned.val_types.val.length ≤ 2 ^ 32) :
-    ConstantPrefixAt run coordinates s count ∨ Nonempty (ArithmeticPrefixCode run coordinates s count) := by
+    ConstantPrefixAt run coordinates s count ∨
+      Nonempty (ArithmeticPrefixCode run coordinates s count) := by
   rcases boundary with ⟨_, _, zero⟩ | ⟨row, block, column, moduleAt, rowAt, pc, inside, endAt | emitted⟩
   · omega
   · omega
@@ -535,7 +652,8 @@ private theorem PeepholeSourceAtChunk.classify_positive
   obtain ⟨instruction, before, after, found, visited, ran, preceding, appended⟩ := site.origin
   have written := appended.trans (congrArg (fun code => code ++ _) preceding.symm)
   rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with
-    ⟨constants, last, code, fresh, literals, _⟩ | ⟨op, dst, _, _, temporary, remapped, last⟩
+    ⟨constants, last, code, fresh, literals, _⟩ | ⟨op, dst, _, _, temporary, remapped, last⟩ |
+    ⟨_, hsub0, dsts, args, _, _, _, _, exit, _, _, rfl, _⟩
   · left
     refine ⟨row, block, column, constants, last, moduleAt, rowAt, pc, piece.trans (congrArg some code),
       ?_, ?_, fun checked => literals.encodable checked entry rowAt visited⟩
@@ -561,6 +679,8 @@ private theorem PeepholeSourceAtChunk.classify_positive
       rw [List.getElem?_eq_getElem atItem] at typed
       exact (List.prefix_iff_getElem?.mp appendTypes _ atItem).trans typed
   · exact .inr (arithmetic_code_at moduleAt rowAt pc piece countAt entry site found remapped last typesFit)
+  · obtain ⟨_, _, hlow⟩ := linked.original.instruction_at rowAt found
+    exact (float_div_not_lowered hsub0 hlow).elim
 
 private def ArithmeticPrefixCode.writes
     (linked : LinkedPeephole run coordinates source target external)
@@ -798,6 +918,14 @@ structure PeepholeReplayChecks (linked : LinkedPeephole run coordinates source t
   floatAliasSlots : PeepholeFloatAliasSlots linked
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
+  floatFailElideBoxed : ∀ {W : Type} {runtime : Runtime W} {id : ssa.ValId}
+    {row : alloc.vec.Vec witness.ValFact} {fact : witness.ValFact} {value : FullVal},
+    initial.vals.val[fi.val]? = some row →
+    row.val[id.val]? = some fact →
+    fact ≠ .Any →
+    run.original.val_types.val[id.val]? = some .Term →
+    ReferenceSlotValues linked.original runtime fi fi.val id.val value →
+    (∀ b, value ≠ .f64 b) ∧ (∀ n, value ≠ .i64 n)
 
 /-- At the last operation of a target chunk, the source may skip erased
 instructions before matching that operation. The target can then run the
@@ -1164,6 +1292,189 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
       (linked.scoped_original_destination replay.verified replay.codeFit replay.rowsFit rowAt opcodeAt defines
         piece (offset := 0) rfl (by simpa only [Nat.add_zero] using decoded)
         (by simpa only [Nat.add_zero] using targetPosition) rfl freshRegisters)
+  | @floatFailElide dst src used kind destinations arguments substArgs fail readsBoxed oneDst oneArg oneSubst =>
+    have inRow := (List.getElem?_eq_some_iff.mp opcodeAt).1.le
+    obtain ⟨_, _, history⟩ := related.history_at inModule rowAt inRow pc
+    obtain ⟨_, entry, site⟩ := linked.visited_chunk history replay.rowsFit rowAt inRow piece pc
+    obtain ⟨opcode', cursor, after, found, visited, ran, previous, emitted⟩ := site.origin
+    cases Option.some.inj (found.symm.trans opcodeAt)
+    have hrun := ran
+    unfold opt.fold.peephole_instr at hrun
+    rw [BeamcProofs.Ssa.bind_eq_ok] at hrun
+    obtain ⟨staged0, hsub0, _⟩ := hrun
+    obtain ⟨newArgs, rfl, hmap⟩ := remap_primitive_args hsub0
+    have hnewArgs : newArgs = substArgs := by
+      have hch := peephole_chunk_change ran (previous ▸ emitted) (by simp)
+      rcases hch with ⟨c2, l2, sh2, _, _, f2, hsub2, _, hchg2⟩ | ⟨_, _, _, _, _, _, hl2⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hc2, _⟩
+      · have hf2 : f2 = .Prim destinations kind.opcode newArgs (some fail) := Result.ok_injective (hsub2.symm.trans hsub0)
+        subst hf2
+        have hl2' : l2 = .Prim destinations kind.opcode substArgs none := by
+          have := congrArg List.getLast? sh2; simp at this; exact this.symm
+        subst hl2'
+        rcases hchg2 with h | h
+        · cases h
+        · cases kind <;> simp [FloatConversion.opcode, PeepholeOpcodeChange] at readsBoxed h
+          all_goals exact h.2.symm
+      · simp at hl2
+      · simp at hc2
+    subst hnewArgs
+    obtain ⟨dst', src', used', fact, hdst', hsrc', hused', hfact, hunboxF, hfromF⟩ :=
+      peephole_float_fail_elide_fact readsBoxed hsub0 ran (previous ▸ emitted)
+    have hdstEq : dst' = dst := (List.cons.inj (hdst'.symm.trans oneDst)).1
+    have hsrcEq : src' = src := (List.cons.inj (hsrc'.symm.trans oneArg)).1
+    have husedEq : used' = used := (List.cons.inj (hused'.symm.trans oneSubst)).1
+    subst dst' src' used'
+    have hsubRead : replacementId cursor.origins.subst.deref src = used := by
+      rw [oneArg, oneSubst, List.map_singleton] at hmap
+      exact (List.cons.inj hmap).1.symm
+    have hsrcUse : src ∈ verifierInstructionUses (.Prim destinations kind.opcode arguments (some fail)) := by
+      simp [verifierInstructionUses, oneArg]
+    have hsrcScope := ReferenceFunctionCode.verifier_use_in_scope linked.original replay.verified replay.codeFit replay.edgesFit rowAt opcodeAt hsrcUse
+    have hsrcLt : src.val < run.original.val_types.val.length := by
+      obtain ⟨_, w, _⟩ := hsrcScope
+      exact ReferenceWriteSite.slot_bounded w replay.verified replay.codeFit
+    have hsrcTerm : run.original.val_types.val[src.val]? = some .Term := by
+      have hwf := replay.sourceAliasWf rowAt opcodeAt
+      cases kind with
+      | box => cases readsBoxed
+      | unbox | fromTerm => exact hwf src (by simp [oneArg])
+    have entryAt := entry
+    obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entryAt
+    have husedRaw : replacementId run.rawSubstitution.slice src = used :=
+      (entry.lookup_is_final_of_scope rowAt visited inRow linked.original replay.rowsFit replay.verified replay.codeFit src hsrcScope).trans
+        (by rw [← hsubRead]; simp only [replacementId, BeamcProofs.Ssa.deref_val]; rfl)
+    have husedLt : used.val < run.original.val_types.val.length := by
+      rw [← husedRaw]
+      exact PeepholeAliasFunctionWf.non_i64_rep_lt replay.sourceAliasWf linked replay.aliasTypes replay.verified replay.codeFit
+        replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases atRank rowAt inRow hsrcLt
+        (by rw [hsrcTerm]; intro h; cases h) hsrcScope
+    obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+    have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+      rw [congrArg ssa.SsaFunction.val_types fields]; exact replay.tableFit
+    obtain ⟨targetBlock, targetRow, _, _⟩ := run.function_frame.2.2.2 rowAt
+    obtain ⟨targetInstr, inTarget, targetRemap⟩ := coordinates.instruction_at rowAt targetRow piece (offset := 0) rfl
+    obtain ⟨targetArgs, rfl, htargetArgs⟩ := remap_primitive_args targetRemap
+    rw [oneSubst, List.map_singleton] at htargetArgs
+    have hfinalUsed : replacementId run.resolved used = used := by
+      rw [run.resolved_of_fixed_aliases replay.tableFit replay.tableWithin replay.fixedAliases,
+        run.completed_replacement replay.tableFit replay.tableWithin]
+      have h2 := (linked.raw_representative_at_use replay.verified replay.codeFit replay.rowsFit replay.edgesFit typesFit
+        (use := ⟨row, block, rowAt, column, inRow⟩) atRank hsrcScope).1
+      simpa only [husedRaw] using h2
+    have hsrcAgree : (CoreToFullSsa.operand linked.original.entry.params.val used).read t.frame.regs =
+        (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs := by
+      have hreg := registers.1 selected src (pc ▸ hsrcScope)
+      rw [run.resolved_of_fixed_aliases replay.tableFit replay.tableWithin replay.fixedAliases,
+        run.completed_replacement replay.tableFit replay.tableWithin, husedRaw] at hreg
+      exact hreg
+    obtain ⟨_, atSourceCode, hlowS⟩ := linked.original.instruction_at rowAt opcodeAt
+    obtain ⟨_, atTargetCode, hlowT⟩ := linked.updated.instruction_at targetRow inTarget
+    have ⟨srcPrim, hsrcPrim, hsrcSlots⟩ : ∃ p : PrimBlock,
+        actual = .prim p ∧ p.op = kind.primitive ∧
+        p.args = [CoreToFullSsa.operand linked.original.entry.params.val src] ∧
+        p.replacements = [CoreToFullSsa.slot linked.original.entry.params.val dst] := by
+      cases kind with
+      | box => cases readsBoxed
+      | unbox | fromTerm =>
+        simp only [FloatConversion.opcode, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+        obtain ⟨tag, tagAt, tail⟩ := Option.bind_eq_some_iff.mp lowered
+        cases Option.some.inj tagAt
+        obtain ⟨ex0, _, hlow⟩ := Option.bind_eq_some_iff.mp tail
+        exact ⟨_, (Option.some.inj hlow).symm, rfl, by rw [oneArg]; rfl, by rw [oneDst]; rfl⟩
+    have hloadS : (source.blocks s.currentModule)[s.frame.point.pc]? = some (.prim srcPrim) := by
+      rw [inModule, pc, atSourceCode, Option.some.inj (hlowS.symm.trans lowered), hsrcPrim]
+    obtain ⟨tgtPrim, htgtPrim, htgtOp, htgtArgs, htgtSlots⟩ : ∃ p : PrimBlock,
+        (target.blocks t.currentModule)[t.frame.point.pc]? = some (.prim p) ∧ p.op = kind.primitive ∧
+        p.args = [CoreToFullSsa.operand linked.original.entry.params.val used] ∧
+        p.replacements = [CoreToFullSsa.slot linked.original.entry.params.val dst] := by
+      cases kind with
+      | box => cases readsBoxed
+      | unbox | fromTerm =>
+        simp only [FloatConversion.opcode, CoreToFullSsa.instr, CoreToFullSsa.prim] at hlowT
+        obtain ⟨tag, tagAt, tail⟩ := Option.bind_eq_some_iff.mp hlowT
+        cases Option.some.inj tagAt
+        obtain ⟨ex0, _, hlow⟩ := Option.bind_eq_some_iff.mp tail
+        simp only [CoreToFullSsa.resultRep] at hlow
+        cases Option.some.inj hlow
+        refine ⟨⟨_, targetArgs.val.map (CoreToFullSsa.operand linked.updated.entry.params.val),
+          destinations.val.map (CoreToFullSsa.slot linked.updated.entry.params.val), ex0⟩, ?_, rfl, ?_, ?_⟩
+        · rw [targetModule, targetPosition]
+          simpa only [Nat.add_zero] using atTargetCode
+        · rw [htargetArgs, hfinalUsed, linked.entryParams]; rfl
+        · rw [oneDst, linked.entryParams]; rfl
+    cases hsrcRead : (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs with
+    | none =>
+      rw [step, step, hloadS, htgtPrim]
+      simp [exec, execPrim, hsrcSlots.2.1, htgtArgs, hsrcAgree, hsrcRead]
+      exact .stuck
+    | some srcVal =>
+      have husedTerm : run.original.val_types.val[used.val]? = some .Term := by
+        have h1 := replay.aliasTypes src
+        rw [run.resolved_of_fixed_aliases replay.tableFit replay.tableWithin replay.fixedAliases,
+          run.completed_replacement replay.tableFit replay.tableWithin, husedRaw] at h1
+        obtain ⟨added, hExt⟩ := run.function_frame.2.1
+        rw [← hExt, List.getElem?_append_left hsrcLt, List.getElem?_append_left husedLt] at h1
+        exact h1.symm.trans hsrcTerm
+      have hboxed : (∀ b, srcVal ≠ .f64 b) ∧ (∀ n, srcVal ≠ .i64 n) := by
+        obtain ⟨table, atTable, width⟩ := replay.sourceFacts.table
+        obtain ⟨process, args, history⟩ := related.reachable_history_at inModule rowAt inRow pc
+        obtain ⟨_, sameRead, scope⟩ := related.original_representative inModule rowAt opcodeAt pc entry visited
+          hsrcUse hsubRead replay.verified replay.codeFit replay.rowsFit replay.edgesFit typesFit replay.tableFit husedLt
+        have claim := PeepholeFactRowsExtend.original_read (entry.value_facts_extend visited)
+          atTable (width.symm ▸ husedLt) hfact
+        have hneAny : fact ≠ .Any := by
+          cases kind with
+          | box => cases readsBoxed
+          | unbox => rw [hunboxF rfl]; intro h; cases h
+          | fromTerm => rcases hfromF rfl with ⟨lo, hi, rfl⟩ | rfl <;> (intro h; cases h)
+        exact replay.floatFailElideBoxed atTable claim hneAny husedTerm
+          ⟨rfl, used, process, args, s.stack, s, rfl, reachable, history, scope, sameRead.symm.trans hsrcRead⟩
+      have hgamma := related.original_slot_fact replay.sourceFacts inModule rowAt opcodeAt pc entry visited
+        hsrcUse hsubRead husedLt hfact hsrcRead replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
+      have ⟨outBits, hprimEval⟩ : ∃ b : UInt64,
+          Spec.Prim.eval runtime s.currentModule s.process kind.primitive [srcVal] = .values [.f64 b] s.process := by
+        cases kind with
+        | box => cases readsBoxed
+        | unbox =>
+          have hf := hunboxF rfl
+          subst hf
+          cases srcVal <;> simp [FactsProofs.gamma, factValue] at hgamma
+          case bool b => cases b <;> simp [FactsProofs.gamma, factValue] at hgamma
+          case floatBits b => exact ⟨b, rfl⟩
+          case f64 b => exact (hboxed.1 b rfl).elim
+        | fromTerm =>
+          rcases hfromF rfl with ⟨lo, hi, rfl⟩ | rfl
+          · cases srcVal <;> simp [FactsProofs.gamma, factValue] at hgamma
+            case bool b => cases b <;> simp [FactsProofs.gamma, factValue] at hgamma
+            case int z =>
+              obtain ⟨b, hb⟩ := integerFloatBits_isSome_of_i64 hgamma.1 hgamma.2
+              exact ⟨b, by simp [Spec.Prim.eval, FloatConversion.primitive, hb]⟩
+            case i64 n => exact (hboxed.2 n rfl).elim
+          · cases srcVal <;> simp [FactsProofs.gamma, factValue] at hgamma
+            case bool b => cases b <;> simp [FactsProofs.gamma, factValue] at hgamma
+            case floatBits b => exact ⟨b, rfl⟩
+            case f64 b => exact (hboxed.1 b rfl).elim
+      have hsrcStep : step runtime source s = .next []
+          (s.advance.withRegs (s.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val dst) (.f64 outBits))) :=
+        prim_step_with_result hloadS
+          (by rw [hsrcSlots.2.1]; simp only [List.mapM_cons, List.mapM_nil, hsrcRead, Option.bind_some, Option.pure_def]; rfl)
+          (by rw [hsrcSlots.1]; exact hprimEval) (by rw [hsrcSlots.2.2])
+      have htgtStep : step runtime target t = .next []
+          (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val dst) (.f64 outBits))) := by
+        have hmodEq : t.currentModule = s.currentModule := same.moduleAtom
+        have hprocEq : t.process = s.process := same.process
+        exact prim_step_with_result htgtPrim
+          (by rw [htgtArgs]; simp only [List.mapM_cons, List.mapM_nil, hsrcAgree, hsrcRead, Option.bind_some, Option.pure_def]; rfl)
+          (by rw [htgtOp, hmodEq, hprocEq]; exact hprimEval) (by rw [htgtSlots])
+      have defines : dst ∈ verifierDestinations (.Prim destinations kind.opcode arguments (some fail)) := by
+        simp [verifierDestinations, oneDst]
+      have htgtFresh : PeepholeFreshAt linked
+          (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val dst) (.f64 outBits))) :=
+        linked.scoped_original_destination replay.verified replay.codeFit replay.rowsFit rowAt opcodeAt defines
+          piece (offset := 0) rfl (by simpa only [targetModule, targetPosition, Nat.add_zero] using htgtPrim)
+          (by simpa only [Nat.add_zero] using targetPosition) htgtSlots freshRegisters
+      exact related.replay_singleton_write inModule rowAt opcodeAt pc (hsrcPrim ▸ lowered) defines hsrcSlots.2.2 piece
+        replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance hsrcStep htgtStep htgtFresh
 
 /-- The raw comparison path never requests new operands. -/
 private theorem peephole_raw_comparison {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
@@ -1527,7 +1838,7 @@ private theorem literal_conversion_of_chunk
         rw [BeamcProofs.Ssa.bind_eq_ok] at mapped
     cases Result.ok_injective mapped
   case UnboxI64 dst src failure =>
-    cases opcode <;> try solve | exact False.elim changed.2
+    cases opcode <;> try solve | exact False.elim changed
     case ConstSmall actual number =>
       have empty : constants = [] := changed.2
       subst constants
@@ -1545,10 +1856,10 @@ private theorem literal_conversion_of_chunk
         cases List.append_cancel_left (emitted.symm.trans written)
   all_goals
     cases opcode <;> simp only [PeepholeOpcodeChange, PeepholeLiteralOrComparison,
-      true_and, and_false] at changed
+      true_and] at changed
   all_goals first
     | (change (none : Option Block) = some (Block.prim body) at lowered; cases lowered)
-    | (subst constants
+    | (rcases changed with rfl
        simp only [List.map_nil, List.nil_append] at written
        first
        | (obtain ⟨destinations, src, arguments⟩ :=
@@ -1557,6 +1868,18 @@ private theorem literal_conversion_of_chunk
        | (obtain ⟨destinations, src, arguments⟩ :=
             peephole_float_literal_shape (conversion := .fromTerm) rfl substituted ran written
           exact ⟨rfl, .float (conversion := .fromTerm) rfl destinations arguments⟩))
+    | (rename_i _ op2 _ fail2
+       cases op2 <;> cases fail2 <;> simp only [PeepholeOpcodeChange] at changed
+       all_goals
+         rcases changed with ⟨rfl, rfl, rfl⟩
+         simp only [List.map_nil, List.nil_append] at written
+         first
+         | (obtain ⟨dst, src, used, _, hdst, hsrc, hused, _, _, _⟩ :=
+              peephole_float_fail_elide_fact (conversion := .unbox) rfl substituted ran written
+            exact ⟨rfl, .floatFailElide (conversion := .unbox) rfl hdst hsrc hused⟩)
+         | (obtain ⟨dst, src, used, _, hdst, hsrc, hused, _, _, _⟩ :=
+              peephole_float_fail_elide_fact (conversion := .fromTerm) rfl substituted ran written
+            exact ⟨rfl, .floatFailElide (conversion := .fromTerm) rfl hdst hsrc hused⟩))
 
 private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
@@ -1576,7 +1899,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
       (reference_type_reads_bounded rowAt instructionAt replay.verified replay.codeFit) replay.aliasTypes
       replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases replay.aliasDominance
   have alignedWitness := aligned
-  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := alignedWitness
+  obtain ⟨count, chunkStart, paired, chunkReached, boundary, ranPrefix⟩ := alignedWitness
   obtain ⟨row, block, column, instruction, body, inModule, rowAt, instructionAt, pc, lowered⟩ := primitive
   have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
   obtain ⟨first, rest, piece, countAt⟩ := boundary.instruction_chunk inModule rowAt instructionAt pc
@@ -1585,7 +1908,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   obtain ⟨original, cursor, after, found, visited, ran, previous, output⟩ := site.origin
   cases Option.some.inj (found.symm.trans instructionAt)
   have written : after.output.val = cursor.output.val ++ (first :: rest) := previous ▸ output
-  rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with expanded | arithmetic
+  rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with expanded | arithmetic | floatDiv
   · obtain ⟨constants, terminal, shape, fresh, _, staged, remap, allowed, kept | changed⟩ := expanded
     · subst terminal
       have width := congrArg List.length shape
@@ -1620,6 +1943,8 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   · obtain ⟨op, dst, lhs, rhs, temporary, remapped, last⟩ := arithmetic
     exact replay.arithmetic_matches aligned ⟨count, arithmetic_code_at inModule rowAt pc
       piece countAt entry site instructionAt remapped last replay.tableFit⟩
+  · obtain ⟨_, hsub0, _, _, _, _, _, _, _, _, _, rfl, _⟩ := floatDiv
+    exact (float_div_not_lowered hsub0 lowered).elim
 
 private theorem peephole_matched_done {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} {trace : Trace} {exit : Final}

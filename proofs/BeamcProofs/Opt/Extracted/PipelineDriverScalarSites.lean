@@ -68,9 +68,9 @@ structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
     Nonempty (UnboxScalar.IntegerLink runtime (ctx.program p) (ctx.program stages.ints)
       (ctx.initial p) (ctx.initial stages.ints) edit)
   unboxFloat : ∀ {p q i facts next count} (stages : UnboxScalar.Sequence p q i facts next count)
-    (edit : Unbox.Rewrite stages.compared q i stages.comparisonFacts next stages.nFloat),
-    Nonempty (Unbox.Linked runtime (ctx.program stages.compared) (ctx.program q)
-      (ctx.initial stages.compared) (ctx.initial q) edit)
+    (edit : Unbox.Rewrite stages.compared stages.floated i stages.comparisonFacts next stages.nFloat),
+    Nonempty (Unbox.Linked runtime (ctx.program stages.compared) (ctx.program stages.floated)
+      (ctx.initial stages.compared) (ctx.initial stages.floated) edit)
   preheader : ∀ {p q i h ph facts next outside}
     (edit : AppendedPreheader p q i h ph facts next outside),
     Nonempty (RelocatedSites runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q)
@@ -83,6 +83,11 @@ structure ScalarDriverSites {World : Type} (ctx : DriverProjection World)
   gvn : ∀ {p q i n} (run : GvnExecution p q i n), p ≠ q → Nonempty (GvnDriverInputs ctx runtime run)
   licm : ∀ {p q i facts next} (round : HoistRound i p q facts next),
     Nonempty (LicmDriverInputs ctx runtime round)
+  licmTrivialPhis : ∀ {before : ssa.SsaProgram} {i : Usize} {known : opt.facts.Facts}
+    {f out : ssa.SsaFunction} (_ : before.functions.val[i.val]? = some f)
+    (_ : TrivialPhis.Step f known i out),
+    Between runtime ctx.program ctx.initial before
+      { before with functions := before.functions.set i out }
   sink : ∀ {p i f g count} (sweep : SinkLayout.Sweep f g count), f ≠ g →
     let before := replaceFunction p i f
     let after := replaceFunction p i g
@@ -131,7 +136,8 @@ theorem ScalarDriverSites.stages {World : Type} {ctx : DriverProjection World} {
     (fun folded => fold_function_refines folded fold)
     (fun phis => SroaPhis.semantic_refinement runtime phis ctx.program ctx.initial sites.phis)
     (fun unboxed => UnboxScalar.semantic_refinement runtime unboxed ctx.program ctx.initial
-      sites.unboxScope sites.unboxInteger sites.unboxFloat) cleanup
+      sites.unboxScope sites.unboxInteger sites.unboxFloat
+      (fun sourceAt step => sites.licmTrivialPhis sourceAt step)) cleanup
   speculate ran := scalar_spec_refines runtime ran ctx.program ctx.initial
     (fun prep => spec_preparation_refines prep sites.preheader) sites.version cleanup
   post ran := scalar_post_refines runtime ran ctx.program ctx.initial
@@ -143,7 +149,8 @@ theorem ScalarDriverSites.stages {World : Type} {ctx : DriverProjection World} {
     (fun licm => licm_driver_refines licm (fun round => by
       obtain ⟨site⟩ := sites.licm round
       exact LicmDriverSite.of_checked round site.lowered site.wellFormed site.verified site.bounds
-        site.segmentsFit site.typesFit site.exports site.quiet site.runtimeLink site.entry))
+        site.segmentsFit site.typesFit site.exports site.quiet site.runtimeLink site.entry)
+      (fun sourceAt step => sites.licmTrivialPhis sourceAt step))
     (sink_driver_refines sites) cleanup
   endRound ran := end_round_refines runtime ran ctx.program ctx.initial
     (fun _ done => end_round_skipping_refines runtime done ctx.program ctx.initial sites.redirect (fun edit => by

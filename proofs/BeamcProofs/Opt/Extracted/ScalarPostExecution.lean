@@ -17,6 +17,8 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   numbered : ssa.SsaProgram
   hoisted : ssa.SsaProgram
   peeledFacts : opt.facts.Facts
+  refreshed : Bool
+  refreshedFacts : opt.facts.Facts
   beforeFirst : ssa.SsaFunction
   firstClean : ssa.SsaFunction
   beforeSecond : ssa.SsaFunction
@@ -29,7 +31,9 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   gvn : opt.gvn.gvn peeled fi = ok (removed, numbered)
   firstSelected : numbered.functions.val[fi.val]? = some beforeFirst
   cleanupFirst : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo beforeFirst firstClean
-  licm : opt.licm.licm (replaceFunction numbered fi firstClean) fi peeledFacts =
+  localFixpoint : opt.fold.local_fixpoint (replaceFunction numbered fi firstClean) fi peeledFacts =
+    ok (refreshed, refreshedFacts)
+  licm : opt.licm.licm (replaceFunction numbered fi firstClean) fi refreshedFacts =
     ok (moved, hoisted, next)
   secondSelected : hoisted.functions.val[fi.val]? = some beforeSecond
   cleanupSecond : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo beforeSecond secondClean
@@ -48,6 +52,7 @@ theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Fa
   obtain ⟨⟨beforeFirst, _⟩, readFirst, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨firstClean, _⟩, cleanupFirst, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨firstSelected, rfl⟩ := function_writeback readFirst
+  obtain ⟨⟨refreshed, refreshedFacts⟩, localFixpoint, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨moved, hoisted, afterFacts⟩, licm, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨beforeSecond, _⟩, readSecond, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -65,8 +70,9 @@ theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Fa
   obtain ⟨⟨boxes, sunk⟩, sink, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
-  exact ⟨⟨peeled, numbered, hoisted, peeledFacts, beforeFirst, firstClean, beforeSecond,
-    secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected, ⟨_, _, cleanupFirst⟩,
-    licm, secondSelected, ⟨_, _, cleanupSecond⟩, atClean, sink, rfl⟩⟩
+  exact ⟨⟨peeled, numbered, hoisted, peeledFacts, refreshed, refreshedFacts, beforeFirst, firstClean,
+    beforeSecond, secondClean, sunk, removed, moved, boxes, peephole, gvn, firstSelected,
+    ⟨_, _, cleanupFirst⟩, localFixpoint, licm, secondSelected, ⟨_, _, cleanupSecond⟩, atClean,
+    sink, rfl⟩⟩
 
 end BeamcProofs.Opt.Extracted.ScalarPost

@@ -20,6 +20,7 @@ def erlangShiftLeft (x k : Int) : Int :=
 successful returned value's class. -/
 def UsesBuiltinResultFact : ssa.InlineBif → Prop
   | .TupleSize | .ByteSize | .BitSize | .MathSqrt
+  | .Rem | .Div
   | .Band | .Bor | .Bxor | .Bsl | .Bsr | .Bnot => True
   | _ => False
 
@@ -30,6 +31,8 @@ def BifCallResult (intrinsic : ssa.InlineBif) (arguments : List FullVal) (value 
   match intrinsic with
   | .TupleSize | .ByteSize | .BitSize => ∃ n, value = .int n ∧ 0 ≤ n ∧ n ≤ fixMax
   | .MathSqrt => ∃ bits, value = .floatBits bits
+  | .Rem => ∃ x y : Int, arguments = [.int x, .int y] ∧ y ≠ 0 ∧ value = .int (x.tmod y)
+  | .Div => ∃ x y : Int, arguments = [.int x, .int y] ∧ y ≠ 0 ∧ value = .int (x.tdiv y)
   | .Band => ∃ x y : Int, arguments = [.int x, .int y] ∧ value = .int (intLand x y)
   | .Bor => ∃ x y : Int, arguments = [.int x, .int y] ∧ value = .int (intLor x y)
   | .Bxor => ∃ x y : Int, arguments = [.int x, .int y] ∧ value = .int (intXor x y)

@@ -49,6 +49,13 @@ its selected instructions. -/
 inductive StaticHoistRounds (fi : Usize) (p : ssa.SsaProgram) (fx : opt.facts.Facts) :
     ∀ {q fx'}, HoistRounds fi p fx q fx' → Prop where
   | start : StaticHoistRounds fi p fx .start
+  | trivialPhis {a aFacts} {f out : ssa.SsaFunction}
+      {prior : HoistRounds fi p fx a aFacts}
+      (earlier : StaticHoistRounds fi p fx prior)
+      (sourceAt : a.functions.val[fi.val]? = some f)
+      (step : Extracted.TrivialPhis.Step f aFacts fi out)
+      (domain : Extracted.TrivialPhis.StepDomain a fi step sourceAt) :
+      StaticHoistRounds fi p fx (.trivialPhis prior sourceAt step)
   | hoist {a b aFacts bFacts} {prior : HoistRounds fi p fx a aFacts}
       (earlier : StaticHoistRounds fi p fx prior) (round : HoistRound fi a b aFacts bFacts)
       (domain : HoistRoundDomain round) (constants : ConstantCandidates round) :
@@ -59,6 +66,7 @@ theorem StaticHoistRounds.checked {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : 
     CheckedHoistRounds fi p fx rounds := by
   induction input with
   | start => exact .start
+  | trivialPhis _ sourceAt step domain earlier => exact .trivialPhis earlier sourceAt step domain
   | hoist _ round domain constants earlier => exact .hoist earlier round domain constants.silence
 
 end BeamcProofs.Opt.FullPassSound.Licm

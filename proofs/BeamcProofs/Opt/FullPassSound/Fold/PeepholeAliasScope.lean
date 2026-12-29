@@ -137,7 +137,9 @@ private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi
     obtain ⟨⟨slot, n⟩, _, same⟩ := List.mem_map.mp inConstants
     exact notConversion (same ▸ True.intro : PeepholeLiteralOrComparison opcode)
   rcases peephole_chunk_shape ran (previous.symm ▸ output) live with
-    ⟨constants, last, shape, same | converted⟩ | ⟨op, dst, lhs, rhs, temporary, remap, last⟩
+    ⟨constants, last, shape, same | converted | ⟨d, a, ex, hsub, rfl⟩ | ⟨d, a, ex, hsub, rfl⟩⟩ |
+    ⟨op, dst, lhs, rhs, temporary, remap, last⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hchunk, _⟩
   · rcases List.mem_append.mp (shape ▸ member) with impossible | lastAt
     · exact (notPrefix impossible).elim
     · have equal := List.mem_singleton.mp lastAt
@@ -150,6 +152,20 @@ private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi
   · rcases List.mem_append.mp (shape ▸ member) with impossible | lastAt
     · exact (notPrefix impossible).elim
     · exact (notConversion (List.mem_singleton.mp lastAt ▸ converted)).elim
+  · rcases List.mem_append.mp (shape ▸ member) with impossible | lastAt
+    · exact (notPrefix impossible).elim
+    · cases List.mem_singleton.mp lastAt
+      have used := recorded.reads_register reads
+      change read ∈ verifierInstructionUses (.Prim d .FloatUnbox a (some ex)) at used
+      rw [verifier_reads_substitution hsub] at used
+      obtain ⟨operand, used, readAt⟩ := List.mem_map.mp used
+      have writes : id ∈ verifierDestinations (.Prim d .FloatUnbox a (some ex)) := recorded.writes_destination
+      exact ⟨original, cursor, found, visited, verifier_destinations_substitution hsub ▸ writes,
+        .inl ⟨operand, used, readAt⟩⟩
+  · rcases List.mem_append.mp (shape ▸ member) with impossible | lastAt
+    · exact (notPrefix impossible).elim
+    · cases List.mem_singleton.mp lastAt
+      cases recorded
   · obtain ⟨left, right, sourceShape⟩ := arithmetic_source_of_substitution remap
     have actual : block.instrs.val[column]? = some (arithmeticInstruction op dst left right) :=
       sourceShape ▸ found
@@ -172,6 +188,10 @@ private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi
           cases op <;> exact List.mem_cons_self
         exact ⟨original, cursor, found, visited, writes, .inr
           ⟨same.symm ▸ initialWidth.trans fresh, finish, finalVisit, same.symm ▸ allocated⟩⟩
+  · rw [hchunk] at member
+    rcases (by simpa using member : opcode = _ ∨ opcode = _) with rfl | rfl
+    · cases recorded; cases reads
+    · cases recorded
 
 theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32} {column : Nat}

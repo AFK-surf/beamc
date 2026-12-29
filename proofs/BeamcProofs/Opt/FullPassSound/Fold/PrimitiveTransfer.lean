@@ -2,6 +2,8 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransfers
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedPrimitiveCommit
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedUnknownCommit
 import BeamcProofs.Opt.FullPassSound.Fold.BitwiseFacts
+import BeamcProofs.Opt.FullPassSound.Fold.DivisionFacts
+import BeamcProofs.Opt.FullPassSound.Fold.RemainderFacts
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -145,8 +147,28 @@ theorem bif_call_result_valid {intrinsic : ssa.InlineBif} {modAtom funAtom : U32
     (learned : opt.facts.prim_fact (.Bif intrinsic modAtom funAtom) arguments table = ok fact) :
     gamma fact (factValue value) := by
   cases intrinsic with
-  | Element | Hd | Tl | Trunc | Rem | Div =>
+  | Element | Hd | Tl | Trunc =>
     cases Result.ok_injective learned; trivial
+  | Rem =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hrem⟩ := learned
+      obtain ⟨x, y, rfl, _, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgy := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      exact (reference_remainder_fact hgx hgy hrem).1
+    · cases Result.ok_injective learned; trivial
+  | Div =>
+    simp only [opt.facts.prim_fact] at learned
+    split at learned
+    · simp only [bind_eq_ok] at learned
+      obtain ⟨vi0, hvi0, vf0, hvf0, vi1, hvi1, vf1, hvf1, hdiv⟩ := learned
+      obtain ⟨x, y, rfl, _, rfl⟩ := correct
+      have hgx := argFacts (slice_index_getElem? hvi0) rfl hvf0
+      have hgy := argFacts (slice_index_getElem? hvi1) rfl hvf1
+      exact (reference_division_fact hgx hgy hdiv).1
+    · cases Result.ok_injective learned; trivial
   | MathSqrt =>
     obtain ⟨_, rfl⟩ := correct
     cases Result.ok_injective learned

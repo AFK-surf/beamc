@@ -51,9 +51,10 @@ private theorem GvnExecution.selected_instruction_lowering {input optimized : ss
       (CoreToFullSsa.programLink (funIndex := none) optimized) = some lowered := by
   have rowInside : row < run.original.blocks.val.length :=
     run.block_count ▸ (List.getElem?_eq_some_iff.mp rowAt).1
-  obtain ⟨scanned, compacted, final', scanAt, _, _, compact, finalAt, rewrite, _, _⟩ :=
+  obtain ⟨scanned, compacted, mid, final', scanAt, _, _, compact, midAt, rewrite, finalAt, _, _, finstrs, _⟩ :=
     run.final_block (List.getElem?_eq_getElem rowInside)
   cases Option.some.inj (finalAt.symm.trans rowAt)
+  rw [finstrs] at instrAt
   have colInside : column < compacted.instrs.val.length :=
     rewrite.code.1 ▸ (List.getElem?_eq_some_iff.mp instrAt).1
   obtain ⟨changed, updatedAt, edit⟩ := rewrite.code.2 column _ (List.getElem?_eq_getElem colInside)
@@ -109,8 +110,17 @@ theorem GvnExecution.selected_function_lowering {input optimized : ssa.SsaProgra
     have oldInside : index < run.original.blocks.val.length :=
       run.block_count ▸ (List.getElem?_eq_some_iff.mp rowAt).1
     have oldAt := List.getElem?_eq_getElem oldInside
-    obtain ⟨final, finalAt, rewrite⟩ := run.final_terminator oldAt
+    obtain ⟨mid, final, midAt, finalAt, rewrite, domChgAll⟩ := run.final_terminator_dom oldAt
     cases Option.some.inj (finalAt.symm.trans rowAt)
+    let bUsize : Usize := UScalar.ofNatCore index
+      (Nat.lt_of_lt_of_le oldInside (by
+        have hprop := run.original.blocks.property
+        have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+          rcases System.Platform.numBits_eq with h | h <;>
+            simp [Usize.max, Usize.numBits, UScalar.max, UScalarTy.Usize_numBits_eq, h]
+        exact Nat.le_of_lt (Nat.lt_of_le_of_lt hprop hmax)))
+    have hbUsize : bUsize.val = index := UScalar.ofNatCore_val_eq ..
+    have domChg := domChgAll bUsize hbUsize
     obtain ⟨original, _, originally⟩ := code.terminator_at oldAt
     rw [originalResolve, originalLink] at originally
     have moved : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
@@ -119,14 +129,45 @@ theorem GvnExecution.selected_function_lowering {input optimized : ssa.SsaProgra
     have changed := lower_terminator_substitution (f := run.original) (base := run.referenceBase)
       (entry := code.entry.params.val) (localEntry := fun _ => none)
       (link := CoreToFullSsa.programLink (funIndex := none) input) rewrite
+    rw [originally, Option.map_some] at changed
     rw [sameParams]
     have lowered := moved.terminator code.entry.params.val row.term
-    rw [changed, originally] at lowered
-    generalize h : CoreToFullSsa.term run.updated run.referenceBase code.entry.params.val (fun _ => none)
-        row.term (CoreToFullSsa.programLink (funIndex := none) optimized) = result at lowered ⊢
-    cases result with
-    | none => simp at lowered
-    | some term => exact ⟨term, rfl⟩
+    generalize hrt : row.term = rt at domChg lowered ⊢
+    cases domChg with
+    | unchanged =>
+      rw [changed] at lowered
+      generalize h : CoreToFullSsa.term run.updated run.referenceBase code.entry.params.val (fun _ => none)
+          mid.term (CoreToFullSsa.programLink (funIndex := none) optimized) = result at lowered ⊢
+      cases result with
+      | none => simp at lowered
+      | some term => exact ⟨term, rfl⟩
+    | @folded g preds cond thenBb elseBb thenArgs elseArgs kp karm truth _ _ _ _ _ oldTermEq =>
+      rw [oldTermEq] at changed
+      have origBranch : ∃ yesEdge noEdge,
+          CoreToFullSsa.edge run.original run.referenceBase code.entry.params.val thenBb thenArgs.val = some yesEdge ∧
+          CoreToFullSsa.edge run.original run.referenceBase code.entry.params.val elseBb elseArgs.val = some noEdge := by
+        simp only [CoreToFullSsa.term] at changed
+        cases hy : CoreToFullSsa.edge run.original run.referenceBase code.entry.params.val thenBb thenArgs.val with
+        | none => simp [hy] at changed
+        | some yesEdge =>
+          cases hn : CoreToFullSsa.edge run.original run.referenceBase code.entry.params.val elseBb elseArgs.val with
+          | none => simp [hy, hn] at changed
+          | some noEdge => exact ⟨yesEdge, noEdge, rfl, rfl⟩
+      obtain ⟨yesEdge, noEdge, hy, hn⟩ := origBranch
+      have origJump : ∃ jTerm, CoreToFullSsa.term run.original run.referenceBase code.entry.params.val (fun _ => none)
+          (if truth then .Jump thenBb thenArgs else .Jump elseBb elseArgs)
+          (CoreToFullSsa.programLink (funIndex := none) input) = some jTerm := by
+        cases truth
+        · exact ⟨.condBr (.constant (.bool true)) noEdge noEdge, by simp [CoreToFullSsa.term, hn]⟩
+        · exact ⟨.condBr (.constant (.bool true)) yesEdge yesEdge, by simp [CoreToFullSsa.term, hy]⟩
+      obtain ⟨jTerm, hjTerm⟩ := origJump
+      rw [hjTerm] at lowered
+      generalize h : CoreToFullSsa.term run.updated run.referenceBase code.entry.params.val (fun _ => none)
+          (if truth then .Jump thenBb thenArgs else .Jump elseBb elseArgs)
+          (CoreToFullSsa.programLink (funIndex := none) optimized) = result at lowered ⊢
+      cases result with
+      | none => simp at lowered
+      | some term => exact ⟨term, rfl⟩
 
 private theorem relocated_function_lowering {source : Program} {f : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : CoreToFullSsa.Link} {layout : PcLayout}

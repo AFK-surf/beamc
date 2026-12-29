@@ -33,6 +33,10 @@ theorem speculatable_no_side_exit {p : ssa.SsaProgram} {fi : Std.Usize} {facts :
     cases overflow <;> simp_all [opt.ir.instr_side_exit]
   case Mul dst lhs rhs overflow =>
     cases overflow <;> simp_all [opt.ir.instr_side_exit]
+  case Prim dsts po args fail =>
+    cases fail with
+    | none => rfl
+    | some _ => cases po <;> simp at check
 
 theorem reduction_check_not_speculatable {p : ssa.SsaProgram} {fi : Std.Usize}
     {facts : opt.facts.Facts} (cost : Std.U32) :

@@ -19,4 +19,8 @@ theorem peepholeStable : opt.fold.peephole stable.p 0#usize stable.fx =
 theorem gvnStable : opt.gvn.gvn stable.p 0#usize = ok (0#u32, stable.p) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
+theorem localFixpointStable : opt.fold.local_fixpoint stable.p 0#usize stable.fx =
+    ok (true, stable.fx) := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall

@@ -45,14 +45,16 @@ structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runt
     exec runtime target compared after =
       exec runtime target compared (rewriteBlock (lowered.edit.pcLayout state.currentModule) id before)
   terminator : ∀ (state compared : State World) {initialProcess : Process World} {args : List FullVal}
-    (row : Usize) (old new : ssa.SsaBlock) (before after : Term),
+    (row : Usize) (old midBlk new : ssa.SsaBlock) (before after : Term),
     RelatedExecution lowered.linked runtime state compared →
     Gvn.ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.currentModule = lowered.edit.original.mod_atom.val →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + old.instrs.val.length →
     lowered.edit.original.blocks.val[row.val]? = some old →
+    run.mid.blocks.val[row.val]? = some midBlk →
     lowered.edit.updated.blocks.val[row.val]? = some new →
-    FoldedRow input.atom_table.deref fi final useExec run.definitions row run.original old new →
+    FoldedRow input.atom_table.deref fi final useExec run.definitions row run.original old midBlk →
+    DomBranchChange run.mid row midBlk.term new.term →
     (useExec = false ∨ execContains final fi row true) →
     CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
       (fun _ => none) old.term (CoreToFullSsa.programLink (funIndex := none) input) = some before →
@@ -130,13 +132,13 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       obtain ⟨new, before, after, newRow, sourceRead, targetRead, beforeCompile, afterCompile⟩ :=
         lowered.terminators_at atRow
       have targetRow : lowered.edit.updated.blocks.val[r.val]? = some new := by rwa [rVal]
-      have rewrite := lowered.folded_row rowAt targetRow
+      obtain ⟨midBlk, midAt, rewrite, _, _, _, domChange⟩ := lowered.folded_row rowAt targetRow
       have kept := lowered.edit.keepPc_instruction lowered.edit.referenceBase atRow (Nat.le_refl block.instrs.val.length)
       rw [ite_eq_right (Nat.lt_irrefl _), ← pc, ← moduleAt] at kept
       rw [← pc, ← moduleAt] at sourceRead targetRead
       exact matchCode (.control before) (.control after) sourceRead targetRead kept
-        (rules.terminator state compared r block new before after agreement walk moduleAt stepAt rowAt targetRow
-          rewrite live beforeCompile afterCompile)
+        (rules.terminator state compared r block midBlk new before after agreement walk moduleAt stepAt rowAt midAt targetRow
+          rewrite domChange live beforeCompile afterCompile)
   · obtain ⟨body, read, coordinate⟩ := activation.location
     obtain ⟨kept, rewritten⟩ := activation.unchanged_code selected coordinate
     exact matchCode body _ read rewritten kept rfl

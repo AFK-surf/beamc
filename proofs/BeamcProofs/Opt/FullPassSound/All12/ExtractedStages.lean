@@ -514,15 +514,22 @@ theorem ProductionOptStage.ofUnboxScalar {contract : ProgramPassContract}
               Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit)))
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out })))
     (progress : StageProgress contract (program p) (program q)) :
     ProductionOptStage contract (program p) (program q) :=
   .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-    obtain ⟨initial, hP, hQ, intLink, floatLink⟩ := links runtime valid linked call process validCall ht hs
+    obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ := links runtime valid linked call process validCall ht hs
     rw [← hP, ← hQ]
-    exact UnboxScalar.semantic_refinement runtime run program initial supported intLink floatLink) progress
+    exact UnboxScalar.semantic_refinement runtime run program initial supported intLink floatLink trivLink) progress
 
 /-- Lift the extracted production `opt.unbox.unbox` projection refinement
 (`UnboxScalar.semantic_refinement_on_projection`) into a `ProductionOptStage`. -/
@@ -552,16 +559,23 @@ theorem ProductionOptStage.ofUnboxScalarOnProjection {contract : ProgramPassCont
               Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit)))
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out })))
     (progress : StageProgress contract (program p) (program q)) :
     ProductionOptStage contract (program p) (program q) :=
   .ofRefines boundary (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-    obtain ⟨initial, hP, hQ, intLink, floatLink⟩ := links runtime valid linked call process validCall ht hs
+    obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ := links runtime valid linked call process validCall ht hs
     rw [← hP, ← hQ]
     exact UnboxScalar.semantic_refinement_on_projection runtime run program initial external
-      projection conversion squareRoot truncation intLink floatLink) progress
+      projection conversion squareRoot truncation intLink floatLink trivLink) progress
 
 /-- Lift the extracted production `opt.sink.sink_boxes` refinement into a
 `ProductionOptStage`. -/
@@ -2034,20 +2048,27 @@ theorem ProductionOptStage.ofUnboxScalarClosed {contract : ProgramPassContract}
               Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit)) ∧
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out })) ∧
           related (State.initial s process call.args) (State.initial t process call.args) ∧
           PairedStepProgress runtime (program p) (program q) related rank
             (State.initial s process call.args) (State.initial t process call.args)) :
     ProductionOptStage contract (program p) (program q) :=
   .ofUnboxScalar run program boundary supported
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, _, _⟩ :=
+      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, trivLink, _, _⟩ :=
         links runtime valid linked call process validCall ht hs
-      exact ⟨initial, hP, hQ, intLink, floatLink⟩)
+      exact ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩)
     (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨_, related, rank, _, _, _, _, hStart, hProg⟩ :=
+      obtain ⟨_, related, rank, _, _, _, _, _, hStart, hProg⟩ :=
         links runtime valid linked call process validCall ht hs
       exact ⟨related, rank, hStart, hProg⟩))
 
@@ -2082,20 +2103,27 @@ theorem ProductionOptStage.ofUnboxScalarOnProjectionClosed {contract : ProgramPa
               Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit)) ∧
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out })) ∧
           related (State.initial s process call.args) (State.initial t process call.args) ∧
           PairedStepProgress runtime (program p) (program q) related rank
             (State.initial s process call.args) (State.initial t process call.args)) :
     ProductionOptStage contract (program p) (program q) :=
   .ofUnboxScalarOnProjection run program external boundary projection conversion squareRoot truncation
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, _, _⟩ :=
+      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, trivLink, _, _⟩ :=
         links runtime valid linked call process validCall ht hs
-      exact ⟨initial, hP, hQ, intLink, floatLink⟩)
+      exact ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩)
     (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨_, related, rank, _, _, _, _, hStart, hProg⟩ :=
+      obtain ⟨_, related, rank, _, _, _, _, _, hStart, hProg⟩ :=
         links runtime valid linked call process validCall ht hs
       exact ⟨related, rank, hStart, hProg⟩))
 

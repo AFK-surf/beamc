@@ -93,6 +93,7 @@ theorem scalar_post_refines {World : Type} (runtime : Runtime World)
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
   obtain ⟨⟨_, _⟩, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, movedProgram, _⟩, moved, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run

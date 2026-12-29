@@ -133,7 +133,10 @@ private def heapTuplePlan : mach.Plan :=
     raw_pos := flags
     fused := fixtureVec [noBlock]
     npred := fixtureVec [0#u32]
-    last_pred := fixtureVec [noBlock] }
+    last_pred := fixtureVec [noBlock]
+    box_skip := flags
+    box_zero_alloc := flags
+    box_src := fixtureVec [noRaw, noRaw] }
 
 private theorem heapTuplePlanRun :
     mach.make_plan heapTupleFunc webs heapTupleLocs .LinuxX86_64 heapTupleProgram.literals.deref false =
@@ -324,11 +327,12 @@ private theorem heapTupleRawEntry {m : MState} (entry : m.pc = 0)
       MState.addr, MState.set, MState.setFlags] using enough
   have amount : 8#i32 * UScalar.hcast .I32 (2#u32 : U32) = ok 16#i32 := by fixture_run
   obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  have retained : RetainedHeapCheck heapTupleStart 2#u32 := ⟨by fixture_run, by decide⟩
   obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction
     (tail := heapTupleReturns ++ heapTupleBuilt.2.cold.val)
     (Q := fun last => last.regs 0 = m.regs 13 + 2#64 ∧ last.regs 13 = m.regs 13 + 16#64 ∧
       last.mem = (m.mem.write64 (m.regs 13 + 8#64) (m.regs 7)).write64 (m.regs 13) 64#64)
-    rfl heapTupleCheck amount placed heap ctx s0 s1 distinct ctxPreserved room choose rows mode (by
+    rfl retained heapTupleCheck amount placed heap ctx s0 s1 distinct ctxPreserved room choose rows mode (by
       intro mid mem regs
       have cursor := regs 13 (by unfold heapTupleStart answerBlockSel mach.X86_REGS; decide)
         (by unfold heapTupleStart answerBlockSel mach.X86_REGS; decide)

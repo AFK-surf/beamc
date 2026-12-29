@@ -299,8 +299,8 @@ private theorem arm_edge_code (unique : (f.blocks.val.flatMap verifierBlockDefin
 
 /-- The terminator of `f_F` is the lowered terminator of `f` with its
 operands resolved, and a conditional drops the bindings of chosen blocks. -/
-theorem forward_code_terminator (shape : DropShape f preds drop)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+theorem forward_code_terminator_facts (shape : DropShape f preds drop)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (code : ReferenceEditCode fwdEdit source target)
     {row : Nat} {blk : ssa.SsaBlock} {old : Term} (atRow : f.blocks.val[row]? = some blk)
     (lowered : CoreToFullSsa.term f (fwdEdit).referenceBase code.original.entry.params.val code.original.resolve
@@ -311,7 +311,7 @@ theorem forward_code_terminator (shape : DropShape f preds drop)
         (fun s => !absorbedMask f (dropChains drop) code.original.entry.params.val s) old) := by
   let entry := code.original.entry.params.val
   let base := (fwdEdit).referenceBase
-  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
+  have unique := verified_unique_destinations accepted fits
   obtain ⟨out, _, same, atA⟩ := forward_row (drop := drop) rewritten atRow
   obtain ⟨actual, read, compiled⟩ := code.updated.terminator_at atA
   rw [code.entryParams, code.updatedLink, code.updatedResolve] at compiled
@@ -446,13 +446,26 @@ theorem forward_keepPc (base modAtom pc : Nat) : (fwdEdit).keepPc base modAtom p
 
 variable {World : Type} {runtime : Runtime World} {preds : alloc.vec.Vec U32}
 
+theorem forward_code_terminator (shape : DropShape f preds drop)
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (code : ReferenceEditCode fwdEdit source target)
+    {row : Nat} {blk : ssa.SsaBlock} {old : Term} (atRow : f.blocks.val[row]? = some blk)
+    (lowered : CoreToFullSsa.term f (fwdEdit).referenceBase code.original.entry.params.val code.original.resolve
+      blk.term code.original.link = some old) :
+    (target.blocks f.mod_atom.val)[(fwdEdit).pcLayout f.mod_atom.val
+        (blockPc f (fwdEdit).referenceBase row + blk.instrs.val.length)]? =
+      some (filteredBlock (rewriteReferenceOperand code.original.entry.params.val resolved)
+        (fun s => !absorbedMask f (dropChains drop) code.original.entry.params.val s) old) :=
+  forward_code_terminator_facts shape (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted)
+    fits code atRow lowered
+
 /-- **The in-place step.** Each source step of a related pair is matched by
 exactly one target step. -/
-theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+theorem forward_kept_step_facts (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
       ((fwdEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (shape : DropShape f preds drop)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?)
@@ -511,14 +524,14 @@ theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) inp
       · rw [moduleAt, pc]
         exact forward_code_instruction shape typed code atRow atInstr lowered
       · intro arg member
-        exact resolved_instruction_reads code.original (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit aliases live atRow atInstr lowered
+        exact resolved_instruction_reads code.original accepted fits edgesFit aliases live atRow atInstr lowered
           run pc agree member
     | terminator row blk body atRow pc lowered =>
-      have new := forward_code_terminator shape accepted fits code atRow lowered
+      have new := forward_code_terminator_facts shape accepted fits code atRow lowered
       have termReads (arg : Operand) (member : arg ∈ controlOperands body) :
           (rewriteReferenceOperand code.original.entry.params.val resolved arg).read compared.frame.regs =
             arg.read state.frame.regs :=
-        resolved_terminator_reads code.original (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit aliases live atRow lowered run pc agree member
+        resolved_terminator_reads code.original accepted fits edgesFit aliases live atRow lowered run pc agree member
       cases hBody : body with
       | condBr cond yes no =>
         subst hBody
@@ -547,7 +560,7 @@ theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) inp
           (termReads cond (by simp [controlOperands]))
           (fun flag slot arg member _ => termReads arg (edgeMember flag member))
           (fun flag _ slot arg member _ => by
-            exact code.original.edge_argument_defined (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit atRow lowered run filled pc
+            exact code.original.edge_argument_defined accepted fits edgesFit atRow lowered run filled pc
               (by cases flag <;> simp) (cond_edges_lowered lowered (by cases flag <;> simp)) member)
           (fun flag => direction _)
         rw [flip] at matchStep
@@ -581,6 +594,45 @@ theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) inp
     intro operand _
     exact (relation.frame.registers.read (operand := operand) (fun slot _ => by rw [allLive])).symm
 
+theorem forward_kept_step (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
+      ((fwdEdit).pcLayout.exports external) = some target)
+    (entries : ReferenceExternalEntries input external) (shape : DropShape f preds drop)
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
+      f.val_types.val[old.val]? = f.val_types.val[new.val]?)
+    (code : ReferenceEditCode fwdEdit source target)
+    (aliases : ScopedAliases code.original runtime resolved)
+    (live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w →
+      ¬ AbsorbedParam f (dropChains drop) w)
+    (entered : EntryReadable input source f)
+    {state compared : State World}
+    (related : RelatedExecution (forwardLinked sourceAt sameHeader rewritten external before after entries)
+      runtime state compared) :
+    MatchedMachineResult (ActivationAgreement (forwardLinked sourceAt sameHeader rewritten external before after
+      entries) runtime) (step runtime source state) (step runtime target compared) :=
+  forward_kept_step_facts before after entries shape (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted)
+    fits edgesFit typed code aliases live entered related
+
+theorem forward_replay_facts (before : CoreToFullSsa.program (funIndex := none) input external = some source)
+    (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
+      ((fwdEdit).pcLayout.exports external) = some target)
+    (entries : ReferenceExternalEntries input external) (shape : DropShape f preds drop)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
+      f.val_types.val[old.val]? = f.val_types.val[new.val]?)
+    (code : ReferenceEditCode fwdEdit source target)
+    (aliases : ScopedAliases code.original runtime resolved)
+    (live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w →
+      ¬ AbsorbedParam f (dropChains drop) w)
+    (entered : EntryReadable input source f) :
+    ReferenceReplay (forwardLinked sourceAt sameHeader rewritten external before after entries) runtime := by
+  intro state compared related
+  exact ⟨0, state, .nil state, related.1, forward_kept_step_facts before after entries shape accepted fits
+    edgesFit typed code aliases live entered related⟩
+
 theorem forward_replay (before : CoreToFullSsa.program (funIndex := none) input external = some source)
     (after : CoreToFullSsa.program (funIndex := none) (forwardProgram input fi drop fs)
       ((fwdEdit).pcLayout.exports external) = some target)
@@ -594,10 +646,9 @@ theorem forward_replay (before : CoreToFullSsa.program (funIndex := none) input 
     (live : ∀ v, ReachableScope code.original v → ∀ w, opt.ir.r v resolved = ok w →
       ¬ AbsorbedParam f (dropChains drop) w)
     (entered : EntryReadable input source f) :
-    ReferenceReplay (forwardLinked sourceAt sameHeader rewritten external before after entries) runtime := by
-  intro state compared related
-  exact ⟨0, state, .nil state, related.1, forward_kept_step before after entries shape accepted fits
-    edgesFit typed code aliases live entered related⟩
+    ReferenceReplay (forwardLinked sourceAt sameHeader rewritten external before after entries) runtime :=
+  forward_replay_facts before after entries shape (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted)
+    fits edgesFit typed code aliases live entered
 
 end Replay
 

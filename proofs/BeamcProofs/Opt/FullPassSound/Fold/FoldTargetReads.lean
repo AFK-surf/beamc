@@ -170,8 +170,9 @@ private theorem LinkedFold.source_write_of_related_target (linked : LinkedFold r
       CoreToFullSsa.blockPc linked.edit.original linked.edit.referenceBase index.val + column := by rwa [indexValue]
   have live := rules.live before index old column reachable oldHistory indexedRow indexedPc inside
   obtain ⟨new, atNew, width⟩ := linked.edit.row_width indexedRow
-  have folded := linked.folded_row indexedRow atNew
-  have equalWidth := folded.live_width live
+  obtain ⟨midBlk, _, folded, _, sameParams, sameInstrs, _⟩ := linked.folded_row indexedRow atNew
+  have equalWidth : new.instrs.val.length = old.instrs.val.length := by
+    rw [sameInstrs]; exact folded.live_width live
   have keepAll : ∀ offset < old.instrs.val.length, linked.edit.keep index.val offset = true :=
     kept_of_full_width (width.symm.trans equalWidth)
   have targetPc : after.frame.point.pc =
@@ -203,7 +204,10 @@ private theorem LinkedFold.source_write_of_related_target (linked : LinkedFold r
   have sameBlock : writtenBlock = new := congrArg Licm.SourcePoint.block samePoint
   have columnEq : offset = column := congrArg Licm.SourcePoint.column samePoint
   subst writtenBlock offset
-  obtain ⟨originalDestinations, originalWrite, belongs⟩ := folded.source_definition writeAt member
+  have midWriteAt : (midBlk.params.val :: midBlk.instrs.val.map verifierDestinations)[column]? = some destinations := by
+    change (new.params.val :: new.instrs.val.map verifierDestinations)[column]? = some destinations at writeAt
+    simpa only [sameParams, sameInstrs] using writeAt
+  obtain ⟨originalDestinations, originalWrite, belongs⟩ := folded.source_definition midWriteAt member
   exact ⟨seedProcess, seedArgs, oldHistory, index.val, column, old, originalDestinations,
     indexedRow, originalWrite, belongs, indexedPc⟩
 

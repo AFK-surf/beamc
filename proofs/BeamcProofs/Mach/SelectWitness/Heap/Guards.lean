@@ -116,7 +116,8 @@ theorem select_heap_fixture (m : MState) (entry : m.pc = 0) :
         heapFixtureOut.cold.val = heapFixture.cold.val ++ [.Label slow] ++ setup ++
           [.CallRt .GcAlloc point] ++ restores ++ [.Jmp back]) := by
   dsimp only
-  have selected := sel_instr_heap_check rfl heapFixtureRun
+  have heapRetained : RetainedHeapCheck heapFixture 1#u32 := ⟨by fixture_run, by decide⟩
+  have selected := sel_instr_heap_check rfl heapRetained heapFixtureRun
   obtain ⟨bytes, slow, back, _, _, _, amount, hotRows, _, _⟩ := selected
   have defBytes := Result.ok_injective (amount.symm.trans heapFixtureBytes)
   subst bytes
@@ -148,14 +149,14 @@ theorem select_heap_fixture (m : MState) (entry : m.pc = 0) :
   refine ⟨⟨slow, back, hotRows⟩, ?_, ?_⟩
   · intro enough
     obtain ⟨next, trace, pc, mem, regs, mode⟩ := heap_check_fast_path (tail := heapFixtureOut.cold.val)
-      rfl heapFixtureRun heapFixtureBytes entry heap ctx s0 s1 distinct ctxPreserved enough
+      rfl heapRetained heapFixtureRun heapFixtureBytes entry heap ctx s0 s1 distinct ctxPreserved enough
     have t0 : heapFixture.ri.s0.val = 10 := by rw [ri]; unfold mach.X86_REGS; decide
     have t1 : heapFixture.ri.s1.val = 11 := by rw [ri]; unfold mach.X86_REGS; decide
     rw [t0, t1] at regs
     exact ⟨next, trace, pc, mem, regs, mode⟩
   · intro full
     obtain ⟨next, slow, back, point, setup, restores, trace, _, labelAt, callAt, jumpAt, backAt, coldRows⟩ :=
-      heap_check_cold_path rfl heapFixtureRun heapFixtureBytes entry
+      heap_check_cold_path rfl heapRetained heapFixtureRun heapFixtureBytes entry
         heap ctx s0 s1 distinct ctxPreserved full
     exact ⟨next, slow, back, point, setup, restores, trace, labelAt, callAt, jumpAt, backAt, coldRows⟩
 
@@ -242,10 +243,12 @@ theorem select_heap_then_cons_fixture (m : MState) (entry : m.pc = 0)
   have mode : guardedConsOut.2.in_cold = false := by fixture_run
   have amount : 8#i32 * UScalar.hcast .I32 (2#u32 : U32) = ok 16#i32 := by fixture_run
   obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  have retained : RetainedHeapCheck (guardedConstructorStart guardedCons .Term 2#u32) 2#u32 :=
+    ⟨by fixture_run, by decide⟩
   obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction (tail := guardedConsOut.2.cold.val)
     (Q := fun last => last.regs 0 = m.regs 13 + 1#64 ∧ last.regs 13 = m.regs 13 + 16#64 ∧
       last.mem = (m.mem.write64 (m.regs 13) (m.regs 6)).write64 (m.regs 13 + 8#64) (m.regs 2))
-    rfl check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
+    rfl retained check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
       intro mid mem regs
       have hp := regs 13
         (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)
@@ -289,10 +292,12 @@ theorem select_heap_then_box_fixture (m : MState) (entry : m.pc = 0)
   have mode : guardedBoxOut.2.in_cold = false := by fixture_run
   have amount : 8#i32 * UScalar.hcast .I32 (2#u32 : U32) = ok 16#i32 := by fixture_run
   obtain ⟨heap, ctx, s0, s1, distinct, ctxPreserved⟩ := guarded_x86_registers
+  have retained : RetainedHeapCheck (guardedConstructorStart guardedBox .I64 2#u32) 2#u32 :=
+    ⟨by fixture_run, by decide⟩
   obtain ⟨_, _, finish, trace, pc, effect⟩ := heap_check_then_instruction
     (tail := guardedBoxOut.2.cold.val)
     (Q := fun last => last.regs 0 = 687#64 ∧ last.regs 13 = m.regs 13 ∧ last.mem = m.mem)
-    rfl check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
+    rfl retained check amount entry heap ctx s0 s1 distinct ctxPreserved enough choose rows mode (by
       intro mid mem regs
       have hp := regs 13
         (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)

@@ -29,6 +29,8 @@ inductive EmittedOrigin (lits : Slice ssa.LitNode) :
   | floatLiteral (dst : ssa.ValId) (id : U32) (bits : U64) :
       lits.val[id.val]? = some (.FloatBits bits) →
       EmittedOrigin lits dst (.FloatLit bits) (.ConstLiteral dst id)
+  | floatConst (dst : ssa.ValId) (bits : U64) :
+      EmittedOrigin lits dst (.FloatConst bits) (.ConstFloatBits dst bits)
 
 def originAt (origins : alloc.vec.Vec opt.fold.Origin) (id : ssa.ValId) : opt.fold.Origin :=
   origins.val[id.val]?.getD .Unknown
@@ -131,23 +133,43 @@ private theorem float_literal_read {lits : Slice ssa.LitNode} {id : U32} {bits :
     lits.val[id.val]? = some (.FloatBits bits) := by
   simpa only [Slice.getElem?_Usize_eq, cast_usize] using atId
 
-private theorem kept_origin {lits : Slice ssa.LitNode} {opcode : ssa.SsaInstr} {keep : Bool}
+private theorem kept_origin {lits : Slice ssa.LitNode} {opcode : ssa.SsaInstr}
+    {midCode : alloc.vec.Vec ssa.SsaInstr} {keep : Bool}
     {before after : alloc.vec.Vec opt.fold.Origin} {valid : ssa.ValId → opt.fold.Origin → Prop}
     (preserved : KeepsOrigins before after) :
     ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt before id ∨
-      keep = true ∧ EmittedOrigin lits id (originAt after id) opcode ∧ valid id (originAt after id) :=
+      keep = true ∧ (∃ inst, (inst = opcode ∨ inst ∈ midCode.val) ∧
+        EmittedOrigin lits id (originAt after id) inst) ∧ valid id (originAt after id) :=
   fun id live => .inl (preserved id live)
 
 private theorem emitted_origin {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
+    {midCode : alloc.vec.Vec ssa.SsaInstr}
     {dst : ssa.ValId} {entry : opt.fold.Origin} {initial before after : alloc.vec.Vec opt.fold.Origin}
     (earlier : KeepsOrigins initial before)
     (assigned : opt.fold.set_origin before dst entry = ok after)
     {valid : ssa.ValId → opt.fold.Origin → Prop}
     (emitted : EmittedOrigin lits dst entry instruction) (typed : valid dst entry) :
     ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
-      true = true ∧ EmittedOrigin lits id (originAt after id) instruction ∧ valid id (originAt after id) := by
+      true = true ∧ (∃ inst, (inst = instruction ∨ inst ∈ midCode.val) ∧
+        EmittedOrigin lits id (originAt after id) inst) ∧ valid id (originAt after id) := by
   intro id live
-  exact (origin_replacement earlier assigned emitted typed id live).imp_right (fun origin => ⟨rfl, origin⟩)
+  exact (origin_replacement earlier assigned emitted typed id live).imp_right
+    (fun origin => ⟨rfl, ⟨instruction, .inl rfl, origin.1⟩, origin.2⟩)
+
+private theorem emitted_prefix_origin {lits : Slice ssa.LitNode} {opcode inst : ssa.SsaInstr}
+    {midCode : alloc.vec.Vec ssa.SsaInstr}
+    {dst : ssa.ValId} {entry : opt.fold.Origin} {initial before after : alloc.vec.Vec opt.fold.Origin}
+    (earlier : KeepsOrigins initial before)
+    (assigned : opt.fold.set_origin before dst entry = ok after)
+    {valid : ssa.ValId → opt.fold.Origin → Prop}
+    (inMid : inst ∈ midCode.val)
+    (emitted : EmittedOrigin lits dst entry inst) (typed : valid dst entry) :
+    ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
+      true = true ∧ (∃ inst', (inst' = opcode ∨ inst' ∈ midCode.val) ∧
+        EmittedOrigin lits id (originAt after id) inst') ∧ valid id (originAt after id) := by
+  intro id live
+  exact (origin_replacement earlier assigned emitted typed id live).imp_right
+    (fun origin => ⟨rfl, ⟨inst, .inr inMid, origin.1⟩, origin.2⟩)
 
 attribute [local irreducible] Result.ok
 
@@ -161,6 +183,137 @@ local elab "expose_ok " equation:ident : tactic => withMainContext do
   unless lhs == reduced do
     let unfolded ← mkEq reduced type.getAppArgs[2]!
     replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq proof unfolded]
+
+private theorem floatUnbox_stripped_vecs {facts : opt.facts.Facts} {fi : Usize}
+    {dsts args : alloc.vec.Vec ssa.ValId} {src : ssa.ValId} {exit : Option ssa.BlockId}
+    {out : alloc.vec.Vec ssa.ValId × alloc.vec.Vec ssa.ValId × Option ssa.BlockId}
+    (h : (if core.option.Option.is_some exit = true then do
+        let tf ← facts.val fi src
+        let safe ← witness.ValFact.Insts.CoreCmpPartialEqValFact.eq tf witness.ValFact.Float
+        if safe = true then do
+          let v4 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+          let v5 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+          ok (v4, v5, none)
+        else ok (dsts, args, exit)
+      else ok (dsts, args, exit)) = ok out) :
+    out.1 = dsts ∧ out.2.1 = args := by
+  split at h
+  · rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨safe, _, h⟩ := h
+    split at h
+    · rw [bind_eq_ok] at h; obtain ⟨v4, hv4, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨v5, hv5, h⟩ := h
+      rw [clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl)] at hv4 hv5
+      cases Result.ok_injective hv4; cases Result.ok_injective hv5
+      cases Result.ok_injective h; exact ⟨rfl, rfl⟩
+    · cases Result.ok_injective h; exact ⟨rfl, rfl⟩
+  · cases Result.ok_injective h; exact ⟨rfl, rfl⟩
+
+private theorem floatArith_origins {f : ssa.SsaFunction} {facts : opt.facts.Facts} {fi : Usize}
+    {lits : Slice ssa.LitNode} {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.FloatOp}
+    {exit : Option ssa.BlockId} {origins : alloc.vec.Vec opt.fold.Origin}
+    {out : alloc.vec.Vec ssa.SsaInstr}
+    {res : ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId × ssa.FloatOp ×
+      alloc.vec.Vec ssa.ValId × Option ssa.BlockId × alloc.vec.Vec ssa.SsaInstr ×
+      alloc.vec.Vec opt.fold.Origin}
+    (h : (match op with
+      | ssa.FloatOp.Add => ok (f, facts, dsts, ssa.FloatOp.Add, args, exit, out, origins)
+      | ssa.FloatOp.Sub => ok (f, facts, dsts, ssa.FloatOp.Sub, args, exit, out, origins)
+      | ssa.FloatOp.Mul => ok (f, facts, dsts, ssa.FloatOp.Mul, args, exit, out, origins)
+      | ssa.FloatOp.Div =>
+        if dsts.len = 1#usize then
+          if args.len = 2#usize then do
+            let vi ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) args 1#usize
+            let o2 ← opt.fold.origin origins.deref vi
+            match o2 with
+            | opt.fold.Origin.Unknown => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.Boxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.SmallTerm _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.Unboxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.Tuple _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.Cons _ _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.FloatBoxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.FloatUnboxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.FloatLit _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+            | opt.fold.Origin.FloatConst bits => do
+              let i2 ← bits >>> 52#i32
+              let exp ← lift (i2 &&& 2047#u64)
+              let i3 ← 1#u64 <<< 52#i32
+              let i4 ← i3 - 1#u64
+              let mant ← lift (bits &&& i4)
+              if mant = 0#u64 then
+                if exp ≥ 1#u64 then do
+                  let (sf1, f3, v4, fo2, v5, v6, v7) ←
+                    if exp ≤ 2045#u64 then do
+                      let i5 ← 1#u64 <<< 63#i32
+                      let i6 ← lift (bits &&& i5)
+                      let i7 ← 2046#u64 - exp
+                      let i8 ← i7 <<< 52#i32
+                      let recip ← lift (i6 ||| i8)
+                      let (rc, f4, fx2) ← opt.rewrite.new_val f facts fi ssa.ValType.F64 witness.ValFact.Float
+                      let out2 ← out.push (ssa.SsaInstr.ConstFloatBits rc recip)
+                      let o3 ← opt.fold.set_origin origins rc (opt.fold.Origin.FloatConst recip)
+                      let vi1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) args 0#usize
+                      let nargs1 ← (alloc.vec.Vec.with_capacity ssa.ValId 2#usize).push vi1
+                      let nargs2 ← nargs1.push rc
+                      let v8 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+                      ok (f4, fx2, v8, ssa.FloatOp.Mul, nargs2, out2, o3)
+                    else ok (f, facts, dsts, ssa.FloatOp.Div, args, out, origins)
+                  ok (sf1, f3, v4, fo2, v5, exit, v6, v7)
+                else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+              else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+          else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+        else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, out, origins)
+      | ssa.FloatOp.Neg => ok (f, facts, dsts, ssa.FloatOp.Neg, args, exit, out, origins)
+      | ssa.FloatOp.Sqrt => ok (f, facts, dsts, ssa.FloatOp.Sqrt, args, exit, out, origins)) = ok res) :
+    ∀ id, originAt res.2.2.2.2.2.2.2 id ≠ .Unknown →
+      originAt res.2.2.2.2.2.2.2 id = originAt origins id ∨
+      ∃ inst bits, inst ∈ res.2.2.2.2.2.2.1.val ∧
+        originAt res.2.2.2.2.2.2.2 id = .FloatConst bits ∧
+        EmittedOrigin lits id (originAt res.2.2.2.2.2.2.2 id) inst := by
+  cases op <;> try (cases Result.ok_injective h; exact fun _ _ => .inl rfl)
+  dsimp only at h
+  split at h
+  · split at h
+    · rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨o2, _, h⟩ := h
+      cases o2 <;> try (cases Result.ok_injective h; exact fun _ _ => .inl rfl)
+      dsimp only at h
+      rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+      split at h
+      · split at h
+        · rw [bind_eq_ok] at h; obtain ⟨⟨sf1, f3, v4, fo2, v5, v6, v7⟩, hinner, h⟩ := h
+          cases Result.ok_injective h
+          split at hinner
+          · rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨recip, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨⟨rc, f4, fx2⟩, _, hinner⟩ := hinner
+            change Std.bind (out.push _) _ = _ at hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨out2, hout2, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨o3, ho3, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨_, _, hinner⟩ := hinner
+            cases Result.ok_injective hinner
+            have hmem : ssa.SsaInstr.ConstFloatBits rc recip ∈ v6.val := by
+              rw [push_ok _ _ _ hout2]; exact List.mem_append_right _ List.mem_cons_self
+            intro id live
+            exact (origin_replacement (.refl _) ho3 (.floatConst rc recip)
+              (valid := fun _ o => ∃ b, o = .FloatConst b) ⟨recip, rfl⟩ id live).imp_right
+              (fun ⟨hem, b, hb⟩ => ⟨_, b, hmem, hb, hem⟩)
+          · cases Result.ok_injective hinner; exact fun _ _ => .inl rfl
+        · cases Result.ok_injective h; exact fun _ _ => .inl rfl
+      · cases Result.ok_injective h; exact fun _ _ => .inl rfl
+    · cases Result.ok_injective h; exact fun _ _ => .inl rfl
+  · cases Result.ok_injective h; exact fun _ _ => .inl rfl
 
 set_option maxHeartbeats 1800000 in
 /-- A non-unknown origin newly recorded by the real instruction scan
@@ -179,7 +332,8 @@ private theorem peephole_origin_install {f updated : ssa.SsaFunction} {facts lea
   rw [bind_eq_ok] at run
   obtain ⟨⟨middle, midFacts, opcode, midCode, aliases, origins, keep⟩, prepared, run⟩ := run
   have tracked : ∀ id, originAt origins id ≠ .Unknown → originAt origins id = originAt state.origins id ∨
-      keep = true ∧ EmittedOrigin lits id (originAt origins id) opcode ∧
+      keep = true ∧ (∃ inst, (inst = opcode ∨ inst ∈ midCode.val) ∧
+        EmittedOrigin lits id (originAt origins id) inst) ∧
         SmallOriginInstall f rewritten id (originAt origins id) := by
     clear run live substituted
     cases rewritten
@@ -197,7 +351,7 @@ private theorem peephole_origin_install {f updated : ssa.SsaFunction} {facts lea
              | exact .trans (.trans (by assumption) (by assumption)) (by assumption)
            · first
              | solve_by_elim [EmittedOrigin.small, EmittedOrigin.boxed, EmittedOrigin.unboxed,
-                 EmittedOrigin.tuple, EmittedOrigin.cons]
+                 EmittedOrigin.tuple, EmittedOrigin.cons, EmittedOrigin.floatConst]
              | (apply EmittedOrigin.floatBox <;> exact singleton_read (by assumption) (by assumption))
              | (apply EmittedOrigin.floatUnbox <;> exact singleton_read (by assumption) (by assumption))
              | (apply EmittedOrigin.floatLiteral; exact float_literal_read (by assumption))
@@ -263,6 +417,17 @@ private theorem peephole_origin_install {f updated : ssa.SsaFunction} {facts lea
               have prepared := read
               clear read))
         | split at prepared
+    all_goals
+      first
+      | (have hstrip := floatUnbox_stripped_vecs (by assumption)
+         rw [hstrip.1, hstrip.2]
+         refine emitted_origin (.refl _) (by assumption) ?_ ?_
+         · apply EmittedOrigin.floatUnbox <;> exact singleton_read (by assumption) (by assumption)
+         · exact True.intro)
+      | (have hfa := floatArith_origins (lits := lits) (by assumption)
+         intro id' live'
+         exact (hfa id' live').imp_right (fun ⟨inst, b, hmem, hb, hem⟩ => ⟨rfl, ⟨inst, .inr hmem, hem⟩, by
+           rw [hb]; trivial⟩))
   cases keep
   · cases Result.ok_injective run
     exact (tracked id live).imp_right (fun impossible => Bool.noConfusion impossible.1)
@@ -270,11 +435,12 @@ private theorem peephole_origin_install {f updated : ssa.SsaFunction} {facts lea
     rw [bind_eq_ok] at run
     obtain ⟨newCode, pushed, run⟩ := run
     cases Result.ok_injective run
-    refine (tracked id live).imp_right (fun produced => ⟨opcode, ?_, produced.2.1, ?_⟩)
+    refine (tracked id live).imp_right (fun ⟨_, ⟨inst, hinst, hem⟩, typed⟩ => ⟨inst, ?_, hem, ?_⟩)
     · rw [push_ok _ _ _ pushed]
-      exact List.mem_append_right _ List.mem_cons_self
-    · have typed := produced.2.2
-      generalize originAt origins id = stamp at typed ⊢
+      rcases hinst with rfl | hmem
+      · exact List.mem_append_right _ List.mem_cons_self
+      · exact List.mem_append_left _ hmem
+    · generalize originAt origins id = stamp at typed ⊢
       cases stamp <;> try trivial
       obtain ⟨rfl, typed⟩ := typed
       exact ⟨small_substitution_source substituted, typed⟩

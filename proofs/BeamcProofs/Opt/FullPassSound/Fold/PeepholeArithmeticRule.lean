@@ -586,14 +586,16 @@ def PeepholeLiteralOrComparison : ssa.SsaInstr → Prop
 comparison that selects raw operands. Literal conversions emit no leading
 constants. -/
 def PeepholeOpcodeChange (constants : List (ssa.ValId × I64)) (before after : ssa.SsaInstr) : Prop :=
-  PeepholeLiteralOrComparison after ∧
   match before, after with
-  | .UnboxI64 .., .ConstSmall .. => constants = []
+  | .UnboxI64 .., .ConstSmall .. => PeepholeLiteralOrComparison after ∧ constants = []
   | .Prim _ .FloatUnbox _ _, .ConstFloatBits ..
-  | .Prim _ .FloatFromTerm _ _, .ConstFloatBits .. => constants = []
+  | .Prim _ .FloatFromTerm _ _, .ConstFloatBits .. => PeepholeLiteralOrComparison after ∧ constants = []
+  | .Prim d1 .FloatUnbox a1 (some _), .Prim d2 .FloatUnbox a2 none
+  | .Prim d1 .FloatFromTerm a1 (some _), .Prim d2 .FloatFromTerm a2 none =>
+      constants = [] ∧ d2 = d1 ∧ a2 = a1
   | .CmpEq .., .CmpEq .. | .CmpLt .., .CmpLt ..
   | .Prim _ (.Cmp _) _ none, .CmpEq ..
-  | .Prim _ (.Cmp _) _ none, .CmpLt .. => True
+  | .Prim _ (.Cmp _) _ none, .CmpLt .. => PeepholeLiteralOrComparison after
   | _, _ => False
 
 /-- Only the operations that request raw operands can emit a constant prefix. -/
@@ -601,6 +603,233 @@ def PeepholeOperandPrefix : ssa.SsaInstr → Prop
   | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none
   | .CmpEq .. | .CmpLt .. | .Prim _ (.Cmp _) _ none => True
   | _ => False
+
+private theorem floatFromTerm_strip_eq {facts : opt.facts.Facts} {fi : Usize}
+    {dsts args : alloc.vec.Vec ssa.ValId} {src : ssa.ValId} {exit : Option ssa.BlockId}
+    {out : alloc.vec.Vec ssa.ValId × alloc.vec.Vec ssa.ValId × Option ssa.BlockId}
+    (h : (if core.option.Option.is_some exit = true then do
+        let tf ← facts.val fi src
+        let o3 ← opt.facts.int_range tf
+        let safe ←
+          if core.option.Option.is_some o3 = true then ok true
+          else witness.ValFact.Insts.CoreCmpPartialEqValFact.eq tf witness.ValFact.Float
+        if safe = true then do
+          let v4 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+          let v5 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+          ok (v4, v5, none)
+        else ok (dsts, args, exit)
+      else ok (dsts, args, exit)) = ok out) :
+    out.1 = dsts ∧ out.2.1 = args ∧ (out.2.2 = exit ∨ (core.option.Option.is_some exit = true ∧ out.2.2 = none)) := by
+  simp only [clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl), bind_ok] at h
+  split at h
+  · rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨safe, _, h⟩ := h
+    split at h
+    · cases Result.ok_injective h; exact ⟨rfl, rfl, .inr ⟨by assumption, rfl⟩⟩
+    · cases Result.ok_injective h; exact ⟨rfl, rfl, .inl rfl⟩
+  · cases Result.ok_injective h; exact ⟨rfl, rfl, .inl rfl⟩
+
+private theorem floatUnbox_strip_eq {facts : opt.facts.Facts} {fi : Usize}
+    {dsts args : alloc.vec.Vec ssa.ValId} {src : ssa.ValId} {exit : Option ssa.BlockId}
+    {out : alloc.vec.Vec ssa.ValId × alloc.vec.Vec ssa.ValId × Option ssa.BlockId}
+    (h : (if core.option.Option.is_some exit = true then do
+        let tf ← facts.val fi src
+        let safe ← witness.ValFact.Insts.CoreCmpPartialEqValFact.eq tf witness.ValFact.Float
+        if safe = true then do
+          let v4 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+          let v5 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+          ok (v4, v5, none)
+        else ok (dsts, args, exit)
+      else ok (dsts, args, exit)) = ok out) :
+    out.1 = dsts ∧ out.2.1 = args ∧ (out.2.2 = exit ∨ (core.option.Option.is_some exit = true ∧ out.2.2 = none)) := by
+  simp only [clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl), bind_ok] at h
+  split at h
+  · rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h
+    rw [bind_eq_ok] at h; obtain ⟨safe, _, h⟩ := h
+    split at h
+    · cases Result.ok_injective h; exact ⟨rfl, rfl, .inr ⟨by assumption, rfl⟩⟩
+    · cases Result.ok_injective h; exact ⟨rfl, rfl, .inl rfl⟩
+  · cases Result.ok_injective h; exact ⟨rfl, rfl, .inl rfl⟩
+
+/-- Bit-level witness that `recip` is the exact IEEE 754 reciprocal of a
+normal power-of-2 float `bits` (`mant = 0`, `1 ≤ exp ≤ 2045`). -/
+def FloatReciprocalBits (bits recip : U64) : Prop :=
+  ∃ i2 exp i3 i4 i5 i6 i7 i8 : U64,
+    (bits >>> 52#i32) = ok i2 ∧
+    exp = (i2 &&& 2047#u64) ∧
+    (1#u64 <<< 52#i32) = ok i3 ∧
+    (i3 - 1#u64) = ok i4 ∧
+    (bits &&& i4) = 0#u64 ∧
+    exp ≥ 1#u64 ∧ exp ≤ 2045#u64 ∧
+    (1#u64 <<< 63#i32) = ok i5 ∧
+    i6 = (bits &&& i5) ∧
+    (2046#u64 - exp) = ok i7 ∧
+    (i7 <<< 52#i32) = ok i8 ∧
+    recip = (i6 ||| i8)
+
+/-- Power-of-2 float division rewritten to `[ConstFloatBits rc recip, FloatArith Mul]`. -/
+def FloatDivRecipChunk (f after : ssa.SsaFunction) (origins : alloc.vec.Vec opt.fold.Origin)
+    (rewritten : ssa.SsaInstr) (chunk : List ssa.SsaInstr) : Prop :=
+  ∃ (dsts args nargs : alloc.vec.Vec ssa.ValId) (vi1 vi2 rc : ssa.ValId)
+    (exit : Option ssa.BlockId) (bits recip : U64),
+    rewritten = .Prim dsts (.FloatArith .Div) args exit ∧
+    dsts.val.length = 1 ∧ args.val = [vi1, vi2] ∧
+    opt.fold.origin origins.deref vi2 = ok (.FloatConst bits) ∧
+    FloatReciprocalBits bits recip ∧
+    nargs.val = [vi1, rc] ∧
+    chunk = [.ConstFloatBits rc recip, .Prim dsts (.FloatArith .Mul) nargs exit] ∧
+    (after.val_types.val.length ≤ 2 ^ 32 →
+      f.val_types.val.length ≤ rc.val ∧ after.val_types.val[rc.val]? = some .F64)
+
+private theorem floatArith_div_shape {f : ssa.SsaFunction} {facts : opt.facts.Facts} {fi : Usize}
+    {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.FloatOp}
+    {exit : Option ssa.BlockId} {origins : alloc.vec.Vec opt.fold.Origin}
+    {previous : alloc.vec.Vec ssa.SsaInstr}
+    {res : ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId × ssa.FloatOp ×
+      alloc.vec.Vec ssa.ValId × Option ssa.BlockId × alloc.vec.Vec ssa.SsaInstr ×
+      alloc.vec.Vec opt.fold.Origin}
+    (h : (match op with
+      | ssa.FloatOp.Add => ok (f, facts, dsts, ssa.FloatOp.Add, args, exit, previous, origins)
+      | ssa.FloatOp.Sub => ok (f, facts, dsts, ssa.FloatOp.Sub, args, exit, previous, origins)
+      | ssa.FloatOp.Mul => ok (f, facts, dsts, ssa.FloatOp.Mul, args, exit, previous, origins)
+      | ssa.FloatOp.Div =>
+        if dsts.len = 1#usize then
+          if args.len = 2#usize then do
+            let vi ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) args 1#usize
+            let o2 ← opt.fold.origin origins.deref vi
+            match o2 with
+            | opt.fold.Origin.Unknown => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.Boxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.SmallTerm _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.Unboxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.Tuple _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.Cons _ _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.FloatBoxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.FloatUnboxed _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.FloatLit _ => ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+            | opt.fold.Origin.FloatConst bits => do
+              let i2 ← bits >>> 52#i32
+              let exp ← lift (i2 &&& 2047#u64)
+              let i3 ← 1#u64 <<< 52#i32
+              let i4 ← i3 - 1#u64
+              let mant ← lift (bits &&& i4)
+              if mant = 0#u64 then
+                if exp ≥ 1#u64 then do
+                  let (sf1, f3, v4, fo2, v5, v6, v7) ←
+                    if exp ≤ 2045#u64 then do
+                      let i5 ← 1#u64 <<< 63#i32
+                      let i6 ← lift (bits &&& i5)
+                      let i7 ← 2046#u64 - exp
+                      let i8 ← i7 <<< 52#i32
+                      let recip ← lift (i6 ||| i8)
+                      let (rc, f4, fx2) ← opt.rewrite.new_val f facts fi ssa.ValType.F64 witness.ValFact.Float
+                      let out2 ← previous.push (ssa.SsaInstr.ConstFloatBits rc recip)
+                      let o3 ← opt.fold.set_origin origins rc (opt.fold.Origin.FloatConst recip)
+                      let vi1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) args 0#usize
+                      let nargs1 ← (alloc.vec.Vec.with_capacity ssa.ValId 2#usize).push vi1
+                      let nargs2 ← nargs1.push rc
+                      let v8 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone dsts
+                      ok (f4, fx2, v8, ssa.FloatOp.Mul, nargs2, out2, o3)
+                    else ok (f, facts, dsts, ssa.FloatOp.Div, args, previous, origins)
+                  ok (sf1, f3, v4, fo2, v5, exit, v6, v7)
+                else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+              else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+          else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+        else ok (f, facts, dsts, ssa.FloatOp.Div, args, exit, previous, origins)
+      | ssa.FloatOp.Neg => ok (f, facts, dsts, ssa.FloatOp.Neg, args, exit, previous, origins)
+      | ssa.FloatOp.Sqrt => ok (f, facts, dsts, ssa.FloatOp.Sqrt, args, exit, previous, origins)) = ok res) :
+    (res.1 = f ∧ res.2.2.1 = dsts ∧ res.2.2.2.1 = op ∧ res.2.2.2.2.1 = args ∧
+      res.2.2.2.2.2.1 = exit ∧ res.2.2.2.2.2.2.1 = previous) ∨
+    (∃ (vi1 vi2 rc : ssa.ValId) (bits recip : U64),
+      op = .Div ∧ dsts.val.length = 1 ∧ args.val = [vi1, vi2] ∧
+      opt.fold.origin origins.deref vi2 = ok (.FloatConst bits) ∧
+      FloatReciprocalBits bits recip ∧
+      res.2.2.1 = dsts ∧ res.2.2.2.1 = .Mul ∧
+      res.2.2.2.2.1.val = [vi1, rc] ∧ res.2.2.2.2.2.1 = exit ∧
+      res.2.2.2.2.2.2.1.val = previous.val ++ [.ConstFloatBits rc recip] ∧
+      (res.1.val_types.val.length ≤ 2 ^ 32 →
+        f.val_types.val.length ≤ rc.val ∧ res.1.val_types.val[rc.val]? = some .F64)) := by
+  cases op <;> try (cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  dsimp only at h
+  split at h
+  · rename_i hdstLen
+    split at h
+    · rename_i hargLen
+      rw [bind_eq_ok] at h; obtain ⟨vi2, hvi2, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨o2, ho2, h⟩ := h
+      cases o2 <;> try (cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)
+      rename_i bits
+      dsimp only at h
+      rw [bind_eq_ok] at h; obtain ⟨i2, hi2, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨exp, hexp, h⟩ := h
+      cases Result.ok_injective hexp
+      rw [bind_eq_ok] at h; obtain ⟨i3, hi3, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨i4, hi4, h⟩ := h
+      rw [bind_eq_ok] at h; obtain ⟨mant, hmantEq, h⟩ := h
+      cases Result.ok_injective hmantEq
+      split at h
+      · rename_i hmant
+        split at h
+        · rename_i hexpLo
+          rw [bind_eq_ok] at h; obtain ⟨⟨sf1, f3, v4, fo2, v5, v6, v7⟩, hinner, h⟩ := h
+          cases Result.ok_injective h
+          split at hinner
+          · rename_i hexpHi
+            rw [bind_eq_ok] at hinner; obtain ⟨i5, hi5, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨i6, hi6Eq, hinner⟩ := hinner
+            cases Result.ok_injective hi6Eq
+            rw [bind_eq_ok] at hinner; obtain ⟨i7, hi7, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨i8, hi8, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨recip, hrecipEq, hinner⟩ := hinner
+            cases Result.ok_injective hrecipEq
+            rw [bind_eq_ok] at hinner; obtain ⟨⟨rc, f4, fx2⟩, hnew, hinner⟩ := hinner
+            change Std.bind (previous.push _) _ = _ at hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨out2, hout2, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨o3, _, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨vi1, hvi1, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨nargs1, hn1, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨nargs2, hn2, hinner⟩ := hinner
+            rw [bind_eq_ok] at hinner; obtain ⟨v8, hv8, hinner⟩ := hinner
+            rw [clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl)] at hv8
+            cases Result.ok_injective hv8
+            cases Result.ok_injective hinner
+            right
+            have hargVal : args.val = [vi1, vi2] := by
+              have hlen : args.val.length = 2 := congrArg UScalar.val hargLen
+              have h0 := vector_index.mp hvi1
+              have h1 := vector_index.mp hvi2
+              match hlist : args.val with
+              | [a, b] =>
+                simp only [hlist, List.getElem?_cons_succ] at h0 h1
+                cases Option.some.inj h0; cases Option.some.inj h1; rfl
+              | [] | [_] | _ :: _ :: _ :: _ => simp [hlist] at hlen
+            have hnargsVal : v5.val = [vi1, rc] := by
+              rw [push_ok _ _ _ hn2, push_ok _ _ _ hn1]
+              rfl
+            have hnewSpec : sf1.val_types.val.length ≤ 2 ^ 32 →
+                f.val_types.val.length ≤ rc.val ∧ sf1.val_types.val[rc.val]? = some ssa.ValType.F64 := by
+              intro hfit
+              obtain ⟨index, grew, _, _⟩ := new_value_shape hnew
+              rw [grew, List.length_append, List.length_singleton] at hfit
+              have fits : f.val_types.val.length ≤ U32.max := by scalar_tac
+              rw [index]
+              change _ ≤ (UScalar.cast .U32 f.val_types.len).val ∧
+                _[(UScalar.cast .U32 f.val_types.len).val]? = some ssa.ValType.F64
+              rw [InterfProofs.cast_u32 f.val_types.len fits, grew]
+              refine ⟨Nat.le_refl _, ?_⟩
+              change (f.val_types.val ++ [ssa.ValType.F64])[f.val_types.val.length]? = some .F64
+              rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+            exact ⟨vi1, vi2, rc, bits, (bits &&& i5) ||| i8, rfl,
+              congrArg UScalar.val hdstLen, hargVal, ho2,
+              ⟨i2, i2 &&& 2047#u64, i3, i4, i5, bits &&& i5, i7, i8,
+                hi2, rfl, hi3, hi4, hmant, hexpLo, hexpHi, hi5, rfl, hi7, hi8, rfl⟩,
+              rfl, rfl, hnargsVal, rfl, push_ok _ _ _ hout2, hnewSpec⟩
+          · cases Result.ok_injective hinner; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+        · cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · cases Result.ok_injective h; exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 set_option maxHeartbeats 2000000 in
 /-- Read the final opcode and identify how it was produced from the
@@ -621,9 +850,11 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
       ∃ first, opt.ir.instr_subst_uses instruction before.subst.deref = ok first ∧
         (constants = [] ∨ PeepholeOperandPrefix first) ∧
         (last = first ∨ PeepholeOpcodeChange constants first last)) ∨
-    ∃ op dst lhs rhs temporary,
+    (∃ op dst lhs rhs temporary,
       opt.ir.instr_subst_uses instruction before.subst.deref =
-        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary) := by
+        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary)) ∨
+    (∃ first, opt.ir.instr_subst_uses instruction before.subst.deref = ok first ∧
+      FloatDivRecipChunk f after before.origins first chunk) := by
   unfold opt.fold.peephole_instr at ran
   rw [bind_eq_ok] at ran
   obtain ⟨rewritten, substituted, ran⟩ := ran
@@ -637,8 +868,10 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
         (constants = [] ∨ PeepholeOperandPrefix rewritten) ∧
         (opcode = rewritten ∨ PeepholeOpcodeChange constants rewritten opcode) ∧
         LiteralOrigins before.origins constants) ∨
-      ∃ op dst lhs rhs temporary, rewritten = arithmeticInstruction op dst lhs rhs ∧
-        opcode = .BoxI64 dst temporary ∧ keep = true := by
+      (∃ op dst lhs rhs temporary, rewritten = arithmeticInstruction op dst lhs rhs ∧
+        opcode = .BoxI64 dst temporary ∧ keep = true) ∨
+      (keep = true ∧ FloatDivRecipChunk f middle before.origins rewritten (code.val.drop previous.val.length ++ [opcode]) ∧
+        ∃ prefixInst, code.val = previous.val ++ [prefixInst]) := by
     clear ran substituted
     cases rewritten
     case' Prim _ op _ exit =>
@@ -653,12 +886,12 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
            · exact (List.append_nil _).symm
            · intro _
              rfl
-           · first | exact .inl rfl | exact .inr ⟨True.intro, rfl⟩)
+           · first | exact .inl rfl | exact .inr ⟨True.intro, rfl⟩ | exact .inr True.intro)
         | (cases Result.ok_injective selected
            obtain ⟨constants, _, emitted, fresh, provenance, _⟩ := combined
            refine .inl ⟨constants, emitted, fun impossible => Bool.noConfusion impossible, fresh,
              .inr True.intro, ?_, provenance⟩
-           first | exact .inl rfl | exact .inr ⟨True.intro, True.intro⟩)
+           first | exact .inl rfl | exact .inr True.intro)
         | (change Std.bind _ _ = _ at selected
            rw [bind_eq_ok] at selected
            obtain ⟨value, step, selected⟩ := selected
@@ -702,6 +935,16 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
               clear selected
               have selected := step
               clear step)
+           | (have fields : alloc.vec.Vec ssa.ValId × alloc.vec.Vec ssa.ValId × Option ssa.BlockId := value
+              clear fields
+              first
+              | (have hstrip := floatFromTerm_strip_eq step; clear step)
+              | (have hstrip := floatUnbox_strip_eq step; clear step))
+           | (have fields : ssa.SsaFunction × opt.facts.Facts × alloc.vec.Vec ssa.ValId × ssa.FloatOp ×
+                alloc.vec.Vec ssa.ValId × Option ssa.BlockId × alloc.vec.Vec ssa.SsaInstr ×
+                alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              have hdiv := floatArith_div_shape step; clear step)
            | (have fields : ssa.SsaInstr := value
               clear fields
               have bound := step
@@ -710,23 +953,42 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
         | split at selected
     all_goals
       cases Result.ok_injective selected
-      right
       first
-      | exact ⟨.add, _, _, _, _, rfl, rfl, rfl⟩
-      | exact ⟨.sub, _, _, _, _, rfl, rfl, rfl⟩
-      | exact ⟨.mul, _, _, _, _, rfl, rfl, rfl⟩
+      | (obtain ⟨hd, ha, ho | ⟨hsm, hnone⟩⟩ := hstrip
+         · rw [hd, ha, ho]
+           exact .inl ⟨[], (List.append_nil _).symm, fun _ => rfl, by simp, .inl rfl, .inl rfl, by simp [LiteralOrigins]⟩
+         · rw [hd, ha, hnone]
+           cases exit with
+           | none => cases hsm
+           | some _ =>
+             exact .inl ⟨[], (List.append_nil _).symm, fun _ => rfl, by simp, .inl rfl, .inr ⟨rfl, rfl, rfl⟩, by simp [LiteralOrigins]⟩)
+      | (rcases hdiv with ⟨hfn, hd, hop, ha, hex, hprev⟩ |
+            ⟨vi1, vi2, rc, bits, recip, rfl, hdLen, haVal, horig, hrecip, hd, hop, hnargs, hex, hcode, hfresh⟩
+         · rw [hd, hop, ha, hex, hprev]
+           exact .inl ⟨[], (List.append_nil _).symm, fun _ => rfl, by simp, .inl rfl, .inl rfl, by simp [LiteralOrigins]⟩
+         · refine .inr (.inr ⟨rfl, ?_, .ConstFloatBits rc recip, hcode⟩)
+           rw [hcode, List.drop_left, hd, hop, hex]
+           exact ⟨_, _, _, vi1, vi2, rc, _, bits, recip, rfl, hdLen, haVal, horig, hrecip, hnargs, rfl, hfresh⟩)
+      | (right; left
+         first
+         | exact ⟨.add, _, _, _, _, rfl, rfl, rfl⟩
+         | exact ⟨.sub, _, _, _, _, rfl, rfl, rfl⟩
+         | exact ⟨.mul, _, _, _, _, rfl, rfl, rfl⟩)
   cases keep
   · cases Result.ok_injective ran
-    rcases shape with ⟨_, _, same, _⟩ | ⟨_, _, _, _, _, _, _, impossible⟩
+    rcases shape with ⟨_, _, same, _⟩ | ⟨_, _, _, _, _, _, _, impossible⟩ | ⟨impossible, _⟩
     · have empty : chunk = [] := List.append_cancel_left (prepared.symm.trans ((same rfl).trans (List.append_nil _).symm))
       exact (nonempty empty).elim
+    · cases impossible
     · cases impossible
   · change Std.bind (alloc.vec.Vec.push code opcode) _ = _ at ran
     rw [bind_eq_ok] at ran
     obtain ⟨emitted, pushed, done⟩ := ran
     cases Result.ok_injective done
     have contents := push_ok _ _ _ pushed
-    rcases shape with ⟨constants, codeEq, _, fresh, leading, terminal, provenance⟩ | ⟨op, dst, lhs, rhs, temporary, sourceAt, rfl, _⟩
+    rcases shape with ⟨constants, codeEq, _, fresh, leading, terminal, provenance⟩ |
+        ⟨op, dst, lhs, rhs, temporary, sourceAt, rfl, _⟩ |
+        ⟨_, hdivChunk, prefixInst, hcodeEq⟩
     · rw [codeEq, List.append_assoc, prepared] at contents
       exact .inl ⟨constants, opcode, List.append_cancel_left contents, fresh, provenance, rewritten, substituted, leading, terminal⟩
     · have appended : (previous.val ++ chunk).getLast? = some (.BoxI64 dst temporary) := by
@@ -736,7 +998,12 @@ theorem peephole_chunk_change {f after : ssa.SsaFunction} {facts learned : opt.f
         cases found : chunk.getLast? with
         | none => exact (nonempty (List.getLast?_eq_none_iff.mp found)).elim
         | some _ => rfl
-      exact .inr ⟨op, dst, lhs, rhs, temporary, substituted.trans (congrArg ok sourceAt), expected.symm.trans appended⟩
+      exact .inr (.inl ⟨op, dst, lhs, rhs, temporary, substituted.trans (congrArg ok sourceAt), expected.symm.trans appended⟩)
+    · have hchunkEq : chunk = [prefixInst, opcode] := by
+        rw [hcodeEq, List.append_assoc, prepared] at contents
+        exact List.append_cancel_left contents
+      rw [hcodeEq, List.drop_left] at hdivChunk
+      exact .inr (.inr ⟨rewritten, substituted, hchunkEq ▸ hdivChunk⟩)
 
 theorem peephole_chunk_shape {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
     {lits : Slice ssa.LitNode} {before final : opt.fold.PeepholeState}
@@ -748,14 +1015,38 @@ theorem peephole_chunk_shape {f after : ssa.SsaFunction} {facts learned : opt.fa
     (nonempty : chunk ≠ []) :
     (∃ (constants : List (ssa.ValId × I64)) (last : ssa.SsaInstr),
       chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last] ∧
-      (opt.ir.instr_subst_uses instruction before.subst.deref = ok last ∨ PeepholeLiteralOrComparison last)) ∨
-    ∃ op dst lhs rhs temporary,
+      (opt.ir.instr_subst_uses instruction before.subst.deref = ok last ∨
+        PeepholeLiteralOrComparison last ∨
+        (∃ d a ex, opt.ir.instr_subst_uses instruction before.subst.deref = ok (.Prim d .FloatUnbox a (some ex)) ∧
+          last = .Prim d .FloatUnbox a none) ∨
+        (∃ d a ex, opt.ir.instr_subst_uses instruction before.subst.deref = ok (.Prim d .FloatFromTerm a (some ex)) ∧
+          last = .Prim d .FloatFromTerm a none))) ∨
+    (∃ op dst lhs rhs temporary,
       opt.ir.instr_subst_uses instruction before.subst.deref =
-        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary) :=
-  (peephole_chunk_change ran prepared nonempty).imp_left
-    (fun ⟨constants, last, shape, _, _, _, atRemap, _, selected⟩ =>
-      ⟨constants, last, shape, selected.imp
-        (fun same => atRemap.trans (congrArg ok same.symm)) And.left⟩)
+        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary)) ∨
+    (∃ first, opt.ir.instr_subst_uses instruction before.subst.deref = ok first ∧
+      FloatDivRecipChunk f after before.origins first chunk) := by
+  rcases peephole_chunk_change ran prepared nonempty with
+    ⟨constants, last, shape, _, _, first, atRemap, _, selected⟩ | arith | fdiv
+  · refine .inl ⟨constants, last, shape, ?_⟩
+    rcases selected with rfl | ch
+    · exact .inl atRemap
+    · unfold PeepholeOpcodeChange at ch
+      split at ch
+      · exact .inr (.inl ch.1)
+      · exact .inr (.inl ch.1)
+      · exact .inr (.inl ch.1)
+      · obtain ⟨_, rfl, rfl⟩ := ch
+        exact .inr (.inr (.inl ⟨_, _, _, atRemap, rfl⟩))
+      · obtain ⟨_, rfl, rfl⟩ := ch
+        exact .inr (.inr (.inr ⟨_, _, _, atRemap, rfl⟩))
+      · exact .inr (.inl ch)
+      · exact .inr (.inl ch)
+      · exact .inr (.inl ch)
+      · exact .inr (.inl ch)
+      · exact ch.elim
+  · exact .inr (.inl arith)
+  · exact .inr (.inr fdiv)
 
 /-- The only nonconstant prefix of a nonempty production chunk is the
 raw arithmetic that precedes its result box. -/
@@ -769,9 +1060,11 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
     (nonempty : chunk ≠ []) :
     (∃ (constants : List (ssa.ValId × I64)) (last : ssa.SsaInstr),
       chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last]) ∨
-    ∃ op dst lhs rhs temporary,
+    (∃ op dst lhs rhs temporary,
       opt.ir.instr_subst_uses instruction before.subst.deref =
-        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary) :=
+        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary)) ∨
+    (∃ first, opt.ir.instr_subst_uses instruction before.subst.deref = ok first ∧
+      FloatDivRecipChunk f after before.origins first chunk) :=
   (peephole_chunk_shape ran prepared nonempty).imp_left
     (fun ⟨constants, last, code, _⟩ => ⟨constants, last, code⟩)
 

@@ -5,7 +5,7 @@
 
 use super::cfg::{self, DefSite};
 use super::rewrite;
-use crate::ssa::{SsaInstr, SsaProgram, ValId, ValType};
+use crate::ssa::{PrimOp, SsaInstr, SsaProgram, TypeTest, ValId, ValType};
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,7 +234,89 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
             },
             *dst,
         )),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::TypeTest(tt),
+            args,
+            fail: None,
+        } if dsts.len() == 1 && args.len() == 1 => Some((
+            Key {
+                op: 18,
+                ty: tc(tys, dsts[0]),
+                a: args[0].0 as u64,
+                b: type_test_code(*tt),
+                c: 0,
+            },
+            dsts[0],
+        )),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::TestArity(ar),
+            args,
+            fail: None,
+        } if dsts.len() == 1 && args.len() == 1 => Some((
+            Key {
+                op: 19,
+                ty: tc(tys, dsts[0]),
+                a: args[0].0 as u64,
+                b: *ar as u64,
+                c: 0,
+            },
+            dsts[0],
+        )),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::FloatUnbox,
+            args,
+            fail: None,
+        } if dsts.len() == 1 && args.len() == 1 => Some((
+            Key {
+                op: 20,
+                ty: tc(tys, dsts[0]),
+                a: args[0].0 as u64,
+                b: 0,
+                c: 0,
+            },
+            dsts[0],
+        )),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::FloatFromTerm,
+            args,
+            fail,
+        } if dsts.len() == 1 && args.len() == 1 => Some((
+            Key {
+                op: 21,
+                ty: tc(tys, dsts[0]),
+                a: args[0].0 as u64,
+                b: 0,
+                c: exit_code(fail),
+            },
+            dsts[0],
+        )),
         _ => None,
+    }
+}
+
+fn type_test_code(t: TypeTest) -> u64 {
+    match t {
+        TypeTest::Integer => 1,
+        TypeTest::Float => 2,
+        TypeTest::Number => 3,
+        TypeTest::Atom => 4,
+        TypeTest::Pid => 5,
+        TypeTest::Reference => 6,
+        TypeTest::Port => 7,
+        TypeTest::Nil => 8,
+        TypeTest::Binary => 9,
+        TypeTest::Bitstring => 10,
+        TypeTest::List => 11,
+        TypeTest::NonEmptyList => 12,
+        TypeTest::Tuple => 13,
+        TypeTest::Map => 14,
+        TypeTest::Function => 15,
+        TypeTest::Boolean => 16,
+        TypeTest::AnyNativeRecord => 17,
     }
 }
 
@@ -365,6 +447,7 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
         bb += 1;
     }
     rewrite::apply_subst(f, &mut subst);
+    super::fold::fold_dom_branches(f);
     removed
 }
 

@@ -291,6 +291,100 @@ theorem lowered_keyed_result {f : ssa.SsaFunction} {base : Nat}
     · obtain ⟨_, selected, rfl⟩ := Option.map_eq_some_iff.mp lowered
       exact ⟨_, _, rfl, CoreToFullSsa.intComparison_numberable selected, rfl, rfl, rfl, binary_reads rfl⟩
     · cases lowered
+  case Prim dsts op args fail =>
+    cases hdsts : dsts.val with
+    | nil => cases op <;> cases fail <;> simp [hdsts] at keyed
+    | cons dst drest =>
+      cases drest with
+      | cons _ _ => cases op <;> cases fail <;> simp [hdsts] at keyed
+      | nil =>
+        cases hargs : args.val with
+        | nil => cases op <;> cases fail <;> simp [hdsts, hargs] at keyed
+        | cons arg arest =>
+          cases arest with
+          | cons _ _ => cases op <;> cases fail <;> simp [hdsts, hargs] at keyed
+          | nil =>
+            have hdefs : opt.ir.instr_defs (.Prim dsts op args fail) (alloc.vec.Vec.new ssa.ValId) =
+                alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst := by
+              simpa only [opt.ir.instr_defs] using push_all_singleton hdsts
+            have hvdest : verifierDestinations (.Prim dsts op args fail) = [dst] := hdsts
+            have hreads : ReadsVerifierOperands (.Prim dsts op args fail) entry
+                [CoreToFullSsa.operand entry arg] := by
+              intro values actual s seen
+              have hle : (alloc.vec.Vec.new ssa.ValId).length + args.deref.length ≤ Usize.max := by
+                simp [alloc.vec.Vec.new, alloc.vec.Vec.deref]
+              have hcl : ∀ (l : List ssa.ValId) (hl : l = [arg]),
+                  List.clone ssa.ValId.Insts.CoreCloneClone.clone l =
+                    Result.ok ⟨[arg], by simp [hl]⟩ := by
+                rintro _ rfl
+                unfold List.clone
+                have hnil : List.mapM_with_length ssa.ValId.Insts.CoreCloneClone.clone
+                    ([] : List ssa.ValId) = Result.ok ⟨[], rfl⟩ := rfl
+                have ha : ssa.ValId.Insts.CoreCloneClone.clone arg = Result.ok arg := rfl
+                simp only [List.mapM_with_length, pure, Pure.pure, bind_tc_eq, hnil, ha, bind_ok]
+              have hclone := hcl args.deref.val ((BeamcProofs.Ssa.deref_val _).trans hargs)
+              simp only [ssa.verify.instr_uses, alloc.vec.Vec.extend_from_slice, hle, ↓reduceDIte,
+                bind_tc_eq, hclone, bind_ok] at actual
+              have hval : values.val = [arg] := by
+                have := Result.ok_injective actual
+                rw [← this]
+                simp [alloc.vec.Vec.new, alloc.vec.Vec.from, alloc.vec.Vec.val]
+              simp only [CoreToFullSsa.operand, List.flatMap_cons, List.flatMap_nil,
+                List.append_nil, operandSlots, List.mem_singleton] at seen
+              exact ⟨arg, by simp [hval], seen⟩
+            cases op with
+            | TypeTest tt =>
+              cases fail with
+              | some _ => simp at keyed
+              | none =>
+                cases tt <;> simp only [CoreToFullSsa.prim] at lowered
+                all_goals try (change none = some actual at lowered; cases lowered)
+                change (do
+                  let exit ← continuationImpl f base none
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val (.isFloat true))
+                    (args.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                  some actual at lowered
+                simp only [hdsts, hargs, CoreToFullSsa.resultRep, continuationImpl,
+                  Option.bind_some, List.map_cons, List.map_nil] at lowered
+                cases Option.some.inj lowered
+                exact ⟨_, dst, rfl, rfl, rfl, hdefs, hvdest, hreads⟩
+            | TestArity _ =>
+              cases fail with
+              | some _ => simp at keyed
+              | none =>
+                simp only [CoreToFullSsa.prim] at lowered
+                change none = some actual at lowered; cases lowered
+            | FloatUnbox =>
+              cases fail with
+              | some _ => simp at keyed
+              | none =>
+                change (do
+                  let exit ← continuationImpl f base none
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val .floatUnbox)
+                    (args.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                  some actual at lowered
+                simp only [hdsts, hargs, CoreToFullSsa.resultRep, continuationImpl,
+                  Option.bind_some, List.map_cons, List.map_nil] at lowered
+                cases Option.some.inj lowered
+                exact ⟨_, dst, rfl, rfl, rfl, hdefs, hvdest, hreads⟩
+            | FloatFromTerm =>
+              change (do
+                let exit ← continuationImpl f base fail
+                pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val .floatFromTerm)
+                  (args.val.map (CoreToFullSsa.operand entry))
+                  (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                some actual at lowered
+              simp only [hdsts, hargs, CoreToFullSsa.resultRep,
+                List.map_cons, List.map_nil] at lowered
+              cases hcont : continuationImpl f base fail with
+              | none => rw [hcont] at lowered; cases lowered
+              | some stop =>
+                rw [hcont] at lowered
+                cases Option.some.inj lowered
+                exact ⟨_, dst, rfl, rfl, rfl, hdefs, hvdest, hreads⟩
+            | _ => cases fail <;> simp at keyed
 
 theorem single_destination_injective (first second : ssa.ValId)
     (same : alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) first =
@@ -374,6 +468,12 @@ def keyExpression (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (key : op
   | 15 => some (.consHead, [left])
   | 16 => some (.consTail, [left])
   | 17 => (link.literal key.a.val).map literal
+  | 18 =>
+    if key.b.val = 2 then
+      some (.isFloat (match ty with | some .Bool => false | _ => true), [left])
+    else none
+  | 20 => some (.floatUnbox, [left])
+  | 21 => some (.floatFromTerm, [left])
   | _ => none
 
 /-- Only the operations whose production key orders its inputs may reverse the
@@ -748,6 +848,94 @@ theorem lowered_key_expression {f : ssa.SsaFunction} {base : Nat} {entry : List 
     obtain ⟨tag, low, _⟩ := keyPayload actual rfl
     cases Block.prim.inj (Option.some.inj lowered)
     exact key_recipe_direct (by simp [keyExpression, tag, low, widen_back]) rfl rfl
+  case Prim dsts op args fail =>
+    cases hdsts : dsts.val with
+    | nil => cases op <;> cases fail <;> simp [keyOperands, hdsts] at fields
+    | cons dst drest =>
+      cases drest with
+      | cons _ _ => cases op <;> cases fail <;> simp [keyOperands, hdsts] at fields
+      | nil =>
+        cases hargs : args.val with
+        | nil => cases op <;> cases fail <;> simp [keyOperands, hdsts, hargs] at fields
+        | cons arg arest =>
+          cases arest with
+          | cons _ _ => cases op <;> cases fail <;> simp [keyOperands, hdsts, hargs] at fields
+          | nil =>
+            cases op with
+            | TypeTest tt =>
+              cases fail with
+              | some _ => simp [keyOperands] at fields
+              | none =>
+                simp only [keyOperands, hdsts, hargs, List.length_singleton, ite_true] at fields
+                cases tt <;> simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+                all_goals try (change none = some (Block.prim body) at lowered; cases lowered)
+                change (do
+                  let exit ← continuationImpl f base none
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val (.isFloat true))
+                    (args.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                  some (Block.prim body) at lowered
+                simp only [hdsts, hargs, CoreToFullSsa.resultRep, continuationImpl,
+                  Option.bind_some, List.map_cons, List.map_nil] at lowered
+                cases Block.prim.inj (Option.some.inj lowered)
+                have payload := Option.some.inj fields
+                have htag : key.op = 18#u8 := (congrArg Prod.fst payload).symm
+                have hlow : key.a = UScalar.cast .U64 arg := (congrArg (fun p => p.2.1) payload).symm
+                have hhigh : key.b = 2#u64 := (congrArg (fun p => p.2.2) payload).symm
+                have hdstEq : named = dst := by
+                  have hdest := production_key_destination (defs := alloc.vec.Vec.new ssa.ValId) actual
+                  rw [opt.ir.instr_defs, push_all_singleton hdsts] at hdest
+                  exact single_destination_injective named dst hdest.symm
+                have htyped : typeFromKey key.ty.val = valueTypeImpl f dst :=
+                  hdstEq ▸ type_from_checked_key (production_key_components actual).2
+                exact key_recipe_direct
+                  (by simp only [keyExpression, htag, hlow, hhigh, widen_back, htyped,
+                        CoreToFullSsa.boxedFor, valueTypeImpl]
+                      rfl) rfl rfl
+            | TestArity _ =>
+              cases fail with
+              | some _ => simp [keyOperands] at fields
+              | none =>
+                simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+                change none = some (Block.prim body) at lowered; cases lowered
+            | FloatUnbox =>
+              cases fail with
+              | some _ => simp [keyOperands] at fields
+              | none =>
+                simp only [keyOperands, hdsts, hargs, List.length_singleton, ite_true] at fields
+                change (do
+                  let exit ← continuationImpl f base none
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val .floatUnbox)
+                    (args.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                  some (Block.prim body) at lowered
+                simp only [hdsts, hargs, CoreToFullSsa.resultRep, continuationImpl,
+                  Option.bind_some, List.map_cons, List.map_nil] at lowered
+                cases Block.prim.inj (Option.some.inj lowered)
+                have payload := Option.some.inj fields
+                have htag : key.op = 20#u8 := (congrArg Prod.fst payload).symm
+                have hlow : key.a = UScalar.cast .U64 arg := (congrArg (fun p => p.2.1) payload).symm
+                exact key_recipe_direct (by simp [keyExpression, htag, hlow, widen_back]) rfl rfl
+            | FloatFromTerm =>
+              simp only [keyOperands, hdsts, hargs, List.length_singleton, ite_true] at fields
+              change (do
+                let exit ← continuationImpl f base fail
+                pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val .floatFromTerm)
+                  (args.val.map (CoreToFullSsa.operand entry))
+                  (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                some (Block.prim body) at lowered
+              simp only [hdsts, hargs, CoreToFullSsa.resultRep,
+                List.map_cons, List.map_nil] at lowered
+              cases hcont : continuationImpl f base fail with
+              | none => rw [hcont] at lowered; cases lowered
+              | some stop =>
+                rw [hcont] at lowered
+                cases Block.prim.inj (Option.some.inj lowered)
+                have payload := Option.some.inj fields
+                have htag : key.op = 21#u8 := (congrArg Prod.fst payload).symm
+                have hlow : key.a = UScalar.cast .U64 arg := (congrArg (fun p => p.2.1) payload).symm
+                exact key_recipe_direct (by simp [keyExpression, htag, hlow, widen_back]) rfl rfl
+            | _ => cases fail <;> simp [keyOperands] at fields
 
 
 private theorem boxed_swap (runtime : Runtime World) (modAtom : Nat) (process : Process World)
@@ -1063,6 +1251,78 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
     · exact binary_reference_rewrite (op := .intRem true) (exit := continuationImpl f base (some failure))
         lowered (reads replacedLeft) (reads replacedRight)
     · cases lowered
+  case Prim dsts op args fail =>
+    obtain ⟨⟨s, deref_mut_back⟩, hdm, hfinal⟩ := rewrite
+    simp only [lift, alloc.vec.Vec.deref_mut] at hdm
+    cases Result.ok_injective hdm
+    change Std.bind (opt.ir.r_all args.slice aliases) _ = _ at hfinal
+    rw [BeamcProofs.Ssa.bind_eq_ok] at hfinal
+    obtain ⟨args1, hmap, hfinal⟩ := hfinal
+    have same := Result.ok_injective hfinal
+    subst rewritten
+    cases hdsts : dsts.val with
+    | nil => cases op <;> cases fail <;> simp [hdsts] at numbered
+    | cons dst drest =>
+      cases drest with
+      | cons _ _ => cases op <;> cases fail <;> simp [hdsts] at numbered
+      | nil =>
+        cases hargs : args.val with
+        | nil => cases op <;> cases fail <;> simp [hdsts, hargs] at numbered
+        | cons arg arest =>
+          cases arest with
+          | cons _ _ => cases op <;> cases fail <;> simp [hdsts, hargs] at numbered
+          | nil =>
+            have hargs1 : args1.val = [replacementId aliases arg] := by
+              have hr := production_operand_list_replacement hmap
+              change args1.val = args.val.map (replacementId aliases) at hr
+              rw [hargs] at hr
+              exact hr
+            have hrArg : opt.ir.r arg aliases = ok (replacementId aliases arg) := by
+              simp only [opt.ir.r, lift, bind_ok]
+              split
+              · rename_i hlt
+                have hlt' : arg.val < aliases.val.length := by
+                  simpa only [UScalar.lt_equiv, BeamcProofs.Ssa.cast_usize, Slice.len_val] using hlt
+                have hidx : Slice.index_usize aliases (UScalar.cast .Usize arg) =
+                    ok (aliases.val[arg.val]'hlt') := by
+                  simp [Slice.index_usize, BeamcProofs.Ssa.cast_usize, hlt']
+                rw [hidx]
+                simp [replacementId, List.getElem?_eq_getElem hlt']
+              · rename_i hge
+                have hge' : aliases.val.length ≤ arg.val := by
+                  have : ¬ arg.val < aliases.val.length := by
+                    simpa only [UScalar.lt_equiv, BeamcProofs.Ssa.cast_usize, Slice.len_val] using hge
+                  omega
+                simp [replacementId, List.getElem?_eq_none_iff.mpr hge']
+            have notBif : ∀ b m n, op ≠ .Bif b m n := by
+              intro b m n h; subst h; simp [hdsts, hargs] at numbered
+            simp only [CoreToFullSsa.instr] at lowered ⊢
+            cases op with
+            | Bif b m n => exact absurd rfl (notBif b m n)
+            | _ =>
+              cases hprim : CoreToFullSsa.prim _ with
+              | none => rw [hprim] at lowered; cases lowered
+              | some p =>
+                rw [hprim] at lowered
+                change (do
+                  let exit ← continuationImpl f base fail
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val p)
+                    (args.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit))) =
+                  some (Block.prim original) at lowered
+                change PrimitiveArgsRewritten regs original (do
+                  let exit ← continuationImpl f base fail
+                  pure (Block.prim (PrimBlock.mk (CoreToFullSsa.resultRep f dsts.val p)
+                    (args1.val.map (CoreToFullSsa.operand entry))
+                    (dsts.val.map (CoreToFullSsa.slot entry)) exit)))
+                simp only [hargs, hargs1, List.map_cons, List.map_nil] at lowered ⊢
+                cases hcont : continuationImpl f base fail with
+                | none => rw [hcont] at lowered; cases lowered
+                | some stop =>
+                  rw [hcont] at lowered
+                  cases Block.prim.inj (Option.some.inj lowered)
+                  refine ⟨[CoreToFullSsa.operand entry (replacementId aliases arg)], rfl, ?_⟩
+                  simp only [List.mapM_cons, reads hrArg (List.mem_singleton_self _)]
 
 private theorem reference_program_unlisted_module {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m : Nat}

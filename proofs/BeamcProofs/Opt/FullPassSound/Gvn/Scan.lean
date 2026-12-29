@@ -285,12 +285,14 @@ theorem GvnExecution.final_block {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32}
     (run : GvnExecution input optimized fi removed) {index : Nat} {original : ssa.SsaBlock}
     (sourceAt : run.original.blocks.val[index]? = some original) :
-    ∃ scanned compacted final : ssa.SsaBlock,
+    ∃ scanned compacted mid final : ssa.SsaBlock,
       run.scanned.val[index]? = some scanned ∧ scanShape run.scanned = scanShape run.original.blocks ∧
       run.compacted.val[index]? = some compacted ∧
       CompactedBlock run.marks.val[index]? (some scanned) (some compacted) ∧
-      run.updated.blocks.val[index]? = some final ∧ RewrittenBlock run.resolved compacted final ∧
-      final.id = original.id ∧ final.params = original.params := by
+      run.afterSubst.blocks.val[index]? = some mid ∧ RewrittenBlock run.resolved compacted mid ∧
+      run.updated.blocks.val[index]? = some final ∧
+      final.id = original.id ∧ final.params = original.params ∧ final.instrs = mid.instrs ∧
+      (∀ b : Usize, b.val = index → Fold.DomBranchChange run.afterSubst b mid.term final.term) := by
   obtain ⟨shapes, compact⟩ := run.scan_and_compaction
   have shapeAt := congrArg (fun shape => shape[index]?) shapes
   simp only [scanShape, List.getElem?_map, sourceAt, Option.map_some] at shapeAt
@@ -316,11 +318,27 @@ theorem GvnExecution.final_block {input optimized : ssa.SsaProgram}
           cases Option.some.inj same
           exact ⟨{ scanned with instrs := instructions }, after, rfl, rfl⟩
     obtain ⟨compacted, compactedRead, id, params⟩ := existsRow
-    obtain ⟨final, finalRead, rewritten⟩ := run.rewritten_blocks.2 index compacted compactedRead
-    refine ⟨scanned, compacted, final, rfl, shapes, compactedRead, ?_, finalRead, rewritten, ?_, ?_⟩
+    obtain ⟨mid, midRead, rewritten⟩ := run.rewritten_blocks.2 index compacted compactedRead
+    have idxBound : index < run.afterSubst.blocks.val.length :=
+      (List.getElem?_eq_some_iff.mp midRead).1
+    let bUsize : Usize := UScalar.ofNatCore index (by
+      have hprop := run.afterSubst.blocks.property
+      simp only [Usize.max, Usize.numBits, UScalar.max] at hprop
+      omega)
+    have hbVal : bUsize.val = index := UScalar.ofNatCore_val_eq ..
+    obtain ⟨_, _, hdom⟩ := Fold.fold_dom_branches_spec run.domBranches
+    obtain ⟨final, finalRead, fid, fparams, finstrs, fdom⟩ :=
+      hdom (b := bUsize) (by simpa [hbVal] using midRead)
+    rw [hbVal] at finalRead
+    refine ⟨scanned, compacted, mid, final, rfl, shapes, compactedRead, ?_, midRead, rewritten,
+      finalRead, ?_, ?_, finstrs, ?_⟩
     · simpa only [scannedRead, compactedRead] using compact index
-    · exact rewritten.id.trans (id.trans (congrArg Prod.fst shapeEq))
-    · exact rewritten.params.trans (params.trans (congrArg (fun row => row.2.1) shapeEq))
+    · exact fid.trans (rewritten.id.trans (id.trans (congrArg Prod.fst shapeEq)))
+    · exact fparams.trans (rewritten.params.trans (params.trans (congrArg (fun row => row.2.1) shapeEq)))
+    · intro b hb
+      have hbEq : b = bUsize := UScalar.eq_of_val_eq (hb.trans hbVal.symm)
+      subst hbEq
+      exact fdom
 
 
 /-- Reading an instruction at a known scan coordinate gives the same failure

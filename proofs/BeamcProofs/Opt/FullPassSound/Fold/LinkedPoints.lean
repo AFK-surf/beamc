@@ -40,17 +40,37 @@ theorem LinkedFold.folded_row (lowered : LinkedFold run source target)
     {row : Usize} {old new : ssa.SsaBlock}
     (found : lowered.edit.original.blocks.val[row.val]? = some old)
     (found' : lowered.edit.updated.blocks.val[row.val]? = some new) :
-    FoldedRow input.atom_table.deref fi final useExec run.definitions row run.original old new := by
+    ∃ midBlk, run.mid.blocks.val[row.val]? = some midBlk ∧
+      FoldedRow input.atom_table.deref fi final useExec run.definitions row run.original old midBlk ∧
+      new.id = midBlk.id ∧ new.params = midBlk.params ∧ new.instrs = midBlk.instrs ∧
+      DomBranchChange run.mid row midBlk.term new.term := by
   rw [lowered.original] at found
-  obtain ⟨changed, atOutput, classified⟩ := run.rows.row_at run.sourceAt found
+  obtain ⟨midBlk, atMidArena, classified⟩ := run.rows.row_at run.sourceAt found
   have inside := (List.getElem?_eq_some_iff.mp found).1
   change row.val < run.original.blocks.len.val at inside
   rw [ite_eq_left inside] at classified
-  unfold arenaRow at atOutput
-  rw [lowered.edit.output] at atOutput
-  rw [vector_get_set (List.getElem?_eq_some_iff.mp lowered.edit.sourceAt).1] at atOutput
-  change lowered.edit.updated.blocks.val[row.val]? = some changed at atOutput
-  exact Option.some.inj (atOutput.symm.trans found') ▸ classified
+  unfold arenaRow at atMidArena
+  rw [run.midAt] at atMidArena
+  change run.mid.blocks.val[row.val]? = some midBlk at atMidArena
+  obtain ⟨_, _, domRows⟩ := fold_dom_branches_spec run.domBranches
+  obtain ⟨finalBlk, atFinal, hId, hParams, hInstrs, domChange⟩ := domRows atMidArena
+  have updatedEq : lowered.edit.updated = run.finalFn := by
+    have h1 := lowered.edit.output
+    have h2 := run.tables
+    rw [run.outputFunctions] at h2
+    have hfn : input.functions.set fi lowered.edit.updated = run.swept.set fi run.finalFn := by
+      have := congrArg ssa.SsaProgram.functions (h1.symm.trans h2)
+      simpa using this
+    have hget1 := vector_get_set (items := input.functions) (i := fi) (item := lowered.edit.updated)
+      (List.getElem?_eq_some_iff.mp lowered.edit.sourceAt).1
+    have hget2 := vector_get_set (items := run.swept) (i := fi) (item := run.finalFn)
+      (List.getElem?_eq_some_iff.mp run.midAt).1
+    rw [hfn] at hget1
+    exact Option.some.inj (hget1.symm.trans hget2)
+  rw [updatedEq] at found'
+  have sameFinal : finalBlk = new := Option.some.inj (atFinal.symm.trans found')
+  subst sameFinal
+  exact ⟨midBlk, atMidArena, classified, hId, hParams, hInstrs, domChange⟩
 
 /-- Live rows have no omitted positions. Their translations are paired
 at the exact relocated PC with the production instruction rewrite. -/
@@ -71,8 +91,8 @@ theorem LinkedFold.instructions_at (lowered : LinkedFold run source target)
       CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase lowered.code.original.entry.params.val
         new (CoreToFullSsa.programLink (funIndex := none) output) = some newCode := by
   obtain ⟨updated, atRow, rowWidth⟩ := lowered.edit.row_width found
-  have row := lowered.folded_row found atRow
-  cases row with
+  obtain ⟨midBlk, _, folded, _, _, sameInstrs, _⟩ := lowered.folded_row found atRow
+  cases folded with
   | inactive usingExec masked =>
     rcases live with disabled | enabled
     · simp [usingExec] at disabled
@@ -84,14 +104,17 @@ theorem LinkedFold.instructions_at (lowered : LinkedFold run source target)
       cases Result.ok_injective checked
   | @active staged values instructions pruned gate sameTypes table prunes keeps visit origins =>
     obtain ⟨new, atNew, rewrite⟩ := visit atInstruction
+    have atNewUpdated : updated.instrs.val[column]? = some new := by
+      simpa only [sameInstrs] using atNew
     have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
-    have retained := (full_width (keep := lowered.edit.keep _) _).2 (rowWidth.symm.trans keeps)
+    have retained := (full_width (keep := lowered.edit.keep _) _).2
+      (rowWidth.symm.trans (by simpa only [sameInstrs] using keeps))
     have retainedPc := lowered.edit.keepPc_instruction lowered.edit.referenceBase found (Nat.le_of_lt inside)
     rw [ite_eq_left inside, retained _ inside] at retainedPc
     have relocate := lowered.edit.column_pc found (Nat.le_of_lt inside)
     rw [RowCompaction.position_all_retained _ _ (fun i bound => retained i (bound.trans inside))] at relocate
     obtain ⟨oldCode, oldAt, oldInstr⟩ := lowered.code.original.instruction_at found atInstruction
-    obtain ⟨newCode, newAt, newInstr⟩ := lowered.code.updated.instruction_at atRow atNew
+    obtain ⟨newCode, newAt, newInstr⟩ := lowered.code.updated.instruction_at atRow atNewUpdated
     have sameModule : lowered.edit.updated.mod_atom.val = lowered.edit.original.mod_atom.val :=
       congrArg (fun (value : U32) => value.val) lowered.edit.header.modAtom
     rw [sameModule, ← relocate] at newAt

@@ -39,14 +39,17 @@ theorem PeepholeChunkAt.side_exit {row : U32} {column : Nat}
     obtain ⟨⟨id, n⟩, _, same⟩ := List.mem_map.mp found
     exact same ▸ rfl
   rcases peephole_chunk_shape ran (previous.symm ▸ output) nonempty with
-    ⟨constants, last, shape, finalOpcode⟩ | ⟨op, dst, lhs, rhs, temporary, remap, last⟩
+    ⟨constants, last, shape, finalOpcode⟩ | ⟨op, dst, lhs, rhs, temporary, remap, last⟩ |
+    ⟨first, hsub, dsts, args, nargs, vi1, vi2, rc, exit, bits, recip, rfl, _, _, _, _, _, hchunk, _⟩
   · rcases List.mem_append.mp (shape ▸ member) with leadingCode | terminal
     · exact .inl (constant leadingCode)
     · cases List.mem_singleton.mp terminal
-      rcases finalOpcode with unchanged | converted
+      rcases finalOpcode with unchanged | converted | ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩
       · exact .inr (substitution_exit unchanged)
       · left
         cases emitted <;> first | rfl | contradiction
+      · exact .inl rfl
+      · exact .inl rfl
   · obtain ⟨left, right, sourceShape⟩ := arithmetic_source_of_substitution remap
     obtain ⟨_, constants, rawLeft, rawRight, _, _, _, _, _, _, _, _, _, _, _, _, _, shape⟩ :=
       site.expanded_arithmetic entry rowAt (sourceShape ▸ atInstruction) last fits
@@ -58,6 +61,11 @@ theorem PeepholeChunkAt.side_exit {row : U32} {column : Nat}
       rcases resolved with rfl | rfl
       · cases op <;> rfl
       · rfl
+  · rw [hchunk] at member
+    rcases (by simpa using member : emitted = _ ∨ emitted = _) with rfl | rfl
+    · exact .inl rfl
+    · have h := substitution_exit hsub
+      exact .inr (by simpa [edgeOf] using h)
 
 /-- Recover an original instruction and exact chunk offset from the
 position of a final target instruction. -/
@@ -582,7 +590,8 @@ private theorem PeepholeChunkAt.register_origin_terminal {row : U32} {column : N
     obtain ⟨⟨id, number⟩, _, someOpcode⟩ := Option.map_eq_some_iff.mp atPrefix
     exact noConstant id number someOpcode.symm
   rcases peephole_chunk_shape ran (previous.symm ▸ output) nonempty with
-    ⟨constants, finalOpcode, shape, _⟩ | ⟨op, dst, lhs, rhs, temporary, remap, last⟩
+    ⟨constants, finalOpcode, shape, _⟩ | ⟨op, dst, lhs, rhs, temporary, remap, last⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hchunk, _⟩
   · have past := pastConstants shape
     have inside := (List.getElem?_eq_some_iff.mp atOffset).1
     rw [shape, List.length_append, List.length_map, List.length_singleton] at inside ⊢
@@ -604,6 +613,16 @@ private theorem PeepholeChunkAt.register_origin_terminal {row : U32} {column : N
       cases op <;> cases recorded
     simp only [List.length_cons, List.length_nil] at inside ⊢
     omega
+  · rw [hchunk] at atOffset
+    cases offset with
+    | zero =>
+      cases Option.some.inj atOffset
+      cases recorded; cases reads
+    | succ n => cases n with
+      | zero =>
+        cases Option.some.inj atOffset
+        cases recorded
+      | succ _ => simp at atOffset
 
 /-- A retained round-trip or projection origin is in scope at the
 relocated use. Its staged producer is matched to an original definition

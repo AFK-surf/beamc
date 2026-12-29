@@ -133,7 +133,8 @@ fn writes(op: &MachOp, v: Val, x86: bool, ri: &RegInfo) -> bool {
                 | MachOp::SetCC { dst, .. }
                 | MachOp::MovRR { dst, .. }
                 | MachOp::Load { dst, .. }
-                | MachOp::Lea { dst, .. } => *dst == r,
+                | MachOp::Lea { dst, .. }
+                | MachOp::FloatToInt { dst, .. } => *dst == r,
                 // A zero-extending indexed load writes all of `dst` (x86 `movzx` / `mov r32` /
                 // `mov r64`, AArch64 `ldrb` / `ldrh` / `ldr`); `dst` is not among its inputs
                 // unless it is `base` or `index`, which `reads` sees first.

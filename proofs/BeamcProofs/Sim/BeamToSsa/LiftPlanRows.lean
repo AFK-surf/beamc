@@ -32,7 +32,7 @@ def ModulePlanned (funcs : List ssa.program.FuncInfo) (mi : Nat) (m : beam.BeamM
 
 /-- What a module builder returned: on success the old rows, and every row of module `mi`. -/
 private def Built (tab : ssa.program.Tables) (mi : Nat) (m : beam.BeamModule) {α : Type}
-    (out : core.result.Result α CompileError × ssa.program.Tables) : Prop :=
+    (out : core.result.Result α beamc_core.CompileError × ssa.program.Tables) : Prop :=
   match out.1 with
   | .Ok _ => tab.funcs.val ⊆ out.2.funcs.val ∧ ModulePlanned out.2.funcs.val mi m
   | .Err _ => True
@@ -171,7 +171,7 @@ private theorem build_module_planned {mi : Usize} {m : beam.BeamModule}
 
 /-- What the whole table build returned: on success every row of every module. -/
 private def AllPlanned (modules : List beam.BeamModule) {α : Type}
-    (out : core.result.Result α CompileError × ssa.program.Tables) : Prop :=
+    (out : core.result.Result α beamc_core.CompileError × ssa.program.Tables) : Prop :=
   match out.1 with
   | .Ok _ => ∀ k m, modules[k]? = some m → ModulePlanned out.2.funcs.val k m
   | .Err _ => True

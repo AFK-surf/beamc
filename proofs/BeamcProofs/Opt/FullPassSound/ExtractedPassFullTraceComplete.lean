@@ -466,6 +466,54 @@ theorem extracted_unbox_ints_fullTraceRefines {World : Type} (runtime : Runtime 
     obtain ⟨lnk⟩ := link edit; exact ⟨lnk.toIntegerLink⟩)).1
   infinite := unboxScalar_int_infinite runtime run program initial link
 
+private theorem trivial_phis_steps_infinite {World : Type} (runtime : Runtime World)
+    {fi : Usize} {facts : opt.facts.Facts}
+    (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
+    {before : ssa.SsaProgram} {f out : ssa.SsaFunction}
+    (steps : TrivialPhis.Steps facts fi f out)
+    (sourceAt : before.functions.val[fi.val]? = some f)
+    (stepLink : ∀ {prog : ssa.SsaProgram} {a b : ssa.SsaFunction},
+      prog.functions.val[fi.val]? = some a →
+      TrivialPhis.Step a facts fi b →
+      InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program { prog with functions := prog.functions.set fi b }))
+        (FullSsa.step runtime (program prog))
+        (initial { prog with functions := prog.functions.set fi b })
+        (initial prog)) :
+    InfiniteTraceRefinesAt
+      (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+      (FullSsa.step runtime (program before))
+      (initial { before with functions := before.functions.set fi out })
+      (initial before) := by
+  induction steps generalizing before with
+  | refl f =>
+    have same : ({ before with functions := before.functions.set fi f } : ssa.SsaProgram) = before := by
+      have h : before.functions.set fi f = before.functions := by
+        apply alloc.vec.Vec.ext
+        rw [alloc.vec.Vec.set_val_eq]
+        obtain ⟨hi, hx⟩ := List.getElem?_eq_some_iff.mp sourceAt
+        subst hx
+        exact List.set_getElem_self hi
+      rw [h]
+    rw [same]
+    exact fun tr htr hrun => ⟨tr, htr, hrun, fun _ => Iff.rfl⟩
+  | @step f mid out first rest ih =>
+    have r1 := stepLink sourceAt first
+    have midAt : ({ before with functions := before.functions.set fi mid } : ssa.SsaProgram).functions.val[fi.val]? =
+        some mid := by
+      obtain ⟨hi, _⟩ := List.getElem?_eq_some_iff.mp sourceAt
+      simp [alloc.vec.Vec.set_val_eq, hi]
+    have r2 := ih midAt
+    have outEq : ({ { before with functions := before.functions.set fi mid } with
+        functions := (before.functions.set fi mid).set fi out } : ssa.SsaProgram) =
+        { before with functions := before.functions.set fi out } := by
+      dsimp only
+      congr 1
+      apply alloc.vec.Vec.ext
+      simp [alloc.vec.Vec.set_val_eq, List.set_set]
+    rw [outEq] at r2
+    exact infinite_refines_trans r2 r1
+
 theorem unboxScalar_infinite {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
@@ -477,9 +525,17 @@ theorem unboxScalar_infinite {World : Type} (runtime : Runtime World)
         Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
           (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-          (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+        (FullSsa.step runtime (program before))
+        (initial { before with functions := before.functions.set fi out })
+        (initial before)) :
     InfiniteTraceRefinesAt (FullSsa.step runtime (program q))
       (FullSsa.step runtime (program p)) (initial q) (initial p) := by
   obtain ⟨stages⟩ := UnboxScalar.production run
@@ -492,7 +548,10 @@ theorem unboxScalar_infinite {World : Type} (runtime : Runtime World)
   have integers := unboxScalar_int_infinite runtime stages.intRun program initial (intLink stages)
   have floats := unboxFloats_infinite runtime stages.floatRun program initial (floatLink stages)
   rw [middle] at floats
-  exact infinite_refines_trans floats integers
+  have triv := trivial_phis_steps_infinite runtime program initial
+    stages.trivialPhisSteps stages.floatedAt trivLink
+  rw [← stages.outEq] at triv
+  exact infinite_refines_trans triv (infinite_refines_trans floats integers)
 
 theorem extracted_unbox_scalar_fullTraceRefines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
@@ -505,14 +564,28 @@ theorem extracted_unbox_scalar_fullTraceRefines {World : Type} (runtime : Runtim
         Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
           (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-          (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      ForwardRewrite.Refines runtime (program before)
+        (program { before with functions := before.functions.set fi out })
+        (initial before)
+        (initial { before with functions := before.functions.set fi out }) ∧
+      InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+        (FullSsa.step runtime (program before))
+        (initial { before with functions := before.functions.set fi out })
+        (initial before)) :
     FullTraceRefines runtime (program p) (program q) (initial p) (initial q) where
   finite := (UnboxScalar.semantic_refinement runtime run program initial supported
     (fun stages edit => by obtain ⟨lnk⟩ := intLink stages edit; exact ⟨lnk.toIntegerLink⟩)
-    (fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩)).1
+    (fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩)
+    (fun sourceAt step => (trivLink sourceAt step).1)).1
   infinite := unboxScalar_infinite runtime run program initial supported intLink floatLink
+    (fun sourceAt step => (trivLink sourceAt step).2)
 
 theorem unboxScalar_on_projection_infinite {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
@@ -532,12 +605,20 @@ theorem unboxScalar_on_projection_infinite {World : Type} (runtime : Runtime Wor
         Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
           (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-          (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+        (FullSsa.step runtime (program before))
+        (initial { before with functions := before.functions.set fi out })
+        (initial before)) :
     InfiniteTraceRefinesAt (FullSsa.step runtime (program q))
       (FullSsa.step runtime (program p)) (initial q) (initial p) := by
-  apply unboxScalar_infinite runtime run program initial ?_ intLink floatLink
+  apply unboxScalar_infinite runtime run program initial ?_ intLink floatLink trivLink
   intro stages
   have conv := conversion stages
   have converted := (UnboxScalar.float_conv_unchanged conv stages.conversionRun).2.1
@@ -567,16 +648,30 @@ theorem extracted_unbox_scalar_on_projection_fullTraceRefines {World : Type} (ru
         Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
           (initial p) (initial stages.ints) edit))
     (floatLink : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
-      ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-          (initial stages.compared) (initial q) edit)) :
+      ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+        Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+          (initial stages.compared) (initial stages.floated) edit))
+    (trivLink : ∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+      before.functions.val[fi.val]? = some f →
+      TrivialPhis.Step f next fi out →
+      ForwardRewrite.Refines runtime (program before)
+        (program { before with functions := before.functions.set fi out })
+        (initial before)
+        (initial { before with functions := before.functions.set fi out }) ∧
+      InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+        (FullSsa.step runtime (program before))
+        (initial { before with functions := before.functions.set fi out })
+        (initial before)) :
     FullTraceRefines runtime (program p) (program q) (initial p) (initial q) where
   finite := (UnboxScalar.semantic_refinement_on_projection runtime run program initial external
     projection conversion squareRoot truncation
     (fun stages edit => by obtain ⟨lnk⟩ := intLink stages edit; exact ⟨lnk.toIntegerLink⟩)
-    (fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩)).1
+    (fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩)
+    (fun sourceAt step => (trivLink sourceAt step).1)).1
   infinite := unboxScalar_on_projection_infinite runtime run program initial external
     projection conversion squareRoot truncation intLink floatLink
+    (fun sourceAt step => (trivLink sourceAt step).2)
 
 theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarFullTrace
     {contract : ProgramPassContract}
@@ -601,22 +696,36 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarFul
               Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit))) :
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out }) ∧
+            InfiniteTraceRefinesAt
+              (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+              (FullSsa.step runtime (program before))
+              (initial { before with functions := before.functions.set fi out })
+              (initial before))) :
     ProductionOptStage contract (program p) (program q) :=
   ProductionOptStage.ofUnboxScalar run program boundary supported
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hP, hQ, intLink, floatLink⟩ :=
+      obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ :=
         links runtime valid linked call process validCall ht hs
       exact ⟨initial, hP, hQ,
         fun stages edit => by obtain ⟨lnk⟩ := intLink stages edit; exact ⟨lnk.toIntegerLink⟩,
-        fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩⟩)
+        fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩,
+        fun sourceAt step => (trivLink sourceAt step).1⟩)
     (StageProgress.ofCoreLowering lowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hP, hQ, intLink, floatLink⟩ :=
+      obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ :=
         links runtime valid linked call process validCall ht hs
       rw [← hP, ← hQ]
-      exact unboxScalar_infinite runtime run program initial supported intLink floatLink))
+      exact unboxScalar_infinite runtime run program initial supported intLink floatLink
+        (fun sourceAt step => (trivLink sourceAt step).2)))
 
 theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarOnProjectionFullTrace
     {contract : ProgramPassContract}
@@ -646,24 +755,38 @@ theorem _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofUnboxScalarOnP
               Nonempty (UnboxScalarRankedIntegerLink runtime (program p) (program stages.ints)
                 (initial p) (initial stages.ints) edit)) ∧
           (∀ stages : UnboxScalar.Sequence p q fi facts next count,
-            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
-              Nonempty (UnboxRankedLinked runtime (program stages.compared) (program q)
-                (initial stages.compared) (initial q) edit))) :
+            ∀ edit : Unbox.Rewrite stages.compared stages.floated fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (UnboxRankedLinked runtime (program stages.compared) (program stages.floated)
+                (initial stages.compared) (initial stages.floated) edit)) ∧
+          (∀ {before : ssa.SsaProgram} {f out : ssa.SsaFunction},
+            before.functions.val[fi.val]? = some f →
+            TrivialPhis.Step f next fi out →
+            ForwardRewrite.Refines runtime (program before)
+              (program { before with functions := before.functions.set fi out })
+              (initial before)
+              (initial { before with functions := before.functions.set fi out }) ∧
+            InfiniteTraceRefinesAt
+              (FullSsa.step runtime (program { before with functions := before.functions.set fi out }))
+              (FullSsa.step runtime (program before))
+              (initial { before with functions := before.functions.set fi out })
+              (initial before))) :
     ProductionOptStage contract (program p) (program q) :=
   ProductionOptStage.ofUnboxScalarOnProjection run program external boundary
     projection conversion squareRoot truncation
     (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hP, hQ, intLink, floatLink⟩ :=
+      obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ :=
         links runtime valid linked call process validCall ht hs
       exact ⟨initial, hP, hQ,
         fun stages edit => by obtain ⟨lnk⟩ := intLink stages edit; exact ⟨lnk.toIntegerLink⟩,
-        fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩⟩)
+        fun stages edit => by obtain ⟨lnk⟩ := floatLink stages edit; exact ⟨lnk.toLinked⟩,
+        fun sourceAt step => (trivLink sourceAt step).1⟩)
     (StageProgress.ofCoreLowering lowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
-      obtain ⟨initial, hP, hQ, intLink, floatLink⟩ :=
+      obtain ⟨initial, hP, hQ, intLink, floatLink, trivLink⟩ :=
         links runtime valid linked call process validCall ht hs
       rw [← hP, ← hQ]
       exact unboxScalar_on_projection_infinite runtime run program initial external
-        projection conversion squareRoot truncation intLink floatLink))
+        projection conversion squareRoot truncation intLink floatLink
+        (fun sourceAt step => (trivLink sourceAt step).2)))
 
 /-! ## Section 3: Real Extracted `opt.spec.unroll_counted` (& 3-Phase Forward Rewrite) -/
 

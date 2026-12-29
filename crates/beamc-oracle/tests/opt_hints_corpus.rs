@@ -1422,6 +1422,8 @@ fn scalar_post(ctx: &mut Ctx, prev: &mut Arc<SsaFunction>, p: &mut SsaProgram, f
     st.gvn_removed += gvn::gvn(p, i);
     ctx.same_cfg_step("gvn", prev, &p.functions[i]);
     ctx.cleanup(prev, &mut p.functions[i]);
+    fold::local_fixpoint(p, i, fx);
+    ctx.same_cfg_step("fold (post-gvn)", prev, &p.functions[i]);
     ctx.facts = Some(cert::FactView::of(fx, i, prev));
     st.licm_hoisted += licm::licm(p, i, fx);
     ctx.check_step(4, prev, &p.functions[i], derive::derive_licm, check_moves);

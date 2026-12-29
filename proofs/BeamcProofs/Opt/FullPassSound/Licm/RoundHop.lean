@@ -92,6 +92,11 @@ theorem CheckedHoistRounds.resumableStage {contract : ProgramPassContract} {roun
       ProductionOptStageR contract source target := by
   induction checked with
   | start => exact ⟨external, source, entries, before, .ofIdentity contract rfl⟩
+  | trivialPhis _ sourceAt step domain ih =>
+    obtain ⟨middleExternal, middle, middleEntries, atMiddle, first⟩ := ih
+    obtain ⟨layout, target, _, entriesOut, afterOut, _, _, stage⟩ :=
+      step.full_step (contract := contract) sourceAt domain atMiddle middleEntries
+    exact ⟨layout.exports middleExternal, target, entriesOut, afterOut, first.trans stage⟩
   | hoist _ round domain quiet ih =>
     obtain ⟨middleExternal, middle, middleEntries, atMiddle, first⟩ := ih
     obtain ⟨target, linked⟩ := round.reference_lowering atMiddle domain.checked domain.instructionsFit domain.rowsFit

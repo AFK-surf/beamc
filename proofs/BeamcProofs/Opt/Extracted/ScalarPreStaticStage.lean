@@ -1124,6 +1124,12 @@ structure UnboxChecks (contract : ProgramPassContract) (p : ssa.SsaProgram) (fi 
   checked : opt.facts.check p witnesses = ok facts
   static : StaticReplayProgram p
   noBitOrFix : NoBitOrFix original facts fi
+  trivialPhis : ∀ {q : ssa.SsaProgram} {next : opt.facts.Facts} {count : U32}
+    (stages : UnboxScalar.Sequence p q fi facts next count),
+    stages.compared = mid → stages.comparisonFacts = midFacts →
+    ∃ floatedCode : Program,
+      CoreToFullSsa.program (funIndex := none) stages.floated external = some floatedCode ∧
+      TrivialPhis.StaticSteps fi next stages.floated stages.floatedFn stages.finalFn
 
 inductive PhiChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (phases : Execution p q fi facts next) (external : Exports) (source : Program) : Prop where
@@ -1216,6 +1222,7 @@ theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usiz
         domain.checked (fun m n a pc found => (outside m n a pc found).elim) domain.static domain.noBitOrFix
         (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.callees
           (BeamcProofs.Opt.FullPassSound.Fold.ExportsNotApplyUnder.within callees phiKept))
+        outside domain.trivialPhis
   have second : ProductionOptStage contract checks.unboxedCode target :=
     clean_stage phases.secondSelected phases.cleanupSecond checks.unboxedLowered (phases.install ▸ after)
       outside checks.cleanupSecond

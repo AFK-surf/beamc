@@ -122,6 +122,9 @@ theorem builtin_result_representation {p : ssa.SsaProgram} {f : ssa.SsaFunction}
   | TupleSize | ByteSize | BitSize =>
     obtain ⟨_, rfl, _, _⟩ := correct
     exact id
+  | Rem | Div =>
+    obtain ⟨_, _, _, _, rfl⟩ := correct
+    exact id
   | Band | Bor | Bxor | Bsl | Bsr =>
     obtain ⟨_, _, _, rfl⟩ := correct
     exact id

@@ -292,6 +292,47 @@ theorem production_operand_substitution_frame {aliases : Slice ssa.ValId}
     simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok, bind_eq_ok] at run
   case' RecvWait timeout destination =>
     cases timeout <;> simp only [bind_eq_ok] at run
+  case Prim dsts po args fail1 =>
+    change Std.bind (opt.ir.r_all args.slice aliases) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨args', hr, run⟩ := run
+    cases Result.ok_injective run
+    have hlen : args'.val.length = args.val.length := by
+      have hm := congrArg List.length
+        (production_operand_list_substitution_values (fun _ => ()) (fun _ _ _ => rfl) hr)
+      simp only [List.length_map] at hm
+      exact hm
+    refine ⟨rfl, rfl, ?_⟩
+    cases po <;> cases fail1 <;> simp only [keyOperands]
+    all_goals
+      try rfl
+      try
+        by_cases hd : dsts.val.length = 1
+        · simp only [hd, ite_true]
+          change Option.map Prod.fst (match args'.val with | [arg] => _ | _ => none) =
+            Option.map Prod.fst (match args.val with | [arg] => _ | _ => none)
+          cases ha : args.val with
+          | nil =>
+            cases ha' : args'.val with
+            | nil => rfl
+            | cons _ _ => simp [ha, ha'] at hlen
+          | cons a1 t1 =>
+            cases t1 with
+            | nil =>
+              cases ha' : args'.val with
+              | nil => simp [ha, ha'] at hlen
+              | cons a2 t2 =>
+                cases t2 with
+                | nil => rfl
+                | cons _ _ => simp [ha, ha'] at hlen
+            | cons _ _ =>
+              cases ha' : args'.val with
+              | nil => simp [ha, ha'] at hlen
+              | cons _ t2 =>
+                cases t2 with
+                | nil => simp [ha, ha'] at hlen
+                | cons _ _ => rfl
+        · simp [hd]
   all_goals
     repeat' first
       | obtain ⟨_, _, run⟩ := run
@@ -332,7 +373,7 @@ private theorem production_push_all_loop {args : Slice ssa.ValId}
       exact invariant
     · simp at more
 
-private theorem production_push_all_values {args : Slice ssa.ValId}
+theorem production_push_all_values {args : Slice ssa.ValId}
     {before after : alloc.vec.Vec ssa.ValId} {Value : Type} (value : Nat → Value)
     (run : opt.ir.push_all args before = ok after) :
     after.val.map (fun id => value id.val) =

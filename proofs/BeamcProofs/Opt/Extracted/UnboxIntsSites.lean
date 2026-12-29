@@ -218,7 +218,7 @@ theorem unboxIntsRegs_write_plain_list (env : UnboxIntsEnv edit hpwf hsrc htgt)
           subst hrEq
           simp [RegFile.write, Ne.symm (hrawNeBox w raw hkn hkAt (hav raw hkAt))] at ht
           exact hsf.rangeInv w raw a hkn hraw hav ht
-        | No | Const _ | Arith _ _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
+        | No | Const _ | Arith _ _ _ | Div _ _ | Rem _ _ | Param | BitBin _ _ _ | BitUn _ _ | Fix =>
           have hnb : ∀ r, edit.analysis.kinds.val[w.val]? ≠ some (.Box r) := by
             intro r h; rw [hkAt] at h; cases h
           simp [RegFile.write, Ne.symm (hslotNe w raw hkn hnb hraw)] at ht
@@ -1162,7 +1162,9 @@ theorem kept_nonbox_dests_plain (env : UnboxIntsEnv edit hpwf hsrc htgt)
   | No => exact hkNe rfl
   | BitBin op l r => exact absurd rfl ((env.hnoBitOrFix d.val _ hkAt).1 op l r)
   | BitUn op x => exact absurd rfl ((env.hnoBitOrFix d.val _ hkAt).2.1 op x)
-  | Fix => exact absurd rfl (env.hnoBitOrFix d.val _ hkAt).2.2
+  | Fix => exact absurd rfl (env.hnoBitOrFix d.val _ hkAt).2.2.1
+  | Div l r => exact absurd rfl ((env.hnoBitOrFix d.val _ hkAt).2.2.2.1 l r)
+  | Rem l r => exact absurd rfl ((env.hnoBitOrFix d.val _ hkAt).2.2.2.2 l r)
   | Param =>
     obtain ⟨_, _, hdefAt, _⟩ := hcls; rw [cast_usize] at hdefAt
     cases Option.some.inj (hdefAt.symm.trans hdefHere)

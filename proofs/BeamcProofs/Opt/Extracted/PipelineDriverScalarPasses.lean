@@ -15,7 +15,8 @@ open BeamcProofs.Spec FullMachine FullSsa FullPassSound
 open FullPassSound.Gvn (GvnExecution GvnInputDomain LinkedGvn ReferenceExternalEntries)
 open FullPassSound.Licm (HoistRound HoistRounds HoistRoundDomain HoistRoundSilence LinkedHoistRound)
 open FullPassSound.Fold (PeepholeExecution PeepholeCoordinates LinkedPeephole PeepholeReplay
-  PeepholeAliasFunctionWf PeepholeFloatAliasSlots IntegerLiteralWf FloatLiteralResultsAreRaw PeepholeSourceFacts)
+  PeepholeAliasFunctionWf PeepholeFloatAliasSlots IntegerLiteralWf FloatLiteralResultsAreRaw PeepholeSourceFacts
+  ReferenceSlotValues)
 
 /-- The driver's selected states are the entry states of the same exported
 call in the two reference programs. -/
@@ -194,12 +195,19 @@ theorem licm_driver_refines {World : Type} {ctx : DriverProjection World}
     {runtime : Runtime World} {p q : ssa.SsaProgram} {i : Usize} {count : U32}
     {facts next : opt.facts.Facts} (ran : opt.licm.licm p i facts = ok (count, q, next))
     (sites : ∀ {before after known updated} (round : HoistRound i before after known updated),
-      Nonempty (LicmDriverSite ctx runtime round)) :
+      Nonempty (LicmDriverSite ctx runtime round))
+    (trivSites : ∀ {before : ssa.SsaProgram} {known : opt.facts.Facts} {f out : ssa.SsaFunction}
+      (_ : before.functions.val[i.val]? = some f)
+      (_ : Extracted.TrivialPhis.Step f known i out),
+      Between runtime ctx.program ctx.initial before
+        { before with functions := before.functions.set i out }) :
     Between runtime ctx.program ctx.initial p q := by
   have rounds := Licm.production_licm_rounds ran
   clear ran
   induction rounds with
   | start => exact refines_refl runtime _ _
+  | trivialPhis _ sourceAt step prior =>
+    exact prior.trans (trivSites sourceAt step)
   | hoist _ round prior =>
     obtain ⟨site⟩ := sites round
     exact prior.trans site.refines
@@ -227,6 +235,14 @@ structure PeepholeReplayConditions {World : Type} {runtime : Runtime World}
   floatAliasSlots : PeepholeFloatAliasSlots lowered
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw (peepholeCoordinates run)
+  floatFailElideBoxed : ∀ {W : Type} {runtime : Runtime W} {id : ssa.ValId}
+    {row : alloc.vec.Vec witness.ValFact} {fact : witness.ValFact} {value : FullVal},
+    facts.vals.val[i.val]? = some row →
+    row.val[id.val]? = some fact →
+    fact ≠ .Any →
+    run.original.val_types.val[id.val]? = some .Term →
+    ReferenceSlotValues lowered.original runtime i i.val id.val value →
+    (∀ b, value ≠ .f64 b) ∧ (∀ n, value ≠ .i64 n)
   sourceFacts : PeepholeSourceFacts lowered runtime
 
 /-- Source and target verification are recovered from the exact scan
@@ -269,6 +285,7 @@ theorem PeepholeDriverSite.of_checked {World : Type} {runtime : Runtime World} {
     floatAliasSlots := supplied.floatAliasSlots
     integerLiteral := supplied.integerLiteral
     floatLiteralTypes := supplied.floatLiteralTypes
+    floatFailElideBoxed := supplied.floatFailElideBoxed
     sourceFacts := supplied.sourceFacts
   }
   exact ⟨⟨lowered, proof, entry proof⟩⟩
