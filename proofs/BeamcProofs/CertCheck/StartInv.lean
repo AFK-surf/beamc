@@ -1310,9 +1310,9 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
       change (match eargs.mapM (fun (dst, op) => (op.read σ.frame.regs).map (dst, ·)) with
         | none => _ | some _ => _) = _
       rw [hm]
-      simp only [regs', tr_j, σ_j, State.withRegs]
+      simp only [jump, regs', tr_j, σ_j, State.withRegs]
       by_cases hbe : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base tgt.val ≤ σ.frame.point.pc <;>
-        simp only [hbe, ite_true, ite_false] <;> rfl
+        simp only [hbe, ite_true, ite_false]
     have hfa : List.Forall₂ (fun (p : Std.U32 × Std.U32) (q : Nat × FullVal) =>
         q.1 = BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.1 ∧
         σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.2) = some q.2)
@@ -1342,8 +1342,7 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
         cases h with
         | cons hp hrest =>
           obtain ⟨hdst, hval⟩ := hp
-          rw [hdst]
-          simp only [List.foldl_cons, List.reverse_cons, List.find?_append]
+          simp only [List.foldl_cons, List.reverse_cons, List.find?_append, hdst]
           rw [ih _ regs0 (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry hd.1) _) w hrest]
           cases hf : tl.reverse.find? (fun p => p.1 == w) with
           | some p => simp
