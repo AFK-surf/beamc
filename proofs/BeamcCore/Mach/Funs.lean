@@ -42075,289 +42075,294 @@ def mach.inline_bif.inline_call
   if s.compact_cold
   then ok none
   else
-    let s1 := alloc.vec.Vec.deref s.prog.atom_table
-    let i ← lift (UScalar.cast .Usize module)
-    let o ←
-      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice String) s1 i
-    match o with
-    | none => ok none
-    | some module1 =>
-      let s2 := alloc.vec.Vec.deref s.prog.atom_table
-      let i1 ← lift (UScalar.cast .Usize function)
-      let o1 ←
-        core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice String) s2
-          i1
-      match o1 with
+    if s.no_tables
+    then ok none
+    else
+      let s1 := alloc.vec.Vec.deref s.prog.atom_table
+      let i ← lift (UScalar.cast .Usize module)
+      let o ←
+        core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice String) s1
+          i
+      match o with
       | none => ok none
-      | some function1 =>
-        let s3 ← alloc.string.String.as_str module1
-        let s4 ← alloc.string.String.as_str function1
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "erlang")
-        if b
-        then
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "self")
-          if b1
+      | some module1 =>
+        let s2 := alloc.vec.Vec.deref s.prog.atom_table
+        let i1 ← lift (UScalar.cast .Usize function)
+        let o1 ←
+          core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice String)
+            s2 i1
+        match o1 with
+        | none => ok none
+        | some function1 =>
+          let s3 ← alloc.string.String.as_str module1
+          let s4 ← alloc.string.String.as_str function1
+          let b ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "erlang")
+          if b
           then
-            match arity.val with
-            | 0 =>
-              if s.no_tables
-              then ok none
-              else ok (some mach.inline_bif.InlineCall.SelfPid)
-            | _ => ok none
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "hd")
-            if b2
+            let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "self")
+            if b1
             then
               match arity.val with
-              | 1 =>
-                if s.no_tables
-                then ok none
-                else ok (some mach.inline_bif.InlineCall.Hd)
+              | 0 => ok (some mach.inline_bif.InlineCall.SelfPid)
               | _ => ok none
             else
-              let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "tl")
-              if b3
+              let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "hd")
+              if b2
               then
                 match arity.val with
-                | 1 => ok (some mach.inline_bif.InlineCall.Tl)
+                | 1 => ok (some mach.inline_bif.InlineCall.Hd)
                 | _ => ok none
               else
-                let b4 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "not")
-                if b4
+                let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "tl")
+                if b3
                 then
                   match arity.val with
-                  | 1 => ok (some mach.inline_bif.InlineCall.Not)
+                  | 1 => ok (some mach.inline_bif.InlineCall.Tl)
                   | _ => ok none
                 else
-                  let b5 ←
-                    Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "map_size")
-                  if b5
+                  let b4 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "not")
+                  if b4
                   then
                     match arity.val with
-                    | 1 => ok (some mach.inline_bif.InlineCall.MapSize)
+                    | 1 => ok (some mach.inline_bif.InlineCall.Not)
                     | _ => ok none
                   else
-                    let b6 ←
-                      Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "binary_part")
-                    if b6
+                    let b5 ←
+                      Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "map_size")
+                    if b5
                     then
                       match arity.val with
-                      | 3 => ok (some mach.inline_bif.InlineCall.BinaryPart)
+                      | 1 => ok (some mach.inline_bif.InlineCall.MapSize)
                       | _ => ok none
                     else
-                      let b7 ←
+                      let b6 ←
                         Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                          "integer_to_binary")
-                      if b7
+                          "binary_part")
+                      if b6
                       then
                         match arity.val with
-                        | 1 =>
-                          ok (some mach.inline_bif.InlineCall.IntegerToBinary1)
+                        | 3 => ok (some mach.inline_bif.InlineCall.BinaryPart)
                         | _ => ok none
                       else
-                        let b8 ←
+                        let b7 ←
                           Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                            "binary_to_integer")
-                        if b8
+                            "integer_to_binary")
+                        if b7
                         then
                           match arity.val with
                           | 1 =>
                             ok (some
-                              mach.inline_bif.InlineCall.BinaryToInteger1)
+                              mach.inline_bif.InlineCall.IntegerToBinary1)
                           | _ => ok none
                         else
-                          let b9 ←
+                          let b8 ←
                             Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                              "element")
-                          if b9
+                              "binary_to_integer")
+                          if b8
                           then
                             match arity.val with
-                            | 2 => ok (some mach.inline_bif.InlineCall.Element)
+                            | 1 =>
+                              ok (some
+                                mach.inline_bif.InlineCall.BinaryToInteger1)
                             | _ => ok none
                           else
-                            let b10 ←
+                            let b9 ←
                               Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                                "tuple_size")
-                            if b10
+                                "element")
+                            if b9
                             then
                               match arity.val with
-                              | 1 =>
-                                ok (some mach.inline_bif.InlineCall.TupleSize)
+                              | 2 =>
+                                ok (some mach.inline_bif.InlineCall.Element)
                               | _ => ok none
                             else
-                              let b11 ←
+                              let b10 ←
                                 Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                                  "is_map_key")
-                              if b11
+                                  "tuple_size")
+                              if b10
                               then
                                 match arity.val with
-                                | 2 =>
-                                  ok (some mach.inline_bif.InlineCall.IsMapKey)
+                                | 1 =>
+                                  ok (some
+                                    mach.inline_bif.InlineCall.TupleSize)
                                 | _ => ok none
                               else
-                                let b12 ←
+                                let b11 ←
                                   Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                                    "map_get")
-                                if b12
+                                    "is_map_key")
+                                if b11
                                 then
                                   match arity.val with
                                   | 2 =>
                                     ok (some
-                                      mach.inline_bif.InlineCall.MapGet2)
+                                      mach.inline_bif.InlineCall.IsMapKey)
                                   | _ => ok none
                                 else
-                                  let b13 ←
+                                  let b12 ←
                                     Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr
-                                      "min")
-                                  if b13
+                                      "map_get")
+                                  if b12
                                   then
                                     match arity.val with
                                     | 2 =>
-                                      ok (some mach.inline_bif.InlineCall.Min)
+                                      ok (some
+                                        mach.inline_bif.InlineCall.MapGet2)
                                     | _ => ok none
                                   else
-                                    let b14 ←
+                                    let b13 ←
                                       Str.Insts.CoreCmpPartialEqStr.eq s4
-                                        (toStr "max")
-                                    if b14
+                                        (toStr "min")
+                                    if b13
                                     then
                                       match arity.val with
                                       | 2 =>
                                         ok (some
-                                          mach.inline_bif.InlineCall.Max)
+                                          mach.inline_bif.InlineCall.Min)
                                       | _ => ok none
                                     else
-                                      let b15 ←
+                                      let b14 ←
                                         Str.Insts.CoreCmpPartialEqStr.eq s4
-                                          (toStr "abs")
-                                      if b15
+                                          (toStr "max")
+                                      if b14
                                       then
                                         match arity.val with
-                                        | 1 =>
+                                        | 2 =>
                                           ok (some
-                                            mach.inline_bif.InlineCall.Abs)
+                                            mach.inline_bif.InlineCall.Max)
                                         | _ => ok none
                                       else
-                                        let b16 ←
+                                        let b15 ←
                                           Str.Insts.CoreCmpPartialEqStr.eq s4
-                                            (toStr "is_integer")
-                                        if b16
+                                            (toStr "abs")
+                                        if b15
                                         then
                                           match arity.val with
-                                          | 3 =>
+                                          | 1 =>
                                             ok (some
-                                              mach.inline_bif.InlineCall.IsInteger3)
+                                              mach.inline_bif.InlineCall.Abs)
                                           | _ => ok none
                                         else
-                                          let b17 ←
+                                          let b16 ←
                                             Str.Insts.CoreCmpPartialEqStr.eq s4
-                                              (toStr "<")
-                                          if b17
+                                              (toStr "is_integer")
+                                          if b16
                                           then
                                             match arity.val with
-                                            | 2 =>
+                                            | 3 =>
                                               ok (some
-                                                (mach.inline_bif.InlineCall.SmallCmp
-                                                mach.Cond.Lt))
+                                                mach.inline_bif.InlineCall.IsInteger3)
                                             | _ => ok none
                                           else
-                                            let b18 ←
+                                            let b17 ←
                                               Str.Insts.CoreCmpPartialEqStr.eq
-                                                s4 (toStr "=<")
-                                            if b18
+                                                s4 (toStr "<")
+                                            if b17
                                             then
                                               match arity.val with
                                               | 2 =>
                                                 ok (some
                                                   (mach.inline_bif.InlineCall.SmallCmp
-                                                  mach.Cond.Le))
+                                                  mach.Cond.Lt))
                                               | _ => ok none
                                             else
-                                              let b19 ←
+                                              let b18 ←
                                                 Str.Insts.CoreCmpPartialEqStr.eq
-                                                  s4 (toStr ">")
-                                              if b19
+                                                  s4 (toStr "=<")
+                                              if b18
                                               then
                                                 match arity.val with
                                                 | 2 =>
                                                   ok (some
                                                     (mach.inline_bif.InlineCall.SmallCmp
-                                                    mach.Cond.Gt))
+                                                    mach.Cond.Le))
                                                 | _ => ok none
                                               else
-                                                let b20 ←
+                                                let b19 ←
                                                   Str.Insts.CoreCmpPartialEqStr.eq
-                                                    s4 (toStr ">=")
-                                                if b20
+                                                    s4 (toStr ">")
+                                                if b19
                                                 then
                                                   match arity.val with
                                                   | 2 =>
                                                     ok (some
                                                       (mach.inline_bif.InlineCall.SmallCmp
-                                                      mach.Cond.Ge))
+                                                      mach.Cond.Gt))
                                                   | _ => ok none
-                                                else ok none
-        else
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "maps")
-          if b1
-          then
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "size")
-            if b2
+                                                else
+                                                  let b20 ←
+                                                    Str.Insts.CoreCmpPartialEqStr.eq
+                                                      s4 (toStr ">=")
+                                                  if b20
+                                                  then
+                                                    match arity.val with
+                                                    | 2 =>
+                                                      ok (some
+                                                        (mach.inline_bif.InlineCall.SmallCmp
+                                                        mach.Cond.Ge))
+                                                    | _ => ok none
+                                                  else ok none
+          else
+            let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "maps")
+            if b1
             then
-              match arity.val with
-              | 1 => ok (some mach.inline_bif.InlineCall.MapSize)
-              | _ => ok none
-            else
-              let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "is_key")
-              if b3
+              let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "size")
+              if b2
               then
                 match arity.val with
-                | 2 => ok (some mach.inline_bif.InlineCall.IsMapKey)
+                | 1 => ok (some mach.inline_bif.InlineCall.MapSize)
                 | _ => ok none
               else
-                let b4 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "find")
-                if b4
+                let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "is_key")
+                if b3
                 then
                   match arity.val with
-                  | 2 => ok (some mach.inline_bif.InlineCall.MapFind)
+                  | 2 => ok (some mach.inline_bif.InlineCall.IsMapKey)
                   | _ => ok none
                 else
-                  let b5 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "get")
-                  if b5
+                  let b4 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "find")
+                  if b4
                   then
                     match arity.val with
-                    | 2 => ok (some mach.inline_bif.InlineCall.MapGet2)
-                    | 3 => ok (some mach.inline_bif.InlineCall.MapGet3)
+                    | 2 => ok (some mach.inline_bif.InlineCall.MapFind)
                     | _ => ok none
                   else
-                    let b6 ←
-                      Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "put")
-                    if b6
+                    let b5 ←
+                      Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "get")
+                    if b5
                     then
                       match arity.val with
-                      | 3 => ok (some mach.inline_bif.InlineCall.MapPut3)
+                      | 2 => ok (some mach.inline_bif.InlineCall.MapGet2)
+                      | 3 => ok (some mach.inline_bif.InlineCall.MapGet3)
                       | _ => ok none
                     else
-                      let b7 ←
-                        Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "update")
-                      if b7
+                      let b6 ←
+                        Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "put")
+                      if b6
                       then
                         match arity.val with
                         | 3 => ok (some mach.inline_bif.InlineCall.MapPut3)
                         | _ => ok none
-                      else ok none
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "binary")
-            if b2
-            then
-              let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "part")
-              if b3
+                      else
+                        let b7 ←
+                          Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "update")
+                        if b7
+                        then
+                          match arity.val with
+                          | 3 => ok (some mach.inline_bif.InlineCall.MapPut3)
+                          | _ => ok none
+                        else ok none
+            else
+              let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s3 (toStr "binary")
+              if b2
               then
-                match arity.val with
-                | 3 => ok (some mach.inline_bif.InlineCall.BinaryPart)
-                | _ => ok none
+                let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "part")
+                if b3
+                then
+                  match arity.val with
+                  | 3 => ok (some mach.inline_bif.InlineCall.BinaryPart)
+                  | _ => ok none
+                else ok none
               else ok none
-            else ok none
 
 /-- [beamc_core::mach::sel_dyn_call]:
     Source: 'crates/beamc-core/src/mach.rs' -/

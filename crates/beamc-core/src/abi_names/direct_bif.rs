@@ -27,7 +27,7 @@ pub(crate) const fn call_key(module: u32, id: u16) -> u32 {
 
 /// BIFs the default build's native selector expands inline (not a direct runtime call) when cold
 /// code is not compact, as the linear checker's coverage (`mach_verify::linear`) reads them. The
-/// certified build (`no_tables`) calls `self/0` and `hd/1`, which this table does not say.
+/// certified build (`no_tables`) calls all of them directly instead of inlining, which this table does not say.
 /// The selector's own decision is the `match` in `mach::inline_bif::inline_call`, in extracted
 /// slices (this table there needs a re-extraction): `inline_bifs_match_the_selector` keeps the rows
 /// equal to its patterns, not to what an arm answers. `is_inline_bif` tests membership.
