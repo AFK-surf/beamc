@@ -1179,11 +1179,14 @@ fn prop_block(p: &Prod, mf: &PhysMachFunction, l: u32) -> bool {
 }
 
 /// The ops from `at` on are the propagation block (`prop_block`, past its label).
+/// After `MovRI cret, THE_NON_VALUE`, follows at most one tail-merged `Jmp`
+/// (forward or backward) (`CUT-RAISE-PROP-CHAIN`: `MovRI cret, THE_NON_VALUE; Jmp l` to `[FrameExit]; Ret`).
 fn prop_from(p: &Prod, mf: &PhysMachFunction, at: usize) -> bool {
     let cret = p.ri.cret;
     // 0: want the `MovRI`, 1: the `FrameExit`, 2: the `Ret`, 3: matched, 4: not.
     let mut state: u8 = 0;
     let mut i = at;
+    let mut hopped = false;
     while state < 3 && i < mf.ops.len() {
         match mf.ops[i] {
             MachOp::Label(x) => {
@@ -1194,6 +1197,15 @@ fn prop_from(p: &Prod, mf: &PhysMachFunction, at: usize) -> bool {
             MachOp::MovRI { dst, imm } => {
                 if state == 0 && dst == cret && imm == TERM_THE_NON_VALUE {
                     state = if p.frame.is_some() { 1 } else { 2 };
+                } else {
+                    state = 4;
+                }
+            }
+            MachOp::Jmp { label } => {
+                let tgt = if (label as usize) < p.label_pos.len() { p.label_pos[label as usize] } else { NOPOS };
+                if !hopped && state > 0 && tgt != NOPOS && tgt != i && tgt < mf.ops.len() {
+                    hopped = true;
+                    i = tgt;
                 } else {
                     state = 4;
                 }
@@ -3255,16 +3267,38 @@ fn prop_at(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u3
     if l as usize >= labels.len() || labels[l as usize] >= ops.len() {
         return false;
     }
-    prop_ops(ops, nblocks, cret, frame, labels[l as usize] + 1)
+    prop_ops(ops, labels, nblocks, cret, frame, labels[l as usize] + 1)
+}
+
+fn jmp_target(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        _ => NONE,
+    }
 }
 
 /// The ops from `at` on are the propagation block (`prop_at`, past its label).
-fn prop_ops(ops: &[MachOp], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
+/// After `MovRI cret, THE_NON_VALUE`, follows at most one tail-merged `Jmp`
+/// (forward or backward) (`CUT-RAISE-PROP-CHAIN`).
+fn prop_ops(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
     let m = past_labels(ops, nblocks, at);
     if m >= ops.len() || !is_mov_value(&ops[m], cret, TERM_THE_NON_VALUE) {
         return false;
     }
-    let e = past_labels(ops, nblocks, m + 1);
+    let e0 = past_labels(ops, nblocks, m + 1);
+    if e0 >= ops.len() {
+        return false;
+    }
+    let jl = jmp_target(&ops[e0]);
+    let e = if jl != NONE {
+        let tgt = if (jl as usize) < labels.len() { labels[jl as usize] } else { NOPOS };
+        if tgt == NOPOS || tgt == e0 || tgt >= ops.len() {
+            return false;
+        }
+        past_labels(ops, nblocks, tgt + 1)
+    } else {
+        e0
+    };
     if frame == 0 {
         return e < ops.len() && is_ret(&ops[e]);
     }
@@ -4084,6 +4118,23 @@ mod tests {
         assert_eq!(run(jmp(1), more), Err(ERR_RAISE_TAIL));
         // The block leaving another frame.
         assert_eq!(run(jmp(1), alloc::vec![nv.clone(), MachOp::FrameExit { frame: 32 }, MachOp::Ret]), Err(ERR_RAISE_TAIL));
+        // Tail-merged propagation block: one forward `Jmp` after `MovRI cret, NV` is accepted.
+        let merged = alloc::vec![nv.clone(), MachOp::Jmp { label: 3 }, MachOp::Trap, MachOp::Label(3), exit.clone(), MachOp::Ret];
+        assert_eq!(run(jmp(1), merged), Ok(()));
+        // Two `Jmp`s (chain longer than one hop) are refused.
+        let two_jmps = alloc::vec![nv.clone(), MachOp::Jmp { label: 3 }, MachOp::Label(3), MachOp::Jmp { label: 4 }, MachOp::Label(4), exit.clone(), MachOp::Ret];
+        assert_eq!(run(jmp(1), two_jmps), Err(ERR_RAISE_TAIL));
+        // A `Jmp` before `MovRI cret, NV` is refused.
+        let early_jmp = alloc::vec![MachOp::Jmp { label: 3 }, MachOp::Label(3), nv.clone(), exit.clone(), MachOp::Ret];
+        assert_eq!(run(jmp(1), early_jmp), Err(ERR_RAISE_TAIL));
+        // A backward `Jmp` to an earlier shared `FrameExit; Ret` is also accepted (one hop only).
+        let back_ops = alloc::vec![MachOp::FrameEnter { frame: 16 }, raise.clone(), MachOp::Jmp { label: 1 }, MachOp::Label(3), exit.clone(), MachOp::Ret, MachOp::Label(1), nv.clone(), MachOp::Jmp { label: 3 }];
+        let mut ar_b = Arena::new();
+        assert_eq!(produce(&mut ar_b, &mf(back_ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]), Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ()), Ok(()));
+        // A self-loop `Jmp` is refused.
+        let self_ops = alloc::vec![MachOp::FrameEnter { frame: 16 }, raise.clone(), MachOp::Jmp { label: 1 }, MachOp::Label(1), nv.clone(), MachOp::Label(3), MachOp::Jmp { label: 3 }];
+        let mut ar_s = Arena::new();
+        assert_eq!(produce(&mut ar_s, &mf(self_ops, 16, 1, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }]), Target::LinuxX86_64, 1, &[(0, 1)], &[]).map(|_| ()), Err(ERR_RAISE_TAIL));
     }
 
     #[test]

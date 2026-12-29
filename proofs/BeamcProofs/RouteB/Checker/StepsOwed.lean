@@ -314,7 +314,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (CF : ∀ g, g < P.nfun → P.prog.funcs[g]? = some (P.W g).mf.ops.val ∧
       PropCodeOf.CodeFacts P.arch P.prog g (P.W g).p0 (P.W g).mf)
     (regs : ∀ g, g < P.nfun → StubStays.RegsAre P.arch (P.W g).p0)
-    (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ ops.length + 3 → n ∈ P.ulens)
+    (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ 4 * ops.length + 3 → n ∈ P.ulens)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
         s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyFun) :

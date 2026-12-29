@@ -110,6 +110,6 @@ theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Pr
   · obtain ⟨l, imm, K, o1, hz⟩ := chk
     obtain ⟨code', F⟩ := codeFacts_of st L A hg
     obtain ⟨pcs, h1, h2, h3, h4⟩ := code_of_check F K o1 (.inr hz)
-    exact ⟨_, pcs, code', U g _ _ code' h2.1 h1, h2, h3, h4, _, imm, o1, hz⟩
+    exact ⟨_, pcs, code', U g _ _ code' h2.1 (by omega), h2, h3, h4, _, imm, o1, hz⟩
 
 end BeamcProofs.Top.CutPrim

@@ -74,7 +74,7 @@ theorem raise_code (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Prog
     {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
     {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
     {n : U32} (hop : c.op = .CallRt .Raise n) :
-    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat) (l : U32), pcs.length ≤ ops.length + 3 ∧
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat) (l : U32), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
         (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
@@ -104,7 +104,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
     (hop : E.prog.opAt g pc = some (.CallFunc f n))
     (own : f.val = 2 ^ 32 - 5 → ¬ LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc) :
     NtIn nt f.val ∨ ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), E.prog.funcs[g]? = some ops ∧
-      pcs.length ≤ ops.length + 3 ∧ PropCode E.arch E.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
+      pcs.length ≤ 3 * ops.length + 3 ∧ PropCode E.arch E.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
       ((f.val = 2 ^ 32 - 5 ∧ (∀ c l, ops[pc + 1]? ≠ some (.Jcc c l)) ∧
           ∀ r imm, ops[pc + 1]? ≠ some (.CmpRI r imm)) ∨
         ((∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧ Loads ops pcs 0 ∧
@@ -122,7 +122,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
   -- the producer's check
   have checked : (∃ l, CheckAt (W g).p0 (W g).mf q l) →
       ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), E.prog.funcs[g]? = some ops ∧
-      pcs.length ≤ ops.length + 3 ∧ PropCode E.arch E.prog g ops pcs ∧ pcs[0]? = some (q.val + 1) ∧
+      pcs.length ≤ 3 * ops.length + 3 ∧ PropCode E.arch E.prog g ops pcs ∧ pcs[0]? = some (q.val + 1) ∧
       ((f.val = 2 ^ 32 - 5 ∧ (∀ c l, ops[q.val + 1]? ≠ some (.Jcc c l)) ∧
           ∀ r imm, ops[q.val + 1]? ≠ some (.CmpRI r imm)) ∨
         ((∃ (q' : Usize) (l : U32), q'.val = q.val ∧ CheckAt (W g).p0 (W g).mf q' l) ∧ Loads ops pcs 0 ∧
@@ -216,7 +216,7 @@ theorem call_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     NtIn nt f.val ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
       ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
-        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ ops.length + 3 ∧
+        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
           PropSite (wprog E p t mach'.functions.val.length D W rd).arch
             (wprog E p t mach'.functions.val.length D W rd).prog L' fr := by
   rw [thunkOf_eq rd L] at hf
@@ -238,7 +238,7 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
     (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallInd r n)) :
     (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
       ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
-        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ ops.length + 3 ∧
+        ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
           PropSite (wprog E p t mach'.functions.val.length D W rd).arch
             (wprog E p t mach'.functions.val.length D W rd).prog L' fr := by
   obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
@@ -267,7 +267,7 @@ theorem bif_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
     {f n : U32} (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallFunc f n))
     (hf : (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f.val = some .bifDirect)
     (own : ¬ LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc) :
-    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
         (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
@@ -295,7 +295,7 @@ theorem resolver_code (h : certcheck_mach.path_check.check_program_cut low .Linu
     {f n : U32} (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallFunc f n))
     (hf : (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f.val = some .applyMfaPacked) :
     (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
-      ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+      ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
         (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
         PropCode (wprog E p t mach'.functions.val.length D W rd).arch
           (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
@@ -320,7 +320,7 @@ theorem send_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) {g pc : Nat}
     {n : U32} (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallRt .Send n)) :
     (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
-      ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+      ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
         (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
         PropCode (wprog E p t mach'.functions.val.length D W rd).arch
           (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧

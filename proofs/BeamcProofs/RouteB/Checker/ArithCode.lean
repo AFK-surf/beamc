@@ -298,6 +298,72 @@ theorem window_op {cret : U8} {k q : Nat} {l : U32} (w : ArithWindow ops cret k 
   · obtain rfl : i = q := by omega
     exact ⟨_, hjcc, .inr (.inr (.inr ⟨_, rfl⟩))⟩
 
+/-- **The check and a propagation `PropCode`**: `CmpRI r, NV` at `b`, `Jcc Eq l` after it, `l` at `lp`,
+`bpcs` a `PropCode` starting at `lp` that loads the non-value. -/
+theorem win_check_pc {b lp : Nat} {bpcs : List Nat} {r : U8} {imm : I32} {l : U32}
+    (hcmp : ops[b]? = some (.CmpRI r imm))
+    (himm : imm.bv.signExtend 64 = MachEv.theNonValue) (hjcc : ops[b + 1]? = some (.Jcc .Eq l)) (hl : LabelAt ops l lp)
+    (hu : ∀ k', LabelAt ops l k' → k' = lp) (pc : PropCode arch prog g ops bpcs) (h0 : bpcs[0]? = some lp)
+    (lt : Loads ops bpcs 0) :
+    Win arch prog g ops b (bpcs.length + 2) r.val := by
+  have nj : ∀ c l', ops[lp]? ≠ some (.Jcc c l') := fun c l' h => by rw [hl] at h; cases h
+  have nc : ∀ r' imm', ops[lp]? ≠ some (.CmpRI r' imm') := fun r' imm' h => by rw [hl] at h; cases h
+  have c1 : RunCode arch prog g ops ((b + 1) :: bpcs) := by
+    refine runCode_cons pc.run h0 (.inl (.jcc hjcc hl hu)) (fun l' h => absurd h (nj _ l')) (fun op h hw => ?_)
+      (fun r' v h => ?_) (fun op h hm => ?_) (fun d h => ?_) (fun d h => ?_)
+      (fun _ _ f _ hx => by rw [hjcc] at hx; cases hx)
+    · exfalso
+      have hlab : ops[lp]? = some (.Label l) := hl
+      rw [hlab] at h
+      cases h
+      exact hw
+    · obtain ⟨-, a, imm', h, -⟩ := pc.carries_zero h0 h
+      exact absurd h (nc a imm')
+    · rw [hjcc] at h
+      cases h
+      exact hm.elim
+    · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> (rw [hjcc] at h; cases h)
+    · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> (rw [hjcc] at h; cases h)
+  have nwin : ∀ op, ops[b + 1]? = some op → ¬ IsWin op := by
+    intro op h
+    rw [hjcc] at h
+    cases h
+    exact id
+  have c2 : RunCode arch prog g ops (b :: (b + 1) :: bpcs) := by
+    refine runCode_cons c1 rfl (.inr ⟨_, hcmp, .check himm, rfl⟩) (fun _ _ => ⟨_, _, hcmp⟩)
+      (fun op h hw => absurd hw (nwin op h)) (fun r' v h => ?_) (fun op h hm => ?_) (fun d h => ?_) (fun d h => ?_)
+      (fun _ _ f _ hx => by rw [hcmp] at hx; cases hx)
+    · obtain ⟨p, op, h1, h2, h3⟩ := h.isWin
+      cases Option.some.inj h1
+      exact absurd h3 (nwin op h2)
+    · rw [hcmp] at h
+      cases h
+      exact hm.elim
+    · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> (rw [hcmp] at h; cases h)
+    · rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> (rw [hcmp] at h; cases h)
+  refine ⟨_, c2, rfl, by simp only [List.length_cons], ?_, fun l' h => (by rw [hcmp] at h; cases h),
+    fun r' v h => ?_⟩
+  · obtain ⟨n, hn, -, d', im', h⟩ := loads_cons (a := b) (loads_cons (a := b + 1) lt)
+    exact ⟨n, hn, Nat.zero_le _, d', im', h⟩
+  · generalize hz : (0 : Nat) = z at h
+    cases h with
+    | cmp h1 h2 =>
+      subst hz
+      cases Option.some.inj h1
+      rw [hcmp] at h2
+      cases h2
+      exact ⟨rfl, himm⟩
+    | move h1 h2 _ =>
+      subst hz
+      cases Option.some.inj h1
+      rw [hcmp] at h2
+      cases h2
+    | load h1 h2 _ =>
+      subst hz
+      cases Option.some.inj h1
+      rw [hcmp] at h2
+      cases h2
+
 /-- **The code after an arithmetic call at `k`** whose window the producer took, with the check at `q` and the propagation
 block at `l`: the check reads the answer. `free`: the window writes no heap register. -/
 theorem arith_code {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -306,32 +372,18 @@ theorem arith_code {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
     (free : ∀ i, k < i → i < q → ∀ d : U8, ((∃ s, mf.ops.val[i]? = some (.MovRR d s)) ∨
       ∃ b o, mf.ops.val[i]? = some (.Load d b o)) →
       d.val ≠ arch.heapReg ∧ d.val ≠ arch.spReg ∧ (d.val ∈ arch.csrs → d.val ∈ prog.saved arch g)) :
-    ∃ pcs : List Nat, pcs.length ≤ mf.ops.val.length + 3 ∧ RunCode arch prog g mf.ops.val pcs ∧
+    ∃ pcs : List Nat, pcs.length ≤ 4 * mf.ops.val.length + 3 ∧ RunCode arch prog g mf.ops.val pcs ∧
       pcs[0]? = some (k + 1) ∧ (∀ l, mf.ops.val[k + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ r v, Carries mf.ops.val pcs 0 r v → r = arch.retReg ∧ v = MachEv.theNonValue := by
   have wop := fun i => window_op w (i := i)
   obtain ⟨i0, r, imm, start, hle, loads, hcmp, conv, hjcc⟩ := w
-  obtain ⟨lp, i2, hl, hle2, hret, blk, once, m, d, im, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, hjcc⟩)) hprop
+  obtain ⟨lp, bpcs, hl, hblen, hpc, hb0, hld, -⟩ := block_of F (F.jump _ l (.inr ⟨_, hjcc⟩)) hprop
   have hq := (List.getElem?_eq_some_iff.mp hjcc).1
-  have h2 := (List.getElem?_eq_some_iff.mp hret).1
-  -- the block and the window have no op in common
-  have hdis : q < lp ∨ i2 < k + 1 := by
-    by_contra h
-    obtain ⟨op, ho, hc⟩ := wop (max (k + 1) lp) (by omega) (by omega)
-    rcases Nat.lt_or_ge (max (k + 1) lp) i2 with h3 | h3
-    · obtain ⟨op', ho', hb⟩ := blk _ (by omega) h3
-      rw [ho] at ho'
-      cases ho'
-      rcases hc with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;>
-        rcases hb with ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h, -⟩ <;> cases h
-    · rw [show max (k + 1) lp = i2 by omega, hret] at ho
-      cases ho
-      rcases hc with ⟨_, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-  have w0 : Win arch prog g mf.ops.val (q - 1) (i2 + 1 - lp + 2) r.val :=
-    win_check hcmp (window_imm conv) (by rw [show q - 1 + 1 = q by omega]; exact hjcc) hl
-      (fun k' h' => F.uniq l _ _ h' hl) hle2 blk hret once ⟨m, d, im, hm1, hm2, hm⟩
+  have w0 : Win arch prog g mf.ops.val (q - 1) (bpcs.length + 2) r.val :=
+    win_check_pc hcmp (window_imm conv) (by rw [show q - 1 + 1 = q by omega]; exact hjcc) hl
+      (fun k' h' => F.uniq l _ _ h' hl) hpc hb0 hld
   -- the reloads, backwards
-  have w1 : ∀ t, i0 + t ≤ q - 1 → Win arch prog g mf.ops.val (q - 1 - t) (i2 + 1 - lp + 2 + t) r.val := by
+  have w1 : ∀ t, i0 + t ≤ q - 1 → Win arch prog g mf.ops.val (q - 1 - t) (bpcs.length + 2 + t) r.val := by
     intro t
     induction t with
     | zero => exact fun _ => w0
@@ -343,7 +395,7 @@ theorem arith_code {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
       exact h.load ho (fun e => hne (UScalar.eq_of_val_eq e)) (free _ (by omega) (by omega) d' (.inr ⟨b, o, ho⟩))
   have w2 := w1 (q - 1 - i0) (by omega)
   rw [show q - 1 - (q - 1 - i0) = i0 by omega] at w2
-  obtain ⟨n, hn, pcs, hc, h0, hlen, -, hj, hr⟩ : ∃ n, n ≤ mf.ops.val.length + 3 ∧
+  obtain ⟨n, hn, pcs, hc, h0, hlen, -, hj, hr⟩ : ∃ n, n ≤ 4 * mf.ops.val.length + 3 ∧
       Win arch prog g mf.ops.val (k + 1) n p.ri.cret.val := by
     rcases start with ⟨rfl, rfl⟩ | ⟨rfl, hmv⟩
     · exact ⟨_, by omega, w2⟩

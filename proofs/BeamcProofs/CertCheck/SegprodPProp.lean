@@ -45,23 +45,44 @@ theorem ncl_opAt {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
   exact ⟨x, opAt_of hf hx⟩
 
 /-- **The propagation block in the program**: after label position `lp`, `MovRI cret,
-THE_NON_VALUE` at `i0`, the function's `FrameExit f` at `i1` (framed) and `Ret` at `i2`, every
-other op between `lp` and `i2` a label. -/
+THE_NON_VALUE` at `i0`, optionally one tail-merged `Jmp`, the function's `FrameExit f` at `i1`
+(framed) and `Ret` at `i2`, every other op in the segments a label. -/
 theorem propBlock_opAt {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {f lp : Nat} (hf : prog.funcs[f]? = some mf.ops.val) (pb : PropBlock p mf lp) :
-    ∃ i0 i2, lp < i0 ∧ i0 < i2 ∧
+    ∃ i0 i2, lp < i0 ∧
       prog.opAt f i0 = some (.MovRI p.ri.cret BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE) ∧
       prog.opAt f i2 = some .Ret ∧
       (∀ j, lp < j → j < i0 → ∃ x, prog.opAt f j = some (.Label x)) ∧
-      ((p.frame = none ∧ ∀ j, i0 < j → j < i2 → ∃ x, prog.opAt f j = some (.Label x)) ∨
-        ∃ fr i1, p.frame = some fr ∧ i0 < i1 ∧ i1 < i2 ∧ prog.opAt f i1 = some (.FrameExit fr) ∧
-          (∀ j, i0 < j → j < i1 → ∃ x, prog.opAt f j = some (.Label x)) ∧
-          (∀ j, i1 < j → j < i2 → ∃ x, prog.opAt f j = some (.Label x))) := by
-  obtain ⟨i0, i2, a0, a2, h0, n0, h2, rest⟩ := pb
-  refine ⟨i0, i2, a0, a2, opAt_of hf h0, opAt_of hf h2, ncl_opAt hf n0, ?_⟩
-  rcases rest with ⟨fn, n⟩ | ⟨fr, i1, hfr, b1, b2, h1, n1, n2⟩
-  · exact .inl ⟨fn, ncl_opAt hf n⟩
-  · exact .inr ⟨fr, i1, hfr, b1, b2, opAt_of hf h1, ncl_opAt hf n1, ncl_opAt hf n2⟩
+      ((p.frame = none ∧ ∃ hp,
+          (if hp = true then ∃ j l tgt, i0 < j ∧ prog.opAt f j = some (beamc_core.mach.MachOp.Jmp l) ∧
+              (∀ k, i0 < k → k < j → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) ∧
+              (∀ k, tgt < k → k < i2 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))
+            else i0 < i2 ∧ ∀ k, i0 < k → k < i2 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))) ∨
+        ∃ fr i1 h1 h2, p.frame = some fr ∧ (h1 && h2) = false ∧
+          prog.opAt f i1 = some (beamc_core.mach.MachOp.FrameExit fr) ∧
+          (if h1 = true then ∃ j l tgt, i0 < j ∧ prog.opAt f j = some (beamc_core.mach.MachOp.Jmp l) ∧
+              (∀ k, i0 < k → k < j → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) ∧
+              (∀ k, tgt < k → k < i1 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))
+            else i0 < i1 ∧ ∀ k, i0 < k → k < i1 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) ∧
+          (if h2 = true then ∃ j l tgt, i1 < j ∧ prog.opAt f j = some (beamc_core.mach.MachOp.Jmp l) ∧
+              (∀ k, i1 < k → k < j → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) ∧
+              (∀ k, tgt < k → k < i2 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))
+            else i1 < i2 ∧ ∀ k, i1 < k → k < i2 → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))) := by
+  have segOp : ∀ {a b : Nat} {hp : Bool}, BeamcProofs.CertCheck.SegprodSound.PropSeg p mf a b hp →
+      (if hp = true then ∃ j l tgt, a < j ∧ prog.opAt f j = some (beamc_core.mach.MachOp.Jmp l) ∧
+          (∀ k, a < k → k < j → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) ∧
+          (∀ k, tgt < k → k < b → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x))
+        else a < b ∧ ∀ k, a < k → k < b → ∃ x, prog.opAt f k = some (beamc_core.mach.MachOp.Label x)) := by
+    intro a b hp s
+    cases hp
+    · exact ⟨s.1, ncl_opAt hf s.2⟩
+    · obtain ⟨j, l, tgt, h1, -, h3, -, -, -, -, -, n1, n2⟩ := s
+      exact ⟨j, l, tgt.val, h1, opAt_of hf h3, ncl_opAt hf n1, ncl_opAt hf n2⟩
+  obtain ⟨i0, i2, a0, h0, n0, h2, rest⟩ := pb
+  refine ⟨i0, i2, a0, opAt_of hf h0, opAt_of hf h2, ncl_opAt hf n0, ?_⟩
+  rcases rest with ⟨fn, hp, s⟩ | ⟨fr, i1, h1, h2, hfr, hh, hfe, s1, s2⟩
+  · exact .inl ⟨fn, hp, segOp s⟩
+  · exact .inr ⟨fr, i1, h1, h2, hfr, hh, opAt_of hf hfe, segOp s1, segOp s2⟩
 
 /-- `n` `MachEv` steps in a row and their trace. -/
 inductive StepsN (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) :

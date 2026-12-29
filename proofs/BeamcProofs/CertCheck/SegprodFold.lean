@@ -106,11 +106,11 @@ theorem propBlock_mk (a0 a1 a2 a3 : alloc.vec.Vec U8) (a4 a5 a6 a7 a8 a9 a10 a11
       mach_verify.segprod.prop_block
         ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩
         mf l := by
-  have b : ∀ c1 s i, mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
-      lp co fr st' en' re' rp' lc' eb' mf c1 s i =
+  have b : ∀ c1 s i hp, mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
+      lp co fr st' en' re' rp' lc' eb' mf c1 s i hp =
       mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
-        lp co fr st en re rp lc eb mf c1 s i := by
-    intro c1 s i
+        lp co fr st en re rp lc eb mf c1 s i hp := by
+    intro c1 s i hp
     have e := fun (x : U32) => cutOf_congr
       (p := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩)
       (p' := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp',

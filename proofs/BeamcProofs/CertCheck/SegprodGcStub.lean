@@ -3057,7 +3057,7 @@ namespace BeamcProofs.CertCheck.SegprodTrace
 
 open BeamcCore.CertCheck
 
-/-- **The propagation block is no cold stub**: the stub scan meets its `FrameExit` or `Ret` before any runtime call. -/
+/-- **The propagation block is no cold stub**: the stub scan meets its `Jmp`, `FrameExit` or `Ret` before any runtime call. -/
 theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {l : U32} (h : mach_verify.segprod.prop_block p mf l = ok true)
     {o : Option mach_verify.segprod.Stub} (ho : mach_verify.segprod.stub_at p mf l = ok o) : o = none := by
   cases o with
@@ -3066,50 +3066,68 @@ theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     exfalso
     obtain ⟨pos0, h0, -, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
       SegprodGcStub.stub_at_spec ho
-    obtain ⟨lp, h1, -, a, z, ha, haz, opa, na, opz, tail⟩ := SegprodSound.prop_block_spec h
+    obtain ⟨lp, h1, -, a, z, ha, opa, na, opz, tail⟩ := SegprodSound.prop_block_spec h
     rw [h0] at h1
     cases h1
-    -- the ops of the block
-    have shape : ∀ j, pos0.val < j → j ≤ z →
-        (j < z ∧ ((∃ x, mf.ops.val[j]? = some (.Label x)) ∨ ∃ d v, mf.ops.val[j]? = some (.MovRI d v))) ∨
-          (∃ f, mf.ops.val[j]? = some (.FrameExit f)) ∨ mf.ops.val[j]? = some .Ret := by
-      intro j h1 h2
-      rcases Nat.lt_trichotomy j a with h | rfl | h
-      · obtain ⟨x, hx, -⟩ := na j h1 h
-        exact .inl ⟨by omega, .inl ⟨x, hx⟩⟩
-      · exact .inl ⟨haz, .inr ⟨_, _, opa⟩⟩
-      rcases Nat.lt_or_eq_of_le h2 with h3 | rfl
-      swap
-      · exact .inr (.inr opz)
-      rcases tail with ⟨-, n⟩ | ⟨f, b, -, -, -, opb, n1, n2⟩
-      · obtain ⟨x, hx, -⟩ := n j h h3
-        exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
-      · rcases Nat.lt_trichotomy j b with h4 | rfl | h4
-        · obtain ⟨x, hx, -⟩ := n1 j h h4
+    -- The first contiguous segment from `pos0` ends at a `Jmp`, `FrameExit`, or `Ret`.
+    obtain ⟨endPos, hae, shape⟩ : ∃ endPos, a < endPos ∧
+        ∀ j, pos0.val < j → j ≤ endPos →
+          (j < endPos ∧ ((∃ x, mf.ops.val[j]? = some (.Label x)) ∨ ∃ d v, mf.ops.val[j]? = some (.MovRI d v))) ∨
+            (∃ l', mf.ops.val[j]? = some (.Jmp l')) ∨
+            (∃ f, mf.ops.val[j]? = some (.FrameExit f)) ∨ mf.ops.val[j]? = some .Ret := by
+      have fromSeg : ∀ {b : Nat} {hp : Bool}, SegprodSound.PropSeg p mf a b hp →
+          (∃ j l', a < j ∧ mf.ops.val[j]? = some (.Jmp l') ∧ SegprodSound.NCL p mf a j) ∨
+          (a < b ∧ SegprodSound.NCL p mf a b) := by
+        intro b hp s
+        cases hp
+        · exact .inr s
+        · obtain ⟨j, l', -, h1', -, h3', -, -, -, -, -, n1, -⟩ := s
+          exact .inl ⟨j, l', h1', h3', n1⟩
+      have mk : ∀ {endPos : Nat}, a < endPos → SegprodSound.NCL p mf a endPos →
+          ((∃ l', mf.ops.val[endPos]? = some (.Jmp l')) ∨
+            (∃ f, mf.ops.val[endPos]? = some (.FrameExit f)) ∨ mf.ops.val[endPos]? = some .Ret) →
+          ∃ e, a < e ∧ ∀ j, pos0.val < j → j ≤ e →
+            (j < e ∧ ((∃ x, mf.ops.val[j]? = some (.Label x)) ∨ ∃ d v, mf.ops.val[j]? = some (.MovRI d v))) ∨
+              (∃ l', mf.ops.val[j]? = some (.Jmp l')) ∨
+              (∃ f, mf.ops.val[j]? = some (.FrameExit f)) ∨ mf.ops.val[j]? = some .Ret := by
+        intro endPos hlt n1 hend
+        refine ⟨endPos, hlt, fun j h1 h2 => ?_⟩
+        rcases Nat.lt_trichotomy j a with h' | rfl | h'
+        · obtain ⟨x, hx, -⟩ := na j h1 h'
+          exact .inl ⟨by omega, .inl ⟨x, hx⟩⟩
+        · exact .inl ⟨hlt, .inr ⟨_, _, opa⟩⟩
+        rcases Nat.lt_or_eq_of_le h2 with h3 | rfl
+        · obtain ⟨x, hx, -⟩ := n1 j h' h3
           exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
-        · exact .inr (.inl ⟨f, opb⟩)
-        · obtain ⟨x, hx, -⟩ := n2 j h4 h3
-          exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
+        · exact .inr hend
+      rcases tail with ⟨-, hp, s⟩ | ⟨f, b, h1', -, -, -, hfe, s1, -⟩
+      · rcases fromSeg s with ⟨j, l', hlt, hjp, n1⟩ | ⟨hlt, n1⟩
+        · exact mk hlt n1 (.inl ⟨l', hjp⟩)
+        · exact mk hlt n1 (.inr (.inr opz))
+      · rcases fromSeg s1 with ⟨j, l', hlt, hjp, n1⟩ | ⟨hlt, n1⟩
+        · exact mk hlt n1 (.inl ⟨l', hjp⟩)
+        · exact mk hlt n1 (.inr (.inl ⟨f, hfe⟩))
     -- the scan stays in it, before its call
-    have inv : sc.back = opt_verify.seg.NONE ∧ pos0.val < sc.i.val ∧ sc.i.val ≤ z := by
+    have inv : sc.back = opt_verify.seg.NONE ∧ sc.called = false ∧ pos0.val < sc.i.val ∧ sc.i.val ≤ endPos := by
       clear hb
       induction run with
       | refl =>
         have := BeamcProofs.Ssa.add1_ok _ _ hi0
-        refine ⟨rfl, ?_, ?_⟩
+        refine ⟨rfl, rfl, ?_, ?_⟩
         · show pos0.val < i0.val
           omega
-        · show i0.val ≤ z
+        · show i0.val ≤ endPos
           omega
       | @tail s1 s2 _ st ih =>
-        obtain ⟨hb1, lo, hi⟩ := ih
+        obtain ⟨hb1, hc1, lo, hi⟩ := ih
         obtain ⟨-, op, hop, hs⟩ := st
-        rcases shape _ lo hi with ⟨hlt, ⟨x, hx⟩ | ⟨d, v, hx⟩⟩ | ⟨f, hx⟩ | hx <;>
+        rcases shape _ lo hi with ⟨hlt, ⟨x, hx⟩ | ⟨d, v, hx⟩⟩ | ⟨l', hx⟩ | ⟨f, hx⟩ | hx <;>
           (rw [hop] at hx; cases hx)
         · obtain ⟨-, kp, hi', -⟩ := hs
-          exact ⟨kp.back.trans hb1, by omega, by omega⟩
-        · obtain ⟨-, -, -, -, -, -, -, -, hb2, -, -, hi', -⟩ := hs
-          exact ⟨hb2.trans hb1, by omega, by omega⟩
+          exact ⟨kp.back.trans hb1, kp.called.trans hc1, by omega, by omega⟩
+        · obtain ⟨-, -, -, -, hc2, -, -, -, hb2, -, -, hi', -⟩ := hs
+          exact ⟨hb2.trans hb1, hc2.trans hc1, by omega, by omega⟩
+        · exact absurd (hs.1.symm.trans hc1) (by decide)
         · exact hs.elim
         · exact hs.elim
     exact hne (hb.symm.trans inv.1)
