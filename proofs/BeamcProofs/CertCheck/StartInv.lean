@@ -819,6 +819,9 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     (hC : CutContract X entryCsr pin c σs σt)
     (stat : ∀ Es : BeamcProofs.SsaSym.Env, BeamcProofs.SsaSym.EnvTyped X.f Es →
       Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
+    (mean : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
+      BeamcProofs.CertCheck.StartWords.SimpleMean x.2)
+    (facts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = [])
     (smSound : ∀ ci ar0 w0 w1 ar3 ar4 st stM env rd lits (Es : BeamcProofs.SsaSym.Env),
       ci.val = c →
       StartRun X.f X.cert X.abi X.bifs c ar0 w0 w1 ar3 st env rd lits →
@@ -872,7 +875,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       simp [BeamcProofs.SsaSym.Ext.absArena, hw3, BeamcProofs.SsaSym.Ext.absNode]] at hd
     exact hd
   have hne_pairs := pairs_ne_none_of_accepted hacc hpx
-  obtain ⟨alP, nP, hout, hal_eq⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec hsp hne_pairs
+  obtain ⟨alP, nP, hout, hal_pref⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec_prefix hsp hne_pairs
   have hEsC := hC.2.2.2.2.2.2.2.2.2 ar0 w0 w1 ar3 st env rd lits (hci ▸ hsr) fa3
   obtain ⟨_, EsC, _, _, _, _, _, _, hET, hEL, hSN, -⟩ := hEsC
   have S := stat EsC hET hEL hSN
@@ -882,7 +885,40 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
       (∀ p ∈ sp.val, p.at = ssa_sym.sym.NONE → ∀ x, valOf p.obj.val = some x →
         ∃ y, BeamcProofs.CertCheck.ApplySrcProjs.ProjShape p x y ∧ valOf p.dst.val = some y) := by
     by_cases hnone_ex : ∃ p ∈ sp.val, p.at = ssa_sym.sym.NONE
-    · sorry
+    · have hRegTerm : ∀ w v x, w ∈ st.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
+          E'.valNode w.val = some (.Term, x) →
+          v ≠ ssa_sym.sym.NONE → ¬ BeamcProofs.SsaSym.Ext.RawId X.f v →
+          σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x := by
+        intro w v x hwm hw4 hvn hne hnr
+        have hsr' := hsr
+        obtain ⟨hc_lt, _, _, _, _, _, _, _, _, _, _, v14, _, _,
+          _, _, _, _, _, _, _, _, _, henv_res, hv14_res, hmr_res, _⟩ := hsr'
+        have hsw := (BeamcProofs.CertCheck.StartWords.startRun_words hc_lt (mean c hc_lt)
+          (fun hi => facts c hi) hsr).1
+        obtain ⟨l, lane, u, hmem_loc, hty_u, har3_node⟩ := hsw.terms w hwm
+        have hov_eq : u = v := by
+          have hsub := BeamcProofs.CertCheck.AddSound.prefix_getElem? g34.1 (har3_node fa3.2.2.1)
+          rw [hw4] at hsub; cases hsub; rfl
+        subst hov_eq
+        have hu_lt : u.val < X.f.val_types.val.length := (List.getElem?_eq_some_iff.mp hty_u).1
+        have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
+          rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
+        have hrd_u : rd.val[u.val]? = some true :=
+          BeamcProofs.CertCheck.StartReadsOf.mark_readable_marks (mean c hc_lt) hlen_v14
+            hmr_res l lane u hmem_loc hu_lt hne
+        have henv_u : env.val[u.val]? = some ssa_sym.sym.NONE := by
+          have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+            (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+          rw [henv_res] at spec
+          have content : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+            simpa [List.resize] using (WP.spec_ok env).mp spec
+          rw [content, List.getElem?_replicate, ite_eq_left hu_lt]
+        have hreg := hEnvEs.2.1 u (by simp [BeamcProofs.SsaSym.Ext.envOf, BeamcProofs.CertCheck.CutWalk.startP, henv_u])
+          (by simp [BeamcProofs.CertCheck.CutWalk.startP, hrd_u])
+        have hraw_eq := hreg.1 hnr
+        rw [hraw_eq]
+        exact hValEs w u x hwm hw4 hvn
+      sorry
     · exact ⟨Es.val, hValEs, fun p hp hnone => absurd ⟨p, hp, hnone⟩ hnone_ex⟩
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   have hTermsM : stM.terms = st.terms := by
@@ -972,6 +1008,9 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped X.f (pw pi ar0 w0))
     (stat : ∀ Es : BeamcProofs.SsaSym.Env, BeamcProofs.SsaSym.EnvTyped X.f Es →
       Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
+    (mean : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
+      BeamcProofs.CertCheck.StartWords.SimpleMean x.2)
+    (facts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = [])
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
       TgtAt X pi ci ar0 w0 0 y psT lits → TgtPc X W pin ci σt y)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads X c)
@@ -980,7 +1019,7 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
   inv0 hC R gcG (fun _ _ _ _ hpc hci hacc b hb => by
     rw [← hci]; exact srcStartBlock_of hpc hacc b hb) sd
     (startLift_of sd.mem pwAll) tpc reads pwT
-    (srcProjsStartOb_of hC stat (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1))
+    (srcProjsStartOb_of hC stat mean facts (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1))
     (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1)
 
 /-! ## General soundness of `src_must_facts` from `SafeFrom` and `RowsAt` -/

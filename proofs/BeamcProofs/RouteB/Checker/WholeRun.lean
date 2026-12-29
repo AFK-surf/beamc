@@ -111,7 +111,8 @@ theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have F := S.facts g hg
   have G := S.fn g hg
   have Sh := S.shared g hg
-  refine inv0_start h.1 R0 CutStepGlue.gcGrows st.side st.words st.typed F.stat (fun pi ci ar0 w0 y psT lits hci _ hy => ?_)
+  refine inv0_start h.1 R0 CutStepGlue.gcGrows st.side st.words st.typed F.stat G.edge.mean G.edge.facts
+    (fun pi ci ar0 w0 y psT lits hci _ hy => ?_)
     st.reads st.smSound
   have hs : ci.val < (P.X g).segs.val.length := by
     obtain ⟨-, -, hs, -⟩ := id hy
