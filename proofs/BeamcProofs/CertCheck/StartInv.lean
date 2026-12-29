@@ -1208,11 +1208,11 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
   | Prim _ _ _ _ => cases hpure_c
 
 /-- A `Jump` terminator steps deterministically from the end of block `b` to the start of `tgt`,
-writing each `tgt` parameter from its corresponding `args` register (via `foldl_write_regs`). -/
+writing each `tgt` parameter from its corresponding `args` register. -/
 private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCore.Opt.ssa.SsaBlock}
     {tgt : Std.U32} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {σ : State World}
     (rows : ∀ bi, bi < X.f.blocks.val.length →
-      BeamcProofs.Opt.Extracted.CoreToFullSsa.RowsAt X.names X.code X.m X.f X.base X.entry X.link bi)
+      BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link bi)
     (hb : X.f.blocks.val[b]? = some blk)
     (hterm : blk.term = .Jump tgt args)
     (htb : X.f.blocks.val[tgt.val]? = some tblk)
@@ -1230,7 +1230,29 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
         | some (_, av) => σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry av)
         | none => σ.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w) := by
   have hblt : b < X.f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb).1
-  obtain ⟨tail, hcode, htail⟩ := rowsAt_tail (rows b hblt) hb
+  obtain ⟨b', rws, hb', hblk, hcode_all⟩ := rows b hblt
+  rw [hb] at hb'; cases hb'
+  have htail_ex : ∃ tail,
+      (X.code.blocks X.m)[BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + blk.instrs.val.length]? = some tail ∧
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt X.f X.base X.entry blk.term X.link
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + blk.instrs.val.length) = some tail := by
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt at hblk
+    cases hbody : BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt X.names X.f X.base X.entry X.link
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.resumeEdge X.f X.base X.entry blk.term) blk.instrs.val with
+    | none => simp [hbody] at hblk
+    | some body =>
+      cases htail : BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt X.f X.base X.entry blk.term X.link
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + blk.instrs.val.length) with
+      | none => simp [hbody, htail] at hblk
+      | some tail =>
+        simp [hbody, htail] at hblk
+        subst hblk
+        have hlen_b : body.length = blk.instrs.val.length :=
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.bodyExt_length hbody
+        refine ⟨tail, hcode_all blk.instrs.val.length tail ?_, rfl⟩
+        rw [List.getElem?_append_right (by omega), hlen_b, Nat.sub_self]
+        rfl
+  obtain ⟨tail, hcode, htail⟩ := htail_ex
   simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, hterm,
     BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term,
     BeamcProofs.Opt.Extracted.CoreToFullSsa.edge, htb, hlen.symm, ite_true,
@@ -1280,6 +1302,40 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
         obtain ⟨v, hv, hq⟩ := h
         subst hq
         exact ⟨rfl, by simpa using hv⟩
+    have hfw : ∀ (pairs : List (Std.U32 × Std.U32)) (vs : List (Nat × FullVal))
+        (regs0 regs : RegFile) (w : Std.U32),
+        List.Forall₂ (fun (p : Std.U32 × Std.U32) (q : Nat × FullVal) =>
+          q.1 = BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.1 ∧
+          regs0 (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry p.2) = some q.2) pairs vs →
+        (vs.foldl (fun r (dst, val) => r.write dst val) regs) (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w) =
+          match pairs.reverse.find? (fun p => p.1 == w) with
+          | some (_, av) => regs0 (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry av)
+          | none => regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w) := by
+      intro pairs
+      induction pairs with
+      | nil =>
+        intro vs regs0 regs w h
+        cases h; rfl
+      | cons hd tl ih =>
+        intro vs regs0 regs w h
+        cases h with
+        | cons hp hrest =>
+          obtain ⟨hdst, hval⟩ := hp
+          subst hdst
+          simp only [List.foldl_cons, List.reverse_cons, List.find?_append]
+          rw [ih _ regs0 (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry hd.1) _) w hrest]
+          cases hf : tl.reverse.find? (fun p => p.1 == w) with
+          | some p => simp
+          | none =>
+            simp only [List.find?_cons, List.find?_nil]
+            by_cases hw : hd.1 = w
+            · subst hw
+              simp [RegFile.write, hval]
+            · have hne : (hd.1 == w) = false := by rw [beq_eq_false_iff_ne]; exact hw
+              have hsn : BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry hd.1 ≠
+                  BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry w :=
+                fun h => hw (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective X.entry h)
+              simp [hne, RegFile.write, hsn]
     refine ⟨tr_j, σ_j, hstep,
       by dsimp only [σ_j]; split_ifs <;> (simp [State.atPc, State.charge, State.withRegs]; exact hmod),
       by simp [σ_j, State.atPc],
@@ -1288,7 +1344,7 @@ private theorem jump_term_step {X : CutCtx World} {b : Nat} {blk tblk : BeamcCor
     have hσ_j_regs : σ_j.frame.regs = regs' := by
       dsimp only [σ_j]; split_ifs <;> simp [State.atPc, State.charge, State.withRegs]
     rw [hσ_j_regs]
-    exact foldl_write_regs (w := w) hfa
+    exact hfw _ vals σ.frame.regs σ.frame.regs w hfa
 
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
