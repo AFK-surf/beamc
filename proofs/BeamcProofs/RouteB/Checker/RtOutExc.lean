@@ -4219,8 +4219,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have he'_br0 : e' ∈ br0.val := by rw [hbr_eq] at he'; exact he'
               have hne_e : e' ≠ e := by
                 intro heq_e; subst heq_e
-                obtain ⟨_, _, _, _, -, -, -, hbars1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish htem
-                have hmem_ps1 : { step := step', op := op', imm := imm', args := args', results := _, epoch := st'.epoch } ∈ ps1'.bars.val := by
+                obtain ⟨_, _, res', _, -, -, -, hbars1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish htem
+                have hmem_ps1 : { step := step', op := op', imm := imm', args := args', results := res', epoch := st'.epoch } ∈ ps1'.bars.val := by
                   rw [hbars1]; exact List.mem_append_right _ (List.mem_singleton_self _)
                 have hmem_psT := hbu _ hmem_ps1
                 obtain ⟨_, _, crun⟩ := H.path.2.2.1
