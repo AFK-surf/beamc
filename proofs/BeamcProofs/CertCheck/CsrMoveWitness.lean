@@ -341,10 +341,10 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
     have : ep.val = 1 := by rw [hep, hep1]; rfl
     rw [this]; rfl
   · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, view, rfl,
-      ⟨rfl, hf.2.1, hf.2.2⟩, fun _ _ => rfl,
+      ⟨rfl, hf.2.1, hf.2.2⟩, (fun h => by cases h), fun _ _ => rfl,
       fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
       fun ad w hm => (by cases hm), fun _ _ _ h => h.mono le, fun b k w _ hw _ => ?_⟩, fun _ _ _ _ _ => rfl,
-      ⟨fun _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ => read_m1 _⟩, rfl, rfl⟩
+      ⟨fun _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ => read_m1 _⟩, (fun h => by cases h), rfl, rfl⟩
     exfalso
     have hb : b ∈ T.val := by
       have hm := BeamcProofs.CertCheck.Region.contains_mem hw.1
