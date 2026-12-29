@@ -115,7 +115,6 @@ theorem proj_word_lookup_mem {ws : Slice (U32 × U32)} {v w : U32}
     ?_ ?_ _ _ (Nat.le_refl _) h hne
   · intro i x' hi step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
-    dsimp only at step
     split at step
     · rename_i hgt
       peel_bind step as i1 with hi1
@@ -130,7 +129,6 @@ theorem proj_word_lookup_mem {ws : Slice (U32 × U32)} {v w : U32}
     · simp at step
   · intro i r _ step
     unfold certcheck_mach.path_check.proj_word_lookup_loop.body at step
-    dsimp only at step
     split at step
     · rename_i hgt
       peel_bind step as i1 with hi1
