@@ -807,7 +807,10 @@ private theorem srcProjsStartOb_of_valOf {X : CutCtx World} {entryCsr : Nat → 
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
-    {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World} :
+    {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
+    (hC : CutContract X entryCsr pin c σs σt)
+    (stat : ∀ Es : BeamcProofs.SsaSym.Env, BeamcProofs.SsaSym.EnvTyped X.f Es →
+      Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) :
     SrcProjsStartOb X entryCsr pin c cm ma σs σt := by
   intro pi ci ar0 w0 y psT lits w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al
     hci hacc ht hpc hpx hsr hal hpr htr hsm hbf hsp hasp hps0 fa4 fa4s Zn E' npin hco
@@ -821,13 +824,36 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
   have hTermsIn : ∀ t ∈ st.terms.val, t.val < ar4.nodes.val.length := fun t ht => by
     obtain ⟨u, hu, _⟩ := hst4 t ht
     exact (List.getElem?_eq_some_iff.mp hu).1
-  -- TODO: construct `valOf` from `src_walk_of_accepted` + `SrcProjSound.src_projs_none_spec`
+  have g34 : BeamcProofs.CertCheck.Walk.Grows ar3 ar4 :=
+    BeamcProofs.CertCheck.CutStartOb.paired_results_grow hpr
+  have fa3 : Facts ar3 :=
+    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g34.1, g34.2⟩ fa4
+  obtain ⟨Es, _, hvl⟩ := hEs
+  have hValEs : ∀ w v x, w ∈ st.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
+      E'.valNode w.val = some (.Term, x) → Es.val v.val = some x := by
+    intro w v x hwm hw4 hvn
+    have hlt3 : w.val < ar3.nodes.val.length :=
+      BeamcProofs.CertCheck.StartCoh.startRun_terms_in hsr w hwm
+    have hw3 : ar3.nodes.val[w.val]? = some (.Val v) := by
+      have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? g34.1
+        (List.getElem?_eq_getElem hlt3)
+      rw [hw4] at hp
+      exact (List.getElem?_eq_getElem hlt3).trans hp.symm
+    have hd := hvl w.val .Term x hlt3 hvn
+    simpa [BeamcProofs.SsaSym.denote, BeamcProofs.SsaSym.Ext.absArena, hw3] using hd
+  have hne_pairs := pairs_ne_none_of_accepted hacc hpx
+  obtain ⟨alP, nP, hout, hal_eq⟩ := BeamcProofs.CertCheck.SrcProjSound.src_projs_none_spec hsp hne_pairs
+  have hEsC := hC.2.2.2.2.2.2.2.2.2 ar0 w0 w1 ar3 st env rd lits (hci ▸ hsr) fa3
+  obtain ⟨_, EsC, _, _, _, _, _, _, hET, hEL, hSN, -⟩ := hEsC
+  have S := stat EsC hET hEL hSN
   have ⟨valOf, hVal, hProj⟩ : ∃ valOf : Nat → Option BeamcProofs.Spec.FullVal,
       (∀ w v x, w ∈ st.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
         E'.valNode w.val = some (.Term, x) → valOf v.val = some x) ∧
       (∀ p ∈ sp.val, p.at = ssa_sym.sym.NONE → ∀ x, valOf p.obj.val = some x →
         ∃ y, BeamcProofs.CertCheck.ApplySrcProjs.ProjShape p x y ∧ valOf p.dst.val = some y) := by
-    sorry
+    by_cases hnone_ex : ∃ p ∈ sp.val, p.at = ssa_sym.sym.NONE
+    · sorry
+    · exact ⟨Es.val, hValEs, fun p hp hnone => absurd ⟨p, hp, hnone⟩ hnone_ex⟩
   obtain ⟨npin', hmono, hco', hnf, hpw⟩ := srcProjsStartOb_of_valOf (valOf := valOf)
     hasp (by rw [hps0]) htags0 hsizes0 hpw0 fa4 fa4s hco hviewZ
     (fun a x hx => hfin a x (hviewLe.1 a x hx)) hHasMem
@@ -875,7 +901,7 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     Inv X entryCsr pin cm ma pw W c π 0 σs σt :=
   inv0 hC R gcG (fun _ _ _ _ hpc hci hacc b hb => by
     rw [← hci]; exact srcStartBlock_of hpc hacc b hb) sd
-    (startLift_of sd.mem pwAll) tpc reads pwT srcProjsStartOb_of
+    (startLift_of sd.mem pwAll) tpc reads pwT (srcProjsStartOb_of hC stat)
     (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1)
 
 /-! ## General soundness of `src_must_facts` from `SafeFrom` and `RowsAt` -/
