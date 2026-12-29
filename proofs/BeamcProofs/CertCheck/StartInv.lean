@@ -1420,12 +1420,11 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           · ok_inj h; simp at h
           · rename_i heq
             have hi4t : i4 = t := UScalar.eq_of_val_eq (by simpa using heq)
-            obtain ⟨⟨b2, ps3⟩, hbp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            cases b2
-            · simp only [Bool.false_eq_true, ↓reduceIte] at h
-              ok_inj h; simp at h
-            · simp only [↓reduceIte] at h
-              ok_inj h
+            peel_bind h as ⟨b2, ps3⟩ with hbp
+            change (ite _ _ _) = _ at h
+            rw [ite_eq_iff] at h
+            rcases h with ⟨_, h⟩ | ⟨-, h⟩
+            · ok_inj h
               obtain ⟨tblk, htb, hlen, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbp
               refine ⟨b, sb, t, a, tblk, arm, h.1.symm,
                 by rw [hbg]; exact List.getElem?_eq_getElem hbi,
@@ -1433,6 +1432,7 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 by rw [harmg]; exact List.getElem?_eq_getElem (by simpa [← hbg] using hbi),
                 by rw [← hbi1v, hi4g, ← hi4t]; exact List.getElem?_eq_getElem hbi1lt,
                 htb, hlen⟩
+            · ok_inj h; simp at h
       · ok_inj h; simp at h
 
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
