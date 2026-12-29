@@ -199,9 +199,9 @@ theorem t14_makeFun {safepoint}
     exact (Result.ok_injective hnt).symm
   subst hnt'
   obtain ⟨hres, hargs, hbar, -⟩ := rt_row_makeFun_row hrow
-  obtain ⟨an, n, han, hn, hle, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
+  obtain ⟨an, n, han, hn, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
   rw [hargs] at han
-  rcases hcase with ⟨-, hp, a1, f, ha1, hf, ⟨a2, k, np, fv, i7, ha2, hk, hsig, hsub, hki⟩, args, ar1, hx,
+  rcases hcase with ⟨-, hp, hle, a1, f, ha1, hf, ⟨a2, k, np, fv, i7, ha2, hk, hsig, hsub, hki⟩, args, ar1, hx,
     ws, ar2, roots, imm, -, -, himm, ho⟩ | ⟨hprim, -⟩
   swap
   · rw [hres] at hprim; cases hprim

@@ -550,22 +550,19 @@ theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
   unfold certcheck_mach.path_check.barrier_key at h
   cases ins
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact key_ne_tail.2.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact key_ne_tail.2.2.2.2.2.2.1
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))

@@ -221,6 +221,23 @@ theorem pair_results_loop_fresh {seen0 : List Std.U32} {defs : alloc.vec.Vec Bea
         simp at step
     · ok_inj step; subst step; exact hI
 
+/-- `barrier_key` rejects every `Prim` with a failure edge (`prim_defs_ok` rejects `has_fail = true`). -/
+private theorem barrier_key_prim_some_none
+    {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {op : BeamcCore.Opt.ssa.PrimOp}
+    {pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {e : Std.U32}
+    {o1 : Option (Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId)}
+    (ho1 : certcheck_mach.path_check.barrier_key
+      (BeamcCore.Opt.ssa.SsaInstr.Prim ds op pa (some e)) = ok o1) :
+    o1 = none := by
+  unfold certcheck_mach.path_check.barrier_key at ho1
+  dsimp only at ho1
+  obtain ⟨bp, hpd, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+  cases bp with
+  | false => exact (Result.ok_injective ho1).symm
+  | true =>
+    have hf := (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hpd).1
+    simp [core.option.Option.is_some] at hf
+
 set_option maxHeartbeats 2000000 in
 /-- **`pair_results`**: an `Ok (some vs)` answer's results are fresh `Val` leaves; `seen` keeps
 `seen0`. -/
@@ -238,9 +255,9 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as o1
+    peel_bind h as o1 with ho1
     rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    rcases h with ⟨-, h⟩ | ⟨hn1, h⟩
     · ok_inj h; subst h; exact ⟨grows_refl ar, hs, by intro vs hv; simp at hv⟩
     · rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -252,6 +269,23 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
         subst hv
         simp [alloc.vec.Vec.new] at ht
       peel_bind h as defs
+      peel_bind h as b2 with hb2
+      have hb2f : b2 = false := by
+        cases row with
+        | Prim _ _ _ o2 =>
+          cases o2 with
+          | none => exact (Result.ok_injective hb2).symm
+          | some e =>
+            exfalso
+            have he : o1 = none := barrier_key_prim_some_none ho1
+            subst he
+            exact hn1 (by decide)
+        | _ => exact (Result.ok_injective hb2).symm
+      subst hb2f
+      peel_bind h as ⟨ar0, vs0⟩ with h0
+      simp only [Bool.false_eq_true, ite_false] at h0
+      ok_inj h0
+      obtain ⟨rfl, rfl⟩ := h0
       peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
       obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs
         (by intro t ht; simp [alloc.vec.Vec.new] at ht)
@@ -457,9 +491,9 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as o1
+    peel_bind h as o1 with ho1
     rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    rcases h with ⟨-, h⟩ | ⟨hn1, h⟩
     · ok_inj h; subst h; intro vs hv; simp at hv
     · rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -470,6 +504,23 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
         subst hv
         simp [alloc.vec.Vec.new]
       peel_bind h as defs
+      peel_bind h as b2 with hb2
+      have hb2f : b2 = false := by
+        cases row with
+        | Prim _ _ _ o2 =>
+          cases o2 with
+          | none => exact (Result.ok_injective hb2).symm
+          | some e =>
+            exfalso
+            have he : o1 = none := barrier_key_prim_some_none ho1
+            subst he
+            exact hn1 (by decide)
+        | _ => exact (Result.ok_injective hb2).symm
+      subst hb2f
+      peel_bind h as ⟨ar0, vs0⟩ with h0
+      simp only [Bool.false_eq_true, ite_false] at h0
+      ok_inj h0
+      obtain ⟨rfl, rfl⟩ := h0
       peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
       have N := pair_results_loop_nodup hl (fun _ => ⟨by simp [alloc.vec.Vec.new],
         by intro t ht; simp [alloc.vec.Vec.new] at ht⟩)

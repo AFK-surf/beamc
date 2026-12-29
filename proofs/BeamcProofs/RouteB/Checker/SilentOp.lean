@@ -48,9 +48,9 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
 
 set_option maxHeartbeats 1000000 in
 theorem prim_query_call_bar {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim}
-    {key : alloc.vec.Vec U64} {n : U32}
+    {key : alloc.vec.Vec U64} {n : U32} {bo : Bool}
     {x : core.result.Result mach_verify.segprod.Op U16 × BeamcCore.Opt.ssa_sym.sym.Arena}
-    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok x) : StepBar x.1 := by
+    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok x) : StepBar x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx
@@ -73,7 +73,7 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
   dsimp only at hr
   subst hr
   obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-  rcases h with ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
+  rcases h with ⟨_, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩⟩ |
     ⟨_, _, h⟩
   · cases h
     exact ⟨_, _, _, _, rfl⟩

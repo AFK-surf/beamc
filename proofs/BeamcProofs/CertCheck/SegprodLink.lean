@@ -181,8 +181,8 @@ set_option maxHeartbeats 1000000 in
 `Barrier` step, never a `Goto`. -/
 theorem prim_query_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
     {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec U64}
-    {n : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok x) : StepOnly x.1 := by
+    {n : U32} {bo : Bool} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok x) : StepOnly x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx

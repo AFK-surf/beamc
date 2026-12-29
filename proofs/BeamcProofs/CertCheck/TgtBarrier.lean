@@ -295,25 +295,53 @@ theorem termSubset_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Sl
   · intro t ht; simp at ht
 
 /-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, so the result is not paired), or
-`term_subset`'s. -/
+`term_subset`'s on `res` or on its tail `res[1..]` (skipping a paired branch-only `Prim`'s leading `Fresh` flag). -/
 theorem barrierTerms_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
     {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
-    out.val = [] ∨ certcheck_mach.path_check.term_subset ar res term_res = ok out := by
+    out.val = [] ∨
+      ∃ s : Slice Std.U32, (∀ t ∈ s.val, t ∈ res.val) ∧
+        certcheck_mach.path_check.term_subset ar s term_res = ok out := by
   unfold certcheck_mach.path_check.barrier_terms at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; subst e; exact .inl rfl
-  · exact .inr h
+  · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact .inr ⟨res, fun _ ht => ht, h⟩
+      · rename_i hb2f
+        obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+        refine .inr ⟨s, ?_, h⟩
+        intro t ht
+        have hlen : (1#usize : Std.Usize).val ≤ res.length := by
+          unfold core.slice.Slice.is_empty at hb2
+          have hne : res.length ≠ 0 := by
+            intro hz
+            rw [hz] at hb2
+            simp at hb2
+            exact hb2f hb2
+          change 1 ≤ res.length
+          omega
+        have sp := core.slice.index.SliceIndexRangeFromUsizeSlice.index.step_spec { start := 1#usize } res hlen
+        unfold core.slice.index.Slice.index at hs
+        rw [show (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U32).index { start := 1#usize } res =
+          core.slice.index.SliceIndexRangeFromUsizeSlice.index { start := 1#usize } res from rfl] at hs
+        rw [hs] at sp
+        simp only [Aeneas.Std.WP.spec_ok] at sp
+        rw [sp.1] at ht
+        exact List.mem_of_mem_drop ht
+    · exact .inr ⟨res, fun _ ht => ht, h⟩
 
 /-- **A barrier's term facts are among its results.** -/
 theorem barrierTerms_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
     {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
     ∀ t ∈ out.val, t ∈ res.val := by
-  rcases barrierTerms_cases h with h | h
+  rcases barrierTerms_cases h with h | ⟨s, hsub, h⟩
   · intro t ht; rw [h] at ht; cases ht
-  · exact termSubset_sub h
+  · intro t ht; exact hsub t (termSubset_sub h t ht)
 
 /-- **`tgt_event_loop0`**: the paired values of the barrier at `step` are the last `bar_res` entry
 for it (none: empty). -/

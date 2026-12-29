@@ -104,19 +104,50 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     exact (Result.ok_injective hnt).symm
   subst hnt'
   obtain ⟨hres, h2⟩ := prim_row_facts hrow
-  obtain ⟨r2, k, hr2, hcount, hk, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
-  rcases hcase with ⟨hfresh, -⟩ | ⟨-, -, r1, code, key, prow, hr1, hdesc, hprow, hq⟩
+  obtain ⟨r2, k, hr2, hcount, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
+  rcases hcase with ⟨hfresh, -⟩ | ⟨-, -, r1, code, key, prow, i3, i4, i5, nm, hr1, hdesc, hprow, hi3, rfl, rfl, rfl, hk, hq⟩
   · rw [hres] at hfresh
     cases hfresh
   have R := (I.lp _ _ hc).2
-  obtain ⟨-, bar, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
+  obtain ⟨-, bar, hbo_row, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
   obtain ⟨nr, hnr, hcode⟩ : ∃ nr, prow.result = .XRegs nr ∧
       ((code = 18#u32 ∧ nr = 3#u32) ∨ (code = 22#u32 ∧ nr = 0#u32)) := by
     rcases cases_ with ⟨h, h'⟩ | ⟨h, h'⟩
     · exact ⟨_, h', .inl ⟨h, rfl⟩⟩
     · exact ⟨_, h', .inr ⟨h, rfl⟩⟩
-  obtain ⟨-, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+  obtain ⟨-, hbo_imp, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
     BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+  have hbo : (k &&& i3 != 0#u64) = false := by
+    cases hb : (k &&& i3 != 0#u64) with
+    | false => rfl
+    | true =>
+      have := hbo_imp hb
+      rw [hbo_row] at this
+      cases this
+  rw [hbo] at fold hcc
+  simp only [Bool.false_eq_true, if_false] at hcc
+  have hmask : k &&& ~~~i3 = k := by
+    have h0 : k &&& i3 = 0#u64 := by simpa using hbo
+    have hs : (1#u64 <<< (32#i32 : Std.I32)) = ok 4294967296#u64 := by
+      rw [BeamcProofs.ushl_lit _ 32 _ (by decide) (by decide)]; rfl
+    have hi : i3 = 4294967296#u64 := by
+      unfold abi_names.PRIM_BRANCH_ONLY at hi3
+      exact Result.ok_injective (hi3.symm.trans hs)
+    subst hi
+    apply UScalar.eq_of_val_eq
+    have h0v : (k.bv &&& (4294967296#64 : BitVec 64)) = 0#64 := congrArg UScalar.bv h0
+    change (k.bv &&& ~~~(4294967296#64 : BitVec 64)).toNat = k.bv.toNat
+    congr 1
+    apply BitVec.eq_of_getLsbD_eq
+    intro j
+    have h0j := congrArg (fun x => x.getLsbD j) h0v
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, BitVec.getLsbD_zero] at h0j ⊢
+    by_cases hb : (4294967296#64 : BitVec 64).getLsbD j = true
+    · simp only [hb, Bool.and_true] at h0j
+      simp [hb, h0j]
+    · simp [Bool.eq_false_iff.mpr hb]
+      exact fun hj _ => hj
+  rw [hmask] at hk hx
   rw [bar] at ho
   simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
   obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
@@ -124,7 +155,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
   have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
   rw [R.ri] at hr1 hr2
   rw [h2] at hr2
-  obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
+  obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
   rw [R.ri] at o1
   rw [prop_block_congr R] at hpb
   refine ⟨code, nr, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hk, rfl⟩, hcode,
@@ -211,20 +242,29 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
   unfold certcheck_mach.path_check.barrier_key at h
   cases ins
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      rename_i hbt
-      rw [hbt] at hb
-      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
+    dsimp only at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b with
+    | false =>
+      simp only [Bool.false_eq_true, ite_false] at h
+      exact absurd (Result.ok_injective h) (by simp)
+    | true =>
+      simp only [ite_true] at h
+      obtain ⟨hf, d⟩ := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
+      cases o with
+      | some _ => simp [core.option.Option.is_some] at hf
+      | none =>
+        obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b1 with
+        | false =>
+          simp only [Bool.false_eq_true, ite_false] at h
+          exact absurd (Result.ok_injective h) (by simp)
+        | true =>
+          simp only [ite_true] at h
+          obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases o1 with
+          | none => exact absurd (Result.ok_injective h) (by simp)
+          | some imm =>
         obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
         rw [BeamcProofs.SsaSym.Ext.clone_valid] at hv
         obtain rfl := Result.ok_injective hv
@@ -238,7 +278,6 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
         | none => exact absurd (Result.ok_injective ho1) (by simp)
         | some _ =>
           obtain rfl : k = imm := Option.some.inj (Result.ok_injective ho1)
-          have d := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
           rw [BeamcProofs.Ssa.deref_val] at d
           exact ⟨ds, op, _, code, rfl, rfl, hk, d⟩
   all_goals exfalso

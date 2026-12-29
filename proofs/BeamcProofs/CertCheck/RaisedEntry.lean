@@ -304,6 +304,8 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   · rw [← Result.ok_injective h]
     simp
   · peel_bind h as defs
+    peel_bind h as b2
+    peel_bind h as ⟨ar0, vs0⟩
     peel_bind h as ⟨ar1, seen1, vs, dup⟩
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h

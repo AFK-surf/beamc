@@ -1460,6 +1460,61 @@ theorem idx0 {α} {v : alloc.vec.Vec α} {x y : α} (hv : v.val = [x])
   rw [List.getElem?_eq_getElem hi] at e
   exact Option.some.inj e
 
+/-- No instruction accepted by `barrier_key` as `B_PRIM` has a handler edge (`prim_defs_ok` rejects
+`has_fail = true`), so `is_prim_branch_only` is never true in `src_row`. -/
+theorem prim_bo_impossible {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ins : ssa.SsaInstr} {args : Slice U32}
+    {key : U32 × alloc.vec.Vec U64 × alloc.vec.Vec ssa.ValId}
+    {s0 : ssa_sym.ssa.InstrSym} {handler : U32}
+    (ho : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (hq : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s0, ar2))
+    (hh : BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s0.exit = ok handler)
+    (hb : BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 handler = ok true) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only at hb
+  by_cases hk : key.1 = BeamcCore.CertCheck.certcheck_mach.path_check.B_PRIM
+  · rw [hk] at hb; simp only [↓reduceIte] at hb
+    have hne : handler ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE := by
+      have := Result.ok_injective hb; simpa using this
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key at ho
+    cases ins
+    case Prim ds op pa fl =>
+      dsimp only at ho
+      obtain ⟨b, hpd, ho⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho
+      cases b with
+      | false => exact absurd (Result.ok_injective ho) (by simp)
+      | true =>
+        obtain ⟨hf, -⟩ := prim_defs_ok_spec hpd
+        cases fl with
+        | some e => simp [core.option.Option.is_some] at hf
+        | none =>
+          rw [show core.option.Option.is_some (none : Option ssa.BlockId) = false from rfl] at hpd
+          unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at hq
+          simp only [Std.bind_ok] at hq
+          obtain ⟨b1, hb1, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+          rw [show core.option.Option.is_some (none : Option ssa.BlockId) = false from rfl] at hb1
+          rw [hpd] at hb1
+          obtain rfl : b1 = true := (Result.ok_injective hb1).symm
+          simp only [↓reduceIte] at hq
+          obtain ⟨v, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq)
+          unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
+          exact hne (Result.ok_injective hh).symm
+    case CallDirect | CallBif | CallApply | Send | CallFun | MakeFun | Add | Sub =>
+      iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at ho; obtain ⟨_, _, ho⟩ := ho))
+      have e := Option.some.inj (Result.ok_injective ho)
+      subst e
+      simp [BeamcCore.CertCheck.certcheck_mach.path_check.B_PRIM,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_DIRECT,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_SEND,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_FUN,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_MAKE_FUN,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_ADD,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_SUB] at hk
+    all_goals exact absurd (Result.ok_injective ho) (by simp)
+  · rw [if_neg hk] at hb; cases Result.ok_injective hb
+
 theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64}
@@ -1528,6 +1583,10 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h bad_ne
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -1577,6 +1636,10 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h bad_ne
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -1867,6 +1930,10 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b4 with hres
     cases b4
@@ -1911,6 +1978,10 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b4 with hres
     cases b4
@@ -2460,6 +2531,7 @@ theorem branch_join_step_join {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · have e := Result.ok_injective (iteB_t hl h); simp at e
   · have e := Result.ok_injective (iteB_t ha h); simp at e
 
+set_option maxHeartbeats 800000 in
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -2491,52 +2563,32 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   refine ⟨_, ins, uses, args, ar1, List.getElem?_eq_getElem lt1,
     by rw [hins]; exact List.getElem?_eq_getElem lt2, hu, hs, hov1, by rw [hb1, hb1f], ?_⟩
   clear h h1 h2 h3 h4 h5 h6 hi hins hu hs hb1
-  cases ins
-  case ConstSmall x0 x1 =>
-    exact srcTail_next (ins := (.ConstSmall x0 x1)) h7 noPair
-  case ConstAtom x0 x1 =>
-    exact srcTail_next (ins := (.ConstAtom x0 x1)) h7 noPair
-  case ConstNil x0 =>
-    exact srcTail_next (ins := (.ConstNil x0)) h7 noPair
-  case ConstFloatBits x0 x1 =>
-    exact srcTail_next (ins := (.ConstFloatBits x0 x1)) h7 noPair
-  case BoxI64 x0 x1 =>
-    exact srcTail_next (ins := (.BoxI64 x0 x1)) h7 noPair
-  case UnboxI64 x0 x1 x2 =>
-    exact srcTail_next (ins := (.UnboxI64 x0 x1 x2)) h7 noPair
-  case Add x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.Add x0 x1 x2 x3)) h7 noPair
-  case Sub x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.Sub x0 x1 x2 x3)) h7 noPair
-  case Mul x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.Mul x0 x1 x2 x3)) h7 noPair
-  case IntDiv x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.IntDiv x0 x1 x2 x3)) h7 noPair
-  case IntRem x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.IntRem x0 x1 x2 x3)) h7 noPair
-  case CmpEq x0 x1 x2 =>
-    exact srcTail_next (ins := (.CmpEq x0 x1 x2)) h7 noPair
-  case CmpLt x0 x1 x2 =>
-    exact srcTail_next (ins := (.CmpLt x0 x1 x2)) h7 noPair
-  case MakeTuple x0 x1 x2 =>
-    exact srcTail_next (ins := (.MakeTuple x0 x1 x2)) h7 noPair
-  case TupleGet x0 x1 x2 =>
-    exact srcTail_next (ins := (.TupleGet x0 x1 x2)) h7 noPair
-  case MakeCons x0 x1 x2 =>
-    exact srcTail_next (ins := (.MakeCons x0 x1 x2)) h7 noPair
-  case ConsHead x0 x1 =>
-    exact srcTail_next (ins := (.ConsHead x0 x1)) h7 noPair
-  case ConsTail x0 x1 =>
-    exact srcTail_next (ins := (.ConsTail x0 x1)) h7 noPair
-  case CallDirect x0 x1 x2 x3 =>
-    exact srcTail_next (ins := (.CallDirect x0 x1 x2 x3)) h7 noPair
+  cases ins <;> dsimp only at h7
+  case ConstSmall x0 x1 => exact srcTail_next (ins := (.ConstSmall x0 x1)) h7 noPair
+  case ConstAtom x0 x1 => exact srcTail_next (ins := (.ConstAtom x0 x1)) h7 noPair
+  case ConstNil x0 => exact srcTail_next (ins := (.ConstNil x0)) h7 noPair
+  case ConstFloatBits x0 x1 => exact srcTail_next (ins := (.ConstFloatBits x0 x1)) h7 noPair
+  case BoxI64 x0 x1 => exact srcTail_next (ins := (.BoxI64 x0 x1)) h7 noPair
+  case UnboxI64 x0 x1 x2 => exact srcTail_next (ins := (.UnboxI64 x0 x1 x2)) h7 noPair
+  case Add x0 x1 x2 x3 => exact srcTail_next (ins := (.Add x0 x1 x2 x3)) h7 noPair
+  case Sub x0 x1 x2 x3 => exact srcTail_next (ins := (.Sub x0 x1 x2 x3)) h7 noPair
+  case Mul x0 x1 x2 x3 => exact srcTail_next (ins := (.Mul x0 x1 x2 x3)) h7 noPair
+  case IntDiv x0 x1 x2 x3 => exact srcTail_next (ins := (.IntDiv x0 x1 x2 x3)) h7 noPair
+  case IntRem x0 x1 x2 x3 => exact srcTail_next (ins := (.IntRem x0 x1 x2 x3)) h7 noPair
+  case CmpEq x0 x1 x2 => exact srcTail_next (ins := (.CmpEq x0 x1 x2)) h7 noPair
+  case CmpLt x0 x1 x2 => exact srcTail_next (ins := (.CmpLt x0 x1 x2)) h7 noPair
+  case MakeTuple x0 x1 x2 => exact srcTail_next (ins := (.MakeTuple x0 x1 x2)) h7 noPair
+  case TupleGet x0 x1 x2 => exact srcTail_next (ins := (.TupleGet x0 x1 x2)) h7 noPair
+  case MakeCons x0 x1 x2 => exact srcTail_next (ins := (.MakeCons x0 x1 x2)) h7 noPair
+  case ConsHead x0 x1 => exact srcTail_next (ins := (.ConsHead x0 x1)) h7 noPair
+  case ConsTail x0 x1 => exact srcTail_next (ins := (.ConsTail x0 x1)) h7 noPair
+  case CallDirect x0 x1 x2 x3 => exact srcTail_next (ins := (.CallDirect x0 x1 x2 x3)) h7 noPair
   case CallBif x0 x1 x2 x3 x4 =>
     obtain ⟨hk, hhk, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
     cases hkb : hk
     · exact absurd (iteB_f hkb h8) bad_ne
     · exact srcTail_next (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h8) noPair
-  case CallApply x0 x1 x2 x3 x4 =>
-    exact srcTail_next (ins := (.CallApply x0 x1 x2 x3 x4)) h7 noPair
+  case CallApply x0 x1 x2 x3 x4 => exact srcTail_next (ins := (.CallApply x0 x1 x2 x3 x4)) h7 noPair
   case Send x0 x1 x2 x3 =>
     exact srcTail_next (ins := (.Send x0 x1 x2 x3)) h7 noPair
   case RecvPeek x0 x1 =>
@@ -2590,52 +2642,32 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   refine ⟨_, ins, uses, args, ar1, List.getElem?_eq_getElem lt1,
     by rw [hins]; exact List.getElem?_eq_getElem lt2, hu, hs, hov1, by rw [hb1, hb1f], ?_⟩
   clear h h1 h2 h3 h4 h5 h6 hi hins hu hs hb1
-  cases ins
-  case ConstSmall x0 x1 =>
-    exact srcTail_taken (ins := (.ConstSmall x0 x1)) h7
-  case ConstAtom x0 x1 =>
-    exact srcTail_taken (ins := (.ConstAtom x0 x1)) h7
-  case ConstNil x0 =>
-    exact srcTail_taken (ins := (.ConstNil x0)) h7
-  case ConstFloatBits x0 x1 =>
-    exact srcTail_taken (ins := (.ConstFloatBits x0 x1)) h7
-  case BoxI64 x0 x1 =>
-    exact srcTail_taken (ins := (.BoxI64 x0 x1)) h7
-  case UnboxI64 x0 x1 x2 =>
-    exact srcTail_taken (ins := (.UnboxI64 x0 x1 x2)) h7
-  case Add x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.Add x0 x1 x2 x3)) h7
-  case Sub x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.Sub x0 x1 x2 x3)) h7
-  case Mul x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.Mul x0 x1 x2 x3)) h7
-  case IntDiv x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.IntDiv x0 x1 x2 x3)) h7
-  case IntRem x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.IntRem x0 x1 x2 x3)) h7
-  case CmpEq x0 x1 x2 =>
-    exact srcTail_taken (ins := (.CmpEq x0 x1 x2)) h7
-  case CmpLt x0 x1 x2 =>
-    exact srcTail_taken (ins := (.CmpLt x0 x1 x2)) h7
-  case MakeTuple x0 x1 x2 =>
-    exact srcTail_taken (ins := (.MakeTuple x0 x1 x2)) h7
-  case TupleGet x0 x1 x2 =>
-    exact srcTail_taken (ins := (.TupleGet x0 x1 x2)) h7
-  case MakeCons x0 x1 x2 =>
-    exact srcTail_taken (ins := (.MakeCons x0 x1 x2)) h7
-  case ConsHead x0 x1 =>
-    exact srcTail_taken (ins := (.ConsHead x0 x1)) h7
-  case ConsTail x0 x1 =>
-    exact srcTail_taken (ins := (.ConsTail x0 x1)) h7
-  case CallDirect x0 x1 x2 x3 =>
-    exact srcTail_taken (ins := (.CallDirect x0 x1 x2 x3)) h7
+  cases ins <;> dsimp only at h7
+  case ConstSmall x0 x1 => exact srcTail_taken (ins := (.ConstSmall x0 x1)) h7
+  case ConstAtom x0 x1 => exact srcTail_taken (ins := (.ConstAtom x0 x1)) h7
+  case ConstNil x0 => exact srcTail_taken (ins := (.ConstNil x0)) h7
+  case ConstFloatBits x0 x1 => exact srcTail_taken (ins := (.ConstFloatBits x0 x1)) h7
+  case BoxI64 x0 x1 => exact srcTail_taken (ins := (.BoxI64 x0 x1)) h7
+  case UnboxI64 x0 x1 x2 => exact srcTail_taken (ins := (.UnboxI64 x0 x1 x2)) h7
+  case Add x0 x1 x2 x3 => exact srcTail_taken (ins := (.Add x0 x1 x2 x3)) h7
+  case Sub x0 x1 x2 x3 => exact srcTail_taken (ins := (.Sub x0 x1 x2 x3)) h7
+  case Mul x0 x1 x2 x3 => exact srcTail_taken (ins := (.Mul x0 x1 x2 x3)) h7
+  case IntDiv x0 x1 x2 x3 => exact srcTail_taken (ins := (.IntDiv x0 x1 x2 x3)) h7
+  case IntRem x0 x1 x2 x3 => exact srcTail_taken (ins := (.IntRem x0 x1 x2 x3)) h7
+  case CmpEq x0 x1 x2 => exact srcTail_taken (ins := (.CmpEq x0 x1 x2)) h7
+  case CmpLt x0 x1 x2 => exact srcTail_taken (ins := (.CmpLt x0 x1 x2)) h7
+  case MakeTuple x0 x1 x2 => exact srcTail_taken (ins := (.MakeTuple x0 x1 x2)) h7
+  case TupleGet x0 x1 x2 => exact srcTail_taken (ins := (.TupleGet x0 x1 x2)) h7
+  case MakeCons x0 x1 x2 => exact srcTail_taken (ins := (.MakeCons x0 x1 x2)) h7
+  case ConsHead x0 x1 => exact srcTail_taken (ins := (.ConsHead x0 x1)) h7
+  case ConsTail x0 x1 => exact srcTail_taken (ins := (.ConsTail x0 x1)) h7
+  case CallDirect x0 x1 x2 x3 => exact srcTail_taken (ins := (.CallDirect x0 x1 x2 x3)) h7
   case CallBif x0 x1 x2 x3 x4 =>
     obtain ⟨hk, hhk, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
     cases hkb : hk
     · exact absurd (iteB_f hkb h8) (fun e => by have e' := Result.ok_injective e; simp at e')
     · exact srcTail_taken (ins := .CallBif x0 x1 x2 x3 x4) (iteB_t hkb h8)
-  case CallApply x0 x1 x2 x3 x4 =>
-    exact srcTail_taken (ins := (.CallApply x0 x1 x2 x3 x4)) h7
+  case CallApply x0 x1 x2 x3 x4 => exact srcTail_taken (ins := (.CallApply x0 x1 x2 x3 x4)) h7
   case Send x0 x1 x2 x3 =>
     exact srcTail_taken (ins := (.Send x0 x1 x2 x3)) h7
   case RecvPeek x0 x1 =>
@@ -4027,7 +4059,20 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   cases ins
   case Prim dsts op pa fl =>
     cases fl with
-    | some e => exact .inl rfl
+    | some e =>
+      left
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+      simp only [Std.bind_ok] at h
+      obtain ⟨b, hb, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b with
+      | true =>
+        have hf := (prim_defs_ok_spec hb).1
+        simp [core.option.Option.is_some] at hf
+      | false =>
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
+        dsimp only
+        rw [hb]
+        simp
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -4036,10 +4081,12 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       cases b with
       | false =>
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        simp [hb]
+        dsimp only
+        rw [hb]
+        simp
       | true =>
         exfalso
-        rcases prim_defs_ok_spec hb with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
+        rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
           exact ne dsts.val (by simp [recipe, hl])
   case CallDirect dsts callee xs exc =>
     exfalso

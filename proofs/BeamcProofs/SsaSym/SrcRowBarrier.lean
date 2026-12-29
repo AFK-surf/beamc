@@ -329,6 +329,10 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h bad_ne
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -361,6 +365,10 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar3.overflow as hov3 in h
     rcases paired with _ | r
     · exact absurd h bad_ne
+    bindv h as b4bo with hb4bo
+    cases b4bo
+    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
