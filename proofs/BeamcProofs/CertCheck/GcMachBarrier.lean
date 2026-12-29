@@ -1282,20 +1282,28 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
               let i2 := named.val[i.val]'(by omega)
               have hi2 : Array.index_usize named i = ok i2 := by
                 unfold Array.index_usize
+                change (match named.val[i.val]? with | none => _ | some x => ok x) = ok i2
                 rw [List.getElem?_eq_getElem (by omega)]
               have hi4 : ∃ i4 : Usize, i + 1#usize = ok i4 ∧ i4.val = i.val + 1 := by
                 have hmax : i.val + 1 ≤ Usize.max := by
-                  have : 9 ≤ Usize.max := by scalar_tac
+                  have : 9 ≤ Usize.max := by
+                    rcases System.Platform.numBits_eq with h | h <;>
+                      simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
                   omega
-                obtain ⟨i4, hadd, hval4⟩ := Usize.add_spec (x := i) (y := 1#usize) (by simpa using hmax)
-                exact ⟨i4, hadd, by simpa using hval4⟩
+                have hok : ∃ i4 : Usize, i + 1#usize = ok i4 ∧ i4.val = i.val + 1 := by
+                  obtain ⟨i4, hadd, hv4⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := i) (y := 1#usize) (by simpa using hmax))
+                  exact ⟨i4, hadd, by simpa using hv4⟩
+                exact hok
               obtain ⟨i4, hadd, hval4⟩ := hi4
               obtain ⟨bv, hbv⟩ := ih (decide (IScalar.cast .I64 i2 = k)) i4 (by omega) (by omega)
               refine ⟨bv, ?_⟩
               rw [certcheck_mach.ctx_real_offset_loop, loop.eq_1]
-              simp only [certcheck_mach.ctx_real_offset_loop.body, bind_ok, lift]
-              rw [if_pos hlt]
-              simp only [hi2, hadd, bind_ok]
+              dsimp only
+              conv_lhs =>
+                arg 1
+                simp only [certcheck_mach.ctx_real_offset_loop.body, bind_ok, lift]
+                rw [if_pos hlt]
+                simp only [hi2, hadd, bind_ok]
               simpa [certcheck_mach.ctx_real_offset_loop] using hbv
         obtain ⟨found, hfound⟩ := hstep 9 false 0#usize rfl (by decide)
         unfold certcheck_mach.ctx_real_offset
@@ -1310,7 +1318,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         BeamcProofs.CertCheck.AddSound.prefix_getElem? pB hgn'
       have hev : ρ e.1.val = E.ctx + k.bv := by
         have hsd := BeamcProofs.CertCheck.MemReadSem.base_off_sound hval hboB
-        have hρb : ρ b'.val = E.ctx := hc.pv.ctx b'.val (by simp [wArena, hbB])
+        have hρb : ρ b'.val = E.ctx := hc.pv.ctx b'.val (by simp [wArena, hbB, ofExtractedLeaf])
         rw [hsd, hρb]
       obtain ⟨hb, hz⟩ := hc.region.ctx k hro
       rw [hρe, hev, h8, site.ctx]
