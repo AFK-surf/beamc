@@ -378,7 +378,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               cases mp with | mk o3 ins1 =>
               peel_bind hsm as _; peel_bind hsm as bp
               cases bp with | mk v11 b3 =>
-              ok_inj hsm; exact hsm.1.symm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; exact hsm.1.symm
           · dsimp only; rw [← hbr.2.2.1]
             split at hsm
             · ok_inj hsm; rw [← hsm.2.2.1]; rfl
@@ -386,7 +386,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               cases mp with | mk o3 ins1 =>
               peel_bind hsm as _; peel_bind hsm as bp
               cases bp with | mk v11 b3 =>
-              ok_inj hsm; rw [← hsm.2.2.1]
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.2.1]
               split at bp <;> (ok_inj bp; first | rfl | (rw [← bp.1]; exact hal1))
           · dsimp only; rw [← hbr.2.1]
             split at hsm
@@ -402,7 +402,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               peel_bind hsm as _
               peel_bind hsm as bp
               cases bp with | mk v11 b3 =>
-              ok_inj hsm; rw [← hsm.2.1]
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm; rw [← hsm.2.1]
               obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
               have hsb' : f.blocks.val[b.val]? = some sb := by rw [hsbget]; exact List.getElem?_eq_getElem hblt
@@ -527,7 +527,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               peel_bind hsm as b2 with hb2
               peel_bind hsm as bp with hbp
               cases bp with | mk v11 b3 =>
-              ok_inj hsm
+              replace hsm := Result.ok_injective hsm; simp only [Prod.mk.injEq] at hsm
               have hop2e : b3 = true := by rw [← hsm.2.2.2] at hop2; exact hop2
               have hkept : b2 = false ∧ op1 = true := by
                 split at hbp
