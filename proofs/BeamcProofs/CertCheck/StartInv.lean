@@ -1607,8 +1607,12 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
       have := List.getElem?_eq_getElem h0arm; rw [harm, show pc.f_arms.val[0] = arm' by simpa using harm'g.symm] at this
       exact Option.some.inj this.symm
     subst harme
-    rw [hfr] at hbr
-    rw [hn] at hbr; dsimp only at hbr
+    peel_bind hbr as fr' with hfr'
+    have hfre : fr' = fr := Result.ok_injective (hfr'.symm.trans hfr)
+    subst hfre
+    peel_bind hbr as n' with hn'
+    have hne : n' = n := Result.ok_injective (hn'.symm.trans hn)
+    subst hne
     peel_bind hbr as out2 with hout2
     peel_bind hbr as n32 with hn32
     peel_bind hbr as step2 with hstep2
