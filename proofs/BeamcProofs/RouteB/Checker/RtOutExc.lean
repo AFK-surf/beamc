@@ -1850,7 +1850,7 @@ private theorem mach_tree_ok_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   · have hmt := (BeamcProofs.CertCheck.SegCheckSound.machTree_of_ok wf hn hm).1
     have hlt : n.val < ar.nodes.val.length := by
       cases hmt with
-      | _ hnd _ =>
+      | mk hnd _ _ _ _ =>
         have h := (List.getElem?_eq_some_iff.mp hnd).1
         simpa [wArena, List.length_map] using h
     omega
@@ -1863,11 +1863,7 @@ private theorem loc_tree_ok_mem_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   dsimp only at hl
   split at hl
   · have := Result.ok_injective hl; cases this
-  · obtain ⟨_, hm⟩ := (and_eq_true_iff _ _).mp hl
-    exact mach_tree_ok_ne_of_ge wf hm hge hnn
-  where
-    and_eq_true_iff (a b : Result Bool) := by
-      cases a <;> cases b <;> simp
+  · exact mach_tree_ok_ne_of_ge wf hl hge hnn
 
 private theorem all_trees_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {xs : Slice U32} {x : Nat}
@@ -1953,32 +1949,29 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
   have hfails : stp.fails.val ≠ x := by
     unfold opt_verify.seg.step_tree_ok at hst
     obtain ⟨ok1, hok1, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-    obtain ⟨ok2, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+    obtain ⟨ok2, hok2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
     have hok1T : ok1 = true := by
       by_contra hn
       have : ok1 = false := by simpa using hn
       subst this
-      have hlp : ∀ (ws : Slice opt_verify.seg.Write) (i : Usize) (b : Bool),
-          opt_verify.seg.step_tree_ok_loop arC stp.kind ws false i = ok b → b = false := by
-        intro ws i b hl
-        refine BeamcProofs.Opt.Escape.loop_success _ (fun y => y.1 = false) (fun y => y = false)
-          (by
-            rintro ⟨g, idx⟩ y' hg' hb
-            subst hg'
-            unfold opt_verify.seg.step_tree_ok_loop.body at hb
-            dsimp only at hb; split at hb
-            · simp at hb
-            · simp at hb)
-          (by
-            rintro ⟨g, idx⟩ y' hg' hb
-            subst hg'
-            unfold opt_verify.seg.step_tree_ok_loop.body at hb
-            dsimp only at hb; split at hb
-            · simp at hb
-            · have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
-          (false, i) b rfl hl
-      have : ok2 = false := hlp _ 0#usize _ (by simpa using hst)
-      subst this; cases Result.ok_injective hst
+      unfold opt_verify.seg.step_tree_ok_loop at hok2
+      have hlp : ok2 = false := BeamcProofs.Opt.Escape.loop_success _ (fun y => y.1 = false) (fun y => y = false)
+        (by
+          rintro ⟨g, idx⟩ y' hg' hb
+          subst hg'
+          unfold opt_verify.seg.step_tree_ok_loop.body at hb
+          dsimp only at hb; split at hb
+          · simp at hb
+          · simp at hb)
+        (by
+          rintro ⟨g, idx⟩ y' hg' hb
+          subst hg'
+          unfold opt_verify.seg.step_tree_ok_loop.body at hb
+          dsimp only at hb; split at hb
+          · simp at hb
+          · have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
+        (false, 0#usize) ok2 rfl hok2
+      subst hlp; cases Result.ok_injective hst
     subst hok1T
     exact mach_tree_ok_ne_of_ge wf hok1 hge hnn
   have hws : ∀ k (hk : k < stp.writes.val.length),
@@ -1988,21 +1981,26 @@ private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
     refine ⟨?_, fun an wd hl => ?_⟩
     · by_cases hn : stp.writes.val[k].val = opt_verify.seg.NONE
       · rw [hn, BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact hnn.symm
-      · rcases hgk.1 hn with ⟨hmt, -⟩ | ⟨-, ⟨_, _, _, -, -, -, ha, hb, -⟩⟩
+      · rcases hgk.1 hn with hmt | ⟨_, _, _, _, -, -, _, _, _⟩
         · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
-            cases hmt with
-            | _ hnd _ =>
-              have h := (List.getElem?_eq_some_iff.mp hnd).1
-              simpa [wArena, List.length_map] using h
+            rcases hmt with hmt | hmt
+            · cases hmt with
+              | mk hnd _ _ _ _ =>
+                have h := (List.getElem?_eq_some_iff.mp hnd).1
+                simpa [wArena, List.length_map] using h
+            · cases hmt with
+              | mk hnd _ _ _ _ =>
+                have h := (List.getElem?_eq_some_iff.mp hnd).1
+                simpa [wArena, List.length_map] using h
           omega
         · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
-            have h := (List.getElem?_eq_some_iff.mp ha).1
-            simpa [wArena, List.length_map] using h
+            have := (List.getElem?_eq_some_iff.mp (by assumption)).1
+            simpa [wArena, List.length_map] using this
           omega
     · have hmt := (hgk.2 an wd hl).2
       have hlt : an.val < arC.nodes.val.length := by
         cases hmt with
-        | _ hnd _ =>
+        | mk hnd _ _ _ _ =>
           have h := (List.getElem?_eq_some_iff.mp hnd).1
           simpa [wArena, List.length_map] using h
       omega
@@ -4034,7 +4032,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             unfold BeamcProofs.CertCheck.CutWalk.TgtAt at ht0
             obtain ⟨hpc0, hpx0, hsg0, w10, ar30, st00, env0, rd0, ar40, br0, bf0, tr0, al0,
               hsr0, -, hpr0, -, -, hw0⟩ := ht0
-            have g34 := BeamcProofs.CertCheck.CutStartOb.paired_results_grow hpr0
+            have g34 := BeamcProofs.CertCheck.CutWalk.paired_results_grow hpr0
             have g4y := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
               (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
             have gyar := BeamcProofs.CertCheck.CutWalk.iter_grows_v R0 _ _ a2 H.iter ha2
