@@ -345,8 +345,8 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
           ((Reads.ofState (seen X W ci σt'
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m).reg r.val) x := by
     obtain ⟨-, -, -, -, E, ρ, φ, hc, -, cov, -, -, vw, -, -, -, evn, -, hP⟩ := c1
-    obtain ⟨_, view', vle, -, -, mr, -⟩ := site.move E ρ φ hc hP evn cov vw
-    exact fun r hr x hx => vle ▸ ((mr r hr).2 x hx)
+    obtain ⟨_, view', vle, -, -, -, mr, -⟩ := site.move E ρ φ hc hP evn cov vw
+    exact fun r hr x hx => FullRepr.mono vle ((mr r hr).2 x hx)
   refine movedInv_close (y' := (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) lk lf al c1 fa1
     ch.1.1.1 hep1 (by show ar1.nodes.val <+: ar2.nodes.val; rw [e1]; exact g1F.1) mvi
     (heapTop_step (a := (y.1, y.2.1)) (b := (ar1, st1)) (heapTop_seen
