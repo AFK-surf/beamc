@@ -8,8 +8,9 @@ import BeamcProofs.RouteB.Checker.Raising
 
 * **the fold** (`not_stepAt_check`): the `Jcc Eq` of a check the producer reads as its call's (`CheckAt`: `CmpRI cret,
   k` after the call, `k` what the call signals an exception by, to the propagation block) has no step in any segment;
-* **at the packed resolver** (`not_stepAt_resolver`, `UnwindPos.unwPos_resolver`'s `fold`), a tail call's or not;
-* **the return point** (`retSite_of`): a call with a step whose check is such a one has a step at the check's `CmpRI`.
+* **at a resolver** (`not_stepAt_resolver`, `UnwindPos.unwPos_resolver`'s `fold`), a tail call's or not;
+* **the return point** (`retSite_of`): a call with a step whose check is such a one has a step at the check's `CmpRI`;
+  `retSite_resolver`: so has the check after a resolver's `CallInd`, where the function it enters returns.
 
 That every call which may raise has a check is no fact of these ops: the producer takes a call without one
 (CALL-PROP-CHECK), so `CheckAt` is a premise here.
@@ -300,10 +301,7 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
     · exact h
     · exfalso
       rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho
-      · obtain rfl := ho.callRt
-        rcases hs with h | h
-        · cases h
-        · exact h
+      · rcases ho.callRt with rfl | rfl <;> (rcases hs with h | h <;> first | cases h | exact h)
       · exact nf ho.callFunc
   have e := c.eq
   rw [hr] at e
@@ -449,13 +447,12 @@ theorem stepAt_after (T : TableOf P g) (hg : g < P.nfun) {ci : Usize} (hs : ci.v
         have h := c2.atOp
         rw [hp, cmp] at h
         exact (Option.some.inj h).symm
-      obtain ⟨q0, f, n, hv, hf, hat, -⟩ := cmpRI_resolver c2 hr2 hop
+      obtain ⟨q0, op0, hv, ho0, hat, -⟩ := cmpRI_resolver c2 hr2 hop
       rw [show q0.val = c.pos.val by omega, c.atOp] at hat
-      have hop0 := Option.some.inj hat
-      rcases ops with ⟨_, _, h, -⟩ | ⟨_, _, h, nf⟩
-      · cases hop0.symm.trans h
-      · cases hop0.symm.trans h
-        exact nf hf
+      obtain rfl := Option.some.inj hat
+      rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho0
+      · rcases ho0.callRt with rfl | rfl <;> (rcases hs with h | h <;> first | cases h | exact h)
+      · exact nf ho0.callFunc
   refine ⟨hg, ci, hs, _, c', I.lt hc', hc', pos, fun l h => ?_⟩
   have h' := c'.atOp
   rw [pos, cmp] at h'
@@ -479,5 +476,121 @@ theorem retSite_of (T : TableOf P g) (hg : g < P.nfun)
   have at_ : P.prog.opAt g (q.val + 2) = (P.W g).mf.ops.val[q.val + 2]? := by
     simp [MachEv.Prog.opAt, T.code]
   exact ⟨Nat.succ_pos _, h, ⟨l, at_.trans K.jcc⟩, not_stepAt_check T K⟩
+
+/-! ## After a resolver's `CallInd` -/
+
+set_option maxHeartbeats 1000000 in
+/-- **After a resolver's barrier the walk is at the op after its `CallInd`** (`stepAt_after` for `ResOp`), when that is
+a compare: no call pushes a step at the resolver's three ops. -/
+theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
+    (hs : ci.val < (P.X g).segs.val.length) (nx : NextOk (P.X g).segs.val[ci.val]) {j : Nat}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hj : j < (P.X g).segs.val[ci.val].steps.val.length)
+    (hC : (P.W g).C ci j = some c) (ho : BeamcProofs.RouteB.E2.ResOp c.op)
+    (hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true) {reg : U8} {imm : I32}
+    (cmp : (P.W g).mf.ops.val[c.pos.val + 4]? = some (.CmpRI reg imm)) : StepAt P g (c.pos.val + 4) := by
+  have I := T.inv ci hs
+  have ne := T.noErr ci hs
+  obtain ⟨_, _, -, -, o3⟩ := resolver_ops hres
+  -- the call hands its barrier back
+  obtain ⟨op, imm0, args, roots, ws, hr⟩ : ∃ op imm args roots ws, c.r = .Ok
+    (.Step (.Barrier op imm args roots) ws) := by
+    have ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
+        ∃ f n, c.op = .CallFunc f n := by
+      rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
+      · exact .inr (.inr ⟨f, n, h⟩)
+      · exact .inl ⟨_, n, h, nofun⟩
+      · exact .inl ⟨_, n, h, nofun⟩
+    rcases EventTgt.rt_answer hC ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho'⟩
+    · have e := c.eq
+      rcases ho with ⟨f, n, -, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩
+      · rw [hop] at e
+        obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
+        exact ⟨op, imm, args, roots, ws, hr⟩
+      · rw [hop, hr] at e
+        obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyMfa_step e
+        exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
+      · rw [hop, hr] at e
+        obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyFun_step e
+        exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
+    · exfalso
+      obtain ⟨_, _, -, -, o3', -⟩ := tail_ops (tailRes_mfa (EventTgt.tailRes_of hr ho'))
+      cases o3.symm.trans o3'
+  have e := c.eq
+  rw [hr] at e
+  obtain ⟨len, -, -⟩ := AbsorbedOf.barrier_of_resOp ho e
+  have ha := List.getElem?_eq_getElem hj
+  obtain ⟨c1, h1, o, lk, -⟩ := I.get j _ ha
+  rw [hC] at h1
+  cases h1
+  obtain ⟨hjl, hk⟩ : j = c.pA.steps.val.length ∧ Plain ((P.X g).segs.val[ci.val].steps.val[j]).kind := by
+    cases o with
+    | stepped hr' hjl same _ =>
+      rw [hr] at hr'
+      cases hr'
+      exact ⟨hjl, plain_of_same same⟩
+    | inCall lo hb _ _ =>
+      have := (List.getElem?_eq_some_iff.mp hb).1
+      rw [len] at this
+      omega
+  obtain ⟨ne1, fwd⟩ := nx j _ ha hk
+  obtain ⟨c', hc', fol⟩ := lk ne1
+  have ne' : c' ≠ c := by
+    rintro rfl
+    obtain ⟨c2, h2, o2, -⟩ := I.get _ _ (List.getElem?_eq_getElem (I.lt hc'))
+    rw [hc'] at h2
+    cases h2
+    cases o2 with
+    | stepped _ hj2 _ _ => omega
+    | inCall lo hb _ _ =>
+      have := (List.getElem?_eq_some_iff.mp hb).1
+      omega
+  rcases fol with h | ⟨x, hx, ab, -⟩
+  · exact absurd h.symm ne'
+  unfold Call.exit at hx
+  rw [hr] at hx
+  cases hx
+  have ab := (absorb_resolver ho c.atOp hres I hc' ab).1
+  have pos : c'.pos.val = c.pos.val + 4 := by
+    generalize hy : c'.entry = y at ab
+    generalize hz : (c.pos.val + 4, c.sp') = x at ab
+    cases ab with
+    | refl => exact congrArg Prod.fst (hy.trans hz.symm)
+    | @goto c2 _ _ q hx' hr2 _ _ _ _ =>
+      exfalso
+      have hp : c2.pos.val = c.pos.val + 4 := congrArg Prod.fst (hx'.trans hz.symm)
+      have hop : c2.op = .CmpRI reg imm := by
+        have h := c2.atOp
+        rw [hp, cmp] at h
+        exact (Option.some.inj h).symm
+      obtain ⟨q0, op0, hv, ho0, hat, -⟩ := cmpRI_resolver c2 hr2 hop
+      rw [show q0.val = c.pos.val + 3 by omega, o3] at hat
+      obtain rfl := Option.some.inj hat
+      rcases ho0 with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  refine ⟨hg, ci, hs, _, c', I.lt hc', hc', pos, fun l h => ?_⟩
+  have h' := c'.atOp
+  rw [pos, cmp] at h'
+  rw [← Option.some.inj h'] at h
+  cases h
+
+/-- **The op after a resolver's `CallInd` is a `RetSite`**: what the function an export's address enters returns to.
+`K`: the `CallInd`'s own check. -/
+theorem retSite_resolver (T : TableOf P g) (hg : g < P.nfun)
+    (nx : ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val]) {q q3 : Usize}
+    {l : U32} (hq : q3.val = q.val + 3) (K : CheckAt (P.W g).p0 (P.W g).mf q3 l) {op : beamc_core.mach.MachOp}
+    (hat : (P.W g).mf.ops.val[q.val]? = some op) (ho : BeamcProofs.RouteB.E2.ResOp op)
+    (hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf q = ok true) (st : StepAt P g q.val) :
+    RetSite P g (q.val + 4) := by
+  obtain ⟨-, ci, hs, j, c, hj, hC, hp, -⟩ := st
+  obtain rfl : c.pos = q := UScalar.eq_of_val_eq hp
+  obtain rfl : c.op = op := Option.some.inj (c.atOp.symm.trans hat)
+  obtain ⟨_, _, o1, -⟩ := K.cmp
+  rw [show q3.val + 1 = c.pos.val + 4 by omega] at o1
+  have h := stepAt_afterResolver T hg hs (nx ci hs) hj hC ho hres o1
+  have at_ : P.prog.opAt g (c.pos.val + 4 + 1) = (P.W g).mf.ops.val[c.pos.val + 4 + 1]? := by
+    simp [MachEv.Prog.opAt, T.code]
+  have n := not_stepAt_check T K
+  have o2 := K.jcc
+  rw [show q3.val + 2 = c.pos.val + 4 + 1 by omega] at n o2
+  exact ⟨Nat.succ_pos _, h, ⟨l, at_.trans o2⟩, n⟩
 
 end BeamcProofs.RouteB.Checker.RetSiteOf

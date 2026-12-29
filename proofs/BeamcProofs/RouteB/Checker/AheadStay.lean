@@ -132,7 +132,14 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         cases ho
         exact absurd hl (nb _ _ _ _)
       | GrowStack => exact row (one_op_callRt_growStack e)
-      | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      | ApplyMfa =>
+        obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        exact absurd hl (nb _ _ _ _)
+      | ApplyFun =>
+        obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step e
+        cases ho
+        exact absurd hl (nb _ _ _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))
     · exfalso
@@ -463,7 +470,7 @@ theorem kept_call (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y : WState
     exact c.atOp
   obtain ⟨cal, hcal, qc, nr⟩ := stay_callee q hopc
   have nres : ¬ CutWhole.ResolverCallee cal := by
-    rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
+    rintro (rfl | rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
   obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := call_step hRB h0 hz thunk T Sh CL hg hop he run ht hc hcal nres
   refine kept_one htbl hk' hev hin hsi (.inr ⟨cal, ?_, qc, nr⟩) ahead np keep
   rw [hsi]

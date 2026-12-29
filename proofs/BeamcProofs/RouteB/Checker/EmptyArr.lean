@@ -78,8 +78,8 @@ theorem arr_jcc {mabi : MachEv.Abi} {i : Nat} {tr : Trace} {cond : beamc_core.ma
 theorem arr_stub {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : StubBack P st k) : arr P st k = 1 :=
   arr_one hc hp (.inl h)
 
-/-- Past a resolver's call. -/
-theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : AfterWindow P st k) : arr P st k = 1 :=
+/-- Past a resolver's call that entered no callee. -/
+theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : PastWindow P st k) : arr P st k = 1 :=
   arr_one hc hp (.inr (.inl h))
 
 /-- **Where a callee returned.** -/
@@ -93,7 +93,7 @@ theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWin
   refine if_neg ?_
   rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
   · exact hs h
-  · exact hw h
+  · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hpr h'
   · obtain rfl : i' = i := by omega
@@ -124,7 +124,7 @@ theorem lead_window {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m,
     obtain ⟨c, hc, hcr⟩ := hr.1.1
     rintro (⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, _, e, -⟩) <;>
       (unfold opOf at e; simp [MachEv.AbiTable.calleeAt, e] at hc <;>
-        (subst hc; rcases hcr with h | h <;> cases h))
+        (subst hc; rcases hcr with h | h | h <;> cases h))
   refine if_neg ?_
   rintro ⟨-, j, hkj, -, nb, -, nw, hj⟩
   rcases Nat.lt_trichotomy j i with h | rfl | h

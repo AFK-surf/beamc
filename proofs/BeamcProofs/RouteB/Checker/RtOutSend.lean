@@ -321,10 +321,11 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
         ⟨rc.trans e1.symm, by rw [rs, e2]⟩)
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans four)) key_ne_send.2.1
   · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
   obtain ⟨dst, pid, msg, reds, rfl, -, hkus⟩ := key_send r.hkey (hbop.symm.trans hopE)
   have ty : BeamcProofs.SsaSym.TyIs (P.X g).f dst .Term ∧ BeamcProofs.SsaSym.TyIs (P.X g).f pid .Term ∧
       BeamcProofs.SsaSym.TyIs (P.X g).f msg .Term := (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
@@ -513,7 +514,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .Send) := by
     simp [MachEv.AbiTable.calleeAt, hopP]
   obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
-    (by rintro (h | h) <;> cases h)
+    (by rintro (h | h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -603,7 +604,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun _ r hr => GcRun.homeCsr_row cs.run (tblFacts_of S) (by have h := S.ret.fc; rwa [x86] at h)
           hereS.frames hereS.extra hcal' (by nofun) next coll (by rw [← x86]; exact sat) hr)
         stack.2.1 ent
-    refine .send ⟨⟨.Send, n0, ?_, .inr (.inr rfl)⟩, ⟨_, hcal', (by rintro (h | h) <;> cases h), next, ?_⟩,
+    refine .send ⟨⟨.Send, n0, ?_, .inr (.inr rfl)⟩, ⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, ?_⟩,
       ⟨opsC, pcsC, len, ?_, ?_, first, noJcc, fun r v hc => ?_⟩, stack.1.2, ?_, ?_⟩
       (RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn stack' ent'
         (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend))
@@ -640,7 +641,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [hreg, nvC _ _ ho] at hv'
     exact FullRepr.not_theNonValue hv'
   have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
-    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h) <;> cases h) next
+    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h | h) <;> cases h) next
     (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := m')
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf

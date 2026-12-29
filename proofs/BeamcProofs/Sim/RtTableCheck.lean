@@ -34,11 +34,11 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
   | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
   | .rt .ApplyFun =>
     { osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 2).toNat)
-        (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true }
+        (.applyFun exportOf) with bufWrites := fun _ => true }
   -- #1773 (R-RT-ApplyMfa): a new row, not a refactor: `CallRt ApplyMfa` had no row before.
   | .rt .ApplyMfa =>
-    osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 3).toNat)
-      (.applyMfa .terms exportOf) xWritesX0
+    { osBodyRow true true [.excClass, .excReason, .excTrace] (fun m => (arch.arg m 3).toNat)
+        (.applyMfa .terms exportOf) with bufWrites := fun _ => true }
   | .rt .BifCmp =>
     { osBodyRow false false [] (fun _ => 0) .termCmp with regsKept := [arch.heapReg, arch.redsReg] }
   -- R-RT-BifAdd/Sub: new rows.

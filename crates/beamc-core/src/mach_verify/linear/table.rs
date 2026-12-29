@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 81;
+pub const ADMITTED_COUNT: usize = 86;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -299,6 +299,17 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "min", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "take", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Arithmetic, boolean, binary split, and ETS take (fourteenth batch; `*`/2 yields on bignums):
+    Admitted { module: "erlang", function: "+", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "*", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "not", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "split_binary", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "take", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
@@ -648,7 +659,8 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
-    RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
+    // An export fun runs what `ApplyMfa` does, builtins included: `FP_WORLD`.
+    RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: FP_WORLD, collects: true,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
     // The shared primitive thunk (`beamrt_prim` -> `prim_impl`, `beamrt/src/prim.rs:1676-1718`;

@@ -76,29 +76,23 @@ fn a_dynamic_tail_call_is_built_by_route_b_only() {
     assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
 }
 
-/// With two or three arguments the target may be `erlang:apply`, which the runtime unwraps and the machine model has no
-/// step for. The front end takes the module and the encoder would take the call's relocation; what refuses the
-/// functions is the segment producer (`segprod::apply_mfa_tail`), whatever their certificates say.
+/// With two or three arguments (`two/4` and `three/5`), the target may be `erlang:apply`, which the runtime unwraps;
+/// Route B now accepts both and emits `beamrt_apply_mfa_thunk` for them, while the strict build still refuses them.
 #[test]
-fn a_dynamic_tail_call_with_two_or_three_arguments_is_refused_by_the_segment_producer() {
-    use beamc_core::certcheck_mach::{check_function_cut, CUT_NO_SEGMENTS};
+fn a_dynamic_tail_call_with_two_or_three_arguments_is_built_by_route_b_only() {
     use beamc_core::mach::{MachOp, RtSym};
     let raws: [&[u8]; 1] = [include_bytes!("fixtures/dyn_tail_apply.beam")];
-    let (low, mach) = beamc_core::certified_selection(&raws, X86, &ProgramWitness::default()).expect("the front end takes it");
+    let (_, mach) = beamc_core::certified_selection(&raws, X86, &ProgramWitness::default()).expect("the front end takes it");
     let applies = |op: &MachOp| matches!(op, MachOp::CallRt { sym: RtSym::ApplyMfa, .. });
     let callers: Vec<usize> = (0..mach.functions.len()).filter(|&g| mach.functions[g].ops.iter().any(applies)).collect();
+    assert_eq!(callers.len(), 2, "`two/4` and `three/5`");
     let (w, why) = witness_with_certs(&raws);
-    let missing: Vec<usize> = (0..why.len()).filter(|&g| why[g].is_some()).collect();
-    assert_eq!((callers.len(), &callers), (2, &missing), "`two/4` and `three/5`: {why:?}");
-    let sigs: Vec<(u32, u32)> = mach.functions.iter().map(|f| (f.nparams, f.nrets)).collect();
-    for g in callers {
-        for cert in &w.cut_certs {
-            let mut certs = w.cut_certs.clone();
-            certs[g] = cert.clone();
-            assert_eq!(check_function_cut(&low, X86, &mach, &certs, &sigs, g), CUT_NO_SEGMENTS, "{:?}", why[g]);
-        }
-    }
-    assert_eq!(beamc_core::compile_program_certified_cut(&raws, X86, &w).map(|_| ()).map_err(|e| e.stage), Err("cut_check"));
+    let missing: Vec<(usize, &String)> = why.iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref()?))).collect();
+    assert!(missing.is_empty(), "functions with no Route B certificate: {missing:?}");
+    let b = beamc_core::compile_program_certified_cut(&raws, X86, &w).expect("Route B accepts it").program;
+    assert_eq!(b.relocs.iter().filter(|r| r.symbol == "beamrt_apply_mfa_thunk").count(), 2, "the image's ApplyMfa calls");
+    let strict = beamc_core::compile_program_certified(&raws, X86, &ProgramWitness::default());
+    assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
 }
 
 /// F0 is accepted by both routes; the selected program is the same, so the image is too.

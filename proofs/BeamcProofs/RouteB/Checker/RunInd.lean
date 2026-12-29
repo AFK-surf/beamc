@@ -29,22 +29,27 @@ variable {W : Type}
 
 /-- The ops that call a resolver: `CallFunc ApplyMfaPacked` and `CallRt ApplyMfa`. -/
 def Resolves (tbl : AbiTable W) (op : mach.MachOp) : Prop :=
-  (∃ f n, op = .CallFunc f n ∧ tbl.thunkOf f.val = some .applyMfaPacked) ∨ ∃ n, op = .CallRt .ApplyMfa n
+  (∃ f n, op = .CallFunc f n ∧ tbl.thunkOf f.val = some .applyMfaPacked) ∨
+    (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n
 
 theorem not_resolves_func {tbl : AbiTable W} {f n : Std.U32} (h : tbl.thunkOf f.val ≠ some .applyMfaPacked) :
     ¬ Resolves tbl (.CallFunc f n) := by
-  rintro (⟨f', n', e, ht⟩ | ⟨n', e⟩)
+  rintro (⟨f', n', e, ht⟩ | ⟨n', e⟩ | ⟨n', e⟩)
   · injection e with e1 _
     subst e1
     exact h ht
   · cases e
+  · cases e
 
-theorem not_resolves_rt {tbl : AbiTable W} {sym : mach.RtSym} {n : Std.U32} (h : sym ≠ .ApplyMfa) :
+theorem not_resolves_rt {tbl : AbiTable W} {sym : mach.RtSym} {n : Std.U32}
+    (h1 : sym ≠ .ApplyMfa) (h2 : sym ≠ .ApplyFun) :
     ¬ Resolves tbl (.CallRt sym n) := by
-  rintro (⟨f', n', e, -⟩ | ⟨n', e⟩)
+  rintro (⟨f', n', e, -⟩ | ⟨n', e⟩ | ⟨n', e⟩)
   · cases e
   · injection e with e1 _
-    exact h e1
+    exact h1 e1
+  · injection e with e1 _
+    exact h2 e1
 
 /-- **A resolver's call at op `j`** of `g`. -/
 structure Resolver (prog : Prog) (tbl : AbiTable W) (g j : Nat) : Prop where
@@ -63,12 +68,52 @@ structure IndStatic (prog : Prog) (tbl : AbiTable W) : Prop where
     r = 0#u8 ∧ ∃ j, k = j + 4 ∧ (∃ fr, prog.opAt g (j + 3) = some (.FrameExit fr)) ∧
       Resolver prog tbl g j
 
-/-- The resolvers' rows in the runtime table, and that an export's address is a function's x-entry. -/
+/-- The resolvers' rows in the runtime table, and that an export's address (`entries`) and every address the program
+names a function at (`codes`: the local fun `erlang:apply/2` unwraps to) is a function's x-entry. -/
 structure ResolverRows (prog : Prog) (tbl : AbiTable W) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   packed : (tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
   terms : (tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
+  fun_ : (tbl.row (.rt .ApplyFun)).sem = .applyFun exportOf
   entries : ∀ m f a w, exportOf m f a = some w → XEntry prog w
+  codes : ∀ w g, prog.funcAt w = some g → XEntry prog w
+
+/-- **The `ApplyFun` resolver row's answer**, whatever it is called with. -/
+theorem applyFun_answer {sig} {row : AbiRow} {s s' : MachEv.State W} {tr : Trace}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (h : RowSat arch abi prog runtime sig row s tr s') (hsem : row.sem = .applyFun exportOf) :
+    s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
+      (∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg)) ∨
+      ∃ g, prog.funcAt (s'.m.regs arch.retReg) = some g := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hs, -⟩ := h
+  rw [hsem] at hs
+  simp only [RowSem.holds] at hs
+  obtain ⟨fv, vals, -, -, -, -, hs⟩ := hs
+  cases fv with
+  | fn fk caps =>
+    cases fk with
+    | «local» m index arity =>
+      dsimp only at hs
+      unfold resolveLocal at hs
+      by_cases ha : arity = vals.length
+      · rw [if_pos ha] at hs
+        by_cases hb : abi.xMax < vals.length + caps.length
+        · rw [if_pos hb] at hs
+          exact .inr (.inl hs.2.2.1)
+        · rw [if_neg hb] at hs
+          obtain ⟨-, -, g, -, -, hg, -⟩ := hs
+          exact .inr (.inr (.inr ⟨g, hg⟩))
+      · rw [if_neg ha] at hs
+        exact .inr (.inl hs.2.2.1)
+    | exported m f arity =>
+      dsimp only at hs
+      by_cases ha : arity = vals.length
+      · rw [if_pos ha] at hs
+        exact BeamcProofs.RouteB.E2.resolveUnwrapped_answer hs.2
+      · rw [if_neg ha] at hs
+        exact .inr (.inl hs.2.2.1)
+    | legacy _ => cases hs
+  | _ => exact .inr (.inl hs.2.2.1)
 
 /-- The resolver's answer: the builtin's return stub, `0` when it raised, or a function's x-entry. -/
 def Answer (prog : Prog) (s : MachEv.State W) : Prop :=
@@ -245,15 +290,23 @@ theorem IndInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tb
       rw [hr] at res
       obtain ⟨pc, fn, -⟩ := res
       -- a resolver's call leaves its answer
-      have answered : ∀ {src : MfaSrc} {op : mach.MachOp}, (tbl.row c).sem = .applyMfa src exportOf →
+      have answered : ∀ {op : mach.MachOp},
+          ((∃ src : MfaSrc, (tbl.row c).sem = .applyMfa src exportOf) ∨
+            (tbl.row c).sem = .applyFun exportOf) →
           prog.opAt s.func s.m.pc = some op → op ≠ .CmpRI 0#u8 0#i32 → (∀ l, op ≠ .Jcc .Eq l) →
           (∀ fr, op ≠ .FrameExit fr) → IndInv prog tbl s' := by
-        intro src op hsem hop h2 h3 h4 j R
+        intro op hsem hop h2 h3 h4 j R
+        have ans3 : s'.m.regs 0 = prog.xret ∨ s'.m.regs 0 = 0 ∨
+            (∃ m g a, exportOf m g a = some (s'.m.regs 0)) ∨ ∃ g, prog.funcAt (s'.m.regs 0) = some g := by
+          rcases hsem with ⟨src, hsem⟩ | hsem
+          · exact BeamcProofs.RouteB.E2.applyMfa_answer sat' hsem
+          · exact applyFun_answer sat' hsem
         have ans : Answer prog s' := by
-          rcases BeamcProofs.RouteB.E2.applyMfa_answer sat' hsem with h | h | ⟨m, g, a, h⟩
+          rcases ans3 with h | h | ⟨m, g, a, h⟩ | ⟨g, h⟩
           · exact .inl h
           · exact .inr (.inl h)
           · exact .inr (.inr (pr.entries m g a _ h))
+          · exact .inr (.inr (pr.codes _ g h))
         have hj : ∀ {k : Nat} {o : mach.MachOp}, s.m.pc = k → prog.opAt s'.func k = some o → op = o := by
           intro k o e h
           rw [fn, ← e, hop] at h
@@ -271,8 +324,13 @@ theorem IndInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tb
         · subst hs
           simp only [Option.some.injEq] at hc
           subst hc
-          exact answered pr.terms hop (by simp) (by simp) (by simp)
-        · exact .other pc (by rw [fn]; exact hop) (not_resolves_rt hs) (by simp) (by simp) (by simp)
+          exact answered (.inl ⟨_, pr.terms⟩) hop (by simp) (by simp) (by simp)
+        · by_cases hf : sym = .ApplyFun
+          · subst hf
+            simp only [Option.some.injEq] at hc
+            subst hc
+            exact answered (.inr pr.fun_) hop (by simp) (by simp) (by simp)
+          · exact .other pc (by rw [fn]; exact hop) (not_resolves_rt hs hf) (by simp) (by simp) (by simp)
       · rename_i hop
         exact .other pc (by rw [fn]; exact hop) (by simp [Resolves]) (by simp) (by simp) (by simp)
       · rename_i f n hop
@@ -280,7 +338,7 @@ theorem IndInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tb
         · rw [ht] at hc
           simp only [Option.map_some, Option.some.injEq] at hc
           subst hc
-          exact answered pr.packed hop (by simp) (by simp) (by simp)
+          exact answered (.inl ⟨_, pr.packed⟩) hop (by simp) (by simp) (by simp)
         · exact .other pc (by rw [fn]; exact hop) (not_resolves_func ht) (by simp) (by simp) (by simp)
       · cases hc
     | poll => exact absurd hr (st.noPoll _ _ _ (by assumption))

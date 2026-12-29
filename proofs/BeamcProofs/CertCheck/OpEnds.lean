@@ -111,6 +111,7 @@ macro "oe_step" : tactic => `(tactic| (
     | refine (NoEdge.of_new ((New.of_len (Ext.resolvedPos _ _ _) rfl).trans (push_step_new hx trivial))).trans ?_
     | refine (NoEdge.of_new (rt_row_call_new hx)).trans ?_
     | refine (apply_mfa_tail_noEdge hx).trans ?_
+    | refine (NoEdge.of_new (apply_mfa_call_new hx)).trans ?_
     | refine (NoEdge.of_new (call_ind_new hx)).trans ?_
     | skip))
 
@@ -158,6 +159,7 @@ macro "se_step" : tactic => `(tactic| (
     | (have hso := prim_query_call_nEnd hx)
     | (have hso := rt_row_call_nEnd hx)
     | (have hso := apply_mfa_tail_nEnd hx)
+    | (have hso := apply_mfa_call_nEnd hx)
     | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
     | skip))
 
@@ -262,26 +264,36 @@ theorem rt_row_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
          | exact absurd hk (from_residual_ne ‹_› _)
          | (cases hk <;> trivial)))
 
+/-- **`apply_call`** hands no `End` back. -/
+theorem apply_mfa_call_nEnd {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_call p mf ar pos s op lead = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  rcases apply_mfa_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩
+  · exact nofun
+  · exact fun k ws hk => by cases hk; exact trivial
+
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) pushes no `End Edge`. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) pushes no `End Edge`. -/
 theorem apply_mfa_tail_noEdge {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
     NoEdge p p' := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   oe_auto
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) hands no step back. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) hands no step back. -/
 theorem apply_mfa_tail_nEnd {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
-    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : StepNEnd x.1 := by
+    (hx : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok x) : StepNEnd x.1 := by
   obtain ⟨r, p', ar', first', prev'⟩ := x
   have h := hx
   clear hx
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   se_auto
 
 /-! ## Every op but `Label`, `Jmp` and `Jcc` -/

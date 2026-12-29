@@ -687,6 +687,50 @@ fn apply_fun_does_nothing_else() {
         p.set_x(0, Eterm::small(6));
         assert_eq!(quiet(p, "ApplyFun", apply, [exit.0, 1, 0], &[Event::Builtin("erlang:exit/1".into())], &[]), 0);
         assert_eq!(raised(p), (abi::EXC_EXIT, "6".into()));
+        // Export funs of `erlang:apply/2` and `erlang:apply/3` unwrap through `resolveUnwrapped`.
+        call(p, beamrt_gc_alloc_thunk as *const (), [1 << 14, 0, 0]);
+        let (erlang, apply_atom) = (crate::atom!("erlang"), crate::atom!("apply"));
+        let (m, f) = (crate::atom!("lists"), crate::atom!("map"));
+        let fun = closure(p, 0x1000, 2, 3);
+        let export = heap::make_export(p, m, f, 2);
+        let exit = heap::make_export(p, erlang, crate::atom!("exit"), 1);
+        let apply2 = heap::make_export(p, erlang, apply_atom, 2);
+        let apply3 = heap::make_export(p, erlang, apply_atom, 3);
+        let two_args = heap::make_list(p, &[Eterm::small(0), Eterm::small(1)]);
+        p.set_x(0, fun);
+        p.set_x(1, two_args);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply2.0, 2, 0], &[], &[]), 0x1000);
+        assert_eq!((0..5).map(|i| p.x(i)).collect::<Vec<_>>(), [0, 1, 0, 1, 2].map(Eterm::small));
+        p.set_x(0, export);
+        p.set_x(1, two_args);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply2.0, 2, 0], &[], &[]), 0x3000);
+        p.set_x(0, m);
+        p.set_x(1, f);
+        p.set_x(2, two_args);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply3.0, 3, 0], &[], &[]), 0x3000);
+        p.set_x(0, m);
+        p.set_x(1, f);
+        let one_arg = heap::make_list(p, &[Eterm::small(0)]);
+        p.set_x(2, one_arg);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply3.0, 3, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "undef".into()));
+        let abs_args = heap::make_list(p, &[Eterm::small(-4)]);
+        p.set_x(0, erlang);
+        p.set_x(1, crate::atom!("abs"));
+        p.set_x(2, abs_args);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply3.0, 3, 0], &[Event::Builtin("erlang:abs/1".into())], &[]), exports::xret_addr() as u64);
+        assert_eq!(p.x(0), Eterm::small(4));
+        p.set_x(0, exit);
+        let exit_arg = heap::make_list(p, &[Eterm::small(9)]);
+        p.set_x(1, exit_arg);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply2.0, 2, 0], &[Event::Builtin("erlang:exit/1".into())], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_EXIT, "9".into()));
+        let improper = heap::make_cons(p, Eterm::small(1), Eterm::small(1));
+        p.set_x(0, m);
+        p.set_x(1, f);
+        p.set_x(2, improper);
+        assert_eq!(quiet(p, "ApplyFun", apply, [apply3.0, 3, 0], &[], &[]), 0);
+        assert_eq!(raised(p), (abi::EXC_ERROR, "badarg".into()));
     });
 }
 
@@ -712,6 +756,148 @@ fn apply_mfa_does_nothing_else() {
             assert_eq!(raised(p), (abi::EXC_ERROR, "badarg".into()));
         }
     });
+}
+
+/// `resolveUnwrapped`: what a dynamic call of `erlang:apply/2,3` unwraps to, at one level and at two. An export found
+/// and none, a closure, every way an unwrapping fails, a builtin that returns and one that raises: the events and the
+/// world are those of the call it unwraps to.
+#[test]
+fn apply_mfa_unwraps_and_does_nothing_else() {
+    in_a_process_alone(
+        "rt_calls::tests::apply_mfa_unwraps_and_does_nothing_else",
+        |p| {
+            // Room for every argument list, so that no call collects.
+            call(p, beamrt_gc_alloc_thunk as *const (), [1 << 15, 0, 0]);
+            let other = furnish(p);
+            signals_waiting(p, other);
+            let (erlang, apply) = (crate::atom!("erlang"), crate::atom!("apply"));
+            let (m, f) = (crate::atom!("lists"), crate::atom!("map"));
+            exports::register_export(m, f, 2, 0x1000);
+            let fun = closure(p, 0x2000, 2, 3);
+            let export = heap::make_export(p, m, f, 2);
+            let one = Eterm::small(1);
+            let numbers = |n: i64| (0..n).map(Eterm::small).collect::<Vec<_>>();
+            let improper = heap::make_cons(p, one, one);
+            let undef = || Some((abi::EXC_ERROR, "undef"));
+            let badarg = || Some((abi::EXC_ERROR, "badarg"));
+            let limit = || Some((abi::EXC_ERROR, "system_limit"));
+            // The callee (`Ok`: a module and a function, `Err`: a fun), its arguments, the entry and what is raised.
+            type Case = (
+                Result<(Eterm, Eterm), Eterm>,
+                Result<Vec<Eterm>, Eterm>,
+                u64,
+                Option<(u64, &'static str)>,
+            );
+            let cases: Vec<Case> = vec![
+                (Ok((m, f)), Ok(numbers(2)), 0x1000, None),
+                (Err(export), Ok(numbers(2)), 0x1000, None),
+                (Err(fun), Ok(numbers(2)), 0x2000, None),
+                (Ok((m, f)), Ok(numbers(3)), 0, undef()),
+                (Ok((m, f)), Ok(numbers(256)), 0, undef()),
+                (Ok((m, f)), Ok(numbers(1024)), 0, limit()),
+                (Ok((one, f)), Ok(numbers(2)), 0, badarg()),
+                (Ok((m, one)), Ok(numbers(1024)), 0, badarg()),
+                (Ok((m, f)), Err(improper), 0, badarg()),
+                (Err(fun), Err(one), 0, badarg()),
+                (
+                    Err(fun),
+                    Ok(numbers(1)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badarity,")),
+                ),
+                (
+                    Err(export),
+                    Ok(numbers(256)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badarity,")),
+                ),
+                (
+                    Err(one),
+                    Ok(numbers(1)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badfun,1}")),
+                ),
+                (
+                    Err(one),
+                    Ok(numbers(256)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badfun,1}")),
+                ),
+                (
+                    Ok((erlang, crate::atom!("abs"))),
+                    Ok(vec![Eterm::small(-4)]),
+                    exports::xret_addr() as u64,
+                    None,
+                ),
+                (
+                    Ok((erlang, crate::atom!("exit"))),
+                    Ok(vec![one]),
+                    0,
+                    Some((abi::EXC_EXIT, "1")),
+                ),
+            ];
+            for (callee, args, entry, exception) in cases {
+                for levels in [1, 2] {
+                    let list = args
+                        .as_ref()
+                        .map_or_else(|tail| *tail, |args| heap::make_list(p, args));
+                    let mut given =
+                        callee.map_or_else(|fun| vec![fun, list], |(m, f)| vec![m, f, list]);
+                    if levels == 2 {
+                        let list = heap::make_list(p, &given);
+                        given = vec![erlang, apply, list];
+                    }
+                    assert!(!p.gc_wanted());
+                    for (i, arg) in given.iter().enumerate() {
+                        p.set_x(i, *arg);
+                    }
+                    let builtin = callee.ok().filter(|(m, _)| *m == erlang);
+                    let events: Vec<_> = builtin
+                        .map(|(_, f)| {
+                            Event::Builtin(format!(
+                                "erlang:{}/1",
+                                crate::atom::name(f.atom_id()).unwrap()
+                            ))
+                        })
+                        .into_iter()
+                        .collect();
+                    let call = [erlang.0, apply.0, given.len() as u64];
+                    assert_eq!(
+                        quiet(
+                            p,
+                            "ApplyMfa",
+                            beamrt_apply_mfa_thunk as *const (),
+                            call,
+                            &events,
+                            &[]
+                        ),
+                        entry
+                    );
+                    match exception {
+                        Some((class, reason)) => {
+                            let raised = raised(p);
+                            assert!(
+                                raised.0 == class && raised.1.starts_with(reason),
+                                "{raised:?}, not {reason}"
+                            );
+                        }
+                        None if builtin.is_some() => assert_eq!(p.x(0), Eterm::small(4)),
+                        None => {
+                            let captures = if entry == 0x2000 { 3 } else { 0 };
+                            let expected = (0..2)
+                                .chain(0..captures)
+                                .map(Eterm::small)
+                                .collect::<Vec<_>>();
+                            assert_eq!(
+                                (0..expected.len()).map(|i| p.x(i)).collect::<Vec<_>>(),
+                                expected
+                            );
+                        }
+                    }
+                }
+            }
+        },
+    );
 }
 
 /// `RowSem.recvNext` and `RowSem.recvRemove`, on either lane, with the timer of the `receive` running or
@@ -1328,7 +1514,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 130] = [
+        let cases: [Case; 140] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1461,6 +1647,16 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "min", vec![Eterm::small(2), Eterm::small(3)], Ok("2")),
             ("maps", "take", vec![Eterm::OK, map], Ok("{1,#{}}")),
             ("maps", "take", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "+", vec![Eterm::small(2), Eterm::small(3)], Ok("5")),
+            ("erlang", "+", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarith"))),
+            ("erlang", "*", vec![Eterm::small(2), Eterm::small(3)], Ok("6")),
+            ("erlang", "*", vec![Eterm::OK, Eterm::small(2)], Err((error, "badarith"))),
+            ("erlang", "not", vec![Eterm::TRUE], Ok("false")),
+            ("erlang", "not", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "split_binary", vec![heap::make_binary(p, b"abcd"), Eterm::small(2)], Ok("{<<\"ab\">>,<<\"cd\">>}")),
+            ("erlang", "split_binary", vec![Eterm::OK, Eterm::small(0)], Err((error, "badarg"))),
+            ("ets", "take", vec![ordered, Eterm::small(99)], Ok("[]")),
+            ("ets", "take", vec![crate::atom::atom("not_a_table"), Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -2808,6 +3004,15 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let connect = heap::make_tuple(p, &[crate::atom!("connect"), p.pid()]);
         vec![Eterm::from_port(p.ports[0]), heap::make_tuple(p, &[p.pid(), connect])]
     }),
+    ("erlang", "+", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("erlang", "+", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erlang", "*", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("erlang", "*", |_| vec![Eterm::OK, Eterm::small(2)]),
+    ("erlang", "not", |_| vec![Eterm::TRUE]),
+    ("erlang", "not", |_| vec![Eterm::small(1)]),
+    ("erlang", "split_binary", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(2)]),
+    ("erlang", "split_binary", |_| vec![Eterm::OK, Eterm::small(0)]),
+    ("ets", "take", |_| vec![crate::atom!("not_a_table"), Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3385,6 +3590,7 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
         vec![Eterm::small(7), Eterm::small(2), long(p, last)]
     }),
     ("lists", "keysearch", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::OK)]),
+    ("erlang", "*", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 3_000]), heap::make_bignum(p, true, &[7; 1_000])]),
 ];
 
 /// The two thunks compiled code calls a builtin through.

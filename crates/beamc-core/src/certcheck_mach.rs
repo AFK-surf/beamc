@@ -2084,6 +2084,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let mut uncarried: Vec<(u32, u8, u32)> = Vec::new();
     let root_slots = mem_locs(roots);
     let mut i = 0;
     while i < root_slots.len() && ok {
@@ -2103,6 +2104,8 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
                 ok = false;
             } else if slot_carries(ar, st, v) {
                 carry.push((a, w, v));
+            } else if w == 8 && csr_leaf(ar, v) == NONE {
+                uncarried.push((a, w, v));
             }
         }
         i += 1;
@@ -2124,6 +2127,11 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         }
         h += 1;
     }
+    // A non-collecting stack-growth boundary (`!entered`, `GrowStack`) writes no `ctx` x register
+    // slot, so those slots keep their current words across the boundary.
+    if !entered {
+        carry_ctx_x_slots(ar, st, epoch, &mut carry);
+    }
     let closed = closed_epoch(st);
     let old = st.regs.clone();
     let mut r = 0;
@@ -2139,6 +2147,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     gc_filter_facts(ar, st, roots, &carry);
     record_moved(st, closed, roots, &old);
     if ok {
+        carry_moved_root_slots(ar, st, epoch, &uncarried, &mut carry);
         Some(carry)
     } else {
         None
@@ -2153,6 +2162,21 @@ fn closed_epoch(st: &MState) -> Past {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: NONE, room: 0 }
     } else {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: st.heap0, room: st.room }
+    }
+}
+
+/// Give each uncarried 8-byte root stack slot a fresh node, record its name in `st.moved`
+/// for the next epoch, and carry the slot with that new name (B3).
+fn carry_moved_root_slots(ar: &mut Arena, st: &mut MState, epoch: u32, uncarried: &[(u32, u8, u32)], carry: &mut Vec<(u32, u8, u32)>) {
+    let mut i = 0;
+    while i < uncarried.len() {
+        let (a, w, v) = uncarried[i];
+        let k = ar.fresh();
+        if k != NONE && k != v {
+            st.moved.push((epoch + 1, v, k));
+            carry.push((a, w, k));
+        }
+        i += 1;
     }
 }
 
@@ -2972,6 +2996,54 @@ fn slot_carries(ar: &Arena, st: &MState, v: u32) -> bool {
         return false;
     }
     is_term_value(ar, st, v)
+}
+
+/// Whether `a` is a `ctx` x-register slot (`Ctx + CTX_OFF_X_REGS + 8 * i`).
+fn is_ctx_x_slot(ar: &Arena, a: u32) -> bool {
+    let (b, k) = base_off(ar, a);
+    match ar.get(b) {
+        Node::Ctx => ctx_x_reg_offset(k),
+        _ => false,
+    }
+}
+
+/// Whether a word stored in a `ctx` x-register slot may be carried across a non-collecting
+/// stack-growth boundary: a `Term`-lane value node or a GC-stable node.
+fn ctx_x_carry_ok(ar: &Arena, st: &MState, v: u32, epoch: u32) -> bool {
+    if is_value_node(ar, v) {
+        return is_term_value(ar, st, v);
+    }
+    gc_stable(ar, v, epoch, &st.unboxed)
+}
+
+/// Whether `st.mem[idx]` (`(addr, width, _)`) is not shadowed or potentially aliased by a later
+/// entry of `st.mem`.
+fn mem_is_latest(ar: &Arena, st: &MState, idx: usize, addr: u32, width: u8) -> bool {
+    let mut i = st.mem.len();
+    while i > idx + 1 {
+        i -= 1;
+        let (a, w, _) = st.mem[i];
+        if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == width {
+            return false;
+        }
+        if i >= st.mem_facts && !disjoint_in(ar, st, a, w, addr, width) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Carry the latest 8-byte `ctx` x-register slots across a non-collecting stack-growth boundary
+/// (`!entered`).
+fn carry_ctx_x_slots(ar: &Arena, st: &MState, epoch: u32, carry: &mut Vec<(u32, u8, u32)>) {
+    let mut j = 0;
+    while j < st.mem.len() {
+        let (a, w, v) = st.mem[j];
+        if w == 8 && is_ctx_x_slot(ar, a) && ctx_x_carry_ok(ar, st, v, epoch) && mem_is_latest(ar, st, j, a, 8) {
+            carry.push((a, w, v));
+        }
+        j += 1;
+    }
 }
 
 /// The register `r` when `v` is the entry-word leaf `Csr(r)`, else `NONE`.
@@ -4763,7 +4835,12 @@ mod tests {
         let res = ar.fresh();
         assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert_eq!(st.epoch, 1);
-        assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
+        assert_eq!(st.mem.len(), 2);
+        assert_eq!(st.mem[0], (root, 8, v));
+        assert_eq!(st.mem[1].0, loaded);
+        assert_eq!(st.mem[1].1, 8);
+        assert_ne!(st.mem[1].2, NONE);
+        assert!(st.moved.iter().any(|&(ep, _, new)| ep == 1 && new == st.mem[1].2));
         assert_eq!(mem_read(&mut ar, &st, root, 8), v);
         let fresh_other = ar.intern(Node::Load(other, 1));
         assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
@@ -5066,10 +5143,15 @@ mod tests {
         reg_set(&mut st, 15, old);
         st.mem.push((slot, 8, old));
         // A slot both a root and saved follows the root rule: its stable word is not carried
-        // (`saved` carries no memory at all).
+        // as-is, and B3 gives the 8-byte root slot a fresh name recorded in `st.moved`.
         let mut st0 = st.clone();
         let both = Loc::Mem { addr: slot, width: 8 };
-        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true), Some(Vec::new()));
+        let carried0 = gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true).unwrap();
+        assert_eq!(carried0.len(), 1);
+        assert_eq!(carried0[0].0, slot);
+        assert_eq!(carried0[0].1, 8);
+        assert_ne!(carried0[0].2, old);
+        assert!(st0.moved.iter().any(|&(ep, o, n)| ep == 2 && o == old && n == carried0[0].2));
         let mut st1 = st.clone();
         assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -5079,7 +5161,9 @@ mod tests {
         assert_ne!(reg_get(&mut ar, &mut st, 13), old);
         assert_eq!(reg_get(&mut ar, &mut st, 14), small);
         assert_eq!(reg_get(&mut ar, &mut st, 15), old);
-        assert!(st.mem.is_empty());
+        assert_eq!(st.mem.len(), 1);
+        assert_eq!(st.mem[0].0, slot);
+        assert_ne!(st.mem[0].2, old);
     }
 
     /// A root keeps only a `Term`-lane value node: a raw-lane value (`I64C`, an `I64` `Val` not
@@ -5183,6 +5267,67 @@ mod tests {
         assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
         assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
         assert_eq!(mem_read(&mut ar, &st, slot, 8), c3);
+    }
+
+    #[test]
+    fn stack_growth_keeps_ctx_x_slots_only() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let x6_off = ar.imm(crate::abi::CTX_OFF_X_REGS as u64 + 6 * 8);
+        let x6_slot = ar.intern(Node::Add(ctx, x6_off));
+        let other_off = ar.imm(crate::abi::CTX_OFF_X_REGS as u64 - 8);
+        let other_slot = ar.intern(Node::Add(ctx, other_off));
+        let v = ar.intern(Node::Val(0));
+        let w = ar.intern(Node::Val(1));
+        let mut st = MState::new();
+        st.terms.push(v);
+        st.mem.push((x6_slot, 8, v));
+        st.mem.push((other_slot, 8, w));
+        // Non-collecting stack growth (`entered = false`) keeps `Term`-lane `ctx` x-register slots.
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, false));
+        assert_eq!(mem_read(&mut ar, &st, x6_slot, 8), v);
+        assert_ne!(mem_read(&mut ar, &st, other_slot, 8), w);
+        // A value node not proven to be in the `Term` lane is not carried across stack growth.
+        let mut st_untyped = MState::new();
+        st_untyped.mem.push((x6_slot, 8, v));
+        assert!(apply_gc(&mut ar, &mut st_untyped, &[], &[], 0, false));
+        assert_ne!(mem_read(&mut ar, &st_untyped, x6_slot, 8), v);
+        // A collecting boundary (`entered = true`) does not carry non-root `ctx` x slots.
+        let mut st2 = MState::new();
+        st2.terms.push(v);
+        st2.mem.push((x6_slot, 8, v));
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0, true));
+        assert_ne!(mem_read(&mut ar, &st2, x6_slot, 8), v);
+    }
+
+    #[test]
+    fn uncarried_root_stack_slot_gets_fresh_name_and_is_recorded() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let off = ar.imm(8);
+        let slot = ar.intern(Node::Add(sp, off));
+        let other_off = ar.imm(16);
+        let other_slot = ar.intern(Node::Add(sp, other_off));
+        let v = ar.fresh(); // not a term value, so slot_carries is false
+        let c3 = ar.intern(Node::Csr(3));
+        let mut st = MState::new();
+        st.mem.push((slot, 8, v));
+        st.mem.push((other_slot, 8, v));
+        let roots = [Loc::Mem { addr: slot, width: 8 }];
+        assert!(apply_gc(&mut ar, &mut st, &roots, &[], 0, true));
+        let k = mem_read(&mut ar, &st, slot, 8);
+        assert_ne!(k, v);
+        assert_ne!(k, NONE);
+        assert!(st.moved.iter().any(|&(ep, old, new)| ep == 1 && old == v && new == k));
+        // Non-root slot is not carried.
+        let ok = mem_read(&mut ar, &st, other_slot, 8);
+        assert_ne!(ok, v);
+        assert_ne!(ok, k);
+        // A CSR entry word in a root slot is not given a fresh name.
+        let mut st2 = MState::new();
+        st2.mem.push((slot, 8, c3));
+        assert!(apply_gc(&mut ar, &mut st2, &roots, &[], 0, true));
+        assert!(st2.moved.is_empty());
     }
 
     /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.
@@ -5392,9 +5537,11 @@ mod path_check {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
             SsaInstr::Send { dst, .. } => Some(*dst),
+            // A dynamic apply (`B_CALL_APPLY`); one with an exception edge stays unmapped.
+            SsaInstr::CallApply { dst, exc: None, .. } => Some(*dst),
+            // A call of a fun (`B_CALL_FUN`), the same.
+            SsaInstr::CallFun { dst, exc: None, .. } => Some(*dst),
             // Runtime-table producer rows (T14): `MakeFun`, paired by `barrier_key` (`B_MAKE_FUN`).
-            // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
-            // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
             _ => None,
         };
@@ -5458,6 +5605,8 @@ mod path_check {
     pub const B_TAIL_APPLY: u32 = 8;
     pub const B_ADD: u32 = 9;
     pub const B_SUB: u32 = 10;
+    /// A tail call of a fun (`src_tail_apply`), as `B_TAIL_APPLY`.
+    pub const B_TAIL_FUN: u32 = 11;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -5607,6 +5756,18 @@ mod path_check {
         a
     }
 
+    /// The operands of a fun's call: the fun, the arguments.
+    fn fun_operands(fun: ValId, args: &[ValId]) -> Vec<ValId> {
+        let mut a = Vec::new();
+        a.push(fun);
+        let mut i = 0;
+        while i < args.len() {
+            a.push(args[i]);
+            i += 1;
+        }
+        a
+    }
+
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
@@ -5638,14 +5799,7 @@ mod path_check {
                 Some((B_SEND, Vec::new(), a))
             }
             SsaInstr::CallFun { fun_val, args, .. } => {
-                let mut a = Vec::new();
-                a.push(*fun_val);
-                let mut i = 0;
-                while i < args.len() {
-                    a.push(args[i]);
-                    i += 1;
-                }
-                Some((B_CALL_FUN, Vec::new(), a))
+                Some((B_CALL_FUN, Vec::new(), fun_operands(*fun_val, args)))
             }
             SsaInstr::MakeFun { callee, free, .. } => {
                 let mut imm = Vec::new();
@@ -9309,14 +9463,14 @@ mod path_check {
         eq
     }
 
-    /// A dynamic tail apply: one barrier `(B_TAIL_APPLY, [], [m, f, args])`, a key no row has,
-    /// then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
+    /// A dynamic tail call: one barrier `(B_TAIL_APPLY, [], [m, f, args])` or `(B_TAIL_FUN, [], [fun, args])`, a
+    /// key no row has, then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
     /// function's place, and the return is its own.
-    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, m: ValId, fun: ValId, args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, op: u32, operands: Vec<ValId>, arm: u32, work: &mut u64) -> SrcOut {
         if arm != 0 {
             return SrcOut::Bad(CC_FORMAT);
         }
-        let key = (B_TAIL_APPLY, Vec::new(), apply_operands(m, fun, args));
+        let key = (op, Vec::new(), operands);
         let paired = pair_barrier(ar, f, px, ps, &key, work);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
@@ -9379,7 +9533,10 @@ mod path_check {
             };
         }
         if let SsaTerm::TailCallApply { mod_val, fun_val, args } = t {
-            return src_tail_apply(ar, f, px, ps, *mod_val, *fun_val, args, arm, work);
+            return src_tail_apply(ar, f, px, ps, B_TAIL_APPLY, apply_operands(*mod_val, *fun_val, args), arm, work);
+        }
+        if let SsaTerm::TailCallFun { fun_val, args } = t {
+            return src_tail_apply(ar, f, px, ps, B_TAIL_FUN, fun_operands(*fun_val, args), arm, work);
         }
         let ts = term_sym(t, &ops);
         match &ts {
@@ -12292,6 +12449,11 @@ mod path_check {
             assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_APPLY));
             assert_ne!(B_CALL_APPLY, B_TAIL_APPLY);
             assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
+            let row = SsaInstr::CallFun { dst: ValId(2), fun_val: ValId(0), args: alloc::vec![ValId(1)], exc: None };
+            assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_FUN));
+            assert_ne!(B_CALL_FUN, B_TAIL_FUN);
+            assert_eq!(B_CALL_FUN, crate::mach_verify::segprod::B_CALL_FUN);
+            assert_eq!(B_TAIL_FUN, crate::mach_verify::segprod::B_TAIL_FUN);
         }
 
         /// `f(p, m) -> p ! m` (`Send`) against one `B_SEND` barrier on `(pid_reg, msg_reg)`, its result

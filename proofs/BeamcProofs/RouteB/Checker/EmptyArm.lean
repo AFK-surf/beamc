@@ -129,7 +129,7 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
     (hl : Leads P st len k) : LeadCall c := by
   have F := fn g hg
   obtain ⟨-, j, hkj, hin, no, hst, hw, hop⟩ := hl
-  rcases reach_upto (k0 := k) F.code (fun i h1 h2 => abs g hg i (hin.le h2) (no (i + 1) (by omega) h2)) ha k
+  rcases RunPos.reach_upto (k0 := k) F.code (fun i h1 h2 => abs g hg i (hin.le h2) (no (i + 1) (by omega) h2)) ha k
     (Nat.le_refl k) hkj hf rfl with
     ⟨hfn, ca, q, hpc, hr, np, ok'⟩ | ⟨i, hki, hij, ⟨hfi, hpi⟩ | ⟨hlt, hu⟩⟩
   · exact ((leadCall_of hfn hop rfl hpc ok').not_goto hr np).elim
@@ -261,7 +261,7 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
         exact nlead (lead_call fn abs hg hfg hs I hc (.inl nl) hab (leads he').1)
     · obtain ⟨⟨-, h2, -⟩, -⟩ := tl
       rw [hop] at h2
-      rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ <;> cases h2
+      rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h2
     · obtain ⟨⟨-, -, b2, h2, hk2⟩, -⟩ := ed
       rw [hb'] at h2
       cases h2

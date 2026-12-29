@@ -61,6 +61,7 @@ theorem guardRunsX86_of_walk {World : Type} {prod : Production} {raw : List (Sli
   obtain ⟨f, named, init⟩ := boot.init
   exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.layout enc.text
     enc.stackMaps enc.agrees enc.landing enc.progOf
-    (xentries_inst cs certified_cutMode cutSwitch_cutMode enc) (machFuncOfExport_lt named) init owed.1 owed.2
+    (xentries_inst cs certified_cutMode cutSwitch_cutMode enc)
+    (xentry_of_funcAt cs certified_cutMode cutSwitch_cutMode) (machFuncOfExport_lt named) init owed.1 owed.2
 
 end BeamcProofs.Top.CutGuardX86

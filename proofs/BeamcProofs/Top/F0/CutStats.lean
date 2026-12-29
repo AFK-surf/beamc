@@ -112,16 +112,20 @@ theorem atomName_f0 (n : Nat) (s : String) (hs : stF0.low.atom_table.val[n]? = s
   rw [atoms_low] at hs
   rw [instanceOf_f0.atomName, List.getD_eq_getElem?_getD, hs, Option.getD_some]
 
-/-- Every export's address is the x-entry of a function of the program. -/
-theorem entries_f0 (m f a : Nat) (w : BitVec 64) (h : iF0.exportOf m f a = some w) :
-    RunFrames.XEntry iF0.prog w := by
-  obtain ⟨g, hg⟩ := instanceOf_f0.exportEntry m f a w h
+/-- Every address the program names a function at is that function's x-entry. -/
+theorem codes_f0 (w : BitVec 64) (g : Nat) (hg : iF0.prog.funcAt w = some g) : RunFrames.XEntry iF0.prog w := by
   obtain ⟨_, -, entry⟩ := instanceOf_f0.entryAddr
   have lt : g < 3 := by
     rw [← funcs_len3]
     exact (entry w g hg).1
   have all : ∀ g < 3, iF0.prog.nparams g ≤ 256 := by decide
   exact ⟨g, hg, by rw [instanceOf_f0.funcs, List.length_map, funcs_len3]; exact lt, all g lt⟩
+
+/-- Every export's address is the x-entry of a function of the program. -/
+theorem entries_f0 (m f a : Nat) (w : BitVec 64) (h : iF0.exportOf m f a = some w) :
+    RunFrames.XEntry iF0.prog w := by
+  obtain ⟨g, hg⟩ := instanceOf_f0.exportEntry m f a w h
+  exact codes_f0 w g hg
 
 /-- The sample's table is the instance's, on x86-64. -/
 theorem tbl_f0 (runtime : Runtime World) :
@@ -187,7 +191,10 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
           ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
-          value := fun n h => absurd ((congrArg Option.isSome (noAddr_f0 n.val)).symm.trans h) nofun }
+          value := fun n h => by
+            change (litAddr stF0 (fun _ => none) n.val).isSome = true at h
+            rw [noAddr_f0] at h
+            cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
@@ -335,7 +342,7 @@ theorem stats_of_data {k : Usize}
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_f0
       callers := CutCallers.callersStat_of (rd := runData iF0.prog) h L A U
-      keys := KeysOf.keys_of (rd := runData iF0.prog) A (tbl_f0 runtime) atomName_f0 entries_f0
+      keys := KeysOf.keys_of (rd := runData iF0.prog) A (tbl_f0 runtime) atomName_f0 entries_f0 codes_f0
       bifKeys := bifKeys_of (rd := runData iF0.prog) L A
         (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm)) atomName_f0
       bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData iF0.prog) h L A U instanceOf_f0.atomName hexpF0
@@ -367,7 +374,8 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h names apart A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
+      ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_f0 A g hg).raw) s0 σ0 b
     (apart σ0.process.pid)

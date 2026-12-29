@@ -44,37 +44,76 @@ pushed. -/
 theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
     (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci)) {j : Nat} {a : SymStep}
     (ha : steps[j]? = some a) (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c)
-    (hop : (∃ f n, c.op = .CallFunc f n) ∨ ∃ n, c.op = .CallRt .ApplyMfa n) :
+    (hop : (∃ f n, c.op = .CallFunc f n) ∨ (∃ n, c.op = .CallRt .ApplyMfa n) ∨
+      ∃ n, c.op = .CallRt .ApplyFun n) :
     TailRes W c ∧ j = c.pB.steps.val.length + 2 := by
   have tl : TailRes W c := by
-    rcases hop with ⟨f, n, hop⟩ | ⟨n, hop⟩
-    swap
-    · rcases EventTgt.rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
-      · have e := c.eq
+    rcases hop with ⟨f, n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩
+    · rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+      · exfalso
+        have e := c.eq
         rw [hop] at e
-        exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+        have same := one_op_len_CallFunc e _ hr (fun h => by cases h)
+        obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+        rw [hc] at hc1
+        cases hc1
+        cases o with
+        | @stepped kind' ws' hr' hj sm pre =>
+          have s := sm.1
+          rw [hE] at s
+          have h1 : kind' = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
+          subst h1
+          exact (op_ends (fun _ h => by rw [hop] at h; cases h) (fun _ h => by rw [hop] at h; cases h)
+            (fun _ _ h => by rw [hop] at h; cases h) c.eq).2 _ ws' hr'
+        | inCall lo hb _ _ =>
+          have := (List.getElem?_eq_some_iff.mp hb).1
+          rw [same] at this
+          omega
       · exact EventTgt.tailRes_of hr ho
-    rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
-    · exfalso
-      have e := c.eq
-      rw [hop] at e
-      have same := one_op_len_CallFunc e _ hr (fun h => by cases h)
-      obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
-      rw [hc] at hc1
-      cases hc1
-      cases o with
-      | @stepped kind' ws' hr' hj sm pre =>
-        have s := sm.1
-        rw [hE] at s
-        have h1 : kind' = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
-        subst h1
-        exact (op_ends (fun _ h => by rw [hop] at h; cases h) (fun _ h => by rw [hop] at h; cases h)
-          (fun _ _ h => by rw [hop] at h; cases h) c.eq).2 _ ws' hr'
-      | inCall lo hb _ _ =>
-        have := (List.getElem?_eq_some_iff.mp hb).1
-        rw [same] at this
-        omega
-    · exact EventTgt.tailRes_of hr ho
+    · rcases EventTgt.rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+      · exfalso
+        have e := c.eq
+        rw [hr, hop] at e
+        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        have same : c.pA.steps = c.pB.steps := by rw [hp]
+        obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+        rw [hc] at hc1
+        cases hc1
+        cases o with
+        | @stepped kind' ws' hr' hj sm pre =>
+          have s := sm.1
+          rw [hE] at s
+          have h1 : kind' = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
+          subst h1
+          cases hr.symm.trans hr'
+        | @inCall lo b hb _ _ =>
+          have hlt := (List.getElem?_eq_some_iff.mp hb).1
+          rw [same] at hlt
+          omega
+      · exact EventTgt.tailRes_of hr ho
+    · rcases EventTgt.rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+      · exfalso
+        have e := c.eq
+        rw [hr, hop] at e
+        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyFun_step e
+        cases ho
+        have same : c.pA.steps = c.pB.steps := by rw [hp]
+        obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+        rw [hc] at hc1
+        cases hc1
+        cases o with
+        | @stepped kind' ws' hr' hj sm pre =>
+          have s := sm.1
+          rw [hE] at s
+          have h1 : kind' = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
+          subst h1
+          cases hr.symm.trans hr'
+        | @inCall lo b hb _ _ =>
+          have hlt := (List.getElem?_eq_some_iff.mp hb).1
+          rw [same] at hlt
+          omega
+      · exact EventTgt.tailRes_of hr ho
   refine ⟨tl, ?_⟩
   obtain ⟨-, -, -, a0, ha0, hj⟩ := tail_steps I hc (tailCall_of_tailRes tl)
   rw [ha] at ha0

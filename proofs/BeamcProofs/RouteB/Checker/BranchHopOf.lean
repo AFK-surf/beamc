@@ -54,8 +54,8 @@ variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
 
 /-- The op before a resolver's `CmpRI` is the resolver's call. -/
 theorem after_packed_ok {pos : Usize} (h : mach_verify.segprod.after_packed_resolver mf pos = ok true) :
-    ∃ (q : Usize) (f n : U32), pos - 1#usize = ok q ∧ pos.val = q.val + 1 ∧
-      mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ mf.ops.val[q.val]? = some (.CallFunc f n) := by
+    ∃ (q : Usize) (op : beamc_core.mach.MachOp), pos - 1#usize = ok q ∧ pos.val = q.val + 1 ∧
+      BeamcProofs.RouteB.E2.ResOp op ∧ mf.ops.val[q.val]? = some op := by
   unfold mach_verify.segprod.after_packed_resolver at h
   by_cases h0 : pos = 0#usize
   · rw [if_pos h0] at h
@@ -77,14 +77,19 @@ theorem after_packed_ok {pos : Usize} (h : mach_verify.segprod.after_packed_reso
     obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
     have e : func = f := by simpa using Result.ok_injective h
     subst e
-    exact ⟨q, func, n, hq, hqv, hf, hat⟩
+    exact ⟨q, _, hq, hqv, .inl ⟨func, n, hf, rfl⟩, hat⟩
+  | CallRt sym n =>
+    cases sym
+    case ApplyMfa => exact ⟨q, _, hq, hqv, .inr (.inl ⟨n, rfl⟩), hat⟩
+    case ApplyFun => exact ⟨q, _, hq, hqv, .inr (.inr ⟨n, rfl⟩), hat⟩
+    all_goals simp at h
   | _ => simp at h
 
 set_option maxHeartbeats 1000000 in
 /-- **A `CmpRI` the producer goes over is a resolver's**: the op before it is the resolver's call. -/
 theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : I32} (hop : c.op = .CmpRI reg imm) :
-    ∃ (q0 : Usize) (f n : U32), c.pos.val = q0.val + 1 ∧
-      mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ mf.ops.val[q0.val]? = some (.CallFunc f n) ∧
+    ∃ (q0 : Usize) (op : beamc_core.mach.MachOp), c.pos.val = q0.val + 1 ∧
+      BeamcProofs.RouteB.E2.ResOp op ∧ mf.ops.val[q0.val]? = some op ∧
       mach_verify.segprod.resolver_call_at c.pB mf q0 = ok true := by
   have h := c.eq
   rw [hr, hop] at h
@@ -105,14 +110,14 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
     simp at e
   subst hb1
   rw [if_pos rfl] at h
-  obtain ⟨q0, f, n, hq0, hv, hf, hat⟩ := after_packed_ok hb
+  obtain ⟨q0, op0, hq0, hv, hf, hat⟩ := after_packed_ok hb
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hq0] at hi
   cases Result.ok_injective hi
   obtain ⟨b1, hres, h⟩ := (bind_eq_ok _ _ _).mp h
   by_cases hb1 : b1 = true
   · subst hb1
-    exact ⟨q0, f, n, hv, hf, hat, hres⟩
+    exact ⟨q0, op0, hv, hf, hat, hres⟩
   · exfalso
     rw [if_neg hb1] at h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -631,33 +636,30 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
   have hin0 : InLen τ.len i := hin.le (Nat.le_succ i)
   have run := edge_running (τ.step i hin)
   -- a resolver's position is `AtResolver`
-  have res : ∀ {j : Nat} {q0 : Usize} {f n : U32}, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
-      P.prog.opAt g q0.val = some (.CallFunc f n) →
-      mach_verify.segprod.resolver_call_at ca.pB (P.W g).mf q0 = ok true →
+  have res : ∀ {j : Nat} {q0 : Usize} {cal : MachEv.Callee}, P.tbl.calleeAt P.prog g q0.val = some cal →
+      ResolverCallee cal → mach_verify.segprod.resolver_call_at ca.pB (P.W g).mf q0 = ok true →
       (τ.st j).func = g → (τ.st j).m.pc = q0.val → AtResolver P (τ.st j) := by
-    intro j q0 f n hth hcall hres f0 p0
-    refine ⟨⟨_, by rw [f0, p0]; simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth], .inl rfl⟩, q0, p0, .inl ?_⟩
+    intro j q0 cal hcal hcr hres f0 p0
+    refine ⟨⟨cal, by rw [f0, p0]; exact hcal, hcr⟩, q0, p0, .inl ?_⟩
     rw [f0]
     exact resolver_call_at_congr ok'.pb.2 hres
   rcases hop with ⟨reg, n, hop⟩ | ⟨reg, imm, hop⟩
   · obtain ⟨-, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
-    obtain ⟨func, k1, hth, hcall⟩ := ok'.res hne
+    obtain ⟨op0, ho, hcall⟩ := ok'.res hne
     obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
     rw [← at_] at hcall o1 o2 o3
-    have hcal : P.tbl.calleeAt P.prog g ca.pB.resolver_pos.val = some (.thunk .applyMfaPacked) := by
-      simp [MachEv.AbiTable.calleeAt, hcall, thunk func hth]
+    obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hth hcall hres f0 p0⟩
-  · obtain ⟨q0, f, n, hpos, hth, hcall, hres⟩ := cmpRI_resolver ca hr hop
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
+  · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
-    have hcal : P.tbl.calleeAt P.prog g q0.val = some (.thunk .applyMfaPacked) := by
-      simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth]
+    obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hth hcall hres f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
