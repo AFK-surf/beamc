@@ -319,7 +319,7 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
         have gB : Grow (arB, stB) (ar', st') := grow_trans (b := (arA, stA)) ⟨fgB.1, fgB.2.1⟩ gA
         have noB : arB.overflow = false := (BeamcProofs.CertCheck.Walk.facts_back' gB fa).2.2.1
         have pre : ar1.nodes.val <+: arB.nodes.val := ch.1.1.1
-        rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn'⟩
+        rcases hcar rfl e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn'⟩ | ⟨hen, -⟩ | ⟨-, -, -, -, hfr⟩
         · obtain ⟨e', he', heq⟩ := hwr noB
           rw [← heq]
           exact key gB pre _ ((base L (fun _ => ba) cov).2 _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))))
@@ -328,6 +328,12 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
           rw [hey, BeamcProofs.CertCheck.SegStep.wArena_plain
             (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn) (by simp [decodeLeaf])] at h3
           simp [ofExtracted] at h3
+        · cases hen
+        · intro hey
+          have noA : arA.overflow = false := (BeamcProofs.CertCheck.Walk.facts_back' gA fa).2.2.1
+          obtain ⟨-, -, f, hf⟩ := hfr noA
+          rw [hey, BeamcProofs.CertCheck.AddSound.prefix_getElem? (pre.trans fgB.1) hn] at hf
+          cases hf
       · have g1 : Grow (ar1, st) (ar', st') := by rw [← h1, ← h2]; exact gA
         exact key g1 (List.prefix_refl _) _ (cov _ (.inl (.inr (.inl ⟨e, hc0 e he, .inr rfl⟩))))
     obtain ⟨j, hj, hw, hv⟩ := written_ctx run nc hr
