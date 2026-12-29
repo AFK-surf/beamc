@@ -176,10 +176,8 @@ theorem loop1_loop1_ne_none {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           peel_bind step as b1 with hb1
           ok_inj step; obtain ⟨rfl, rfl⟩ := step
           have hq1lt : q1.val < ss.val := by
-            have h1 : q1.val = q.val - 1 := hq1v
-            have h2 : 0 < q.val := hposv
-            have h3 : q.val ≤ ss.val := hle
-            exact Nat.lt_of_lt_of_le (Nat.sub_lt h2 Nat.one_pos) h3
+            rw [hq1v]
+            exact Nat.lt_of_lt_of_le (Nat.sub_lt hposv Nat.one_pos) hle
           have hq1_eq : q1 = U32.ofNatCore q1.val (Nat.lt_trans hq1lt ss.hBounds) :=
             UScalar.eq_of_val_eq rfl
           have hb1v : b1.val = bu.val % 4294967296 := by
@@ -548,7 +546,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         Nat.zero_le _⟩ h
     · rintro ⟨f0, px1, o, al, a, op, fi, cur_bi, ss⟩ x'
         ⟨hf0, hpxeq, hpx1, ho, hop, hle⟩ step
-      subst hf0
+      subst f0
       unfold certcheck_mach.path_check.src_projs_loop1.body at step
       dsimp only at step
       split at step
