@@ -38,15 +38,12 @@ def OpenBefore (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert) (ss : Nat) :
       sb.instrs.val[k.val]? = some ins ∧
       certcheck_mach.path_check.row_closes_proj ins = ok false
 
-/-- `row_closes_proj ins = ok false` implies `ins` is one of the pure straight-line instructions
-(no calls, effects, checks, arithmetic, or unboxing). -/
+/-- `row_closes_proj ins = ok false` implies `ins` is one of the field-read projections
+or a debug `Line` row. -/
 theorem row_closes_proj_false_pure {ins : ssa.SsaInstr}
     (h : certcheck_mach.path_check.row_closes_proj ins = ok false) :
     match ins with
-    | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstFloatBits _ _
-    | .ConstLiteral _ _ | .BoxI64 _ _ | .CmpEq _ _ _ | .CmpLt _ _ _
-    | .MakeTuple _ _ _ | .TupleGet _ _ _ | .MakeCons _ _ _
-    | .ConsHead _ _ | .ConsTail _ _ | .MakeFun _ _ _ | .Line _ => True
+    | .TupleGet _ _ _ | .ConsHead _ _ | .ConsTail _ _ | .Line _ => True
     | _ => False := by
   unfold certcheck_mach.path_check.row_closes_proj at h
   peel_bind h as o with ho
