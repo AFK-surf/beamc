@@ -6154,7 +6154,8 @@ mod path_check {
                     false
                 }
             }
-            _ => true,
+            MachLoc::CtxWord(off) => ctx_real_offset(*off as i64),
+            MachLoc::Reg(_) => true,
         }
     }
 
