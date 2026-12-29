@@ -2611,6 +2611,11 @@ impl Emitter<'_, '_> {
                 self.put(*dst);
                 (*exc, Some(ssa::ValType::Term))
             }
+            SsaInstr::Send { dst, .. } => {
+                self.b.get(2);
+                self.put(*dst);
+                (None, Some(ssa::ValType::Term))
+            }
             SsaInstr::RecvWait { timeout_bb, .. } => {
                 if let Some(timeout) = timeout_bb {
                     self.b.get(2);

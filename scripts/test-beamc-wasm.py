@@ -4,7 +4,7 @@
 Requires Node 24, an OTP 29 erlc for the deep fixture and both Rust Wasm
 targets. Static NIF coverage also needs Clang and llvm-ar. For the quick loop, reuse built archives and run e.g.
   python3 scripts/test-beamc-wasm.py --no-build --case 'e2e*arith*'
-The corpus exercises each stress flag, all three flags together, and forced
+The corpus exercises each stress flag, all three flags together, a seeded schedule, and forced
 direct-tier budget rewinds. The million-frame fixture skips forced GC. Native-only assertions remain in
 the Rust tests.
 """
@@ -34,7 +34,7 @@ CLBG = TESTS / "clbg_fixtures"
 FLOAT = TESTS / "float_fixtures"
 BEAMS = ROOT / "tests/fixtures"
 WASM_TARGETS = ("wasm32-wasip1", "wasm32-unknown-unknown")
-MODES = ("normal", "gc", "reds", "stack", "triple", "min-budget", "cps")
+MODES = ("normal", "gc", "reds", "stack", "triple", "schedule", "min-budget", "cps")
 CLBG_SIZE_TASKS = ("binarytrees", "fannkuchredux", "fasta", "mandelbrot", "nbody",
                    "pidigits", "spectralnorm")
 HOST = ROOT / "scripts/run-wasm-corpus.mjs"
@@ -109,7 +109,9 @@ E2E_CASES = [
     e2e("e2e_ets_arguments_answer_as_otp", "e2e_ets_arguments",
         invocations=(Invocation(expected=E2E / "e2e_ets_arguments.expected"),)),
     e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",
-        invocations=(Invocation(expected=E2E / "e2e_process_bifs.expected"),)),
+        invocations=(Invocation(expected=E2E / "e2e_process_bifs.expected"),),
+        # `group_leader_mutual` counts on neither process ending before the other's last call.
+        modes=tuple(mode for mode in MODES if mode != "schedule")),
     e2e("e2e_process_info_items_answer_as_otp", "e2e_process_info_items",
         invocations=(Invocation(expected=E2E / "e2e_process_info_items.expected"),)),
     e2e("e2e_copy_shared_orders_the_keys_of_literal_maps", "e2e_copy_shared_literals",

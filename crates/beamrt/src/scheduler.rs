@@ -1458,6 +1458,12 @@ impl Scheduler {
         } else {
             return None;
         };
+        #[cfg(target_arch = "wasm32")]
+        let pr = {
+            let at = crate::wasm::schedule::choose(rq.q[pick].len());
+            rq.q[pick].remove(at)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let pr = rq.q[pick].pop_front();
         if pr.is_some() {
             self.len.fetch_sub(1, Ordering::SeqCst);

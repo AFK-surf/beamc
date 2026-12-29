@@ -1,5 +1,7 @@
 //! Stackless Wasm process driver and single-threaded host interface.
 
+pub(crate) mod schedule;
+
 use crate::exports::{self, BootAction};
 use crate::heap::{self, OwnedTerm};
 use crate::process::{from_ctx, Entry, ProcessCtx, Y_EXIT, Y_NONE};
@@ -355,6 +357,16 @@ pub extern "C" fn beamrt_wasm_set_stress(flags: u32) -> i32 {
         return HOST_ERROR;
     }
     beamrt_wasm_stress_flags.store(flags, Ordering::Relaxed);
+    HOST_OK
+}
+
+/// `beamrt_wasm_set_schedule_seed(seed)`: see [`schedule`].
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_set_schedule_seed(seed: u64) -> i32 {
+    let Some(_guard) = Entered::acquire() else {
+        return HOST_REENTRANT;
+    };
+    schedule::set_seed(seed);
     HOST_OK
 }
 

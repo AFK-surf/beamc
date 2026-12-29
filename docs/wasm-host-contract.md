@@ -59,9 +59,10 @@ Reason codes are defined by `beamc_wasm_abi::HostReason`. The guest sees the ato
 | `beamrt_wasm_abi_version() -> i32` | Return the host ABI version, 2. Check it before `init` to reject an older runtime. |
 | `beamrt_wasm_port_exit(port: i64, reason: i32) -> i32` | End an open host port with a reason code. 0 is a normal ERTS `driver_exit`: the owner leaves the port's links first, so it gets no exit signal even when it traps exits, while other linked processes and monitors are notified with `normal`. Other codes are a `driver_failure_posix`: links get an exit signal with the reason, which ends an owner that does not trap exits, and monitors get `DOWN`. The host does not receive `port_closed`. Returns -1 for an unknown or closed port. |
 | `beamrt_wasm_setenv(ptr: i32, key_len: i32, value_len: i32) -> i32` | Set an environment variable read by `os:getenv/0,1,2` and `os:env/0`. `ptr` is the start of an allocated buffer holding the key followed by the value. A `value_len` of -1 unsets the key. The key must be nonempty without `=`, and both must be UTF-8 without NUL. Valid before and after `init` and between steps. |
+| `beamrt_wasm_set_schedule_seed(seed: i64) -> i32` | Optional; on the reactor and on WASI. Seed the scheduler's choices (see "Seeded schedules"). Zero restores the default order. Call it before `init` or between steps. |
 | `beamrt_wasm_fatal() -> i32` | Optional; on the reactor and on WASI. After any export throws (`step`, `_start`, or any other), call it once: it returns the address of four little-endian `u32`s, `magic`, `kind`, `requested` and `memory`. A `magic` of `0xBEA7FA7A` means the runtime ended the instance on purpose, for the reason in `kind` (see "Memory and Durable Objects"), a panic of the runtime included (kind 2); any other value is an unknown trap: one without a valid fatal block, such as a trap in code outside the Rust runtime (a NIF's `unreachable`, say). A program linked before this export has none: treat its traps as unknown. Call no other export afterwards. |
 
-The status codes for `deliver`, `free`, `port_exit` and `setenv` are 0 for success, -1 for
+The status codes for `deliver`, `free`, `port_exit`, `setenv` and `set_schedule_seed` are 0 for success, -1 for
 invalid input or runtime state, and -2 for reentrant use. Call `port_exit` and `setenv`
 between steps. Variables set before `init` are visible to the guest's first step. On the
 reactor, the environment starts empty and lives in the instance: `os:putenv/2` returns `true`
@@ -90,6 +91,21 @@ A resolved-promise loop or `queueMicrotask` can starve those events.
 
 The WASI command uses the same scheduler. It sleeps on timer waits and exits when idle with
 no external input source.
+
+### Seeded schedules
+
+By default ready processes of one priority run in turn, each until it waits or spends its
+reductions. That order is one of many that parallel schedulers can produce, and it never
+separates two adjacent runtime calls, such as an `ets:lookup/2` and the `ets:insert/2` that
+depends on it. After `beamrt_wasm_set_schedule_seed` with a nonzero seed, a generator chooses the
+ready process that runs next and the length of its slice, and switches processes out right before
+some builtin, NIF and dynamic calls and sends. Seeds differ in how often they do that. Priorities
+keep their meaning.
+
+A run is a function of the module, the seed and what the host supplies: clocks, random bytes,
+step budgets, deliveries and import results. A host that repeats these repeats the run, so a test
+can search seeds for a failure and then replay it. Setting a new seed between steps continues the
+same state on another schedule.
 
 ## Port delivery
 
