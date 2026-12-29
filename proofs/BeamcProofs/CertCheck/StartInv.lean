@@ -1183,13 +1183,12 @@ private theorem pure_instr_step {X : CutCtx World} {b k : Nat} {blk : BeamcCore.
         | none => simp [hf] at hins
         | some fe =>
           simp [hf] at hins
-          split at hins
-          · cases hins
-            simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure, BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
-              BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
-            subst lowered
-            exact step_prim1 (.makeFun (.local callee.mod_atom.val (X.link.closureKey callee.mod_atom.val id.val) fe.signature.arity)) _ dst hcode (by intro vs exc proc tr h; cases h)
-          · cases hins
+          obtain ⟨_, hblk_eq⟩ := hins
+          subst hblk_eq
+          simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure, BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive] at lowered
+          subst lowered
+          exact step_prim1 (.makeFun (.local callee.mod_atom.val (X.link.closureKey callee.mod_atom.val id.val) fe.signature.arity)) _ dst hcode (by intro vs exc proc tr h; cases h)
   | UnboxI64 _ _ _ => cases hpure_c
   | Add _ _ _ _ => cases hpure_c
   | Sub _ _ _ _ => cases hpure_c
