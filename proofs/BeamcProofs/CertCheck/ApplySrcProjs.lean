@@ -184,8 +184,8 @@ theorem proj_word_lookup_spec {ws : Slice (U32 × U32)} {v w : U32}
         refine ⟨by omega, fun j hlt hj => ?_⟩
         by_cases hjeq : j = i1.val
         · subst hjeq
-          have : ws.val[i1.val] = (i2, i3) := he
-          rw [this]; exact hne2
+          have : ws.val[i1.val] = (i2, i3) := he.symm
+          rw [this]; dsimp only; exact hne2
         · exact htail j hlt (by omega)
     · simp at step
   · intro i r ⟨hi, htail⟩ step
@@ -204,11 +204,12 @@ theorem proj_word_lookup_spec {ws : Slice (U32 × U32)} {v w : U32}
         have hsub := UScalar.sub_equiv i 1#usize
         rw [hi1] at hsub; simp at hsub
         have hi1v : i1.val = i.val - 1 := by omega
-        exact .inr ⟨hnoNone (i2, i3) hmem, i1.val, hi1lt, by rw [← hEq]; exact he,
+        exact .inr ⟨hnoNone (i2, i3) hmem, i1.val, hi1lt, by simpa [hEq] using he.symm,
           fun j hlt hj => htail j hlt (by omega)⟩
       · simp at step
-    · ok_inj step; subst step
-      have hi0 : i.val = 0 := by omega
+    · rename_i hng
+      ok_inj step; subst step
+      have hi0 : i.val = 0 := by simp at hng; exact hng
       exact .inl ⟨rfl, fun q hq => by
         obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hq
         exact htail j hj (by omega)⟩
