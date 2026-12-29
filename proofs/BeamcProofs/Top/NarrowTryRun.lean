@@ -47,7 +47,7 @@ private theorem admitted_not_bif {s : LiftAdmit.OpSpec} (hs : s ∈ LiftAdmit.ad
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     s hs
 
 private theorem bif_fail_zero {ins : beam.BeamInstr} (hcert : LiftAdmit.Certified ins)

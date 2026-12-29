@@ -1236,7 +1236,7 @@ fn assemble_program(
 /// and the FunT switch's `call_fun` 75 and `call_fun2` 178. `move`, `make_fun3`, the switches,
 /// `is_function2` 115, `apply` 112 and `apply_last` 113 are `data_opcode`s.
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 17] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 75, 78, 153, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 18] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 75, 78, 153, 172, 178, 179];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1380,6 +1380,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `proofs/scoreboard/ABI_ROWSAT.md`): OTP's own `MAX_ARG`, 0 hello88 functions refused. It
         // makes a function's parameters fit the X area whatever its Y area (`EntryArityF0`).
         ins.args.len() == 3 && arity_below(&ins.args[2])
+    } else if ins.opcode == 179 {
+        // `nif_start` (`LiftAdmit.nifStartShape`): no operands.
+        ins.args.is_empty()
     } else {
         true
     }
@@ -4083,6 +4086,8 @@ mod frames_tests {
         for op in CERTIFIED_OPCODES {
             assert!(opcode_allowed(op) && !data_opcode(op), "{op}");
         }
+        assert!(narrow_instr(&ins(179, alloc::vec![])));
+        assert!(!narrow_instr(&ins(179, alloc::vec![Unsigned(0)])));
         for op in [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 156] {
             assert!(narrow_instr(&ins(op, alloc::vec![Label(3), typed()])), "{op}");
         }
