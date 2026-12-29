@@ -7550,14 +7550,23 @@ mod path_check {
         if crate::ssa::verify::instr_edge(ins).is_some() {
             return true;
         }
-        matches!(
+        !matches!(
             ins,
-            SsaInstr::Add { .. }
-                | SsaInstr::Sub { .. }
-                | SsaInstr::Mul { .. }
-                | SsaInstr::IntDiv { .. }
-                | SsaInstr::IntRem { .. }
-                | SsaInstr::UnboxI64 { .. }
+            SsaInstr::ConstSmall { .. }
+                | SsaInstr::ConstAtom { .. }
+                | SsaInstr::ConstNil { .. }
+                | SsaInstr::ConstFloatBits { .. }
+                | SsaInstr::ConstLiteral { .. }
+                | SsaInstr::BoxI64 { .. }
+                | SsaInstr::CmpEq { .. }
+                | SsaInstr::CmpLt { .. }
+                | SsaInstr::MakeTuple { .. }
+                | SsaInstr::TupleGet { .. }
+                | SsaInstr::MakeCons { .. }
+                | SsaInstr::ConsHead { .. }
+                | SsaInstr::ConsTail { .. }
+                | SsaInstr::MakeFun { .. }
+                | SsaInstr::Line { .. }
         )
     }
 
