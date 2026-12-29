@@ -900,7 +900,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
                     have hcp : certcheck_mach.path_check.row_closes_proj (.TupleGet dst tuple idx) = ok false := by
-                      rw [hb2]; have := hkeep_inv; rfl
+                      simp [certcheck_mach.path_check.row_closes_proj, ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6)
                       (.TupleGet dst tuple idx) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -915,7 +915,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rcases alias_lookup_mem hi1 with rfl | hmem
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
-                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsHead dst list) = ok false := rfl
+                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsHead dst list) = ok false := by
+                      simp [certcheck_mach.path_check.row_closes_proj, ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64)
                       (.ConsHead dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -930,7 +931,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rcases alias_lookup_mem hi1 with rfl | hmem
                       · rfl
                       · rw [BeamcProofs.Ssa.deref_val, hal1] at hmem; cases hmem
-                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsTail dst list) = ok false := rfl
+                    have hcp : certcheck_mach.path_check.row_closes_proj (.ConsTail dst list) = ok false := by
+                      simp [certcheck_mach.path_check.row_closes_proj, ssa.verify.instr_edge, core.option.Option.is_some]
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64)
                       (.ConsTail dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
@@ -945,7 +947,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                         exact ⟨b, k, sb, .Line ln,
                           by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
                           by rw [List.getElem?_eq_getElem hblt, ← hsbget],
-                          by rw [List.getElem?_eq_getElem hklt, ← hinsget], rfl⟩
+                          by rw [List.getElem?_eq_getElem hklt, ← hinsget],
+                          by simp [certcheck_mach.path_check.row_closes_proj, ssa.verify.instr_edge, core.option.Option.is_some]⟩
                       · exact hopenB ss' (by omega) hss'
                     · intro pr hpr; have := hnp pr hpr; omega
                     · intro r hr; have := hrl r hr; omega
@@ -959,9 +962,11 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · exact hline ss' (by omega) hnot
                   | _ =>
                     dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
-                    exact ⟨m, rows, by omega, (fun h3 ha => absurd (hkeep_inv h3 ha).1 (by
-                      simp only [certcheck_mach.path_check.row_closes_proj] at hb2
-                      cases hb2; decide)),
+                    exact ⟨m, rows, by omega, (fun h3 ha => by
+                      have h0 := (hkeep_inv h3 ha).1
+                      rw [h0] at hb2
+                      have hpure := row_closes_proj_false_pure hb2
+                      simp at hpure),
                       hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
                 · -- `at1 ≠ NONE32`: no `NONE`-tagged projection can be pushed
                   have hfilt_eq : o3.val.filter (fun p => p.at == NONE32) = o.val.filter (fun p => p.at == NONE32) := by
