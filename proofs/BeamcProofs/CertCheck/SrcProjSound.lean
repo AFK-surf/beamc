@@ -758,8 +758,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             by_cases heq : ss' = ss.val
             · subst heq
               exact ⟨b, k, sb, ins, by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow',
-                by rw [hsbget]; exact List.getElem?_eq_getElem hblt,
-                by rw [hinsget]; exact List.getElem?_eq_getElem hklt, hcp⟩
+                by rw [List.getElem?_eq_getElem hblt, hsbget],
+                by rw [List.getElem?_eq_getElem hklt, hinsget], hcp⟩
             · exact hopenB ss' (by omega) hss'
           · intro pr hpr; have := hnp pr hpr; omega
           · exact List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun a ha b hb => by
@@ -783,8 +783,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               subst heq
               simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self, List.getElem_cons_zero]
               refine ⟨p, ss.hBounds, b, k, sb, ins, ?_, ?_,
-                by rw [hsbget]; exact List.getElem?_eq_getElem hblt,
-                by rw [hinsget]; exact List.getElem?_eq_getElem hklt, hpm⟩
+                by rw [List.getElem?_eq_getElem hblt, hsbget],
+                by rw [List.getElem?_eq_getElem hklt, hinsget], hpm⟩
               · rw [List.getElem?_append_right (by rw [hflen]), hflen, Nat.sub_self]; rfl
               · rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow'
           · intro ss' hlt' hnot
@@ -867,7 +867,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                 by_cases hat_n : at1 = NONE32
                 · obtain ⟨hopenB, hnp⟩ := hop1' hop1_t hat_n
                   have hm_eq := hpair_none hop1_t hat_n
-                  cases ins with
+                  cases ins1 with
                   | TupleGet dst tuple idx =>
                     dsimp only at hmatch
                     peel_bind hmatch as i1 with hi1
@@ -903,7 +903,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       rw [hb2]; have := hkeep_inv; rfl
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_BOXED i3 dst i6)
-                      (.TupleGet dst tuple idx) b k sb hop1_t hat_n hblt hsbget hklt hinsget hrow hcp
+                      (.TupleGet dst tuple idx) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
                       ⟨hi1eq, rfl, hi3v, rfl, hi6v⟩ hnp hopenB hm_eq
                     exact ⟨m', rows', hrest.1, (fun h3 _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
                   | ConsHead dst list =>
@@ -918,7 +918,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     have hcp : certcheck_mach.path_check.row_closes_proj (.ConsHead dst list) = ok false := rfl
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst (-1)#i64)
-                      (.ConsHead dst list) b k sb hop1_t hat_n hblt hsbget hklt hinsget hrow hcp
+                      (.ConsHead dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
                       ⟨hi1eq, rfl, rfl, rfl, rfl⟩ hnp hopenB hm_eq
                     exact ⟨m', rows', hrest.1, (fun _ _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
                   | ConsTail dst list =>
@@ -933,7 +933,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     have hcp : certcheck_mach.path_check.row_closes_proj (.ConsTail dst list) = ok false := rfl
                     obtain ⟨m', rows', hrest⟩ := push_none
                       (certcheck_mach.path_check.SrcProj.mk at1 i1 abi.TAG_PRIMARY_LIST 0#i64 dst 7#i64)
-                      (.ConsTail dst list) b k sb hop1_t hat_n hblt hsbget hklt hinsget hrow hcp
+                      (.ConsTail dst list) b k sb hop1_t hat_n hblt hsbget.symm hklt hinsget.symm hrow hcp
                       ⟨hi1eq, rfl, rfl, rfl, rfl⟩ hnp hopenB hm_eq
                     exact ⟨m', rows', hrest.1, (fun _ _ => hrest.2.1 rfl hat_n), hrest.2.2⟩
                   | Line ln =>
@@ -944,8 +944,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · subst heq
                         exact ⟨b, k, sb, .Line ln,
                           by rw [show U32.ofNatCore ss.val hss' = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
-                          by rw [hsbget]; exact List.getElem?_eq_getElem hblt,
-                          by rw [hinsget]; exact List.getElem?_eq_getElem hklt, rfl⟩
+                          by rw [List.getElem?_eq_getElem hblt, ← hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, ← hinsget], rfl⟩
                       · exact hopenB ss' (by omega) hss'
                     · intro pr hpr; have := hnp pr hpr; omega
                     · intro r hr; have := hrl r hr; omega
@@ -954,8 +954,8 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       · subst heq
                         exact ⟨ss.hBounds, b, k, sb, ln,
                           by rw [show U32.ofNatCore ss.val ss.hBounds = ss from UScalar.eq_of_val_eq rfl]; exact hrow,
-                          by rw [hsbget]; exact List.getElem?_eq_getElem hblt,
-                          by rw [hinsget]; exact List.getElem?_eq_getElem hklt⟩
+                          by rw [List.getElem?_eq_getElem hblt, ← hsbget],
+                          by rw [List.getElem?_eq_getElem hklt, ← hinsget]⟩
                       · exact hline ss' (by omega) hnot
                   | _ =>
                     dsimp only at hmatch; ok_inj hmatch; rw [← hmatch.1]
@@ -965,7 +965,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                       hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
                 · -- `at1 ≠ NONE32`: no `NONE`-tagged projection can be pushed
                   have hfilt_eq : o3.val.filter (fun p => p.at == NONE32) = o.val.filter (fun p => p.at == NONE32) := by
-                    cases ins <;> dsimp only at hmatch <;> first
+                    cases ins1 <;> dsimp only at hmatch <;> first
                       | (ok_inj hmatch; rw [← hmatch.1])
                       | (peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
                          peel_bind hmatch as _; peel_bind hmatch as _; peel_bind hmatch as _
