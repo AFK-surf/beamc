@@ -1436,6 +1436,16 @@ private theorem src_block_edge_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · ok_inj h; simp at h
       · ok_inj h; simp at h
 
+/-- Helper: value of `core.num.U32.saturating_add`. -/
+private theorem u32_sat_add_val (x y : Std.U32) :
+    (core.num.U32.saturating_add x y).val = min (x.val + y.val) (2 ^ 32 - 1) := by
+  have e : core.num.U32.saturating_add x y =
+      ⟨BitVec.ofNat 32 (min (UScalar.max .U32) (x.val + y.val))⟩ := rfl
+  rw [e, UScalar.max_U32_eq]
+  show (BitVec.ofNat 32 _).toNat = _
+  rw [BitVec.toNat_ofNat]
+  omega
+
 /-- Helper: `src_row_at_loop` with `bad = true` preserves `out = none` and returns `bad = true`. -/
 private theorem src_row_at_loop_bad {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss step : Std.U32}
@@ -1455,7 +1465,7 @@ private theorem src_row_at_loop_bad {f : BeamcCore.Opt.ssa.SsaFunction}
     (fun ⟨st, o, bd, j⟩ res ⟨ho', hbd⟩ step => by
       unfold certcheck_mach.path_check.src_row_at_loop.body at step; dsimp only at step
       split at step
-      · subst ho'; subst hbd; ok_inj step; subst step; rfl
+      · subst ho'; subst hbd; ok_inj step; exact rfl
       · ok_inj step; subst step; exact ho')
     _ _ ⟨ho, rfl⟩ h
 
@@ -1472,7 +1482,7 @@ private theorem src_row_at_loop_some {f : BeamcCore.Opt.ssa.SsaFunction}
   unfold certcheck_mach.path_check.src_row_at_loop.body at hbody; dsimp only at hbody
   split at hbody
   · simp [core.option.Option.is_none] at hbody
-    ok_inj hbody; subst hbody; simp at hrest; subst hrest; rfl
+    subst hbody; simp at hrest; subst hrest; rfl
   · ok_inj hbody; subst hbody; simp at hrest; subst hrest; rfl
 
 /-- Helper: `src_row_at_loop` with `ss < step` and `out = none` never produces `some _`. -/
@@ -1509,15 +1519,15 @@ private theorem src_row_at_loop_lt_step {f : BeamcCore.Opt.ssa.SsaFunction}
               peel_bind hbr as st3 with hst3
               ok_inj hbr
               have ho2n : o2 = none := by
-                rw [ite_eq_right (show ¬ (ss ≥ st) by intro hge; have : st.val ≤ ss.val := hge; omega)] at ho2
+                rw [ite_eq_right (show ¬ (ss >= st) by intro hge; exact absurd hge (by change ¬ st.val ≤ ss.val; omega))] at ho2
                 exact (Result.ok_injective ho2).symm
               have hst2_ge : st.val ≤ st2.val := by
                 have hs := Result.ok_injective hst2
-                rw [← hs, core.num.U32.saturating_add_bv_spec]; simp; omega
+                rw [← hs, u32_sat_add_val]; have := st.hBounds; omega
               have hst3_ge : st2.val ≤ st3.val := by
                 split at hst3
                 · rw [← Result.ok_injective hst3]
-                · rw [← Result.ok_injective hst3, core.num.U32.saturating_add_bv_spec]; simp; omega
+                · rw [← Result.ok_injective hst3, u32_sat_add_val]; have := st2.hBounds; omega
               exact ⟨by rw [← hbr.2.1]; exact ho2n, by rw [← hbr.1]; omega⟩
       · simp at stp)
     (fun ⟨st, o, bd, j⟩ res ⟨ho', _⟩ stp => by
@@ -1554,7 +1564,6 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
     intro u res hu b0 b1 sb arm fr n hb0 hb1 hsb harm hfr hn
     unfold certcheck_mach.path_check.src_row_at at hu
     obtain ⟨⟨r1, bad⟩, hl, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
-    dsimp only at hu
     have hres : res = if bad then none else r1 := by
       split at hu <;> (ok_inj hu; simp [hu])
     unfold certcheck_mach.path_check.src_row_at_loop at hl
@@ -1651,11 +1660,11 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
         have := congrArg UScalar.val (Result.ok_injective hn32).symm; simp [lift] at this; omega
       have hst2v : step2.val = n.val := by
         have := Result.ok_injective hstep2
-        rw [← this, core.num.U32.saturating_add_bv_spec]; simp; omega
+        rw [← this, u32_sat_add_val]; have := n32.hBounds; omega
       rw [ite_eq_right (by simp [hfrnone])] at hstep3
       have hst3v : step3.val = min (step2.val + 1) (2 ^ 32 - 1) := by
         have := Result.ok_injective hstep3
-        rw [← this, core.num.U32.saturating_add_bv_spec]; simp
+        rw [← this, u32_sat_add_val]
       have hult_st3 : u.val < step3.val := by
         have hlt_max : n.val < 2 ^ 32 - 1 := by
           have := u.hBounds; omega
@@ -1665,7 +1674,6 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
   -- Unpack iteration 0 of hrow
   unfold certcheck_mach.path_check.src_row_at at hrow
   obtain ⟨⟨r1, bad⟩, hl, hrow⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrow
-  dsimp only at hrow
   have hbadf : bad = false := by
     cases bad
     · rfl
