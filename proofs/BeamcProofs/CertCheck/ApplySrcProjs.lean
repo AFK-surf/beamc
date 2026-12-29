@@ -1305,7 +1305,7 @@ private theorem contains_false_not_mem {xs : Slice U32} {x : U32}
         have hne : v ≠ x := by simpa using hf'
         by_cases hjeq : j = i.val
         · subst hjeq; rw [← he]; exact hne
-        · exact inv hf j hj (by omega)
+        · exact inv hf j hj (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hi1v ▸ hltj)) hjeq)
     · simp at step
   · rintro ⟨i, found⟩ r inv step
     unfold certcheck_mach.contains_loop.body at step; dsimp only at step
@@ -1318,7 +1318,7 @@ private theorem contains_false_not_mem {xs : Slice U32} {x : U32}
       intro hf hm
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hm
       have hge' : xs.val.length ≤ i.val := by simpa using hge
-      exact inv hf j hj (by omega) rfl
+      exact inv hf j hj (Nat.lt_of_lt_of_le hj hge') rfl
 
 set_option maxHeartbeats 1200000 in
 /-- **Pin-extending `CohAtP` preservation for `apply_src_projs` at the start of a path**
@@ -1456,9 +1456,8 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     exact ⟨npinC, hmono,
       ⟨baC, bmC, rbC, lbC, EC, ρC, φC, hcoC, opqC, covC, ltC, lrlC, vwC, ciC,
         ecmC, emaC, evnC, pnC, hPEC⟩,
-      nfC, fun t q hq hqt => by
+      nfC, fun q hq => by
       obtain ⟨h1, w, x, h3, h4, h5, _⟩ := hwsC q hq
-      subst hqt
       exact ⟨h1, w, x, h3, h4, h5⟩⟩
   | succ m' ih =>
     intro j a s ws kl idx cur npinC EC ρC φC hm hle hidx hcur_le hcur_gt hstep hep hmono
@@ -1667,7 +1666,9 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
               subst hweq
               rcases hpspec with ⟨hw0, _⟩ | ⟨_, wi, hwilt, hwieq, hwilast⟩
               · exact absurd hw0 hwn
-              · dsimp only [alloc.vec.Vec.deref] at hwilt hwieq hwilast
+              · change wi < ws.val.length at hwilt
+                change ws.val[wi] = (p.obj, w) at hwieq
+                change ∀ (j : Nat) (hj : j < ws.val.length), wi < j → ws.val[j].1 ≠ p.obj at hwilast
                 have hpv : (p.obj, w) ∈ ws.val := by rw [← hwieq]; exact List.getElem_mem hwilt
                 obtain ⟨hwnode, w_obj, x, hpin_w, hlr, hobj, hrl_w⟩ := hwsC (p.obj, w) hpv
                 obtain ⟨hwlt, hρw⟩ := pnC w.val w_obj hpin_w
@@ -2137,7 +2138,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
               intro hl_n
               change l = ssa_sym.sym.NONE at hl_n
               have := fa4.2.2.2.1
-              have : l.val = 4294967295 := congrArg UScalar.val hl_n
+              have : l.val = 4294967295 := by simpa [ssa_sym.sym.NONE] using congrArg UScalar.val hl_n
               omega)
           (fun wi hwi hnk hlast w0 x0 hpin0 hlr0 => by
             revert hwi hnk hlast hpin0
@@ -2147,7 +2148,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
             by_cases hlt_w : wi < ws.val.length
             · rw [List.getElem_append_left hlt_w] at hnk hlast hpin0 ⊢
               have hne_dst : ws.val[wi].1 ≠ p.dst := by
-                have := hlast ws.val.length (by simp; omega) (by omega)
+                have := hlast ws.val.length (by simp) (by omega)
                 simp only [List.getElem_append_right (Nat.le_refl _), Nat.sub_self, List.getElem_cons_zero] at this
                 exact Ne.symm this
               have hnp_old : npinC ws.val[wi].2.val = some w0 := by
@@ -2160,7 +2161,7 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
               rw [hFrame idx hidx_lt p hp_filt ws.val[wi].1.val (fun e => hne_dst (UScalar.eq_of_val_eq e)),
                 hgap_cur ws.val[wi].1.val]
               exact hws_val wi hlt_w hnk (fun i' hi' hgt => by
-                have := hlast i' (by omega) hgt
+                have := hlast i' (by simp only [List.length_append, List.length_singleton]; omega) hgt
                 rwa [List.getElem_append_left hi'] at this) w0 x0 hnp_old hlr0
             · have hweq : wi = ws.val.length := by omega
               subst hweq
