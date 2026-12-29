@@ -473,6 +473,7 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
 /-- Soundness of `src_projs`: assuming no barrier pair uses `NONE`, every entry emitted with
 `p.at = NONE` comes from an open `TupleGet`, `ConsHead`, or `ConsTail` in the forward open prefix
 with strictly forward aliases. -/
+set_option maxHeartbeats 800000 in
 theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt}
     {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
     (h : certcheck_mach.path_check.src_projs f pc px = ok out)
