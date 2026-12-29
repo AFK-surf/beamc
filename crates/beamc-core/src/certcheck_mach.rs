@@ -7642,46 +7642,11 @@ mod path_check {
             }
             match src_row_at(f, pc, ss) {
                 None => {
-                    // Block terminator: only an unconditional Jump to an unvisited block keeps
-                    // open facts (and extends the forward alias map for subsequent rows).
-                    let mut q = ss;
-                    let mut b = NONE;
-                    while q > 0 && b == NONE {
-                        q -= 1;
-                        match src_row_at(f, pc, q) {
-                            Some((x, _, _)) => b = x as u32,
-                            None => {
-                                q = 0;
-                            }
-                        }
-                    }
-                    if !open || b == NONE || !matches!(f.blocks[b as usize].term, SsaTerm::Jump { .. }) {
-                        open = false;
-                        al = Vec::new();
-                    } else if cur_bi + 1 < pc.f_blocks.len() {
-                        let t = pc.f_blocks[cur_bi + 1];
-                        let mut seen = false;
-                        let mut si = 0;
-                        while si <= cur_bi && !seen {
-                            if pc.f_blocks[si] == t {
-                                seen = true;
-                            }
-                            si += 1;
-                        }
-                        if seen || (t as usize) >= f.blocks.len() {
-                            open = false;
-                            al = Vec::new();
-                        } else {
-                            let args = edge_args(&f.blocks[b as usize].term, t);
-                            let ps = &f.blocks[t as usize].params;
-                            let mut pi = 0;
-                            while pi < ps.len() && pi < args.len() {
-                                let src = alias_lookup(&al, args[pi].0);
-                                al.push((ps[pi].0, src));
-                                pi += 1;
-                            }
-                        }
-                    }
+                    // Block terminator: close open facts so projections stay within a single
+                    // basic block segment (never crossing loop back-edges where a later block
+                    // can redefine a value that was live-in at the segment start).
+                    open = false;
+                    al = Vec::new();
                     cur_bi += 1;
                 }
                 Some((b, k, left)) => {
