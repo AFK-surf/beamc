@@ -258,7 +258,8 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have hmem8' : ∀ x ∈ stM.mem.val, x.2.1 = 8#u8 := by
       rw [hmem]; exact hco.2.2.2.2.1.mem8
     exact ⟨hba', hbm', hrb', hco.2.2.2.1,
-      ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv, hhm', hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, hmem8', hregM⟩,
+      ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv, hhm', hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, hmem8', hregM,
+        by rw [hmem]; exact hco.2.2.2.2.1.memSpCtx⟩,
       hco.2.2.2.2.2.1, hcovM, hco.2.2.2.2.2.2.2.1, hco.2.2.2.2.2.2.2.2⟩
   obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hcoM ⟨g.1, g.2⟩ fa4 hlb
   refine ⟨Zn, E', ρ', φ', asp hasp hco', ?_⟩
