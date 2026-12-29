@@ -3604,10 +3604,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc,
                   target, res_j, tr_j, σ']
                 by_cases hle : target ≤ σ1.frame.point.pc
-                · simp only [hle, ↓reduceIte, TracedStep.next.injEq, and_true, true_and]
+                · dsimp only [target] at hle
+                  simp only [hle, ↓reduceIte]
                   cases hc : σ1.charge (P.X g).runtime 1
                   simp [target, hc]
-                · simp [hle, target]
+                · dsimp only [target] at hle
+                  simp [hle, target]
               | some _ => sorry
             have htr_j : eraseInternalEvents tr_j = [] := by
               dsimp only [tr_j, res_j]
