@@ -110,10 +110,10 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
         · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
           rw [bar_op_eq ho] at hb
           exact absurd hb (by unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
-        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_bar hp hq
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_bar hp hq.2
           rw [bar_op_eq ho] at hb
           exact absurd hb (by unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
-        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq.2
           rw [bar_op_eq ho] at hb
           exact absurd hb (by unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
