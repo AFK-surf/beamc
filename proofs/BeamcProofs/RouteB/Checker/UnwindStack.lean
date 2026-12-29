@@ -307,7 +307,7 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
         subst hj0
         exact hc'.2.2.2.2.1 j0 hj' _ _ hop'
   obtain ⟨O_off, O_frames, O_outcome, -, O_func, O_proc, O_mem, O_heap⟩ := hkeep.1
-  obtain ⟨pre, e, g, ks, eC, rf, tn, ⟨st, ent, pend⟩, fr⟩ := h
+  obtain ⟨pre, e, g, ks, eC, rf, tn, ⟨st, ent, pend⟩, fr, hsafe_s⟩ := h
   have st : StackR P mabi R row ks g (R.T.st n) := st
   have ent : EntryCsr P mabi eC ks (R.T.st n) := ent
   have pend : Pend P R ks n := pend
@@ -320,7 +320,7 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
   have sa : StaysAt P (R.T.st n) (R.T.st (n + 1)) := .inl ⟨O_off, O_frames, O_outcome, le⟩
   have K := AheadStay.kept_step htbl hstep sa ahead np (keep n hin sa)
   refine ⟨pre, e, g, ks, eC, rf, tn, ⟨⟨⟨K.outcome.trans run, K.alive⟩,
-    CalleeRun.stackK_keep sk rfl K.frames K.callers.own, K.ahead, ?_, nh, hd.mach K.callers.exc⟩, ?_, ?_⟩, ?_⟩
+    CalleeRun.stackK_keep sk rfl K.frames K.callers.own, K.ahead, ?_, nh, hd.mach K.callers.exc⟩, ?_, ?_⟩, ?_, hsafe_s⟩
   · show RetChain P ks (R.T.st (n + 1)).func
     rw [O_func]
     exact rc
@@ -381,7 +381,7 @@ theorem unw_ret {n x x' : Nat} {σs : State World} {ev : List (semM P mabi).Ev}
     · have := congrArg Prod.fst h
       simp at this
     · exact h
-  obtain ⟨pre, e, g, ks, eC, rf, tn, ⟨st, ent, pend⟩, fr⟩ := h
+  obtain ⟨pre, e, g, ks, eC, rf, tn, ⟨st, ent, pend⟩, fr, hsafe_s⟩ := h
   have st : StackR P mabi R row ks g (R.T.st n) := st
   have ent : EntryCsr P mabi eC ks (R.T.st n) := ent
   have pend : Pend P R ks n := pend
@@ -421,7 +421,7 @@ theorem unw_ret {n x x' : Nat} {σs : State World} {ev : List (semM P mabi).Ev}
     have hch : K.cont.callHandler = none := noH K ks ⟨pre, e, g, eC, rf, ⟨st, ent, pend⟩⟩
     refine ⟨pre, e, ⟨K.cont.frame, cts, g.process⟩, ks, homeCsr P.arch P.prog (R.T.st (n + 1)),
       rf.pop h0 hch (nh.below _ hmem).1, tn, ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, ?_, ?_⟩,
-      hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨?_, fun _ _ => rfl⟩⟩
+      hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨?_, fun _ _ => rfl⟩, hsafe_s⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
         (by rw [m.view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
     · show RetChain P ks (R.T.st (n + 1)).func

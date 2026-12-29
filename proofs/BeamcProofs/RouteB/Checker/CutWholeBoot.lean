@@ -75,7 +75,7 @@ theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ k
   unfold WContract
   rw [dec_wc]
-  exact ⟨hf, ⟨hcut, hnu⟩, eC, pin, [], hc, hst, trivial, trivial⟩
+  exact ⟨hf, ⟨hcut, hnu⟩, eC, pin, [], hc, ⟨hst, trivial, trivial⟩, safe⟩
 
 /-- At the boot index nothing is owed (`oweW_cut`). -/
 theorem bootOb_whole_owes (P : WProg World) (f e : Nat) (σs : State World) (σt : Nat × Nat) :

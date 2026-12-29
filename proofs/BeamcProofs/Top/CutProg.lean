@@ -601,7 +601,8 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       omega⟩
     lp := fun g hg => lp_of (A.acc g hg) (A.calls g hg)
     below := fun g hg => (lab g hg).1
-    rets := fun g hg => (owes g hg).ret }
+    rets := fun g hg => (owes g hg).ret
+    traceNil := fun _ _ _ => rfl }
 
 end
 

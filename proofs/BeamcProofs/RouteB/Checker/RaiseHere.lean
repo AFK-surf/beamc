@@ -62,7 +62,8 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
     (ent : EntryCsr P abiReal eC ks (R.T.st k.1)) (pend : Pend P R ks k.1) {tr1 : Trace} {cls : ExcClass}
     {o : Operand} {x : FullVal}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
-    (pk : ProcKeep σs σ1) (at_ : ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? =
+    (pk : ProcKeep σs σ1) (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs)
+    (at_ : ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? =
       some (.control (.throwException cls o (.constant .nil)))) (read : o.read σ1.frame.regs = some x) :
     UnwStacked P abiReal R (StackR P abiReal R row) σ1 k'.1 := by
   have F := S.fn g hg
@@ -141,7 +142,8 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
     · rw [fE, ← fk]
       exact rc
   have rf : RaisesFrom P.runtime P.code σ1 [] ⟨cls, x, .nil⟩ σ1 := raisesFrom_raise at_ read nh1.frame
-  refine RtOutRun.unwStacked_here S x86 cs hereE ?_ rf rfl stackE entE
+  refine RtOutRun.unwStacked_here S x86 cs hereE ?_ rf rfl
+    (StackRun.safeFrom_of_resVia safe (by rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1]; exact run)) stackE entE
     (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
   rw [fE, pE]
   by_cases h0 : P.prog.frameSize g = 0

@@ -442,7 +442,9 @@ inductive ArithOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (site : ∀ σ1, BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 →
         ArithSite P mabi s σ1)
       (land : ∀ σ1, BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 →
-        ProcKeep σs σ1 → RaiseLand.StackLand P.code σ1 → σs.frame.caught = none → UnwStacked P mabi R Stack σ1 k'.1)
+        ProcKeep σs σ1 → RaiseLand.StackLand P.code σ1 → σs.frame.caught = none →
+        BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σ1 →
+        UnwStacked P mabi R Stack σ1 k'.1)
 
 /-- **What another runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. `land`: where it raised,
 the callers are as the unwinding needs them (`CutWhole.UnwStacked`); after a resolver's row, which the step ends with
@@ -491,6 +493,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs)
     (nh : RaiseLand.StackLand P.code σs)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs)
     (hreg : (P.X g).abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE →
@@ -562,16 +565,18 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 F.paths F.acc hp hx hl hsrc hI
         reads nh.frame nc val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
       rw [e4, e5] at plus
-      refine .inl ⟨σs', trs, er.trans silent.symm, ?_, StepArm.resume_arm hg hp hx hk trav hop nx hI'
-        ⟨stack nc σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln⟩
-      obtain ⟨e1, s1, es, -, h1, r, rfl⟩ := plus
-      exact ⟨s1, e1, es, h1, RetArm.srcSteps_of r, rfl⟩
+      have hplus : (semW P mabi R).SrcPlus σs trs σs' := by
+        obtain ⟨e1, s1, es, -, h1, r, rfl⟩ := plus
+        exact ⟨s1, e1, es, h1, RetArm.srcSteps_of r, rfl⟩
+      refine .inl ⟨σs', trs, er.trans silent.symm, hplus, StepArm.resume_arm hg hp hx hk trav hop nx hI'
+        ⟨stack nc σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln
+        (CutWhole.safeFrom_of_srcPlus safe hplus)⟩
     · -- it raised, and so does the row of a path
       obtain ⟨σ1, tr1, run, er, pk, last⟩ :=
         arith_raises R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads nh.frame err
       rw [e4, e5] at run last
       have site := site σ1 last
-      have above := above σ1 last pk (nh.keep pk.handlers pk.stack) nc
+      have above := above σ1 last pk (nh.keep pk.handlers pk.stack) nc (StackRun.safeFrom_of_resVia safe run)
       obtain ⟨cal, hcal, nres, next, throws⟩ := site.row
       obtain ⟨ops, pcs, len, code, block, first, hj0, hc0⟩ := site.prop
       have hcal' : P.tbl.calleeAt P.prog g cl.pos.val = some cal := by
@@ -588,7 +593,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   · -- the call returned
     have nx := next_of land
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)
-      (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
+      (pend_hop nr hRB hop nx.1.2.1.ge pend) safe with h | h
     · exact .inl h
     · exact .inr (.inr (.inl h))
   · -- a builtin raised

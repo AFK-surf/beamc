@@ -156,6 +156,8 @@ structure ProgStat (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (
   xabi : XEntryAbi P mabi
   /-- Every compiled function returns one term. -/
   rets : ∀ g, g < P.nfun → (P.X g).f.ret_types.val = [.Term]
+  /-- `traceRepr` always holds of `.nil` (`abiReal`: `st = .nil`). -/
+  traceNil : ∀ hv w tr, mabi.traceRepr hv w tr .nil
 
 /-! ## The run -/
 
@@ -296,11 +298,12 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       EmptyPos (P.X g) (P.W g) R.Cut c π i k →
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
         (R.T.st k.1) →
-      LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k → R.T.hop R.B R.E k ev k' →
+      LeftNone (P.X g) c π i → Stacked P mabi R (StackR P mabi R row) eC ks σs k →
+      BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs → R.T.hop R.B R.E k ev k' →
       ∀ p ∈ P.paths g, Extends p c π i → OnArm (P.X g) eC pin c π i p (R.T.st k.1) →
         StepFacts R row g c k0 π i p eC pin ks σs k ev k') :
     StepW P mabi R (StackR P mabi R row) := by
-  intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hpx hstep
+  intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hsafe hpx hstep
   have hop : R.T.hop R.B R.E k ev k' := hstep
   have stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1 := fun _ => r.noStub S trav hop
   have F := S.facts g hg
@@ -309,7 +312,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have br := fun _ : k.2 = R.E k.1 => r.branch S hg trav hop hI hpx
   obtain ⟨p, hp, hx, arm⟩ := ArmPath.arm_path S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs hg G.table CL G.room
     G.good G.fwd hop br trav hI (G.grow i) hpx
-  have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
+  have A := at_ g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hsafe hop p hp hx arm
   have ctx : pin.ctx = (R.T.st k.1).proc.ctxAddr := RaisingRun.pinCtx_here F hI hpx
   have M := r.mem k.1 (WTrace.hop_in hop).1
   have M' := r.mem k'.1 (WTrace.hop_in hop).2
@@ -353,7 +356,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop stubB trav ep hI (G.grow i)
-      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 hs.1.2.2.2.2.1 hs.1.2.2.2.2.2.pos
+      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 hsafe hs.1.2.2.2.2.1 hs.1.2.2.2.2.2.pos
       (fun h => G.edge.heap (by rwa [show BeamcCore.CertCheck.ssa_sym.sym.NONE = BeamcCore.Opt.ssa_sym.sym.NONE by
         rw [BeamcCore.CertCheck.ssa_sym.sym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE]]))
       (by rw [(S.shared g hg).1]; exact M.al8)
@@ -455,21 +458,10 @@ private theorem raisesFrom_exc_eq {σs g1 g2 : State World} {pre1 pre2 : Trace} 
   (`ResumeExc.unw_ret_step_inv`, using `ResumeOk`'s 5th conjunct `ResumeExcArm`), parameterized on
   `hsafe` (source safety at `landed`) and `hnp` (a handler check is not `Raising`). -/
 theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
-    (hsafe : ∀ σs n (K : Kont World) (ks : List (Kont World)) xh rest e (g : State World) eC,
-      UnwStacked P mabi R (StackR P mabi R row) σs n →
-      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler = some xh → g.stack = K.cont :: rest →
-      BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) ⟨RaiseFrom.landed K.cont xh e, rest, g.process⟩)
     (hnp : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
       UnwStacked P mabi R (StackR P mabi R row) σs n →
       Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true → ¬ Raising P R.T.st (n + 1))
-    (htr_nil : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
-      UnwStacked P mabi R (StackR P mabi R row) σs n →
-      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true →
-      mabi.traceRepr (MachEv.heapView P.arch P.prog (R.T.st n))
-        (MachEv.ctxWord mabi (R.T.st n) .excTrace) (R.T.st n).proc.excTrace .nil) :
+      K.cont.callHandler.isSome = true → ¬ Raising P R.T.st (n + 1)) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
@@ -502,9 +494,9 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     obtain rfl : n' = n + 1 := hk1
     rw [S.unw] at hu
     exact UnwindStack.unw_op S.arch S.ret r.B htbl r.keep hj1 hu hs hst
-  · obtain ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr⟩ := hst
+  · obtain ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr, hsafe_s⟩ := hst
     have hst0 : UnwStacked P mabi R (StackR P mabi R row) σs k.1 :=
-      ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr⟩
+      ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr, hsafe_s⟩
     cases ks with
     | nil =>
       have hg_nil : g.stack = [] := by
@@ -559,7 +551,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rw [S.unw] at hu hu'
           have hr_n := UnwindPos.code_last hj1 hu
           exact (UnwindHandler.unw_ret_step S.ret r.B hr_n hs
-              (StackRun.unwW_running hu').1 rf nil st ent pend (fr K rfl)).1 hch
+              (StackRun.unwW_running hu').1 rf nil hsafe_s st ent pend (fr K rfl)).1 hch
       | some xh =>
         have hu_k := hu
         rw [S.unw] at hu_k
@@ -611,11 +603,12 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           (S.fn K.g hKg).table (S.fn K.g hKg).fwd htravK hretK hnp'
         have hexc_e : MachEv.ExcOf P.arch mabi P.prog (R.T.st k.1) e_u :=
           ⟨by rw [← hc1]; exact hexc'.1, by rw [← hc2]; exact hexc'.2.1,
-            by rw [nil]; exact htr_nil σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)⟩
+            by rw [nil]; exact S.traceNil _ _ _⟩
         obtain ⟨rest', hgs', hlow, hev_nil, hpc', hnv', hexc', hstk', -, hinv'⟩ :=
-          (ResumeExc.unw_ret_step_inv S.ret r.B hr hhop_k hrun' rf nil st ent pend
+          (ResumeExc.unw_ret_step_inv S.ret r.B hr hhop_k hrun' rf nil hsafe_s st ent pend
             (fr K rfl) hnv hresK.2.2.2.2 (fun _ => hretK) (fun _ => htrav')
-            (fun xh' rest' hxh' hgs' => hsafe σs k.1 K ks xh' rest' e_u g eC hst0 ⟨st, ent, pend⟩ hxh' hgs')).2 xh hch hexc_e
+            (fun xh' rest' hxh' hgs' m tr s seg =>
+              hsafe_s (m + 1) (pre ++ tr) s (.cons (rf.lands hgs' hxh') seg))).2 xh hch hexc_e
         refine ⟨⟨RaiseFrom.landed K.cont xh e_u, rest', g.process⟩, pre,
           .inl ⟨_, pre, [], hlow, .refl _, (List.append_nil _).symm⟩,
           .inr (.inr ⟨WCut.resume K.g K.c K.ch, hresK.1, ?_, ?_⟩)⟩
@@ -624,7 +617,8 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           have hk'_eq : k' = (k.1 + 1, 0) := Prod.ext hk1 hk'2
           rw [hk'_eq]
           exact ⟨hresK.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st (k.1 + 1)), K.pin, ks,
-            htrav', hemp', hinv', hstk', hresK.2.1⟩
+            htrav', hemp', hinv', hstk', hresK.2.1,
+            fun m tr s seg => hsafe_s (m + 1) (pre ++ tr) s (.cons hlow seg)⟩
         · rw [preOf_of_raisesFrom rf]
           have hnil : (ev : Trace) = [] := hev_nil
           rw [hnil]

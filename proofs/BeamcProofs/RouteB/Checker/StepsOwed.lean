@@ -395,7 +395,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays
       stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
   refine ⟨fun m h q => ⟨(keep m h q).own, (keep m h q).exc⟩, slots, ?_, ?_⟩
-  · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI _ hs hop p hp hx arm
+  · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI _ hs hsafe hop p hp hx arm
     obtain ⟨hin, hin'⟩ := WTrace.hop_in hop
     have stack := hs.1
     have run : (τ.st k.1).outcome = .running := stack.1.1
@@ -434,7 +434,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             rw [hf]
             exact h3
         raiseLand := fun _ _ _ _ _ _ _ _ _ A he br run pk at_ read =>
-          RaiseHere.unwStacked_raise S1 rs x86 hg (frame g hg) cs here1 hop A he br stack hs.2.1 hs.2.2 run pk at_ read
+          RaiseHere.unwStacked_raise S1 rs x86 hg (frame g hg) cs here1 hop A he br stack hs.2.1 hs.2.2 run pk hsafe at_ read
         arith := fun hk ci y cl A hna he ra => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1

@@ -492,7 +492,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (movePc (R.T.st k.1) cl.pos.val) := by
   have split := prim_site R0 S r hg nx cs PO init callers hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   have F := S.fn g hg
-  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
   obtain ⟨hlt, hin', -, -⟩ := macro_at r hop he
   have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
@@ -549,6 +549,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · exact .inl ((cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
           (cs.run.callRt _ _ _ _ hopP h0))
     exact .prim site (unwStacked_here S x86 cs hereE up rf tn
+      (by rw [← e4, ← e5, ← (sil_det run' run stop' stop).1]; exact safe)
       (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack pk free) (ent entC)
       (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend))
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop

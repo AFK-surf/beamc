@@ -215,7 +215,7 @@ theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt 
   simp only [WContract, dec_wc]
   refine ⟨hh, ⟨hcut, by rw [hU]; exact np⟩, fun r => (R.T.st (k.1 + 1)).m.regs r,
     ⟨(R.T.st (k.1 + 1)).m.regs (P.X f).arch.spReg, (R.T.st (k.1 + 1)).proc.ctxAddr,
-      MachEv.heapView (P.X f).arch (P.X f).prog (R.T.st (k.1 + 1))⟩, ks, ⟨?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+      MachEv.heapView (P.X f).arch (P.X f).prog (R.T.st (k.1 + 1))⟩, ks, ⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_⟩, safe'⟩
   · exact XEnter.xentered_contract (rs := rs) (xeA := MachEv.ctxWord mabi (R.T.st k.1) .xExtra)
       (xW := fun i => MachEv.xWord mabi (R.T.st k.1) i) (n := P.prog.nparams f) (m := m₁) E.cut E.abi E.typed x4
       (by rw [x1]; exact hrs) A.hoff XA.x16 (by rw [x1, hproc]; exact xp) E.params.symm hlen

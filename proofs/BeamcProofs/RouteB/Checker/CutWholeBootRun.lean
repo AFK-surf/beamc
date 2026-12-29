@@ -101,9 +101,7 @@ theorem bootRun (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   show WContract P R Stack (wc (.cut f e)) _ (0, 0)
   unfold WContract
   rw [dec_wc]
-  show f < P.nfun ∧ (R.Cut (0, 0) ∧ ¬ R.U 0) ∧ ∃ eC pin ks,
-    CutStart P f eC pin e _ (R.T.st 0) ∧ Stacked P mabi R Stack eC ks _ (0, 0)
-  refine ⟨hf, ⟨hR.cut, hR.prop⟩, eC, pin, [], ?_, ?_, trivial, trivial⟩
+  refine ⟨hf, ⟨hR.cut, hR.prop⟩, eC, pin, [], ?_, ⟨?_, trivial, trivial⟩, safe⟩
   · rw [hR.st]
     exact hc
   · show Stack [] _ (R.T.st 0)

@@ -114,7 +114,8 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
       (R.T.st k.1) (R.T.st k'.1) (Answered P mabi (P.X g) Stack ks (R.T.st k'.1) ev))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
-    (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k'.1) :
+    (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k'.1)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs) :
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
@@ -128,7 +129,9 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
   rw [e1, e2] at run'
   rcases hQ with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st, tw⟩
   · refine .inl ⟨σ', tr1 ++ e, ?_, srcPlus_snoc (srcSteps_of run') (low_next Sh hg hs),
-      StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨st, ent, pend⟩ (ln nt)⟩
+      StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨st, ent, pend⟩ (ln nt)
+        (StackRun.safeFrom_of_step (StackRun.safeFrom_of_resVia safe run')
+          (BeamcProofs.Top.resumeStep_next (by rw [← e1, ← e2]; exact hs)))⟩
     exact (eraseInternalEvents_append tr1 e).trans (by rw [er, List.nil_append]; exact he)
   · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st tw
       ent pend)

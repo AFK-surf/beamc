@@ -242,7 +242,7 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
       by rw [x1, x2]; exact cutHeap_of heap.1 heap.2.1 heap.2.2⟩
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, by rw [hfn]; exact retChain_of hrt rc,
       ⟨rfl, (nh.keep pk.handlers pk.stack).2⟩, .of_none rfl fun q hq => hd.clear.of_eq pk.stack q hq⟩
-    hcsr pend'⟩
+    hcsr pend' safe'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
   · refine ⟨stackW_keep sk.1 pk.stack hfr, ?_, sk.2.2⟩

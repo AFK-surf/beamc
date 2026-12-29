@@ -2026,7 +2026,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         rcases pcs with _ | ⟨_, _⟩
         · simp at hpcs0
         · exact Nat.succ_pos _
-      refine .raised e hval (fun σ1 hlast => ?_) (fun σ1 hlast pk nh1 nc => ?_)
+      refine .raised e hval (fun σ1 hlast => ?_) (fun σ1 hlast pk nh1 nc safe1 => ?_)
       · refine ⟨⟨sym, n0, by show opOf P (movePc (R.T.st k.1) cl.pos.val) = _; simp [opOf, MachEv.Prog.opAt, F.table.code, movePc, fk]; exact cl.atOp.trans (congrArg some hcop),
             hsym.imp_right .inl⟩,
           ⟨.rt sym, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcal,
@@ -2052,7 +2052,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           · split at hval <;> cases hval; rfl
           · cases hval
           · cases hval; rfl
-        exact RtOutRun.unwStacked_here S x86 cs hereE hup hlast htn
+        exact RtOutRun.unwStacked_here S x86 cs hereE hup hlast htn safe1
           (stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc)
           hfs_zero_and_ent.2.2
           (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)

@@ -262,7 +262,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
         (by rw [x1]; exact ((hregs _ (ck _ (.inr (.inl rfl)))).trans (hcx.trans hctx)).trans (by rw [hproc])) rfl
         (by rw [hs']),
       by rw [x1, x2]; exact cutHeap_of heap.1 heap.2.1 heap.2.2⟩
-    ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend'⟩
+    ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend' safe'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
   · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep (by simp [callCont])
