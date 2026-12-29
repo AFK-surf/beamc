@@ -66,10 +66,6 @@ on:
       - ".github/workflows/bench.yml"
   workflow_dispatch:
 
-concurrency:
-  group: ci-bench-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 permissions:
   contents: read
   actions: read
@@ -77,36 +73,83 @@ permissions:
 
 jobs:
   plan:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    concurrency:
+      group: ci-bench-plan-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      skip_bench_x86_64: ${{ steps.reuse.outputs.skip_bench_x86_64 }}
-      skip_bench_aarch64: ${{ steps.reuse.outputs.skip_bench_aarch64 }}
+      skip_bench_x86_64: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_bench_x86_64 || steps.reuse.outputs.skip_bench_x86_64 }}
+      skip_bench_aarch64: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_bench_aarch64 || steps.reuse.outputs.skip_bench_aarch64 }}
+      skip_bench_all: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_bench_all || 'false' }}
     steps:
       - uses: actions/checkout@v4
         continue-on-error: true
         with:
-          fetch-depth: 1
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           filter: blob:none
           sparse-checkout: |
             scripts/ci-main-reuse.py
+            scripts/ci-pr-reuse.py
+            .github/workflows/bench.yml
           sparse-checkout-cone-mode: false
       - name: Plan same-tree reuse from green PR run
         id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python3 scripts/ci-main-reuse.py bench
+      - name: Compute PR reuse tag
+        id: pr-digests
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ALLOW_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') && '1' || '0' }}
+        run: python3 scripts/ci-pr-reuse.py plan-tag bench --base-ref HEAD^1 --expected-base "$BASE_SHA" --allow-regression "$ALLOW_REGRESSION"
+      - name: PR reuse plan (${{ steps.pr-digests.outputs.tag }})
+        if: github.event_name == 'pull_request' && steps.pr-digests.outputs.tag != ''
+        continue-on-error: true
+        run: echo "PR reuse plan (${{ steps.pr-digests.outputs.tag }})"
+      - name: Plan same-PR input-digest reuse
+        id: pr-reuse
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_BRANCH: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ALLOW_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') && '1' || '0' }}
+        run: >-
+          python3 scripts/ci-pr-reuse.py plan bench
+          --base-ref HEAD^1
+          --expected-base "$BASE_SHA"
+          --allow-regression "$ALLOW_REGRESSION"
+          --branch "$PR_BRANCH"
+          --run-id "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --head-repo "$GITHUB_HEAD_REPO"
+      - name: PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})
+        if: github.event_name == 'pull_request' && steps.pr-reuse.outputs.reused_tag != ''
+        continue-on-error: true
+        run: echo "PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})"
 
   bench:
     name: Bench (${{ matrix.target }})
     needs: [plan]
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: "!cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.plan.outputs.skip_bench_all != 'true'))"
+    concurrency:
+      group: ci-bench-${{ matrix.target }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -157,13 +200,26 @@ jobs:
         if: steps.same-tree-check.outputs.matches == 'true'
         run: echo "Verified checkout tree equals PR head tree on base=main"
 
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && needs.plan.outputs[matrix.skip_key] != 'true'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ALLOW_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') && '1' || '0' }}
+        run: python3 scripts/ci-pr-reuse.py digest bench --base-ref HEAD^1 --expected-base "$BASE_SHA" --allow-regression "$ALLOW_REGRESSION"
+
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && needs.plan.outputs[matrix.skip_key] != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
+
       - name: Install Rust toolchain
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true')
         id: rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Resolve cache keys (last non-ignored bench commit)
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true')
         id: cache-keys
         shell: bash
         env:
@@ -200,7 +256,7 @@ jobs:
       # PRs only restore. main saves the cache of each commit it builds, so a PR restores the
       # newest main build (cache-prune.yml keeps only the newest).
       - name: Restore Cargo registry and build artifacts
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true')
         id: bench-cargo-cache
         uses: actions/cache/restore@v4
         with:
@@ -223,19 +279,19 @@ jobs:
       # and target-runtime/, both built from this checkout before it is saved. The PR base build
       # below checks out another tree and keeps its checkout times.
       - name: Restore the mtimes of sources unchanged since the cache
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true')
         run: python3 scripts/ci-cargo-mtime.py restore
 
       - name: Restore cached base beamc and libbeamrt.a for PR A/B comparison
         id: base-bin-cache
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && needs.plan.outputs[matrix.skip_key] != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/bench-bins/base
           key: bench-base-bin-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.abi_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Build head beamc (release) and libbeamrt.a (runtime)
-        if: "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true' && steps.main-base-bin-cache.outputs.cache-hit == 'true' && steps.bench-cargo-cache.outputs.cache-hit == 'true')"
+        if: "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true' && steps.main-base-bin-cache.outputs.cache-hit == 'true' && steps.bench-cargo-cache.outputs.cache-hit == 'true')"
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -284,7 +340,7 @@ jobs:
       # A miss or a failed retry still falls back to the local base build.
       - name: Retry base binary restore after building head
         id: base-bin-retry
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && steps.base-bin-cache.outputs.cache-hit != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && needs.plan.outputs[matrix.skip_key] != 'true' && steps.base-bin-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -292,7 +348,7 @@ jobs:
           key: bench-base-bin-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-keys.outputs.abi_ver }}-${{ steps.cache-keys.outputs.bench_sha }}
 
       - name: Build base beamc and libbeamrt.a for PR A/B comparison (cache miss)
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && steps.base-bin-cache.outputs.cache-hit != 'true' && steps.base-bin-retry.outputs.cache-hit != 'true'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && needs.plan.outputs[matrix.skip_key] != 'true' && steps.base-bin-cache.outputs.cache-hit != 'true' && steps.base-bin-retry.outputs.cache-hit != 'true'
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -306,7 +362,7 @@ jobs:
           git worktree remove --force "${RUNNER_TEMP}/base-src"
 
       - name: Verify base binaries are executable
-        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request'
+        if: steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && github.event_name == 'pull_request' && needs.plan.outputs[matrix.skip_key] != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -316,7 +372,7 @@ jobs:
 
       - name: Run benchmark suite (size, compile speed, runtime speed)
         id: run_bench
-        if: "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true')"
+        if: "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true')"
         shell: bash
         env:
           ALLOW_REG: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-ok') }}
@@ -376,7 +432,7 @@ jobs:
           exit "${RC}"
 
       - name: Upload benchmark results
-        if: always() && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true')
+        if: always() && steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: bench-${{ matrix.target }}

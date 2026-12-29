@@ -39,18 +39,67 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: machev-probe-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 permissions:
   contents: read
   actions: read
   pull-requests: read
 
 jobs:
+  plan:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    concurrency:
+      group: machev-probe-plan-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      skip: ${{ steps.pr-reuse.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci-main-reuse.py
+            scripts/ci-pr-reuse.py
+          sparse-checkout-cone-mode: false
+      - name: Compute PR reuse tag
+        id: pr-digests
+        continue-on-error: true
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py plan-tag machev
+      - name: PR reuse plan (${{ steps.pr-digests.outputs.tag }})
+        if: steps.pr-digests.outputs.tag != ''
+        continue-on-error: true
+        run: echo "PR reuse plan (${{ steps.pr-digests.outputs.tag }})"
+      - name: Plan same-PR input-digest reuse
+        id: pr-reuse
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: >-
+          python3 scripts/ci-pr-reuse.py plan machev
+          --branch "$PR_BRANCH"
+          --run-id "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --head-repo "$GITHUB_HEAD_REPO"
+      - name: PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})
+        if: github.event_name == 'pull_request' && steps.pr-reuse.outputs.reused_tag != ''
+        continue-on-error: true
+        run: echo "PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})"
+
   machev-probe:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: [plan]
+    if: "!cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.plan.outputs.skip != 'true'))"
+    concurrency:
+      group: machev-probe-machev-probe-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     # The runner and toolchain of bench.yml's linux-x86_64 job, whose Cargo cache this job
     # restores when it has none of its own.
     runs-on: ubuntu-24.04
@@ -139,6 +188,14 @@ jobs:
           else
             python3 scripts/ci-main-reuse.py machev
           fi
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest machev
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
       - name: gdb (background)
         if: steps.reuse.outputs.skip != 'true' && steps.paths.outputs.hv_only != 'true'
         shell: bash

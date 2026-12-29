@@ -294,10 +294,14 @@ class TestLandedPR(unittest.TestCase):
             doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
             self.assertEqual(doc["permissions"]["pull-requests"], "read")
             if workflow in (mod.MACHEV_WORKFLOW, mod.LINKREST_WORKFLOW):
-                conc = doc["concurrency"]
-                self.assertIn("github.event_name == 'pull_request'", conc["group"])
-                self.assertIn("github.event.pull_request.number", conc["group"])
-                self.assertEqual(conc["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}")
+                concs = [doc["concurrency"]] if "concurrency" in doc else [
+                    job_def["concurrency"] for job_def in doc["jobs"].values()
+                ]
+                self.assertTrue(concs)
+                for conc in concs:
+                    self.assertIn("github.event_name == 'pull_request'", conc["group"])
+                    self.assertIn("github.event.pull_request.number", conc["group"])
+                    self.assertEqual(conc["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}")
             for name in names:
                 with self.subTest(job=name):
                     job = doc["jobs"][name]
@@ -355,8 +359,18 @@ class TestLandedPR(unittest.TestCase):
         bench_doc = yaml.safe_load((ROOT / ".github/workflows" / mod.BENCH_WORKFLOW).read_text())
         self.assertIn("!crates/**/tests.rs", bench_doc[True]["push"]["paths"])
         self.assertIn("!crates/**/tests.rs", bench_doc[True]["pull_request"]["paths"])
-        # Main bench job must still run on cache miss to populate bench-base-bin-v2 and bench-v4.
-        self.assertNotIn("needs.plan.outputs", bench_doc["jobs"]["bench"]["if"])
+        # Main bench job must still run on cache miss to populate bench-base-bin-v2 and bench-v4;
+        # `skip_bench_all` only gates pull_request runs.
+        bench_if = bench_doc["jobs"]["bench"]["if"]
+        self.assertIn("github.event_name != 'pull_request'", bench_if)
+        if "needs.plan.outputs" in bench_if:
+            self.assertIn("needs.plan.outputs.skip_bench_all != 'true'", bench_if)
+            self.assertNotIn("skip_key", bench_if)
+            # Inside `github.event_name != 'pull_request' || (...)`, push: main never checks skip_bench_all.
+            self.assertRegex(
+                bench_if,
+                r"github\.event_name\s*!=\s*'pull_request'\s*\|\|\s*\([^)]*needs\.plan\.outputs\.skip_bench_all",
+            )
 
     def test_machev_paths(self) -> None:
         try:
@@ -1586,10 +1600,36 @@ class TestCiMainReuse(unittest.TestCase):
                 continue
             checked.append(path.name)
             with self.subTest(workflow=path.name):
-                conc = doc["concurrency"]
-                self.assertIn("github.event_name == 'pull_request'", conc["group"])
-                self.assertIn("github.event.pull_request.number", conc["group"])
-                self.assertEqual(conc["cancel-in-progress"], "${{ github.ref != 'refs/heads/main' }}")
+                if "concurrency" in doc:
+                    concs = {"<workflow>": doc["concurrency"]}
+                else:
+                    jobs = doc["jobs"]
+                    self.assertTrue(jobs, f"{path.name} has no jobs")
+                    concs = {}
+                    for job_id, job_def in jobs.items():
+                        self.assertIn(
+                            "concurrency",
+                            job_def,
+                            f"{path.name} job {job_id!r} missing concurrency",
+                        )
+                        concs[job_id] = job_def["concurrency"]
+                for scope, conc in concs.items():
+                    self.assertIn("github.event_name == 'pull_request'", conc["group"], f"{path.name}:{scope}")
+                    self.assertIn("github.event.pull_request.number", conc["group"], f"{path.name}:{scope}")
+                    self.assertEqual(
+                        conc["cancel-in-progress"],
+                        "${{ github.ref != 'refs/heads/main' }}",
+                        f"{path.name}:{scope}",
+                    )
+                if path.name in (mod.CI_WORKFLOW, mod.MACHEV_WORKFLOW, mod.LINKREST_WORKFLOW, mod.BENCH_WORKFLOW):
+                    self.assertNotIn("concurrency", doc, f"{path.name} must use job-level concurrency")
+                    self.assertIn("plan", concs, f"{path.name} missing plan job concurrency")
+                    groups = {job_id: conc["group"] for job_id, conc in concs.items()}
+                    self.assertEqual(
+                        len(set(groups.values())),
+                        len(groups),
+                        f"{path.name} has colliding job concurrency groups: {groups}",
+                    )
         for req in (
             "bench.yml",
             "ci.yml",
