@@ -1841,6 +1841,215 @@ private theorem callClobbers_valued_le {p : mach_verify.segprod.Prod} {ar ar' : 
 section Run
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
 
+private theorem mach_tree_ok_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {n : U32} {x : Nat}
+    (hm : opt_verify.seg.mach_tree_ok ar n = ok true) (hge : ar.nodes.val.length ≤ x)
+    (hnn : x ≠ ssa_sym.sym.NONE.val) : n.val ≠ x := by
+  by_cases hn : n = opt_verify.seg.NONE
+  · subst hn; rw [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact hnn.symm
+  · have hmt := (BeamcProofs.CertCheck.SegCheckSound.machTree_of_ok wf hn hm).1
+    have hlt : n.val < ar.nodes.val.length := by
+      cases hmt with
+      | _ hnd _ =>
+        have h := (List.getElem?_eq_some_iff.mp hnd).1
+        simpa [wArena, List.length_map] using h
+    omega
+
+private theorem loc_tree_ok_mem_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {ad : U32} {wd : U8} {x : Nat}
+    (hl : opt_verify.seg.loc_tree_ok ar (.Mem ad wd) = ok true) (hge : ar.nodes.val.length ≤ x)
+    (hnn : x ≠ ssa_sym.sym.NONE.val) : ad.val ≠ x := by
+  unfold opt_verify.seg.loc_tree_ok at hl
+  dsimp only at hl
+  split at hl
+  · have := Result.ok_injective hl; cases this
+  · obtain ⟨_, hm⟩ := (and_eq_true_iff _ _).mp hl
+    exact mach_tree_ok_ne_of_ge wf hm hge hnn
+  where
+    and_eq_true_iff (a b : Result Bool) := by
+      cases a <;> cases b <;> simp
+
+private theorem all_trees_ne_of_ge {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar)) {xs : Slice U32} {x : Nat}
+    (ha : opt_verify.seg.all_trees ar xs = ok true) (hge : ar.nodes.val.length ≤ x)
+    (hnn : x ≠ ssa_sym.sym.NONE.val) : ∀ u ∈ xs.val, u.val ≠ x := by
+  unfold opt_verify.seg.all_trees opt_verify.seg.all_trees_loop at ha
+  have post := BeamcProofs.Opt.Escape.loop_success
+    (fun (st : Bool × Usize) => opt_verify.seg.all_trees_loop.body ar xs st.1 st.2)
+    (fun st => st.1 = true → ∀ j (_ : j < st.2.val) (hj : j < xs.val.length), xs.val[j].val ≠ x)
+    (fun b => b = true → ∀ j (hj : j < xs.val.length), xs.val[j].val ≠ x)
+    (by
+      rintro ⟨g, i⟩ ⟨g', i'⟩ I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.all_trees_loop.body at step
+      dsimp only at step
+      split at step
+      · split at step
+        · rename_i hg
+          obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨i1, hi1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          intro hbt j hj hjl
+          have hiv : i1.val = i.val + 1 := by
+            have := UScalar.add_equiv i 1#usize; rw [hi1] at this; exact this.2.1
+          rw [hiv] at hj
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hlt | rfl
+          · exact I hg j hlt hjl
+          · obtain ⟨hil, heu⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hu
+            rw [← heu]
+            exact mach_tree_ok_ne_of_ge wf (by simpa using (by
+              have : b = true := by simpa using hbt
+              exact this ▸ hb)) hge hnn
+        · have e := Result.ok_injective step; simp at e
+      · have e := Result.ok_injective step; simp at e)
+    (by
+      rintro ⟨g, i⟩ b I step
+      dsimp only at I ⊢
+      unfold opt_verify.seg.all_trees_loop.body at step
+      dsimp only at step
+      split at step
+      · split at step
+        · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step; simp at e
+        · rename_i hg
+          have e := Result.ok_injective step
+          simp only [ControlFlow.done.injEq] at e
+          subst e; intro hf; exact absurd hf hg
+      · rename_i hi
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e; intro hbt j hj
+        have : ¬ i.val < xs.val.length := by simpa [Slice.len, Slice.length] using hi
+        exact I hbt j (by omega) hj)
+    (true, 0#usize) true (fun _ j hj => by simp at hj) ha rfl
+  intro u hu
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
+  exact post j hj
+
+private theorem check_segment_avoid {arC : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena arC)) {s : opt_verify.seg.Segment}
+    (chk : opt_verify.seg.check_segment arC s = ok true) {x : Nat}
+    (hge : arC.nodes.val.length ≤ x) (hnn : x ≠ ssa_sym.sym.NONE.val) :
+    ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      stp.fails.val ≠ x ∧
+      (∀ k (hk : k < stp.writes.val.length),
+        stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x) ∧
+      (match stp.kind with
+        | .Branch cond _ _ => cond.val ≠ x
+        | .Barrier _ _ args _ => ∀ u ∈ args.val, u.val ≠ x
+        | .Gc _ roots _ _ => ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x
+        | _ => True) ∧
+      (∀ op imm args (roots : alloc.vec.Vec opt_verify.seg.Loc),
+        stp.kind = .Barrier op imm args roots →
+        ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x) := by
+  intro j stp hs
+  have hst := (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2
+  have hg := BeamcProofs.CertCheck.SegCheckSound.step_tree_good wf hst
+  have hfails : stp.fails.val ≠ x := by
+    unfold opt_verify.seg.step_tree_ok at hst
+    obtain ⟨ok1, hok1, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+    obtain ⟨ok2, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+    have hok1T : ok1 = true := by
+      by_contra hn
+      have : ok1 = false := by simpa using hn
+      subst this
+      have hlp : ∀ (ws : Slice opt_verify.seg.Write) (i : Usize) (b : Bool),
+          opt_verify.seg.step_tree_ok_loop arC stp.kind ws false i = ok b → b = false := by
+        intro ws i b hl
+        refine BeamcProofs.Opt.Escape.loop_success _ (fun y => y.1 = false) (fun y => y = false)
+          (by
+            rintro ⟨g, idx⟩ y' hg' hb
+            subst hg'
+            unfold opt_verify.seg.step_tree_ok_loop.body at hb
+            dsimp only at hb; split at hb
+            · simp at hb
+            · simp at hb)
+          (by
+            rintro ⟨g, idx⟩ y' hg' hb
+            subst hg'
+            unfold opt_verify.seg.step_tree_ok_loop.body at hb
+            dsimp only at hb; split at hb
+            · simp at hb
+            · have e := Result.ok_injective hb; simp only [ControlFlow.done.injEq] at e; exact e.symm)
+          (false, i) b rfl hl
+      have : ok2 = false := hlp _ 0#usize _ (by simpa using hst)
+      subst this; cases Result.ok_injective hst
+    subst hok1T
+    exact mach_tree_ok_ne_of_ge wf hok1 hge hnn
+  have hws : ∀ k (hk : k < stp.writes.val.length),
+      stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x := by
+    intro k hk
+    have hgk := hg k stp.writes.val[k] (List.getElem?_eq_getElem hk)
+    refine ⟨?_, fun an wd hl => ?_⟩
+    · by_cases hn : stp.writes.val[k].val = opt_verify.seg.NONE
+      · rw [hn, BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact hnn.symm
+      · rcases hgk.1 hn with ⟨hmt, -⟩ | ⟨-, ⟨_, _, _, -, -, -, ha, hb, -⟩⟩
+        · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
+            cases hmt with
+            | _ hnd _ =>
+              have h := (List.getElem?_eq_some_iff.mp hnd).1
+              simpa [wArena, List.length_map] using h
+          omega
+        · have hlt : stp.writes.val[k].val.val < arC.nodes.val.length := by
+            have h := (List.getElem?_eq_some_iff.mp ha).1
+            simpa [wArena, List.length_map] using h
+          omega
+    · have hmt := (hgk.2 an wd hl).2
+      have hlt : an.val < arC.nodes.val.length := by
+        cases hmt with
+        | _ hnd _ =>
+          have h := (List.getElem?_eq_some_iff.mp hnd).1
+          simpa [wArena, List.length_map] using h
+      omega
+  have hbar_ro : ∀ op imm args (roots : alloc.vec.Vec opt_verify.seg.Loc),
+      stp.kind = .Barrier op imm args roots →
+      ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x := by
+    intro op imm args roots hk a wd hm
+    have hro := BeamcProofs.CertCheck.GcTgtWalk.rootsOk_loc
+      (BeamcProofs.CertCheck.GcTgtWalk.step_tree_roots hst hk) (.Mem a wd)
+      (by simpa [BeamcProofs.Ssa.deref_val] using hm)
+    exact loc_tree_ok_mem_ne_of_ge wf hro hge hnn
+  have hkind : match stp.kind with
+      | .Branch cond _ _ => cond.val ≠ x
+      | .Barrier _ _ args _ => ∀ u ∈ args.val, u.val ≠ x
+      | .Gc _ roots _ _ => ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x
+      | _ => True := by
+    cases hk : stp.kind with
+    | Branch cond _ _ =>
+      have hst2 := (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2
+      unfold opt_verify.seg.step_tree_ok at hst2
+      obtain ⟨ok1, -, hst2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst2
+      obtain ⟨ok2, -, hst2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst2
+      by_cases h2 : ok2 = true
+      · rw [if_pos h2, hk] at hst2
+        exact mach_tree_ok_ne_of_ge wf hst2 hge hnn
+      · rw [if_neg h2] at hst2; exact absurd (Result.ok_injective hst2) h2
+    | Barrier op imm args roots =>
+      have hst2 := (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk j stp hs).2
+      unfold opt_verify.seg.step_tree_ok at hst2
+      obtain ⟨ok1, -, hst2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst2
+      obtain ⟨ok2, -, hst2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst2
+      by_cases h2 : ok2 = true
+      · rw [if_pos h2, hk] at hst2
+        obtain ⟨b1, hb1, hst2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst2
+        cases b1 with
+        | true => exact fun u hu => all_trees_ne_of_ge wf hb1 hge hnn u (by simpa [BeamcProofs.Ssa.deref_val] using hu)
+        | false => simp at hst2
+      · rw [if_neg h2] at hst2; exact absurd (Result.ok_injective hst2) h2
+    | Gc sp roots ke rm =>
+      intro a wd hm
+      have hro := BeamcProofs.CertCheck.GcTgtWalk.rootsOk_loc
+        (BeamcProofs.CertCheck.GcTgtWalk.gcRoots_ok chk hs hk) (.Mem a wd)
+        (by simpa [BeamcProofs.Ssa.deref_val] using hm)
+      exact loc_tree_ok_mem_ne_of_ge wf hro hge hnn
+    | _ => trivial
+  exact ⟨hfails, hws, hkind, hbar_ro⟩
+
 set_option maxHeartbeats 2000000 in
 /-- **What a primitive's call did** (`StepFacts.out` there): a `ReRaise` raised; a `GetException` returned, the source
 past its row with the class, the reason and the raw stack trace of the exception the machine has pending. -/
@@ -3815,6 +4024,152 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
             exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain hkf (by rfl)⟩
           obtain ⟨hflag_at, hsrt2, hflag_uniq⟩ := hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none
+          have hflag_pre : BeamcProofs.CertCheck.PendFresh.NoKid flag0.val ar ∧
+              ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st flag0.val ∧
+              (∀ q ∈ st.csr_homes.val, q.2.val ≠ flag0.val) ∧
+              (∀ op' imm' args' roots', a2.kind = .Barrier op' imm' args' roots' →
+                ∀ ad wd, opt_verify.seg.Loc.Mem ad wd ∈ roots'.val → ad.val ≠ flag0.val) := by
+            obtain ⟨e, he, hst, he2⟩ := hbar_res0
+            have ht0 := H.tgt
+            unfold BeamcProofs.CertCheck.CutWalk.TgtAt at ht0
+            obtain ⟨hpc0, hpx0, hsg0, w10, ar30, st00, env0, rd0, ar40, br0, bf0, tr0, al0,
+              hsr0, -, hpr0, -, -, hw0⟩ := ht0
+            have g34 := BeamcProofs.CertCheck.CutStartOb.paired_results_grow hpr0
+            have g4y := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows
+              (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
+            have gyar := BeamcProofs.CertCheck.CutWalk.iter_grows_v R0 _ _ a2 H.iter ha2
+              (fun hf k hk => by cases hf)
+              (fun roots kept room en arF stF hg => CutStepGlue.gcGrows.1 _ _ _ _ roots kept room en hg)
+            have hoy : y.1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gyar H.facts.2.2.1
+            have ho4 : ar40.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g4y hoy
+            have hbr0 : psT.bar_res = br0 := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw0
+            have he_br0 : e ∈ br0.val := by rwa [← hbr0]
+            have hflag_br0 : flag0 ∈ e.2.val := by
+              rw [he2]; exact List.mem_of_getElem? hflag0
+            obtain ⟨-, hfresh_pr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr0
+            obtain ⟨kf4, hfr_ar4, hge3⟩ : ∃ kf4, ar40.nodes.val[flag0.val]? = some (.Fresh kf4) ∧
+                ar30.nodes.val.length ≤ flag0.val := by
+              rcases hfresh_pr e he_br0 flag0 hflag_br0 with hov | ⟨kv, hkv, -⟩ | ⟨kf4, hkf4, hge3⟩
+              · rw [ho4] at hov; cases hov
+              · exfalso
+                have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? (g4y.1.trans gyar.1) hkv
+                obtain ⟨kf, hkf⟩ := hflag0_shape.1
+                rw [hp] at hkf; cases hkf
+              · exact ⟨kf4, hkf4, hge3⟩
+            have hnn : flag0.val ≠ ssa_sym.sym.NONE.val := fun heq => hflag0_ne_none (UScalar.eq_of_val_eq heq)
+            obtain ⟨homes0, ar10, hch0, hcsr0⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr0
+            have g13 := BeamcProofs.CertCheck.StartGrows.startGrows (P.X g) c ar0 w0 w10 ar30 st00 env0 rd0 lits hsr0 homes0 ar10 hch0
+            have hgeC : (G.arC ci H.hs).nodes.val.length ≤ flag0.val := by
+              have := (G.pre ci H.hs).length_le
+              have := g13.1.length_le
+              have h01 := (BeamcProofs.CertCheck.BootRun.csr_home_nodes_grows hch0).1.length_le
+              omega
+            have hwfC : BeamcProofs.SsaSym.W.Arena.WF (wArena (G.arC ci H.hs)) := by
+              have hfa0 : BeamcProofs.CertCheck.FactDefs.Facts ar0 := by
+                exact (F.facts ar0 w0)
+              have hpreC : (G.arC ci H.hs).nodes.val <+: ar.nodes.val :=
+                (G.pre ci H.hs).trans (h01_g.trans (g13.1.trans (g34.1.trans (g4y.1.trans gyar.1))))
+              exact fun i nd hnd ch hch hne =>
+                H.facts.1 i nd (BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpreC) hnd) ch hch hne
+            have hseg := check_segment_avoid hwfC (G.chk ci H.hs) hgeC hnn
+            have hcsr_walk : ∀ m z psz,
+                BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
+                  (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
+                  (ar40, st00, { step := 0#u32, choice := 0#u32 },
+                    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+                  (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0) m z psz →
+                (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
+                ∀ q ∈ z.2.1.csr_homes.val, q.2.val ≠ flag0.val := by
+              intro m z psz hwm hz q hq
+              have heq := BeamcProofs.CertCheck.HomesWalk.walkRun_homes R0 CutStepGlue.gcGrows hwm hz
+              rw [heq, hcsr0] at hq
+              have hsp := (BeamcProofs.CertCheck.CsrHomesAt.csr_home_nodes_spec hch0).2
+              obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hq
+              have hat := (hsp idx hidx).2 ar10 (by exact ⟨by trivial⟩) (List.prefix_refl _) (by
+                exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (g13.1.trans (g34.1.trans (g4y.1.trans gyar.1))) H.facts.2.2.1)
+              have hlt1 : (homes0.val[idx]'hidx).2.val < ar10.nodes.val.length := hat.1
+              have h13l := g13.1.length_le
+              omega
+            have hcsr_y := hcsr_walk i y psT hw0 (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter))
+            have hcsr_ar : ∀ q ∈ st.csr_homes.val, q.2.val ≠ flag0.val := by
+              have heq := BeamcProofs.CertCheck.HomesWalk.iter_homes R0 H.iter (fun _ _ => by simp)
+              rwa [heq]
+            have hwf3 : ∀ i nd, (wArena ar30)[i]? = some nd →
+                ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch ≠ ssa_sym.sym.NONE → ch.val < i := by
+              intro i nd hnd ch hch hne
+              have hpre3 : ar30.nodes.val <+: ar.nodes.val := g34.1.trans (g4y.1.trans gyar.1)
+              exact H.facts.1 i nd (BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix hpre3) hnd) ch hch hne
+            have nk0 := BeamcProofs.CertCheck.PendFresh.paired_results_noKid hwf3 hpr0 hge3 hnn
+            have hnst0 : ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st00 flag0.val := by
+              have hkp := BeamcProofs.CertCheck.InArenaWalk.startRun_kept hsr0 (grows_refl _) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (g34.1.trans (g4y.1.trans gyar.1)) H.facts.2.2.1)
+              have hf0 := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr0
+              intro hs
+              rcases hs with ((⟨e', he', rfl⟩ | ⟨e', he', hx⟩ | ⟨e', he', rfl⟩ | ⟨e', he', rfl⟩ | ⟨t', ht', rfl⟩) | ⟨hne, rfl⟩)
+              · have := hkp.1.1.2.1 e'.1 e'.2 ⟨e', he', rfl, rfl⟩; omega
+              · rcases hx with rfl | rfl
+                · have := (hkp.1.2.1 e' he').1; omega
+                · have := (hkp.1.2.1 e' he').2; omega
+              · rw [hf0.2.1] at he'; cases he'
+              · rw [hf0.2.2] at he'; cases he'
+              · have := hkp.1.2.2.2 t' ht'; omega
+              · exact hne hkp.1.1.2.2
+            have hba_walk : ∀ m z psz,
+                BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
+                  (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
+                  (ar40, st00, { step := 0#u32, choice := 0#u32 },
+                    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+                  (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0) m z psz →
+                z.2.2.2.2 = true → z.1.overflow = false →
+                BeamcProofs.CertCheck.SubstState.Below (z.1, z.2.1) := by
+              intro m z psz hwm hzr hzo
+              have hfz : BeamcProofs.CertCheck.FactDefs.Facts z.1 := by
+                exact H.facts.mono_prefix (by
+                  have := BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) hwm (.inl hzr)
+                  exact List.prefix_refl _)
+              exact (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows
+                ⟨hpc0, hpx0, hsg0, w10, ar30, st00, env0, rd0, ar40, br0, bf0, tr0, al0, hsr0, by trivial, hpr0, by trivial, by trivial, hwm⟩
+                (.inl hzr) hfz).1.1
+            have hsrt_walk : ∀ m z psz,
+                BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
+                  (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
+                  (ar40, st00, { step := 0#u32, choice := 0#u32 },
+                    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+                  (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0) m z psz →
+                z.1.overflow = false → BeamcProofs.CertCheck.RegFile.Sorted z.2.1.regs.val := by
+              intro m z psz hwm hzo
+              exact (hba_walk m z psz hwm (by trivial) hzo).1
+            have hbr_walk : ∀ m ar' st' cur' step' op' imm' args' psz ar2' st2' ps1' cur2',
+                BeamcProofs.CertCheck.CutWalk.WalkRun ((P.X g).segs.val[ci.val]'H.hs)
+                  (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
+                  (ar40, st00, { step := 0#u32, choice := 0#u32 },
+                    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
+                  (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0) m
+                  (ar', st', cur', .Barrier step' op' imm' args', false) psz →
+                certcheck_mach.path_check.tgt_event ar' ((P.X g).segs.val[ci.val]'H.hs) st' psz cur'
+                  (.Barrier step' op' imm' args') = ok ((opt_verify.VALID, none), ar2', st2', ps1', cur2') →
+                ∀ e' ∈ psz.bar_res.val, e'.1 = step' → ∀ t ∈ e'.2.val, t.val ≠ flag0.val := by
+              intro m ar' st' cur' step' op' imm' args' psz ar2' st2' ps1' cur2' hwm htem e' he' hst' t ht' heq
+              have hbr_eq := BeamcProofs.CertCheck.ResVal.walkRun_barRes hwm
+              have he'_br0 : e' ∈ br0.val := by rwa [← hbr_eq]
+              have hne_e : e' ≠ e := by
+                intro heq_e; subst heq_e
+                have hlt_s : step'.val < step.val := by
+                  have hpw := BeamcProofs.CertCheck.BifVals.bars_pairwise_lt_bv (BeamcProofs.CertCheck.BarStepOnce.segFwd_of_check_segment (G.chk ci H.hs)) hw0 rfl (by trivial) rfl
+                  exact by omega
+                exact Nat.ne_of_lt hlt_s (congrArg UScalar.val (hst'.symm.trans hst))
+              have htv : t = flag0 := UScalar.eq_of_val_eq heq
+              subst htv
+              exact hne_e (BeamcProofs.CertCheck.PairedDisj.paired_results_disj hpr0 ho4 e' he'_br0 e he_br0 flag0 ht' hflag_br0)
+            obtain ⟨nky, nsty⟩ := BeamcProofs.CertCheck.PendFresh.walkRun_noKid R0 CutStepGlue.gcGrows hw0
+              (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter)) hoy hfr_ar4 hnn nk0 hnst0
+              hba_walk hsrt_walk hcsr_walk hseg hbr_walk
+            obtain ⟨hfails2, hws2, hkind2, hbar2⟩ := hseg step.val a2 ha2
+            have hfr_y : y.1.nodes.val[flag0.val]? = some (.Fresh kf4) :=
+              BeamcProofs.CertCheck.AddSound.prefix_getElem? g4y.1 hfr_ar4
+            obtain ⟨nk_ar, nst_ar⟩ := BeamcProofs.CertCheck.PendFresh.iter_noKid R0 CutStepGlue.gcGrows
+              _ _ a2 H.iter ha2 hfr_y hnn H.facts.2.2.1 (hba_walk i y psT hw0 (BeamcProofs.RouteB.Checker.Walk.iter_running H.iter) hoy)
+              nky nsty hcsr_y (fun _ k hk => by cases hk) hfails2 hws2 hkind2 (fun _ _ h => by cases h)
+            exact ⟨nk_ar, nst_ar, hcsr_ar, fun op' imm' args' roots' hk' ad wd hm => hbar2 op' imm' args' roots' hk' ad wd hm⟩
           have T := BeamcProofs.RouteB.Checker.BarTgtRun.barTgt_at_mapGet R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ (rfl | ⟨j0, -, rfl⟩)
@@ -3872,7 +4227,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                         rw [hii]
                         exact BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk2,
                       fun q hq => by
-                        exact hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) q hq,
+                        exact hflag_uniq hnodup_bar0 hflag0_shape.1 hflag_pre.1 hflag_pre.2.1 hflag_pre.2.2.1 hflag_pre.2.2.2 q hq,
                       by
                         simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, Place.word, hcret_val]
                         exact hret0,
@@ -3895,7 +4250,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).1
                       rw [hfl_some] at this; simp only [↓reduceIte] at this; omega
                     exact ⟨dsm.val[j]'hj_lt, hflag0_shape.2 j _ _ (List.getElem?_eq_getElem hj_lt) (List.getElem?_eq_getElem hidx)⟩,
-                fun pl hpl => hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) pl hpl,
+                fun pl hpl => hflag_uniq hnodup_bar0 hflag0_shape.1 hflag_pre.1 hflag_pre.2.1 hflag_pre.2.2.1 hflag_pre.2.2.2 pl hpl,
                 fun bar hb => by
                   obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hb)
                   obtain ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
@@ -3915,7 +4270,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hreg_flag : ∀ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q flag0.val →
               q = (P.W g).p0.ri.cret.val := by
             intro q hq
-            have := hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) (.reg q) hq
+            have := hflag_uniq hnodup_bar0 hflag0_shape.1 hflag_pre.1 hflag_pre.2.1 hflag_pre.2.2.1 hflag_pre.2.2.2 (.reg q) hq
             exact by cases this; rfl
           have hflag0_fresh2 : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar2)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
