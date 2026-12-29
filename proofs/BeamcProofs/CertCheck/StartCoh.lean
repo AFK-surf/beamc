@@ -451,17 +451,15 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
             apply IScalar.eq_of_val_eq
             rw [UScalar.hcast_val_eq]; decide +kernel
           have hsw : BeamcProofs.CertCheck.Region.StackWord (IScalar.cast .I64 off) 8#u8 st := by
-            refine ⟨g, nl, hg, hneg, ?_, ?_⟩
+            refine ⟨g, nl, by simpa [lift, bind_ok] using hg, hneg, ?_, ?_⟩
             · show nl.val ≤ (IScalar.cast .I64 off).val
               have hge' : X.abi.stack_lo.val ≤ (IScalar.cast .I64 off).val := hge
               omega
             · simpa [hshi, h8c] using hle
           have hst := hz.stack (IScalar.cast .I64 off) 8#u8 (by decide) hsw
-          have hspE' : (cutE X vals σt (↑(↑X.cert.contracts)[c].mach_locs) w entryCsr pin ar).spEntry = pin.sp := rfl
           have hdisp : (IScalar.hcast .U64 (IScalar.cast .I64 off) : U64).bv = (IScalar.cast .I64 off : I64).bv := by
             apply BitVec.eq_of_toNat_eq; simp
           rw [hxb, hcw, hdisp, h8]
-          rw [hspE'] at hst
           exact ⟨hst.1, .inl hst.2⟩
         · cases Result.ok_injective hli
       | CtxWord off =>
@@ -472,11 +470,9 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
         unfold certcheck_mach.path_check.loc_in_stack at hli
         simp only [lift, bind_ok] at hli
         have hct := hz.ctx (UScalar.hcast .I64 off) hli
-        have hctxE' : (cutE X vals σt (↑(↑X.cert.contracts)[c].mach_locs) w entryCsr pin ar).ctx = pin.ctx := rfl
         have hdisp : (UScalar.cast .U64 off : U64).bv = (UScalar.hcast .I64 off : I64).bv := by
           apply BitVec.eq_of_toNat_eq; simp
         rw [hxb, hcw, hdisp, h8]
-        rw [hctxE'] at hct
         exact ⟨hct.1, .inr hct.2⟩)
   refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,
     ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
