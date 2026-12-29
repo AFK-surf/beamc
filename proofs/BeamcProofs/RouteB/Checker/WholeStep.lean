@@ -340,17 +340,20 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
         ⟨M'.sep, M'.osep, M'.omem⟩
     · exact TailClause.tail_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
         S.trace S.ret.nr S.tail hg G.table G.segs G.fwd CL F.link F.lits G.edge G.ri G.callees G.room G.args hop stubB
-        trav ep hI hno (G.grow i) br hp hx hk M.al8 hs ctx A.regions
+        trav ep hI hno (G.grow i) br hp hx hk M.al8
+        (fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1)) hs ctx A.regions
         ⟨M'.sep, M'.osep, M'.omem⟩
   · exact RetClause.ret_clause R0 CutStepGlue.gcGrows S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk r.abs S.shared
       S.trace S.ret (fun g hg => ⟨(S.fn g hg).table, (S.fn g hg).segs, (S.fn g hg).fwd⟩) hg CL F.link F.lits G.edge
-      G.room G.rets (S.prod.cret g) G.mabi S.xret hop stubB trav ep hI hno (G.grow i) br hp hx hk M.al8 hs
+      G.room G.rets (S.prod.cret g) G.mabi S.xret hop stubB trav ep hI hno (G.grow i) br hp hx hk M.al8
+      (fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1)) hs
       (r.tailXret S hg hop)
       (RaisingRun.retSafe_of S.prod S.thunk r.frames) (S.rets g hg)
   · exact RaiseClause.raise_step R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.E r.frames r.pc S.thunk
       r.abs S.shared S.trace S.keep S.exc hg G.table G.segs G.fwd
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop stubB trav
-      ep hI hno (G.grow i) br hp hx hk M.al8 (A.raise hk) hs.1.2.2.2.2.1
+      ep hI hno (G.grow i) br hp hx hk M.al8
+      (fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1)) (A.raise hk) hs.1.2.2.2.2.1
       (A.raiseLand hk)
   · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.U r.E r.frames r.pc
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
@@ -360,6 +363,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       (fun h => G.edge.heap (by rwa [show BeamcCore.CertCheck.ssa_sym.sym.NONE = BeamcCore.Opt.ssa_sym.sym.NONE by
         rw [BeamcCore.CertCheck.ssa_sym.sym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE]]))
       (by rw [(S.shared g hg).1]; exact M.al8)
+      (by rw [(S.shared g hg).1]; exact fun a h1 h2 => M.sep.2.2.2.2.2 a h1 (h2.trans M.sep.1))
       (A.arith hk) (A.out hk) (fun _ h => r.opens h _ _)
 
 /-- **`StepL` at `StackR`.** -/

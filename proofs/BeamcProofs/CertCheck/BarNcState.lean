@@ -187,11 +187,12 @@ theorem kept_of_frame {P : WEnv → Prop} {Zn : Zones} {R R' : Reads} {spW : Bit
   rw [hbn] at hn'
   cases Option.some.inj hn'
   rcases BeamcProofs.CertCheck.Region.regionAt_cases hr
-    (by unfold certcheck_mach.RG_STACK certcheck_mach.RG_NONE; decide) with ⟨-, -, hs'⟩ | ⟨hc', -⟩ | ⟨hne, -⟩
+    (by unfold certcheck_mach.RG_STACK certcheck_mach.RG_NONE; decide) with ⟨-, -, hs'⟩ | ⟨hc', -⟩ | ⟨hne, -⟩ | ⟨hne, -⟩
   · have hzz := hc.region.stack k 8#u8 (by decide) hs'
     rw [eaddr]
     exact frame E hP sk k (spArg i1 sb sk h3 hsb hsbn) hsk hk0 (frameCarry_aligned hcar e he b k hb) hzz.2 hzz.1
   · cases hc'
+  · exact absurd rfl hne
   · exact absurd rfl hne
 
 /-- A coherent valuation is one of a smaller arena. -/
@@ -212,6 +213,7 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
     (vle : hv.Le hv') (fl : st2.flags = ssa_sym.sym.NONE) (mf : st2.mem_facts.val = st2.mem.val.length)
     (mem : ∀ e ∈ st2.mem.val, e ∈ st.mem.val) (tags : st2.tags = st.tags) (sizes : st2.sizes = st.sizes)
     (lo : st2.stack_lo = st.stack_lo) (hi : st2.stack_hi = st.stack_hi) (room : st2.room = 0#i64)
+    (hcs : st2.ctx_slots = st.ctx_slots)
     (er : st2.epoch_regs.val = st2.regs.val) (memOpen : ma.Opens st2.epoch.val R'.mem hv') (L : Nat → Prop)
     (live : ∀ y, L y → y < A.nodes.val.length ∧ (∃ k, A.nodes.val[y]? = some (.Val k)) ∧
       ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v)
@@ -250,7 +252,7 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       rw [memAt] at hM'
       cases hM'
       exact heldM _ (List.getElem_mem hj)
-    · refine ⟨fun k w hw hs => ?_, fun k hk => ?_, fun b k w _ hh => ?_, fun b k w hw ht => ?_⟩
+    · refine ⟨fun k w hw hs => ?_, fun k hk => ?_, fun b k w _ hh => ?_, fun b k w hw ht => ?_, ?_⟩
       · unfold Region.StackWord at hs
         rw [lo, hi] at hs
         rw [zs]
@@ -267,6 +269,10 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
           exact ⟨h.1, zh _ _ h.2⟩
         · obtain ⟨e, he, h1⟩ := BarZone.termWord_tag ht
           exact absurd h1 (hn e (by rw [← tags]; exact he))
+      · intro b k w
+        have hce : certcheck_mach.cursor_region_of st2 b k w = certcheck_mach.cursor_region_of st b k w := by
+          unfold certcheck_mach.cursor_region_of; rw [hcs]
+        rw [hce]; exact hc.region.no_cursor b k w
   have hl : ∀ i, E.live i → (fun i => E.live i ∨ L i) i := fun _ h => .inl h
   have new : ∀ y : Nat, ((∃ k, A.nodes.val[y]? = some (.Fresh k)) ∨ L y) → RL (fun i => E.live i ∨ L i) A y := by
     rintro y (⟨k, hk⟩ | hy)

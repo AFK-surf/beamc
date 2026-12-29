@@ -187,6 +187,7 @@ structure certcheck_mach.MState where
   mem_facts : Std.Usize
   moved : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   past : alloc.vec.Vec certcheck_mach.Past
+  ctx_slots : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt_verify::seg::Callee]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'

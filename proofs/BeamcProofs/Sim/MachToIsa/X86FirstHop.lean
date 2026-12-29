@@ -68,8 +68,10 @@ theorem ghostSub_of {prog : Prog} {ms : State W} {s : X86St} (off : OffInMemX86 
   unfold heapView at h
   simp only at h
   split at h
-  · exact h
-  · exact off a x h
+  · exact absurd h (by simp)
+  · split at h
+    · exact h
+    · exact off a x h
 
 /-- **META-RT / META-LOAD, return landing** (B4 local form of V5's `NativeModel.ReturnLanding`,
 r3 after B3's vacuity counterexample, lead ruling 12-11 10:53): the landing `ret` lies outside the

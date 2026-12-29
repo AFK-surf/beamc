@@ -120,6 +120,8 @@ theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val) (hT : TgtPc X W pin ci σt y)
@@ -139,7 +141,7 @@ theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp
   obtain ⟨-, hctx, hsp⟩ := xret_at hT hc tl last
-  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8
+  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8 hnc
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) wf one csrs
   have ia : InArena (y.1, y.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1

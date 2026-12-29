@@ -127,7 +127,7 @@ theorem CohAtP.setEpoch {P P' : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Regio
       pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add, pv.sub,
       pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp, pv.loadNarrow⟩, hc.fv,
       ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
-      ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term⟩⟩, opq, cv, lt, ll, vw, ci, ecm,
+      ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term, hc.region.no_cursor⟩⟩, opq, cv, lt, ll, vw, ci, ecm,
     ema, evn, pn, h E cv ll vw ema hp⟩
 
 end BeamcProofs.CertCheck.Walk

@@ -273,7 +273,7 @@ theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {
   rw [hbn] at hn'
   cases Option.some.inj hn'
   rcases BeamcProofs.CertCheck.Region.regionAt_cases hr (by unfold certcheck_mach.RG_STACK certcheck_mach.RG_NONE; decide) with ⟨-, -, hs⟩ |
-    ⟨hc', -⟩ | ⟨hne, -⟩
+    ⟨hc', -⟩ | ⟨hne, -⟩ | ⟨hne, -⟩
   · have hzz := hc.region.stack k 8#u8 (by decide) hs
     have hz := hzz.2
     have apart : ∀ off : I64, certcheck_mach.ctx_real_offset off = ok true →
@@ -282,6 +282,7 @@ theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {
     rw [eaddr]
     exact row E ρ φ hc hP sk (spArg E ρ φ hc hP i1 sb sk h3 hsb hsbn) k hsk hk0 (carryAligned_of hcar e he b k hb) hz hzz.1 apart
   · cases hc'
+  · exact absurd rfl hne
   · exact absurd rfl hne
 
 /-- **BIFCMP-WALK with FRAME-KEPT from the row** (`cohAtP_bifcmp`, `kept` given by

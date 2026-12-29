@@ -297,7 +297,7 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
   · intro e he
     rw [ev _ (.inr (.inl ⟨e, he, .inl rfl⟩)), ev _ (.inr (.inl ⟨e, he, .inr rfl⟩))]
     exact mem e he
-  · refine ⟨region.stack, region.ctx, fun b k w _ hH => absurd hH.2.1 room, fun b k w hw ht => ?_⟩
+  · refine ⟨region.stack, region.ctx, fun b k w _ hH => absurd hH.2.1 room, fun b k w hw ht => ?_, region.no_cursor⟩
     have hb : b ∈ st'.terms.val := by
       simpa [BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem ht.1
     rw [ev _ (.inr (.inr (.inr (.inr ⟨b, hb, rfl⟩))))]
@@ -418,6 +418,7 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
+    (C : alloc.vec.Vec U32 := st1.ctx_slots)
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
@@ -428,12 +429,12 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
     (hG : ∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1)
     (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ BeamcProofs.CertCheck.ApplyGc.RootHeld ar2 roots v.val carry.val e)
     (her : er.val = v.val) (hep : st1.epoch.val ≤ ep.val)
-    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa))
+    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa C))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
     (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
-      (gcState st1 v carry ep er T G Z Mv Pa) P P') :
-    CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z Mv Pa) := by
+      (gcState st1 v carry ep er T G Z Mv Pa C) P P') :
+    CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z Mv Pa C) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
@@ -441,7 +442,7 @@ theorem cohAtP_gcState {P P' : WEnv → Prop} (hP' : FrameStable P') (R R' : Rea
   have no1 := no_back ov12 no
   obtain ⟨E0, fv, live', hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV, unbLive,
     memEnv, mem, region, kept', litsLive⟩ := mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw
-  set st' := gcState st1 v carry ep er T G Z Mv Pa
+  set st' := gcState st1 v carry ep er T G Z Mv Pa C
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
     exact cls_reg pre wf nf hok no
@@ -514,6 +515,7 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
+    (C : alloc.vec.Vec U32 := st1.ctx_slots)
     (c : CohAtP P Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
@@ -524,21 +526,21 @@ theorem cohAtP_gcState_keepPend {P P' : WEnv → Prop} (hP' : FrameStable P') (R
     (hG : ∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1)
     (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ BeamcProofs.CertCheck.ApplyGc.RootHeld ar2 roots v.val carry.val e)
     (her : er.val = v.val) (hep : st1.epoch.val ≤ ep.val)
-    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa))
+    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa C))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
     (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
-      (gcState st1 v carry ep er T G Z Mv Pa) P P')
-    (pok : PendOK Pend lits ar1 st1 (gcState st1 v carry ep er T G Z Mv Pa)) (ps : PendStable P' Pend) :
+      (gcState st1 v carry ep er T G Z Mv Pa C) P P')
+    (pok : PendOK Pend lits ar1 st1 (gcState st1 v carry ep er T G Z Mv Pa C)) (ps : PendStable P' Pend) :
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
-      (ar2, gcState st1 v carry ep er T G Z Mv Pa) := by
+      (ar2, gcState st1 v carry ep er T G Z Mv Pa C) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   obtain ⟨wf, fu, no, sm, vk⟩ := fa
   obtain ⟨pre, ov12, nf0⟩ := g12
   have nf := nf0 no
   have no1 := no_back ov12 no
-  set st' := gcState st1 v carry ep er T G Z Mv Pa
+  set st' := gcState st1 v carry ep er T G Z Mv Pa C
   have regCls : ∀ e ∈ v.val, Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.val := fun e he => by
     obtain ⟨e0, -, hok⟩ := regOK_of_mem hlen hreg he
     exact cls_reg pre wf nf hok no
@@ -614,6 +616,7 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
+    (C : alloc.vec.Vec U32 := st1.ctx_slots)
     (c : CohAt Zn R hv cm ma vn pin lits (ar1, st1)) (fa : Facts ar2) (w8 : Slots8 roots)
     (homes : HomesStable ar1 st1)
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2)
@@ -624,13 +627,13 @@ theorem cohAt_gcState (R R' : Reads) {ar1 ar2 : Arena} {st1 : MState} {en : Bool
     (hG : ∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1)
     (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ BeamcProofs.CertCheck.ApplyGc.RootHeld ar2 roots v.val carry.val e)
     (her : er.val = v.val) (hep : st1.epoch.val ≤ ep.val)
-    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa))
+    (sia : InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa C))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {hv' : BeamcProofs.Sim.HeapView}
     (mach : GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2
-      (gcState st1 v carry ep er T G Z Mv Pa) (fun _ => True) (fun _ => True)) :
-    CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z Mv Pa) :=
-  (cohAtP_gcState frameStable_true R R' c.toP fa w8 homes hcar g12 hlen hreg hG hT her hep sia mach).toCohAt
+      (gcState st1 v carry ep er T G Z Mv Pa C) (fun _ => True) (fun _ => True)) :
+    CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar2, gcState st1 v carry ep er T G Z Mv Pa C) :=
+  (cohAtP_gcState frameStable_true R R' C c.toP fa w8 homes hcar g12 hlen hreg hG hT her hep sia mach).toCohAt
 
 /-- `reg_get` moves along `SStep`. -/
 theorem sstep_regGet {ar ar' : Arena} {st st' : MState} {rg r : U32}
@@ -691,13 +694,14 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
     {v : alloc.vec.Vec (U32 × U32)} {ep : U32} {er : alloc.vec.Vec (U32 × U32)}
     {T : alloc.vec.Vec U32} {G : alloc.vec.Vec (U32 × U64)} {Z : alloc.vec.Vec (U32 × I64)}
     {Mv : alloc.vec.Vec (U32 × U32 × U32)} {Pa : alloc.vec.Vec certcheck_mach.Past}
+    (C : alloc.vec.Vec U32 := st1.ctx_slots)
     {R : Reads} (ia : InArena (ar1, st1)) (homes : HomesStable ar1 st1) (no : ar2.overflow = false)
     (hcar : ∀ e ∈ carry.val, CarryOK R ar1 st1 en roots e ar2) (g12 : FreshGrow ar1 ar2)
     (hlen : v.val.length = st1.regs.val.length)
     (hreg : ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
       RegOK ar1 ar2 st1.epoch.val st1 en roots saved st1.regs.val[j] v.val[j])
     (hT : ∀ e ∈ T.val, e ∈ st1.terms.val ∧ BeamcProofs.CertCheck.ApplyGc.RootHeld ar2 roots v.val carry.val e) :
-    InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa) := by
+    InArena (ar2, gcState st1 v carry ep er T G Z Mv Pa C) := by
   obtain ⟨⟨srt, rb1, -⟩, -, rb⟩ := ia
   have pre := g12.1
   have hl := pre.length_le
@@ -765,22 +769,22 @@ theorem cohAtP_applyGc_pin {P P' : WEnv → Prop} (hP : FrameStable P) (hP' : Fr
     CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (arF, stF) := by
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2.2 saved ar1 st1 ar2 st2 out
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, hG, hT, -, her,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, hG, hT, -, -, her,
     hep0, fin⟩ := out
   have homes : HomesStable ar1 st1 := homesStable_step (a := (ar, st)) (b := (ar1, st1)) ch.1 prem.2.1
   have hep : st1.epoch.val ≤ ep.val := by omega
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAtP_gcState hP' R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia mach
+    exact cohAtP_gcState hP' R R' (C := C) (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia mach
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
     have nv2 := nnv.left (wArena_prefix ss.1.1.1)
     have c1 := ch.2.2 fa1 (nv2.left (wArena_prefix g12.1)) hP c
-    have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) ⟨c1.1, c1.2.1, c1.2.2.1⟩
+    have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) (C := C) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       homes fa2.2.2.1 hcar g12 hlen hreg hT
-    have c2 := cohAtP_gcState hP' R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 mach
+    have c2 := cohAtP_gcState hP' R R' (C := C) c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 mach
     have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP' R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
     exact cohAtP_heapSet hP' R' c4 sia (heap hne hroom i6 st4 hrg)
 
@@ -804,22 +808,22 @@ theorem cohAtP_applyGc_keepPend {P P' : WEnv → Prop} (hP : FrameStable P) (hP'
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec (lits := lits) R h
   obtain ⟨mach, heap⟩ := prem.2.2 saved ar1 st1 ar2 st2 out
   have pk := pok saved ar1 st1 ar2 st2 out
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, hG, hT, -, her,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, hG, hT, -, -, her,
     hep0, fin⟩ := out
   have homes : HomesStable ar1 st1 := homesStable_step (a := (ar, st)) (b := (ar1, st1)) ch.1 prem.2.1
   have hep : st1.epoch.val ≤ ep.val := by omega
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAtP_gcState_keepPend hP' R R' (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia Pend mach pk ps
+    exact cohAtP_gcState_keepPend hP' R R' (C := C) (ch.2.2 fa1 (nnv.left (wArena_prefix g12.1)) hP c) fa prem.1 homes hcar g12 hlen hreg hG hT her hep sia Pend mach pk ps
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
     have nv2 := nnv.left (wArena_prefix ss.1.1.1)
     have c1 := ch.2.2 fa1 (nv2.left (wArena_prefix g12.1)) hP c
-    have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) ⟨c1.1, c1.2.1, c1.2.2.1⟩
+    have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) (C := C) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       homes fa2.2.2.1 hcar g12 hlen hreg hT
-    have c2 := cohAtP_gcState_keepPend hP' R R' c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 Pend mach pk ps
+    have c2 := cohAtP_gcState_keepPend hP' R R' (C := C) c1 fa2 prem.1 homes hcar g12 hlen hreg hG hT her hep ia2 Pend mach pk ps
     have c4 := BeamcProofs.CertCheck.ApplyGcMem.cohAtP_sstep hP' R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
     exact cohAtP_heapSet hP' R' c4 sia (heap hne hroom i6 st4 hrg)
 
@@ -828,8 +832,8 @@ theorem applyGc_grow (R : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     Grow (ar, st) (arF, stF) := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, -, -, ch, -, -, -, g12, -,
-    -, -, -, -, -, -, fin⟩ :=
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, -, -, ch, -, -, -, g12, -,
+    -, -, -, -, -, -, -, fin⟩ :=
     apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have g1 : Grow (ar, st) (ar1, st1) := grow_of_step ch.1
   rcases fin with ⟨e1, e2⟩ | ⟨-, -, i6, st4, hrg, -, rfl⟩

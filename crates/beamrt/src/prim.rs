@@ -527,9 +527,7 @@ fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
 // ------------------------------------------------------------------------------------------
 
 fn is_match_ctx(t: Eterm) -> bool {
-    t.is_boxed()
-        && t.subtag() == abi::HDR_SUB_BIN
-        && t.word(SUB_BIN_OFFSET - 1) & MATCH_CTX_FLAG != 0
+    t.is_match_ctx()
 }
 
 /// `(position, remaining)` of a match context.

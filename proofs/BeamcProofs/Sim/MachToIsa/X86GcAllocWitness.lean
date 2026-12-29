@@ -329,14 +329,14 @@ theorem ctx_far {f : CtxField} (hf : CtxReal abiReal f) :
       abiReal.ctxOff f ≤ 0xe8 := ⟨ctx_toNat f hf, ctxOff_le hf⟩
 
 theorem sep_before : Separated Arch.x86 abiReal msB := by
-  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel⟩
+  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel, fun _ _ _ => rfl⟩
   obtain ⟨h1, h2⟩ := ctx_far hf
   show (CTX + _).toNat + 8 ≤ _ ∧ ((CTX + _).toNat + 8 ≤ 0x200000 ∨ _) ∧ (_ ∨ 0x10000 ≤ (CTX + _).toNat)
   rw [h1]
   exact ⟨by omega, .inl (by omega), .inr (by omega)⟩
 
 theorem sep_after : Separated Arch.x86 abiReal msA := by
-  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel⟩
+  refine ⟨by decide +kernel, .inl (by decide +kernel), fun f hf => ?_, by decide +kernel, by decide +kernel, fun _ _ _ => rfl⟩
   obtain ⟨h1, h2⟩ := ctx_far hf
   show (CTX + _).toNat + 8 ≤ _ ∧ ((CTX + _).toNat + 8 ≤ 0x300000 ∨ _) ∧ (_ ∨ 0x10000 ≤ (CTX + _).toNat)
   rw [h1]

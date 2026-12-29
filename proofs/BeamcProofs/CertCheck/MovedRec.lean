@@ -65,8 +65,8 @@ theorem cov_true {ar : Arena} {st : MState} : Cov (fun _ => True) ar st :=
 theorem applyGc_collected (R : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) : Collected ar st arF stF := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, ⟨-, cov⟩, -, hst2, ⟨-, recd⟩, ch, -, -, -,
-    fg, -, -, -, -, -, -, -, hfin⟩ := apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, ⟨-, cov⟩, -, hst2, ⟨-, recd⟩, ch, -, -, -,
+    fg, -, -, -, -, -, -, -, -, hfin⟩ := apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have c2 : Collected ar st ar2 st2 := by
     subst hst2
     exact ⟨ar1, st1, v.val, roots, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1,
@@ -96,7 +96,7 @@ theorem barrierGcStep_rec (R : Reads) {ar ar1 : Arena} {st st1 : MState}
         exact .inl ⟨rfl, rfl⟩
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases gc_boundary_spec (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, cov⟩
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, C, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, -, cov⟩
       · exact .inl ⟨rfl, rfl⟩
       · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1,
           ⟨recd.1, recd.2.imp fun _ ⟨h1, h2⟩ => ⟨h1, fun m hm => (h2 m hm).imp_right fun hs => hs.2.1⟩⟩⟩

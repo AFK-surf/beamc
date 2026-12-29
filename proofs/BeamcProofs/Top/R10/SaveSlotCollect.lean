@@ -939,7 +939,7 @@ theorem csok_S : CallSiteOk Arch.x86 abiReal progS ((tblS Unit).row (.rt .GcAllo
 
 theorem sep_S : Separated Arch.x86 abiReal msS := by
   have hl : ctxWord abiReal msS .heapLimit = 0x200400 := by decide +kernel
-  refine ⟨by rw [hl]; decide, .inl (by decide), fun f hf => ?_, by decide, by rw [hl]; decide⟩
+  refine ⟨by rw [hl]; decide, .inl (by decide), fun f hf => ?_, by decide, by rw [hl]; decide, fun _ _ _ => rfl⟩
   obtain ⟨h1, h2⟩ := ctx_far hf
   show (CTX + _).toNat + 8 ≤ _ ∧ ((CTX + _).toNat + 8 ≤ 0x200000 ∨ _) ∧ (_ ∨ 0x10000 ≤ (CTX + _).toNat)
   rw [h1]

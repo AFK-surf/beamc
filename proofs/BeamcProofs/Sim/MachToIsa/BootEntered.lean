@@ -133,7 +133,8 @@ def bootView (heapV : BitVec 64) (mem : Memory) (proc : Proc W)
 /-- The heap view of the boot state: `MachEv.heapView` with the constant area `literals`. -/
 def bootHeap (arch : Arch) (literals : ConstArea) (s : State W) : HeapView where
   stable a :=
-    if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
+    if s.proc.ctxAddrs a then none
+    else if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
       Memory.words s.m.mem a
     else (s.proc.off a).orElse fun _ => literals a
   bins := s.proc.bins
@@ -202,7 +203,8 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : ConstArea) (ctxV
     (∀ f, CtxReal abi f →
       a + 8 ≤ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
         (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a) ∧
-    ((proc.off a).isSome → ∀ b, (literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a)
+    ((proc.off a).isSome → ∀ b, (literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a) ∧
+    proc.ctxAddrs a = false
   binsMem : ∀ rc bs, proc.bins rc = some bs → ∃ d, Memory.words mem (rc + 32) = some d ∧
     ∀ i (h : i < bs.length), mem (BitVec.ofNat 64 (d.toNat + i)) = bs[i].toBitVec
   binsSep : ∀ rc bs, proc.bins rc = some bs →

@@ -618,7 +618,7 @@ theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 232 := b
   cases f <;> simp_all [abi0, abiReal, CtxReal] <;> omega
 
 theorem sep0 : Separated Arch.x86 abi0 s0 := by
-  refine ⟨?_, ?_, ?_, by decide, ?_⟩
+  refine ⟨?_, ?_, ?_, by decide, ?_, fun _ _ _ => rfl⟩
   rotate_right
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 8)).toNat + 2 ^ 31 ≤ 2 ^ 64
     rw [read_hl]; decide

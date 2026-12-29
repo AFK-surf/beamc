@@ -214,6 +214,10 @@ pub struct MState {
     pub moved: Vec<(u32, u32, u32)>,
     /// What `W_ALLOC` reads of the epochs a collection closed (`gc_boundary`).
     pub past: Vec<Past>,
+    /// Boxed pointer nodes of live mutable `MatchCtx` objects (`RG_CURSOR`): established in
+    /// `RG_ALLOC` when a `HDR_SUB_BIN` with `MATCH_CTX_FLAG` (bit 62) set is written, carried
+    /// across GC only for live-root cursor words (Option 3 red lines 2–4).
+    pub ctx_slots: Vec<u32>,
 }
 
 /// The end of an epoch a collection closed: its writes, the heap-top register's node, and its
@@ -250,6 +254,7 @@ impl MState {
             mem_facts: 0,
             moved: Vec::new(),
             past: Vec::new(),
+            ctx_slots: Vec::new(),
         }
     }
 }
@@ -344,6 +349,10 @@ pub const RG_HEAP: u8 = 3;
 /// objects), from the stack and from the process context. So an initializing write into the new
 /// allocation is apart from a field read of an old term.
 pub const RG_ALLOC: u8 = 6;
+/// Live mutable `MatchCtx` cursor words (`SUB_BIN_SIZE` at boxed `+6`, `SUB_BIN_OFFSET` at boxed
+/// `+14`) on nodes in `MState.ctx_slots` (Option 3 `heapView.stable ⊥ ctxView`): disjoint from
+/// every `FullRepr`-readable word (`heapView.stable` excludes `[c, c + 32)`).
+pub const RG_CURSOR: u8 = 7;
 /// The runtime static region table (SEP clause 5, `RULES.md`), one row today, `nif_modules`:
 /// * its anchor word `Process.nif_modules` at `Ctx + NIF_MODULES_PTR`: compiled code never writes
 ///   it (`writes_static`). It is read as ordinary memory (`Load`) and has no region of its own
@@ -512,8 +521,25 @@ fn ctx_real_offset(k: i64) -> bool {
 /// header compare established; a cons cell's `term - 1` / `term + 7`. Such an object lies in
 /// the young heap, the off-heap area or the literal area (`FullRepr`), none of which meets the
 /// stack or the process context (`MachEv.Separated` / `OffSeparated`). `RG_NONE` otherwise.
+/// Does `b + k` (`width` bytes) name a mutable field of a live `MatchCtx` cursor (`RG_CURSOR`)?
+/// Kept in a helper so Aeneas does not duplicate `ctx_slots` checks across all `Node` variants
+/// in `region_of`.
+fn cursor_region_of(st: &MState, b: u32, k: i64, width: u8) -> u8 {
+    if width == 8 && contains(&st.ctx_slots, b) && cursor_offset_ok(k) {
+        RG_CURSOR
+    } else {
+        RG_NONE
+    }
+}
+
 pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
     let (b, k) = base_off(ar, addr);
+    if b != st.heap0 && !matches!(ar.get(b), Node::SpEntry | Node::Ctx) {
+        let cr = cursor_region_of(st, b, k, width);
+        if cr == RG_CURSOR {
+            return cr;
+        }
+    }
     let end = k.saturating_add(width as i64);
     match ar.get(b) {
         Node::SpEntry => {
@@ -1766,6 +1792,61 @@ fn heap_now(st: &MState) -> u32 {
     }
 }
 
+/// Is `k` a mutable field offset of a boxed `MatchCtx`: `SUB_BIN_SIZE` (`+6`, raw `+8`) or
+/// `SUB_BIN_OFFSET` (`+14`, raw `+16`)?
+fn cursor_offset_ok(k: i64) -> bool {
+    let size_off = crate::abi_names::term_layout::SUB_BIN_SIZE as i64 * 8 - 2;
+    let pos_off = crate::abi_names::term_layout::SUB_BIN_OFFSET as i64 * 8 - 2;
+    k == size_off || k == pos_off
+}
+
+/// Option 3 red line 5/6: a write of `v` into `SUB_BIN_OFFSET` (`+14`) of a `MatchCtx` must keep
+/// `MATCH_CTX_FLAG` (bit 62) set and never carry from bit 61 into bit 62. Fail-closed: accepts
+/// only an immediate with bit 62 set (`Imm(c)` with `c & MATCH_CTX_FLAG != 0`), or an `Add` of an
+/// immediate offset (with bit 62 set) and a bounded bit delta such that `(raw_pos + bits) <
+/// MATCH_CTX_FLAG` (no bit 61→62 carry).
+fn cursor_pos_ok(ar: &Arena, v: u32) -> bool {
+    let flag = crate::abi_names::term_layout::MATCH_CTX_FLAG;
+    match ar.get(v) {
+        Node::Imm(c) => c & flag != 0,
+        Node::Add(x, y) => match (ar.get(x), ar.get(y)) {
+            (Node::Imm(cx), Node::Imm(cy)) => {
+                if cx & flag != 0 {
+                    let raw = cx & !flag;
+                    raw < flag && cy < flag - raw
+                } else if cy & flag != 0 {
+                    let raw = cy & !flag;
+                    raw < flag && cx < flag - raw
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Option 3 cursor write check (`RG_CURSOR`): `width == 8`, target address is a mutable field
+/// (`SUB_BIN_SIZE` at `+6` or `SUB_BIN_OFFSET` at `+14`) of a live `MatchCtx` in `st.ctx_slots`,
+/// and any write to `SUB_BIN_OFFSET` satisfies `cursor_pos_ok` (red lines 5 & 6).
+fn cursor_write_ok(ar: &Arena, st: &MState, a: u32, v: u32, w: &Write) -> bool {
+    let width = match &w.loc {
+        Loc::Mem { width, .. } => *width,
+        _ => return false,
+    };
+    if width != 8 || region_of(ar, st, a, width) != RG_CURSOR {
+        return false;
+    }
+    let (_, k) = base_off(ar, a);
+    let pos_off = crate::abi_names::term_layout::SUB_BIN_OFFSET as i64 * 8 - 2;
+    if k == pos_off {
+        cursor_pos_ok(ar, v)
+    } else {
+        true
+    }
+}
+
 /// **STORE-REGION** (`RULES.md`; `StepPrem.vle`: the heap view only grows along a step without a
 /// collection). `heapView` reads every word of `[youngLo, heap register)`, so a memory write must
 /// lie outside the view as of this step: in the stack (`RG_STACK`), in a process-context word
@@ -1934,7 +2015,7 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         } else if stores_bitmap_base(ar, v, &ws[i]) {
             // BITMAP-PROVENANCE: a bitmap pointer never goes to memory.
             ok = false;
-        } else if !store_region_ok(ar, st, a, &ws[i]) {
+        } else if !store_region_ok(ar, st, a, &ws[i]) && !cursor_write_ok(ar, st, a, v, &ws[i]) {
             ok = false;
         } else if !heap_reg_rises(ar, st, v, &ws[i]) {
             ok = false;
@@ -3236,9 +3317,18 @@ pub fn gc_filter_facts(ar: &Arena, st: &mut MState, roots: &[Loc], carry: &[(u32
         }
         k += 1;
     }
+    let mut ctx_slots: Vec<u32> = Vec::new();
+    let mut m = 0;
+    while m < st.ctx_slots.len() {
+        if root_keeps_val(ar, st, roots, carry, st.ctx_slots[m]) {
+            ctx_slots.push(st.ctx_slots[m]);
+        }
+        m += 1;
+    }
     st.tags = tags;
     st.terms = terms;
     st.sizes = sizes;
+    st.ctx_slots = ctx_slots;
 }
 
 /// Is `x` a `Val` a root keeps across the collection: held by a root register (`roots`) or by a
@@ -14049,5 +14139,65 @@ mod cut_tests {
         assert_eq!(size_of_obj(&st.sizes, v2), 1);
         assert_eq!(fact_of(&st.tags, v3), u64::MAX);
         assert_eq!(size_of_obj(&st.sizes, v3), 1);
+    }
+
+    #[test]
+    fn cursor_region_and_write_checks() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let ctx_val = ar.intern(Node::Val(0));
+        let other_val = ar.intern(Node::Val(1));
+        st.ctx_slots.push(ctx_val);
+
+        let off_size = ar.intern(Node::Imm(6));
+        let off_pos = ar.intern(Node::Imm(14));
+        let off_hdr = ar.intern(Node::Imm(-2i64 as u64));
+        let off_orig = ar.intern(Node::Imm(22));
+        let a_size = ar.intern(Node::Add(ctx_val, off_size));
+        let a_pos = ar.intern(Node::Add(ctx_val, off_pos));
+        let a_hdr = ar.intern(Node::Add(ctx_val, off_hdr));
+        let a_orig = ar.intern(Node::Add(ctx_val, off_orig));
+        let a_other = ar.intern(Node::Add(other_val, off_size));
+
+        assert_eq!(region_of(&ar, &st, a_size, 8), RG_CURSOR);
+        assert_eq!(region_of(&ar, &st, a_pos, 8), RG_CURSOR);
+        assert_eq!(region_of(&ar, &st, a_size, 4), RG_NONE);
+        assert_eq!(region_of(&ar, &st, a_hdr, 8), RG_NONE);
+        assert_eq!(region_of(&ar, &st, a_orig, 8), RG_NONE);
+        assert_eq!(region_of(&ar, &st, a_other, 8), RG_NONE);
+
+        // RG_CURSOR takes precedence over RG_HEAP even if the node is also in terms/tags/sizes.
+        st.terms.push(ctx_val);
+        st.tags.push((ctx_val, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((ctx_val, 4));
+        assert_eq!(region_of(&ar, &st, a_size, 8), RG_CURSOR);
+        assert_eq!(region_of(&ar, &st, a_pos, 8), RG_CURSOR);
+        assert_eq!(region_of(&ar, &st, a_hdr, 8), RG_HEAP);
+
+        let flag = crate::abi_names::term_layout::MATCH_CTX_FLAG;
+        let v_size = ar.intern(Node::Imm(16));
+        let v_pos_ok = ar.intern(Node::Imm(flag | 8));
+        let v_pos_no_flag = ar.intern(Node::Imm(8));
+        let v_delta_ok = ar.intern(Node::Imm(8));
+        let v_add_ok = ar.intern(Node::Add(v_pos_ok, v_delta_ok));
+        let v_pos_hi = ar.intern(Node::Imm(flag | (flag - 4)));
+        let v_add_carry = ar.intern(Node::Add(v_pos_hi, v_delta_ok));
+
+        let w8 = Write { loc: Loc::Mem { addr: a_size, width: 8 }, val: v_size };
+        let w4 = Write { loc: Loc::Mem { addr: a_size, width: 4 }, val: v_size };
+        assert!(cursor_write_ok(&ar, &st, a_size, v_size, &w8));
+        assert!(!cursor_write_ok(&ar, &st, a_size, v_size, &w4));
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_pos_ok, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_pos_ok }));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_pos_no_flag, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_pos_no_flag }));
+        assert!(cursor_write_ok(&ar, &st, a_pos, v_add_ok, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_add_ok }));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_add_carry, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_add_carry }));
+        assert!(!cursor_write_ok(&ar, &st, a_orig, v_pos_ok, &Write { loc: Loc::Mem { addr: a_orig, width: 8 }, val: v_pos_ok }));
+
+        // GC retains only live-root ctx_slots (red line 4).
+        st.ctx_slots.push(other_val);
+        st.regs.push((0, ctx_val));
+        st.regs.push((1, other_val));
+        gc_filter_facts(&ar, &mut st, &[Loc::Reg(0)], &[]);
+        assert_eq!(st.ctx_slots, alloc::vec![ctx_val]);
     }
 }

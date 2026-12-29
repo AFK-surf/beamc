@@ -401,7 +401,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     have hcF : Coh Zn R ar { st with flags := ssa_sym.sym.NONE } E ρ φ :=
       ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
         hc.noOvf, hc.small, hc.mem8,
-        hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+        hc.region.extend rfl rfl rb (fun _ _ => rfl) (BeamcProofs.CertCheck.Region.RegionSame.refl _)⟩
     rw [kept E ρ φ hc hp e he]
     exact carried_holds hcF ⟨k, hk, hke, apart⟩
   have mem8 : ∀ e ∈ carry.val, e.2.1 = 8#u8 := by
@@ -423,8 +423,8 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     · rw [memAt] at hM
       cases hM
       exact hold _ (List.getElem_mem hj)
-    · obtain ⟨hs, hx, -, ht⟩ := hc.region
-      refine ⟨hs, hx, fun b k w _ hh => ?_, ht⟩
+    · obtain ⟨hs, hx, -, ht, hnc⟩ := hc.region
+      refine ⟨hs, hx, fun b k w _ hh => ?_, ht, hnc⟩
       obtain ⟨-, hr, -⟩ := hh
       exact absurd hr (by show ¬ (0#i64 > 0#i64); decide)
   have cov : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar { { st with flags := ssa_sym.sym.NONE } with

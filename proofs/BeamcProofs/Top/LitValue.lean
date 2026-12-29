@@ -357,11 +357,11 @@ theorem heapView_sees_literals {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi
       have := MachEv.OffSeparated.offLitsApart offSep a (by simp [e]) a (by simp [hx])
       omega
   have hor : ((s.proc.off a).orElse fun _ => prog.literals a) = some x := by simp [hoff, hx]
-  obtain ⟨-, hyoung, -⟩ := offSep a (by rw [hor]; rfl)
+  obtain ⟨-, hyoung, -, -, -, hctx⟩ := offSep a (by rw [hor]; rfl)
   have hle := sep.1
   unfold MachEv.heapView
   dsimp only
-  rw [if_neg]
+  rw [if_neg (by simp [hctx]), if_neg]
   · exact hor
   · rintro ⟨h1, h2⟩; omega
 

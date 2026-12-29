@@ -115,7 +115,9 @@ theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) {w : BitVec 64}
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) {w : BitVec 64}
     (hw : ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P)
       (ρ : Nat → BitVec 64), y.1.nodes.val <+: ar.nodes.val → EndRead X.abi.heap_reg ar st arS0 st4 psS0 → Facts arS0 →
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ →
@@ -133,7 +135,7 @@ theorem exit_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, run, er1, pk, hstep, safe, frT, finE, preF, sound, ety, er, ev, ec,
-    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF hreg hret al8
+    hm⟩ := path_exit R gcG hA ht hpc hsg hi hb nl fa lk lf stat hs hpx hwalk hex fF hreg hret al8 hnc
   cases hm with
   | @ret ss _ wr =>
     obtain ⟨svals, den, hrv⟩ := src_return hstep safe sound
@@ -188,6 +190,8 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val) (hT : TgtPc X W pin ci σt y)
@@ -205,7 +209,7 @@ theorem ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
-  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8
+  refine exit_vals R gcG hA ht hpc hsg hi hb nl fa lk lf stat hreg hret al8 hnc
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) wf one csrs
   rw [hseen] at ec
   obtain ⟨-, runs⟩ := retWords_runs hrw

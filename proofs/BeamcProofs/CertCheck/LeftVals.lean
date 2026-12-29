@@ -143,7 +143,9 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (L : LeftAt X c pi ci ar0 w0 psT.bars.val.length) (lk : X.LinkOk) (lf : X.LitFacts)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) {w : BitVec 64}
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) {w : BitVec 64}
     (hw : ∀ (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena) (st4 : certcheck_mach.MState) (psS0 : certcheck_mach.path_check.P)
       (ρ : Nat → BitVec 64), y.1.nodes.val <+: ar.nodes.val → EndRead X.abi.heap_reg ar st arS0 st4 psS0 → Facts arS0 →
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ →
@@ -165,7 +167,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have nov := fF.1.2.2.1
   have bd := bound_of fF
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk nb
-    rfl g fF envT hlit hnames link vin hreg hret al8
+    rfl g fF envT hlit hnames link vin hreg hret al8 hnc
   -- the epoch of the end's words is the walk's
   obtain ⟨_, -, hepS, -, preY, nn, -⟩ := src_end_st R gcG ht hs hpc hsg hi
   obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
@@ -233,6 +235,8 @@ theorem left_ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val) (hT : TgtPc X W pin ci σt y)
@@ -245,7 +249,7 @@ theorem left_ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
-  refine left_vals R gcG hA ht hpc hsg hi hb L lk lf hreg hret al8
+  refine left_vals R gcG hA ht hpc hsg hi hb L lk lf hreg hret al8 hnc
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) csrs
   rw [hseen] at ec
   obtain ⟨-, runs⟩ := retWords_runs hrw
@@ -273,6 +277,8 @@ theorem left_xret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0
     (lk : X.LinkOk) (lf : X.LitFacts)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) X.segs.val[ci.val].steps.val X.segs.val[ci.val].ends.val)
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val) (hT : TgtPc X W pin ci σt y)
@@ -287,7 +293,7 @@ theorem left_xret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp
   obtain ⟨-, hctx, hsp⟩ := xret_at hT hc tl last
-  refine left_vals R gcG hA ht hpc hsg hi hb L lk lf hreg hret al8
+  refine left_vals R gcG hA ht hpc hsg hi hb L lk lf hreg hret al8 hnc
     (fun arS0 st4 psS0 ρ preY er fa0 ec h0 => ?_) csrs
   have ia : InArena (y.1, y.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1

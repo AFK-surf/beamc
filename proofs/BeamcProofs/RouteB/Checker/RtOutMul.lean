@@ -319,7 +319,9 @@ variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sig
 
 /-- **At a `CallRt BifMul` C arguments 1 and 2 represent values**, where the walk's invariant holds. -/
 theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
-    (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {k0 : U32}
+    (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .BifMul k0)) :
     ∃ va vb, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) va ∧
       FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 2) vb := by
@@ -358,7 +360,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1s, h2s, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
     ⟨link, vin⟩, pend, fin⟩ :=
     pair_at R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte coh0 zi0 mvi0.1 al0 srcP fa nnv
-      F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hres nn words hsS
+      F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn words hsS
   have S1 := F.call.stat Es envT hlit hnames
   have ns := safeFrom_now at1.safe
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, -⟩ :=
@@ -515,7 +517,10 @@ theorem rtPre_mul {P : WProg World} {s0 : MachEv.State World} {σ0 : State World
     rw [htbl]
     rfl
   rw [sem]
-  exact mul_vals R0 S body.1 body (memHere_run b n hin (so.mem n hin)).al8 hop
+  exact mul_vals R0 S body.1 body (memHere_run b n hin (so.mem n hin)).al8
+    (fun a h1 h2 =>
+      let hm := memHere_run b n hin (so.mem n hin)
+      hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
 
 end Pre
 
@@ -762,7 +767,10 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         rw [seenA'] at coh0
         exact arith_resTy R0 CutStepGlue.gcGrows hRun.2.1 ht' hpc hsg (F.fwd ci' hsg) hRun.2.2.1 hi' hte'
           isA coh0 zi0 mvi0.1 al0 srcP H'.facts fa2' H'.noNew
-          F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hresR
+          F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8)
+          (fun a h1 h2 => by
+            rw [eA] at h2
+            exact (r.mem k.1 hin).sep.2.2.2.2.2 a h1 (h2.trans (r.mem k.1 hin).sep.1)) hresR
           (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
           wordsR
       have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' ops (.inr ⟨_, hcop⟩) named ha BS

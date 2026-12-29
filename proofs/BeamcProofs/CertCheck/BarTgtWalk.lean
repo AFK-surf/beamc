@@ -103,7 +103,7 @@ theorem barrier_base {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.se
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, rfl⟩, -, -, -, -, -, mr⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg, est3, -⟩ := wi
-  obtain ⟨vv, T, G, Z, Mv, Pa, rfl, -, ch, -, -, -, g12, -, -, -, -, -, base⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, C, rfl, -, ch, -, -, -, g12, -, -, -, -, -, -, base⟩ := out
   have hu := congrArg certcheck_mach.MState.unboxed est3
   have ht := congrArg certcheck_mach.MState.terms est3
   have hg := congrArg certcheck_mach.MState.tags est3
@@ -163,7 +163,7 @@ theorem addrNoVal_barrier {R : Reads} {lits : certcheck_word.Lits} {ar arA arB :
     {c : alloc.vec.Vec (U32 × U8 × U32)} (out : BoundaryOut R lits ar st roots sv en c true arB stB arA stA)
     (homes : ∀ r a, (r, a) ∈ stB.csr_homes.val → SpTerm (wArena arB) a.val) :
     ∀ e ∈ c.val, ∀ y w, Reaches (wArena arB) e.1.val y → (wArena arB)[y]? = some w → isValueNode w = false := by
-  obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, C, -, -, -, -, -, hcar, -⟩ := out
   intro e he
   rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
   · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp

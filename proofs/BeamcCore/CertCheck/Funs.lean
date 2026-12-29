@@ -482,6 +482,31 @@ def abi_names.nif.NIF_MODULES_PTR : Result Std.I32 := do
   let i2 ← 5#i32 * 8#i32
   i1 + i2
 
+/-- [beamc_core::abi_names::term_layout::SUB_BIN_SIZE]
+    Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.term_layout.SUB_BIN_SIZE : Std.Usize := 1#usize
+
+/-- [beamc_core::abi_names::term_layout::SUB_BIN_OFFSET]
+    Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.term_layout.SUB_BIN_OFFSET : Std.Usize := 2#usize
+
+/-- [beamc_core::abi_names::term_layout::MATCH_CTX_FLAG_BIT]
+    Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.term_layout.MATCH_CTX_FLAG_BIT : Std.U8 := 62#u8
+
+/-- [beamc_core::abi_names::term_layout::MATCH_CTX_FLAG]
+    Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.term_layout.MATCH_CTX_FLAG : Result Std.U64 :=
+  1#u64 <<< abi_names.term_layout.MATCH_CTX_FLAG_BIT
+
 /-- [beamc_core::abi_names::PRIM_BRANCH_ONLY]
     Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
@@ -25992,7 +26017,8 @@ def certcheck_mach.MState.new : Result certcheck_mach.MState := do
       csr_homes := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
       mem_facts := 0#usize,
       moved := (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32)),
-      past := (alloc.vec.Vec.new certcheck_mach.Past)
+      past := (alloc.vec.Vec.new certcheck_mach.Past),
+      ctx_slots := (alloc.vec.Vec.new Std.U32)
     }
 
 /-- [beamc_core::certcheck_mach::find_reg]: loop body 0:
@@ -26266,6 +26292,11 @@ def certcheck_mach.disjoint
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[global_simps, irreducible] def certcheck_mach.RG_ALLOC : Std.U8 := 6#u8
+
+/-- [beamc_core::certcheck_mach::RG_CURSOR]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def certcheck_mach.RG_CURSOR : Std.U8 := 7#u8
 
 /-- [beamc_core::certcheck_mach::nif_modules_ptr]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -26766,6 +26797,74 @@ def certcheck_mach.ctx_real_offset (k : Std.I64) : Result Bool := do
       else ok false
     else ok false
 
+/-- [beamc_core::certcheck_mach::cursor_offset_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.cursor_offset_ok (k : Std.I64) : Result Bool := do
+  let i ← lift (UScalar.hcast .I64 abi_names.term_layout.SUB_BIN_SIZE)
+  let i1 ← i * 8#i64
+  let size_off ← i1 - 2#i64
+  let i2 ← lift (UScalar.hcast .I64 abi_names.term_layout.SUB_BIN_OFFSET)
+  let i3 ← i2 * 8#i64
+  let pos_off ← i3 - 2#i64
+  if k = size_off
+  then ok true
+  else ok (k = pos_off)
+
+/-- [beamc_core::certcheck_mach::contains]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.contains_loop.body
+  (xs : Slice Std.U32) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let i2 ← Slice.index_usize xs i
+      let i3 ← i + 1#usize
+      ok (cont (i3, i2 = x))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::contains]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.contains_loop
+  (xs : Slice Std.U32) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, found1) => certcheck_mach.contains_loop.body xs x i1 found1)
+    (i, found)
+
+/-- [beamc_core::certcheck_mach::contains]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.contains
+  (xs : Slice Std.U32) (x : Std.U32) : Result Bool := do
+  certcheck_mach.contains_loop xs x 0#usize false
+
+/-- [beamc_core::certcheck_mach::cursor_region_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.cursor_region_of
+  (st : certcheck_mach.MState) (b : Std.U32) (k : Std.I64) (width : Std.U8) :
+  Result Std.U8
+  := do
+  if width = 8#u8
+  then
+    let s := alloc.vec.Vec.deref st.ctx_slots
+    let b1 ← certcheck_mach.contains s b
+    if b1
+    then
+      let b2 ← certcheck_mach.cursor_offset_ok k
+      if b2
+      then ok certcheck_mach.RG_CURSOR
+      else ok certcheck_mach.RG_NONE
+    else ok certcheck_mach.RG_NONE
+  else ok certcheck_mach.RG_NONE
+
 /-- [beamc_core::mach_verify::cert::STACK_GUARD]
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
     Visibility: public -/
@@ -26853,42 +26952,6 @@ def certcheck_mach.fact_of
   (xs : Slice (Std.U32 × Std.U64)) (x : Std.U32) : Result Std.U64 := do
   certcheck_mach.fact_of_loop xs x 0#usize core.num.U64.MAX
 
-/-- [beamc_core::certcheck_mach::contains]: loop body 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop_body]
-def certcheck_mach.contains_loop.body
-  (xs : Slice Std.U32) (x : Std.U32) (i : Std.Usize) (found : Bool) :
-  Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  let i1 := Slice.len xs
-  if i < i1
-  then
-    if found
-    then ok (done found)
-    else
-      let i2 ← Slice.index_usize xs i
-      let i3 ← i + 1#usize
-      ok (cont (i3, i2 = x))
-  else ok (done found)
-
-/-- [beamc_core::certcheck_mach::contains]: loop 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop]
-def certcheck_mach.contains_loop
-  (xs : Slice Std.U32) (x : Std.U32) (i : Std.Usize) (found : Bool) :
-  Result Bool
-  := do
-  loop
-    (fun (i1, found1) => certcheck_mach.contains_loop.body xs x i1 found1)
-    (i, found)
-
-/-- [beamc_core::certcheck_mach::contains]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[reducible]
-def certcheck_mach.contains
-  (xs : Slice Std.U32) (x : Std.U32) : Result Bool := do
-  certcheck_mach.contains_loop xs x 0#usize false
-
 /-- [beamc_core::certcheck_mach::region_of]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -26898,21 +26961,5640 @@ def certcheck_mach.region_of
   Result Std.U8
   := do
   let (b, k) ← certcheck_mach.base_off ar addr
-  let i ← lift (UScalar.hcast .I64 width)
-  let «end» ← lift (core.num.I64.saturating_add k i)
-  let n ← ssa_sym.sym.Arena.get ar b
-  match n with
-  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
-    if b = st.heap0
+  if b != st.heap0
+  then
+    let n ← ssa_sym.sym.Arena.get ar b
+    let b1 ←
+      match n with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok true
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+    if b1
     then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
+      let i ← lift (UScalar.hcast .I64 width)
+      let «end» ← lift (core.num.I64.saturating_add k i)
+      match n with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
+        if b = st.heap0
         then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+        let i1 ← lift (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD)
+        let guard ← i1 + 16#i64
+        let lo ← if st.stack_lo < guard
+                   then ok st.stack_lo
+                   else ok guard
+        if st.stack_lo > 0#i64
+        then
+          let i2 ← -. lo
+          if k >= i2
+          then
+            if «end» <= st.stack_hi
+            then ok certcheck_mach.RG_STACK
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+        else
+          if st.stack_hi > 0#i64
+          then
+            let i2 ← -. lo
+            if k >= i2
+            then
+              if «end» <= st.stack_hi
+              then ok certcheck_mach.RG_STACK
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx =>
+        if width = 8#u8
+        then
+          let b2 ← certcheck_mach.ctx_real_offset k
+          if b2
+          then ok certcheck_mach.RG_CTX
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+        if b = st.heap0
+        then
+          if st.room > 0#i64
+          then
+            if k >= 0#i64
+            then
+              if «end» <= st.room
+              then ok certcheck_mach.RG_ALLOC
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b2 ← certcheck_mach.contains s1 b
+          if b2
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+    else
+      let cr ← certcheck_mach.cursor_region_of st b k width
+      if cr = certcheck_mach.RG_CURSOR
+      then ok cr
+      else
+        let i ← lift (UScalar.hcast .I64 width)
+        let «end» ← lift (core.num.I64.saturating_add k i)
+        match n with
+        | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+          let i1 ← lift (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD)
+          let guard ← i1 + 16#i64
+          let lo ← if st.stack_lo < guard
+                     then ok st.stack_lo
+                     else ok guard
+          if st.stack_lo > 0#i64
+          then
+            let i2 ← -. lo
+            if k >= i2
+            then
+              if «end» <= st.stack_hi
+              then ok certcheck_mach.RG_STACK
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else
+            if st.stack_hi > 0#i64
+            then
+              let i2 ← -. lo
+              if k >= i2
+              then
+                if «end» <= st.stack_hi
+                then ok certcheck_mach.RG_STACK
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Ctx =>
+          if width = 8#u8
+          then
+            let b2 ← certcheck_mach.ctx_real_offset k
+            if b2
+            then ok certcheck_mach.RG_CTX
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+        | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+          if b = st.heap0
+          then
+            if st.room > 0#i64
+            then
+              if k >= 0#i64
+              then
+                if «end» <= st.room
+                then ok certcheck_mach.RG_ALLOC
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else
+              let s := alloc.vec.Vec.deref st.tags
+              let tag ← certcheck_mach.fact_of s b
+              let boxed ←
+                if tag = abi.TAG_PRIMARY_BOXED
+                then
+                  if k >= (-2)#i64
+                  then
+                    do
+                    let i1 ← k + 2#i64
+                    let i2 ← i1 % 8#i64
+                    if i2 = 0#i64
+                    then
+                      let i3 ← i1 / 8#i64
+                      let s1 := alloc.vec.Vec.deref st.sizes
+                      let i4 ← certcheck_mach.size_of_obj s1 b
+                      ok (i3 < i4)
+                    else ok false
+                  else ok false
+                else ok false
+              let cons ←
+                if tag = abi.TAG_PRIMARY_LIST
+                then if k = (-1)#i64
+                     then ok true
+                     else ok (k = 7#i64)
+                else ok false
+              let s1 := alloc.vec.Vec.deref st.terms
+              let b2 ← certcheck_mach.contains s1 b
+              if b2
+              then
+                if width = 8#u8
+                then
+                  if boxed
+                  then ok certcheck_mach.RG_HEAP
+                  else
+                    if cons
+                    then ok certcheck_mach.RG_HEAP
+                    else ok certcheck_mach.RG_NONE
+                else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+          else
+            let s := alloc.vec.Vec.deref st.tags
+            let tag ← certcheck_mach.fact_of s b
+            let boxed ←
+              if tag = abi.TAG_PRIMARY_BOXED
+              then
+                if k >= (-2)#i64
+                then
+                  do
+                  let i1 ← k + 2#i64
+                  let i2 ← i1 % 8#i64
+                  if i2 = 0#i64
+                  then
+                    let i3 ← i1 / 8#i64
+                    let s1 := alloc.vec.Vec.deref st.sizes
+                    let i4 ← certcheck_mach.size_of_obj s1 b
+                    ok (i3 < i4)
+                  else ok false
+                else ok false
+              else ok false
+            let cons ←
+              if tag = abi.TAG_PRIMARY_LIST
+              then if k = (-1)#i64
+                   then ok true
+                   else ok (k = 7#i64)
+              else ok false
+            let s1 := alloc.vec.Vec.deref st.terms
+            let b2 ← certcheck_mach.contains s1 b
+            if b2
+            then
+              if width = 8#u8
+              then
+                if boxed
+                then ok certcheck_mach.RG_HEAP
+                else
+                  if cons
+                  then ok certcheck_mach.RG_HEAP
+                  else ok certcheck_mach.RG_NONE
+              else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+  else
+    let i ← lift (UScalar.hcast .I64 width)
+    let «end» ← lift (core.num.I64.saturating_add k i)
+    let n ← ssa_sym.sym.Arena.get ar b
+    match n with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
+        then
+          if k >= 0#i64
+          then
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -26953,57 +32635,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27044,57 +32726,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27135,57 +32817,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.NilC =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27226,57 +32908,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27317,57 +32999,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27408,57 +33090,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27499,57 +33181,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27590,57 +33272,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27681,57 +33363,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27772,57 +33454,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27863,57 +33545,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -27954,57 +33636,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28045,63 +33727,13 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
-        then
-          if k >= (-2)#i64
-          then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
-            else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
-    let i1 ← lift (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD)
-    let guard ← i1 + 16#i64
-    let lo ← if st.stack_lo < guard
-               then ok st.stack_lo
-               else ok guard
-    if st.stack_lo > 0#i64
-    then
-      let i2 ← -. lo
-      if k >= i2
-      then
-        if «end» <= st.stack_hi
-        then ok certcheck_mach.RG_STACK
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-    else
-      if st.stack_hi > 0#i64
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry =>
+      let i1 ← lift (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD)
+      let guard ← i1 + 16#i64
+      let lo ← if st.stack_lo < guard
+                 then ok st.stack_lo
+                 else ok guard
+      if st.stack_lo > 0#i64
       then
         let i2 ← -. lo
         if k >= i2
@@ -28110,26 +33742,76 @@ def certcheck_mach.region_of
           then ok certcheck_mach.RG_STACK
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx =>
-    if width = 8#u8
-    then
-      let b1 ← certcheck_mach.ctx_real_offset k
-      if b1
-      then ok certcheck_mach.RG_CTX
-      else ok certcheck_mach.RG_NONE
-    else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
+      else
+        if st.stack_hi > 0#i64
         then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
+          let i2 ← -. lo
+          if k >= i2
+          then
+            if «end» <= st.stack_hi
+            then ok certcheck_mach.RG_STACK
+            else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx =>
+      if width = 8#u8
+      then
+        let b1 ← certcheck_mach.ctx_real_offset k
+        if b1
+        then ok certcheck_mach.RG_CTX
+        else ok certcheck_mach.RG_NONE
+      else ok certcheck_mach.RG_NONE
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
+        then
+          if k >= 0#i64
+          then
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28170,57 +33852,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28261,57 +33943,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28352,57 +34034,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28443,57 +34125,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28534,57 +34216,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28625,57 +34307,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28716,57 +34398,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28807,57 +34489,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28898,57 +34580,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -28989,57 +34671,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29080,57 +34762,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29171,57 +34853,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29262,57 +34944,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29353,57 +35035,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.XRet =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29444,57 +35126,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29535,57 +35217,57 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
+      if b = st.heap0
+      then
+        if st.room > 0#i64
         then
-          if k >= (-2)#i64
+          if k >= 0#i64
           then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
+            if «end» <= st.room
+            then ok certcheck_mach.RG_ALLOC
             else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
-  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ =>
-    if b = st.heap0
-    then
-      if st.room > 0#i64
-      then
-        if k >= 0#i64
-        then
-          if «end» <= st.room
-          then ok certcheck_mach.RG_ALLOC
           else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
+        else
+          let s := alloc.vec.Vec.deref st.tags
+          let tag ← certcheck_mach.fact_of s b
+          let boxed ←
+            if tag = abi.TAG_PRIMARY_BOXED
+            then
+              if k >= (-2)#i64
+              then
+                do
+                let i1 ← k + 2#i64
+                let i2 ← i1 % 8#i64
+                if i2 = 0#i64
+                then
+                  let i3 ← i1 / 8#i64
+                  let s1 := alloc.vec.Vec.deref st.sizes
+                  let i4 ← certcheck_mach.size_of_obj s1 b
+                  ok (i3 < i4)
+                else ok false
+              else ok false
+            else ok false
+          let cons ←
+            if tag = abi.TAG_PRIMARY_LIST
+            then if k = (-1)#i64
+                 then ok true
+                 else ok (k = 7#i64)
+            else ok false
+          let s1 := alloc.vec.Vec.deref st.terms
+          let b1 ← certcheck_mach.contains s1 b
+          if b1
+          then
+            if width = 8#u8
+            then
+              if boxed
+              then ok certcheck_mach.RG_HEAP
+              else
+                if cons
+                then ok certcheck_mach.RG_HEAP
+                else ok certcheck_mach.RG_NONE
+            else ok certcheck_mach.RG_NONE
+          else ok certcheck_mach.RG_NONE
       else
         let s := alloc.vec.Vec.deref st.tags
         let tag ← certcheck_mach.fact_of s b
@@ -29626,46 +35308,6 @@ def certcheck_mach.region_of
               else ok certcheck_mach.RG_NONE
           else ok certcheck_mach.RG_NONE
         else ok certcheck_mach.RG_NONE
-    else
-      let s := alloc.vec.Vec.deref st.tags
-      let tag ← certcheck_mach.fact_of s b
-      let boxed ←
-        if tag = abi.TAG_PRIMARY_BOXED
-        then
-          if k >= (-2)#i64
-          then
-            do
-            let i1 ← k + 2#i64
-            let i2 ← i1 % 8#i64
-            if i2 = 0#i64
-            then
-              let i3 ← i1 / 8#i64
-              let s1 := alloc.vec.Vec.deref st.sizes
-              let i4 ← certcheck_mach.size_of_obj s1 b
-              ok (i3 < i4)
-            else ok false
-          else ok false
-        else ok false
-      let cons ←
-        if tag = abi.TAG_PRIMARY_LIST
-        then if k = (-1)#i64
-             then ok true
-             else ok (k = 7#i64)
-        else ok false
-      let s1 := alloc.vec.Vec.deref st.terms
-      let b1 ← certcheck_mach.contains s1 b
-      if b1
-      then
-        if width = 8#u8
-        then
-          if boxed
-          then ok certcheck_mach.RG_HEAP
-          else
-            if cons
-            then ok certcheck_mach.RG_HEAP
-            else ok certcheck_mach.RG_NONE
-        else ok certcheck_mach.RG_NONE
-      else ok certcheck_mach.RG_NONE
 
 /-- [beamc_core::certcheck_mach::is_tuple_header]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -30310,8 +35952,9 @@ def certcheck_mach.mem_read_loop.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (addr : Std.U32) (width : Std.U8)
-  (i8 : Std.Usize) (out : Std.U32) (done1 : Bool) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (addr : Std.U32) (width : Std.U8) (i8 : Std.Usize) (out : Std.U32)
+  (done1 : Bool) :
   Result (ControlFlow (Std.Usize × Std.U32 × Bool) (Std.U32 × Bool))
   := do
   if i8 > 0#usize
@@ -30320,13 +35963,13 @@ def certcheck_mach.mem_read_loop.body
     then ok (done (out, done1))
     else
       let i9 ← i8 - 1#usize
-      let (a, w, v11) ←
+      let (a, w, v12) ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
           Std.U8 × Std.U32)) v1 i9
       if a = addr
       then
         if w = width
-        then ok (cont (i9, v11, true))
+        then ok (cont (i9, v12, true))
         else
           if i9 >= i7
           then
@@ -30351,7 +35994,8 @@ def certcheck_mach.mem_read_loop.body
                   csr_homes := v8,
                   mem_facts := i7,
                   moved := v9,
-                  past := v10
+                  past := v10,
+                  ctx_slots := v11
                 } a w addr width
             if b
             then ok (cont (i9, out, done1))
@@ -30366,7 +36010,7 @@ def certcheck_mach.mem_read_loop.body
         if b
         then
           if w = width
-          then ok (cont (i9, v11, true))
+          then ok (cont (i9, v12, true))
           else
             if i9 >= i7
             then
@@ -30391,7 +36035,8 @@ def certcheck_mach.mem_read_loop.body
                     csr_homes := v8,
                     mem_facts := i7,
                     moved := v9,
-                    past := v10
+                    past := v10,
+                    ctx_slots := v11
                   } a w addr width
               if b1
               then ok (cont (i9, out, done1))
@@ -30421,7 +36066,8 @@ def certcheck_mach.mem_read_loop.body
                   csr_homes := v8,
                   mem_facts := i7,
                   moved := v9,
-                  past := v10
+                  past := v10,
+                  ctx_slots := v11
                 } a w addr width
             if b1
             then ok (cont (i9, out, done1))
@@ -30442,13 +36088,14 @@ def certcheck_mach.mem_read_loop
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (addr : Std.U32) (width : Std.U8)
-  (i8 : Std.Usize) (out : Std.U32) (done1 : Bool) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (addr : Std.U32) (width : Std.U8) (i8 : Std.Usize) (out : Std.U32)
+  (done1 : Bool) :
   Result (Std.U32 × Bool)
   := do
   loop
     (fun (i9, out1, done2) => certcheck_mach.mem_read_loop.body ar v i v1 i1 v2
-      i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 addr width i9 out1 done2)
+      i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 addr width i9 out1 done2)
     (i8, out, done1)
 
 /-- [beamc_core::certcheck_mach::mem_read]:
@@ -30472,7 +36119,8 @@ def certcheck_mach.mem_read
         certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch
           st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
           st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes
-          st.mem_facts st.moved st.past addr width i ssa_sym.sym.NONE false
+          st.mem_facts st.moved st.past st.ctx_slots addr width i
+          ssa_sym.sym.NONE false
       if done1
       then ok (out, ar)
       else
@@ -34535,6 +40183,162 @@ def certcheck_mach.heap_now (st : certcheck_mach.MState) : Result Std.U32 := do
       else ok ssa_sym.sym.NONE
     else ok ssa_sym.sym.NONE
 
+/-- [beamc_core::certcheck_mach::cursor_pos_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.cursor_pos_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : Std.U32) : Result Bool := do
+  let flag ← abi_names.term_layout.MATCH_CTX_FLAG
+  let n ← ssa_sym.sym.Arena.get ar v
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm c => let i ← lift (c &&& flag)
+                                            ok (i != 0#u64)
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add x y =>
+    let n1 ← ssa_sym.sym.Arena.get ar x
+    let n2 ← ssa_sym.sym.Arena.get ar y
+    match n1 with
+    | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Imm cx =>
+      match n2 with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm cy =>
+        let i ← lift (cx &&& flag)
+        if i != 0#u64
+        then
+          let i1 ← lift (~~~ flag)
+          let raw ← lift (cx &&& i1)
+          if raw < flag
+          then let i2 ← flag - raw
+               ok (cy < i2)
+          else ok false
+        else
+          let i1 ← lift (cy &&& flag)
+          if i1 != 0#u64
+          then
+            let i2 ← lift (~~~ flag)
+            let raw ← lift (cy &&& i2)
+            if raw < flag
+            then let i3 ← flag - raw
+                 ok (cx < i3)
+            else ok false
+          else ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+    | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::cursor_write_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.cursor_write_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (a : Std.U32)
+  (v : Std.U32) (w : opt_verify.seg.Write) :
+  Result Bool
+  := do
+  match w.loc with
+  | opt_verify.seg.Loc.Reg _ => ok false
+  | opt_verify.seg.Loc.Mem _ width =>
+    if width != 8#u8
+    then ok false
+    else
+      let i ← certcheck_mach.region_of ar st a width
+      if i != certcheck_mach.RG_CURSOR
+      then ok false
+      else
+        let (_, k) ← certcheck_mach.base_off ar a
+        let i1 ←
+          lift (UScalar.hcast .I64 abi_names.term_layout.SUB_BIN_OFFSET)
+        let i2 ← i1 * 8#i64
+        let pos_off ← i2 - 2#i64
+        if k = pos_off
+        then certcheck_mach.cursor_pos_ok ar v
+        else ok true
+  | opt_verify.seg.Loc.Flags => ok false
+
 /-- [beamc_core::certcheck_mach::at_or_above_heap]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.at_or_above_heap
@@ -34900,7 +40704,25 @@ def certcheck_mach.apply_writes_loop0.body
                             then ok false
                             else ok ok1
                         else ok false
-                      else ok false
+                      else
+                        let b6 ← certcheck_mach.cursor_write_ok ar2 st2 a v w
+                        if b6
+                        then
+                          let b7 ← certcheck_mach.heap_reg_rises ar2 st2 v w
+                          if b7
+                          then
+                            let b8 ←
+                              certcheck_mach.stores_map_header ar2 st2 a v w
+                            if b8
+                            then ok false
+                            else
+                              let b9 ←
+                                certcheck_mach.writes_outside_frame ar2 a w
+                              if b9
+                              then ok false
+                              else ok ok1
+                          else ok false
+                        else ok false
                   ok (st2, b4)
             ok (ar2, m, b1)
       let vals1 ← alloc.vec.Vec.push vals v
@@ -35197,8 +41019,8 @@ def certcheck_mach.slot_bound_loop.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (addr : Std.U32) (i8 : Std.Usize)
-  (out : Std.U32) (done1 : Bool) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (addr : Std.U32) (i8 : Std.Usize) (out : Std.U32) (done1 : Bool) :
   Result (ControlFlow (Std.Usize × Std.U32 × Bool) Std.U32)
   := do
   if i8 > 0#usize
@@ -35207,13 +41029,13 @@ def certcheck_mach.slot_bound_loop.body
     then ok (done out)
     else
       let i9 ← i8 - 1#usize
-      let (a, w, v11) ←
+      let (a, w, v12) ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
           Std.U8 × Std.U32)) v1 i9
       if a = addr
       then
         if w = 8#u8
-        then ok (cont (i9, v11, true))
+        then ok (cont (i9, v12, true))
         else
           if i9 >= i7
           then
@@ -35238,7 +41060,8 @@ def certcheck_mach.slot_bound_loop.body
                   csr_homes := v8,
                   mem_facts := i7,
                   moved := v9,
-                  past := v10
+                  past := v10,
+                  ctx_slots := v11
                 } a w addr 8#u8
             if b
             then ok (cont (i9, out, done1))
@@ -35253,7 +41076,7 @@ def certcheck_mach.slot_bound_loop.body
         if b
         then
           if w = 8#u8
-          then ok (cont (i9, v11, true))
+          then ok (cont (i9, v12, true))
           else
             if i9 >= i7
             then
@@ -35278,7 +41101,8 @@ def certcheck_mach.slot_bound_loop.body
                     csr_homes := v8,
                     mem_facts := i7,
                     moved := v9,
-                    past := v10
+                    past := v10,
+                    ctx_slots := v11
                   } a w addr 8#u8
               if b1
               then ok (cont (i9, out, done1))
@@ -35308,7 +41132,8 @@ def certcheck_mach.slot_bound_loop.body
                   csr_homes := v8,
                   mem_facts := i7,
                   moved := v9,
-                  past := v10
+                  past := v10,
+                  ctx_slots := v11
                 } a w addr 8#u8
             if b1
             then ok (cont (i9, out, done1))
@@ -35328,13 +41153,13 @@ def certcheck_mach.slot_bound_loop
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (addr : Std.U32) (i8 : Std.Usize)
-  (out : Std.U32) (done1 : Bool) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (addr : Std.U32) (i8 : Std.Usize) (out : Std.U32) (done1 : Bool) :
   Result Std.U32
   := do
   loop
     (fun (i9, out1, done2) => certcheck_mach.slot_bound_loop.body ar v i v1 i1
-      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 addr i9 out1 done2)
+      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 addr i9 out1 done2)
     (i8, out, done1)
 
 /-- [beamc_core::certcheck_mach::slot_bound]:
@@ -35347,7 +41172,7 @@ def certcheck_mach.slot_bound
   certcheck_mach.slot_bound_loop ar st.regs st.flags st.mem st.epoch
     st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
     st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
-    st.moved st.past addr i ssa_sym.sym.NONE false
+    st.moved st.past st.ctx_slots addr i ssa_sym.sym.NONE false
 
 /-- [beamc_core::certcheck_mach::reg_bound]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -35949,7 +41774,7 @@ def certcheck_mach.gc_filter_facts_loop0.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i3 : Std.U32) (i4 : Std.U32)
   (i5 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i6 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32)) (epoch1 : Std.U32)
   (tags : alloc.vec.Vec (Std.U32 × Std.U64)) (i7 : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U64)) × Std.Usize)
@@ -35982,7 +41807,8 @@ def certcheck_mach.gc_filter_facts_loop0.body
           csr_homes := v8,
           mem_facts := i6,
           moved := v9,
-          past := v10
+          past := v10,
+          ctx_slots := v11
         } carry i9 epoch1
     let tags1 ←
       if b
@@ -36006,15 +41832,15 @@ def certcheck_mach.gc_filter_facts_loop0
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i3 : Std.U32) (i4 : Std.U32)
   (i5 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i6 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32)) (epoch1 : Std.U32)
   (tags : alloc.vec.Vec (Std.U32 × Std.U64)) (i7 : Std.Usize) :
   Result (alloc.vec.Vec (Std.U32 × Std.U64))
   := do
   loop
     (fun (tags1, i8) => certcheck_mach.gc_filter_facts_loop0.body ar v i v1
-      epoch v2 i1 i2 v3 v4 v5 v6 v7 i3 i4 i5 v8 i6 v9 v10 carry epoch1 tags1
-      i8)
+      epoch v2 i1 i2 v3 v4 v5 v6 v7 i3 i4 i5 v8 i6 v9 v10 v11 carry epoch1
+      tags1 i8)
     (tags, i7)
 
 /-- [beamc_core::certcheck_mach::gc_filter_facts]: loop body 1:
@@ -36030,7 +41856,8 @@ def certcheck_mach.gc_filter_facts_loop1.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32))
   (terms : alloc.vec.Vec Std.U32) (j : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
@@ -36062,7 +41889,8 @@ def certcheck_mach.gc_filter_facts_loop1.body
           csr_homes := v8,
           mem_facts := i7,
           moved := v9,
-          past := v10
+          past := v10,
+          ctx_slots := v11
         } roots carry i9
     let terms1 ← if b
                    then alloc.vec.Vec.push terms i9
@@ -36084,14 +41912,15 @@ def certcheck_mach.gc_filter_facts_loop1
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32))
   (terms : alloc.vec.Vec Std.U32) (j : Std.Usize) :
   Result (alloc.vec.Vec Std.U32)
   := do
   loop
     (fun (terms1, j1) => certcheck_mach.gc_filter_facts_loop1.body ar v i v1 i1
-      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 roots carry terms1 j1)
+      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 roots carry terms1 j1)
     (terms, j)
 
 /-- [beamc_core::certcheck_mach::gc_filter_facts]: loop body 2:
@@ -36107,7 +41936,8 @@ def certcheck_mach.gc_filter_facts_loop2.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32))
   (sizes : alloc.vec.Vec (Std.U32 × Std.I64)) (k : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.I64)) × Std.Usize)
@@ -36140,7 +41970,8 @@ def certcheck_mach.gc_filter_facts_loop2.body
           csr_homes := v8,
           mem_facts := i7,
           moved := v9,
-          past := v10
+          past := v10,
+          ctx_slots := v11
         } roots carry i9
     let sizes1 ←
       if b
@@ -36164,15 +41995,98 @@ def certcheck_mach.gc_filter_facts_loop2
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
   (carry : Slice (Std.U32 × Std.U8 × Std.U32))
   (sizes : alloc.vec.Vec (Std.U32 × Std.I64)) (k : Std.Usize) :
   Result (alloc.vec.Vec (Std.U32 × Std.I64))
   := do
   loop
     (fun (sizes1, k1) => certcheck_mach.gc_filter_facts_loop2.body ar v i v1 i1
-      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 roots carry sizes1 k1)
+      v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 roots carry sizes1 k1)
     (sizes, k)
+
+/-- [beamc_core::certcheck_mach::gc_filter_facts]: loop body 3:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def certcheck_mach.gc_filter_facts_loop3.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec (Std.U32 × Std.U32))
+  (i : Std.U32) (v1 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  (i1 : Std.U32) (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (i2 : Std.I64)
+  (i3 : Std.I64) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Bool)
+  (v5 : alloc.vec.Vec Bool) (v6 : alloc.vec.Vec (Std.U32 × Std.U64))
+  (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
+  (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
+  (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
+  (carry : Slice (Std.U32 × Std.U8 × Std.U32))
+  (ctx_slots : alloc.vec.Vec Std.U32) (m : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i8 := alloc.vec.Vec.len v11
+  if m < i8
+  then
+    let i9 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v11 m
+    let b ←
+      certcheck_mach.root_keeps_val ar
+        {
+          regs := v,
+          flags := i,
+          mem := v1,
+          epoch := i1,
+          epoch_regs := v2,
+          stack_lo := i2,
+          stack_hi := i3,
+          terms := v3,
+          unboxed := v4,
+          raw := v5,
+          tags := v6,
+          sizes := v7,
+          heap_reg := i4,
+          heap0 := i5,
+          room := i6,
+          csr_homes := v8,
+          mem_facts := i7,
+          moved := v9,
+          past := v10,
+          ctx_slots := v11
+        } roots carry i9
+    let ctx_slots1 ←
+      if b
+      then alloc.vec.Vec.push ctx_slots i9
+      else ok ctx_slots
+    let m1 ← m + 1#usize
+    ok (cont (ctx_slots1, m1))
+  else ok (done ctx_slots)
+
+/-- [beamc_core::certcheck_mach::gc_filter_facts]: loop 3:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[rust_loop]
+def certcheck_mach.gc_filter_facts_loop3
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec (Std.U32 × Std.U32))
+  (i : Std.U32) (v1 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))
+  (i1 : Std.U32) (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (i2 : Std.I64)
+  (i3 : Std.I64) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Bool)
+  (v5 : alloc.vec.Vec Bool) (v6 : alloc.vec.Vec (Std.U32 × Std.U64))
+  (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
+  (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
+  (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc)
+  (carry : Slice (Std.U32 × Std.U8 × Std.U32))
+  (ctx_slots : alloc.vec.Vec Std.U32) (m : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (ctx_slots1, m1) => certcheck_mach.gc_filter_facts_loop3.body ar v i
+      v1 i1 v2 i2 i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 roots carry
+      ctx_slots1 m1)
+    (ctx_slots, m)
 
 /-- [beamc_core::certcheck_mach::gc_filter_facts]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -36187,20 +42101,27 @@ def certcheck_mach.gc_filter_facts
     certcheck_mach.gc_filter_facts_loop0 ar st.regs st.flags st.mem st.epoch
       st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
       st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
-      st.moved st.past carry st.epoch (alloc.vec.Vec.new (Std.U32 × Std.U64))
-      0#usize
+      st.moved st.past st.ctx_slots carry st.epoch (alloc.vec.Vec.new (Std.U32
+      × Std.U64)) 0#usize
   let terms ←
     certcheck_mach.gc_filter_facts_loop1 ar st.regs st.flags st.mem st.epoch
       st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
       st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
-      st.moved st.past roots carry (alloc.vec.Vec.new Std.U32) 0#usize
+      st.moved st.past st.ctx_slots roots carry (alloc.vec.Vec.new Std.U32)
+      0#usize
   let sizes ←
     certcheck_mach.gc_filter_facts_loop2 ar st.regs st.flags st.mem st.epoch
       st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
       st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
-      st.moved st.past roots carry (alloc.vec.Vec.new (Std.U32 × Std.I64))
+      st.moved st.past st.ctx_slots roots carry (alloc.vec.Vec.new (Std.U32 ×
+      Std.I64)) 0#usize
+  let ctx_slots ←
+    certcheck_mach.gc_filter_facts_loop3 ar st.regs st.flags st.mem st.epoch
+      st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
+      st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
+      st.moved st.past st.ctx_slots roots carry (alloc.vec.Vec.new Std.U32)
       0#usize
-  ok { st with terms, tags, sizes }
+  ok { st with terms, tags, sizes, ctx_slots }
 
 /-- [beamc_core::certcheck_mach::mem_locs]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -36259,8 +42180,8 @@ def certcheck_mach.mem_is_latest_loop.body
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (idx : Std.Usize) (addr : Std.U32)
-  (width : Std.U8) (i8 : Std.Usize) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (idx : Std.Usize) (addr : Std.U32) (width : Std.U8) (i8 : Std.Usize) :
   Result (ControlFlow Std.Usize Bool)
   := do
   let i9 ← idx + 1#usize
@@ -36298,7 +42219,8 @@ def certcheck_mach.mem_is_latest_loop.body
                 csr_homes := v8,
                 mem_facts := i7,
                 moved := v9,
-                past := v10
+                past := v10,
+                ctx_slots := v11
               } a w addr width
           if b
           then ok (cont i10)
@@ -36338,7 +42260,8 @@ def certcheck_mach.mem_is_latest_loop.body
                   csr_homes := v8,
                   mem_facts := i7,
                   moved := v9,
-                  past := v10
+                  past := v10,
+                  ctx_slots := v11
                 } a w addr width
             if b1
             then ok (cont i10)
@@ -36368,7 +42291,8 @@ def certcheck_mach.mem_is_latest_loop.body
                 csr_homes := v8,
                 mem_facts := i7,
                 moved := v9,
-                past := v10
+                past := v10,
+                ctx_slots := v11
               } a w addr width
           if b1
           then ok (cont i10)
@@ -36388,13 +42312,13 @@ def certcheck_mach.mem_is_latest_loop
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (idx : Std.Usize) (addr : Std.U32)
-  (width : Std.U8) (i8 : Std.Usize) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (idx : Std.Usize) (addr : Std.U32) (width : Std.U8) (i8 : Std.Usize) :
   Result Bool
   := do
   loop
     (fun i9 => certcheck_mach.mem_is_latest_loop.body ar v i v1 i1 v2 i2 i3 v3
-      v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 idx addr width i9)
+      v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 idx addr width i9)
     i8
 
 /-- [beamc_core::certcheck_mach::mem_is_latest]:
@@ -36408,7 +42332,7 @@ def certcheck_mach.mem_is_latest
   certcheck_mach.mem_is_latest_loop ar st.regs st.flags st.mem st.epoch
     st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
     st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts
-    st.moved st.past idx addr width i
+    st.moved st.past st.ctx_slots idx addr width i
 
 /-- [beamc_core::certcheck_mach::ctx_x_carry_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -37045,8 +42969,8 @@ def certcheck_mach.gc_boundary_loop1.body
     (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec (Std.U32 ×
     Std.I64)) × Std.U32 × Std.U32 × Std.I64 × (alloc.vec.Vec (Std.U32 ×
     Std.U32)) × Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-    × (alloc.vec.Vec certcheck_mach.Past) × (alloc.vec.Vec (Std.U32 × Std.U8
-    × Std.U32))))
+    × (alloc.vec.Vec certcheck_mach.Past) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32))))
   := do
   let i := alloc.vec.Vec.len st.csr_homes
   if h < i
@@ -37074,7 +42998,7 @@ def certcheck_mach.gc_boundary_loop1.body
     ok (done (ar, st.regs, st.flags, st.mem, st.epoch, st.epoch_regs,
       st.stack_lo, st.stack_hi, st.terms, st.unboxed, st.raw, st.tags,
       st.sizes, st.heap_reg, st.heap0, st.room, st.csr_homes, st.mem_facts,
-      st.moved, st.past, carry))
+      st.moved, st.past, st.ctx_slots, carry))
 
 /-- [beamc_core::certcheck_mach::gc_boundary]: loop 1:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -37090,8 +43014,8 @@ def certcheck_mach.gc_boundary_loop1
     (alloc.vec.Vec (Std.U32 × Std.U64)) × (alloc.vec.Vec (Std.U32 ×
     Std.I64)) × Std.U32 × Std.U32 × Std.I64 × (alloc.vec.Vec (Std.U32 ×
     Std.U32)) × Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-    × (alloc.vec.Vec certcheck_mach.Past) × (alloc.vec.Vec (Std.U32 × Std.U8
-    × Std.U32)))
+    × (alloc.vec.Vec certcheck_mach.Past) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)))
   := do
   loop
     (fun (ar1, carry1, h1) => certcheck_mach.gc_boundary_loop1.body st entered
@@ -37110,24 +43034,24 @@ def certcheck_mach.gc_boundary_loop2.body
   (v6 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v7 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v9 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
-  (saved : Slice opt_verify.seg.Loc) (entered : Bool) (epoch : Std.U32)
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v10 : alloc.vec.Vec (Std.U32 × Std.U32))
-  (r : Std.Usize) :
+  (v9 : alloc.vec.Vec certcheck_mach.Past) (v10 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc) (saved : Slice opt_verify.seg.Loc)
+  (entered : Bool) (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (v11 : alloc.vec.Vec (Std.U32 × Std.U32)) (r : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
     Std.U32)) × Std.Usize) (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 ×
     Std.U32))))
   := do
-  let i8 := alloc.vec.Vec.len v10
+  let i8 := alloc.vec.Vec.len v11
   if r < i8
   then
     let (i9, i10) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32)) v10 r
+        Std.U32)) v11 r
     let (keep, ar1) ←
       certcheck_mach.reg_keeps ar
         {
-          regs := v10,
+          regs := v11,
           flags := i,
           mem := v,
           epoch := i1,
@@ -37145,22 +43069,23 @@ def certcheck_mach.gc_boundary_loop2.body
           csr_homes := v7,
           mem_facts := i7,
           moved := v8,
-          past := v9
+          past := v9,
+          ctx_slots := v10
         } roots saved (opt_verify.seg.Loc.Reg i9) i10 epoch entered
-    let (ar2, v11) ←
+    let (ar2, v12) ←
       if keep
-      then ok (ar1, v10)
+      then ok (ar1, v11)
       else
         do
         let (i11, ar3) ← ssa_sym.sym.Arena.impl.fresh ar1
         let ((i12, _), index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            (Std.U32 × Std.U32)) v10 r
-        let v12 := index_mut_back (i12, i11)
-        ok (ar3, v12)
+            (Std.U32 × Std.U32)) v11 r
+        let v13 := index_mut_back (i12, i11)
+        ok (ar3, v13)
     let r1 ← r + 1#usize
-    ok (cont (ar2, v11, r1))
-  else ok (done (ar, v10))
+    ok (cont (ar2, v12, r1))
+  else ok (done (ar, v11))
 
 /-- [beamc_core::certcheck_mach::gc_boundary]: loop 2:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -37175,15 +43100,15 @@ def certcheck_mach.gc_boundary_loop2
   (v7 : alloc.vec.Vec (Std.U32 × Std.I64)) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.I64) (v8 : alloc.vec.Vec (Std.U32 × Std.U32)) (i7 : Std.Usize)
   (v9 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v10 : alloc.vec.Vec certcheck_mach.Past) (roots : Slice opt_verify.seg.Loc)
-  (saved : Slice opt_verify.seg.Loc) (entered : Bool) (epoch : Std.U32)
-  (r : Std.Usize) :
+  (v10 : alloc.vec.Vec certcheck_mach.Past) (v11 : alloc.vec.Vec Std.U32)
+  (roots : Slice opt_verify.seg.Loc) (saved : Slice opt_verify.seg.Loc)
+  (entered : Bool) (epoch : Std.U32) (r : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × (alloc.vec.Vec (Std.U32 × Std.U32)))
   := do
   loop
-    (fun (ar1, v11, r1) => certcheck_mach.gc_boundary_loop2.body i v1 i1 v2 i2
-      i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 roots saved entered epoch ar1 v11
-      r1)
+    (fun (ar1, v12, r1) => certcheck_mach.gc_boundary_loop2.body i v1 i1 v2 i2
+      i3 v3 v4 v5 v6 v7 i4 i5 i6 v8 i7 v9 v10 v11 roots saved entered epoch ar1
+      v12 r1)
     (ar, v, r)
 
 /-- [beamc_core::certcheck_mach::gc_boundary]:
@@ -37206,7 +43131,7 @@ def certcheck_mach.gc_boundary
         (Std.U32 × Std.U8 × Std.U32)) (alloc.vec.Vec.new (Std.U32 × Std.U8
         × Std.U32)) root_slots 0#usize
     let (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, v7, i4, i5, i6, v8, i7,
-      v9, v10, carry1) ←
+      v9, v10, v11, carry1) ←
       certcheck_mach.gc_boundary_loop1 ar1 st1 entered carry 0#usize
     let carry2 ←
       if entered
@@ -37232,7 +43157,8 @@ def certcheck_mach.gc_boundary
             csr_homes := v8,
             mem_facts := i7,
             moved := v9,
-            past := v10
+            past := v10,
+            ctx_slots := v11
           } st.epoch carry1
     let closed ←
       certcheck_mach.closed_epoch
@@ -37255,17 +43181,18 @@ def certcheck_mach.gc_boundary
           csr_homes := v8,
           mem_facts := i7,
           moved := v9,
-          past := v10
+          past := v10,
+          ctx_slots := v11
         }
     let old ← alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32)) v
-    let (ar3, v11) ←
+    let (ar3, v12) ←
       certcheck_mach.gc_boundary_loop2 ar2 v i v1 i1 v2 i2 i3 v3 v4 v5 v6 v7 i4
-        i5 i6 v8 i7 v9 v10 roots saved entered st.epoch 0#usize
+        i5 i6 v8 i7 v9 v10 v11 roots saved entered st.epoch 0#usize
     let s := alloc.vec.Vec.deref carry2
     let st2 ←
       certcheck_mach.gc_filter_facts ar3
         {
-          regs := v11,
+          regs := v12,
           flags := i,
           mem := v1,
           epoch := i1,
@@ -37283,7 +43210,8 @@ def certcheck_mach.gc_boundary
           csr_homes := v8,
           mem_facts := i7,
           moved := v9,
-          past := v10
+          past := v10,
+          ctx_slots := v11
         } roots s
     let s1 := alloc.vec.Vec.deref old
     let st3 ← certcheck_mach.record_moved st2 closed roots s1
@@ -70124,21 +76052,22 @@ def certcheck_mach.path_check.path_loop3.body
   (i9 : Std.I64) (v12 : alloc.vec.Vec (Std.U32 × Std.U32)) (i10 : Std.Usize)
   (v13 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v14 : alloc.vec.Vec certcheck_mach.Past) (v15 : alloc.vec.Vec Std.U32)
-  (v16 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v17 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
-  (v18 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
-  (v19 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
+  (v16 : alloc.vec.Vec Std.U32) (v17 : alloc.vec.Vec Bool)
+  (l : certcheck_word.Lits)
+  (v18 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v19 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v20 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
   (i12 : Std.Usize) (i13 : Std.Usize) (i14 : Std.U32) (i15 : Std.U32)
-  (v20 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-  (v21 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
+  (v21 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v22 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
   (i17 : Std.U32) (i18 : Std.I64)
-  (v22 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v23 : alloc.vec.Vec (Std.U32 × Bool)) (v24 : alloc.vec.Vec Std.U32)
-  (v25 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
-  (v26 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v27 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v28 : alloc.vec.Vec certcheck_mach.Past)
-  (v29 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
+  (v23 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v24 : alloc.vec.Vec (Std.U32 × Bool)) (v25 : alloc.vec.Vec Std.U32)
+  (v26 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
+  (v27 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v28 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v29 : alloc.vec.Vec certcheck_mach.Past)
+  (v30 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64)
   (held : alloc.vec.Vec (Std.U32 × Std.U32)) (code : Std.U8) (i21 : Std.Usize)
   :
@@ -70168,32 +76097,32 @@ def certcheck_mach.path_check.path_loop3.body
             val_types := v3
           }
           {
-            env := v15,
-            readable := v16,
+            env := v16,
+            readable := v17,
             lits := l,
-            lit_at := v17,
-            lits_ep := v18,
-            bars := v19,
+            lit_at := v18,
+            lits_ep := v19,
+            bars := v20,
             next_bar := i11,
             next_pair := i12,
             next_dec := i13,
             step := i14,
             epoch := i15,
-            bifs := v20,
-            mem := v21,
+            bifs := v21,
+            mem := v22,
             heap := i16,
             heap0 := i17,
             room := i18,
-            bar_res := v22,
-            decided := v23,
-            term_res := v24,
-            gc_epochs := v25,
+            bar_res := v23,
+            decided := v24,
+            term_res := v25,
+            gc_epochs := v26,
             stack_lo := i19,
             stack_hi := i20,
-            alive := v26,
-            moved := v27,
-            past := v28,
-            seed := v29
+            alive := v27,
+            moved := v28,
+            past := v29,
+            seed := v30
           }
           {
             regs := v4,
@@ -70214,7 +76143,8 @@ def certcheck_mach.path_check.path_loop3.body
             csr_homes := v12,
             mem_facts := i10,
             moved := v13,
-            past := v14
+            past := v14,
+            ctx_slots := v15
           } p held work
       let i23 ← i21 + 1#usize
       ok (cont (ar1, work1, held1, code1, i23))
@@ -70238,21 +76168,22 @@ def certcheck_mach.path_check.path_loop3
   (i9 : Std.I64) (v12 : alloc.vec.Vec (Std.U32 × Std.U32)) (i10 : Std.Usize)
   (v13 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v14 : alloc.vec.Vec certcheck_mach.Past) (v15 : alloc.vec.Vec Std.U32)
-  (v16 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v17 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
-  (v18 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
-  (v19 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
+  (v16 : alloc.vec.Vec Std.U32) (v17 : alloc.vec.Vec Bool)
+  (l : certcheck_word.Lits)
+  (v18 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v19 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v20 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
   (i12 : Std.Usize) (i13 : Std.Usize) (i14 : Std.U32) (i15 : Std.U32)
-  (v20 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-  (v21 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
+  (v21 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v22 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
   (i17 : Std.U32) (i18 : Std.I64)
-  (v22 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v23 : alloc.vec.Vec (Std.U32 × Bool)) (v24 : alloc.vec.Vec Std.U32)
-  (v25 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
-  (v26 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v27 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v28 : alloc.vec.Vec certcheck_mach.Past)
-  (v29 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
+  (v23 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v24 : alloc.vec.Vec (Std.U32 × Bool)) (v25 : alloc.vec.Vec Std.U32)
+  (v26 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
+  (v27 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v28 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v29 : alloc.vec.Vec certcheck_mach.Past)
+  (v30 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
   (held : alloc.vec.Vec (Std.U32 × Std.U32)) (code : Std.U8) (i21 : Std.Usize)
   :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
@@ -70260,9 +76191,9 @@ def certcheck_mach.path_check.path_loop3
   loop
     (fun (ar1, work1, held1, code1, i22) =>
       certcheck_mach.path_check.path_loop3.body fi i i1 i2 cc v v1 v2 v3 v4 i3
-      v5 i4 v6 i5 i6 v7 v8 v9 v10 v11 i7 i8 i9 v12 i10 v13 v14 v15 v16 l v17
-      v18 v19 i11 i12 i13 i14 i15 v20 v21 i16 i17 i18 v22 v23 v24 v25 i19 i20
-      v26 v27 v28 v29 ek ar1 work1 held1 code1 i22)
+      v5 i4 v6 i5 i6 v7 v8 v9 v10 v11 i7 i8 i9 v12 i10 v13 v14 v15 v16 v17 l
+      v18 v19 v20 i11 i12 i13 i14 i15 v21 v22 i16 i17 i18 v23 v24 v25 v26 i19
+      i20 v27 v28 v29 v30 ek ar1 work1 held1 code1 i22)
     (ar, work, held, code, i21)
 
 /-- [beamc_core::certcheck_mach::path_check::path]: loop body 4:
@@ -70320,21 +76251,22 @@ def certcheck_mach.path_check.path_loop5.body
   (i9 : Std.I64) (v12 : alloc.vec.Vec (Std.U32 × Std.U32)) (i10 : Std.Usize)
   (v13 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v14 : alloc.vec.Vec certcheck_mach.Past) (v15 : alloc.vec.Vec Std.U32)
-  (v16 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v17 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
-  (v18 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
-  (v19 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
+  (v16 : alloc.vec.Vec Std.U32) (v17 : alloc.vec.Vec Bool)
+  (l : certcheck_word.Lits)
+  (v18 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v19 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v20 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
   (i12 : Std.Usize) (i13 : Std.Usize) (i14 : Std.U32) (i15 : Std.U32)
-  (v20 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-  (v21 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
+  (v21 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v22 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
   (i17 : Std.U32) (i18 : Std.I64)
-  (v22 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v23 : alloc.vec.Vec (Std.U32 × Bool)) (v24 : alloc.vec.Vec Std.U32)
-  (v25 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
-  (v26 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v27 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v28 : alloc.vec.Vec certcheck_mach.Past)
-  (v29 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
+  (v23 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v24 : alloc.vec.Vec (Std.U32 × Bool)) (v25 : alloc.vec.Vec Std.U32)
+  (v26 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
+  (v27 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v28 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v29 : alloc.vec.Vec certcheck_mach.Past)
+  (v30 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64)
   (held : alloc.vec.Vec (Std.U32 × Std.U32)) (code : Std.U8) (i21 : Std.Usize)
   :
@@ -70364,32 +76296,32 @@ def certcheck_mach.path_check.path_loop5.body
             val_types := v3
           }
           {
-            env := v15,
-            readable := v16,
+            env := v16,
+            readable := v17,
             lits := l,
-            lit_at := v17,
-            lits_ep := v18,
-            bars := v19,
+            lit_at := v18,
+            lits_ep := v19,
+            bars := v20,
             next_bar := i11,
             next_pair := i12,
             next_dec := i13,
             step := i14,
             epoch := i15,
-            bifs := v20,
-            mem := v21,
+            bifs := v21,
+            mem := v22,
             heap := i16,
             heap0 := i17,
             room := i18,
-            bar_res := v22,
-            decided := v23,
-            term_res := v24,
-            gc_epochs := v25,
+            bar_res := v23,
+            decided := v24,
+            term_res := v25,
+            gc_epochs := v26,
             stack_lo := i19,
             stack_hi := i20,
-            alive := v26,
-            moved := v27,
-            past := v28,
-            seed := v29
+            alive := v27,
+            moved := v28,
+            past := v29,
+            seed := v30
           }
           {
             regs := v4,
@@ -70410,7 +76342,8 @@ def certcheck_mach.path_check.path_loop5.body
             csr_homes := v12,
             mem_facts := i10,
             moved := v13,
-            past := v14
+            past := v14,
+            ctx_slots := v15
           } p held work
       let i23 ← i21 + 1#usize
       ok (cont (ar1, work1, held1, code1, i23))
@@ -70434,21 +76367,22 @@ def certcheck_mach.path_check.path_loop5
   (i9 : Std.I64) (v12 : alloc.vec.Vec (Std.U32 × Std.U32)) (i10 : Std.Usize)
   (v13 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v14 : alloc.vec.Vec certcheck_mach.Past) (v15 : alloc.vec.Vec Std.U32)
-  (v16 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v17 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
-  (v18 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
-  (v19 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
+  (v16 : alloc.vec.Vec Std.U32) (v17 : alloc.vec.Vec Bool)
+  (l : certcheck_word.Lits)
+  (v18 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v19 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v20 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i11 : Std.Usize)
   (i12 : Std.Usize) (i13 : Std.Usize) (i14 : Std.U32) (i15 : Std.U32)
-  (v20 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
-  (v21 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
+  (v21 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v22 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i16 : Std.U32)
   (i17 : Std.U32) (i18 : Std.I64)
-  (v22 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v23 : alloc.vec.Vec (Std.U32 × Bool)) (v24 : alloc.vec.Vec Std.U32)
-  (v25 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
-  (v26 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
-  (v27 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
-  (v28 : alloc.vec.Vec certcheck_mach.Past)
-  (v29 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
+  (v23 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v24 : alloc.vec.Vec (Std.U32 × Bool)) (v25 : alloc.vec.Vec Std.U32)
+  (v26 : alloc.vec.Vec Std.U32) (i19 : Std.I64) (i20 : Std.I64)
+  (v27 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v28 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v29 : alloc.vec.Vec certcheck_mach.Past)
+  (v30 : alloc.vec.Vec (Std.U32 × Std.U32)) (ek : BeamcCore.Opt.certfmt.ContractExt)
   (held : alloc.vec.Vec (Std.U32 × Std.U32)) (code : Std.U8) (i21 : Std.Usize)
   :
   Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
@@ -70456,9 +76390,9 @@ def certcheck_mach.path_check.path_loop5
   loop
     (fun (ar1, work1, held1, code1, i22) =>
       certcheck_mach.path_check.path_loop5.body fi i i1 i2 cc v v1 v2 v3 v4 i3
-      v5 i4 v6 i5 i6 v7 v8 v9 v10 v11 i7 i8 i9 v12 i10 v13 v14 v15 v16 l v17
-      v18 v19 i11 i12 i13 i14 i15 v20 v21 i16 i17 i18 v22 v23 v24 v25 i19 i20
-      v26 v27 v28 v29 ek ar1 work1 held1 code1 i22)
+      v5 i4 v6 i5 i6 v7 v8 v9 v10 v11 i7 i8 i9 v12 i10 v13 v14 v15 v16 v17 l
+      v18 v19 v20 i11 i12 i13 i14 i15 v21 v22 i16 i17 i18 v23 v24 v25 v26 i19
+      i20 v27 v28 v29 v30 ek ar1 work1 held1 code1 i22)
     (ar, work, held, code, i21)
 
 /-- [beamc_core::certcheck_mach::path_check::path]:
@@ -70731,17 +76665,17 @@ def certcheck_mach.path_check.path
                                       st7.terms st7.unboxed st7.raw st7.tags
                                       st7.sizes st7.heap_reg st7.heap0
                                       st7.room st7.csr_homes st7.mem_facts
-                                      st7.moved st7.past v19 ps1.readable
-                                      ps1.lits ps1.lit_at ps1.lits_ep
-                                      ps1.bars ps1.next_bar ps1.next_pair
-                                      ps1.next_dec ps1.step ps1.epoch
-                                      ps1.bifs ps1.mem ps1.heap ps1.heap0
-                                      ps1.room ps1.bar_res ps1.decided
-                                      ps1.term_res ps1.gc_epochs ps1.stack_lo
-                                      ps1.stack_hi ps1.alive ps1.moved
-                                      ps1.past ps1.seed ek (alloc.vec.Vec.new
-                                      (Std.U32 × Std.U32)) opt_verify.VALID
-                                      0#usize
+                                      st7.moved st7.past st7.ctx_slots v19
+                                      ps1.readable ps1.lits ps1.lit_at
+                                      ps1.lits_ep ps1.bars ps1.next_bar
+                                      ps1.next_pair ps1.next_dec ps1.step
+                                      ps1.epoch ps1.bifs ps1.mem ps1.heap
+                                      ps1.heap0 ps1.room ps1.bar_res
+                                      ps1.decided ps1.term_res ps1.gc_epochs
+                                      ps1.stack_lo ps1.stack_hi ps1.alive
+                                      ps1.moved ps1.past ps1.seed ek
+                                      (alloc.vec.Vec.new (Std.U32 × Std.U32))
+                                      opt_verify.VALID 0#usize
                               else
                                 let i14 ← lift (UScalar.cast .Usize b)
                                 let sb ←
@@ -70770,8 +76704,8 @@ def certcheck_mach.path_check.path
                                     st7.unboxed st7.raw st7.tags st7.sizes
                                     st7.heap_reg st7.heap0 st7.room
                                     st7.csr_homes st7.mem_facts st7.moved
-                                    st7.past v19 ps1.readable ps1.lits
-                                    ps1.lit_at ps1.lits_ep ps1.bars
+                                    st7.past st7.ctx_slots v19 ps1.readable
+                                    ps1.lits ps1.lit_at ps1.lits_ep ps1.bars
                                     ps1.next_bar ps1.next_pair ps1.next_dec
                                     ps1.step ps1.epoch ps1.bifs ps1.mem
                                     ps1.heap ps1.heap0 ps1.room ps1.bar_res

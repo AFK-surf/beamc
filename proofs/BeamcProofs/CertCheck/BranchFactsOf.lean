@@ -162,23 +162,27 @@ theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
     · rename_i al
       omega
     · cases h1
-  refine ⟨fun k w h0 h => ?_, hc.region.ctx, fun b k w h0 h => ?_, fun b k w h0 h => ?_⟩
+  refine ⟨fun k w h0 h => ?_, hc.region.ctx, fun b k w h0 h => ?_, fun b k w h0 h => ?_, ?_⟩
   · refine hc.region.stack k w h0 ?_
     rw [est] at h
     exact h
   · refine hc.region.alloc b k w h0 ?_
     rw [est] at h
     exact h
-  -- the base's word represents a value of which the facts are true
-  have hb : b ∈ st2.terms.val := by
-    have h1 := BeamcProofs.CertCheck.Region.contains_mem h.1
-    rwa [BeamcProofs.Ssa.deref_val] at h1
-  have held : ∃ x, BeamcProofs.Sim.FullRepr E.view (ρ b.val) x ∧ ObjFacts st2 b x := by
-    by_cases old : b ∈ y.2.1.terms.val
-    · obtain ⟨x, hr, ho⟩ := term_repr (Reads.ofState σt.m) gcG hA ht hy src vnl nf pre fa kn hc.pv cv2 pn evn old hb
-      exact ⟨x, hr, branchFacts_obj hbf hc.pv lt hm hw (fun _ => hr) (ho.keep kept1)⟩
-    · exact (new E ρ hc.pv lt hE pn evn cv2 b hb old).2
-  obtain ⟨x, hr, ho⟩ := held
-  exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hr ho h
+  · -- the base's word represents a value of which the facts are true
+    have hb : b ∈ st2.terms.val := by
+      have h1 := BeamcProofs.CertCheck.Region.contains_mem h.1
+      rwa [BeamcProofs.Ssa.deref_val] at h1
+    have held : ∃ x, BeamcProofs.Sim.FullRepr E.view (ρ b.val) x ∧ ObjFacts st2 b x := by
+      by_cases old : b ∈ y.2.1.terms.val
+      · obtain ⟨x, hr, ho⟩ := term_repr (Reads.ofState σt.m) gcG hA ht hy src vnl nf pre fa kn hc.pv cv2 pn evn old hb
+        exact ⟨x, hr, branchFacts_obj hbf hc.pv lt hm hw (fun _ => hr) (ho.keep kept1)⟩
+      · exact (new E ρ hc.pv lt hE pn evn cv2 b hb old).2
+    obtain ⟨x, hr, ho⟩ := held
+    exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hr ho h
+  · intro b k w
+    have hce : certcheck_mach.cursor_region_of st2 b k w = certcheck_mach.cursor_region_of st1 b k w := by
+      unfold certcheck_mach.cursor_region_of; rw [est]
+    rw [hce]; exact hc.region.no_cursor b k w
 
 end BeamcProofs.CertCheck.BranchFactsOf

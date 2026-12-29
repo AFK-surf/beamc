@@ -188,9 +188,12 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     simp only [heapView, x86GrowM, h13']
     congr 1
     funext a
-    by_cases hin : ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs Arch.x86.heapReg).toNat
-    · rw [if_pos hin, if_pos hin]; exact hwords a hin
-    · rw [if_neg hin, if_neg hin]
+    by_cases hctx : ms.proc.ctxAddrs a
+    · rw [if_pos hctx, if_pos hctx]
+    · rw [if_neg hctx, if_neg hctx]
+      by_cases hin : ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs Arch.x86.heapReg).toNat
+      · rw [if_pos hin, if_pos hin]; exact hwords a hin
+      · rw [if_neg hin, if_neg hin]
   have lower' : (ctxWord abi { ms with m := x86GrowM ms.m t' } .stackLimit).toNat +
       (frame.val + 15) / 16 * 16 ≤ (ctxWord abi ms .stackLimit).toNat := by
     rw [hm] at lower; exact lower

@@ -353,7 +353,7 @@ abbrev body2 (st1 : MState) (roots saved : Slice Loc) (en : Bool) (ep : U32)
     (x : Arena × alloc.vec.Vec (U32 × U32) × Usize) :=
   certcheck_mach.gc_boundary_loop2.body st1.flags st1.mem st1.epoch st1.epoch_regs st1.stack_lo
     st1.stack_hi st1.terms st1.unboxed st1.raw st1.tags st1.sizes st1.heap_reg st1.heap0 st1.room
-    st1.csr_homes st1.mem_facts st1.moved st1.past roots saved en ep x.1 x.2.1 x.2.2
+    st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots roots saved en ep x.1 x.2.1 x.2.2
 
 /-- The loop invariant. -/
 def Inv2 (ar1 : Arena) (st1 : MState) (ep : Nat) (en : Bool) (roots saved : Slice Loc)
@@ -473,7 +473,7 @@ theorem loop2_spec {roots saved : Slice Loc} {ar1 : Arena} {st1 : MState} {en : 
     {ar2 : Arena} {v : alloc.vec.Vec (U32 × U32)}
     (h : certcheck_mach.gc_boundary_loop2 ar1 st1.regs st1.flags st1.mem st1.epoch st1.epoch_regs
       st1.stack_lo st1.stack_hi st1.terms st1.unboxed st1.raw st1.tags st1.sizes st1.heap_reg st1.heap0
-      st1.room st1.csr_homes st1.mem_facts st1.moved st1.past roots saved en ep 0#usize = ok (ar2, v)) :
+      st1.room st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots roots saved en ep 0#usize = ok (ar2, v)) :
     FreshGrow ar1 ar2 ∧ v.val.length = st1.regs.val.length ∧
     ∀ j (hj : j < st1.regs.val.length) (hj' : j < v.val.length),
       RegOK ar1 ar2 ep.val st1 en roots saved st1.regs.val[j] v.val[j] := by
@@ -597,7 +597,7 @@ theorem loop2_fresh {roots saved : Slice Loc} {ar1 ar2 : Arena} {st1 : MState} {
     (below : ∀ e ∈ st1.regs.val, e.2.val < ar1.nodes.val.length)
     (h : certcheck_mach.gc_boundary_loop2 ar1 st1.regs st1.flags st1.mem st1.epoch st1.epoch_regs
       st1.stack_lo st1.stack_hi st1.terms st1.unboxed st1.raw st1.tags st1.sizes st1.heap_reg st1.heap0
-      st1.room st1.csr_homes st1.mem_facts st1.moved st1.past roots saved en ep 0#usize = ok (ar2, v))
+      st1.room st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots roots saved en ep 0#usize = ok (ar2, v))
     (no : ar2.overflow = false) :
     ∀ e1 ∈ v.val, ∀ e2 ∈ v.val, ar1.nodes.val.length ≤ e1.2.val → e1.2 = e2.2 → e1.1 = e2.1 := by
   unfold certcheck_mach.gc_boundary_loop2 at h
@@ -840,7 +840,7 @@ variable {ar : Arena} {v : alloc.vec.Vec (U32 × U32)} {i : U32}
 
 /-- The tag filter keeps only tags of held nodes, each one of the old tags. -/
 theorem filter_tags {tags out : alloc.vec.Vec (U32 × U64)} {k : Usize}
-    (h : certcheck_mach.gc_filter_facts_loop0 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst carry
+    (h : certcheck_mach.gc_filter_facts_loop0 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs carry
       ep1 tags k = ok out)
     (hi : ∀ e ∈ tags.val, e ∈ v5.val ∧
       Held ar ep1.val (ubOf (alloc.vec.Vec.deref v4)) v.val carry.val e.1) :
@@ -849,7 +849,7 @@ theorem filter_tags {tags out : alloc.vec.Vec (U32 × U64)} {k : Usize}
   unfold certcheck_mach.gc_filter_facts_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec (U32 × U64) × Usize) => certcheck_mach.gc_filter_facts_loop0.body ar v
-      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst carry ep1 y.1 y.2)
+      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs carry ep1 y.1 y.2)
     (fun (y : alloc.vec.Vec (U32 × U64) × Usize) => ∀ e ∈ y.1.val, e ∈ v5.val ∧
       Held ar ep1.val (ubOf (alloc.vec.Vec.deref v4)) v.val carry.val e.1)
     (fun r => ∀ e ∈ r.val, e ∈ v5.val ∧
@@ -889,7 +889,7 @@ theorem filter_tags {tags out : alloc.vec.Vec (U32 × U64)} {k : Usize}
 
 /-- The size filter keeps only sizes of held nodes, each one of the old sizes. -/
 theorem filter_sizes {tags out : alloc.vec.Vec (U32 × I64)} {k : Usize}
-    (h : certcheck_mach.gc_filter_facts_loop2 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst roots carry tags k = ok out)
+    (h : certcheck_mach.gc_filter_facts_loop2 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry tags k = ok out)
     (hi : ∀ e ∈ tags.val, e ∈ v6.val ∧
       RootHeld ar roots v.val carry.val e.1) :
     ∀ e ∈ out.val, e ∈ v6.val ∧
@@ -897,7 +897,7 @@ theorem filter_sizes {tags out : alloc.vec.Vec (U32 × I64)} {k : Usize}
   unfold certcheck_mach.gc_filter_facts_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec (U32 × I64) × Usize) => certcheck_mach.gc_filter_facts_loop2.body ar v
-      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst roots carry y.1 y.2)
+      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry y.1 y.2)
     (fun (y : alloc.vec.Vec (U32 × I64) × Usize) => ∀ e ∈ y.1.val, e ∈ v6.val ∧
       RootHeld ar roots v.val carry.val e.1)
     (fun r => ∀ e ∈ r.val, e ∈ v6.val ∧
@@ -937,7 +937,7 @@ theorem filter_sizes {tags out : alloc.vec.Vec (U32 × I64)} {k : Usize}
 
 /-- The term filter keeps only held nodes, each one of the old terms. -/
 theorem filter_terms {terms out : alloc.vec.Vec U32} {k : Usize}
-    (h : certcheck_mach.gc_filter_facts_loop1 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst roots carry terms k = ok out)
+    (h : certcheck_mach.gc_filter_facts_loop1 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry terms k = ok out)
     (hi : ∀ e ∈ terms.val, e ∈ v3.val ∧
       RootHeld ar roots v.val carry.val e) :
     ∀ e ∈ out.val, e ∈ v3.val ∧
@@ -945,7 +945,7 @@ theorem filter_terms {terms out : alloc.vec.Vec U32} {k : Usize}
   unfold certcheck_mach.gc_filter_facts_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec U32 × Usize) => certcheck_mach.gc_filter_facts_loop1.body ar v
-      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst roots carry y.1 y.2)
+      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry y.1 y.2)
     (fun (y : alloc.vec.Vec U32 × Usize) => ∀ e ∈ y.1.val, e ∈ v3.val ∧
       RootHeld ar roots v.val carry.val e)
     (fun r => ∀ e ∈ r.val, e ∈ v3.val ∧
@@ -974,6 +974,55 @@ theorem filter_terms {terms out : alloc.vec.Vec U32} {k : Usize}
     · okc step
   · rintro ⟨tg, kk⟩ y' inv step
     unfold certcheck_mach.gc_filter_facts_loop1.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨a, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨kb, hkb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact inv
+
+/-- What `gc_filter_facts`'s ctx-slot loop keeps: every kept slot was in `ctx_slots` and is held
+by a root or a carried word. -/
+theorem filter_ctx_slots {ctx out : alloc.vec.Vec U32} {k : Usize}
+    (h : certcheck_mach.gc_filter_facts_loop3 ar v i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry ctx k = ok out)
+    (hi : ∀ e ∈ ctx.val, e ∈ cs.val ∧
+      RootHeld ar roots v.val carry.val e) :
+    ∀ e ∈ out.val, e ∈ cs.val ∧
+      RootHeld ar roots v.val carry.val e := by
+  unfold certcheck_mach.gc_filter_facts_loop3 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec U32 × Usize) => certcheck_mach.gc_filter_facts_loop3.body ar v
+      i v1 ep v2 i1 i2 v3 v4 rv v5 v6 i3 i4 i5 v7 i6 mvd pst cs roots carry y.1 y.2)
+    (fun (y : alloc.vec.Vec U32 × Usize) => ∀ e ∈ y.1.val, e ∈ cs.val ∧
+      RootHeld ar roots v.val carry.val e)
+    (fun r => ∀ e ∈ r.val, e ∈ cs.val ∧
+      RootHeld ar roots v.val carry.val e) ?_ ?_ _ _ hi h
+  · rintro ⟨tg, kk⟩ y' inv step
+    unfold certcheck_mach.gc_filter_facts_loop3.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨a, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨kb, hkb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      obtain ⟨hl, he⟩ := vidx_ok _ _ _ hb
+      split at ht1
+      · rename_i hkt
+        subst hkt
+        have hk := rootKeeps_spec hkb
+        rw [push_ok _ _ _ ht1]
+        intro e he'
+        simp only [List.mem_append, List.mem_singleton] at he'
+        rcases he' with he' | rfl
+        · exact inv e he'
+        · exact ⟨by rw [he]; exact List.getElem_mem hl, hk⟩
+      · okc ht1; exact inv
+    · okc step
+  · rintro ⟨tg, kk⟩ y' inv step
+    unfold certcheck_mach.gc_filter_facts_loop3.body at step
     try dsimp only at step inv
     split at step
     · obtain ⟨a, hb, step⟩ := (bind_eq_ok _ _ _).mp step

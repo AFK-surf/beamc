@@ -51,7 +51,9 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {s : Mach
 
 /-- **At a `CallRt Send` C arguments 1 and 2 represent values**, where the walk's invariant holds. -/
 theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
-    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0) {k0 : U32}
+    (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
+      s.proc.ctxAddrs a = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Send k0)) :
     ∃ vd vm, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) vd ∧
       FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 2) vm := by
@@ -89,7 +91,7 @@ theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
         rw [hopE.trans four]
         unfold mach_verify.segprod.B_MUL
         decide) hb hseen fa nnv
-      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
+      S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg s.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs hri hres nn fa.1 (gr.1.trans grown)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh
@@ -177,7 +179,10 @@ theorem rtPre_send {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     rw [tbl]
     rfl
   obtain ⟨vd, vm, hd, hm⟩ := send_vals (S.facts g body.1) (S.fn g body.1) (S.shared g body.1).1 body
-    (memHere_run b n hin (so.mem n hin)).al8 hop
+    (memHere_run b n hin (so.mem n hin)).al8
+    (by
+      have hm := memHere_run b n hin (so.mem n hin)
+      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
   rw [x86] at hd hm
   rw [sem]
   exact ⟨vd, vm, hd, hm⟩

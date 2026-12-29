@@ -159,7 +159,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
       (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) fun h => EmptySel.lead_notTail h tl
     obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_xret_vals R0 gcG H.path.2.1 H.tgt H.hpc
-      H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+      H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8)
+      (by rw [e1]; exact fun a h1 h2 => sep.2.2.2.2.2 a h1 (h2.trans sep.1)) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last (by rw [e1]; exact rets0 _ _ _ H.call)
       (by rw [e1]; exact A.csrs)
     rw [e1, e2] at leaves
@@ -237,7 +238,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
     (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_ret_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs
-    H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
+    H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8)
+    (by rw [e1]; exact fun a h1 h2 => sep.2.2.2.2.2 a h1 (h2.trans sep.1)) (T.inv ci H.hs) en no
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret
     (by rw [e1]; exact (rets0 _ _ _ H.call).imp fun _ h => ⟨h.1, h.2.1⟩) (by rw [e1]; exact A.csrs)
   rw [e1, e2] at leaves

@@ -315,7 +315,7 @@ theorem placed_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {s
     have nc : ∀ e ∈ c.val, e.2.2.val ≠ y.val := by
       intro e he
       rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R hg with ⟨_, _, arB, stB, out⟩ | ⟨hc0, h1, h2⟩
-      · obtain ⟨vv, T, G, Z, Mv, Pa, -, -, ch, -, -, hcar, fgB, -, -, -, -, -, base⟩ := out
+      · obtain ⟨vv, T, G, Z, Mv, Pa, C, -, -, ch, -, -, hcar, fgB, -, -, -, -, -, -, base⟩ := out
         have gB : Grow (arB, stB) (ar', st') := grow_trans (b := (arA, stA)) ⟨fgB.1, fgB.2.1⟩ gA
         have noB : arB.overflow = false := (BeamcProofs.CertCheck.Walk.facts_back' gB fa).2.2.1
         have pre : ar1.nodes.val <+: arB.nodes.val := ch.1.1.1

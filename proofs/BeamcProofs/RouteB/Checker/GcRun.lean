@@ -419,6 +419,10 @@ theorem gcTgt_of (R0 : Reads)
   obtain ⟨_, _, _, -, -, -, -, ⟨-, alive⟩, -⟩ := id hb
   exact ⟨h, movedCross_gc CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs alive hi hte fa2 sT.at_ hk pre (G.chk ci hs) F.call.lk
     F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)
+    (by
+      have hm := r.mem k.1 (WTrace.hop_in hop).1
+      rw [eA]
+      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))
     (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen.1 site⟩
 
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in

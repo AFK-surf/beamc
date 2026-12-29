@@ -222,7 +222,9 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
-    (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
+    (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
       TailRes (P.W g) cl → ∀ {f n : U32}, cl.op = .CallFunc f n → (R.T.st k.1).m.pc = cl.pos.val + 4 →
@@ -264,7 +266,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     rw [hfn] at rc
     obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.XretVals.xret_vals R0 gcG
       H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret
-      (by rw [e1]; exact al8) (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
+      (by rw [e1]; exact al8) (by rw [e1]; exact hnc) (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
     have hpc4 := (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
     have hx := xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4
@@ -297,6 +299,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   rw [hfn] at rc
   obtain ⟨σ1, tr1, vs, run, er, pk, step, safe, hv, hcsr⟩ := BeamcProofs.CertCheck.RetVals.ret_vals R0 gcG H.path.2.1
     H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8)
+    (by rw [e1]; exact hnc)
     (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret
     (by rw [e1]; exact (rets0 _ _ _ H.call).imp fun _ h => ⟨h.1, h.2.1⟩)
     S.wf (rets_le rc) (by rw [e1]; exact A.csrs)

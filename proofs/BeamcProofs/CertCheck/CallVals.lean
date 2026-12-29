@@ -495,7 +495,9 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) {func n : U32}
     (hop : cl.op = .CallFunc func n) (direct : func.val < 4294967040) {sigs : Sigs} (wf : WfTyped sigs X.f)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : FullSsa.Term) (ps rs : List BeamcCore.Opt.ssa.ValType),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
@@ -688,7 +690,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h n => congrFun h.1.2.2.2.2.1 n) envT hnames.2.1
     (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
-    (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
+    (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8 hnc)
   obtain ⟨-, rec2, rec3⟩ := id (hrec psz logZ)
   obtain ⟨bar2, hb2, runs⟩ := SameArgs.pair_barrier_runs hpb
   rw [hbz] at hb2

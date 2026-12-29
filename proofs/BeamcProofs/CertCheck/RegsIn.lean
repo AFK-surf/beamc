@@ -419,10 +419,12 @@ theorem ks_loop0 (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} {ws :
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y hs hb
     dsimp only at hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -433,18 +435,20 @@ theorem ks_loop0 (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} {ws :
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb; okc hb
         exact hs
-    · okc hb
+    · rw [if_neg hlt] at hb; okc hb
       exact hs
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' hs hb
     dsimp only at hs
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := sidx_ok _ _ _ hw
         rw [hwe] at hb1
@@ -479,8 +483,8 @@ theorem ks_loop0 (P : Nat → Prop) (R : Reads) {ar : Arena} {st : MState} {ws :
                   okc hb1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         exact s0
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
 
 /-- **Loop 1 of `apply_writes` adds only the registers the writes name.** -/
 theorem loop1_keys {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
@@ -543,8 +547,8 @@ theorem loop1_keys {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.
           have e := Result.ok_injective hs3
           subst e
           exact ⟨hh, hk⟩
-      · okc hb
-    · okc hb
+      · exact absurd (Result.ok_injective hb) (by simp)
+    · exact absurd (Result.ok_injective hb) (by simp)
 
 /-- The writes name only registers satisfying `P`. -/
 def WritesIn (P : Nat → Prop) (ws : Slice SegWrite) : Prop :=
@@ -764,8 +768,8 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
       alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, -, h⟩ :=
     (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
@@ -774,17 +778,18 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have k0 := ks_gcLoop0 P R h0
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
   obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   unfold certcheck_mach.gc_filter_facts at hf
   obtain ⟨G, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨T, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  obtain ⟨C, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
   have e2 : (ar3.nodes.val <+: ar2.nodes.val ∧ (ar3.overflow = true → ar2.overflow = true)) ∧
-      ∃ Mv2, st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv2, past := Pa } := by
+      ∃ Mv2, st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv2, past := Pa } := by
     split at h
     · obtain ⟨⟨ar4, st4, c4⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨fg4, ⟨Mv2, -, -, rfl, -, -, -, -⟩, -⟩ :=
@@ -798,7 +803,7 @@ theorem ks_gcBoundary (P : Nat → Prop) (R : Reads) {ar ar2 : Arena} {st st2 : 
       obtain ⟨-, rfl, rfl⟩ := e
       exact ⟨⟨List.prefix_refl _, id⟩, Mv, rfl⟩
   obtain ⟨g34, Mv2, rfl⟩ := e2
-  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv2, past := Pa } q y →
+  have keys : ∀ q y, RegHolds { st1 with regs := v8, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv2, past := Pa } q y →
       ∃ y', RegHolds st1 q y' := by
     intro q y hq
     obtain ⟨e, he, h1, -⟩ := hq

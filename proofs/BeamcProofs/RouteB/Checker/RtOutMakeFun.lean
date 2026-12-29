@@ -263,7 +263,9 @@ function, that its result is a term, and that the first x registers represent th
 theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : MoveStat P g)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {n0 : U32} (hop : cl.op = .CallRt .MakeFun n0) {o : mach_verify.segprod.Op} (hr : cl.r = .Ok o) {f n : U32}
-    {target : FunRef} (M : MakeFunSite P mabi g cl o f n target) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0) :
+    {target : FunRef} (M : MakeFunSite P mabi g cl o f n target) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
       (σ1 : State World) (tr1 : Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (dst : BeamcCore.Opt.ssa.ValId)
       (free : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vs : List FullVal),
@@ -317,7 +319,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
         rw [hopE.trans six]
         unfold mach_verify.segprod.B_MUL
         decide) H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
@@ -501,7 +503,10 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   obtain ⟨eA, eP, -, -, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
   obtain ⟨hlt, hin', -, -⟩ := macro_at r hop he
-  have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
+  have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   have ops : CallOp cl.op := .inl ⟨.MakeFun, n0, hcop, .inr trivial⟩
   -- the row
@@ -529,7 +534,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   obtain ⟨-, _, _, _, _, _, hr⟩ := hands_barrier H.call (F.table.noErr ci0 H.hs) ops
   obtain ⟨f, n, target, M⟩ := MF g hg ci0 _ cl H.call n0 _ hcop hr
   obtain ⟨a, immB, xs, ro, σ1', tr1', b, kb, sb, dst, free, vs, ha, BS, run', stop', md, safe, hb, hins, pcs, ty, hstep,
-    reads, -, same⟩ := makeFun_pair R0 S hg G H hcop hr M al8
+    reads, -, same⟩ := makeFun_pair R0 S hg G H hcop hr M al8 hnc
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe pcs hstep reads
   have same : ArgsRepr (heapView P.arch P.prog (movePc (R.T.st k.1) cl.pos.val))
@@ -590,7 +595,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
             (R.T.st k'.1).m.regs P.arch.retReg := by
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
-      makeFun_pair R0 S hg G H hcop hr M al8
+      makeFun_pair R0 S hg G H hcop hr M al8 hnc
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
       (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (.inl ⟨_, hv⟩) resTy
     refine ⟨T, fun bar hbar => ?_⟩

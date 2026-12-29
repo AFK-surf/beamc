@@ -203,7 +203,9 @@ def FunSrc (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g
 operands the call's words. -/
 theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : MoveStat P g)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    {n : U32} (hop : cl.op = .CallRt .ApplyFun n) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0) :
+    {n : U32} (hop : cl.op = .CallRt .ApplyFun n) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (a : SymStep) (op0 : U32) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
       (ro : alloc.vec.Vec opt_verify.seg.Loc) (a2 : U8) (k : U64) (σ1 : State World) (tr1 : Trace) (vf : FullVal)
       (vs : List FullVal),
@@ -252,7 +254,7 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
           (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
              mach_verify.segprod.B_MUL]
            decide)) H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := funWord P.arch mabi σt)
       (fun coh e1 e2 => fun_words S.call.xr S.call.hoff hx (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx)
@@ -499,10 +501,13 @@ theorem fun_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j hinj (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, a2, nr, σ1', tr1', vf, vs, -, -, run', stop', md, safe, src, -, h2, hk2, h16, rf, same⟩ :=
-    fun_pair R0 S hg G H hcop al8
+    fun_pair R0 S hg G H hcop al8 hnc
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe src
   have len : nr.val = vs.length := by
@@ -580,10 +585,13 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       cases h
   have hereS := X.here
   have md := X.md
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8 hnc
   have free : σ1.frame.caught = none := by
     have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.term_at fRow.code fRow.hb
@@ -818,7 +826,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        fun_pair R0 S hg G H hcop al8
+        fun_pair R0 S hg G H hcop al8 hnc
       exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br
@@ -968,10 +976,13 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, j, sb, dst, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
   have hereS := X.here
   have md := X.md
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8 hnc
   have free : σ1.frame.caught = none := by
     have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
@@ -1206,7 +1217,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        fun_pair R0 S hg G H hcop al8
+        fun_pair R0 S hg G H hcop al8 hnc
       exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg
@@ -1344,7 +1355,10 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
     have := hret.2.2.2.2.2 (kr - 1) (by omega) m hm
     omega
   have hin : InLen R.T.len k.1 := hin'.le (by omega)
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have cbV : CallContract.CallBack P.arch abiReal P.prog row (movePc (R.T.st k.1) cl.pos.val)
       (movePc (R.T.st kr) (cl.pos.val + 1)) :=
     CallTrans.callBack_trans S.ret.row (t := movePc (R.T.st k.1) cl.pos.val) (b := t3) (c := R.T.st kr) ent top cb1
@@ -1363,7 +1377,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-      fun_pair R0 S hg G H hcop al8
+      fun_pair R0 S hg G H hcop al8 hnc
     have hs := H.hs
     have I := F.table.inv ci hs
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
@@ -1461,7 +1475,10 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
   obtain ⟨vf, vs, X⟩ := fun_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, jj, sb, dst, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
   have hereS := X.here
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
   rw [hr] at e
@@ -1598,7 +1615,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS cb1 sl lims3
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
-    obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -⟩ := fun_pair R0 S hg G H hcop al8
+    obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -⟩ := fun_pair R0 S hg G H hcop al8 hnc
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
       fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)

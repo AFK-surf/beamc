@@ -44,8 +44,10 @@ theorem heapView_in_mem {W : Type} {arch : MachEv.Arch} {prog : MachEv.Prog} {s 
   intro a x hx
   simp only [MachEv.heapView] at hx
   split at hx
-  · exact hx
-  · exact hoff a x hx
+  · cases hx
+  · split at hx
+    · exact hx
+    · exact hoff a x hx
 
 /-- **`ViewMem` where an epoch opens**: the view is at most the opening state's `heapView`
 (VIEW-PIN) and the epoch's entry memory is that state's memory. -/

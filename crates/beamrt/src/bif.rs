@@ -546,8 +546,12 @@ macro_rules! type_test {
     };
 }
 type_test!(b_is_atom, is_atom);
-type_test!(b_is_binary, is_binary);
-type_test!(b_is_bitstring, is_bitstring);
+fn b_is_binary(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(a[0].is_binary() && !a[0].is_match_ctx()))
+}
+fn b_is_bitstring(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(a[0].is_bitstring() && !a[0].is_match_ctx()))
+}
 type_test!(b_is_boolean, is_boolean);
 type_test!(b_is_float, is_float);
 type_test!(b_is_function, is_fun);

@@ -274,7 +274,9 @@ variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sig
 and that the second and third C arguments represent the destination and the message it reads. -/
 theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : MoveStat P g)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
-    {n0 : U32} (hop : cl.op = .CallRt .Send n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0) :
+    {n0 : U32} (hop : cl.op = .CallRt .Send n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
       (σ1 : State World) (tr1 : Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (dst pid msg : BeamcCore.Opt.ssa.ValId) (reds : Bool) (vd vm : FullVal),
@@ -321,7 +323,7 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
         rw [hopE.trans four]
         unfold mach_verify.segprod.B_MUL
         decide) H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
@@ -504,7 +506,10 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
   obtain ⟨hlt, hin', -, -⟩ := macro_at r hop he
   have hin : InLen R.T.len k.1 := hin'.le (Nat.le_of_lt hlt)
-  have al8 := (r.mem k.1 hin).al8
+  have hm := r.mem k.1 hin
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   have ops : CallOp cl.op := .inl ⟨.Send, n0, hcop, .inl rfl⟩
   -- the row
@@ -530,7 +535,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', b, kb, sb, dst, opid, omsg, reds, vd, vm, ha, BS, run', stop', md, safe, hb, hins, pcs,
-    ty, hstep, reads, -, hd, hm⟩ := send_pair R0 S hg G H hcop al8
+    ty, hstep, reads, -, hd, hm⟩ := send_pair R0 S hg G H hcop al8 hnc
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe pcs hstep reads
   have hd : FullRepr (heapView P.arch P.prog (movePc (R.T.st k.1) cl.pos.val))
@@ -685,7 +690,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (R.T.st k'.1).m.regs P.arch.retReg := by
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
-      send_pair R0 S hg G H hcop al8
+      send_pair R0 S hg G H hcop al8 hnc
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
       (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy
     refine ⟨T, fun bar hbar => ?_⟩

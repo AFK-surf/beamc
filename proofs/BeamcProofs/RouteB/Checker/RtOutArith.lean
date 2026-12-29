@@ -939,6 +939,8 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
       Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
     (hreg : X.abi.heap_reg ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
     {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE)
@@ -965,7 +967,7 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
   have hrRes : r ∈ res.val := by
     rw [← hresEq]; rw [← hbarEq] at hr; exact hr
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, -, -, -, -, -, -, -, -⟩ :=
-    BeamcProofs.CertCheck.BifVals.pair_at R gcG hA ht hpc hsg hi hte coh zin mvi al src fa nnv lk lf stat hreg al8
+    BeamcProofs.CertCheck.BifVals.pair_at R gcG hA ht hpc hsg hi hte coh zin mvi al src fa nnv lk lf stat hreg al8 hnc
       hres nn words hs
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
@@ -1681,7 +1683,10 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             hTgtPc
         have uq2 := (BeamcProofs.RouteB.Checker.EmptyWire.facts_at hA ct hlT hT1 rfl).2
         have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT1 (.inl rfl) fa2').1
-        have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
+        have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
+        have al8 := hm.al8
+        have hnoctx : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+            (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
         have memOpen : (P.ma g k0 pi ar0 w0).Opens st2.epoch.val (R.T.st k'.1).m.mem
             (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
           obtain ⟨h1, h2, -⟩ := epo trav' hA ht' hT1 hy' rfl (by
@@ -1713,7 +1718,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           exact hTgtPc
         · -- MovedCross
           exact movedCross_ncbar CutStepGlue.gcGrows hA ct hlT ht' hpc hsg al0 hi' hte' fa2' hstp hkA hnc
-            F.call.lk F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact al8)
+            F.call.lk F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact al8) (by rw [eA]; exact hnoctx)
         · -- BarTgt
           intro Zn vn npin vo coh zi
           have hca_eq : (R.T.st k'.1).proc.ctxAddr = (R.T.st k.1).proc.ctxAddr := cb.ctxAddr
@@ -1940,7 +1945,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             rw [seenA] at coh0
             exact arith_resTy R0 CutStepGlue.gcGrows hA ht' hpc hsg (F.fwd ci' hsg) ct hi' hte'
               (by obtain ⟨e, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args hi' ha' hkA; rw [e]; exact .inl hia) coh0 zi0 mvi0.1 al0 srcP faAr' fa2' nnv
-              F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hresR
+              F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnoctx) hresR
               (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
               wordsR
           obtain ⟨fz, hcoh', hfz⟩ := coh_barrier_nc CutStepGlue.gcGrows hA ct hlT ht' hpc hsg hi' hte' fa2' uq2 sia2 hstp hkA hnc hspA
@@ -1968,8 +1973,10 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             rw [hm'_eq]; rw [eA, eP] at hst
             unfold heapView at hst; dsimp only at hst
             split at hst
-            · exact hst
-            · exact M'.omem a' x' hst⟩, zin'⟩
+            · cases hst
+            · split at hst
+              · exact hst
+              · exact M'.omem a' x' hst⟩, zin'⟩
         · -- ret value held
           intro bar hbar r' hr'
           have hcret_val : (UScalar.cast .U32 cl.pB.ri.cret).val = P.arch.retReg := by
@@ -2148,7 +2155,10 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
     cases hc
   have F := S.fn g body.1
   have Fa := S.facts g body.1
-  have al8 : ((τ.st n).m.regs P.arch.heapReg).toNat % 8 = 0 := (memHere_run b n hin (so.mem n hin)).al8
+  have hm := memHere_run b n hin (so.mem n hin)
+  have al8 : ((τ.st n).m.regs P.arch.heapReg).toNat % 8 = 0 := hm.al8
+  have hnc : ∀ a, (τ.st n).proc.youngLo.toNat ≤ a → a + 8 ≤ ((τ.st n).m.regs P.arch.heapReg).toNat →
+      (τ.st n).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g body.1
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := body
   obtain ⟨_, _, _, -, -, ⟨hctx, -⟩, -, -, -, tp⟩ := id hb
@@ -2267,7 +2277,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
     -, -, fin⟩ :=
     BeamcProofs.CertCheck.BifVals.pair_at (Reads.ofState (τ.st n).m) CutStepGlue.gcGrows hA ht hpc hs hi hte
-      coh zin mvi al src fa nnv F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8)
+      coh zin mvi al src fa nnv F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc)
       hres nn words hs0
   have S1 := F.call.stat Es envT hlit hnames
   have ns := BeamcProofs.SsaSym.Ext.safeFrom_now at1.safe

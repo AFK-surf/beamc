@@ -77,7 +77,7 @@ structure EntryAbi (X : CutCtx World) : Prop where
 machine's zones, for an environment pinned at the boot SP and `ctx`. -/
 def EntryRegions (X : CutCtx World) (s0 : BeamcProofs.Sim.MachEv.State World) (sp ctx : BitVec 64) : Prop :=
   ∀ (E : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState),
-    E.spEntry = sp → E.ctx = ctx → st.room = 0#i64 → st.tags.val = [] →
+    E.spEntry = sp → E.ctx = ctx → st.room = 0#i64 → st.tags.val = [] → st.ctx_slots.val = [] →
     st.stack_lo = X.abi.stack_lo → st.stack_hi = X.abi.stack_hi →
     ∃ Zn, BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st ∧ BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog s0 Zn
 
@@ -89,14 +89,14 @@ theorem entryRegions_real {X : CutCtx World} {f : Nat} {s0 : BeamcProofs.Sim.Mac
     (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
     (hra : X.arch.raPush ≤ 8) (hm : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) :
     EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr := by
-  intro E ρ st hsp hctx hroom htags hlo hhi'
+  intro E ρ st hsp hctx hroom htags hcs hlo hhi'
   have hyh : s0.proc.youngLo.toNat ≤ (s0.m.regs X.arch.heapReg).toNat := by
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, sep⟩ := init.entry
     exact sep.2.2.2.1
   rw [hm]
   exact BeamcProofs.CertCheck.ZonesIn.entry_regionFacts_zonesIn init hyh
     init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.1 (le_refl _) hsp hctx
-    hroom htags (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra
+    hroom htags hcs (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra
 
 /-- **`EntryRegions` wherever a function is entered** on the real ABI: a call or a tail call enters it with callers
 below, so not at an `Init`; the machine's own zones there. -/
@@ -111,11 +111,11 @@ theorem entryRegions_at {X : CutCtx World} {s0 : BeamcProofs.Sim.MachEv.State Wo
     (hlo0 : 0 ≤ X.abi.stack_lo.val) (hhi : X.abi.stack_hi.val ≤ X.arch.raPush)
     (hra : X.arch.raPush ≤ 8) (hm : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) :
     EntryRegions X s0 (s0.m.regs X.arch.spReg) s0.proc.ctxAddr := by
-  intro E ρ st hsp hctx hroom htags hlo hhi'
+  intro E ρ st hsp hctx hroom htags hcs hlo hhi'
   rw [hm]
   refine ⟨BeamcProofs.CertCheck.ZonesOf.zonesOf X.arch BeamcProofs.Sim.F0.AbiWitness.abiReal X.prog s0 sep osep
       (s0.m.regs X.arch.heapReg).toNat sep.2.2.2.1 sep.1,
-    BeamcProofs.CertCheck.BootRegion.entry_regionFacts_at hsptop hguard hlimsp sep ?_ ?_ hsp hctx hroom htags
+    BeamcProofs.CertCheck.BootRegion.entry_regionFacts_at hsptop hguard hlimsp sep ?_ ?_ hsp hctx hroom htags hcs
       (by rw [hlo]; exact hlo0) (by rw [hhi']; exact hhi) hra,
     ⟨BeamcProofs.CertCheck.ZonesIn.zonesIn_zonesOf, fun _ _ h =>
       BeamcProofs.CertCheck.ZonesIn.heapView_heapZ (abi := BeamcProofs.Sim.F0.AbiWitness.abiReal) (le_refl _) h⟩⟩
@@ -230,7 +230,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
-  exact hrg _ _ st rfl rfl es.room es.tags hlo hhi
+  exact hrg _ _ st rfl rfl es.room es.tags es.ctx_slots hlo hhi
 
 /-! ## Arguments past the argument registers (BOOT-ARGS-CTXWORDS, step 1: the statements)
 
@@ -468,7 +468,7 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
-  exact hrg _ _ st rfl rfl es.room es.tags hlo hhi
+  exact hrg _ _ st rfl rfl es.room es.tags es.ctx_slots hlo hhi
 
 /-- **The entry cut's contract at the boot state** (rule 12, the per-function core of
 `bootAt_cut_ctx`, independent of the walk trace): the entry cut `e` (block 0, tgt position 0) has its

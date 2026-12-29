@@ -888,20 +888,26 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
     unfold heapView
     congr 1
     funext a
-    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
+    change (if ms1.proc.ctxAddrs a = true then none
+      else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
         Memory.words (yieldRet t).mem a else _) =
-      (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
+      (if ms1.proc.ctxAddrs a = true then none
+      else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
         Memory.words ms1.m.mem a else _)
     rw [heap13]
-    split_ifs with hyy
-    · have h13 := (ms1.m.regs 13).isLt
-      have hhl := sep.1
-      have hsep2 := sep.2.1
-      change (ms1.m.regs 13).toNat ≤ _ at hhl
-      rw [memY, hmem]
-      apply words_ret_write h8 (by omega)
-      rcases hsep2 with hs | hs <;> omega
-    · rfl
+    by_cases hca : ms1.proc.ctxAddrs a = true
+    · simp [hca]
+    · simp only [hca, ↓reduceIte]
+      by_cases hyy : ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat
+      · rw [if_pos hyy, if_pos hyy]
+        have h13 := (ms1.m.regs 13).isLt
+        have hhl := sep.1
+        have hsep2 := sep.2.1
+        change (ms1.m.regs 13).toNat ≤ _ at hhl
+        rw [memY, hmem]
+        apply words_ret_write h8 (by omega)
+        rcases hsep2 with hs | hs <;> omega
+      · rw [if_neg hyy, if_neg hyy]
   -- the roots read the same words
   have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0 (osBodyWrites []),
       s'.read l = ms1.read l := by
@@ -1301,26 +1307,36 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
   -- the heap view only grows: the young words below `H` stay, the result's words are added
   have hle : (heapView Arch.x86 prog ms1).Le (heapView Arch.x86 prog s') := by
     refine ⟨fun a x hx => ?_, fun a bs hb' => ⟨bs, hb', List.prefix_refl _⟩, rfl⟩
-    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
+    change (if ms1.proc.ctxAddrs a = true then none
+      else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
         Memory.words ms1.m.mem a else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x at hx
-    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
+    change (if ms1.proc.ctxAddrs a = true then none
+      else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
         Memory.words (popRet xr t (gmiOut v0)).mem a
       else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x
     rw [hH] at hx
     rw [heap13]
-    split_ifs at hx with hy
-    · rw [if_pos ⟨hy.1, by omega⟩]
-      have h13 := H.isLt
-      rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
-        rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;> omega⟩),
-        allocMem_words _ (by omega) hbH (by rw [t13]; omega), hmem,
-        words_ret_write h8 (by omega) (by rcases sep.2.1 with hs | hs <;> omega)]
-      exact hx
-    · have notY : ¬ (ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (heapAfter t (gmiOut v0)).toNat) := by
-        rintro ⟨y1, y2⟩
-        obtain ⟨-, w2, -, -⟩ := offSep a (by rw [hx]; rfl)
-        rcases w2 with w2 | w2 <;> omega
-      rw [if_neg notY]; exact hx
+    by_cases hca : ms1.proc.ctxAddrs a = true
+    · simp [hca] at hx
+    · have hcaf : ms1.proc.ctxAddrs a = false := by cases h : ms1.proc.ctxAddrs a <;> simp_all
+      simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at hx ⊢
+      by_cases hy : ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ H.toNat
+      · rw [if_pos hy] at hx
+        have hy' : ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (heapAfter t (gmiOut v0)).toNat :=
+          ⟨hy.1, by omega⟩
+        rw [if_pos hy']
+        have h13 := H.isLt
+        rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
+          rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;> omega⟩),
+          allocMem_words _ (by omega) hbH (by rw [t13]; omega), hmem,
+          words_ret_write h8 (by omega) (by rcases sep.2.1 with hs | hs <;> omega)]
+        exact hx
+      · rw [if_neg hy] at hx
+        have notY : ¬ (ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (heapAfter t (gmiOut v0)).toNat) := by
+          rintro ⟨y1, y2⟩
+          obtain ⟨-, w2, -, -⟩ := offSep a (by rw [hx]; rfl)
+          rcases w2 with w2 | w2 <;> omega
+        rw [if_neg notY]; exact hx
   -- the roots read the same words
   -- the packed arity is 1 (`IsGmi`): the row's `liveX`
   have liveX1 : ((unpackMfa (Arch.x86.arg ms1.m 1)).map (·.2.2)).getD 0 = 1 := by
@@ -1501,9 +1517,13 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
                 (by rw [F0.NestedResult.gmiCells_length]; omega)
               refine wordsAt_congr (fun i hi => ?_) w
               rw [F0.NestedResult.gmiCells_length] at hi
-              change (if ms1.proc.youngLo.toNat ≤ H.toNat + 8 * i ∧
-                  H.toNat + 8 * i + 8 ≤ (s'.m.regs 13).toNat then
-                Memory.words (popRet xr t (gmiOut v0)).mem (H.toNat + 8 * i) else _) = _
+              change (if ms1.proc.ctxAddrs (H.toNat + 8 * i) = true then none
+                else if ms1.proc.youngLo.toNat ≤ H.toNat + 8 * i ∧
+                    H.toNat + 8 * i + 8 ≤ (s'.m.regs 13).toNat then
+                  Memory.words (popRet xr t (gmiOut v0)).mem (H.toNat + 8 * i) else _) = _
+              have hnca : ms1.proc.ctxAddrs (H.toNat + 8 * i) = false :=
+                sep.2.2.2.2.2 (H.toNat + 8 * i) (by omega) (by omega)
+              rw [if_neg (by rw [hnca]; decide)]
               rw [if_pos ⟨by omega, by rw [h13']; omega⟩, memPop,
                 ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
                   rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;>

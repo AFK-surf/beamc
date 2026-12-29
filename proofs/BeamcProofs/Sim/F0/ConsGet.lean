@@ -72,8 +72,10 @@ theorem heapView_words {arch : Arch} {prog : Prog} {s : MachEv.State W} (inMem :
   unfold heapView at h
   dsimp only at h
   split at h
-  · exact h
-  · exact inMem a x h
+  · cases h
+  · split at h
+    · exact h
+    · exact inMem a x h
 
 /-- The machine word at a stable address. -/
 theorem read64_of_words {m : Memory} {a : Nat} {x : UInt64} (h : Memory.words m a = some x) :

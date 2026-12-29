@@ -495,7 +495,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
   obtain ⟨hlt, hin', -, -⟩ := macro_at r hop he
-  have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
+  have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
+  have al8 := hm.al8
+  have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
+      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   -- the row
   obtain ⟨coll, next, sem⟩ : (P.tbl.row (.rt .Prim)).collects = true ∧
@@ -523,7 +526,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, code, nr, n, immB, xs, ro, σ1', tr1', b', kb', sb', ds', pop', us', ha, B, run', stop', safe, Q', -, hcase,
-    -⟩ := prim_pair R0 S hg H hcop al8
+    -⟩ := prim_pair R0 S hg H hcop al8 hnc
   -- the homes hold the entry words, before the row and after it
   have nr16 : nr.val ≤ 16 := by
     rcases B.row with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> first | decide | simp | scalar_tac
@@ -668,7 +671,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           σ' := by
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a2, code2, nr2, n2, imm2, xs2, ro2, _, _, _, _, _, _, _, _, ha2, B2, -, -, -, -, -, -, resTy, nmd⟩ :=
-      prim_pair R0 S hg H hcop al8
+      prim_pair R0 S hg H hcop al8 hnc
     obtain rfl := code_same B B2
     obtain rfl := three_results B2
     obtain ⟨T, seenB⟩ := prim_tgt R0 S r x86 hg G BF hmf frame epo pwo H hcop named ha2 B2 (Nat.le_of_lt hlt) hin' trav'

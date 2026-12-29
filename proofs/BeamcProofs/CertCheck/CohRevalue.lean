@@ -43,7 +43,7 @@ theorem CohAtP.revalue {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zo
       pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add, pv.sub, pv.band,
       pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp, pv.loadNarrow⟩, hc.fv,
       ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
-      ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term⟩⟩, opq,
+      ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term, hc.region.no_cursor⟩⟩, opq,
     fun x hx => RL.and (cv x hx) (cov x hx), lt, fun p hp => RL.and (ll p hp) (lrl p hp), vw, ci, ecm,
     ema, rfl, pn, keep E hp⟩
   obtain ⟨t, v, h1, h2⟩ := pv.value i hl.1 hiv

@@ -317,7 +317,7 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
   · intro h0
     exact absurd h0 (by decide)
   have out' := out
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, hep, -⟩ :=
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, -, hep, -⟩ :=
     out'
   have step := ch.1
   have homes1 : HomesStable ar1 st1 :=

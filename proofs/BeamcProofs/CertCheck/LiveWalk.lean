@@ -357,10 +357,12 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
   case done =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨hs, hc, -, -, hk1, hk2⟩ hb
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -371,18 +373,20 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb; okc hb
         exact ⟨hs, hc, hk1, hk2⟩
-    · okc hb
+    · rw [if_neg hlt] at hb; okc hb
       exact ⟨hs, hc, hk1, hk2⟩
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hs, hc, hlv, hla, hk1, hk2⟩ hb
     dsimp only at hs hc hlv hla hk1 hk2
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
         rw [hwe] at hb1
@@ -448,8 +452,8 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
             have e := Option.some.inj hwk
             subst e
             exact ra an wd hl
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
 
 /-- **An accepted `apply_writes` keeps the cover**: the new registers, flags and memory writes are
 the writes' values and addresses (substitutions' results or clobbers' `Fresh`). -/

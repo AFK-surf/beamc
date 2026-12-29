@@ -119,7 +119,9 @@ variable {X : CutCtx World} {c : Nat} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.s
 /-- `arith_start` at an accepted run of the step, at any valuation the invariant has there. -/
 theorem start_at (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
     (hlt : i + 1 < tr.length) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
@@ -156,7 +158,7 @@ theorem start_at (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   have nn' : ∀ j (hj : j < args.val.length), args.val[j] ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE :=
     fun j hj h => nn j hj (hNone ▸ h)
   exact arith_start R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte ia coh zin mvi al src fa fa2
-    (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 pfB nnv S.lk S.lf S.stat hreg' al8 hres nn' words rep hs
+    (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 pfB nnv S.lk S.lf S.stat hreg' al8 hnc hres nn' words rep hs
 
 end At
 
@@ -172,7 +174,9 @@ variable {X : CutCtx World} {paths : List CPath} {p : CPath} {c : Nat} {π : Nat
 /-- One path of the step, at its start. -/
 theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -194,13 +198,15 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   exact ⟨pi, ci, ar0, w0, psT, ps', st2, npin, vn, _, arS0, psS0, wS0,
-    start_at R0 gcG S hreg al8 hA ct hlt' ht hpc hsg hb hi hte fa2
+    start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hsg hb hi hte fa2
       (reads pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ht hi) coh zin mvi al src hs⟩
 
 /-- **The source holds no exception at an arithmetic call**, its frame being at a point `CaughtPos` allows. -/
 theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -209,14 +215,16 @@ theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs) : σs.frame.caught = none := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, free, -⟩ :=
-    arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
+    arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
   exact free pos
 
 /-- **The operation raises**: the source runs silently to the row of a path, and its step there ends the run with the
 operation's exception, no handler being above it. -/
 theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -227,14 +235,16 @@ theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom X.runtime X.code σ1 [] e σ1 := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, -, bad, -⟩ :=
-    arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
+    arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
   exact ⟨σ1, tr1, run, er, pk, bad e he (pk.handlers nh)⟩
 
 /-- **The operation gives a value**: the source moves to the first state past a path's row, by at least one step, and
 every accepted run's event premises hold there. -/
 theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -271,7 +281,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   obtain ⟨σs', ⟨tr1, plus, er, pk⟩, common⟩ := next_common (P := Quiet X.f X.base X.m) (runtime := X.runtime)
     (code := X.code) nh nc (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, -, good⟩ :=
-        arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
+        arith_first R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads
       obtain ⟨σ', next, pk', -⟩ := good v hv
       exact ⟨σ', inG run er pk q next pk'⟩)
   refine ⟨σs', tr1, plus, er, pk, ?_⟩
@@ -290,7 +300,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     replace src := srcPart_of_stop R0 ht hpc hs hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
     obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs0, -⟩ := src_walk_of_accepted hA
     obtain ⟨_, _, -, -, -, -, nl, -⟩ :=
-      start_at R0 gcG S hreg al8 hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
+      start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
     rw [hbars, List.length_append, List.length_singleton]
     exact nl
   refine
@@ -308,7 +318,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   intro Zn vn npin fz coh zin mvi al pp src
   refine .inl fun arS0 psS0 wS0 hs0 => .inl ?_
   obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
-    start_at R0 gcG S hreg al8 hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
+    start_at R0 gcG S hreg al8 hnc hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
   obtain ⟨σ', next, pk', land⟩ := good v hv
   exact land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
     (common σ' (inG run er2 pk2 q next pk'))
@@ -317,7 +327,9 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
 no path is past a tail call. -/
 theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -332,7 +344,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
       ProcKeep σs σs' ∧ LeftNone X c (push π i (p.choice i)) (i + 1) ∧
       Inv X entryCsr' pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs' σt' := by
   obtain ⟨σs', tr1, plus, er, pk, evt⟩ :=
-    arith_move R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads nh nc hv runs
+    arith_move R0 gcG S hreg al8 hnc hP acc hp hext hlt hsrc hI reads nh nc hv runs
   have no : ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]

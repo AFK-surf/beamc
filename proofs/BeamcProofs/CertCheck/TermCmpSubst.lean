@@ -343,10 +343,12 @@ theorem cmp_loop0 (R : Reads)
   case done =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨-, -, hk1⟩ hb
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -357,18 +359,20 @@ theorem cmp_loop0 (R : Reads)
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         okc hb
-      · okc hb
+      · rw [if_neg hok] at hb; okc hb
         exact hk1
-    · okc hb
+    · rw [if_neg hlt] at hb; okc hb
       exact hk1
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hs, hlv, hk1⟩ hb
     dsimp only at hs hlv hk1
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
         clear hb
         obtain ⟨hiw, hwe⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
         rw [hwe] at hb1
@@ -415,8 +419,8 @@ theorem cmp_loop0 (R : Reads)
             have e := Option.some.inj hwk
             subst e
             exact cmpSub_mono mono ss2.1 (subst_cmp mono reb (writeVal_subst hv hn hf) hne)
-      · okc hb
-    · okc hb
+      · rw [if_neg hok] at hb; okc hb
+    · rw [if_neg hlt] at hb; okc hb
 
 end
 

@@ -24,6 +24,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.ApplyGc (RegOK Held RootHeld FreshGrow ubS filter_tags filter_terms filter_sizes
+  filter_ctx_slots
   loop2_spec)
 open BeamcProofs.CertCheck.ApplyGcMem
 
@@ -195,12 +196,13 @@ theorem record_moved_spec {st1 st st' : MState} {c : certcheck_mach.Past} {roots
 def gcState (st1 : MState) (v : alloc.vec.Vec (U32 × U32))
     (carry : alloc.vec.Vec (U32 × U8 × U32)) (ep : U32) (er : alloc.vec.Vec (U32 × U32))
     (T : alloc.vec.Vec U32) (G : alloc.vec.Vec (U32 × U64)) (Z : alloc.vec.Vec (U32 × I64))
-    (Mv : alloc.vec.Vec (U32 × U32 × U32)) (Pa : alloc.vec.Vec certcheck_mach.Past) : MState :=
+    (Mv : alloc.vec.Vec (U32 × U32 × U32)) (Pa : alloc.vec.Vec certcheck_mach.Past)
+    (C : alloc.vec.Vec U32 := st1.ctx_slots) : MState :=
   { regs := v, flags := ssa_sym.sym.NONE, mem := carry, epoch := ep, epoch_regs := er,
     stack_lo := st1.stack_lo, stack_hi := st1.stack_hi, terms := T, unboxed := st1.unboxed,
     raw := st1.raw, tags := G, sizes := Z, heap_reg := st1.heap_reg, heap0 := ssa_sym.sym.NONE, room := 0#i64,
     csr_homes := st1.csr_homes, mem_facts := alloc.vec.Vec.len carry,
-    moved := Mv, past := Pa }
+    moved := Mv, past := Pa, ctx_slots := C }
 
 variable {lits : certcheck_word.Lits}
 
@@ -276,7 +278,7 @@ def Loop2Out (ar1 : Arena) (st1 : MState) (roots saved : Slice Loc) (en : Bool)
     (carry : alloc.vec.Vec (U32 × U8 × U32) := alloc.vec.Vec.new _) (okb : Bool := true) : Prop :=
   ∃ ar3, certcheck_mach.gc_boundary_loop2 ar1 st1.regs st1.flags st1.mem st1.epoch st1.epoch_regs
     st1.stack_lo st1.stack_hi st1.terms st1.unboxed st1.raw st1.tags st1.sizes st1.heap_reg st1.heap0
-    st1.room st1.csr_homes st1.mem_facts st1.moved st1.past roots saved en st1.epoch 0#usize = ok (ar3, v) ∧
+    st1.room st1.csr_homes st1.mem_facts st1.moved st1.past st1.ctx_slots roots saved en st1.epoch 0#usize = ok (ar3, v) ∧
     FreshGrow ar3 ar2 ∧
     (okb = true → ar2.overflow = false →
       (∀ e ∈ carry.val, ar1.nodes.val.length ≤ e.2.2.val → ar3.nodes.val.length ≤ e.2.2.val) ∧
@@ -292,14 +294,14 @@ register read). `saved` is `with_csrs kept`. -/
 def GcOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots kept : Slice Loc) (room : U32) (en : Bool) (saved : Slice Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st2 : MState) (arF : Arena) (stF : MState) : Prop :=
-  ∃ sv carry v ep er T G Z Mv Pa,
+  ∃ sv carry v ep er T G Z Mv Pa C,
     (certcheck_mach.with_csrs kept = ok sv ∧
       -- the base keeps the walk's cover for any predicate (`PendFree` at the base), and `Below`
       ∀ L : Nat → Prop, (ar.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar, st)) →
         BeamcProofs.CertCheck.LiveWalk.Cov L ar st →
         (ar1.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar1, st1)) ∧
           BeamcProofs.CertCheck.LiveWalk.Cov L ar1 st1) ∧ saved = alloc.vec.Vec.deref sv ∧
-    st2 = gcState st1 v carry ep er T G Z Mv Pa ∧
+    st2 = gcState st1 v carry ep er T G Z Mv Pa C ∧
     -- the register loop (it pins the registers), and what is recorded of the closed epoch
     (Loop2Out ar1 st1 roots saved en ar2 v carry true ∧
       Recorded st1 v.val roots Mv Pa (SlotNameOf R ar1 st1 roots carry.val)) ∧
@@ -313,6 +315,7 @@ def GcOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1) ∧
     (∀ e ∈ T.val, e ∈ st1.terms.val ∧ RootHeld ar2 roots v.val carry.val e) ∧
     (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ RootHeld ar2 roots v.val carry.val e.1) ∧
+    (∀ e ∈ C.val, e ∈ st1.ctx_slots.val ∧ RootHeld ar2 roots v.val carry.val e) ∧
     er.val = v.val ∧ ep.val = st1.epoch.val + 1 ∧
     ((arF = ar2 ∧ stF = st2) ∨
       ((st1.heap_reg != ssa_sym.sym.NONE) = true ∧ room > 0#u32 ∧
@@ -357,8 +360,8 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
       alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   try simp only [bind_ok] at hg
-  obtain ⟨⟨ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, hg⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
+  obtain ⟨⟨ar2, v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, hg⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   obtain ⟨carry2, hcx, hg⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp hg
   obtain ⟨cl, hcl, hg⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp hg
   obtain ⟨old, hold, hg⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp hg
@@ -380,7 +383,7 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
   subst e1 e2 e3
   have l0 := fun lits : certcheck_word.Lits => loop0_spec (lits := lits) R (memLocs_spec hrs) h0
   obtain ⟨ch0, hcar0, hunc0⟩ := l0 ⟨alloc.vec.Vec.new _⟩
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
     loop1_spec R h1
   have hep1 : st1.epoch = st.epoch := ch0.1.2.2.2.2.1
   have hub1 : st1.unboxed = st.unboxed := Step.unboxed ch0.1
@@ -428,9 +431,11 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
   obtain ⟨G, hG, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨T, hT, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨Z, hZ, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  obtain ⟨C, hC, hf⟩ := (bind_eq_ok _ _ _).mp hf
   have fG := filter_tags hG (by simp)
   have fT := filter_terms hT (by simp)
   have fZ := filter_sizes hZ (by simp)
+  have fC := filter_ctx_slots hC (by simp)
   okc hf
   obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) hrm (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl
   have recd2 : Recorded st1 v8.val roots Mv2 Pa (SlotNameOf R ar2 st1 roots carry3.val) := by
@@ -508,8 +513,8 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
       obtain ⟨_, -, -, -, -, -, hfr⟩ := hnc _ hmem_nc
       exact (hfr ho).1,
     fun i j hi hj hgi hgj heq => huniq ho i j hi hj (hcarry_ge ho i hi hgi) (hcarry_ge ho j hj hgj) heq⟩
-  refine ⟨_, ar2, st1, ar4', gcState st1 v8 carry3 ep er T G Z Mv2 Pa, fun lits =>
-    ⟨sv, carry3, v8, ep, er, T, G, Z, Mv2, Pa,
+  refine ⟨_, ar2, st1, ar4', gcState st1 v8 carry3 ep er T G Z Mv2 Pa C, fun lits =>
+    ⟨sv, carry3, v8, ep, er, T, G, Z, Mv2, Pa, C,
     ⟨hsv, fun L ba cv => by
       obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
       exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1
@@ -517,7 +522,7 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
         BeamcProofs.CertCheck.LiveWalk.Cov.mono g1 cv1⟩⟩, rfl,
     rfl, ⟨⟨ar3', h2', fg4, fun _ => hcarry_bounds⟩, recd2⟩, ch lits, hep1, hub1, hcar, fg, hlen,
     fun j hj hj' => RegOK.mono fg4.1 fg4.2.1 (hreg j hj hj'),
-    fun e he => ?_, fun e he => ?_, fun e he => ?_, herv, hepv, ?_⟩⟩
+    fun e he => ?_, fun e he => ?_, fun e he => ?_, fun e he => ?_, herv, hepv, ?_⟩⟩
   · have := fG e he
     simp only [BeamcProofs.Ssa.deref_val] at this
     exact ⟨this.1, by rw [hc2]; exact held_mono_carry fg4.1 this.2⟩
@@ -525,6 +530,9 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
     simp only [BeamcProofs.Ssa.deref_val] at this
     exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
   · have := fZ e he
+    simp only [BeamcProofs.Ssa.deref_val] at this
+    exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
+  · have := fC e he
     simp only [BeamcProofs.Ssa.deref_val] at this
     exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
   split at h
@@ -566,8 +574,8 @@ boundary accepted (`okb`), every carried word is a root slot or a CSR home. -/
 def BoundaryOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots saved : Slice Loc) (en : Bool) (carry : alloc.vec.Vec (U32 × U8 × U32)) (okb : Bool)
     (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st2 : MState) : Prop :=
-  ∃ v T G Z Mv Pa,
-    st2 = { st1 with regs := v, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } ∧
+  ∃ v T G Z Mv Pa C,
+    st2 = { st1 with regs := v, terms := T, tags := G, sizes := Z, ctx_slots := C, moved := Mv, past := Pa } ∧
     (Loop2Out ar1 st1 roots saved en ar2 v carry okb ∧
       Recorded st1 v.val roots Mv Pa (fun m => okb = true ∧ SlotNameOf R ar1 st1 roots carry.val m)) ∧
     Chain R lits (ar, st) (ar1, st1) ∧ st1.epoch = st.epoch ∧ st1.unboxed = st.unboxed ∧
@@ -579,6 +587,7 @@ def BoundaryOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MSta
     (∀ e ∈ G.val, e ∈ st1.tags.val ∧ Held ar2 st1.epoch.val (ubS st1) v.val carry.val e.1) ∧
     (∀ e ∈ T.val, e ∈ st1.terms.val ∧ RootHeld ar2 roots v.val carry.val e) ∧
     (∀ e ∈ Z.val, e ∈ st1.sizes.val ∧ RootHeld ar2 roots v.val carry.val e.1) ∧
+    (∀ e ∈ C.val, e ∈ st1.ctx_slots.val ∧ RootHeld ar2 roots v.val carry.val e) ∧
     -- the base keeps the walk's cover for any predicate (`PendFree` at the base: BAR-RES-NEW,
     -- `BarPendOK`), and `Below`
     (∀ L : Nat → Prop, (ar.overflow = false → BeamcProofs.CertCheck.SubstState.Below (ar, st)) →
@@ -606,8 +615,8 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨⟨ar1, st1, ok1, carry, uncarried⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32) ×
       alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, cs, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨carry2, hcx, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
   obtain ⟨old, hold, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
@@ -615,7 +624,7 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨ch0, hcar0, hunc0⟩ := loop0_spec (lits := lits) R (memLocs_spec hrs) h0
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
     loop1_spec R h1
   have hep1 : st1.epoch = st.epoch := ch0.1.2.2.2.2.1
   have hub1 : st1.unboxed = st.unboxed := Step.unboxed ch0.1
@@ -635,9 +644,11 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨G, hG, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨T, hT, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨Z, hZ, hf⟩ := (bind_eq_ok _ _ _).mp hf
+  obtain ⟨C, hC, hf⟩ := (bind_eq_ok _ _ _).mp hf
   have fG := filter_tags hG (by simp)
   have fT := filter_terms hT (by simp)
   have fZ := filter_sizes hZ (by simp)
+  have fC := filter_ctx_slots hC (by simp)
   okc hf
   obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) hrm (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl
   split at h
@@ -737,10 +748,10 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
         obtain ⟨_, -, -, -, -, -, hfr⟩ := hnc _ hmem_nc
         exact (hfr ho).1,
       fun i j hi hj hgi hgj heq => huniq ho i j hi hj (hcarry_ge ho i hi hgi) (hcarry_ge ho j hj hgj) heq⟩
-    refine ⟨carry3, ok1, ar2', st1, ho1, v8, T, G, Z, Mv2, Pa, by rw [hst4], ⟨⟨ar3, h2', fg4, fun _ => hcarry_bounds⟩, recd2⟩, ch, hep1,
+    refine ⟨carry3, ok1, ar2', st1, ho1, v8, T, G, Z, Mv2, Pa, C, by rw [hst4], ⟨⟨ar3, h2', fg4, fun _ => hcarry_bounds⟩, recd2⟩, ch, hep1,
       hub1, hcar, freshGrow_trans fg fg4, hlen,
       fun j hj hj' => RegOK.mono fg4.1 fg4.2.1 (hreg j hj hj'),
-      fun e he => ?_, fun e he => ?_, fun e he => ?_, fun L ba cv => ?_⟩
+      fun e he => ?_, fun e he => ?_, fun e he => ?_, fun e he => ?_, fun L ba cv => ?_⟩
     · have := fG e he
       simp only [BeamcProofs.Ssa.deref_val] at this
       exact ⟨this.1, by rw [hc2]; exact held_mono_carry fg4.1 this.2⟩
@@ -748,6 +759,9 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
       simp only [BeamcProofs.Ssa.deref_val] at this
       exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
     · have := fZ e he
+      simp only [BeamcProofs.Ssa.deref_val] at this
+      exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
+    · have := fC e he
       simp only [BeamcProofs.Ssa.deref_val] at this
       exact ⟨this.1, by rw [hc2]; exact rootHeld_mono_carry fg4.1 this.2⟩
     · obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
@@ -762,15 +776,16 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
     have ho1 : o = (if ok1 then some carry2 else none) := by rw [if_neg hk]; exact e1.symm
     have fgR : FreshGrow ar3 ar3 :=
       ⟨List.prefix_refl _, id, fun _ _ hk' _ hnd => absurd (List.getElem?_eq_some_iff.mp hnd).1 (by omega)⟩
-    refine ⟨carry2, ok1, ar2', st1, ho1, v8, T, G, Z, Mv, Pa, rfl,
+    refine ⟨carry2, ok1, ar2', st1, ho1, v8, T, G, Z, Mv, Pa, C, rfl,
       ⟨⟨ar3, h2', fgR, fun hok => absurd hok hk⟩,
         ⟨recd.1, recd.2.imp fun _ ⟨h1, h2⟩ => ⟨h1, fun m hm => (h2 m hm).imp_right False.elim⟩⟩⟩,
       ch, hep1, hub1,
       fun hok => absurd hok hk, fg, hlen, hreg,
-      fun e he => ?_, fun e he => ?_, fun e he => ?_, fun L ba cv => ?_⟩
+      fun e he => ?_, fun e he => ?_, fun e he => ?_, fun e he => ?_, fun L ba cv => ?_⟩
     · simpa [BeamcProofs.Ssa.deref_val] using fG e he
     · simpa [BeamcProofs.Ssa.deref_val] using fT e he
     · simpa [BeamcProofs.Ssa.deref_val] using fZ e he
+    · simpa [BeamcProofs.Ssa.deref_val] using fC e he
     · obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
       exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1
         (BeamcProofs.CertCheck.SubstState.sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g1) rfl),
@@ -782,7 +797,7 @@ theorem gcBoundary_grow (R : Reads) {ar ar2 : Arena} {st st2 : MState}
     (h : certcheck_mach.gc_boundary ar st roots saved en = ok (o, ar2, st2)) :
     Grow (ar, st) (ar2, st2) := by
   rcases gc_boundary_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h with
-    ⟨-, rfl, rfl⟩ | ⟨-, -, ar1, st1, -, v, T, G, Z, Mv, Pa, -, -, ch, -, -, -, fg, -⟩
+    ⟨-, rfl, rfl⟩ | ⟨-, -, ar1, st1, -, v, T, G, Z, Mv, Pa, -, -, -, ch, -, -, -, fg, -⟩
   · exact grow_of_step (BeamcProofs.CertCheck.Coh.step_refl _)
   · exact grow_trans (grow_of_step ch.1) ⟨fg.1, fg.2.1⟩
 

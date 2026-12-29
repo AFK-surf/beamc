@@ -343,10 +343,12 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y ⟨hs, hinv⟩ hb
     dsimp only at hs hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
+        obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨⟨_, _, _⟩, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
@@ -357,27 +359,30 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
         obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
         ok_inj hb
-      · ok_inj hb
-        subst hb
-        rename_i hok
+      · rw [if_neg hok] at hb
+        have e := Result.ok_injective hb
+        simp only [ControlFlow.done.injEq] at e
+        subst e
         intro e; exact absurd e (by simpa using hok)
-    · ok_inj hb
-      subst hb
-      rename_i hge
+    · rw [if_neg hlt] at hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
       intro hok
       obtain ⟨hlv, hle, hall⟩ := hinv hok
       have hi : i.val = ws.val.length := by
-        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hge
+        have : ¬ i.val < ws.val.length := by simpa [Slice.len] using hlt
         omega
       exact ⟨by rw [hlv, hi], hall⟩
   case cont =>
     rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' ⟨hs, hinv⟩ hb
     dsimp only at hs hinv
     unfold certcheck_mach.apply_writes_loop0.body at hb
-    dsimp only at hb
-    split at hb
-    · split at hb
-      · rename_i hlt hok
+    change (if i < Slice.len ws then if ok1 = true then _ else _ else _) = _ at hb
+    by_cases hlt : i < Slice.len ws
+    · rw [if_pos hlt] at hb
+      by_cases hok : ok1 = true
+      · rw [if_pos hok] at hb
         have hi : i.val < ws.val.length := by simpa [Slice.len] using hlt
         obtain ⟨hlv, hle, hall⟩ := hinv hok
         obtain ⟨w, hw, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
@@ -432,8 +437,14 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
                     · obtain ⟨b6, hb6, hb4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4
                       split at hb4
                       · rename_i h6; rw [hb6, h6]
-                      · ok_inj hb4 <;> cases hb4
-                    · ok_inj hb4 <;> cases hb4
+                      · cases Result.ok_injective hb4
+                    · obtain ⟨b6, -, hb4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4
+                      split at hb4
+                      · obtain ⟨b7, hb7, hb4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb4
+                        split at hb4
+                        · rename_i h7; rw [hb7, h7]
+                        · cases Result.ok_injective hb4
+                      · cases Result.ok_injective hb4
         obtain ⟨rfl, rfl, hrise⟩ := hst
         refine ⟨s0, fun hok2 => ?_⟩
         refine ⟨by simp [hv', hlv, hi2v], by dsimp only; omega, fun k hvk hwk => ?_⟩
@@ -449,8 +460,8 @@ theorem loop0_heapCheck (R : BeamcProofs.SsaSym.W.Reads) {ar : Arena} {st : MSta
             simp only [hv']; rw [List.getElem_append_right (by omega)]; simp [hlv]
           rw [ek]
           exact heapCheck_of_rises s0.1.2.2.2.2.2 (hrise hok2)
-      · ok_inj hb
-    · ok_inj hb
+      · rw [if_neg hok] at hb; exact absurd (Result.ok_injective hb) (by simp)
+    · rw [if_neg hlt] at hb; exact absurd (Result.ok_injective hb) (by simp)
 
 open BeamcProofs.CertCheck.ApplyWrites in
 open BeamcProofs.Ssa (sidx_ok push_ok) in
@@ -615,8 +626,8 @@ theorem applyGc_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {s
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF))
     (srt : Sorted stF.regs.val) : HeapRegFrom arF stF ∧ stF.heap_reg = st.heap_reg := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
-    -, -, -, -, -, -, -, hfin⟩ :=
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, hst2, -, ch, -, -, -, -,
+    -, -, -, -, -, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : st1.heap_reg = st.heap_reg := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   subst hst2
@@ -682,7 +693,7 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
               obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
               rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
                   (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-                ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -⟩
+                ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, C, rfl, -, ch, -⟩
               · rfl
               · exact ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
             · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg

@@ -412,7 +412,7 @@ theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws :
       offSep := fun a h => ?_
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_, by rw [heapLimit, top]; unfold youngBase; omega⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_, by rw [heapLimit, top]; unfold youngBase; omega, fun _ _ _ => rfl⟩
     rotate_right
     · show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
       rw [yb, top]; omega
@@ -459,7 +459,7 @@ theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws :
     simp only [bootProc]
     rw [top, yb, sb, se]
     refine ⟨by unfold litHi at lo; omega, Or.inl (by unfold litHi youngBase at *; omega),
-      Or.inr (by unfold litLo stackEnd at *; omega), fun f real => Or.inr ?_, fun h => by simp at h⟩
+      Or.inr (by unfold litLo stackEnd at *; omega), fun f real => Or.inr ?_, fun h => by simp at h, by simp [bootProc]⟩
     obtain ⟨e, lt, -⟩ := ctx_field_toNat f real
     rw [e]
     simp only [abiReal, ctxBase, litLo] at lt lo ⊢

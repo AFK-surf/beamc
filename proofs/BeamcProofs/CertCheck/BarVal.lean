@@ -181,7 +181,9 @@ theorem heapTop_at {X : CutCtx World} {σt : BeamcProofs.Sim.MachEv.State World}
     (k : BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar st)
     (zin : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
-    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) :
     BeamcProofs.CertCheck.MovedWords.HeapTop (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) Zn σt.proc.youngLo.toNat ar st := by
   obtain ⟨-, hH, hhr⟩ := k
@@ -195,8 +197,7 @@ theorem heapTop_at {X : CutCtx World} {σt : BeamcProofs.Sim.MachEv.State World}
     obtain ⟨-, h4, h5⟩ := h3 a w hz
     exact ⟨h1.trans h4, lt_of_le_of_lt h5 (BitVec.isLt _)⟩
   · rw [e hn] at h2
-    show (if _ then _ else _) = _
-    rw [if_pos ⟨h1, h2⟩]
+    simp only [BeamcProofs.Sim.MachEv.heapView, hnc a h1 h2, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
     rfl
 
 /-- **The names at a stop** (`MovedInv`, from the walk state before it), at an arena of the src walk. -/
