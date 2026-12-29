@@ -4223,17 +4223,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hmem_ps1 : { step := step', op := op', imm := imm', args := args', results := res', epoch := st'.epoch } ∈ ps1'.bars.val := by
                   rw [hbars1]; exact List.mem_append_right _ (List.mem_singleton_self _)
                 have hmem_psT := hbu _ hmem_ps1
-                obtain ⟨tr_ct, _, crun⟩ := H.path.2.2.1
-                have c0 : BeamcProofs.CertCheck.CutWalk.CurRun ((P.X g).segs.val[ci.val]'H.hs)
-                    (alloc.vec.Vec.deref ((P.X g).cert.cut.paths.val[pi.val]'H.hpc).g_arms)
-                    { step := 0#u32, choice := 0#u32 } tr_ct := by
-                  unfold BeamcProofs.CertCheck.CutWalk.CurRun
-                  simpa [BeamcProofs.Ssa.deref_val] using crun
                 have hB := BeamcProofs.CertCheck.BarStepOnce.barsBelow_walk
-                  (BeamcProofs.CertCheck.BarStepOnce.segFwd_of_check_segment (G.chk ci H.hs)) hw0 rfl c0 rfl
+                  (BeamcProofs.CertCheck.BarStepOnce.segFwd_of_check_segment (G.chk ci H.hs)) hw0 rfl
+                  (by unfold BeamcProofs.CertCheck.CutWalk.CurRun
+                      simpa [BeamcProofs.Ssa.deref_val] using H.path.2.2.1.2.2) rfl
                 have hlt_s : step'.val < y.2.2.1.step.val :=
                   hB.1 (fun h => by rw [BeamcProofs.RouteB.Checker.Walk.iter_running H.iter] at h; cases h) _ hmem_psT
-                rw [est_step] at hlt_s
+                rw [← est_step] at hlt_s
                 exact Nat.ne_of_lt hlt_s (congrArg UScalar.val (hst'.symm.trans hst))
               have htv : t = flag0 := UScalar.eq_of_val_eq heq
               subst htv
