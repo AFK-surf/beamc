@@ -633,10 +633,7 @@ pub fn instr_forces_spill_w(f: &SsaFunction, webs: &BsWebs, i: &SsaInstr) -> boo
 pub fn instr_may_collect(i: &SsaInstr) -> bool {
     match i {
         SsaInstr::CallBif { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => true,
-        SsaInstr::Prim { op, .. } => match op {
-            PrimOp::BsCreateBin { .. } | PrimOp::GetException => true,
-            _ => false,
-        },
+        SsaInstr::Prim { op, .. } => crate::ssa::prim_may_collect(op),
         _ => false,
     }
 }

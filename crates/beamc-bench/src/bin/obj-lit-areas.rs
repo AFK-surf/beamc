@@ -174,7 +174,10 @@ fn main() {
         let pure = p
             .symbols
             .iter()
-            .find(|s| s.name == "beamc_pure_literals" && s.section == SymSection::Rodata)
+            .find(|s| {
+                s.name == beamc_core::abi_names::tables::PURE_LITERALS_SYMBOL
+                    && s.section == SymSection::Rodata
+            })
             .ok_or("no beamc_pure_literals in .rodata")?
             .offset;
         Ok(beamc_driver::render_literal_areas(&areas, pure))

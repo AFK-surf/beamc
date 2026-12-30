@@ -138,82 +138,23 @@ fn cases(a: &[SwitchCase], b: &[SwitchCase]) -> bool {
 }
 
 fn type_test_code(x: &TypeTest) -> u32 {
-    match x {
-        TypeTest::Integer => 0,
-        TypeTest::Float => 1,
-        TypeTest::Number => 2,
-        TypeTest::Atom => 3,
-        TypeTest::Pid => 4,
-        TypeTest::Reference => 5,
-        TypeTest::Port => 6,
-        TypeTest::Nil => 7,
-        TypeTest::Binary => 8,
-        TypeTest::Bitstring => 9,
-        TypeTest::List => 10,
-        TypeTest::NonEmptyList => 11,
-        TypeTest::Tuple => 12,
-        TypeTest::Map => 13,
-        TypeTest::Function => 14,
-        TypeTest::Boolean => 15,
-        TypeTest::AnyNativeRecord => 16,
-    }
+    crate::ssa::type_test_code(*x)
 }
 
 fn cmp_op_code(x: &CmpOp) -> u32 {
-    match x {
-        CmpOp::EqExact => 0,
-        CmpOp::NeExact => 1,
-        CmpOp::Eq => 2,
-        CmpOp::Ne => 3,
-        CmpOp::Lt => 4,
-        CmpOp::Ge => 5,
-    }
+    crate::ssa::cmp_op_code(*x)
 }
 
 fn float_op_code(x: &FloatOp) -> u32 {
-    match x {
-        FloatOp::Add => 0,
-        FloatOp::Sub => 1,
-        FloatOp::Mul => 2,
-        FloatOp::Div => 3,
-        FloatOp::Neg => 4,
-        FloatOp::Sqrt => 5,
-    }
+    crate::ssa::float_op_code(*x)
 }
 
 fn inline_bif_code(x: &InlineBif) -> u32 {
-    match x {
-        InlineBif::Element => 0,
-        InlineBif::TupleSize => 1,
-        InlineBif::Hd => 2,
-        InlineBif::Tl => 3,
-        InlineBif::ByteSize => 4,
-        InlineBif::BitSize => 5,
-        InlineBif::MathSqrt => 6,
-        InlineBif::Trunc => 7,
-        InlineBif::Rem => 8,
-        InlineBif::Div => 9,
-        InlineBif::Band => 10,
-        InlineBif::Bor => 11,
-        InlineBif::Bxor => 12,
-        InlineBif::Bsl => 13,
-        InlineBif::Bsr => 14,
-        InlineBif::Bnot => 15,
-    }
+    crate::ssa::inline_bif_code(*x)
 }
 
 fn bs_kind_code(x: &BsKind) -> u32 {
-    match x {
-        BsKind::Integer => 0,
-        BsKind::Float => 1,
-        BsKind::Binary => 2,
-        BsKind::Utf8 => 3,
-        BsKind::Utf16 => 4,
-        BsKind::Utf32 => 5,
-        BsKind::String => 6,
-        BsKind::Append => 7,
-        BsKind::PrivateAppend => 8,
-    }
+    crate::ssa::bs_kind_code(*x)
 }
 
 fn switch_kind_code(x: &SwitchKind) -> u32 {

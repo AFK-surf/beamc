@@ -299,25 +299,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
 }
 
 fn type_test_code(t: TypeTest) -> u64 {
-    match t {
-        TypeTest::Integer => 1,
-        TypeTest::Float => 2,
-        TypeTest::Number => 3,
-        TypeTest::Atom => 4,
-        TypeTest::Pid => 5,
-        TypeTest::Reference => 6,
-        TypeTest::Port => 7,
-        TypeTest::Nil => 8,
-        TypeTest::Binary => 9,
-        TypeTest::Bitstring => 10,
-        TypeTest::List => 11,
-        TypeTest::NonEmptyList => 12,
-        TypeTest::Tuple => 13,
-        TypeTest::Map => 14,
-        TypeTest::Function => 15,
-        TypeTest::Boolean => 16,
-        TypeTest::AnyNativeRecord => 17,
-    }
+    crate::ssa::type_test_code(t) as u64 + 1
 }
 
 fn hash(k: &Key) -> u64 {

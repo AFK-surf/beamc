@@ -105,38 +105,11 @@ pub const OP_SUB_I64_WRAP: u16 = 20;
 pub const OP_MUL_I64_WRAP: u16 = 21;
 
 pub fn type_test_code(t: crate::ssa::TypeTest) -> u16 {
-    use crate::ssa::TypeTest as T;
-    match t {
-        T::Integer => 0,
-        T::Float => 1,
-        T::Number => 2,
-        T::Atom => 3,
-        T::Pid => 4,
-        T::Reference => 5,
-        T::Port => 6,
-        T::Nil => 7,
-        T::Binary => 8,
-        T::Bitstring => 9,
-        T::List => 10,
-        T::NonEmptyList => 11,
-        T::Tuple => 12,
-        T::Map => 13,
-        T::Function => 14,
-        T::Boolean => 15,
-        T::AnyNativeRecord => 16,
-    }
+    crate::ssa::type_test_code(t) as u16
 }
 
 pub fn cmp_code(c: crate::ssa::CmpOp) -> u16 {
-    use crate::ssa::CmpOp as C;
-    match c {
-        C::EqExact => 0,
-        C::NeExact => 1,
-        C::Eq => 2,
-        C::Ne => 3,
-        C::Lt => 4,
-        C::Ge => 5,
-    }
+    crate::ssa::cmp_op_code(c) as u16
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

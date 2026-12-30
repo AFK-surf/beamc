@@ -44,7 +44,10 @@ pub(crate) fn dump(p: &CompiledProgram) -> Option<String> {
     let pure = p
         .symbols
         .iter()
-        .find(|s| s.name == "beamc_pure_literals" && s.section == SymSection::Rodata)?
+        .find(|s| {
+            s.name == beamc_core::abi_names::tables::PURE_LITERALS_SYMBOL
+                && s.section == SymSection::Rodata
+        })?
         .offset;
     Some(render(&areas, pure))
 }

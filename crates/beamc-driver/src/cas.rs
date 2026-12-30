@@ -347,7 +347,7 @@ impl CacheKey {
     }
 }
 
-fn target_tag(t: Target) -> &'static str {
+pub(crate) fn target_tag(t: Target) -> &'static str {
     match t {
         Target::LinuxX86_64 => "linux-x86_64",
         Target::LinuxAArch64 => "linux-aarch64",

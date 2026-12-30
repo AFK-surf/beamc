@@ -3494,18 +3494,13 @@ pub fn embed_priv(
     Ok(files)
 }
 
-const BUNDLE_SYMBOL: &str = "beamc_bundle";
-const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
+use beamc_core::abi_names::tables::{BUNDLE_DATA_SYMBOL, BUNDLE_SYMBOL};
 
 /// Appends the bundle: to relro one block (the `BundleDesc`, its static NIF, application,
 /// file, boot argument and Island records, then the names and arguments the records point to), and
 /// to rodata the files' paths and bytes, which the file records point to.
 fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String> {
-    use beamc_core::abi_names::tables::{
-        BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry, StaticNifEntry,
-        BUNDLE_VERSION,
-    };
-    use std::mem::size_of;
+    use beamc_core::abi_names::tables::{BundleLayout, IslandEntry};
     // Symbol offsets and sizes are 32-bit.
     let data_len: usize = bundle.files.iter().map(|f| f.path.len() + f.data.len()).sum();
     if u32::try_from(p.rodata.len() + data_len).is_err() {
@@ -3515,17 +3510,31 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
     }
     align_vec(&mut p.relro, 8, 0);
     let base = p.relro.len();
-    let nifs_at = size_of::<BundleDesc>();
-    let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
-    let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
-    let boot_args_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
-    let islands_at = boot_args_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
     let islands = bundle.islands.marks(&p.atom_table);
-    let mut name_at = islands_at + islands.len() * size_of::<IslandEntry>();
+    let layout = BundleLayout::new(
+        bundle.static_nifs.len(),
+        bundle.apps.len(),
+        bundle.files.len(),
+        bundle.boot_args.len(),
+        islands.len(),
+    );
+    let mut name_at = layout.end;
     // Every address is a symbol plus an offset, except the libraries' init functions.
     let mut relocs = Vec::new();
     let mut block = Vec::new();
     let mut names = Vec::new();
+    layout.header().write_to(&mut block);
+    for (field, at, len) in layout.sections() {
+        if len != 0 {
+            relocs.push(Relocation {
+                offset: (base + field) as u32,
+                symbol: BUNDLE_SYMBOL.into(),
+                kind: RelocKind::Abs64,
+                addend: at as i64,
+            });
+        }
+    }
+    debug_assert_eq!(block.len(), layout.static_nifs_at);
     let mut pointer = |block: &mut Vec<u8>, symbol: &str, addend: usize| {
         relocs.push(Relocation {
             offset: (base + block.len()) as u32,
@@ -3535,23 +3544,6 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
         });
         block.extend_from_slice(&0u64.to_le_bytes());
     };
-    block.extend_from_slice(&BUNDLE_VERSION.to_le_bytes());
-    block.extend_from_slice(&0u32.to_le_bytes());
-    for (at, len) in [
-        (nifs_at, bundle.static_nifs.len()),
-        (apps_at, bundle.apps.len()),
-        (files_at, bundle.files.len()),
-        (boot_args_at, bundle.boot_args.len()),
-        (islands_at, islands.len()),
-    ] {
-        if len == 0 {
-            block.extend_from_slice(&0u64.to_le_bytes());
-        } else {
-            pointer(&mut block, BUNDLE_SYMBOL, at);
-        }
-        block.extend_from_slice(&(len as u64).to_le_bytes());
-    }
-    debug_assert_eq!(block.len(), nifs_at);
     for (name, is_nif) in bundle
         .static_nifs
         .iter()
@@ -3574,14 +3566,14 @@ fn append_bundle(p: &mut CompiledProgram, bundle: &Bundle) -> Result<(), String>
             p.rodata.extend_from_slice(bytes);
         }
     }
-    debug_assert_eq!(block.len(), boot_args_at);
+    debug_assert_eq!(block.len(), layout.boot_args_at);
     for arg in &bundle.boot_args {
         pointer(&mut block, BUNDLE_SYMBOL, name_at);
         block.extend_from_slice(&(arg.len() as u64).to_le_bytes());
         names.extend_from_slice(arg.as_bytes());
         name_at += arg.len();
     }
-    debug_assert_eq!(block.len(), islands_at);
+    debug_assert_eq!(block.len(), layout.islands_at);
     for (mod_atom, island) in islands {
         IslandEntry { mod_atom, island }.write_to(&mut block);
     }

@@ -54,7 +54,7 @@ use crate::abi::{
     TERM_NIL, TERM_THE_NON_VALUE, ATOM_FALSE, ATOM_TRUE, NATIVE_RECORD_FIXED_WORDS,
 };
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef, SYM_XRET};
-use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, RecordScope, TypeTest};
+use crate::ssa::{BsKind, FloatOp, LitNode, PrimOp, RecordRef, RecordScope, TypeTest};
 use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1721,97 +1721,62 @@ fn put_record_ref(out: &mut Vec<u8>, r: &RecordRef) {
 }
 
 pub fn type_test_code(t: TypeTest) -> u32 {
-    match t {
-        TypeTest::Integer => 0,
-        TypeTest::Float => 1,
-        TypeTest::Number => 2,
-        TypeTest::Atom => 3,
-        TypeTest::Pid => 4,
-        TypeTest::Reference => 5,
-        TypeTest::Port => 6,
-        TypeTest::Nil => 7,
-        TypeTest::Binary => 8,
-        TypeTest::Bitstring => 9,
-        TypeTest::List => 10,
-        TypeTest::NonEmptyList => 11,
-        TypeTest::Tuple => 12,
-        TypeTest::Map => 13,
-        TypeTest::Function => 14,
-        TypeTest::Boolean => 15,
-        TypeTest::AnyNativeRecord => 16,
-    }
+    crate::ssa::type_test_code(t)
 }
 
 pub fn bs_kind_code(k: BsKind) -> u32 {
-    match k {
-        BsKind::Integer => 0,
-        BsKind::Float => 1,
-        BsKind::Binary => 2,
-        BsKind::Utf8 => 3,
-        BsKind::Utf16 => 4,
-        BsKind::Utf32 => 5,
-        BsKind::String => 6,
-        BsKind::Append => 7,
-        BsKind::PrivateAppend => 8,
-    }
+    crate::ssa::bs_kind_code(k)
 }
 
-/// Primitive descriptor opcodes (stable; `PrimOp` declaration order starting at 1).
-pub const PRIM_GET_EXCEPTION: u32 = 18;
-pub const PRIM_CATCH_VALUE: u32 = 19;
+pub use crate::ssa::{
+    BSK_APPEND, BSK_BINARY, BSK_FLOAT, BSK_INTEGER, BSK_PRIVATE_APPEND, BSK_STRING, BSK_UTF16,
+    BSK_UTF32, BSK_UTF8, PRIM_BS_CREATE_BIN, PRIM_BS_ENSURE_AT_LEAST, PRIM_BS_ENSURE_EXACTLY,
+    PRIM_BS_EQUAL, PRIM_BS_GET, PRIM_BS_GET_POSITION, PRIM_BS_GET_TAIL, PRIM_BS_INIT_WRITABLE,
+    PRIM_BS_MATCH_STRING, PRIM_BS_SET_POSITION, PRIM_BS_SKIP, PRIM_BS_START_MATCH,
+    PRIM_BS_TEST_TAIL, PRIM_BS_TEST_UNIT,
+    PRIM_BUILD_STACKTRACE, PRIM_CATCH_VALUE, PRIM_CHECK_TIMEOUT, PRIM_CMP, PRIM_FLOAT_ARITH,
+    PRIM_FLOAT_BOX, PRIM_FLOAT_FROM_TERM, PRIM_FLOAT_UNBOX, PRIM_GET_EXCEPTION,
+    PRIM_GET_RECORD_ELEMENTS, PRIM_GET_RECORD_FIELD, PRIM_HAS_MAP_FIELDS, PRIM_IS_FUNCTION_ARITY,
+    PRIM_IS_NATIVE_RECORD, PRIM_IS_RECORD_ACCESSIBLE, PRIM_IS_TAGGED_TUPLE, PRIM_MAP_GET_ELEMENTS,
+    PRIM_MAP_PUT_ASSOC, PRIM_MAP_PUT_EXACT, PRIM_NIF_START, PRIM_OP_CORE_ONLY, PRIM_PUT_RECORD,
+    PRIM_RAISE, PRIM_RAW_RAISE, PRIM_RECV_MARKER_BIND, PRIM_RECV_MARKER_CLEAR,
+    PRIM_RECV_MARKER_RESERVE, PRIM_RECV_MARKER_USE, PRIM_RECV_NEXT, PRIM_RECV_TIMEOUT,
+    PRIM_RE_RAISE, PRIM_TEST_ARITY, PRIM_TUPLE_SET_ELEMENT, PRIM_TYPE_TEST, PRIM_UPDATE_RECORD,
+};
 
 /// Serialize a `PrimOp` payload (u32 little-endian fields; vectors are length-prefixed; byte
-/// strings are length-prefixed and padded to 4). Returns the opcode.
+/// strings are length-prefixed and padded to 4). Returns `crate::ssa::prim_opcode(op)`.
 pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
     match op {
         PrimOp::TypeTest(t) => {
             put_u32(out, type_test_code(*t));
-            1
         }
-        PrimOp::IsFunctionArity => 2,
         PrimOp::TestArity(n) => {
             put_u32(out, *n);
-            3
         }
         PrimOp::IsTaggedTuple { arity, tag_atom } => {
             put_u32(out, *arity);
             put_u32(out, *tag_atom);
-            4
         }
         PrimOp::IsNativeRecord(r) => {
             put_u32(out, r.mod_atom);
             put_u32(out, r.name_atom);
-            5
         }
-        PrimOp::IsRecordAccessible(scope) => {
-            match scope {
-                RecordScope::External => {
-                    put_u32(out, RECORD_SCOPE_EXTERNAL);
-                    put_u32(out, 0);
-                }
-                RecordScope::Module { mod_atom } => {
-                    put_u32(out, RECORD_SCOPE_MODULE);
-                    put_u32(out, *mod_atom);
-                }
+        PrimOp::IsRecordAccessible(scope) => match scope {
+            RecordScope::External => {
+                put_u32(out, RECORD_SCOPE_EXTERNAL);
+                put_u32(out, 0);
             }
-            6
-        }
+            RecordScope::Module { mod_atom } => {
+                put_u32(out, RECORD_SCOPE_MODULE);
+                put_u32(out, *mod_atom);
+            }
+        },
         PrimOp::Cmp(c) => {
-            let code = match c {
-                CmpOp::EqExact => 0,
-                CmpOp::NeExact => 1,
-                CmpOp::Eq => 2,
-                CmpOp::Ne => 3,
-                CmpOp::Lt => 4,
-                CmpOp::Ge => 5,
-            };
-            put_u32(out, code);
-            7
+            put_u32(out, crate::ssa::cmp_op_code(*c));
         }
-        PrimOp::HasMapFields => 8,
         PrimOp::TupleSetElement { idx } => {
             put_u32(out, *idx);
-            9
         }
         PrimOp::UpdateRecord {
             size,
@@ -1821,11 +1786,7 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
             put_u32(out, *size);
             put_u32(out, if *inplace { 1 } else { 0 });
             put_vec_u32(out, idxs);
-            10
         }
-        PrimOp::MapGetElements => 11,
-        PrimOp::MapPutAssoc => 12,
-        PrimOp::MapPutExact => 13,
         PrimOp::PutRecord {
             record,
             create,
@@ -1834,101 +1795,49 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
             put_record_ref(out, record);
             put_u32(out, if *create { 1 } else { 0 });
             put_vec_u32(out, keys);
-            14
         }
         PrimOp::GetRecordElements { keys } => {
             put_vec_u32(out, keys);
-            15
         }
         PrimOp::GetRecordField { record, field } => {
             put_record_ref(out, record);
             put_u32(out, *field);
-            16
         }
-        PrimOp::GetException => PRIM_GET_EXCEPTION,
-        PrimOp::CatchValue => PRIM_CATCH_VALUE,
-        PrimOp::BuildStacktrace => 20,
-        PrimOp::RawRaise => 21,
-        PrimOp::ReRaise => 22,
         PrimOp::Raise { class } => {
             put_u64(out, *class);
-            23
         }
-        PrimOp::FloatFromTerm => 24,
-        PrimOp::FloatUnbox => 25,
-        PrimOp::FloatBox => 26,
         // Selected inline only (`mach::sel_float_arith` raises through `FloatArith(Mul)`,
-        // `mach::sel_bif` calls the BIF): never in the table; an unknown opcode is `badarg`.
-        PrimOp::FloatArith(FloatOp::Sqrt)
-        | PrimOp::FloatArithUnchecked(_)
-        | PrimOp::Bif { .. }
-        | PrimOp::FloatCmp(_)
-        | PrimOp::FloatTrunc { .. }
-        | PrimOp::IntBitOp(_) => {
-            PRIM_OP_CORE_ONLY
-        }
+        // `mach::sel_bif` calls the BIF): never in the table; no payload bytes emitted.
+        PrimOp::FloatArith(FloatOp::Sqrt) => {}
         PrimOp::FloatArith(f) => {
-            let code = match f {
-                FloatOp::Add => 0,
-                FloatOp::Sub => 1,
-                FloatOp::Mul => 2,
-                FloatOp::Div => 3,
-                _ => 4,
-            };
-            put_u32(out, code);
-            27
+            put_u32(out, crate::ssa::float_op_code(*f));
         }
-        PrimOp::CheckTimeout => 28,
-        PrimOp::RecvNext => 29,
-        PrimOp::RecvTimeout => 30,
-        PrimOp::RecvMarkerReserve => 31,
-        PrimOp::RecvMarkerBind => 32,
-        PrimOp::RecvMarkerUse => 33,
-        PrimOp::RecvMarkerClear => 34,
-        PrimOp::BsStartMatch => 35,
-        PrimOp::BsGetPosition => 36,
-        PrimOp::BsSetPosition => 37,
-        PrimOp::BsGetTail => 38,
         PrimOp::BsTestTail { bits } => {
             put_u64(out, *bits);
-            39
         }
         PrimOp::BsTestUnit { unit } => {
             put_u32(out, *unit);
-            40
         }
         PrimOp::BsEnsureAtLeast { bits, unit } => {
             put_u64(out, *bits);
             put_u32(out, *unit);
-            41
         }
         PrimOp::BsEnsureExactly { bits } => {
             put_u64(out, *bits);
-            42
         }
         PrimOp::BsMatchString { bits, bytes } => {
             put_u64(out, *bits);
             put_bytes_padded(out, bytes);
-            43
         }
         PrimOp::BsEqual { bits, value } => {
             put_u32(out, *bits);
             put_u64(out, *value);
-            44
         }
-        PrimOp::BsGet { kind, unit, flags } => {
+        PrimOp::BsGet { kind, unit, flags } | PrimOp::BsSkip { kind, unit, flags } => {
             put_u32(out, bs_kind_code(*kind));
             put_u32(out, *unit);
             put_u32(out, *flags);
-            45
         }
-        PrimOp::BsSkip { kind, unit, flags } => {
-            put_u32(out, bs_kind_code(*kind));
-            put_u32(out, *unit);
-            put_u32(out, *flags);
-            46
-        }
-        PrimOp::BsInitWritable => 47,
         PrimOp::BsCreateBin { unit, segments } => {
             put_u32(out, *unit);
             put_u32(out, segments.len() as u32);
@@ -1940,10 +1849,41 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
                 put_bytes_padded(out, &segments[i].bytes);
                 i += 1;
             }
-            48
         }
-        PrimOp::NifStart => 49,
+        // Payload-free runtime primitives and core-only primitives emit no payload bytes.
+        PrimOp::IsFunctionArity
+        | PrimOp::HasMapFields
+        | PrimOp::MapGetElements
+        | PrimOp::MapPutAssoc
+        | PrimOp::MapPutExact
+        | PrimOp::GetException
+        | PrimOp::CatchValue
+        | PrimOp::BuildStacktrace
+        | PrimOp::RawRaise
+        | PrimOp::ReRaise
+        | PrimOp::FloatFromTerm
+        | PrimOp::FloatUnbox
+        | PrimOp::FloatBox
+        | PrimOp::FloatArithUnchecked(_)
+        | PrimOp::Bif { .. }
+        | PrimOp::FloatCmp(_)
+        | PrimOp::FloatTrunc { .. }
+        | PrimOp::IntBitOp(_)
+        | PrimOp::CheckTimeout
+        | PrimOp::RecvNext
+        | PrimOp::RecvTimeout
+        | PrimOp::RecvMarkerReserve
+        | PrimOp::RecvMarkerBind
+        | PrimOp::RecvMarkerUse
+        | PrimOp::RecvMarkerClear
+        | PrimOp::BsStartMatch
+        | PrimOp::BsGetPosition
+        | PrimOp::BsSetPosition
+        | PrimOp::BsGetTail
+        | PrimOp::BsInitWritable
+        | PrimOp::NifStart => {}
     }
+    crate::ssa::prim_opcode(op)
 }
 
 /// Opcode for a payload-free `PrimOp` whose `serialize_prim` writes zero payload bytes.
@@ -1976,9 +1916,6 @@ pub fn prim_key(op: &PrimOp) -> (u32, Vec<u64>) {
     }
     (code, key)
 }
-
-/// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
-pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
 /// Emits the literal image and the read-only record and primitive tables.
 #[allow(clippy::too_many_arguments)]
@@ -2463,5 +2400,93 @@ mod align_tests {
         assert!(r0.readonly && r1.readonly && r2.readonly && r3.readonly);
         assert_eq!(r0.offset, r2.offset, "duplicate pure leaves must still deduplicate to the same offset");
         assert!(r0.offset < r1.offset && r1.offset < r3.offset, "unique pure leaves must emit in first-occurrence order");
+    }
+
+    #[test]
+    fn type_test_bs_kind_and_prim_opcode_tables_roundtrip() {
+        use crate::abi_names::tables::{
+            BootArgEntry, BundleDesc, BundleLayout, EmbeddedAppEntry, EmbeddedFileEntry,
+            IslandEntry, StaticNifEntry, BUNDLE_VERSION,
+        };
+        use crate::ssa::{
+            bs_kind_from_code, cmp_op_code, cmp_op_from_code, float_op_code, float_op_from_code,
+            inline_bif_code, inline_bif_from_code, prim_opcode, type_test_from_code,
+        };
+        use core::mem::{offset_of, size_of};
+
+        // 17 TypeTest codes: 0..=16 roundtrip.
+        for code in 0..17u32 {
+            let t = type_test_from_code(code).expect("valid TypeTest code");
+            assert_eq!(type_test_code(t), code);
+        }
+        assert!(type_test_from_code(17).is_none());
+
+        // 9 BsKind codes: 0..=8 roundtrip.
+        for code in 0..9u32 {
+            let k = bs_kind_from_code(code).expect("valid BsKind code");
+            assert_eq!(bs_kind_code(k), code);
+        }
+        assert!(bs_kind_from_code(9).is_none());
+
+        // 6 CmpOp codes: 0..=5 roundtrip.
+        for code in 0..6u32 {
+            let c = cmp_op_from_code(code).expect("valid CmpOp code");
+            assert_eq!(cmp_op_code(c), code);
+        }
+        assert!(cmp_op_from_code(6).is_none());
+
+        // 6 FloatOp codes: 0..=5 roundtrip (`Sqrt` stays core-only in serialize_prim).
+        for code in 0..6u32 {
+            let f = float_op_from_code(code).expect("valid FloatOp code");
+            assert_eq!(float_op_code(f), code);
+        }
+        assert!(float_op_from_code(6).is_none());
+
+        // 16 InlineBif codes: 0..=15 roundtrip.
+        for code in 0..16u32 {
+            let b = inline_bif_from_code(code).expect("valid InlineBif code");
+            assert_eq!(inline_bif_code(b), code);
+        }
+        assert!(inline_bif_from_code(16).is_none());
+
+        // BundleLayout header bytes and section offsets.
+        let layout = BundleLayout::new(2, 3, 4, 5, 6);
+        let mut hdr = Vec::new();
+        layout.header().write_to(&mut hdr);
+        assert_eq!(hdr.len(), size_of::<BundleDesc>());
+        assert_eq!(u32::from_le_bytes(hdr[0..4].try_into().unwrap()), BUNDLE_VERSION);
+        assert_eq!(u32::from_le_bytes(hdr[4..8].try_into().unwrap()), 0);
+        assert_eq!(
+            layout.sections(),
+            [
+                (offset_of!(BundleDesc, static_nifs), 88, 2),
+                (offset_of!(BundleDesc, apps), 88 + 2 * size_of::<StaticNifEntry>(), 3),
+                (
+                    offset_of!(BundleDesc, files),
+                    88 + 2 * size_of::<StaticNifEntry>() + 3 * size_of::<EmbeddedAppEntry>(),
+                    4,
+                ),
+                (
+                    offset_of!(BundleDesc, boot_args),
+                    88 + 2 * size_of::<StaticNifEntry>()
+                        + 3 * size_of::<EmbeddedAppEntry>()
+                        + 4 * size_of::<EmbeddedFileEntry>(),
+                    5,
+                ),
+                (
+                    offset_of!(BundleDesc, islands),
+                    88 + 2 * size_of::<StaticNifEntry>()
+                        + 3 * size_of::<EmbeddedAppEntry>()
+                        + 4 * size_of::<EmbeddedFileEntry>()
+                        + 5 * size_of::<BootArgEntry>(),
+                    6,
+                ),
+            ]
+        );
+        assert_eq!(layout.end, layout.islands_at + 6 * size_of::<IslandEntry>());
+
+        // Check prim_opcode matches serialize_prim for core-only and runtime ops.
+        assert_eq!(prim_opcode(&PrimOp::GetException), PRIM_GET_EXCEPTION);
+        assert_eq!(prim_opcode(&PrimOp::FloatArith(FloatOp::Sqrt)), PRIM_OP_CORE_ONLY);
     }
 }
