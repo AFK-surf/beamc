@@ -3544,23 +3544,43 @@ theorem denote_lt {ar : Arena} {E : Env} {i : Nat} {v : FullVal} (h : denote ar 
 theorem recipe_marker {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     (h : recipe f ins args = .marker) :
     (∃ l, ins = .Line l) ∨ (∃ w, ins = .HeapCheck w) ∨ (∃ c, ins = .RedsCheck c) := by
-  cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
+  cases ins
+  case Prim ds op pa fl =>
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
+  all_goals
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
 
 theorem recipe_pure_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {d : ssa.ValId} {t : STree} (h : recipe f ins args = .pure d t) :
     BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [d] := by
-  cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-    simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+  cases ins
+  case Prim ds op pa fl =>
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+      simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+  all_goals
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+      simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
 
 theorem recipe_fallible_shape {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {d : ssa.ValId} {t u : STree} {e : ssa.BlockId} (h : recipe f ins args = .fallible d t u e) :
     BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [d] ∧ ∃ o a b, u = .fails o a b := by
   refine ⟨?_, ?_⟩
-  · cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-      simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
-  · cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-      (try simp only [Recipe.fallible.injEq, reduceCtorEq] at h) <;>
-      (first | exact h.elim | (obtain ⟨-, -, rfl, -⟩ := h; exact ⟨_, _, _, rfl⟩))
+  · cases ins
+    case Prim ds op pa fl =>
+      cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+        simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+    all_goals
+      simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+        simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+  · cases ins
+    case Prim ds op pa fl =>
+      cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+        (try simp only [Recipe.fallible.injEq, reduceCtorEq] at h) <;>
+        (first | exact h.elim | (obtain ⟨-, -, rfl, -⟩ := h; exact ⟨_, _, _, rfl⟩))
+    all_goals
+      simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+        (try simp only [Recipe.fallible.injEq, reduceCtorEq] at h) <;>
+        (first | exact h.elim | (obtain ⟨-, -, rfl, -⟩ := h; exact ⟨_, _, _, rfl⟩))
 
 /-- A constant row's recipe does not read its operands. -/
 theorem const_recipe {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {d : ssa.ValId} {n : Node}
@@ -3686,6 +3706,9 @@ theorem recipe_raising_arith {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : 
         | (simp only [Recipe.raising.injEq] at h
            obtain ⟨rfl, rfl, rfl⟩ := h
            exact ⟨lhs, rhs, by simp, by simp_all, by simp_all, by simp_all, _, by simp, rfl, rfl⟩)
+  case Prim ds op pa fl =>
+    exfalso
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
   all_goals
     (exfalso
      simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
@@ -4652,7 +4675,8 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         obtain ⟨hbo, cases_⟩ := prim_defs_ok_spec hb
         have hop : op = .MapGetElements := hbo rfl
         subst hop
-        rcases cases_ with ⟨h', -⟩ | ⟨-, hge, hl⟩ | ⟨h', -⟩ | ⟨h', -⟩ | ⟨h', -⟩ | ⟨h', -⟩
+        rcases cases_ with ⟨h', -⟩ | ⟨⟨_, _, _, h'⟩, -⟩ | ⟨-, hge, hl⟩ | ⟨h', -⟩ | ⟨h', -⟩ | ⟨h', -⟩ | ⟨h', -⟩
+        · cases h'
         · cases h'
         · rw [BeamcProofs.Ssa.deref_val] at hge hl
           exact nxs dsts.val e (by simp [recipe, hge, hl])
@@ -4675,7 +4699,9 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         simp
       | true =>
         exfalso
-        rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hge, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+        rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ | ⟨rfl, hl⟩ |
+            ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+        · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hge hl; exact ne dsts.val (by simp [recipe, hge, hl])
         · rw [BeamcProofs.Ssa.deref_val] at hl; exact ne dsts.val (by simp [recipe, hl])
@@ -6037,7 +6063,12 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
 theorem recipe_fallible_exit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {d : ssa.ValId} {t u : STree} {e : ssa.BlockId} (h : recipe f ins args = .fallible d t u e) :
     BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit ins = some e := by
-  cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+  cases ins
+  case Prim ds op pa fl =>
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+      simp_all [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit]
+  all_goals
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
     simp_all [BeamcProofs.Opt.Extracted.MergeBlocksPreds.sideExit]
 
 /-- A paired barrier only advances the walk's barrier and pair cursors. -/
@@ -6086,6 +6117,8 @@ theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List N
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨m, fn, xs, rfl⟩
   case CallApply d' m fn xs o => cases o <;> simp [recipe, extRecipe, baseRecipe] at h
+  case Prim ds op pa fl =>
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all
   all_goals first
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)

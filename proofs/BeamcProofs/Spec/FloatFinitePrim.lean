@@ -16,7 +16,7 @@ set_option maxHeartbeats 2000000
 namespace BeamcProofs.Spec
 
 open private widenFloat badarg exceptionClass taggedError getCtx consume binaryWidth mapGet mapReplace mapPut
-  mapPutMany mapGetMany recordFieldError givenValue updateFields createFields updateTuple divRem
+  mapPutMany mapGetMany recordFieldError givenValue updateFields createFields divRem
   fixnumCheckedOutcome arithmetic floatArith consumeDecoded bsGetFloatAt evalIndependent
   from BeamcProofs.Spec.FullPrim
 

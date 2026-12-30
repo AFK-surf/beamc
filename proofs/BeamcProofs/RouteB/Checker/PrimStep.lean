@@ -101,7 +101,7 @@ structure PrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (
     mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (code, key))
   count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
     k.val ≤ 65535 ∧ n = UScalar.cast .U32 k
-  row : (code = 18#u32 ∧ nr = 3#u32) ∨ (code = 22#u32 ∧ nr = 0#u32)
+  row : (code = 10#u32 ∧ nr = 1#u32) ∨ (code = 18#u32 ∧ nr = 3#u32) ∨ (code = 22#u32 ∧ nr = 0#u32)
   check : ∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
     ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64
   ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
@@ -238,8 +238,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
   have hn_cast_val : (UScalar.cast .U32 n_masked).val = n_masked.val := by
     rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
     exact lt_of_le_of_lt hnm_le (by decide)
-  rcases cases_ with ⟨hc8, hqp, hbo_row⟩ | ⟨hc11, htp, hbo_row⟩ | ⟨hc12, hnr, hbo_row⟩ | ⟨hc13, hnr, hbo_row⟩ |
-    ⟨hc18, hnr, hbo_row⟩ | ⟨hc22, hnr, hbo_row⟩
+  rcases cases_ with ⟨hc8, hqp, hbo_row⟩ | ⟨hc10, hnr, hbo_row⟩ | ⟨hc11, htp, hbo_row⟩ | ⟨hc12, hnr, hbo_row⟩ |
+    ⟨hc13, hnr, hbo_row⟩ | ⟨hc18, hnr, hbo_row⟩ | ⟨hc22, hnr, hbo_row⟩
   · -- `Query`: `HasMapFields` (8)
     obtain ⟨-, hbo, args', ar1, hx, ws', ar2, roots', hcc, hcr, ho⟩ :=
       BeamcProofs.RouteB.E2.prim_query_call_query_ok hqp hq
@@ -256,6 +256,32 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩,
       ⟨ar1, a.writes, ar2, ar2, xreg_words_grows hx, by rw [hc8]; simp only [↓reduceIte]; exact ⟨by rw [← hw]; exact hcc, trivial, trivial⟩, hcr, g⟩,
       fun h => by rw [hc8] at h; cases h⟩
+  · -- `UpdateRecord` (10)
+    obtain ⟨-, hbo_imp, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+    have hbo : (i4 != 0#u64) = false := by
+      cases hb : (i4 != 0#u64) with | false => rfl | true => have := hbo_imp hb; rw [hbo_row] at this; cases this
+    rw [hbo] at fold hcc; simp only [Bool.false_eq_true, if_false] at hcc
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
+    exact .inl ⟨code, 1#u32, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hnm_le, rfl⟩,
+      .inl ⟨hc10, rfl⟩,
+      ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+        excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨1#u32, hnr⟩)⟩⟩, o1, him⟩,
+      ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
+      fun h => absurd (h.symm.trans hc10) (by decide)⟩
   · -- `XRegsTail`: `MapGetElements` (11)
     have hbit_eq : (k.val / 2 ^ 32) % 2 = if (i4 != 0#u64) then 1 else 0 := by
       have hi4v : i4.bv = k.bv &&& (4294967296#64 : BitVec 64) := by rw [hi4, hi3_eq]; rfl
@@ -433,7 +459,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     rw [R.ri] at o1
     rw [prop_block_congr R] at hpb
     exact .inl ⟨code, 3#u32, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hnm_le, rfl⟩,
-      .inl ⟨hc18, rfl⟩,
+      .inr (.inl ⟨hc18, rfl⟩),
       ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
         excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨3#u32, hnr⟩)⟩⟩, o1, him⟩,
       ⟨ws, hr⟩, hkd,
@@ -459,7 +485,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     rw [R.ri] at o1
     rw [prop_block_congr R] at hpb
     exact .inl ⟨code, 0#u32, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hnm_le, rfl⟩,
-      .inr ⟨hc22, rfl⟩,
+      .inr (.inr ⟨hc22, rfl⟩),
       ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
         excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨0#u32, hnr⟩)⟩⟩, o1, him⟩,
       ⟨ws, hr⟩, hkd,
@@ -535,7 +561,7 @@ theorem prim_key_head {op : BeamcCore.Opt.ssa.PrimOp} {code : U32} {key : alloc.
     simp
 
 set_option maxHeartbeats 1000000 in
-/-- **The row whose key is a primitive's** is one of the six admitted primitives with its row's
+/-- **The row whose key is a primitive's** is one of the seven admitted primitives with its row's
 result count; the key is `encode.prim_key`'s and the operands are the row's. -/
 theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -543,6 +569,7 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
     ∃ ds op args fl code, ins = .Prim ds op args fl ∧ key.2.2 = args ∧ encode.prim_key op = ok (code, key.2.1) ∧
       (fl = none ∨ (op = .MapGetElements ∧ ∃ h, fl = some h)) ∧
       ((op = .HasMapFields ∧ ds.val.length = 1) ∨
+        ((∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∧ ds.val.length = 1) ∨
         (op = .MapGetElements ∧ 2 ≤ args.val.length ∧ ds.val.length = args.val.length - 1) ∨
         (op = .MapPutAssoc ∧ ds.val.length = 1) ∨
         (op = .MapPutExact ∧ ds.val.length = 1) ∨

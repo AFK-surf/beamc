@@ -1007,8 +1007,9 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 6] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 7] = [
     AdmittedPrim { code: 8, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false }, // PrimOp::HasMapFields (P3)
+    AdmittedPrim { code: 10, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::UpdateRecord (P4)
     AdmittedPrim { code: 11, result: PrimResult::XRegsTail, collects: false, barrier: BAR_PRIM, branch_only: true }, // PrimOp::MapGetElements (P3)
     AdmittedPrim { code: 12, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::MapPutAssoc (P3)
     AdmittedPrim { code: 13, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::MapPutExact (P3)

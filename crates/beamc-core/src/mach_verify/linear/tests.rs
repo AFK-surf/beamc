@@ -828,6 +828,7 @@ fn admitted_prims_match_the_lean_spec() {
     use super::table::PrimResult;
     let ops = [
         (PrimOp::HasMapFields, PrimResult::Query),
+        (PrimOp::UpdateRecord { size: 0, idxs: Vec::new(), inplace: false }, PrimResult::XRegs(1)),
         (PrimOp::MapGetElements, PrimResult::XRegsTail),
         (PrimOp::MapPutAssoc, PrimResult::XRegs(1)),
         (PrimOp::MapPutExact, PrimResult::XRegs(1)),
@@ -849,6 +850,7 @@ fn prim_codes_match_the_lean_row() {
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
     for (name, op) in [
         ("primHasMapFields", PrimOp::HasMapFields),
+        ("primUpdateRecord", PrimOp::UpdateRecord { size: 0, idxs: Vec::new(), inplace: false }),
         ("primMapGetElements", PrimOp::MapGetElements),
         ("primMapPutAssoc", PrimOp::MapPutAssoc),
         ("primMapPutExact", PrimOp::MapPutExact),

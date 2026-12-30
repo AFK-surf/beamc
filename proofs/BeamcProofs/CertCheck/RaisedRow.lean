@@ -357,15 +357,16 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
             have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hcode)).1
             subst ec
             have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
-            have hop : op = .HasMapFields ∨ op = .MapGetElements ∨ op = .MapPutAssoc ∨
-                op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise := by
-              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+            have hop : op = .HasMapFields ∨ (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨ op = .MapGetElements ∨
+                op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise := by
+              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
               · exact .inl (hadm.1 hc)
               · exact .inr (.inl (hadm.2.1 hc))
               · exact .inr (.inr (.inl (hadm.2.2.1 hc)))
               · exact .inr (.inr (.inr (.inl (hadm.2.2.2.1 hc))))
               · exact .inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.1 hc)))))
-              · exact .inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2 hc)))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.1 hc))))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2 hc))))))
             obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
             obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
             have nb : ∀ e, fo ≠ .Bad e := fun e he => by have := hbad e he; subst this; exact src_walk_nv hwalk he
@@ -404,7 +405,8 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
           | false => simp [hrb] at hb1
           | true => rfl
         have h11 : code = 11#u32 := by
-          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+          · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact h
           · exact absurd (hf.symm.trans hbo) (by decide)
@@ -418,7 +420,7 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
         obtain ⟨_, -, hcode⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcode
         have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hcode)).1
         subst ec
-        have hop := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser).2.1 h11
+        have hop := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser).2.2.1 h11
         subst hop
         exact ⟨ds, pa, t, hins⟩
 

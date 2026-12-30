@@ -92,6 +92,10 @@ structure RawFlow (f : ssa.SsaFunction) : Prop where
   /-- `ReRaise` reads a raw stack trace, then a reason that is none; both are terms. -/
   reraise : ∀ blk ∈ f.blocks.val, ∀ d a x, .Prim d .ReRaise a x ∈ blk.instrs.val →
     ∃ t r, a.val = [t, r] ∧ RawId f t ∧ ¬ RawId f r ∧ TyIs f t .Term ∧ TyIs f r .Term
+  /-- `UpdateRecord` reads `1 + idxs.length` terms, with every index `< sz`. -/
+  updateRecord : ∀ blk ∈ f.blocks.val, ∀ d sz idxs ip a x,
+    .Prim d (.UpdateRecord sz idxs ip) a x ∈ blk.instrs.val →
+    a.val.length = 1 + idxs.val.length ∧ (∀ i ∈ idxs.val, i.val < sz.val) ∧ AllTy f a.val .Term
 
 /-- The two exception primitives are effects, or have no recipe: their rows are barriers of their own. -/
 theorem recipe_raw_prim {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
@@ -122,18 +126,22 @@ theorem rawId_none {f : ssa.SsaFunction}
   | get hb hi _ => exact h _ hb _ hi _ _ _ rfl
   | param _ _ _ _ _ _ ih => exact ih
 
-/-- **`RawFlow` of a function without `GetException` and `ReRaise`.** -/
+/-- **`RawFlow` of a function without `GetException`, `ReRaise` and `UpdateRecord`.** -/
 theorem rawFlow_none {f : ssa.SsaFunction}
     (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .GetException a x)
-    (h2 : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .ReRaise a x) : RawFlow f :=
+    (h2 : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .ReRaise a x)
+    (h3 : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d sz idxs ip a x,
+      ins ≠ .Prim d (.UpdateRecord sz idxs ip) a x) : RawFlow f :=
   ⟨fun _ _ _ _ _ u _ => rawId_none h u, fun _ _ _ _ _ v _ => rawId_none h v, fun _ _ u _ => rawId_none h u,
     fun _ _ _ _ _ _ _ _ u p _ _ => iff_of_false (rawId_none h u) (rawId_none h p),
-    fun _ _ p _ => rawId_none h p, fun _ hb _ _ _ hi => absurd rfl (h2 _ hb _ hi _ _ _)⟩
+    fun _ _ p _ => rawId_none h p, fun _ hb _ _ _ hi => absurd rfl (h2 _ hb _ hi _ _ _),
+    fun _ hb _ sz idxs ip _ _ hi => absurd rfl (h3 _ hb _ hi _ sz idxs ip _ _)⟩
 
-/-- The row is neither `GetException` nor `ReRaise`: what a concrete function is checked for. -/
+/-- The row is neither `GetException`, `ReRaise` nor `UpdateRecord`: what a concrete function is checked for. -/
 def noGet : ssa.SsaInstr → Bool
   | .Prim _ .GetException _ _ => false
   | .Prim _ .ReRaise _ _ => false
+  | .Prim _ (.UpdateRecord _ _ _) _ _ => false
   | _ => true
 
 theorem rawFlow_noGet {f : ssa.SsaFunction} (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, noGet ins = true) :
@@ -143,7 +151,11 @@ theorem rawFlow_noGet {f : ssa.SsaFunction} (h : ∀ blk ∈ f.blocks.val, ∀ i
       have := h blk hb ins hi
       rw [e] at this
       simp [noGet] at this)
-    fun blk hb ins hi d a x e => by
+    (fun blk hb ins hi d a x e => by
+      have := h blk hb ins hi
+      rw [e] at this
+      simp [noGet] at this)
+    fun blk hb ins hi d sz idxs ip a x e => by
       have := h blk hb ins hi
       rw [e] at this
       simp [noGet] at this

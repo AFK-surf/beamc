@@ -35953,262 +35953,277 @@ def mach.hot_path.record_update.select
   | ssa.PrimOp.HasMapFields => ok (core.result.Result.Ok false, s)
   | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok false, s)
   | ssa.PrimOp.UpdateRecord size idxs _ =>
-    if size = 0#u32
+    if s.no_tables
     then ok (core.result.Result.Ok false, s)
     else
-      if size > mach.hot_path.record_update.MAX_LOOP_ARITY
+      if size = 0#u32
       then ok (core.result.Result.Ok false, s)
       else
-        let b ← alloc.vec.Vec.is_empty idxs
-        if b
+        if size > mach.hot_path.record_update.MAX_LOOP_ARITY
         then ok (core.result.Result.Ok false, s)
         else
-          let i := Slice.len dsts
-          if i != 1#usize
+          let b ← alloc.vec.Vec.is_empty idxs
+          if b
           then ok (core.result.Result.Ok false, s)
           else
-            let i1 := Slice.len args
-            let i2 := alloc.vec.Vec.len idxs
-            let i3 ← i2 + 1#usize
-            if i1 != i3
+            let i := Slice.len dsts
+            if i != 1#usize
             then ok (core.result.Result.Ok false, s)
             else
-              let s1 := alloc.vec.Vec.deref idxs
-              let b1 ← mach.hot_path.record_update.indices_in_bounds s1 size
-              if b1
-              then
-                let s2 := alloc.vec.Vec.deref s.f.val_types
-                let vi ← Slice.index_usize dsts 0#usize
-                let b2 ←
-                  mach.hot_path.record_update.record_update_types s2 vi args
-                let r ←
-                  mach.require b2 (toStr
-                    "UpdateRecord requires Term operands and result")
-                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-                match cf with
-                | core.ops.control_flow.ControlFlow.Continue _ =>
-                  if size > mach.hot_path.record_update.MAX_UNROLLED_ARITY
-                  then
-                    let s3 ← lift (Array.to_slice (Std.Array.empty Std.U8))
-                    let r1 ← mach.hot_path.call_scratch s args s3
-                    match r1 with
-                    | core.result.Result.Ok dst_ptr =>
-                      let s4 ←
-                        lift (Array.to_slice (Array.make 1#usize [ dst_ptr ]))
-                      let r2 ← mach.hot_path.call_scratch s args s4
-                      match r2 with
-                      | core.result.Result.Ok cnt =>
-                        let (slow, s5) ← mach.new_label s
-                        let (done1, s6) ← mach.new_label s5
-                        let i4 ← lift (UScalar.hcast .I32 size)
-                        let words ← i4 + 1#i32
-                        let s7 ←
-                          mach.hot_path.check_heap s6 s6.ri.s0 s6.ri.s1 words
-                            slow
-                        let vi1 ← Slice.index_usize args 0#usize
-                        let (r3, s8) ← mach.get s7 vi1 s6.ri.s1
-                        let cf1 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r3
-                        match cf1 with
-                        | core.ops.control_flow.ControlFlow.Continue val =>
-                          let i5 ←
-                            lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_MASK)
-                          let i6 ←
-                            lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
-                          let s9 ← mach.tag_check s8 val s6.ri.s0 i5 i6 slow
-                          let i7 ← mach.hot_path.boxed_word_offset 0#usize
-                          let s10 ←
-                            mach.emit s9 (mach.MachOp.Load s6.ri.s0 val i7)
-                          let i8 ←
-                            lift (core.convert.num.FromU64U32.from size)
-                          let i9 ← beamc_core.abi.HDR_TUPLE
-                          let i10 ← beamc_core.abi.make_header i9 i8
-                          let i11 ← lift (UScalar.hcast .I32 i10)
-                          let s11 ←
-                            mach.emit s10 (mach.MachOp.CmpRI s6.ri.s0 i11)
-                          let s12 ←
-                            mach.emit s11 (mach.MachOp.Jcc mach.Cond.Ne slow)
-                          let s13 ←
-                            mach.emit s12 (mach.MachOp.Store s6.ri.s0
-                              s6.ri.heap 0#i32)
-                          let (copy_loop, s14) ← mach.new_label s13
-                          let i12 ← mach.hot_path.boxed_word_offset 1#usize
-                          let s15 ←
-                            mach.emit s14 (mach.MachOp.Lea s6.ri.s1 val i12)
-                          let s16 ←
-                            mach.emit s15 (mach.MachOp.Lea dst_ptr s6.ri.heap
-                              8#i32)
-                          let i13 ←
-                            lift (core.convert.num.FromU64U32.from size)
-                          let s17 ← mach.emit s16 (mach.MachOp.MovRI cnt i13)
-                          let s18 ←
-                            mach.emit s17 (mach.MachOp.Label copy_loop)
-                          let s19 ←
-                            mach.emit s18 (mach.MachOp.Load s6.ri.s0
-                              s6.ri.s1 0#i32)
-                          let s20 ←
-                            mach.emit s19 (mach.MachOp.Store s6.ri.s0 dst_ptr
-                              0#i32)
-                          let s21 ←
-                            mach.emit s20 (mach.MachOp.AluRI mach.AluOp.Add
-                              s6.ri.s1 8#i32)
-                          let s22 ←
-                            mach.emit s21 (mach.MachOp.AluRI mach.AluOp.Add
-                              dst_ptr 8#i32)
-                          let s23 ←
-                            mach.emit s22 (mach.MachOp.AluRI mach.AluOp.Sub cnt
-                              1#i32)
-                          let s24 ←
-                            mach.emit s23 (mach.MachOp.CmpRI cnt 0#i32)
-                          let s25 ←
-                            mach.emit s24 (mach.MachOp.Jcc mach.Cond.Ne
-                              copy_loop)
-                          let s26 := alloc.vec.Vec.deref idxs
-                          let (r4, s27) ←
-                            mach.hot_path.record_update.emit_record_fields s25
-                              s26 args none
-                          let cf2 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r4
-                          match cf2 with
-                          | core.ops.control_flow.ControlFlow.Continue _ =>
-                            let i14 ←
+              let i1 := Slice.len args
+              let i2 := alloc.vec.Vec.len idxs
+              let i3 ← i2 + 1#usize
+              if i1 != i3
+              then ok (core.result.Result.Ok false, s)
+              else
+                let s1 := alloc.vec.Vec.deref idxs
+                let b1 ←
+                  mach.hot_path.record_update.indices_in_bounds s1 size
+                if b1
+                then
+                  let s2 := alloc.vec.Vec.deref s.f.val_types
+                  let vi ← Slice.index_usize dsts 0#usize
+                  let b2 ←
+                    mach.hot_path.record_update.record_update_types s2 vi args
+                  let r ←
+                    mach.require b2 (toStr
+                      "UpdateRecord requires Term operands and result")
+                  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                  match cf with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    if size > mach.hot_path.record_update.MAX_UNROLLED_ARITY
+                    then
+                      let s3 ← lift (Array.to_slice (Std.Array.empty Std.U8))
+                      let r1 ← mach.hot_path.call_scratch s args s3
+                      match r1 with
+                      | core.result.Result.Ok dst_ptr =>
+                        let s4 ←
+                          lift (Array.to_slice
+                            (Array.make 1#usize [ dst_ptr ]))
+                        let r2 ← mach.hot_path.call_scratch s args s4
+                        match r2 with
+                        | core.result.Result.Ok cnt =>
+                          let (slow, s5) ← mach.new_label s
+                          let (done1, s6) ← mach.new_label s5
+                          let i4 ← lift (UScalar.hcast .I32 size)
+                          let words ← i4 + 1#i32
+                          let s7 ←
+                            mach.hot_path.check_heap s6 s6.ri.s0 s6.ri.s1 words
+                              slow
+                          let vi1 ← Slice.index_usize args 0#usize
+                          let (r3, s8) ← mach.get s7 vi1 s6.ri.s1
+                          let cf1 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf1 with
+                          | core.ops.control_flow.ControlFlow.Continue val =>
+                            let i5 ←
+                              lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_MASK)
+                            let i6 ←
                               lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
-                            let s28 ←
-                              mach.emit s27 (mach.MachOp.Lea s6.ri.s0
-                                s6.ri.heap i14)
-                            let i15 ← words * 8#i32
-                            let s29 ←
-                              mach.emit s28 (mach.MachOp.AluRI mach.AluOp.Add
-                                s6.ri.heap i15)
-                            let (r5, s30) ← mach.put s29 vi s6.ri.s0
-                            let cf3 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r5
-                            match cf3 with
+                            let s9 ←
+                              mach.tag_check s8 val s6.ri.s0 i5 i6 slow
+                            let i7 ← mach.hot_path.boxed_word_offset 0#usize
+                            let s10 ←
+                              mach.emit s9 (mach.MachOp.Load s6.ri.s0 val i7)
+                            let i8 ←
+                              lift (core.convert.num.FromU64U32.from size)
+                            let i9 ← beamc_core.abi.HDR_TUPLE
+                            let i10 ← beamc_core.abi.make_header i9 i8
+                            let i11 ← lift (UScalar.hcast .I32 i10)
+                            let s11 ←
+                              mach.emit s10 (mach.MachOp.CmpRI s6.ri.s0 i11)
+                            let s12 ←
+                              mach.emit s11 (mach.MachOp.Jcc mach.Cond.Ne slow)
+                            let s13 ←
+                              mach.emit s12 (mach.MachOp.Store s6.ri.s0
+                                s6.ri.heap 0#i32)
+                            let (copy_loop, s14) ← mach.new_label s13
+                            let i12 ← mach.hot_path.boxed_word_offset 1#usize
+                            let s15 ←
+                              mach.emit s14 (mach.MachOp.Lea s6.ri.s1 val i12)
+                            let s16 ←
+                              mach.emit s15 (mach.MachOp.Lea dst_ptr
+                                s6.ri.heap 8#i32)
+                            let i13 ←
+                              lift (core.convert.num.FromU64U32.from size)
+                            let s17 ←
+                              mach.emit s16 (mach.MachOp.MovRI cnt i13)
+                            let s18 ←
+                              mach.emit s17 (mach.MachOp.Label copy_loop)
+                            let s19 ←
+                              mach.emit s18 (mach.MachOp.Load s6.ri.s0
+                                s6.ri.s1 0#i32)
+                            let s20 ←
+                              mach.emit s19 (mach.MachOp.Store s6.ri.s0 dst_ptr
+                                0#i32)
+                            let s21 ←
+                              mach.emit s20 (mach.MachOp.AluRI mach.AluOp.Add
+                                s6.ri.s1 8#i32)
+                            let s22 ←
+                              mach.emit s21 (mach.MachOp.AluRI mach.AluOp.Add
+                                dst_ptr 8#i32)
+                            let s23 ←
+                              mach.emit s22 (mach.MachOp.AluRI mach.AluOp.Sub
+                                cnt 1#i32)
+                            let s24 ←
+                              mach.emit s23 (mach.MachOp.CmpRI cnt 0#i32)
+                            let s25 ←
+                              mach.emit s24 (mach.MachOp.Jcc mach.Cond.Ne
+                                copy_loop)
+                            let s26 := alloc.vec.Vec.deref idxs
+                            let (r4, s27) ←
+                              mach.hot_path.record_update.emit_record_fields
+                                s25 s26 args none
+                            let cf2 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf2 with
                             | core.ops.control_flow.ControlFlow.Continue _ =>
-                              let (r6, s31) ←
-                                mach.hot_path.emit_prim_slow s30 dsts op args
-                                  fail1 slow done1
-                              let cf4 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r6
-                              match cf4 with
+                              let i14 ←
+                                lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
+                              let s28 ←
+                                mach.emit s27 (mach.MachOp.Lea s6.ri.s0
+                                  s6.ri.heap i14)
+                              let i15 ← words * 8#i32
+                              let s29 ←
+                                mach.emit s28 (mach.MachOp.AluRI mach.AluOp.Add
+                                  s6.ri.heap i15)
+                              let (r5, s30) ← mach.put s29 vi s6.ri.s0
+                              let cf3 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r5
+                              match cf3 with
                               | core.ops.control_flow.ControlFlow.Continue _ =>
-                                ok (core.result.Result.Ok true, s31)
+                                let (r6, s31) ←
+                                  mach.hot_path.emit_prim_slow s30 dsts op args
+                                    fail1 slow done1
+                                let cf4 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r6
+                                match cf4 with
+                                | core.ops.control_flow.ControlFlow.Continue _
+                                  =>
+                                  ok (core.result.Result.Ok true, s31)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r7 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                      residual
+                                  ok (r7, s31)
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
-                                let r7 ←
+                                let r6 ←
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                     Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
                                     residual
-                                ok (r7, s31)
+                                ok (r6, s30)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
-                              let r6 ←
+                              let r5 ←
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
                                   residual
-                              ok (r6, s30)
+                              ok (r5, s27)
                           | core.ops.control_flow.ControlFlow.Break residual =>
-                            let r5 ←
+                            let r4 ←
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
                                 residual
-                            ok (r5, s27)
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r4 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
-                              residual
-                          ok (r4, s8)
+                            ok (r4, s8)
+                        | core.result.Result.Err _ =>
+                          ok (core.result.Result.Ok false, s)
                       | core.result.Result.Err _ =>
                         ok (core.result.Result.Ok false, s)
-                    | core.result.Result.Err _ =>
-                      ok (core.result.Result.Ok false, s)
-                  else
-                    let (slow, s3) ← mach.new_label s
-                    let (done1, s4) ← mach.new_label s3
-                    let i4 ← lift (UScalar.hcast .I32 size)
-                    let words ← i4 + 1#i32
-                    let s5 ←
-                      mach.hot_path.check_heap s4 s4.ri.s0 s4.ri.s1 words slow
-                    let vi1 ← Slice.index_usize args 0#usize
-                    let (r1, s6) ← mach.get s5 vi1 s4.ri.s1
-                    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-                    match cf1 with
-                    | core.ops.control_flow.ControlFlow.Continue val =>
-                      let i5 ← lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_MASK)
-                      let i6 ←
-                        lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
-                      let s7 ← mach.tag_check s6 val s4.ri.s0 i5 i6 slow
-                      let i7 ← mach.hot_path.boxed_word_offset 0#usize
-                      let s8 ←
-                        mach.emit s7 (mach.MachOp.Load s4.ri.s0 val i7)
-                      let i8 ← lift (core.convert.num.FromU64U32.from size)
-                      let i9 ← beamc_core.abi.HDR_TUPLE
-                      let i10 ← beamc_core.abi.make_header i9 i8
-                      let i11 ← lift (UScalar.hcast .I32 i10)
-                      let s9 ← mach.emit s8 (mach.MachOp.CmpRI s4.ri.s0 i11)
-                      let s10 ←
-                        mach.emit s9 (mach.MachOp.Jcc mach.Cond.Ne slow)
-                      let s11 ←
-                        mach.emit s10 (mach.MachOp.Store s4.ri.s0 s4.ri.heap
-                          0#i32)
-                      let s12 := alloc.vec.Vec.deref idxs
-                      let (r2, s13) ←
-                        mach.hot_path.record_update.emit_record_fields s11 s12
-                          args (some (size, val))
-                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                      match cf2 with
-                      | core.ops.control_flow.ControlFlow.Continue _ =>
-                        let i12 ←
+                    else
+                      let (slow, s3) ← mach.new_label s
+                      let (done1, s4) ← mach.new_label s3
+                      let i4 ← lift (UScalar.hcast .I32 size)
+                      let words ← i4 + 1#i32
+                      let s5 ←
+                        mach.hot_path.check_heap s4 s4.ri.s0 s4.ri.s1 words
+                          slow
+                      let vi1 ← Slice.index_usize args 0#usize
+                      let (r1, s6) ← mach.get s5 vi1 s4.ri.s1
+                      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+                      match cf1 with
+                      | core.ops.control_flow.ControlFlow.Continue val =>
+                        let i5 ←
+                          lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_MASK)
+                        let i6 ←
                           lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
-                        let s14 ←
-                          mach.emit s13 (mach.MachOp.Lea s4.ri.s0 s4.ri.heap
-                            i12)
-                        let i13 ← words * 8#i32
-                        let s15 ←
-                          mach.emit s14 (mach.MachOp.AluRI mach.AluOp.Add
-                            s4.ri.heap i13)
-                        let (r3, s16) ← mach.put s15 vi s4.ri.s0
-                        let cf3 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r3
-                        match cf3 with
+                        let s7 ← mach.tag_check s6 val s4.ri.s0 i5 i6 slow
+                        let i7 ← mach.hot_path.boxed_word_offset 0#usize
+                        let s8 ←
+                          mach.emit s7 (mach.MachOp.Load s4.ri.s0 val i7)
+                        let i8 ← lift (core.convert.num.FromU64U32.from size)
+                        let i9 ← beamc_core.abi.HDR_TUPLE
+                        let i10 ← beamc_core.abi.make_header i9 i8
+                        let i11 ← lift (UScalar.hcast .I32 i10)
+                        let s9 ←
+                          mach.emit s8 (mach.MachOp.CmpRI s4.ri.s0 i11)
+                        let s10 ←
+                          mach.emit s9 (mach.MachOp.Jcc mach.Cond.Ne slow)
+                        let s11 ←
+                          mach.emit s10 (mach.MachOp.Store s4.ri.s0 s4.ri.heap
+                            0#i32)
+                        let s12 := alloc.vec.Vec.deref idxs
+                        let (r2, s13) ←
+                          mach.hot_path.record_update.emit_record_fields s11
+                            s12 args (some (size, val))
+                        let cf2 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r2
+                        match cf2 with
                         | core.ops.control_flow.ControlFlow.Continue _ =>
-                          let (r4, s17) ←
-                            mach.hot_path.emit_prim_slow s16 dsts op args fail1
-                              slow done1
-                          let cf4 ←
-                            core.result.Result.Insts.CoreOpsTry.branch r4
-                          match cf4 with
+                          let i12 ←
+                            lift (UScalar.hcast .I32 beamc_core.abi.TAG_PRIMARY_BOXED)
+                          let s14 ←
+                            mach.emit s13 (mach.MachOp.Lea s4.ri.s0 s4.ri.heap
+                              i12)
+                          let i13 ← words * 8#i32
+                          let s15 ←
+                            mach.emit s14 (mach.MachOp.AluRI mach.AluOp.Add
+                              s4.ri.heap i13)
+                          let (r3, s16) ← mach.put s15 vi s4.ri.s0
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r3
+                          match cf3 with
                           | core.ops.control_flow.ControlFlow.Continue _ =>
-                            ok (core.result.Result.Ok true, s17)
+                            let (r4, s17) ←
+                              mach.hot_path.emit_prim_slow s16 dsts op args
+                                fail1 slow done1
+                            let cf4 ←
+                              core.result.Result.Insts.CoreOpsTry.branch r4
+                            match cf4 with
+                            | core.ops.control_flow.ControlFlow.Continue _ =>
+                              ok (core.result.Result.Ok true, s17)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              let r5 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                  residual
+                              ok (r5, s17)
                           | core.ops.control_flow.ControlFlow.Break residual =>
-                            let r5 ←
+                            let r4 ←
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
                                 residual
-                            ok (r5, s17)
+                            ok (r4, s16)
                         | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r4 ←
+                          let r3 ←
                             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                               Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
                               residual
-                          ok (r4, s16)
+                          ok (r3, s13)
                       | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r3 ←
+                        let r2 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                        ok (r3, s13)
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r2 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                      ok (r2, s6)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r1 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                  ok (r1, s)
-              else ok (core.result.Result.Ok false, s)
+                        ok (r2, s6)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r1 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r1, s)
+                else ok (core.result.Result.Ok false, s)
   | ssa.PrimOp.MapGetElements => ok (core.result.Result.Ok false, s)
   | ssa.PrimOp.MapPutAssoc => ok (core.result.Result.Ok false, s)
   | ssa.PrimOp.MapPutExact => ok (core.result.Result.Ok false, s)

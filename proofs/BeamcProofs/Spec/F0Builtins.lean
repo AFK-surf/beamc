@@ -715,6 +715,7 @@ convention is at `ADMITTED_PRIMS`. -/
 def primAdmitted : List Nat := [
   -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
   8, -- PrimOp::HasMapFields (P3)
+  10, -- PrimOp::UpdateRecord (P4)
   11, -- PrimOp::MapGetElements (P3)
   12, -- PrimOp::MapPutAssoc (P3)
   13, -- PrimOp::MapPutExact (P3)

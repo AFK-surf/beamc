@@ -1288,13 +1288,50 @@ fn raise_terms(f: &crate::ssa::SsaFunction, args: &[crate::ssa::ValId]) -> bool 
     is_term(f, args[0]) && is_term(f, args[1])
 }
 
+/// Every operand in `args` is a term (`UpdateRecord`: the runtime reads all words as terms, and
+/// `wf` asks no type of them).
+fn all_terms(f: &crate::ssa::SsaFunction, args: &[crate::ssa::ValId]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        if !is_term(f, args[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Every index in `idxs` is strictly below `size`.
+fn idxs_below(idxs: &[u32], size: u32) -> bool {
+    let mut i = 0;
+    while i < idxs.len() {
+        if idxs[i] >= size {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// `ReRaise` reads a raw trace first and nowhere else (the runtime would take a tuple of the same
-/// shape apart, the source would not), then a term; any other instruction reads no raw trace.
+/// shape apart, the source would not), then a term; `UpdateRecord` reads `1 + idxs.len()` terms
+/// with all indices below `size`; any other instruction reads no raw trace.
 fn raw_instr_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
     match ins {
         crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::ReRaise, args, .. } => {
             if args.len() == 2 && is_raw(raw, args[0]) && raise_terms(f, args) {
                 none_raw(args, 1, raw)
+            } else {
+                false
+            }
+        }
+        crate::ssa::SsaInstr::Prim {
+            op: crate::ssa::PrimOp::UpdateRecord { size, idxs, .. },
+            args,
+            ..
+        } => {
+            if args.len() == 1 + idxs.len() && idxs_below(idxs, *size) && all_terms(f, args) {
+                none_raw(args, 0, raw)
             } else {
                 false
             }

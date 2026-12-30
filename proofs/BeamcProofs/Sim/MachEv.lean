@@ -234,6 +234,9 @@ structure Prog where
   (`prim.rs` `descriptor`: the row's opcode in `beamc_prim_table`, no row past its count). The object's
   own table (`ProgOfImage.primOf`). The default (no descriptor) leaves `RowSem.prim` with no behaviour. -/
   primOf : Nat → Option Nat := fun _ => none
+  /-- The `(size, indices)` payload of an `UpdateRecord` descriptor (`CallRt Prim`'s argument 1),
+  as beamrt reads it (`prim.rs` `update_record`: `[10, size, inplace, count, idx...]`). -/
+  primUpdateRecordOf : Nat → Option (Nat × List Nat) := fun _ => none
   /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
   function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
   is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
@@ -773,6 +776,7 @@ def RawTrace (h : HeapView) (w : BitVec 64) (cls : ExcClass) : Prop :=
 /-- `beamc_core::encode::PRIM_GET_EXCEPTION` and `PRIM_RE_RAISE`'s value: the primitive codes `RowSem.prim`
 knows (`prim_codes_match_the_lean_row` compares them with the Rust encoder's). -/
 def primHasMapFields : Nat := 8
+def primUpdateRecord : Nat := 10
 def primMapGetElements : Nat := 11
 def primMapPutAssoc : Nat := 12
 def primMapPutExact : Nat := 13
@@ -1672,7 +1676,26 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
               s'.m.regs arch.retReg = 1 ∧
               FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v) ∨
            (∃ e proc' tr', evalMapPrim runtime s .putMapExact args = .failed e proc' tr' ∧
-              s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e))))
+              s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e))) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primUpdateRecord ∧
+        ∃ size idxs, prog.primUpdateRecordOf (arch.arg s.m 1).toNat = some (size, idxs) ∧
+          (∀ i ∈ idxs, i < size) ∧
+          (arch.arg s.m 2).toNat = 1 + idxs.length ∧
+          ∃ (t : FullVal) (vals : List FullVal),
+            vals.length = idxs.length ∧
+            FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) t ∧
+            (∀ k (hk : k < vals.length),
+              FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (1 + k))) vals[k]) ∧
+            match t with
+            | .tuple fields =>
+              if fields.length = size then
+                match updateTuple fields idxs vals with
+                | some updated =>
+                  s'.m.regs arch.retReg = 1 ∧
+                  FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.tuple updated)
+                | none => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
+              else s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩
+            | _ => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarg, .nil⟩))
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1784,7 +1807,16 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
         1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapPutExact ∧
         let n := (arch.arg s.m 2).toNat
-        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args)
+        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primUpdateRecord ∧
+        ∃ size idxs, prog.primUpdateRecordOf (arch.arg s.m 1).toNat = some (size, idxs) ∧
+          (∀ i ∈ idxs, i < size) ∧
+          (arch.arg s.m 2).toNat = 1 + idxs.length ∧
+          ∃ (t : FullVal) (vals : List FullVal),
+            vals.length = idxs.length ∧
+            FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) t ∧
+            ∀ k (hk : k < vals.length),
+              FullRepr (heapView arch prog s) (ctxWord abi s (.xReg (1 + k))) vals[k])
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1921,7 +1953,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | h3 | h4 | h5 | h6⟩ := h
+    obtain ⟨-, -, h1 | h2 | h3 | h4 | h5 | h6 | h7⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
@@ -1933,7 +1965,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h5
       exact .inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))
     · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h6
-      exact .inr (.inr (.inr (.inr (.inr ⟨hp, hge, hle, hodd, args, hargs⟩))))
+      exact .inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩)))))
+    · obtain ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals, -⟩ := h7
+      exact .inr (.inr (.inr (.inr (.inr (.inr ⟨hp, sz, idxs, hpay, hbd, hn, t, vals, hlen, ht, hvals⟩)))))
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,

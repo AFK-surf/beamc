@@ -494,7 +494,7 @@ private def createFields (layout : RecordLayout) (badfield novalue : Nat) (keys 
     | none => .ok (layout.defaults.map fun (key, default) =>
         (key, ((givenValue keys values key).orElse fun _ => default).getD .nil))
 
-private def updateTuple : List FullVal → List Nat → List FullVal → Option (List FullVal)
+def updateTuple : List FullVal → List Nat → List FullVal → Option (List FullVal)
   | fields, [], [] => some fields
   | fields, i :: indices, value :: values =>
     if i < fields.length then updateTuple (fields.set i value) indices values else none

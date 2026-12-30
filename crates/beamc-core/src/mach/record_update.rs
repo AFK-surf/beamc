@@ -21,6 +21,9 @@ pub(super) fn select(
     let PrimOp::UpdateRecord { size, idxs, .. } = op else {
         return Ok(false);
     };
+    if s.no_tables {
+        return Ok(false);
+    }
     let size = *size;
     if size == 0
         || size > MAX_LOOP_ARITY

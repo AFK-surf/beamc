@@ -23,20 +23,35 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
       ((∀ d a x, ins ≠ .Prim d .GetException a x) →
         (∀ d a x, ins ≠ .Prim d .MapGetElements a x) → ds.length ≤ 1) ∧
       ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
-  cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-    first
-      | (exfalso; simp_all; done)
-      | (simp only [Recipe.effect.injEq] at h
-         subst h
-         -- which of the two primitives the row is: `split` leaves it as an equation
-         try (have e := ‹ssa.SsaInstr.Prim _ _ _ _ = ssa.SsaInstr.Prim _ _ _ _›; cases e)
-         refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
-         · intro ng nm
-           first
-             | exact absurd rfl (ng _ _ _)
-             | exact absurd rfl (nm _ _ _)
-             | (clear ng nm; first | (simp; done) | (simp_all; done) | (simp_all; omega))
-         · simp only [baseRecipe]; (repeat' split) <;> first | (simp; done) | (simp_all; done))
+  cases ins
+  case Prim ds op pa fl =>
+    cases op <;> cases fl <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+      first
+        | (exfalso; simp_all; done)
+        | (simp only [Recipe.effect.injEq] at h
+           subst h
+           refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
+           · intro ng nm
+             first
+               | exact absurd rfl (ng _ _ _)
+               | exact absurd rfl (nm _ _ _)
+               | (clear ng nm; first | (simp; done) | (simp_all; done) | (simp_all; omega))
+           · simp only [baseRecipe]; (repeat' split) <;> first | (simp; done) | (simp_all; done))
+  all_goals
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+      first
+        | (exfalso; simp_all; done)
+        | (simp only [Recipe.effect.injEq] at h
+           subst h
+           -- which of the two primitives the row is: `split` leaves it as an equation
+           try (have e := ‹ssa.SsaInstr.Prim _ _ _ _ = ssa.SsaInstr.Prim _ _ _ _›; cases e)
+           refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
+           · intro ng nm
+             first
+               | exact absurd rfl (ng _ _ _)
+               | exact absurd rfl (nm _ _ _)
+               | (clear ng nm; first | (simp; done) | (simp_all; done) | (simp_all; omega))
+           · simp only [baseRecipe]; (repeat' split) <;> first | (simp; done) | (simp_all; done))
 
 theorem recipe_raising_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
     (h : recipe f ins args = .raising d t u) :

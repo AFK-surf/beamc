@@ -780,6 +780,24 @@ theorem raw_instr_ok_spec {f : Fn} {ins : Ins} {raw : Slice Bool} (h : certcheck
   | Prim d op a x =>
     cases op with
     | ReRaise => exact absurd rfl (ne d a x)
+    | UpdateRecord size idxs _ =>
+      dsimp only at h
+      peel_bind h as i2 with hi2
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      peel_bind h as b with hb
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      peel_bind h as b1 with hb1
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by decide)
+      intro u hu
+      refine none_raw_mem h u ?_
+      rw [deref_val]
+      simpa [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu
     | _ => exact key h
   | _ => exact key h
 
@@ -854,6 +872,138 @@ theorem raw_reraise_spec {f : Fn} {d a : alloc.vec.Vec V} {x : Option BeamcCore.
     raise_terms_spec hb1 (by rw [deref_val, e])⟩
   rw [deref_val, e]
   rfl
+
+theorem all_terms_spec {f : Fn} {args : Slice V} (h : certcheck_mach.all_terms f args = ok true) :
+    BeamcProofs.SsaSym.AllTy f args.val .Term := by
+  unfold certcheck_mach.all_terms certcheck_mach.all_terms_loop at h
+  have main := loop_success (fun i => certcheck_mach.all_terms_loop.body f args i)
+    (fun i => ∀ k, k < i.val → ∀ v, args.val[k]? = some v → BeamcProofs.SsaSym.TyIs f v .Term)
+    (fun r => r = true → ∀ k, k < args.val.length → ∀ v, args.val[k]? = some v → BeamcProofs.SsaSym.TyIs f v .Term)
+    ?_ ?_ 0#usize true (fun k hk => absurd hk (by simp)) h rfl
+  · intro u hu
+    obtain ⟨k, hk⟩ := List.getElem?_of_mem hu
+    exact main k (List.getElem?_eq_some_iff.mp hk).1 u hk
+  · intro i j inv step
+    unfold certcheck_mach.all_terms_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as vi with hvi
+      peel_bind step as b with hb
+      split at step
+      · rename_i hbt
+        peel_bind step as i2 with hi2
+        ok_inj step
+        subst step
+        intro k hk v hv
+        have ei2 : i2.val = i.val + 1 := add1_ok _ _ hi2
+        rcases Nat.lt_or_ge k i.val with lt | ge
+        · exact inv k lt v hv
+        · obtain rfl : k = i.val := by omega
+          obtain ⟨hlt, ev⟩ := sidx_ok _ _ _ hvi
+          rw [List.getElem?_eq_getElem hlt, ← ev] at hv
+          rw [← Option.some.inj hv]
+          rw [hbt] at hb
+          exact is_term_spec hb
+      · ok_inj step
+    · ok_inj step
+  · intro i r inv step hr
+    unfold certcheck_mach.all_terms_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step
+      peel_bind step
+      split at step
+      · peel_bind step
+        ok_inj step
+      · ok_inj step
+        exact absurd (step.trans hr) (by decide)
+    · rename_i hge
+      ok_inj step
+      exact fun k hk v hv => inv k (Nat.lt_of_lt_of_le hk (slice_ge hge)) v hv
+
+theorem idxs_below_spec {idxs : Slice U32} {size : U32} (h : certcheck_mach.idxs_below idxs size = ok true) :
+    ∀ idx ∈ idxs.val, idx.val < size.val := by
+  unfold certcheck_mach.idxs_below certcheck_mach.idxs_below_loop at h
+  have main := loop_success (fun i => certcheck_mach.idxs_below_loop.body idxs size i)
+    (fun i => ∀ k, k < i.val → ∀ idx, idxs.val[k]? = some idx → idx.val < size.val)
+    (fun r => r = true → ∀ k, k < idxs.val.length → ∀ idx, idxs.val[k]? = some idx → idx.val < size.val)
+    ?_ ?_ 0#usize true (fun k hk => absurd hk (by simp)) h rfl
+  · intro idx hidx
+    obtain ⟨k, hk⟩ := List.getElem?_of_mem hidx
+    exact main k (List.getElem?_eq_some_iff.mp hk).1 idx hk
+  · intro i j inv step
+    unfold certcheck_mach.idxs_below_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as v with hv
+      split at step
+      · ok_inj step
+      · rename_i hlt
+        peel_bind step as i2 with hi2
+        ok_inj step
+        subst step
+        intro k hk idx hidx
+        have ei2 : i2.val = i.val + 1 := add1_ok _ _ hi2
+        rcases Nat.lt_or_ge k i.val with lt | ge
+        · exact inv k lt idx hidx
+        · obtain rfl : k = i.val := by omega
+          obtain ⟨hlt', ev⟩ := sidx_ok _ _ _ hv
+          rw [List.getElem?_eq_getElem hlt', ← ev] at hidx
+          rw [← Option.some.inj hidx]
+          have : ¬ size.val ≤ v.val := hlt
+          omega
+    · ok_inj step
+  · intro i r inv step hr
+    unfold certcheck_mach.idxs_below_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step
+      split at step
+      · ok_inj step
+        exact absurd (step.trans hr) (by decide)
+      · peel_bind step
+        ok_inj step
+    · rename_i hge
+      ok_inj step
+      exact fun k hk idx hidx => inv k (Nat.lt_of_lt_of_le hk (slice_ge hge)) idx hidx
+
+/-- **What `UpdateRecord` may read**: `1 + idxs.length` terms, with every index `< sz`. -/
+theorem raw_updateRecord_spec {f : Fn} {d a : alloc.vec.Vec V} {sz : U32} {idxs : alloc.vec.Vec U32} {ip : Bool}
+    {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
+    (h : certcheck_mach.raw_instr_ok f (.Prim d (.UpdateRecord sz idxs ip) a x) raw = ok true) :
+    a.val.length = 1 + idxs.val.length ∧ (∀ idx ∈ idxs.val, idx.val < sz.val) ∧
+      BeamcProofs.SsaSym.AllTy f a.val .Term := by
+  unfold certcheck_mach.raw_instr_ok at h
+  dsimp only at h
+  peel_bind h as i2 with hi2
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hlen
+  peel_bind h as b with hb
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt
+  peel_bind h as b1 with hb1
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt1
+  rw [hbt] at hb
+  rw [hbt1] at hb1
+  have ei2 : i2.val = 1 + idxs.val.length := by
+    have := UScalar.add_equiv 1#usize (alloc.vec.Vec.len idxs)
+    rw [hi2] at this; simp at this; simpa [alloc.vec.Vec.len_val, alloc.vec.Vec.length] using this.2.1
+  have la : a.val.length = 1 + idxs.val.length := by
+    have e := congrArg UScalar.val hlen
+    change a.val.length = i2.val at e
+    omega
+  refine ⟨la, ?_, ?_⟩
+  · have := idxs_below_spec hb
+    rwa [deref_val] at this
+  · have := all_terms_spec hb1
+    rwa [deref_val] at this
 
 theorem termUses_eq {t : Trm} {values : alloc.vec.Vec V}
     (hj : ∀ b a, t ≠ .Jump b a) (hb : ∀ c b1 a1 b2 a2, t ≠ .Branch c b1 a1 b2 a2)
@@ -1103,7 +1253,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
   obtain ⟨got, sound⟩ := raw_vals_spec hv
   obtain ⟨entry, -, blocks, edges, he, onEdges⟩ := raw_flow_ok_spec h
   rw [deref_val] at entry
-  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_⟩ uniq
+  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_, ?_⟩ uniq
   · intro blk hb ds ar x hi v hv
     exact got blk hb _ hi ds ar x v rfl hv (bound blk hb _ hi v (List.mem_of_getElem? hv))
   · intro blk hb tb us tblk hed ht q u p hu hp
@@ -1119,5 +1269,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
   · intro blk hb d a x hi
     have := raw_reraise_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
     rwa [deref_val] at this
+  · intro blk hb d sz idxs ip a x hi
+    exact raw_updateRecord_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
 
 end BeamcProofs.CertCheck.RawFlowOk
