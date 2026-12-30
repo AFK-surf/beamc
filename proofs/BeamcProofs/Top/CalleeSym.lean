@@ -59,9 +59,9 @@ def calleeMayExit : Callee → Bool
   | .rt .RecvWait => true
   -- main's rows (rt-row-family table): `GcAlloc`, `MakeFun`, `ApplyFun`, `ApplyMfa` may exit; `BifCmp` does not.
   | .rt .GcAlloc | .rt .MakeFun | .rt .ApplyFun | .rt .ApplyMfa => true
-  | .rt .Prim => true
+  | .rt .Prim | .rt .Send => true
   | .grow => false
-  | .rt .Raise | .rt .Send => false
+  | .rt .Raise => false
   | .thunk .recvNext | .rt .RecvRemove => false
   | _ => false
 

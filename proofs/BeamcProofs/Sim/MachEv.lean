@@ -2116,8 +2116,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
       -- collection) and `run_bif_xregs` returns without a pending check, so for `bifDirect` /
       -- `applyMfa` it rests on the admission condition that no admitted builtin fetches signals
       -- and then returns (RT-COLLECT-CONTRACT's THUNK-RETURN-EXIT text lists the ones that do);
-      -- `Raise` / `Send` / `RecvNext` / `RecvRemove` neither fetch nor collect; `RecvWait`'s
-      -- `holds` already has it. `RecvPeek`'s fast path does return with an exit pending
+      -- `Raise` / `RecvNext` / `RecvRemove` neither fetch nor collect. `Send` can suspend
+      -- while copying; the scheduler fetches before resuming it and terminates a killed
+      -- sender before it publishes the message. `RecvWait`'s `holds` already has it.
+      -- `RecvPeek`'s fast path does return with an exit pending
       -- (`asm_ctx.rs:5519`, `SCOPE-LANDING-PENDING`); so would the receive-marker reserve
       -- (`exports.rs:2007`), which has no row. Probed: machev-probe A1 (#2056).
       (row.sem ≠ .recvPeek → s.proc.pendingExit = none → s'.proc.pendingExit = none))) ∧
@@ -2359,7 +2361,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt ApplyMfa` | resolver | yes (`collect_at_call`) | no | yes (`exit_helper`) |
 | `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
 | `CallRt BifAdd` / `CallRt BifSub` | specValue | no | no | no (`add` / `sub` build on free words only, `alloc_words`; no pending exit is read) |
-| `CallRt Send` | rtSend | no | no | no (R-RT-OSBODY, send: no pending exit is read) |
+| `CallRt Send` | rtSend | no | yes (copying a message can take several turns) | yes (killed while suspended) |
 | `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
 | `CallFunc RecvNext` | rtRecv | no | no | no (R-RT-MAILBOX, `loop_rec_end`) |
 | `CallRt RecvRemove` | rtRecv | no | no | no (R-RT-MAILBOX, `remove_message`) |
@@ -2394,8 +2396,9 @@ def entryOf : Callee → Option RtEntry
   -- `BifMul` (`beamrt_bif_mul`: `trapping_arith_helper!` / `blocking_thunk!`): traps with `Y_YIELD`
   -- on huge bignums and resumes inside the thunk. Modeled conservatively as collecting and suspending.
   | .rt .BifMul => some ⟨.rt .BifMul, .specValue, 0, true, excFields, true, false, true⟩
-  -- The send row (Front C #1704; R-RT-SEND) and the receive rows (R-RT-MAILBOX), which are not admitted (CUT-UNADMITTED-ROWS).
+  -- R-RT-SEND: private copying can suspend. The scheduler handles an exit before publication.
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, true, true, true⟩
+  -- These receive rows (R-RT-MAILBOX) are outside CUT admission.
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩
