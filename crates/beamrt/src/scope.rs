@@ -328,8 +328,9 @@ impl Scope {
     /// Frees what is left of a scope that is closed. The caller is in the scope.
     fn dissolve(&self) {
         self.patterns.clear();
-        // SAFETY: processes and those who stay ([`Stay`]) are all that has terms of the scope or
-        // is in it. It has none of either ([`Self::close`]).
+        // SAFETY: `close` waits for processes and visitors. Nothing can access
+        // the tables again. Any unpublished fragments that retain this scope's
+        // numeric atom ids can only be discarded without interpreting them.
         unsafe {
             self.terms.clear();
             self.atoms.as_ref().expect("an island has its own atoms").clear();
@@ -702,6 +703,80 @@ fn alone_with(name: &str, settings: &[(&str, &str)]) -> bool {
 mod allocation_tests {
     use super::*;
     use std::hint::black_box;
+
+    #[test]
+    fn own_atoms_grow_only_their_scope_account() {
+        let names: Vec<_> = (0..4096).map(|i| format!("accounted-foreign-atom-{i:04}")).collect();
+        let scope = Scope::limited(0, 16 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let owner = scope.account();
+        let mut staged = Account::limited(u64::MAX);
+        let (start_bytes, start_blocks, _) = owner.live_allocations();
+        let (staged_bytes, staged_blocks, _) = staged.live_allocations();
+
+        // Some entries already belong to the target when decoding starts.
+        let first = crate::atom::try_intern(&names[0]).unwrap();
+        for name in &names[1..6] {
+            crate::atom::try_intern(name).unwrap();
+        }
+        {
+            let _borrowed = account::switch(Some(&staged));
+            let before = staged.live_allocations();
+            assert_eq!(crate::atom::try_intern(&names[0]).unwrap(), first);
+            assert_eq!(staged.live_allocations(), before);
+            for name in &names[6..100] {
+                crate::atom::try_intern(name).unwrap();
+            }
+        }
+        let after_decode = staged.live_allocations();
+
+        // A concurrently runnable receiver can grow its table again before the
+        // loan is handed off. Those first two backing allocations have now died.
+        for name in &names[100..] {
+            crate::atom::try_intern(name).unwrap();
+        }
+        let before_transfer = owner.live_allocations();
+        staged.transfer(|_| {});
+        assert_eq!(owner.live_allocations(), before_transfer, "transfer registered addresses that had already been freed");
+        assert_eq!((after_decode.0, after_decode.1), (staged_bytes, staged_blocks));
+        assert_eq!(before_transfer.1 - start_blocks, names.len() + 2);
+        assert!(before_transfer.0 - start_bytes >= names.iter().map(String::len).sum::<usize>() as i64);
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(owner.used(), 0);
+    }
+
+    #[test]
+    fn safe_crossing_can_use_existing_atoms_only() {
+        use crate::dist::etf::{Decoder, EtfError};
+        use crate::nif::heap::TermHeap;
+
+        let encoded = |name: &str| {
+            let mut bytes = vec![119, u8::try_from(name.len()).unwrap()]; // SMALL_ATOM_UTF8_EXT
+            bytes.extend_from_slice(name.as_bytes());
+            bytes
+        };
+        let existing = encoded("known-accounted-atom");
+        let unknown = encoded("unknown-accounted-atom");
+        let scope = Scope::limited(0, 16 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let id = crate::atom::try_intern("known-accounted-atom").unwrap();
+        let account = scope.account();
+        let mut frag = crate::heap::HeapFrag::new();
+        let mut heap = TermHeap::from_alloc(&mut frag);
+        let before = account.live_allocations();
+        let mut decoder = Decoder::new(&existing, &mut heap);
+        decoder.safe = true;
+        assert_eq!(decoder.term(0).unwrap(), crate::term::Eterm::from_atom(id).0);
+        assert_eq!(account.live_allocations(), before);
+        let mut decoder = Decoder::new(&unknown, &mut heap);
+        decoder.safe = true;
+        assert!(matches!(decoder.term(0), Err(EtfError::UnknownAtom(_))));
+        assert!(crate::atom::lookup("unknown-accounted-atom").is_none());
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(account.used(), 0);
+    }
 
     #[test]
     fn repeated_allocations_and_reallocations_settle_in_their_scope() {
