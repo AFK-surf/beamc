@@ -3531,9 +3531,10 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     let mut seen = std::collections::BTreeSet::new();
     let mut raise = std::collections::BTreeSet::new();
     // How often a signal of each kind came during a call.
-    let kinds = std::cell::RefCell::new([0; KINDS]);
-    let run = |first: &str, trap: &str, timer: &str, case: usize| -> Vec<String> {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut kinds = [0usize; KINDS];
+    let exe = std::env::current_exe().unwrap();
+    let run = |first: &str, trap: &str, timer: &str, case: usize| -> (Vec<String>, Vec<usize>) {
+        let out = std::process::Command::new(&exe)
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
             .envs([("BEAMRT_RT_CALLS_CHILD", "1"), ("BEAMRT_SCHEDULERS", "1"), (ORDER, &format!("{first}{trap}{timer}{case}"))])
             .output()
@@ -3541,19 +3542,46 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && text.contains("body done"), "{}:{}\n{text}", COMMUTE[case].0, COMMUTE[case].1);
         let meanwhile = text.lines().find_map(|line| line.split_once("sent meanwhile: ")).unwrap().1;
-        for kind in meanwhile.split_whitespace() {
-            kinds.borrow_mut()[kind.parse::<usize>().unwrap()] += 1;
-        }
-        text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect()
+        let seen_kinds: Vec<usize> = meanwhile.split_whitespace().map(|k| k.parse::<usize>().unwrap()).collect();
+        let items = text.lines().filter_map(|line| line.split_once("commute: ").map(|(_, item)| item.to_owned())).collect();
+        (items, seen_kinds)
     };
-    let cases = COMMUTE.iter().enumerate().flat_map(|(case, row)| {
-        [("t", "r"), ("t", "o"), ("n", "r"), ("n", "o")].map(|(trap, timer)| (case, row, trap, timer))
-    });
-    for (case, (module, name, _), trap, timer) in cases {
-        if module.ends_with("on") && trap == "n" || module.ends_with("off") && trap == "t" {
-            continue; // the flag stays as it is
+    let cases: Vec<_> = COMMUTE
+        .iter()
+        .enumerate()
+        .flat_map(|(case, row)| [("t", "r"), ("t", "o"), ("n", "r"), ("n", "o")].map(|(trap, timer)| (case, row, trap, timer)))
+        .filter(|(_, (module, _, _), trap, _)| !(module.ends_with("on") && *trap == "n" || module.ends_with("off") && *trap == "t"))
+        .collect();
+    // Each child runs in its own OS process with a single scheduler, so pairs are fully isolated.
+    type CommutePair = (Vec<String>, Vec<String>, Vec<usize>);
+    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(cases.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<Option<CommutePair>> = vec![None; cases.len()];
+    let slots: Vec<std::sync::Mutex<Option<CommutePair>>> =
+        (0..cases.len()).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let cases = &cases;
+            let next = &next;
+            let slots = &slots;
+            scope.spawn(move || loop {
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(case, _, trap, timer)) = cases.get(idx) else { break };
+                let (called, mut seen_kinds) = run("c", trap, timer, case);
+                let (fetched, fetched_kinds) = run("f", trap, timer, case);
+                seen_kinds.extend(fetched_kinds);
+                *slots[idx].lock().unwrap() = Some((called, fetched, seen_kinds));
+            });
         }
-        let (called, fetched) = (run("c", trap, timer, case), run("f", trap, timer, case));
+    });
+    for (dst, slot) in results.iter_mut().zip(slots) {
+        *dst = slot.into_inner().unwrap();
+    }
+    for (&(_, (module, name, _), trap, timer), entry) in cases.iter().zip(results) {
+        let (called, fetched, seen_kinds) = entry.unwrap();
+        for kind in seen_kinds {
+            kinds[kind] += 1;
+        }
         assert!(called.len() > 60 && called.len() == fetched.len(), "{}", called.len());
         let differ: Vec<_> = called.iter().zip(&fetched).filter(|(a, b)| a != b).collect();
         let item = |k: &str| called.iter().find_map(|line| line.strip_prefix(&format!("{k} = "))).unwrap();
@@ -3588,11 +3616,12 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
     // On a busy machine the other thread may not get to send anything while so short a call runs: again, then.
     // So many times, not so long: a busy machine is slow as well.
     let mut again = (0..COMMUTE.len()).cycle().take(10 * COMMUTE.len());
-    while kinds.borrow().contains(&0) {
+    while kinds.contains(&0) {
         let Some(case) = again.next() else { break };
-        run("c", "t", "r", case);
+        for kind in run("c", "t", "r", case).1 {
+            kinds[kind] += 1;
+        }
     }
-    let kinds = kinds.into_inner();
     println!("came during a call, of each kind: {kinds:?}");
     let never: Vec<_> = (0..KINDS).filter(|&kind| kinds[kind] == 0).collect();
     assert!(never.is_empty(), "never came during a call: the kinds {never:?} of `nth_signal`; of each kind: {kinds:?}");

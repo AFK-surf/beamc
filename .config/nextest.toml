@@ -61,6 +61,23 @@ filter = 'binary_id(beamc-oracle::opt_cut_sim)'
 threads-required = 2
 priority = 23
 
+# Internal multi-threaded corpus checks: each uses up to 4 cores (`compile_beams_for_targets`
+# or a bounded 4-worker pool), so reserve 2 slots and start early to avoid tail idling.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::object_tables_tests) & test(=stdlib_object_tables_when_available)'
+threads-required = 2
+priority = 24
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::whole_program_fallback) & test(=otp_libraries_are_optimized_when_available)'
+threads-required = 2
+priority = 20
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamrt) & test(=rt_calls::tests::an_admitted_builtin_and_the_signals_that_wait_commute)'
+threads-required = 2
+priority = 20
+
 # Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads and
 # overlaps staged checks with the final verification run.
 [[profile.default.overrides]]

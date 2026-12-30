@@ -182,8 +182,9 @@ fn stdlib_object_tables_when_available() {
     files.sort();
     let raws: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).expect("read")).collect();
     let refs: Vec<&[u8]> = raws.iter().map(|r| r.as_slice()).collect();
-    for target in TARGETS {
-        let mut p = beamc_driver::compile_beams(&refs, target, true).expect("stdlib build");
+    let mut programs =
+        beamc_driver::compile_beams_for_targets(&refs, &TARGETS, true).expect("stdlib build");
+    for (target, mut p) in TARGETS.into_iter().zip(programs.drain(..)) {
         let x = beamc_driver::entry_xentry_symbol(&p, "lists", "reverse", 1).expect("entry");
         beamc_driver::append_entry_glue(&mut p, &x, 1).expect("glue");
         let obj = beamc_driver::write_object(&p).expect("object");

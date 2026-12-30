@@ -15,7 +15,7 @@
     {allocate,1,1}.
     {move,{x,0},{y,0}}.
   {label,3}.
-    {wait_timeout,{f,8},{integer,1000}}.
+    {wait_timeout,{f,8},{integer,200}}.
     timeout.
     {move,{atom,ok},{x,0}}.
     {deallocate,1}.

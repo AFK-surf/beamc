@@ -195,19 +195,20 @@ fn beamrt_decodes_every_written_stream_as_the_core_decoder_does() {
         .collect();
     let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
     let targets = [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
+    let programs = beamc_driver::compile_beams_for_targets(&refs, &targets, false).expect("build");
     let reports: Vec<String> = std::thread::scope(|s| {
         let handles: Vec<_> = targets
             .into_iter()
-            .map(|target| {
-                let refs = &refs;
+            .zip(programs)
+            .map(|(target, mut p)| {
+                let refs_len = refs.len();
                 s.spawn(move || {
-                    let mut p = beamc_driver::compile_beams(refs, target, false).expect("build");
                     let x = beamc_driver::entry_xentry_symbol(&p, "e2e_f2", "main", 0).expect("entry");
                     beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
                     let obj = beamc_driver::write_object(&p).expect("object");
                     let header = format!(
                         "{target:?}: {} modules, line table (packed, delta) {:?}, stack maps (packed, compact, deflated) {:?}",
-                        refs.len(),
+                        refs_len,
                         objtab::pcln_mode_of(&obj),
                         objtab::mode_of(&obj),
                     );

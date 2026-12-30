@@ -63,7 +63,7 @@ meanwhile(_, _, _) -> ok.
 send(_, _, N, N) -> ok;
 send(S, C, I, N) ->
     case atomics:get(C, 1) of
-        I -> sleep(50), S ! {m, I}, send(S, C, I + 1, N);
+        I -> sleep(20), S ! {m, I}, send(S, C, I + 1, N);
         _ -> sleep(1), send(S, C, I, N)
     end.
 

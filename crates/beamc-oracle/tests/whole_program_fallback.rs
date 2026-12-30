@@ -57,17 +57,41 @@ fn otp_libraries_are_optimized_when_available() {
     let rd = std::fs::read_dir(&lib).unwrap();
     let mut libs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     libs.sort();
-    let (mut loaded, mut fell, mut refused) = (0, Vec::new(), Vec::new());
-    for l in &libs {
+    let mut jobs: Vec<(PathBuf, Vec<PathBuf>, u64)> = Vec::new();
+    for l in libs {
         let Ok(ebin) = std::fs::read_dir(l.join("ebin")) else { continue };
         let mut beams: Vec<PathBuf> = ebin.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "beam")).collect();
         beams.sort();
-        match falls_back(&beams) {
+        let bytes = beams.iter().filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len())).sum();
+        jobs.push((l, beams, bytes));
+    }
+    // Schedule largest OTP libraries first so no heavy library finishes alone in the tail.
+    jobs.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(jobs.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<Option<bool>>>> = (0..jobs.len()).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let jobs = &jobs;
+            let next = &next;
+            let slots = &slots;
+            s.spawn(move || loop {
+                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((_, beams, _)) = jobs.get(idx) else { break };
+                *slots[idx].lock().unwrap() = Some(falls_back(beams));
+            });
+        }
+    });
+    let (mut loaded, mut fell, mut refused) = (0, Vec::new(), Vec::new());
+    for ((l, _, _), slot) in jobs.iter().zip(slots) {
+        match slot.into_inner().unwrap().unwrap() {
             Some(true) => fell.push(l.display().to_string()),
             Some(false) => loaded += 1,
             None => refused.push(l.file_name().unwrap().to_string_lossy().into_owned()),
         }
     }
+    fell.sort();
+    refused.sort();
     assert!(loaded > 0, "no library loaded from {}", lib.display());
     assert!(refused.is_empty(), "OTP libraries that do not load: {refused:?}");
     eprintln!("OTP libraries optimized: {loaded}, fell back: {fell:?}");

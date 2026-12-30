@@ -439,6 +439,131 @@ pub fn compile_beams(
     compile_beams_with_cache(raw, target, use_oracle, None)
 }
 
+/// Compiles `raw` for multiple native `targets`, running the target-independent front end
+/// (decode, lift, type inference, optimization, and `lower_rt`) once and running register
+/// allocation, selection, encoding, and reflection attachment per target.
+#[doc(hidden)]
+pub fn compile_beams_for_targets(
+    raw: &[&[u8]],
+    targets: &[Target],
+    use_oracle: bool,
+) -> Result<Vec<CompiledProgram>, CompileError> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    if targets.len() == 1 || pipeline::certified_build() {
+        return targets
+            .iter()
+            .map(|&target| compile_beams(raw, target, use_oracle))
+            .collect();
+    }
+    pipeline::certified_cache_check(false)?;
+    pipeline::cut_switch_check()?;
+    let n_targets = targets.len();
+    let mut t = Timings::default();
+    let canonical = CanonicalInputs::new(raw, None, None)?;
+    let raw = canonical.raw.as_slice();
+    let (beam, per_mod_reflections, _pruned) = module_reflection::decode_with_reflection(
+        raw,
+        None,
+        Some(canonical.modules),
+        |module, bytes| {
+            let (attributes, compile) = beamc_core::beam::take_reflection_chunks(module);
+            let mut copies = Vec::with_capacity(n_targets);
+            for i in 0..n_targets {
+                if i + 1 == n_targets {
+                    copies.push(beamc_core::module_reflection::ModuleReflection::from_parts(
+                        module,
+                        attributes,
+                        compile,
+                        bytes,
+                    ));
+                    break;
+                }
+                copies.push(beamc_core::module_reflection::ModuleReflection::from_parts(
+                    module,
+                    attributes.clone(),
+                    compile.clone(),
+                    bytes,
+                ));
+            }
+            copies
+        },
+    )?;
+    let mut reflections: Vec<Vec<beamc_core::module_reflection::ModuleReflection>> =
+        (0..n_targets).map(|_| Vec::with_capacity(per_mod_reflections.len())).collect();
+    for mut copies in per_mod_reflections {
+        for (slot, refl) in reflections.iter_mut().rev().zip(copies.drain(..).rev()) {
+            slot.push(refl);
+        }
+    }
+    t.mark("decode");
+    let ssa = Arc::new(pipeline::lift_program_par_timed_with_mode(&beam, false, &mut t)?);
+    let (opt, witness) = if use_oracle {
+        let (inf, value_facts, pre, check, begin) = {
+            let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+            drop_in_background(beam);
+            let check = pipeline::wf_check_par(&ssa);
+            let rec = beamc_core::opt::callgraph::recursive_set(&ssa);
+            let sroa_returns = beamc_oracle::plan::sroa_returns_with_rec(&ssa, &rec);
+            let begin = pipeline::begin_prepare_with_rec(&ssa, rec.clone());
+            let noescape_params = beamc_oracle::escape::noescape_params(&ssa);
+            let pre =
+                beamc_oracle::PrePlan::from_parts_with_rec(noescape_params, sroa_returns, rec);
+            (inf, value_facts, pre, check, begin)
+        };
+        t.mark("oracle.type_infer");
+        let fx = pipeline::facts_check_par(&ssa, &value_facts);
+        t.mark("V3.facts");
+        let w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
+            t.mark(s)
+        });
+        drop_in_background(inf);
+        let opt = match pipeline::optimize_program_prepared_cached(
+            &ssa, &w, fx, check, begin, None, &mut t,
+        ) {
+            Ok((p, stats)) => {
+                pipeline::opt_verify_report(&stats)?;
+                p
+            }
+            Err(e) => {
+                pipeline::warn_whole_program_fallback(&format!("optimizer error: {}", e.message));
+                (*ssa).clone()
+            }
+        };
+        drop_in_background(ssa);
+        (opt, w)
+    } else {
+        drop_in_background(beam);
+        let w = ProgramWitness::default();
+        let (o, st) = pipeline::optimize_program_par(&ssa, &w, None, &mut t)?;
+        pipeline::opt_verify_report(&st)?;
+        drop_in_background(ssa);
+        (o, w)
+    };
+    let low = pipeline::lower_program_par(&opt)?;
+    let extra_external =
+        beamc_core::module_reflection::reflected_fun_ids_for_low(&low, &reflections[0]);
+    let mut programs = Vec::with_capacity(n_targets);
+    for (&target, reflection) in targets.iter().zip(reflections) {
+        let regalloc = if use_oracle {
+            beamc_oracle::parallel::allocate_all(&opt, target)
+        } else {
+            witness.regalloc.clone()
+        };
+        let mach =
+            pipeline::select_program_par_with_external(&low, target, &regalloc, &extra_external)?;
+        let options = AssemblyOptions {
+            emit_cabi_wrappers: true,
+            reflection: Some(&reflection),
+        };
+        let mut program = pipeline::encode_program_par_with_options(&mach, target, options)?;
+        beamc_core::module_reflection::attach(&mut program, reflection)?;
+        programs.push(program);
+    }
+    Ok(programs)
+}
+
 /// Full pipeline with an optional IRC-witness CAS: identical to `compile_beams`, but when
 /// `cache` is `Some(cas)` the IRC register-allocation step consults the cache per function
 /// (keyed on `(target, canonical_func_bytes)`). The closed-world atom table, exports,
