@@ -4006,16 +4006,33 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::OK)]),
 ];
 
-/// The admitted builtins that go through their arguments in turns and then act on the world, with what is
-/// different in it when they have done so: of an option that is none, at the end, nothing is. And those
-/// that read a clock before they count.
-const ACTING: &[(&str, &str, Arguments, &[&str])] = &[
-    ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], &[]),
-    ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], &[]),
-    ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))], &["aliases", "scheduler.rs:NEXT_REF"]),
-    ("erlang", "alias", |p| vec![many(p, "reply", Eterm::OK)], &[]),
-    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", crate::atom!("bag"))], &["ets", "scheduler.rs:NEXT_REF"]),
-    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", Eterm::OK)], &[]),
+/// What a call comes to: an answer of which this holds, or just this exception, by its class and reason.
+#[derive(Clone, Copy)]
+enum Outcome {
+    Answer(fn(Eterm) -> bool),
+    Raised(u64, Eterm),
+}
+
+impl Outcome {
+    fn is(self, found: &Result<Eterm, (u64, String)>) -> bool {
+        match (self, found) {
+            (Outcome::Answer(holds), Ok(answer)) => holds(*answer),
+            (Outcome::Raised(class, reason), Err(raised)) => *raised == (class, show(reason)),
+            _ => false,
+        }
+    }
+}
+
+/// The admitted builtins that go through their arguments in turns and then act on the world, with what
+/// they come to and what is different in the world when they have done so: of an option that is none, at
+/// the end, nothing is. And those that read a clock before they count.
+const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
+    ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
+    ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
+    ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))], Outcome::Answer(Eterm::is_ref), &["aliases", "scheduler.rs:NEXT_REF"]),
+    ("erlang", "alias", |p| vec![many(p, "reply", Eterm::OK)], Outcome::Raised(abi::EXC_ERROR, Eterm::BADARG), &[]),
+    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", crate::atom!("bag"))], Outcome::Answer(Eterm::is_ref), &["ets", "scheduler.rs:NEXT_REF"]),
+    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", Eterm::OK)], Outcome::Raised(abi::EXC_ERROR, Eterm::BADARG), &[]),
 ];
 
 /// The two thunks compiled code calls a builtin through.
@@ -4026,7 +4043,15 @@ enum Through {
 }
 
 /// Calls `module:name(args)`, which returns its answer or the exception it raised, as text.
-fn call_through(p: &mut Process, through: Through, (module, name): (&str, &str), args: &[Eterm]) -> String {
+fn call_through(p: &mut Process, through: Through, function: (&str, &str), args: &[Eterm]) -> String {
+    match outcome_through(p, through, function, args) {
+        Ok(answer) => show(answer),
+        Err(exception) => format!("{exception:?}"),
+    }
+}
+
+/// Calls `module:name(args)`, which returns its answer or the exception it raised, with its reason as text.
+fn outcome_through(p: &mut Process, through: Through, (module, name): (&str, &str), args: &[Eterm]) -> Result<Eterm, (u64, String)> {
     let answer = match through {
         Through::Direct => {
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
@@ -4051,10 +4076,10 @@ fn call_through(p: &mut Process, through: Through, (module, name): (&str, &str),
     let exception = raised(p);
     if answer == Eterm::THE_NON_VALUE {
         assert_ne!(exception.0, abi::EXC_NONE);
-        return format!("{exception:?}");
+        return Err(exception);
     }
     assert_eq!(exception.0, abi::EXC_NONE);
-    show(answer)
+    Ok(answer)
 }
 
 /// The builtin yields at its first look at the budget, and then as often as its arguments make it.
@@ -4096,7 +4121,7 @@ fn yielding_rows_are_covered(p: &mut Process) {
         assert_eq!(cases, rows);
     };
     covered(&[Pauses::ArgumentsOnly], YIELDING.to_vec());
-    covered(&[Pauses::AfterReading, Pauses::BeforeActing], ACTING.iter().map(|&(module, name, args, _)| (module, name, args)).collect());
+    covered(&[Pauses::AfterReading, Pauses::BeforeActing], ACTING.iter().map(|&(module, name, args, ..)| (module, name, args)).collect());
 }
 
 /// `bifDirect` and `applyMfa` of a builtin that yields part-way, with nothing to interfere: its answer, or its exception, is that of
@@ -4155,10 +4180,9 @@ fn a_builtin_that_acts_on_the_world_does_it_in_its_last_turn() {
         crate::atom::atom("erl_stdlib_errors"); // named in the error_info of an exception in `ets`
         furnish(p);
         yielding_rows_are_covered(p);
-        for (case, (module, name, args, changed)) in ACTING.iter().enumerate() {
+        for (case, (module, name, args, expected, changed)) in ACTING.iter().enumerate() {
             let args = arguments(p, *args, true);
             let what = format!("case {case}, {module}:{name}");
-            let fails = changed.is_empty() && !name.contains("time");
             let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
             for turn in 1.. {
                 out_of_reductions(p);
@@ -4166,7 +4190,9 @@ fn a_builtin_that_acts_on_the_world_does_it_in_its_last_turn() {
                 // (That it goes on is all there is to see.)
                 seen.changed.retain(|item| *item != "unfinished_call");
                 if !answer.as_ref().is_err_and(bif::Exc::is_trap) {
-                    assert_eq!((seen.changed.as_slice(), answer.is_err()), (*changed, fails), "{what}");
+                    assert_eq!(seen.changed, *changed, "{what}");
+                    let answer = answer.map_err(|e| (e.class, show(e.reason)));
+                    assert!(expected.is(&answer), "{what}: {answer:.80?}");
                     assert!(turn > 2, "{what}: {turn} turns");
                     break;
                 }
@@ -4174,8 +4200,9 @@ fn a_builtin_that_acts_on_the_world_does_it_in_its_last_turn() {
             }
             for through in [Through::Direct, Through::Packed] {
                 out_of_reductions(p);
-                let (answer, seen) = observe_naming(p, |p| call_through(p, through, (module, name), &args));
-                assert_eq!((seen.changed.as_slice(), answer.contains("badarg")), (*changed, fails), "{what}: {answer:.80}");
+                let (answer, seen) = observe_naming(p, |p| outcome_through(p, through, (module, name), &args));
+                assert_eq!(seen.changed, *changed, "{what}");
+                assert!(expected.is(&answer), "{what}: {answer:.80?}");
                 let yields = seen.events.iter().filter(|event| **event == Event::SwitchedOut(Y_YIELD)).count();
                 let own = Event::Builtin(format!("{module}:{name}/{}", args.len()));
                 let runs = seen.events.iter().filter(|event| **event == own).count();
@@ -4278,7 +4305,7 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
     fn body(p: &mut Process) {
         bif::link_all_bif_families();
         let i = NEXT.fetch_add(1, Ordering::SeqCst);
-        let acting = || ACTING.iter().map(|&(module, name, args, _)| (module, name, args));
+        let acting = || ACTING.iter().map(|&(module, name, args, ..)| (module, name, args));
         let (module, name, args) = YIELDING.iter().copied().chain(acting()).nth(i / 4).unwrap();
         let through = [Through::Direct, Through::Packed][i % 2];
         let args = arguments(p, args, true);
