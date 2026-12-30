@@ -182,6 +182,22 @@ s({erlang, is_pid}, [X]) -> R = erlang:is_pid(X), id(R);
 s({erlang, is_port}, [X]) -> R = erlang:is_port(X), id(R);
 s({erlang, is_reference}, [X]) -> R = erlang:is_reference(X), id(R);
 s({erlang, is_tuple}, [X]) -> R = erlang:is_tuple(X), id(R);
+s({erlang, is_function}, [X, A]) -> R = erlang:is_function(X, A), id(R);
+s({erlang, is_record}, [X, T]) -> R = erlang:is_record(X, T), id(R);
+s({erlang, is_record}, [X, T, S]) -> R = erlang:is_record(X, T, S), id(R);
+s({erlang, is_integer}, [X, L, U]) -> R = erlang:is_integer(X, L, U), id(R);
+s({erlang, '+'}, [X]) -> R = erlang:'+'(X), id(R);
+s({erlang, '/'}, [X, Y]) -> R = erlang:'/'(X, Y), id(R);
+s({erlang, binary_part}, [B, S, L]) -> R = erlang:binary_part(B, S, L), id(R);
+s({erlang, insert_element}, [I, T, V]) -> R = erlang:insert_element(I, T, V), id(R);
+s({erlang, delete_element}, [I, T]) -> R = erlang:delete_element(I, T), id(R);
+s({maps, get}, [K, M]) -> R = maps:get(K, M), id(R);
+s({binary, first}, [B]) -> R = binary:first(B), id(R);
+s({binary, last}, [B]) -> R = binary:last(B), id(R);
+s({binary, at}, [B, I]) -> R = binary:at(B, I), id(R);
+s({binary, part}, [B, P]) -> R = binary:part(B, P), id(R);
+s({binary, part}, [B, S, L]) -> R = binary:part(B, S, L), id(R);
+s({erts_internal, cmp_term}, [A, B]) -> R = erts_internal:cmp_term(A, B), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -306,6 +322,22 @@ t({erlang, is_pid}, [X]) -> erlang:is_pid(X);
 t({erlang, is_port}, [X]) -> erlang:is_port(X);
 t({erlang, is_reference}, [X]) -> erlang:is_reference(X);
 t({erlang, is_tuple}, [X]) -> erlang:is_tuple(X);
+t({erlang, is_function}, [X, A]) -> erlang:is_function(X, A);
+t({erlang, is_record}, [X, T]) -> erlang:is_record(X, T);
+t({erlang, is_record}, [X, T, S]) -> erlang:is_record(X, T, S);
+t({erlang, is_integer}, [X, L, U]) -> erlang:is_integer(X, L, U);
+t({erlang, '+'}, [X]) -> erlang:'+'(X);
+t({erlang, '/'}, [X, Y]) -> erlang:'/'(X, Y);
+t({erlang, binary_part}, [B, S, L]) -> erlang:binary_part(B, S, L);
+t({erlang, insert_element}, [I, T, V]) -> erlang:insert_element(I, T, V);
+t({erlang, delete_element}, [I, T]) -> erlang:delete_element(I, T);
+t({maps, get}, [K, M]) -> maps:get(K, M);
+t({binary, first}, [B]) -> binary:first(B);
+t({binary, last}, [B]) -> binary:last(B);
+t({binary, at}, [B, I]) -> binary:at(B, I);
+t({binary, part}, [B, P]) -> binary:part(B, P);
+t({binary, part}, [B, S, L]) -> binary:part(B, S, L);
+t({erts_internal, cmp_term}, [A, B]) -> erts_internal:cmp_term(A, B);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1147,7 +1179,23 @@ batch14_cases() ->
     bifs("erlang:is_pid/1", {erlang, is_pid}, [{yes, [self()]}, {no, [ok]}]),
     bifs("erlang:is_port/1", {erlang, is_port}, [{no, [ok]}]),
     bifs("erlang:is_reference/1", {erlang, is_reference}, [{yes, [erlang:make_ref()]}, {no, [ok]}]),
-    bifs("erlang:is_tuple/1", {erlang, is_tuple}, [{yes, [{a, b}]}, {no, [ok]}]).
+    bifs("erlang:is_tuple/1", {erlang, is_tuple}, [{yes, [{a, b}]}, {no, [ok]}]),
+    bifs("erlang:is_function/2", {erlang, is_function}, [{yes, [fun erlang:node/0, 0]}, {no, [ok, 1]}, {bad, [ok, -1]}]),
+    bifs("erlang:is_record/2", {erlang, is_record}, [{yes, [{r, 1}, r]}, {no, [{s, 1}, r]}, {bad, [{r, 1}, 1]}]),
+    bifs("erlang:is_record/3", {erlang, is_record}, [{yes, [{r, 1}, r, 2]}, {no, [{r, 1}, r, 3]}, {bad, [{r, 1}, 1, 2]}]),
+    bifs("erlang:is_integer/3", {erlang, is_integer}, [{yes, [5, 1, 10]}, {no, [0, 1, 10]}, {bad, [5, ok, 10]}]),
+    bifs("erlang:+/1", {erlang, '+'}, [{int, [7]}, {flt, [1.5]}, {bad, [ok]}]),
+    bifs("erlang://2", {erlang, '/'}, [{ok, [6, 2]}, {zero, [1, 0]}, {bad, [ok, 1]}]),
+    bifs("erlang:binary_part/3", {erlang, binary_part}, [{ok, [<<"abcd">>, 1, 2]}, {neg, [<<"abcd">>, 3, -2]}, {bad, [<<"abcd">>, 99, 1]}]),
+    bifs("erlang:insert_element/3", {erlang, insert_element}, [{ok, [1, {2}, 1]}, {bad, [0, {ok}, 1]}]),
+    bifs("erlang:delete_element/2", {erlang, delete_element}, [{ok, [1, {1, 2}]}, {bad, [0, {ok}]}]),
+    bifs("maps:get/2", {maps, get}, [{ok, [a, #{a => 1}]}, {miss, [z, #{a => 1}]}, {bad, [a, ok]}]),
+    bifs("binary:first/1", {binary, first}, [{ok, [<<"ab">>]}, {empty, [<<>>]}, {bad, [ok]}]),
+    bifs("binary:last/1", {binary, last}, [{ok, [<<"ab">>]}, {empty, [<<>>]}, {bad, [ok]}]),
+    bifs("binary:at/2", {binary, at}, [{ok, [<<"ab">>, 1]}, {oob, [<<"ab">>, 99]}, {bad, [ok, 0]}]),
+    bifs("binary:part/2", {binary, part}, [{ok, [<<"abcd">>, {1, 2}]}, {bad, [<<"abcd">>, {99, 1}]}]),
+    bifs("binary:part/3", {binary, part}, [{ok, [<<"abcd">>, 1, 2]}, {neg, [<<"abcd">>, 3, -2]}, {bad, [<<"abcd">>, 99, 1]}]),
+    bifs("erts_internal:cmp_term/2", {erts_internal, cmp_term}, [{lt, [1, 2]}, {eq, [1, 1.0]}, {gt, [a, 1]}]).
 
 %% ---- send
 
