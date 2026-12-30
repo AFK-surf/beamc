@@ -214,6 +214,22 @@ s({erlang, binary_to_float}, [B]) -> R = erlang:binary_to_float(B), id(R);
 s({erlang, list_to_float}, [L]) -> R = erlang:list_to_float(L), id(R);
 s({erts_internal, time_unit}, []) -> R = erts_internal:time_unit(), id(R);
 s({erts_internal, perf_counter_unit}, []) -> R = erts_internal:perf_counter_unit(), id(R);
+s({erlang, integer_to_binary}, [X]) -> R = erlang:integer_to_binary(X), id(R);
+s({erlang, integer_to_binary}, [X, B]) -> R = erlang:integer_to_binary(X, B), id(R);
+s({erlang, atom_to_binary}, [A, E]) -> R = erlang:atom_to_binary(A, E), id(R);
+s({binary, encode_unsigned}, [I]) -> R = binary:encode_unsigned(I), id(R);
+s({binary, encode_unsigned}, [I, E]) -> R = binary:encode_unsigned(I, E), id(R);
+s({binary, decode_unsigned}, [B]) -> R = binary:decode_unsigned(B), id(R);
+s({binary, decode_unsigned}, [B, E]) -> R = binary:decode_unsigned(B, E), id(R);
+s({binary, referenced_byte_size}, [B]) -> R = binary:referenced_byte_size(B), id(R);
+s({unicode, bin_is_7bit}, [B]) -> R = unicode:bin_is_7bit(B), id(R);
+s({erlang, binary_to_atom}, [B, E]) -> R = erlang:binary_to_atom(B, E), id(R);
+s({erlang, binary_to_existing_atom}, [B, E]) -> R = erlang:binary_to_existing_atom(B, E), id(R);
+s({erlang, list_to_existing_atom}, [L]) -> R = erlang:list_to_existing_atom(L), id(R);
+s({erlang, system_time}, []) -> R = erlang:system_time(), id(R);
+s({erlang, system_time}, [U]) -> R = erlang:system_time(U), id(R);
+s({os, system_time}, []) -> R = os:system_time(), id(R);
+s({erlang, timestamp}, []) -> R = erlang:timestamp(), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -370,6 +386,22 @@ t({erlang, binary_to_float}, [B]) -> erlang:binary_to_float(B);
 t({erlang, list_to_float}, [L]) -> erlang:list_to_float(L);
 t({erts_internal, time_unit}, []) -> erts_internal:time_unit();
 t({erts_internal, perf_counter_unit}, []) -> erts_internal:perf_counter_unit();
+t({erlang, integer_to_binary}, [X]) -> erlang:integer_to_binary(X);
+t({erlang, integer_to_binary}, [X, B]) -> erlang:integer_to_binary(X, B);
+t({erlang, atom_to_binary}, [A, E]) -> erlang:atom_to_binary(A, E);
+t({binary, encode_unsigned}, [I]) -> binary:encode_unsigned(I);
+t({binary, encode_unsigned}, [I, E]) -> binary:encode_unsigned(I, E);
+t({binary, decode_unsigned}, [B]) -> binary:decode_unsigned(B);
+t({binary, decode_unsigned}, [B, E]) -> binary:decode_unsigned(B, E);
+t({binary, referenced_byte_size}, [B]) -> binary:referenced_byte_size(B);
+t({unicode, bin_is_7bit}, [B]) -> unicode:bin_is_7bit(B);
+t({erlang, binary_to_atom}, [B, E]) -> erlang:binary_to_atom(B, E);
+t({erlang, binary_to_existing_atom}, [B, E]) -> erlang:binary_to_existing_atom(B, E);
+t({erlang, list_to_existing_atom}, [L]) -> erlang:list_to_existing_atom(L);
+t({erlang, system_time}, []) -> erlang:system_time();
+t({erlang, system_time}, [U]) -> erlang:system_time(U);
+t({os, system_time}, []) -> os:system_time();
+t({erlang, timestamp}, []) -> erlang:timestamp();
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1243,7 +1275,24 @@ batch14_cases() ->
     bifs("erlang:binary_to_float/1", {erlang, binary_to_float}, [{ok, [<<"1.5">>]}, {bad, [ok]}]),
     bifs("erlang:list_to_float/1", {erlang, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]),
     bifs("erts_internal:time_unit/0", {erts_internal, time_unit}, [{ok, []}]),
-    bifs("erts_internal:perf_counter_unit/0", {erts_internal, perf_counter_unit}, [{ok, []}]).
+    bifs("erts_internal:perf_counter_unit/0", {erts_internal, perf_counter_unit}, [{ok, []}]),
+    bifs("erlang:integer_to_binary/1", {erlang, integer_to_binary}, [{pos, [42]}, {neg, [-7]}, {bad, [ok]}]),
+    bifs("erlang:integer_to_binary/2", {erlang, integer_to_binary}, [{hex, [255, 16]}, {bad_base, [255, 1]}]),
+    bifs("erlang:atom_to_binary/2", {erlang, atom_to_binary}, [{utf8, [ok, utf8]}, {latin1, [ok, latin1]}, {bad, [1, utf8]}]),
+    bifs("binary:encode_unsigned/1", {binary, encode_unsigned}, [{ok, [258]}, {zero, [0]}, {bad, [-1]}]),
+    bifs("binary:encode_unsigned/2", {binary, encode_unsigned}, [{big, [258, big]}, {little, [258, little]}, {bad, [258, ok]}]),
+    bifs("binary:decode_unsigned/1", {binary, decode_unsigned}, [{ok, [<<1, 2>>]}, {empty, [<<>>]}, {bad, [ok]}]),
+    bifs("binary:decode_unsigned/2", {binary, decode_unsigned}, [{big, [<<1, 2>>, big]}, {little, [<<2, 1>>, little]}, {bad, [ok, little]}]),
+    bifs("binary:referenced_byte_size/1", {binary, referenced_byte_size}, [{ok, [<<"abcd">>]}, {bad, [ok]}]),
+    bifs("unicode:bin_is_7bit/1", {unicode, bin_is_7bit}, [{ascii, [<<"abc">>]}, {nonascii, [<<200>>]}, {nonbin, [ok]}]),
+    bifs("erlang:binary_to_atom/2", {erlang, binary_to_atom}, [{utf8, [<<"ok">>, utf8]}, {latin1, [<<"ok">>, latin1]}, {bad, [ok, utf8]}]),
+    bifs("erlang:binary_to_existing_atom/2", {erlang, binary_to_existing_atom}, [{utf8, [<<"ok">>, utf8]}, {bad, [ok, utf8]}]),
+    bifs("erlang:list_to_existing_atom/1", {erlang, list_to_existing_atom}, [{ok, ["ok"]}, {bad, [ok]}]),
+    [record({"erlang:system_time/0", ok, Form}, fun() -> A = erlang:system_time(), {r, X} = bif({erlang, system_time}, [], Form), B = erlang:system_time(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"erlang:system_time/1", second, Form}, fun() -> A = erlang:system_time(second), {r, X} = bif({erlang, system_time}, [second], Form), B = erlang:system_time(second), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    bifs("erlang:system_time/1", {erlang, system_time}, [{bad, [not_a_unit]}]),
+    [record({"os:system_time/0", ok, Form}, fun() -> A = os:system_time(), {r, X} = bif({os, system_time}, [], Form), B = os:system_time(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"erlang:timestamp/0", ok, Form}, fun() -> A = erlang:timestamp(), {r, X} = bif({erlang, timestamp}, [], Form), B = erlang:timestamp(), {r, is_tuple(X) andalso tuple_size(X) =:= 3 andalso A =< X andalso X =< B} end) || Form <- [s, t, a]].
 
 %% ---- send
 
