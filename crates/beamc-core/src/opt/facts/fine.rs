@@ -16,13 +16,14 @@
 // Plain comparisons where clippy suggests what Charon/Aeneas model less directly.
 #![allow(clippy::manual_range_contains, clippy::manual_is_multiple_of)]
 
-use super::bifs::{self, Bifs, Ret, Row};
+use super::bifs::{self, Bifs, Ret};
 use super::types::*;
 use super::Facts;
 use crate::abi::{ATOM_BADARG, ATOM_ERROR, ATOM_EXIT, ATOM_FALSE, ATOM_THROW, ATOM_TRUE};
 use crate::opt::cfg::{self, Cfg, DefSite};
 use crate::opt::ir;
 use crate::opt::util::BitSet;
+use crate::ssa::bifs::Predicate;
 use crate::ssa::{
     BsKind, BsSegment, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId,
     ValType,
@@ -929,78 +930,45 @@ impl<'a> Fine<'a> {
                 _ => None,
             };
         }
-        if row.ret == Ret::Bool {
+        if let Ret::Predicate(predicate) = row.ret {
             let n = self.t.get(ty);
             if n.bits == ATOM && n.atoms.len() == 1 && (n.atoms[0] == ATOM_TRUE || n.atoms[0] == ATOM_FALSE) {
                 let truth = n.atoms[0] == ATOM_TRUE;
-                self.told_bool(row, args, truth);
+                self.told_bool(predicate, args, truth);
             }
         }
         None
     }
 
-    fn told_bool(&mut self, row: &Row, args: &[ValId], truth: bool) {
-        let kinds = match row.function {
-            "is_atom" => ATOM,
-            "is_binary" => BYTES,
-            "is_bitstring" => BITS,
-            "is_float" => FLOAT,
-            "is_function" => FUN,
-            "is_integer" => INT,
-            "is_list" => NIL | CONS,
-            "is_map" => MAP,
-            "is_number" => INT | FLOAT,
-            "is_pid" => PID,
-            "is_port" => PORT,
-            "is_reference" => REF,
-            "is_tuple" => TUPLE,
-            _ => 0,
-        };
-        if kinds != 0 {
-            let v = self.canon(args[0]);
-            let k = self.t.kinds(kinds);
-            if truth {
-                self.narrow(v, k);
-            } else if args.len() == 1 {
-                self.rule_out(v, k);
-            }
-            return;
-        }
-        let yes = self.t.atom(ATOM_TRUE);
-        let no = self.t.atom(ATOM_FALSE);
-        match row.function {
-            "is_boolean" => {
-                let k = self.t.atoms(ATOM_TRUE, ATOM_FALSE);
+    fn told_bool(&mut self, predicate: Predicate, args: &[ValId], truth: bool) {
+        match predicate {
+            Predicate::Type(test) if truth || args.len() == 1 => {
                 let v = self.canon(args[0]);
-                if truth {
-                    self.narrow(v, k);
-                } else {
-                    self.rule_out(v, k);
-                }
+                self.tested(v, test, truth);
             }
-            "is_record" if truth => {
+            Predicate::Record if truth => {
                 let k = self.t.kinds(TUPLE | RECORD);
                 let v = self.canon(args[0]);
                 self.narrow(v, k);
             }
-            "not" => {
+            Predicate::Not => {
+                let want = self.t.atom(if truth { ATOM_FALSE } else { ATOM_TRUE });
                 let v = self.canon(args[0]);
-                self.narrow(v, if truth { no } else { yes });
+                self.narrow(v, want);
             }
-            "and" if truth => {
+            Predicate::And if truth => {
+                let yes = self.t.atom(ATOM_TRUE);
                 let (a, b) = (self.canon(args[0]), self.canon(args[1]));
                 self.narrow(a, yes);
                 self.narrow(b, yes);
             }
-            "or" if !truth => {
+            Predicate::Or if !truth => {
+                let no = self.t.atom(ATOM_FALSE);
                 let (a, b) = (self.canon(args[0]), self.canon(args[1]));
                 self.narrow(a, no);
                 self.narrow(b, no);
             }
-            "=:=" => self.equal(args[0], args[1], truth, true),
-            "=/=" => self.equal(args[0], args[1], !truth, true),
-            "==" => self.equal(args[0], args[1], truth, false),
-            "/=" => self.equal(args[0], args[1], !truth, false),
+            Predicate::Equal { exact, negated } => self.equal(args[0], args[1], truth != negated, exact),
             _ => {}
         }
     }
@@ -1029,27 +997,10 @@ impl<'a> Fine<'a> {
         }
     }
 
-    /// If `a` is `tuple_size(T)` and `b` a constant: what that says of `T`.
+    /// If `a` is a tuple-size operation and `b` is constant, refine the tuple.
     fn sized(&mut self, a: ValId, b: ValId, truth: bool) {
-        let n = match self.constant(b) {
-            Some(n) if n >= 0 && n <= MAX_INDEX => n as u32,
-            _ => return,
-        };
-        let tuple = match self.def(self.canon(a)) {
-            Some(SsaInstr::CallBif { mod_atom, fun_atom, args, .. }) if args.len() == 1 => {
-                match self.p.bifs.built_in(*mod_atom, *fun_atom, 1) {
-                    Some(r) if bifs::ROWS[r].function == "tuple_size" => args[0],
-                    _ => return,
-                }
-            }
-            _ => return,
-        };
-        let v = self.canon(tuple);
-        let k = self.t.tuple_of_size(n, true);
-        if truth {
-            self.narrow(v, k);
-        } else {
-            self.rule_out(v, k);
+        if let Some(n) = self.constant(b) {
+            self.sized_case(a, n, truth);
         }
     }
 
@@ -1094,7 +1045,7 @@ impl<'a> Fine<'a> {
         let tuple = match self.def(self.canon(val)) {
             Some(SsaInstr::CallBif { mod_atom, fun_atom, args, .. }) if args.len() == 1 => {
                 match self.p.bifs.built_in(*mod_atom, *fun_atom, 1) {
-                    Some(r) if bifs::ROWS[r].function == "tuple_size" => args[0],
+                    Some(r) if bifs::ROWS[r].ret == Ret::TupleSize => args[0],
                     _ => return,
                 }
             }
@@ -1557,7 +1508,7 @@ impl<'a> Fine<'a> {
             }
         };
         // These two may be asked of a match context.
-        if row.function == "byte_size" || row.function == "bit_size" {
+        if row.ret == Ret::BitstringSize {
             self.must(args[0], ANY_BITS | CTX, Fault::Term);
             self.proved(args[0], BITS | CTX);
             return self.t.kinds(INT);

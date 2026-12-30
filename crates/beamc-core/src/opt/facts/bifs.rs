@@ -13,113 +13,11 @@
 
 use super::types::*;
 use crate::ssa::bifs::bif_first;
+pub use crate::ssa::bifs::{Ret, Row};
+use crate::ssa::bifs::{CONSP, LISTP, NUM};
 use crate::ssa::SsaProgram;
 use alloc::string::String;
 use alloc::vec::Vec;
-
-/// What a built-in returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ret {
-    /// Any term.
-    Any,
-    /// Any value of these kinds.
-    Kinds(u32),
-    /// `true` or `false`.
-    Bool,
-    /// It does not return.
-    Never,
-    /// `erlang:raise/3`: nor does it, unless the class or the stack trace is not one: `badarg`.
-    Raise,
-    /// A proper list of any terms; with at least one element.
-    List,
-    Cons,
-    /// A pair of these kinds.
-    Pair(u32, u32),
-    /// `spawn_opt/4`: a process, and a monitor if one is asked for.
-    SpawnOpt,
-    /// The head or the tail of the argument.
-    Hd,
-    Tl,
-    /// `element/2`, `setelement/3`, with a constant index.
-    Element,
-    SetElement,
-    /// `tuple_to_list/1`: a list, of at least one element if the tuple has one.
-    TupleToList,
-    /// `list_to_tuple/1`.
-    ListToTuple,
-    /// `++/2`, `--/2`, `lists:reverse/2`.
-    Append,
-    Subtract,
-    Reverse,
-    /// One of the two arguments (`min/2`, `max/2`).
-    Either,
-    /// The value of a key of the map that is argument 1, 2 of `(Key, Map)`.
-    MapValue,
-    /// `maps:get/3`: that, or the default.
-    MapValueOr,
-    /// `maps:find/2`, `maps:take/2`.
-    MapFind,
-    MapTake,
-    MapKeys,
-    MapValues,
-    MapToList,
-    MapNew,
-    MapPut,
-    MapUpdate,
-    MapMerge,
-    /// The map that is argument 2 of `(Key, Map)`, or less of it.
-    MapRemove,
-    MapFromKeys,
-    MapFromList,
-    /// Elements of the list that is this argument, whatever the list ends in: a proper list, one
-    /// that is only empty if the argument is, or one with the argument's end.
-    Some(u8),
-    All(u8),
-    Rest(u8),
-    /// `{Some, Some}`, `{Some, Rest}`.
-    Partition(u8),
-    Split(u8),
-    /// `{value, Element} | false`.
-    Search(u8),
-    /// A proper list of argument 1.
-    Repeat,
-    Zip,
-    /// `lists:unzip/1`.
-    Unzip,
-    /// The answers of the fun that is argument 0: in a list, only empty if argument 1 is.
-    Mapped,
-    /// Argument 1 if argument 2 may be empty, or the last answer of the fun; `lists:mapfoldl/3`
-    /// with a pair as answer. Of a map an iterator may be given, a cons cell even if empty.
-    Fold,
-    MapFold,
-    /// `maps:update_with/3`: the map that is argument 2, or that with an answer of the fun.
-    MapAnswer,
-    /// The map that is this argument, or part of it; or with other values. The map of an iterator
-    /// if it is one.
-    MapSome(u8),
-    MapOther(u8),
-    /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
-    KeyFind,
-}
-
-/// What an argument was if the function returned: `0` says nothing, else its kinds; `LISTP`
-/// says a proper list, `CONSP` one with an element.
-pub(crate) const LISTP: u32 = 1 << 30;
-pub(crate) const CONSP: u32 = 1 << 31;
-pub(crate) const NUM: u32 = INT | FLOAT;
-
-#[derive(Debug, Clone, Copy)]
-pub struct Row {
-    pub module: &'static str,
-    pub function: &'static str,
-    pub arity: u8,
-    pub ret: Ret,
-    pub args: [u32; 3],
-}
-
-pub(crate) const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3]) -> Row {
-    Row { module, function, arity, ret, args }
-}
 
 /// Signature constraints, plus the summaries checked against Erlang function bodies.
 pub const ROWS: &[Row] = crate::ssa::bifs::TYPE_FACT_ROWS;
@@ -380,7 +278,8 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
         Ret::Any => ANY,
         Ret::Kinds(NUM) => arithmetic(t, args),
         Ret::Kinds(b) => t.kinds(b),
-        Ret::Bool => boolean(t),
+        Ret::Bool | Ret::Predicate(_) => boolean(t),
+        Ret::TupleSize | Ret::BitstringSize => t.kinds(INT),
         Ret::Never => NONE,
         Ret::Raise => {
             let class = t.atoms(crate::abi::ATOM_ERROR, crate::abi::ATOM_EXIT);

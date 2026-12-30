@@ -16,6 +16,9 @@
 
 use super::{FIX_MAX, FIX_MIN};
 use crate::abi::{ATOM_FALSE, ATOM_TRUE};
+pub use crate::ssa::bifs::{
+    ANY_BITS, ATOM, BITS, BYTES, CONS, FLOAT, FUN, INT, MAP, NIL, PART, PID, PORT, RECORD, REF, TUPLE,
+};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -27,25 +30,6 @@ pub const NONE: Ty = 0;
 /// Any term.
 pub const ANY: Ty = 1;
 
-pub const ATOM: u32 = 1;
-pub const INT: u32 = 1 << 1;
-pub const FLOAT: u32 = 1 << 2;
-pub const NIL: u32 = 1 << 3;
-pub const CONS: u32 = 1 << 4;
-pub const TUPLE: u32 = 1 << 5;
-pub const MAP: u32 = 1 << 6;
-pub const FUN: u32 = 1 << 7;
-/// A bitstring of whole bytes: a binary.
-pub const BYTES: u32 = 1 << 8;
-pub const PID: u32 = 1 << 9;
-pub const PORT: u32 = 1 << 10;
-pub const REF: u32 = 1 << 11;
-pub const RECORD: u32 = 1 << 12;
-/// Any other bitstring.
-pub const PART: u32 = 1 << 13;
-pub const BITS: u32 = BYTES | PART;
-/// Every kind of term.
-pub const ANY_BITS: u32 = (1 << 14) - 1;
 /// A match context.
 pub const CTX: u32 = 1 << 17;
 /// A position in the match context `Node::pos`.
@@ -106,7 +90,7 @@ pub struct Node {
     /// `POS`: the context it is a position of.
     pub pos: u32,
     /// Not `0`: only values of a set nothing else is known of. What is proved with such a type
-    /// holds for any set in its place (`bifs::arguments`).
+    /// holds for any set in its place.
     pub var: u32,
     /// Whether `var` is given here or further down.
     pub open: bool,

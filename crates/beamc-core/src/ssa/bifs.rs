@@ -6,8 +6,149 @@
 //! module is part of the closed world (its Erlang definition is only a stub).
 
 use super::atoms::cmp_bytes;
-use crate::opt::facts::bifs::{row, Ret, Row, CONSP, LISTP, NUM};
-use crate::opt::facts::types::{ATOM, BITS, BYTES, CONS, FLOAT, FUN, INT, MAP, NIL, PID, PORT, REF, TUPLE};
+use super::TypeTest;
+
+pub const ATOM: u32 = 1;
+pub const INT: u32 = 1 << 1;
+pub const FLOAT: u32 = 1 << 2;
+pub const NIL: u32 = 1 << 3;
+pub const CONS: u32 = 1 << 4;
+pub const TUPLE: u32 = 1 << 5;
+pub const MAP: u32 = 1 << 6;
+pub const FUN: u32 = 1 << 7;
+/// A bitstring of whole bytes: a binary.
+pub const BYTES: u32 = 1 << 8;
+pub const PID: u32 = 1 << 9;
+pub const PORT: u32 = 1 << 10;
+pub const REF: u32 = 1 << 11;
+pub const RECORD: u32 = 1 << 12;
+/// Any other bitstring.
+pub const PART: u32 = 1 << 13;
+pub const BITS: u32 = BYTES | PART;
+/// Every kind of term.
+pub const ANY_BITS: u32 = (1 << 14) - 1;
+
+/// What a built-in returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ret {
+    /// Any term.
+    Any,
+    /// Any value of these kinds.
+    Kinds(u32),
+    /// `true` or `false`.
+    Bool,
+    Predicate(Predicate),
+    /// The size of a tuple, which can refine its arity when the result is tested.
+    TupleSize,
+    /// The size of a bitstring. Also accepts an internal match context.
+    BitstringSize,
+    /// It does not return.
+    Never,
+    /// `erlang:raise/3`: nor does it, unless the class or the stack trace is not one: `badarg`.
+    Raise,
+    /// A proper list of any terms; with at least one element.
+    List,
+    Cons,
+    /// A pair of these kinds.
+    Pair(u32, u32),
+    /// `spawn_opt/4`: a process, and a monitor if one is asked for.
+    SpawnOpt,
+    /// The head or the tail of the argument.
+    Hd,
+    Tl,
+    /// `element/2`, `setelement/3`, with a constant index.
+    Element,
+    SetElement,
+    /// `tuple_to_list/1`: a list, of at least one element if the tuple has one.
+    TupleToList,
+    /// `list_to_tuple/1`.
+    ListToTuple,
+    /// `++/2`, `--/2`, `lists:reverse/2`.
+    Append,
+    Subtract,
+    Reverse,
+    /// One of the two arguments (`min/2`, `max/2`).
+    Either,
+    /// The value of a key of the map that is argument 1, 2 of `(Key, Map)`.
+    MapValue,
+    /// `maps:get/3`: that, or the default.
+    MapValueOr,
+    /// `maps:find/2`, `maps:take/2`.
+    MapFind,
+    MapTake,
+    MapKeys,
+    MapValues,
+    MapToList,
+    MapNew,
+    MapPut,
+    MapUpdate,
+    MapMerge,
+    /// The map that is argument 2 of `(Key, Map)`, or less of it.
+    MapRemove,
+    MapFromKeys,
+    MapFromList,
+    /// Elements of the list that is this argument, whatever the list ends in: a proper list, one
+    /// that is only empty if the argument is, or one with the argument's end.
+    Some(u8),
+    All(u8),
+    Rest(u8),
+    /// `{Some, Some}`, `{Some, Rest}`.
+    Partition(u8),
+    Split(u8),
+    /// `{value, Element} | false`.
+    Search(u8),
+    /// A proper list of argument 1.
+    Repeat,
+    Zip,
+    /// `lists:unzip/1`.
+    Unzip,
+    /// The answers of the fun that is argument 0: in a list, only empty if argument 1 is.
+    Mapped,
+    /// Argument 1 if argument 2 may be empty, or the last answer of the fun; `lists:mapfoldl/3`
+    /// with a pair as answer. Of a map an iterator may be given, a cons cell even if empty.
+    Fold,
+    MapFold,
+    /// `maps:update_with/3`: the map that is argument 2, or that with an answer of the fun.
+    MapAnswer,
+    /// The map that is this argument, or part of it; or with other values. The map of an iterator
+    /// if it is one.
+    MapSome(u8),
+    MapOther(u8),
+    /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
+    KeyFind,
+}
+
+/// What an argument was if the function returned: `0` says nothing, else its kinds; `LISTP`
+/// says a proper list, `CONSP` one with an element.
+pub(crate) const LISTP: u32 = 1 << 30;
+pub(crate) const CONSP: u32 = 1 << 31;
+pub(crate) const NUM: u32 = INT | FLOAT;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Row {
+    pub module: &'static str,
+    pub function: &'static str,
+    pub arity: u8,
+    pub ret: Ret,
+    pub args: [u32; 3],
+}
+
+pub(crate) const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3]) -> Row {
+    Row { module, function, arity, ret, args }
+}
+
+/// What the result of a boolean BIF says about its arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Predicate {
+    /// For multiple arguments, only a true result constrains the first argument.
+    Type(TypeTest),
+    /// A native record or a tuple representing a record. Only true constrains the argument.
+    Record,
+    Not,
+    And,
+    Or,
+    Equal { exact: bool, negated: bool },
+}
 
 /// A map or an iterator of one: `{Key, Value, Next}`, `[Path | Map]` or `none`.
 const ITER: u32 = MAP | TUPLE | CONS | ATOM;
@@ -129,12 +270,12 @@ bif_entries! {
         ("erlang", "-", 2) => Typed(Ret::Kinds(NUM), [NUM, NUM, 0]),
         ("erlang", "--", 2) => Typed(Ret::Subtract, [LISTP, LISTP, 0]),
         ("erlang", "/", 2) => Typed(Ret::Kinds(FLOAT), [NUM, NUM, 0]),
-        ("erlang", "/=", 2) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "/=", 2) => Typed(Ret::Predicate(Predicate::Equal { exact: false, negated: true }), [0, 0, 0]),
         ("erlang", "<", 2) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "=/=", 2) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "=:=", 2) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "=/=", 2) => Typed(Ret::Predicate(Predicate::Equal { exact: true, negated: true }), [0, 0, 0]),
+        ("erlang", "=:=", 2) => Typed(Ret::Predicate(Predicate::Equal { exact: true, negated: false }), [0, 0, 0]),
         ("erlang", "=<", 2) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "==", 2) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "==", 2) => Typed(Ret::Predicate(Predicate::Equal { exact: false, negated: false }), [0, 0, 0]),
         ("erlang", ">", 2) => Typed(Ret::Bool, [0, 0, 0]),
         ("erlang", ">=", 2) => Typed(Ret::Bool, [0, 0, 0]),
         ("erlang", "abs", 1) => Typed(Ret::Kinds(NUM), [NUM, 0, 0]),
@@ -142,7 +283,7 @@ bif_entries! {
         ("erlang", "adler32", 2) => Any,
         ("erlang", "adler32_combine", 3) => Any,
         ("erlang", "alias", 1) => Typed(Ret::Kinds(REF), [LISTP, 0, 0]),
-        ("erlang", "and", 2) => Typed(Ret::Bool, [ATOM, ATOM, 0]),
+        ("erlang", "and", 2) => Typed(Ret::Predicate(Predicate::And), [ATOM, ATOM, 0]),
         ("erlang", "append", 2) => Any,
         ("erlang", "append_element", 2) => Any,
         ("erlang", "apply", 2) => Any,
@@ -159,7 +300,7 @@ bif_entries! {
         ("erlang", "binary_to_list", 3) => Typed(Ret::List, [BITS, INT, INT]),
         ("erlang", "binary_to_term", 1) => Any,
         ("erlang", "binary_to_term", 2) => Any,
-        ("erlang", "bit_size", 1) => Typed(Ret::Kinds(INT), [BITS, 0, 0]),
+        ("erlang", "bit_size", 1) => Typed(Ret::BitstringSize, [BITS, 0, 0]),
         ("erlang", "bitstring_to_list", 1) => Typed(Ret::List, [BITS, 0, 0]),
         ("erlang", "bnot", 1) => Typed(Ret::Kinds(INT), [INT, 0, 0]),
         ("erlang", "bor", 2) => Typed(Ret::Kinds(INT), [INT, INT, 0]),
@@ -167,7 +308,7 @@ bif_entries! {
         ("erlang", "bsr", 2) => Typed(Ret::Kinds(INT), [INT, INT, 0]),
         ("erlang", "bump_reductions", 1) => Any,
         ("erlang", "bxor", 2) => Typed(Ret::Kinds(INT), [INT, INT, 0]),
-        ("erlang", "byte_size", 1) => Typed(Ret::Kinds(INT), [BITS, 0, 0]),
+        ("erlang", "byte_size", 1) => Typed(Ret::BitstringSize, [BITS, 0, 0]),
         ("erlang", "call_on_load_function", 1) => Any,
         ("erlang", "cancel_timer", 1) => Any,
         ("erlang", "cancel_timer", 2) => Any,
@@ -243,28 +384,28 @@ bif_entries! {
         ("erlang", "iolist_size", 1) => Typed(Ret::Kinds(INT), [NIL | CONS | BITS, 0, 0]),
         ("erlang", "iolist_to_binary", 1) => Typed(Ret::Kinds(BYTES), [NIL | CONS | BITS, 0, 0]),
         ("erlang", "iolist_to_iovec", 1) => Any,
-        ("erlang", "is_atom", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_binary", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_bitstring", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_boolean", 1) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "is_atom", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Atom)), [0, 0, 0]),
+        ("erlang", "is_binary", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Binary)), [0, 0, 0]),
+        ("erlang", "is_bitstring", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Bitstring)), [0, 0, 0]),
+        ("erlang", "is_boolean", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Boolean)), [0, 0, 0]),
         ("erlang", "is_builtin", 3) => Any,
-        ("erlang", "is_float", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_function", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_function", 2) => Typed(Ret::Bool, [0, INT, 0]),
-        ("erlang", "is_integer", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_integer", 3) => Typed(Ret::Bool, [0, INT, INT]),
-        ("erlang", "is_list", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_map", 1) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "is_float", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Float)), [0, 0, 0]),
+        ("erlang", "is_function", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Function)), [0, 0, 0]),
+        ("erlang", "is_function", 2) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Function)), [0, INT, 0]),
+        ("erlang", "is_integer", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Integer)), [0, 0, 0]),
+        ("erlang", "is_integer", 3) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Integer)), [0, INT, INT]),
+        ("erlang", "is_list", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::List)), [0, 0, 0]),
+        ("erlang", "is_map", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Map)), [0, 0, 0]),
         ("erlang", "is_map_key", 2) => Typed(Ret::Bool, [0, MAP, 0]),
-        ("erlang", "is_number", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_pid", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_port", 1) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "is_number", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Number)), [0, 0, 0]),
+        ("erlang", "is_pid", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Pid)), [0, 0, 0]),
+        ("erlang", "is_port", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Port)), [0, 0, 0]),
         ("erlang", "is_process_alive", 1) => Any,
-        ("erlang", "is_record", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_record", 2) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_record", 3) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_reference", 1) => Typed(Ret::Bool, [0, 0, 0]),
-        ("erlang", "is_tuple", 1) => Typed(Ret::Bool, [0, 0, 0]),
+        ("erlang", "is_record", 1) => Typed(Ret::Predicate(Predicate::Record), [0, 0, 0]),
+        ("erlang", "is_record", 2) => Typed(Ret::Predicate(Predicate::Record), [0, 0, 0]),
+        ("erlang", "is_record", 3) => Typed(Ret::Predicate(Predicate::Record), [0, 0, 0]),
+        ("erlang", "is_reference", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Reference)), [0, 0, 0]),
+        ("erlang", "is_tuple", 1) => Typed(Ret::Predicate(Predicate::Type(TypeTest::Tuple)), [0, 0, 0]),
         ("erlang", "length", 1) => Typed(Ret::Kinds(INT), [LISTP, 0, 0]),
         ("erlang", "link", 1) => Any,
         ("erlang", "link", 2) => Any,
@@ -308,9 +449,9 @@ bif_entries! {
         ("erlang", "nodes", 0) => Any,
         ("erlang", "nodes", 1) => Any,
         ("erlang", "nodes", 2) => Any,
-        ("erlang", "not", 1) => Typed(Ret::Bool, [ATOM, 0, 0]),
+        ("erlang", "not", 1) => Typed(Ret::Predicate(Predicate::Not), [ATOM, 0, 0]),
         ("erlang", "now", 0) => Any,
-        ("erlang", "or", 2) => Typed(Ret::Bool, [ATOM, ATOM, 0]),
+        ("erlang", "or", 2) => Typed(Ret::Predicate(Predicate::Or), [ATOM, ATOM, 0]),
         ("erlang", "phash", 2) => Any,
         ("erlang", "phash2", 1) => Typed(Ret::Kinds(INT), [0, 0, 0]),
         ("erlang", "phash2", 2) => Typed(Ret::Kinds(INT), [0, 0, 0]),
@@ -378,7 +519,7 @@ bif_entries! {
         ("erlang", "trace_delivered", 1) => Any,
         ("erlang", "trace_info", 2) => Any,
         ("erlang", "trunc", 1) => Typed(Ret::Kinds(INT), [NUM, 0, 0]),
-        ("erlang", "tuple_size", 1) => Typed(Ret::Kinds(INT), [TUPLE, 0, 0]),
+        ("erlang", "tuple_size", 1) => Typed(Ret::TupleSize, [TUPLE, 0, 0]),
         ("erlang", "tuple_to_list", 1) => Typed(Ret::TupleToList, [TUPLE, 0, 0]),
         ("erlang", "unalias", 1) => Any,
         ("erlang", "unique_integer", 0) => Typed(Ret::Kinds(INT), [0, 0, 0]),
