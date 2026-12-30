@@ -21,6 +21,128 @@ open BeamcProofs.Top.NarrowTryCallEdges (goodE_of_fields edgeOk_of_fields clobbe
 open BeamcProofs.Top.NarrowTryCallSites (read_goodE)
 open BeamcProofs.Top.NarrowTryRuntimeSites (write_goodE)
 open BeamcProofs.Top.NarrowTryOtherSites (read_list_goodE read_record_fields_goodE call_target_goodE)
+open BeamcProofs.Top.NarrowHandlerEdge (IsTryEdgeInstr)
+open BeamcProofs.Top.NarrowTryEdgesOk (emit_non_try_goodE new_block_goodE new_val_goodE)
+
+/-- `FnLift.trampoline` preserves `GoodE` when the resulting block count fits in `U32`. -/
+private theorem trampoline_goodE {self after : FnLift} {input : LiftInput} {lab : U32}
+    {idx : Usize} {res : core.result.Result ssa.BlockId beamc_core.CompileError}
+    (fits : self.blocks.val.length < 2 ^ 32)
+    (hg : GoodE input.m self)
+    (run : FnLift.trampoline self input lab idx = ok (res, after)) :
+    GoodE input.m after := by
+  unfold FnLift.trampoline at run
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame.from, Bind.bind, bind_ok] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact hg
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨⟨t, s1⟩, blkRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hg1 := new_block_goodE self fits hg (t, s1) blkRun
+    have ht_fresh : t.val = self.blocks.val.length ∧
+        s1.cur = self.cur ∧ s1.blocks.val.length = self.blocks.val.length + 1 := by
+      unfold FnLift.new_block at blkRun
+      simp only [lift, bind_ok] at blkRun
+      obtain ⟨eb, pushed, blkRun⟩ := (bind_eq_ok _ _ _).mp blkRun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective blkRun)
+      have hval := BeamcProofs.Ssa.push_ok _ _ _ pushed
+      have h1 : (UScalar.cast UScalarTy.U32 self.blocks.len).val = self.blocks.len.val % 2 ^ 32 := by
+        simp [UScalar.cast_val_eq]
+      refine ⟨by rw [h1]; exact Nat.mod_eq_of_lt fits, rfl, by rw [hval, List.length_append]; simp⟩
+    obtain ⟨w, hw, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hw_val : w.val = t.val := by
+      simp only [lift] at hw
+      obtain rfl := Result.ok_injective hw
+      rw [UScalar.cast_val_eq]
+      have hlt : t.val < 2 ^ 32 := by
+        have := t.hBounds; simp only [UScalarTy.U32_numBits_eq] at this; omega
+      have hge : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := by
+        cases System.Platform.numBits_eq with
+        | inl h => simp [UScalarTy.numBits, h]
+        | inr h => simp [UScalarTy.numBits, h]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hge)
+    obtain ⟨⟨sb, back⟩, idxRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨found, stored⟩ := LiftEmissionGrowth.index_mut_post _ _ _ idxRun
+    dsimp only at found stored; subst stored
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have hfresh_blk : s1.blocks.val[w.val]? =
+        some (ssa.SsaBlock.mk (UScalar.cast UScalarTy.U32 self.blocks.len)
+          (alloc.vec.Vec.new ssa.ValId) (alloc.vec.Vec.new ssa.SsaInstr)
+          ssa.SsaTerm.Unreachable) := by
+      unfold FnLift.new_block at blkRun
+      simp only [lift, bind_ok] at blkRun
+      obtain ⟨eb, pushed, blkRun⟩ := (bind_eq_ok _ _ _).mp blkRun
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective blkRun)
+      have hval := BeamcProofs.Ssa.push_ok _ _ _ pushed
+      change eb.val[w.val]? = _
+      rw [hval, hw_val, ht_fresh.1, List.getElem?_append_right (Nat.le_refl _)]
+      simp
+    have hsb_eq : sb = ssa.SsaBlock.mk (UScalar.cast UScalarTy.U32 self.blocks.len)
+        (alloc.vec.Vec.new ssa.ValId) (alloc.vec.Vec.new ssa.SsaInstr)
+        ssa.SsaTerm.Unreachable :=
+      Option.some.inj (found.symm.trans hfresh_blk)
+    refine ⟨?_, ?_, hg1.2.2⟩
+    · intro k blk atK ins hins raw htry hraw
+      rw [alloc.vec.Vec.set_val_eq] at atK
+      by_cases heq : k = w.val
+      · exfalso
+        rw [heq, List.getElem?_set_self (by rw [ht_fresh.2.2, ← ht_fresh.1, ← hw_val]; omega)] at atK
+        obtain rfl := Option.some.inj atK
+        dsimp only at hins
+        rw [hsb_eq] at hins
+        simp [alloc.vec.Vec.new] at hins
+      · rw [List.getElem?_set_ne (Ne.symm heq)] at atK
+        have ⟨tr, dst, args, b, lab', hpush, hlb, hdst, hne, ht, hpar, hinsT, hterm⟩ :=
+          hg1.1 k blk atK ins hins raw htry hraw
+        refine ⟨tr, dst, args, b, lab', hpush, hlb, hdst, hne, ?_, hpar, hinsT, hterm⟩
+        rw [alloc.vec.Vec.set_val_eq]
+        by_cases htr : raw.val = w.val
+        · exfalso
+          rw [htr, hfresh_blk] at ht
+          have htw := congrArg ssa.SsaBlock.term (Option.some.inj ht)
+          cases htw.trans hterm
+        · rw [List.getElem?_set_ne (Ne.symm htr)]; exact ht
+    · intro c hc
+      have ⟨blk, hb, _⟩ := hg.2.1 c (ht_fresh.2.1 ▸ hc)
+      have hlt_c := (List.getElem?_eq_some_iff.mp hb).1
+      obtain ⟨blk1, hb1, hu1⟩ := hg1.2.1 c hc
+      refine ⟨blk1, ?_, hu1⟩
+      rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by omega)]
+      exact hb1
+
+/-- `FnLift.fail_edge` preserves `GoodE` for any fail operand (zero label, non-zero label, or non-label). -/
+private theorem fail_edge_any_goodE {self after : FnLift} {input : LiftInput}
+    {a : beam.BeamArg} {idx : Usize} {res : Option ssa.BlockId}
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (fits : self.blocks.val.length < 2 ^ 32)
+    (hg : GoodE input.m self)
+    (run : FnLift.fail_edge self input a idx = ok (.Ok res, after)) :
+    GoodE input.m after := by
+  unfold FnLift.fail_edge at run
+  cases a with
+  | Label l =>
+    by_cases hl : l = 0#u32
+    · subst hl
+      exact (exc_edge_goodE code fits hg run).1
+    · dsimp only at run
+      split at run
+      · exact absurd rfl hl
+      · obtain ⟨⟨tr, s1⟩, trampRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        have hg1 := trampoline_goodE fits hg trampRun
+        cases tr with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            core.convert.FromSame.from, bind_ok] at run
+        | Ok _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+          exact run.2 ▸ hg1
+  | _ => exact (exc_edge_goodE code fits hg run).1
 
 /-- `v.slice` equals `v.deref` (for rewriting `finish_tail_call`). -/
 private theorem vec_slice_eq_deref {α : Type} (v : alloc.vec.Vec α) : v.slice = v.deref :=
@@ -127,12 +249,11 @@ theorem lift_update_record_goodE {state after : FnLift} {input : LiftInput}
               subst run
               exact hg6
 
-/-- `FnLift.lift_bif` preserves `GoodE` when `fail1` is a zero label or `none`. -/
+/-- `FnLift.lift_bif` preserves `GoodE` for any fail label operand (`0` or non-zero). -/
 theorem lift_bif_goodE {state after : FnLift} {input : LiftInput}
     {fail1 «bif» dst : beam.BeamArg} {args_a : Slice beam.BeamArg} {idx : Usize}
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (fits : state.blocks.val.length < 2 ^ 32)
-    (hfail : ∀ l, fail1 = .Label l → l = 0#u32)
     (hg : GoodE input.m state)
     (run : FnLift.lift_bif state input fail1 «bif» args_a dst idx = ok (.Ok (), after)) :
     GoodE input.m after := by
@@ -188,12 +309,12 @@ theorem lift_bif_goodE {state after : FnLift} {input : LiftInput}
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
             core.convert.FromSame.from, bind_ok] at run
         | Ok val2 =>
-          obtain ⟨hg2, hEdge2⟩ := fail_edge_zero_edgeOk code (by rw [hlen1]; exact fits) hfail hg1 feRun
+          have hg2 : GoodE input.m s2 := fail_edge_any_goodE code (by rw [hlen1]; exact fits) hg1 feRun
           simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
           obtain ⟨⟨d, s3⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          obtain ⟨hg3, hEdge3⟩ := new_val_goodE_edgeOk s2 ssa.ValType.Term val2 d s3 hg2 hEdge2 valRun
+          have hg3 : GoodE input.m s3 := new_val_goodE s2 ssa.ValType.Term hg2 (d, s3) valRun
           obtain ⟨⟨s4, arith⟩, aRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          have ⟨hg4, hEdge4, hArith⟩ : GoodE input.m s4 ∧ EdgeOk input.m s4 val2 ∧ (arith.isSome → val2 = none) := by
+          have hg4 : GoodE input.m s4 := by
             split at aRun
             · split at aRun
               · obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
@@ -203,38 +324,40 @@ theorem lift_bif_goodE {state after : FnLift} {input : LiftInput}
                   obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
                   obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
                   split at aRun
-                  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-                    exact ⟨hg3, hEdge3, fun _ => by simpa [core.option.Option.is_none] using ‹_›⟩
+                  · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
                   · obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
                     split at aRun
-                    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-                      exact ⟨hg3, hEdge3, fun _ => by simpa [core.option.Option.is_none] using ‹_›⟩
+                    · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
                     · obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
                       obtain ⟨_, _, aRun⟩ := (bind_eq_ok _ _ _).mp aRun
-                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-                      exact ⟨hg3, hEdge3, fun _ => by simpa [core.option.Option.is_none] using ‹_›⟩
-                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-                  exact ⟨hg3, hEdge3, by simp⟩
-              · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-                exact ⟨hg3, hEdge3, by simp⟩
-            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective aRun)
-              exact ⟨hg3, hEdge3, by simp⟩
+                      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
+                · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
+              · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
+            · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective aRun); exact hg3
           obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨s5, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          have hg5 := emit_goodE hg4 (fun raw hraw => by
-            rw [bif_instr_edge hArith siRun] at hraw
-            exact hEdge4 raw (Result.ok_injective hraw)) emitRun
+          have hnt : ¬ IsTryEdgeInstr si := by
+            unfold ssa.lift.bif_instr at siRun
+            cases arith with
+            | none =>
+              dsimp only at siRun
+              obtain rfl := Result.ok_injective siRun
+              simp [IsTryEdgeInstr]
+            | some a =>
+              cases a <;> (
+                dsimp only at siRun
+                obtain ⟨_, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+                obtain ⟨_, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+                obtain rfl := Result.ok_injective siRun
+                simp [IsTryEdgeInstr])
+          have hg5 := emit_non_try_goodE s4 si hnt hg4 s5 emitRun
           exact write_goodE s5 input dst d idx hg5 _ run
 
-/-- `FnLift.lift_named_call` preserves `GoodE` on a `Certified` module when its fail argument
-(for BIF opcodes) is a zero label or non-label. -/
+/-- `FnLift.lift_named_call` preserves `GoodE` on a `Certified` module. -/
 theorem lift_named_call_goodE {state after : FnLift} {input : LiftInput}
     {a : Slice beam.BeamArg} {op : U16} {idx : Usize}
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (fits : state.blocks.val.length < 2 ^ 32)
-    (hfail : (op = 10#u16 ∨ op = 11#u16 ∨ op = 185#u16 ∨
-              op = 124#u16 ∨ op = 125#u16 ∨ op = 152#u16) →
-             ∀ l, a.val[0]? = some (.Label l) → l = 0#u32)
     (hg : GoodE input.m state)
     (run : FnLift.lift_named_call state input a op idx = ok (.Ok (), after)) :
     GoodE input.m after := by
@@ -499,7 +622,7 @@ theorem lift_named_call_goodE {state after : FnLift} {input : LiftInput}
                  have baAt : a.val[0]? = some ba := by
                    obtain ⟨ins, hba⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ idxBa
                    simpa [hba] using List.getElem?_eq_getElem ins
-                 have hg1 := lift_bif_goodE code fits (fun l hl => hfail (by simp_all) l (hl ▸ baAt)) hg bifRun
+                 have hg1 := lift_bif_goodE code fits hg bifRun
                  simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
                  subst run
                  exact hg1)
@@ -522,7 +645,7 @@ theorem lift_named_call_goodE {state after : FnLift} {input : LiftInput}
                    have baAt : a.val[0]? = some ba := by
                      obtain ⟨ins, hba⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ idxBa
                      simpa [hba] using List.getElem?_eq_getElem ins
-                   have hg1 := lift_bif_goodE code fits (fun l hl => hfail (by simp_all) l (hl ▸ baAt)) hg bifRun
+                   have hg1 := lift_bif_goodE code fits hg bifRun
                    simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
                    subst run
                    exact hg1)

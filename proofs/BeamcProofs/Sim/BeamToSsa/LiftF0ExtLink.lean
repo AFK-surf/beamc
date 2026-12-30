@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftVertical
+import BeamcProofs.Sim.BeamToSsa.LiftBifFailure
 import BeamcProofs.Opt.Extracted.CoreToFullSsaF0Ext
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtLift
 import BeamcProofs.Opt.Extracted.CoreToFullSsaTable
@@ -204,7 +205,7 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) {i : ssa.SsaInstr} (ok : RefInstrNif link f i) :
     ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
       LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
-  rcases ok with ref | query | cmp | cons | test | map
+  rcases ok with ref | query | cmp | cons | test | map | bf
   · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
       (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
     exact ⟨r, R r, CoreToFullSsa.instrExt_of_instr noHandler run,
@@ -219,6 +220,16 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
   · exact cons_pair cons
   · exact test_pair test
   · exact map_pair noHandler map
+  · cases i with
+    | CallBif dst m n args exc =>
+      cases exc with
+      | none => exact bf.elim
+      | some e =>
+        obtain ⟨b, found, empty⟩ := bf
+        have notH := CoreToFullSsa.exceptionTarget_none (base := base) noHandler e
+        exact ⟨_, R _, LiftBifFailure.instrExt_callBif_failure notH found empty,
+          LiftBifFailure.instr_callBif_failure notH found empty, lo_reference _⟩
+    | _ => exact bf.elim
 
 /-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and lift rows lowering to them. -/
 theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}

@@ -38,43 +38,6 @@ private theorem branch_continue_eq_ok {α E : Type} {r : core.result.Result α E
       (core.ops.control_flow.ControlFlow.Continue.inj (Result.ok_injective hb))
   | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at hb
 
-private theorem admitted_not_bif {s : LiftAdmit.OpSpec} (hs : s ∈ LiftAdmit.admittedSpecs) :
-    s.opcode ≠ 10 ∧ s.opcode ≠ 11 ∧ s.opcode ≠ 185 ∧
-    s.opcode ≠ 124 ∧ s.opcode ≠ 125 ∧ s.opcode ≠ 152 := by
-  exact LiftAdmit.forall_spec
-    (P := fun s => s.opcode ≠ 10 ∧ s.opcode ≠ 11 ∧ s.opcode ≠ 185 ∧
-      s.opcode ≠ 124 ∧ s.opcode ≠ 125 ∧ s.opcode ≠ 152)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    s hs
-
-private theorem bif_fail_zero {ins : beam.BeamInstr} (hcert : LiftAdmit.Certified ins)
-    (hbif : ins.opcode = 10#u16 ∨ ins.opcode = 11#u16 ∨ ins.opcode = 185#u16 ∨
-            ins.opcode = 124#u16 ∨ ins.opcode = 125#u16 ∨ ins.opcode = 152#u16) :
-    ∀ l, ins.args.deref.val[0]? = some (.Label l) → l = 0#u32 := by
-  intro l hl
-  rw [deref_val] at hl
-  have hshape : LiftAdmit.noFailShape ins := by
-    rcases hcert with hadm | ⟨_, hwide⟩
-    · obtain ⟨s, hs, hop, _, _⟩ := hadm
-      have hnb := admitted_not_bif hs
-      rcases hbif with h | h | h | h | h | h <;> rw [h] at hop <;>
-        first
-        | exact absurd hop.symm hnb.1
-        | exact absurd hop.symm hnb.2.1
-        | exact absurd hop.symm hnb.2.2.1
-        | exact absurd hop.symm hnb.2.2.2.1
-        | exact absurd hop.symm hnb.2.2.2.2.1
-        | exact absurd hop.symm hnb.2.2.2.2.2
-    · rcases hbif with h | h | h | h | h | h <;>
-        simpa [h, LiftAdmit.wideShape, LiftAdmit.noFailShape, LiftAdmit.bifOpcodes] using hwide
-  unfold LiftAdmit.noFailShape at hshape
-  rw [hshape] at hl
-  have := Option.some.inj hl
-  exact (beam.BeamArg.Label.inj this).symm
-
 private theorem close_res_ok {P : Prop} {α E : Type}
     {r : core.result.Result Never E} {u : α}
     (h : core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual α
@@ -133,8 +96,7 @@ private theorem lift_named_call_cert_goodE {state after : FnLift} {input : LiftI
     (run : FnLift.lift_named_call state input ins.args.deref ins.opcode idx =
       ok (core.result.Result.Ok (), after)) :
     GoodE input.m after :=
-  NarrowTryRecordBifSites.lift_named_call_goodE code fits
-    (fun hbif l hl => bif_fail_zero (code ins insMem) hbif l hl) hg run
+  NarrowTryRecordBifSites.lift_named_call_goodE code fits hg run
 
 /-- `FnLift.lift_receive` for `send` (`20`) preserves `GoodE` when the output block count fits in `U32`. -/
 private theorem lift_receive_send_goodE {self after : FnLift} {input : LiftInput}

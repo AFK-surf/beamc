@@ -24,7 +24,7 @@ open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Arg F0SrcX)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted Certified wideOps wideOpcodes wideShape wide_of_val
-  failShape noFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
+  failShape noFailShape labelFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
   putMapShape mapKeysShape getMapShape updateRecordShape admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_callExtOnly mem_line mem_testHeap
   mem_jump mem_allocate mem_allocateHeap mem_deallocate mem_initYregs mem_callFun mem_callFun2 mem_nifStart)
@@ -380,7 +380,7 @@ private theorem reg_subject_true {a : beam.BeamArg} (h : ssa.program.reg_subject
 
 private theorem source_operand_true {a : beam.BeamArg} (h : ssa.program.source_operand a = ok true) :
     Frontend.IsSource a := by
-  cases a <;> first | trivial | (simp [ssa.program.source_operand] at h)
+  cases a <;> first | trivial | (simp [ssa.program.source_operand, beam.is_source_arg] at h)
 
 /-- `map_pairs_narrow`: an even list of at least one pair, keys that are sources, register destinations. -/
 private theorem map_pairs_true {items : Slice beam.BeamArg}
@@ -1214,13 +1214,14 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   rw [beam.opcodes.OP_BIF0, if_neg o9, if_neg o7, if_neg o8, if_neg o20, bif_opcode_eq, bind_ok] at h
   by_cases isBif : ins.opcode.val ∈ bifOpcodes
   · simp only [isBif, decide_true, ↓reduceIte] at h
-    have shape : noFailShape ins := by
+    have shape : labelFailShape ins := by
       split at h
       · obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain rfl := zero_label_true h
-        have g0 : (alloc.vec.Vec.deref ins.args).val[0]? = some (.Label 0#u32) := slice_get h0
+        cases a0 <;> simp at h
+        rename_i l
+        have g0 : (alloc.vec.Vec.deref ins.args).val[0]? = some (.Label l) := slice_get h0
         rw [args] at g0
-        exact g0
+        exact ⟨l, g0⟩
       · simp at h
     simpa only [wideShape, n9, n7, n8, n20, or_self, isBif, ↓reduceIte] using shape
   simp only [isBif, decide_false, Bool.false_eq_true, ↓reduceIte] at h
