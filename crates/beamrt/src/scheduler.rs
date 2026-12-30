@@ -8198,6 +8198,21 @@ mod tests {
                 ("list_to_existing_atom", 1) => vec![Eterm::NIL],
                 ("system_time", 0) => vec![],
                 ("timestamp", 0) => vec![],
+                ("time_offset", 0) => vec![],
+                ("time_offset", 1) => vec![crate::atom::atom("second")],
+                ("perf_counter", 0) => vec![],
+                ("iolist_size", 1) => vec![Eterm::NIL],
+                ("iolist_to_iovec", 1) => vec![Eterm::NIL],
+                ("list_to_bin", 1) => vec![Eterm::NIL],
+                ("binary_to_list", 3) => vec![Eterm::OK, Eterm::small(1), Eterm::small(1)],
+                ("bitstring_to_list", 1) => vec![Eterm::OK],
+                ("values", 1) => vec![Eterm::OK],
+                ("md5", 1) => vec![Eterm::NIL],
+                ("crc32", 1) => vec![Eterm::NIL],
+                ("crc32", 2) => vec![Eterm::small(0), Eterm::NIL],
+                ("adler32", 1) => vec![Eterm::NIL],
+                ("adler32", 2) => vec![Eterm::small(1), Eterm::NIL],
+                ("tuple_to_list", 1) => vec![Eterm::OK],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
@@ -8207,7 +8222,7 @@ mod tests {
             for trap_exit in [true, false] {
                 let same = if ["alias", "make_ref", "new"].contains(&row.function) {
                     same_fresh_ref
-                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1)) {
+                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1) | ("time_offset", 0) | ("time_offset", 1) | ("perf_counter", 0)) {
                     same_clock_int
                 } else if (row.function, row.arity) == ("timestamp", 0) {
                     same_clock_tuple

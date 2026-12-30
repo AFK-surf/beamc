@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 170;
+pub const ADMITTED_COUNT: usize = 186;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -485,6 +485,39 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "timestamp", arity: 0, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Time/perf_counter reads (zero `set_trap`) and pure yielding iolist/binary/map/checksum/tuple BIFs (twenty-first batch):
+    Admitted { module: "erlang", function: "time_offset", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "time_offset", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "os", function: "timestamp", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "os", function: "perf_counter", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "iolist_size", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "iolist_to_iovec", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "list_to_bin", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_list", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bitstring_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "values", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "md5", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "crc32", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "crc32", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "adler32", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "adler32", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "tuple_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?

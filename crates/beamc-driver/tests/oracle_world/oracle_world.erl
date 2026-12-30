@@ -230,6 +230,22 @@ s({erlang, system_time}, []) -> R = erlang:system_time(), id(R);
 s({erlang, system_time}, [U]) -> R = erlang:system_time(U), id(R);
 s({os, system_time}, []) -> R = os:system_time(), id(R);
 s({erlang, timestamp}, []) -> R = erlang:timestamp(), id(R);
+s({erlang, time_offset}, []) -> R = erlang:time_offset(), id(R);
+s({erlang, time_offset}, [U]) -> R = erlang:time_offset(U), id(R);
+s({os, timestamp}, []) -> R = os:timestamp(), id(R);
+s({os, perf_counter}, []) -> R = os:perf_counter(), id(R);
+s({erlang, iolist_size}, [X]) -> R = erlang:iolist_size(X), id(R);
+s({erlang, iolist_to_iovec}, [X]) -> R = erlang:iolist_to_iovec(X), id(R);
+s({binary, list_to_bin}, [X]) -> R = binary:list_to_bin(X), id(R);
+s({erlang, binary_to_list}, [B, S, E]) -> R = erlang:binary_to_list(B, S, E), id(R);
+s({erlang, bitstring_to_list}, [B]) -> R = erlang:bitstring_to_list(B), id(R);
+s({maps, values}, [M]) -> R = maps:values(M), id(R);
+s({erlang, md5}, [X]) -> R = erlang:md5(X), id(R);
+s({erlang, crc32}, [X]) -> R = erlang:crc32(X), id(R);
+s({erlang, crc32}, [S, X]) -> R = erlang:crc32(S, X), id(R);
+s({erlang, adler32}, [X]) -> R = erlang:adler32(X), id(R);
+s({erlang, adler32}, [S, X]) -> R = erlang:adler32(S, X), id(R);
+s({erlang, tuple_to_list}, [T]) -> R = erlang:tuple_to_list(T), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -402,6 +418,22 @@ t({erlang, system_time}, []) -> erlang:system_time();
 t({erlang, system_time}, [U]) -> erlang:system_time(U);
 t({os, system_time}, []) -> os:system_time();
 t({erlang, timestamp}, []) -> erlang:timestamp();
+t({erlang, time_offset}, []) -> erlang:time_offset();
+t({erlang, time_offset}, [U]) -> erlang:time_offset(U);
+t({os, timestamp}, []) -> os:timestamp();
+t({os, perf_counter}, []) -> os:perf_counter();
+t({erlang, iolist_size}, [X]) -> erlang:iolist_size(X);
+t({erlang, iolist_to_iovec}, [X]) -> erlang:iolist_to_iovec(X);
+t({binary, list_to_bin}, [X]) -> binary:list_to_bin(X);
+t({erlang, binary_to_list}, [B, S, E]) -> erlang:binary_to_list(B, S, E);
+t({erlang, bitstring_to_list}, [B]) -> erlang:bitstring_to_list(B);
+t({maps, values}, [M]) -> maps:values(M);
+t({erlang, md5}, [X]) -> erlang:md5(X);
+t({erlang, crc32}, [X]) -> erlang:crc32(X);
+t({erlang, crc32}, [S, X]) -> erlang:crc32(S, X);
+t({erlang, adler32}, [X]) -> erlang:adler32(X);
+t({erlang, adler32}, [S, X]) -> erlang:adler32(S, X);
+t({erlang, tuple_to_list}, [T]) -> erlang:tuple_to_list(T);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1292,7 +1324,24 @@ batch14_cases() ->
     [record({"erlang:system_time/1", second, Form}, fun() -> A = erlang:system_time(second), {r, X} = bif({erlang, system_time}, [second], Form), B = erlang:system_time(second), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
     bifs("erlang:system_time/1", {erlang, system_time}, [{bad, [not_a_unit]}]),
     [record({"os:system_time/0", ok, Form}, fun() -> A = os:system_time(), {r, X} = bif({os, system_time}, [], Form), B = os:system_time(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
-    [record({"erlang:timestamp/0", ok, Form}, fun() -> A = erlang:timestamp(), {r, X} = bif({erlang, timestamp}, [], Form), B = erlang:timestamp(), {r, is_tuple(X) andalso tuple_size(X) =:= 3 andalso A =< X andalso X =< B} end) || Form <- [s, t, a]].
+    [record({"erlang:timestamp/0", ok, Form}, fun() -> A = erlang:timestamp(), {r, X} = bif({erlang, timestamp}, [], Form), B = erlang:timestamp(), {r, is_tuple(X) andalso tuple_size(X) =:= 3 andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"erlang:time_offset/0", ok, Form}, fun() -> {r, X} = bif({erlang, time_offset}, [], Form), {r, is_integer(X)} end) || Form <- [s, t, a]],
+    [record({"erlang:time_offset/1", second, Form}, fun() -> {r, X} = bif({erlang, time_offset}, [second], Form), {r, is_integer(X)} end) || Form <- [s, t, a]],
+    bifs("erlang:time_offset/1", {erlang, time_offset}, [{bad, [not_a_unit]}]),
+    [record({"os:timestamp/0", ok, Form}, fun() -> A = os:timestamp(), {r, X} = bif({os, timestamp}, [], Form), B = os:timestamp(), {r, is_tuple(X) andalso tuple_size(X) =:= 3 andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"os:perf_counter/0", ok, Form}, fun() -> A = os:perf_counter(), {r, X} = bif({os, perf_counter}, [], Form), B = os:perf_counter(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    bifs("erlang:iolist_size/1", {erlang, iolist_size}, [{ok, [[<<"ab">>, 99]]}, {empty, [[]]}, {bad, [ok]}]),
+    bifs("erlang:iolist_to_iovec/1", {erlang, iolist_to_iovec}, [{ok, [[<<"ab">>, 99]]}, {empty, [[]]}, {bad, [ok]}]),
+    bifs("binary:list_to_bin/1", {binary, list_to_bin}, [{ok, [[<<"ab">>, 99]]}, {empty, [[]]}, {bad, [ok]}]),
+    bifs("erlang:binary_to_list/3", {erlang, binary_to_list}, [{ok, [<<"abcd">>, 2, 3]}, {bad, [<<"abcd">>, 3, 2]}]),
+    bifs("erlang:bitstring_to_list/1", {erlang, bitstring_to_list}, [{bytes, [<<1, 2>>]}, {bits, [<<1, 2, 3:4>>]}, {bad, [ok]}]),
+    bifs("maps:values/1", {maps, values}, [{ok, [#{a => 1}]}, {empty, [#{}]}, {bad, [ok]}]),
+    bifs("erlang:md5/1", {erlang, md5}, [{ok, [<<"abc">>]}, {bad, [ok]}]),
+    bifs("erlang:crc32/1", {erlang, crc32}, [{ok, [<<"abc">>]}, {bad, [ok]}]),
+    bifs("erlang:crc32/2", {erlang, crc32}, [{ok, [0, <<"abc">>]}, {bad, [ok, <<"abc">>]}]),
+    bifs("erlang:adler32/1", {erlang, adler32}, [{ok, [<<"abc">>]}, {bad, [ok]}]),
+    bifs("erlang:adler32/2", {erlang, adler32}, [{ok, [1, <<"abc">>]}, {bad, [ok, <<"abc">>]}]),
+    bifs("erlang:tuple_to_list/1", {erlang, tuple_to_list}, [{ok, [{1, 2}]}, {empty, [{}]}, {bad, [ok]}]).
 
 %% ---- send
 

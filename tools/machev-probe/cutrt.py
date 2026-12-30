@@ -159,8 +159,11 @@ SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2"),
             "cutlate": ("erlang:length/1",)}
 # such builtins that no cutrt program calls yet, and why (cutrt.md): no admitted instruction makes a map
-# `integer_to_binary/1,2` yield via `bignum::to_binary` (not yet added to `cutint`).
-NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:integer_to_binary/1", "erlang:integer_to_binary/2"}
+# `integer_to_binary/1,2` and Batch 21 pure yielding builtins (not yet added to `cutint`/`cutyield`).
+NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:integer_to_binary/1", "erlang:integer_to_binary/2",
+                "erlang:iolist_size/1", "erlang:iolist_to_iovec/1", "binary:list_to_bin/1", "erlang:binary_to_list/3",
+                "erlang:bitstring_to_list/1", "maps:values/1", "erlang:md5/1", "erlang:crc32/1", "erlang:crc32/2",
+                "erlang:adler32/1", "erlang:adler32/2", "erlang:tuple_to_list/1"}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"
 

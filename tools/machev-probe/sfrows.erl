@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -544,11 +544,48 @@ bif_direct_rows20() ->
     TS0 = is_tuple(erlang:timestamp()),
     {bif_direct_rows20, IB1, IB2, AB2, EU1, EU2, DU1, DU2, RBS, B7, BA2, BEA, LEA, ST0, ST1, OST, TS0}.
 
+bif_direct_rows21() ->
+    TO0 = is_integer(erlang:time_offset()),
+    TO1 = is_integer(erlang:time_offset(id(second))),
+    OTS = is_tuple(os:timestamp()),
+    OPC = is_integer(os:perf_counter()),
+    L = mk(3000, []),
+    Bytes = [I band 127 || I <- L] ++ [I band 127 || I <- L],
+    Flat = binary:copy(id(<<"abcdefgh">>), 10000),
+    FlatList = binary:copy(id(<<"abcdefgh">>), 1000),
+    Tup = list_to_tuple(L),
+    Map = numbers(1, 3000, #{}),
+    IS = few_reductions(fun() -> iolist_size_tail(Bytes) end),
+    II = few_reductions(fun() -> length(iolist_to_iovec_tail(Bytes)) end),
+    LB = few_reductions(fun() -> byte_size(list_to_bin_tail(Bytes)) end),
+    BL3 = few_reductions(fun() -> length(binary_to_list_tail(FlatList, 1, byte_size(FlatList))) end),
+    BSL = few_reductions(fun() -> length(bitstring_to_list_tail(FlatList)) end),
+    MV = few_reductions(fun() -> length(values_tail(Map)) end),
+    MD5 = few_reductions(fun() -> byte_size(md5_tail(Flat)) end),
+    C1 = few_reductions(fun() -> crc32_tail(Flat) end),
+    C2 = few_reductions(fun() -> crc32_tail(0, Flat) end),
+    A1 = few_reductions(fun() -> adler32_tail(Flat) end),
+    A2 = few_reductions(fun() -> adler32_tail(1, Flat) end),
+    TL = few_reductions(fun() -> length(tuple_to_list_tail(Tup)) end),
+    {bif_direct_rows21, TO0, TO1, OTS, OPC, IS, II, LB, BL3, BSL, MV, MD5, C1, C2, A1, A2, TL}.
+
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
 integer_to_list_tail(I, B) -> integer_to_list(I, B).
 integer_to_binary_tail(I) -> erlang:integer_to_binary(I).
 integer_to_binary_tail(I, B) -> erlang:integer_to_binary(I, B).
+iolist_size_tail(X) -> erlang:iolist_size(X).
+iolist_to_iovec_tail(X) -> erlang:iolist_to_iovec(X).
+list_to_bin_tail(X) -> binary:list_to_bin(X).
+binary_to_list_tail(B, S, E) -> erlang:binary_to_list(B, S, E).
+bitstring_to_list_tail(B) -> erlang:bitstring_to_list(B).
+values_tail(M) -> maps:values(M).
+md5_tail(X) -> erlang:md5(X).
+crc32_tail(X) -> erlang:crc32(X).
+crc32_tail(S, X) -> erlang:crc32(S, X).
+adler32_tail(X) -> erlang:adler32(X).
+adler32_tail(S, X) -> erlang:adler32(S, X).
+tuple_to_list_tail(T) -> erlang:tuple_to_list(T).
 keys_tail(M) -> maps:keys(M).
 from_list_tail(L) -> maps:from_list(L).
 keysearch_tail(K, N, L) -> lists:keysearch(K, N, L).
