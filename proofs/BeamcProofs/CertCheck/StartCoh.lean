@@ -132,7 +132,8 @@ theorem start_cohAtE {Zn : Region.Zones} {f : BeamcCore.Opt.ssa.SsaFunction}
       obtain ⟨-, l, m, leaf, disp, c, hin, hlf, hn, -, hrc⟩ := es.mem e he
       exact ⟨(hrc ar (List.prefix_refl _) no).1, nodeLt (hn no).1⟩)
     ⟨fun hroom => by rw [es.room] at hroom; simp at hroom,
-     fun t ht => by obtain ⟨u, hu, -⟩ := termNode t ht; exact lt_of_get hu⟩
+     fun t ht => by obtain ⟨u, hu, -⟩ := termNode t ht; exact lt_of_get hu,
+     fun b hb => by rw [es.ctx_slots] at hb; cases hb⟩
     es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => (es.mem x hx).1) hrg ?_
     es.memFacts (fun M hM j hj _ => by
       have hM' : E.memAt 0 = some M := by rw [es.epoch] at hM; exact hM

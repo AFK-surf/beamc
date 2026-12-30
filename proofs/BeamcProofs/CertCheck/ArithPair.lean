@@ -126,7 +126,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}

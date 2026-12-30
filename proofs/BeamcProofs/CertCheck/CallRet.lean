@@ -59,12 +59,13 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j)) :
     ∀ r, bar.results.val = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret := by
   obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+  obtain ⟨st1, hfin, cs, rfl⟩ := hfin
   rw [hb] at hbar
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
-  have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gcG.2 hfin
-  have g1 : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
-  have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g1 fa2
+  have gF : Grow (ar1, st) (ar2, st1) := finishBarrier_grow gcG.2 hfin
+  have g1 : Grow (ar, st) (ar2, { st1 with ctx_slots := cs }) := tgt_event_grow (barGrows gcG) hte
+  have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, { st1 with ctx_slots := cs })) g1 fa2
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa2.2.2.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) l1.1.length_le,

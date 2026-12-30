@@ -246,7 +246,16 @@ theorem prim_answer (G : MoveStat P g) (hs : ci.val < (P.X g).segs.val.length) {
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  exact ⟨B.kind, collects_prim,
+  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+    obtain ⟨r1, -, hdesc⟩ := B.desc
+    obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+    have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
+    rw [hh]
+    rcases B.row with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
+      (intro heq; simp only [Option.some.injEq] at heq;
+       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
+       have := congrArg UScalar.val heq; simp at this)
+  exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw => by rw [ew]; exact List.mem_append_left _ hw⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
 
@@ -276,7 +285,8 @@ theorem prim_places (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
   have cs : BeamcProofs.CertCheck.SegprodSound.CS E ρ ar := ⟨H.facts.1, H.facts.2.2.2.1, pv⟩
   -- the event: the results, then the barrier's step
   obtain ⟨vals, ar1, res, terms, -, l1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
-  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1, st) (ar2, st2) := finishBarrier_grow gc.2 hfin
+  obtain ⟨st1, hfin, cs', rfl⟩ := hfin
+  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1, st) (ar2, st1) := finishBarrier_grow gc.2 hfin
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF H.facts2.2.2.1
   have pre12 : (wArena ar) <+: (wArena ar2) := BeamcProofs.CertCheck.Coh.wArena_prefix (l1.1.trans gF.1)
   obtain ⟨len, at_⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin below.1 hstp
@@ -300,7 +310,7 @@ theorem prim_places (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
   have one : ∀ j (hj : j < new.length), new[j].val ≠ ssa_sym.sym.NONE ∧ ∃ ad : U32, new[j].loc = .Mem ad 8#u8 ∧
       CtxOff (wArena ar) ad.val (BitVec.ofNat 64 (ctxOffXRegs + 8 * j)) ∧
       ∀ r, (alloc.vec.Vec.deref res).val[valued (a.writes.val.take (ws0.val.length + j))]? = some r →
-        (ad, 8#u8, r) ∈ st2.mem.val := by
+        (ad, 8#u8, r) ∈ st1.mem.val := by
     intro j hj
     obtain ⟨ad, hl, hv⟩ := adr j hj
     have hw : a.writes.val[ws0.val.length + j]? = some new[j] := by
@@ -851,7 +861,8 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   have pv := co.pv
   have cs : BeamcProofs.CertCheck.SegprodSound.CS E ρ ar := ⟨H.facts.1, H.facts.2.2.2.1, pv⟩
   obtain ⟨vals, ar1', res, terms, -, l1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
-  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1', st) (ar2', st2) := finishBarrier_grow gc.2 hfin
+  obtain ⟨st1, hfin, cs_m, hcs_m⟩ := hfin
+  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1', st) (ar2', st1) := finishBarrier_grow gc.2 hfin
   have no1 : ar1'.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF H.facts2.2.2.1
   have pre12 : (wArena ar) <+: (wArena ar2') := BeamcProofs.CertCheck.Coh.wArena_prefix (l1.1.trans gF.1)
   obtain ⟨len, at_⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin below.1 hstp
@@ -907,7 +918,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     rw [eo] at ho
     refine ⟨nn, ad, hl, ho, fun r hr => ?_⟩
     obtain ⟨_, er⟩ := List.getElem?_eq_some_iff.mp hr
-    rw [← er]
+    rw [← er, hcs_m]
     exact mem
   have some1 : ∀ w ∈ new, w.val ≠ ssa_sym.sym.NONE := by
     intro w hw
@@ -1031,6 +1042,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
   -- unpack finish_barrier to apply loop0_order and loop2_held
+  obtain ⟨st1, hfin, cs_h, hcs_h⟩ := hfin
   have hno1 : ar1'.overflow = false :=
     BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (finishBarrier_grow gc.2 hfin) H.facts2.2.2.1
   unfold certcheck_mach.finish_barrier at hfin
@@ -1053,12 +1065,13 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   | true =>
   try simp only [↓reduceIte] at hfin
   obtain ⟨⟨wsb, k, ok1⟩, h0, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
-  change (if ok1 = true then _ else _) = ok (true, ar2', st2, cur2) at hfin
+  try dsimp only at hfin
+  change (if ok1 = true then _ else _) = ok (true, ar2', st1, cur2) at hfin
   split at hfin
   swap
   · have e := Result.ok_injective hfin; simp at e
   rename_i hok1; subst hok1
-  change (if k = (alloc.vec.Vec.deref res).len then _ else _) = ok (true, ar2', st2, cur2) at hfin
+  change (if k = (alloc.vec.Vec.deref res).len then _ else _) = ok (true, ar2', st1, cur2) at hfin
   split at hfin
   swap
   · have e := Result.ok_injective hfin; simp at e
@@ -1112,10 +1125,10 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
     obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
-    refine ⟨⟨⟨ra, rb⟩, hm, hra.trans (by
+    refine ⟨⟨⟨ra, rb⟩, by rw [hcs_h]; exact hm, hra.trans (by
       rw [UScalar.cast_val_eq]
       exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩,
-      (BeamcProofs.CertCheck.FinishBarrier.loop2_spec
+      by rw [hcs_h]; exact (BeamcProofs.CertCheck.FinishBarrier.loop2_spec
         (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
         rfl hs0 h2).2.2.1, ?_⟩
     intro hnd hfr hnk hnst hcsr hroots pl hpl
@@ -1198,7 +1211,9 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       omega
     cases pl with
     | reg r =>
-      rcases wi.2.2.2.2 r flag.val hpl with ⟨hr0, -⟩ | ⟨j', -, hj', ⟨_, r', hl', hr'⟩, hv'⟩
+      have hpl' : BeamcProofs.RouteB.Checker.MachInv.RegHolds st3b r flag.val := by
+        rwa [hcs_h] at hpl
+      rcases wi.2.2.2.2 r flag.val hpl' with ⟨hr0, -⟩ | ⟨j', -, hj', ⟨_, r', hl', hr'⟩, hv'⟩
       · exfalso
         obtain ⟨e, he, -, h2'⟩ := hr0
         have he' : e ∈ st1b.regs.val := by rwa [est2b] at he
@@ -1216,6 +1231,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       exfalso
       obtain ⟨e, he, -, hx⟩ := hpl
       have he' : e ∈ cm.val := by
+        rw [hcs_h] at he
         have em : st3b.mem = cm := congrArg (·.mem) wi.2.1
         rwa [em] at he
       rw [hcm_eq] at he'
@@ -1265,7 +1281,8 @@ theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   have pv := co.pv
   have cs : BeamcProofs.CertCheck.SegprodSound.CS E ρ ar := ⟨H.facts.1, H.facts.2.2.2.1, pv⟩
   obtain ⟨vals, ar1', res, terms, -, l1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
-  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1', st) (ar2', st2) := finishBarrier_grow gc.2 hfin
+  obtain ⟨st1, hfin, cs_m, hcs_m⟩ := hfin
+  have gF : BeamcProofs.CertCheck.Walk.Grow (ar1', st) (ar2', st1) := finishBarrier_grow gc.2 hfin
   have no1 : ar1'.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF H.facts2.2.2.1
   have pre12 : (wArena ar) <+: (wArena ar2') := BeamcProofs.CertCheck.Coh.wArena_prefix (l1.1.trans gF.1)
   obtain ⟨len, at_⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin below.1 hstp
@@ -1298,7 +1315,7 @@ theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     rw [eo] at ho
     refine ⟨nn, ad, hl, ho, fun r hr => ?_⟩
     obtain ⟨_, er⟩ := List.getElem?_eq_some_iff.mp hr
-    rw [← er]
+    rw [← er, hcs_m]
     exact mem
   have some1 : ∀ w ∈ new, w.val ≠ ssa_sym.sym.NONE := by
     intro w hw
@@ -1346,7 +1363,16 @@ theorem map_prim_answer_has {P : WProg World} {g : Nat} {ci : Usize}
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  exact ⟨B.kind, collects_prim,
+  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+    obtain ⟨r1, -, hdesc⟩ := B.desc
+    obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+    have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
+    rw [hh]
+    rcases B.row with rfl | rfl | rfl | rfl <;>
+      (intro heq; simp only [Option.some.injEq] at heq;
+       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
+       have := congrArg UScalar.val heq; simp at this)
+  exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rwa [hws] at hw'⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
 
@@ -1385,7 +1411,16 @@ theorem map_prim_answer_get {P : WProg World} {g : Nat} {ci : Usize}
     rcases hcc_or with hcc | ⟨hcc, -⟩
     · exact ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rw [ew]; exact List.mem_append_left _ hw'⟩
     · exact ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw' => by rw [ew]; exact List.mem_append_left _ hw'⟩
-  exact ⟨B.kind, collects_prim, hclob, ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
+  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+    obtain ⟨r1, -, hdesc⟩ := B.desc
+    obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+    have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
+    rw [hh]
+    rcases B.row with rfl | rfl | rfl | rfl <;>
+      (intro heq; simp only [Option.some.injEq] at heq;
+       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
+       have := congrArg UScalar.val heq; simp at this)
+  exact ⟨B.kind, collects_prim, .inr hnoBsm, hclob, ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
 
 /-- **A map primitive's barrier step** (for `code = 12#u32` or `13#u32`) as `barTgt_at` reads it. -/
 theorem map_prim_answer_put {P : WProg World} {g : Nat} {ci : Usize}
@@ -1405,7 +1440,16 @@ theorem map_prim_answer_put {P : WProg World} {g : Nat} {ci : Usize}
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 B.kind)
     rwa [deref_val] at h
-  exact ⟨B.kind, collects_prim,
+  have hnoBsm : immB.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+    obtain ⟨r1, -, hdesc⟩ := B.desc
+    obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+    have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
+    rw [hh]
+    rcases B.row with rfl | rfl | rfl | rfl <;>
+      (intro heq; simp only [Option.some.injEq] at heq;
+       unfold certcheck_mach.path_check.PRIM_BS_START_MATCH at heq;
+       have := congrArg UScalar.val heq; simp at this)
+  exact ⟨B.kind, collects_prim, .inr hnoBsm,
     ⟨cl.pB, _, ws0, arX, arY, rfl, hcc, fun w hw => by rw [ew]; exact List.mem_append_left _ hw⟩,
     ⟨cl.pB, ar3, cl.arA, hcr, gA⟩, noNone⟩
 
@@ -2428,11 +2472,13 @@ private theorem eregsBelow_of_tgtEvent (R : BeamcProofs.SsaSym.W.Reads)
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hbN, h⟩ | ⟨-, h⟩
-    · peel_bind h as L
+    · peel_bind h as st1' with hrec
+      obtain ⟨cs_r, hcs_r⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as L
       peel_bind h as v13
       peel_bind h
       peel_bind h as b1
-      have heq : ar3 = ar2 ∧ st1 = st2 := by
+      have heq : ar3 = ar2 ∧ st1' = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -2450,11 +2496,12 @@ private theorem eregsBelow_of_tgtEvent (R : BeamcProofs.SsaSym.W.Reads)
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           exact ⟨e.2.1, e.2.2.1⟩
-      rw [← heq.1, ← heq.2] at hb' ⊢
+      rw [← heq.1, ← heq.2, hcs_r] at hb' ⊢
       have l1G := BeamcProofs.CertCheck.TgtBarrier.loop1_spec hl rfl
       have hg1 : BeamcProofs.CertCheck.AddSound.Grows ar ar1 := ⟨l1G.1, l1G.2.1⟩
       have hb1 : EregsBelow ar1 st := eregsBelow_mono hg1.1 rfl hb
-      exact eregsBelow_of_finishBarrier R hf hb1 hb'
+      have hres : EregsBelow ar3 st1 := eregsBelow_of_finishBarrier R hf hb1 hb'
+      exact hres
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -3397,7 +3444,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', safe', -, -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8
           (by
             have hm := r.mem k.1 hin
-            exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 B0
+            exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 B0
         obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
         rwa [eσ] at safe'
       · obtain ⟨σ1', _, _, _, _, _, _, _, _, run', -, stop', safe', -, -, -, -⟩ :=
@@ -3406,7 +3453,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             H0.noNew H0.call hcop al8
             (by
               have hm := r.mem k.1 hin
-              exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 MB0
+              exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 MB0
         obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
         rwa [eσ] at safe'
     obtain ⟨vsM, hreadsM⟩ : ∃ vsM,
@@ -3620,7 +3667,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
               ⟨_, _, _, _, _, _, BP2⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 BP2
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -3631,7 +3678,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · exact h
           obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hput2, -⟩ :=
             map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
-              H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 B2
+              H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 B2
           have ec2 : code2 = codeM := by
             obtain ⟨r1a, h1a, d1a⟩ := BM.desc
             obtain ⟨r1b, h1b, d1b⟩ := B2.desc
@@ -3773,7 +3820,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
             ⟨_, _, _, _, _, _, BP0⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -3849,7 +3896,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
               ⟨_, _, _, _, _, _, BP0⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4112,7 +4159,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
             ⟨_, _, _, _, _, _, BP2⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 BP2
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4131,7 +4178,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         subst ec2
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hput2, -⟩ :=
           map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
-            H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 B2
+            H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 B2
         obtain ⟨resTy, nmd⟩ := hput2 (.inl rfl) _ H.path.2.2.1 H.facts2.2.2.1
         have resB : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Bool := by
@@ -4207,6 +4254,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have heq : bar = { step, op, imm, args, results := res, epoch := st.epoch } := by
             rw [hbars] at hbar
             exact Option.some.inj (hbar.symm.trans List.getElem?_concat_length)
+          obtain ⟨st1, hfin, -, -⟩ := hfin
           obtain ⟨hlen, -⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin ba.1 hstp_a2
           have hle : bar.results.val.length ≤ 1 := by
             rw [heq]
@@ -4271,7 +4319,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
           ⟨_, _, _, _, _, _, BP0⟩ | h
         · exfalso
-          obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+          obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
           obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
           rw [eσ] at Q'
           obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4389,7 +4437,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4426,7 +4474,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 omega
               obtain ⟨_, _, _, _, _, _, _, _, _, run0, -, stop0, -, Q0, -, -, -, -, -, resLen0, -⟩ :=
                 map_prim_core R0 S hg H0.path.2.1 H0.tgt H0.hpc H0.hs H0.iter H0.event H0.body
-                  (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts H0.noNew H0.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 B0
+                  (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts H0.noNew H0.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 B0
               obtain ⟨eσ0, -⟩ := sil_det run0 run stop0 stop
               rw [eσ0] at Q0
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q0.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4555,7 +4603,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
                 ⟨_, _, _, _, _, _, BP2⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 BP2
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4605,7 +4653,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have hret_len := (xreg_ret_onlyPlaces hnr2_le H R0 S hg ha2 h1 hxr2 rfl hcr2 gA2).2
                 obtain ⟨_, _, _, _, _, _, _, _, _, runm, -, stopm, -, Qm, -, -, -, -, -, resLenm, -⟩ :=
                   map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body
-                    (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 B2
+                    (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 B2
                 obtain ⟨eσm, -⟩ := sil_det runm run stopm stop
                 rw [eσm] at Qm
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Qm.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4633,7 +4681,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rwa [hpop_eq] at wf
             obtain ⟨σ1m, _, bm, km, sbm, dsm, popm, usm, flm, runm, -, stopm, -, Qm, -, -, -, -, resTyNmd, -, pairRowm⟩ :=
               map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body
-                (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 B2
+                (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 B2
             obtain ⟨eσm, -⟩ := sil_det runm run stopm stop
             rw [eσm] at Qm
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Qm.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4789,7 +4837,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
               ⟨_, _, _, _, _, _, BP0⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4859,7 +4907,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4960,7 +5008,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
                 ⟨_, _, _, _, _, _, BP0⟩ | h
               · exfalso
-                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+                obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
                 obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
                 rw [eσ] at Q'
                 obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -4998,7 +5046,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 omega
               obtain ⟨_, _, _, _, _, _, _, _, _, run0, -, stop0, -, Q0, -, -, -, -, -, resLen0, -⟩ :=
                 map_prim_core R0 S hg H0.path.2.1 H0.tgt H0.hpc H0.hs H0.iter H0.event H0.body
-                  (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts H0.noNew H0.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 B0
+                  (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts H0.noNew H0.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 B0
               obtain ⟨eσ0, -⟩ := sil_det run0 run stop0 stop
               rw [eσ0] at Q0
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q0.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -5219,7 +5267,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
               ⟨_, _, _, _, _, _, BP2⟩ | h
             · exfalso
-              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 BP2
+              obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 BP2
               obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
               rw [eσ] at Q'
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -5278,7 +5326,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rwa [hpop_eq] at wf
           obtain ⟨σ1m, _, bm, km, sbm, dsm, popm, usm, flm, runm, -, stopm, -, Qm, -, -, -, -, -, ⟨resLenm, pairRow⟩⟩ :=
             map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body
-              (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha2 B2
+              (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha2 B2
           obtain ⟨eσm, -⟩ := sil_det runm run stopm stop
           rw [eσm] at Qm
           obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Qm.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -5823,6 +5871,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   cases this; rfl,
                 by
                   obtain ⟨kf, hkf⟩ := hflag0_shape.1
+                  obtain ⟨st10, hfin0, -, -⟩ := hfin0
                   have hpre : ar.nodes.val <+: ar2.nodes.val :=
                     l10.1.trans (BeamcProofs.CertCheck.CutWalk.finishBarrier_grow CutStepGlue.gcGrows.2 hfin0).1
                   exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hkf) (by rfl)⟩⟩
@@ -5848,6 +5897,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 rw [hbarsE, List.getElem?_append_right le_rfl] at hbar0
                 simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar0
                 exact hbar0.symm
+              obtain ⟨st1E, hfinE, -, -⟩ := hfinE
               have hno1E : ar1E.overflow = false :=
                 BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.CutWalk.finishBarrier_grow CutStepGlue.gcGrows.2 hfinE) H.facts2.2.2.1
               have hall_newE : ∀ q ∈ bar0.results.val, ar.nodes.val.length ≤ q.val ∧
@@ -5909,6 +5959,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 rw [ite_eq_iff] at hev
                 rcases hev with ⟨hbN, hev⟩ | ⟨-, hev⟩
                 · subst hbN
+                  peel_bind hev as st1N
                   peel_bind hev as LN
                   peel_bind hev as v13N
                   peel_bind hev
@@ -6117,7 +6168,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     have := hb_arE e he
                     have := hflag0_newE.1
                     omega
-                  · have := hregbE.2 t ht; have := hflag0_newE.1; omega
+                  · have := hregbE.2.1 t ht; have := hflag0_newE.1; omega
                 · rcases hbelowE.2.2 with hfl | hfl
                   · exact hfn hfl
                   · dsimp only at hfl; have := hflag0_newE.1; omega
@@ -6242,7 +6293,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
             ⟨_, _, _, _, _, _, BP0⟩ | h
           · exfalso
-            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha0 BP0
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, hcase', -, -⟩ := prim_pair R0 S hg H0 hcop al8 (by have hm := r.mem k.1 hin; exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha0 BP0
             obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
             rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
@@ -6294,7 +6345,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   -- the row
   obtain ⟨coll, next, sem⟩ : (P.tbl.row (.rt .Prim)).collects = true ∧

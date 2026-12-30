@@ -86,7 +86,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     ∃ st4 E ρ, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧
       EndVal X Es (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Reads.ofState (seen X W ci σt y).m) ma npin
         entryCsr st4 arF psF E ρ ∧
@@ -163,7 +163,12 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (fun hn => by rw [hreg' hn]; exact al8)
     (fun hn a h1 h2 => by
       rw [hreg' hn] at h2
-      simp only [BeamcProofs.Sim.MachEv.heapView, hnc a h1 h2, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
+      have hany : (List.range 8).any (fun i => σt.proc.ctxAddrs (a + i)) = false := by
+        rw [List.any_eq_false]
+        intro i hi
+        rw [List.mem_range] at hi
+        rw [hnc a h1 h2 (a + i) (by omega) (by omega)]; decide
+      simp only [BeamcProofs.Sim.MachEv.heapView, hany, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
       show _ = BeamcProofs.Sim.Memory.words (seen X W ci σt y).m.mem a
       rw [seen_mem])
     (fun ls h => by
@@ -210,7 +215,7 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     ∃ (npin : Nat → Option (BitVec 64)) (Es : Env) (arT : BeamcCore.Opt.ssa_sym.sym.Arena) (σ1 : State World)
       (tr : BeamcProofs.Spec.Trace) (t : FullSsa.Term) (st4 : certcheck_mach.MState) (E : WEnv)
       (ρ : Nat → BitVec 64),

@@ -456,6 +456,7 @@ theorem pend_gc_step (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice S
     {arH : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (y.1, y.2.1))
     (pf : PendFree psT psT.lits (y.1, y.2.1))
+    (hcs : ∀ b ∈ y.2.1.ctx_slots.val, (∃ k, y.1.nodes.val[b.val]? = some (.Val k)) → ¬ Pend psT b.val)
     (pendVal : ∀ x, Pend psT x → (∃ v, y.1.nodes.val[x]? = some (.Val v)) ∨
       ∃ j, y.1.nodes.val[x]? = some (.Fresh j)) :
     (∀ saved ar1 st1 ar3 st3, BeamcProofs.CertCheck.ApplyGcSpec.GcOut R ps'.lits
@@ -476,10 +477,19 @@ theorem pend_gc_step (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice S
   have happ := BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp hi hstp
     (fun _ _ e => by cases e) hk
   have pf' : PendFree psT ps'.lits (ay, sy) := ⟨pf.1, fun p hp => pf.2 p (sub p hp)⟩
+  have hcs_of : ∀ {saved ar1 st1 ar3 st3 aF sF},
+      BeamcProofs.CertCheck.ApplyGcSpec.GcOut R ps'.lits ay sy (alloc.vec.Vec.deref ro)
+        (alloc.vec.Vec.deref ke) rm (sp != ssa_sym.sym.NONE) saved ar1 st1 ar3 st3 aF sF →
+      ∀ b ∈ st3.ctx_slots.val, (∃ k, ay.nodes.val[b.val]? = some (.Val k)) → ¬ Pend psT b.val := by
+    intro saved ar1 st1 ar3 st3 aF sF out b hb hbv
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, rfl, -, ch, -, -, -, -, -, -, -, -, -, hC, -⟩ := out
+    exact hcs b (by
+      have h1 : st1.ctx_slots = sy.ctx_slots := ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      rw [← h1]; exact (hC b hb).1) hbv
   refine ⟨fun saved ar1 st1 ar3 st3 out x hx =>
-    (BeamcProofs.CertCheck.PendCollect.pend_gcOut out fa ba hom pf' pendVal).1 x (down x hx), ?_⟩
+    (BeamcProofs.CertCheck.PendCollect.pend_gcOut out fa ba hom pf' (hcs_of out) pendVal).1 x (down x hx), ?_⟩
   obtain ⟨_, _, _, _, _, out⟩ := BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ps'.lits) R happ
-  have h := (BeamcProofs.CertCheck.PendCollect.pend_gcOut out fa ba hom pf' pendVal).2
+  have h := (BeamcProofs.CertCheck.PendCollect.pend_gcOut out fa ba hom pf' (hcs_of out) pendVal).2
   exact ⟨h.1.monoL fun i hn hp => hn (down i hp),
     fun p hp => (h.2 p hp).monoL fun i hn hp => hn (down i hp)⟩
 

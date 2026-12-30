@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.BarrierInArena
+import BeamcProofs.CertCheck.CtxSlotsSub
 import BeamcProofs.CertCheck.NoNewValue
 
 /-!
@@ -189,7 +190,11 @@ theorem openPrem_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
   obtain ⟨stp, hstp, ⟨sp, ro, ke, rm, hk⟩ | ⟨imm, args, ro, hk⟩⟩ := gc_event_kind hi
   · obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
     obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1
-    exact (pend_gc_step R hi hte hstp hk fa coh.1 hom pf fun x hx => by
+    have hcs := BeamcProofs.CertCheck.CtxSlotsSub.not_pend_ctx_tgtAt R gcG ht hr fy pf
+      (fun x hx => by
+        obtain ⟨e, he, -, v, hv, rfl⟩ := hx
+        exact rv e he v hv)
+    exact (pend_gc_step R hi hte hstp hk fa coh.1 hom pf hcs fun x hx => by
       obtain ⟨e, he, -, v, hv, rfl⟩ := hx
       exact rv e he v hv).2
   · exact pend_bifcmp_step R gcG hi hte hstp hk coh.1 (swf stp _ _ _ hstp hk) pf

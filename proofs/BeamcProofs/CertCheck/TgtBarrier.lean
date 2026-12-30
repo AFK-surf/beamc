@@ -385,21 +385,65 @@ theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.
       okc step0
     · okc step0; exact inv
 
+/-- `record_ctx_slots` changes `st.ctx_slots` only. -/
+theorem record_ctx_slots_eq {st st' : certcheck_mach.MState} {op : Std.U32} {imm : Slice Std.U64}
+    {terms : Slice Std.U32} (h : certcheck_mach.path_check.record_ctx_slots st op imm terms = ok st') :
+    ∃ cs, st' = { st with ctx_slots := cs } := by
+  unfold certcheck_mach.path_check.record_ctx_slots at h
+  obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · unfold certcheck_mach.path_check.record_ctx_slots_loop at h
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun x : certcheck_mach.MState × Std.Usize => ∃ cs, x.1 = { st with ctx_slots := cs })
+      (fun r => ∃ cs, r = { st with ctx_slots := cs })
+      (fun ⟨s, c⟩ ⟨s', c'⟩ ⟨cs, hs⟩ hb => by
+        unfold certcheck_mach.path_check.record_ctx_slots_loop.body at hb
+        dsimp only at hb
+        split at hb
+        · obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨v, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          have e := Result.ok_injective hb
+          have hs' : s' = { s with ctx_slots := v } := by
+            simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+            exact e.1.symm
+          dsimp only at hs; rw [hs', hs]; exact ⟨v, rfl⟩
+        · have e := Result.ok_injective hb
+          cases e)
+      (fun ⟨s, c⟩ r ⟨cs, hs⟩ hb => by
+        unfold certcheck_mach.path_check.record_ctx_slots_loop.body at hb
+        dsimp only at hb
+        split at hb
+        · obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          have e := Result.ok_injective hb
+          cases e
+        · have e := Result.ok_injective hb
+          simp only [ControlFlow.done.injEq] at e
+          exact ⟨cs, e.symm.trans hs⟩)
+      _ _ ⟨st.ctx_slots, rfl⟩ h
+  · have e := Result.ok_injective h
+    exact ⟨st.ctx_slots, e.symm⟩
+
 /-- **An accepted `Barrier` event of the tgt walk**, unfolded for `cohAtP_grow_pin` and
 the collecting barrier walk: the results `res` (paired values `vals` of the barrier's `bar_res` entry, or
 new `Fresh` nodes of the grown arena `ar1`), the term facts among them, `finish_barrier` accepted on
-`ar1`; the state after is `finish_barrier`'s. -/
+`ar1`; the state after is `finish_barrier`'s (plus `record_ctx_slots` on `ctx_slots` only). -/
 theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {step : Std.U32} {op : _} {imm : _} {args : _}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
-      (res terms : alloc.vec.Vec Std.U32),
+      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
       certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st2, cur2) := by
+        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) ∧
+      ∃ cs, st2 = { st1 with ctx_slots := cs } := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h
@@ -418,6 +462,7 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
   split at h
   · rename_i hb
     subst hb
+    peel_bind h as st1' with hrec
     peel_bind h
     peel_bind h
     peel_bind h
@@ -428,13 +473,129 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf⟩
+      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, record_ctx_slots_eq hrec⟩
     · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf⟩
+      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, record_ctx_slots_eq hrec⟩
+  · ok_inj h
+    exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
+
+/-- Every slot in `ctx_slots` after `record_ctx_slots` was already there or is one of `terms`. -/
+theorem record_ctx_slots_mem {st st' : certcheck_mach.MState} {op : Std.U32} {imm : Slice Std.U64}
+    {terms : Slice Std.U32} (h : certcheck_mach.path_check.record_ctx_slots st op imm terms = ok st') :
+    ∀ x ∈ st'.ctx_slots.val, x ∈ st.ctx_slots.val ∨ x ∈ terms.val := by
+  unfold certcheck_mach.path_check.record_ctx_slots at h
+  obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · unfold certcheck_mach.path_check.record_ctx_slots_loop at h
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun x : certcheck_mach.MState × Std.Usize =>
+        ∀ y ∈ x.1.ctx_slots.val, y ∈ st.ctx_slots.val ∨ y ∈ terms.val)
+      (fun r => ∀ y ∈ r.ctx_slots.val, y ∈ st.ctx_slots.val ∨ y ∈ terms.val)
+      (fun ⟨s, c⟩ ⟨s', c'⟩ inv hb => by
+        unfold certcheck_mach.path_check.record_ctx_slots_loop.body at hb
+        dsimp only at hb
+        split at hb
+        · obtain ⟨i1, hi1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨bt, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨v, hv, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          have e := Result.ok_injective hb
+          have hs' : s' = { s with ctx_slots := v } := by
+            simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+            exact e.1.symm
+          rw [hs']
+          intro y hy
+          cases bt with
+          | true =>
+            have ev := Result.ok_injective hv
+            rw [← ev] at hy; exact inv y hy
+          | false =>
+            have ev := BeamcProofs.Ssa.push_ok _ _ _ hv
+            rw [ev] at hy
+            rcases List.mem_append.mp hy with h1 | h2
+            · exact inv y h1
+            · simp only [List.mem_singleton] at h2
+              right; rw [h2]
+              obtain ⟨hi, hidx⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi1
+              rw [hidx]; exact List.getElem_mem hi
+        · cases Result.ok_injective hb)
+      (fun ⟨s, c⟩ r inv hb => by
+        unfold certcheck_mach.path_check.record_ctx_slots_loop.body at hb
+        dsimp only at hb
+        split at hb
+        · obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+          cases Result.ok_injective hb
+        · have e := Result.ok_injective hb
+          simp only [ControlFlow.done.injEq] at e
+          rw [← e]; exact inv)
+      _ _ (fun _ hy => .inl hy) h
+  · have e := Result.ok_injective h
+    rw [← e]; exact fun _ hy => .inl hy
+
+/-- Every slot in `st2.ctx_slots` after an accepted `Barrier` event was either already in
+`st1.ctx_slots` (from `finish_barrier`) or is one of the event's `terms`. -/
+theorem tgtEvent_barrier_ctx_mem {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step : Std.U32} {op : _} {imm : _} {args : _}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (res terms : alloc.vec.Vec Std.U32) (st1 : certcheck_mach.MState),
+      (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
+      L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
+      certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
+        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2) ∧
+      ∃ cs, st2 = { st1 with ctx_slots := cs } ∧
+        ∀ x ∈ cs.val, x ∈ st1.ctx_slots.val ∨ x ∈ terms.val := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  peel_bind h as i
+  peel_bind h as ss
+  peel_bind h as nres
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps, vsd, vals⟩ with h0
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar1, res⟩ with h1
+  change (Std.bind _ _) = _ at h
+  peel_bind h
+  change (Std.bind _ _) = _ at h
+  peel_bind h as terms with ht
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
+  change (if b = true then _ else _) = _ at h
+  split at h
+  · rename_i hb
+    subst hb
+    peel_bind h as st1' with hrec
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    peel_bind h
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      ok_inj h
+      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
+      have hm := record_ctx_slots_mem hrec
+      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, cs, hcs, fun x hx => by
+          simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      ok_inj h
+      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
+      obtain ⟨cs, hcs⟩ := record_ctx_slots_eq hrec
+      have hm := record_ctx_slots_mem hrec
+      exact ⟨vals, ar1, res, terms, st1, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, cs, hcs, fun x hx => by
+          simpa [BeamcProofs.Ssa.deref_val] using hm x (by rw [hcs]; exact hx)⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 

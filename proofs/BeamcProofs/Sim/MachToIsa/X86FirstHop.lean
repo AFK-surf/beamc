@@ -158,16 +158,18 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2⟩
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2.1, fun a ha hlim => ?_⟩
     · show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
       rw [heap]; exact sepOld.1
     · show _ ≤ (m'.regs 13).toNat
       rw [heap]; exact sepOld.2.2.2.1
+    · show ms.proc.ctxAddrs a = false
+      exact sepOld.2.2.2.2.2 a ha hlim
 
-/-- **The heap register after a local step** (`CUT-HEAP-BUMP`): kept, or between
-`youngLo` and the `ctx` heap limit (what `Separated` asks of it). A strict program keeps it (`PINNED-SAFE`); a CUT program may bump it after an inline
+/-- **The heap register after a local step** (`CUT-HEAP-BUMP`): kept, or advanced monotonically
+at or below the `ctx` heap limit (what `Separated` asks of it). A strict program keeps it (`PINNED-SAFE`); a CUT program may bump it after an inline
 allocation, within the room the heap check gave (`certcheck_mach::heap_bump_ok`), which keeps it
-inside the young generation. -/
+inside the young generation and preserves `ctxAddrs`-clean unallocated `[heapReg, heapLimit)`. -/
 def HeapStep (mabi : Abi) (ms : State W) (m' : MState) : Prop :=
   m'.regs 13 = ms.m.regs 13 ∨
     (ms.proc.youngLo.toNat ≤ (m'.regs 13).toNat ∧
@@ -192,7 +194,7 @@ theorem IsaMachEvRelX86.moveSpH {mabi : Abi} {prog : Prog} {ms : State W} {x x' 
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
-    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2⟩
+    refine ⟨?_, sepOld.2.1, sepOld.2.2.1, ?_, sepOld.2.2.2.2.1, fun a ha hlim => ?_⟩
     · show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
       rcases heap with h | h
       · rw [h]; exact sepOld.1
@@ -201,6 +203,8 @@ theorem IsaMachEvRelX86.moveSpH {mabi : Abi} {prog : Prog} {ms : State W} {x x' 
       rcases heap with h | h
       · rw [h]; exact sepOld.2.2.2.1
       · exact h.1
+    · show ms.proc.ctxAddrs a = false
+      exact sepOld.2.2.2.2.2 a ha hlim
 
 /-- `keep` with the heap register bounded instead of kept (`HeapStep`). -/
 theorem IsaMachEvRelX86.keepH {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}

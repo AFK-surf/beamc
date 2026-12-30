@@ -152,7 +152,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
     {s : MachEv.State World} {σs : State World} (S : ProgStat P mabi row sigs) (h : AtBodyAt P g s σs)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim k0)) :
     (∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (code nr n : U32)
       (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World)
@@ -261,7 +261,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
   rcases prim_here S body (memHere_run b n hin (so.mem n hin)).al8
     (by
       have hm := memHere_run b n hin (so.mem n hin)
-      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop with
+      exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) hop with
     ⟨ci, m, cl, a, code, nr, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, hf, hC, hcop, hp, B, pk, safe, Q, len,
       hcase⟩ |
     ⟨ci, m, cl, a, code, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, fl, hf, hC, hcop, hp, B, pk, safe, Q, len,

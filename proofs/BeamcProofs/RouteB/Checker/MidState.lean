@@ -52,7 +52,7 @@ theorem invBody_goto {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
       BeamcProofs.SsaSym.W.Reads.ofState (seen X W ci σt y).m := by
     unfold seen
     split <;> rfl
-  exact ⟨Zn, vn, npin, (by rw [rd]; exact hco), hzi.congr rfl rfl rfl rfl rfl, hpc, hpp, hfr, hsrc, ht⟩
+  exact ⟨Zn, vn, npin, (by rw [rd]; exact hco), hzi.congr rfl rfl rfl rfl rfl rfl, hpc, hpp, hfr, hsrc, ht⟩
 
 /-- In a tail resolver's exit (`TailAt`) the machine is at its `FrameExit` or its `TailJmpInd`. -/
 theorem tailAt_op {σt : MachEv.State World} {c : Call W.mf W.sigs W.atoms} {d : Std.I64}

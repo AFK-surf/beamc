@@ -547,7 +547,7 @@ theorem applyWrites_inArena (R : Reads) {ar ar' : Arena} {st st' : MState} {ws :
           rw [z]; exact Nat.lt_of_le_of_lt (Nat.zero_le _) l1
         · exact l
       · cases hpe
-  · obtain ⟨-, -, e3, -, -, e6, e7, -⟩ := rs
+  · obtain ⟨-, -, e3, -, -, e6, e7, -, -, -, -, -, -, -, e15⟩ := rs
     exact ⟨fun hr => by
         have hr' : st'.room > 0#i64 := hr
         rw [e7] at hr'
@@ -556,6 +556,10 @@ theorem applyWrites_inArena (R : Reads) {ar ar' : Arena} {st st' : MState} {ws :
       fun t ht => by
         have ht' : t ∈ st'.terms.val := ht
         rw [e3] at ht'
-        exact ia1.2.2.2 t ht'⟩
+        exact ia1.2.2.2.1 t ht',
+      fun b hb => by
+        have hb' : b ∈ st'.ctx_slots.val := hb
+        rw [e15] at hb'
+        exact ia1.2.2.2.2 b hb'⟩
 
 end BeamcProofs.CertCheck.SubstBound

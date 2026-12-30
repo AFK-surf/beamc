@@ -352,6 +352,7 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
     · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+      peel_bind h as st1'
       peel_bind h
       peel_bind h
       peel_bind h

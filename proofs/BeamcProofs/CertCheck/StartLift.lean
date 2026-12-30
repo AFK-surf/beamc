@@ -53,6 +53,7 @@ structure StartShape (ar : Arena) (st : MState) (lits : certcheck_word.Lits) : P
   facts : st.mem_facts.val = st.mem.val.length
   /-- No allocation area yet. -/
   room : ¬ st.room > 0#i64
+  ctx_slots : st.ctx_slots.val = []
   named : ∀ x, StateNodeF st x → StartNode (wArena ar) x
   lits : ∀ p ∈ lits.v.val, ReadFree (wArena ar) p.1.val
 
@@ -206,11 +207,14 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
   case region =>
     refine hco.region.mono rfl rfl (fun b hb => ?_)
       (BeamcProofs.CertCheck.Region.RegionSame.refl st)
-    rcases hb with ⟨-, hr⟩ | hb
+    rcases hb with ⟨-, hr⟩ | hb | hb
     · exact absurd hr sh.room
     · have ht : b ∈ st.terms.val := by
         simpa [alloc.vec.Vec.deref] using BeamcProofs.CertCheck.Region.contains_mem hb
       exact evN _ (.inl (.inr (.inr (.inr (.inr ⟨b, ht, rfl⟩)))))
+    · have hc : b ∈ st.ctx_slots.val := by
+        simpa [alloc.vec.Vec.deref] using BeamcProofs.CertCheck.Region.contains_mem hb
+      rw [sh.ctx_slots] at hc; cases hc
   case live =>
     intro x sn
     rcases sh.named x sn with ⟨w, hw, hv1 | h | h⟩ | h

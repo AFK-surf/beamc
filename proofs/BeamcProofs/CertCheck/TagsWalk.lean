@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.StartGrows
 import BeamcProofs.CertCheck.LiveStep
 import BeamcProofs.CertCheck.FactDefs
+import BeamcProofs.CertCheck.TgtBarrier
 
 /-!
 # A tag fact names a node of the arena, along the target walk (TAGS-BELOW; BAR-RES-REPR's zone clause, LV)
@@ -585,11 +586,14 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · peel_bind h as L
+    · subst hb
+      peel_bind h as st1' with hrec
+      obtain ⟨cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as L
       peel_bind h as v13
       peel_bind h
       peel_bind h as b1
-      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ st1 = st2 := by
+      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ { st1 with ctx_slots := cs } = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -606,7 +610,8 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
           exact ⟨e.1, (Prod.mk.inj e.2).1⟩
       rw [← est]
-      exact finishBarrier_facts R hf
+      exact BeamcProofs.CertCheck.FactDefs.FactsKept.trans (finishBarrier_facts R hf)
+        (.of_eq ⟨rfl, rfl⟩)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

@@ -192,7 +192,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
   have mach := mach0 _ _ out
-  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -, hC, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, hregs⟩ := wi
@@ -237,6 +237,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   have facts' : st'.mem_facts = alloc.vec.Vec.len st'.mem := by rw [est', est3]
   have epoch' : st'.epoch = ie := by rw [est', est3, est2]
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
+  have ctx_slots' : st'.ctx_slots = C := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by
     rw [est', est3]; show vt.val = _; rw [hvt, est2, hstA]
   have er' : st'.epoch_regs.val = st'.regs.val := by rw [est']; exact hv1
@@ -287,8 +288,9 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · exact regCls e he
     · exact freshCls x k hk
     · exact valCls x k hk
-  have nodeCls : ∀ x, StateNode st' x → Cls arB ar' stB.epoch.val (ubS stB) x := by
-    rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
+  have nodeCls : ∀ x, StateNode st' x ∨ (∃ b ∈ st'.ctx_slots.val, b.val = x) →
+      Cls arB ar' stB.epoch.val (ubS stB) x := by
+    rintro x ((⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨b, hb, rfl⟩)
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
@@ -311,6 +313,10 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       · rcases termsRes t ht with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
+    · rw [ctx_slots'] at hb
+      rcases (hC b hb).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
+      · exact regCls e he
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
   -- the registers
   have regs : ∀ r x, RegHolds st' r x →
       (Stable (wArena arB) st'.epoch.val (ubS stB) x ∧ R'.reg r = R.reg r ∧ RegHolds stB r x) ∨
@@ -362,7 +368,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k) := by
     rintro x (hx | ⟨hne, -⟩)
-    · rcases nodeCls x hx with hs | ⟨w, hw, hv | hk | hk⟩
+    · rcases nodeCls x (.inl hx) with hs | ⟨w, hw, hv | hk | hk⟩
       · exact .inl ⟨Stable.ep_mono hepl hs, unbLive x hx hs⟩
       · exact .inr ⟨w, hw, .inl ⟨hv, liveV x hx w hw hv⟩⟩
       · exact .inr ⟨w, hw, .inr (.inl hk)⟩
@@ -416,7 +422,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
   have pk := pok _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb _ _ out
   have mach := mach0 _ _ out
-  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -, hC, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, hregs⟩ := wi
@@ -461,6 +467,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   have facts' : st'.mem_facts = alloc.vec.Vec.len st'.mem := by rw [est', est3]
   have epoch' : st'.epoch = ie := by rw [est', est3, est2]
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
+  have ctx_slots' : st'.ctx_slots = C := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by
     rw [est', est3]; show vt.val = _; rw [hvt, est2, hstA]
   have er' : st'.epoch_regs.val = st'.regs.val := by rw [est']; exact hv1
@@ -510,8 +517,9 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     · exact regCls e he
     · exact freshCls x k hk
     · exact valCls x k hk
-  have nodeCls : ∀ x, StateNode st' x → Cls arB ar' stB.epoch.val (ubS stB) x := by
-    rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
+  have nodeCls : ∀ x, StateNode st' x ∨ (∃ b ∈ st'.ctx_slots.val, b.val = x) →
+      Cls arB ar' stB.epoch.val (ubS stB) x := by
+    rintro x ((⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨b, hb, rfl⟩)
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
@@ -534,6 +542,10 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
       · rcases termsRes t ht with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
+    · rw [ctx_slots'] at hb
+      rcases (hC b hb).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
+      · exact regCls e he
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
   obtain ⟨E0, fv, live', keep, hp', ag, ecm0, ema0, evn0, opq0, vw0, hfv, hub, hval, rKept, rImm, rMoved, rCsr, liveV,
     unbLive, memEnv, memR, region, kept', litsLive⟩ :=
     (mach ⟨wf, fu, no, sm, vk⟩ ba rb E ρ φ hc hp pn evn ema opq cv lt ll vw).toK hc preBF wf hepl
@@ -589,7 +601,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
       ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
         ∃ k, w = .Csr k) := by
     rintro x (hx | ⟨hne, -⟩)
-    · rcases nodeCls x hx with hs | ⟨w, hw, hv | hk | hk⟩
+    · rcases nodeCls x (.inl hx) with hs | ⟨w, hw, hv | hk | hk⟩
       · exact .inl ⟨Stable.ep_mono hepl hs, unbLive x hx hs⟩
       · exact .inr ⟨w, hw, .inl ⟨hv, liveV x hx w hw hv⟩⟩
       · exact .inr ⟨w, hw, .inr (.inl hk)⟩

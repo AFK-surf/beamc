@@ -361,7 +361,12 @@ theorem heapView_sees_literals {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi
   have hle := sep.1
   unfold MachEv.heapView
   dsimp only
-  rw [if_neg (by simp [hctx]), if_neg]
+  have hany : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = false := by
+    rw [List.any_eq_false]
+    intro i hi
+    rw [List.mem_range] at hi
+    rw [hctx (a + i) (by omega) (by omega)]; decide
+  rw [if_neg (by simp [hany]), if_neg]
   · exact hor
   · rintro ⟨h1, h2⟩; omega
 

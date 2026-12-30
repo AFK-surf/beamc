@@ -340,6 +340,7 @@ theorem gcAt_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') 
         rw [eP, eF]
         exact fc.noSave0 g (by rw [frame, h]; rfl)
       ri := by rw [← x86]; exact F.ri
+      sep0 := by rw [eA, F.mabi]; exact (r.mem k.1 (WTrace.hop_in hop).1).sep
       sep := by rw [eA, F.mabi]; exact M.sep
       osep := by rw [eP, F.mabi]; exact M.osep
       omem := by rw [eP]; exact M.omem
@@ -422,7 +423,7 @@ theorem gcTgt_of (R0 : Reads)
     (by
       have hm := r.mem k.1 (WTrace.hop_in hop).1
       rw [eA]
-      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))
+      exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1))
     (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen.1 site⟩
 
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in

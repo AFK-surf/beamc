@@ -600,6 +600,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
+    peel_bind h as st1' with hrec
     peel_bind h as L
     peel_bind h as v13
     peel_bind h
@@ -625,7 +626,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
 set after it, at the boundary's base `(arB, stB)`. `resHeld` is BAR-RES-HELD
 (`BarrierSorted.results_has''`), `valsVal` BAR-TERMS-FRESH (`PendFreeStart.valsVal_at`); `old` and `ai` as in `aliveVal_gc`. -/
 theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena}
-    {st st2 : MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor}
+    {st st1 st2 : MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor}
     {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
@@ -633,8 +634,9 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals arR res terms ar2 st2 cur3)
     {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
     {arA : Arena} {stA stN : MState} {v : alloc.vec.Vec U32} {st3 : MState} {arB : Arena} {stB : MState}
-    (run : FinishRun s arR st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st2 stp ws c
+    (run : FinishRun s arR st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st1 stp ws c
       arA stA stN v st3)
+    (hcs : ∃ cs, st2 = { st1 with ctx_slots := cs })
     (out : BoundaryOut R lits arR st roots saved true c true arB stB arA stA)
     (no : ar2.overflow = false) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
@@ -647,6 +649,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
     ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
   obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
+  obtain ⟨cs, rfl⟩ := hcs
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
   have hcar := hcar0 rfl
@@ -660,9 +663,9 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     cases ho : arB.overflow
     · rfl
     · rw [g12.2.1 ho] at noA; cases noA
-  have mem' : st2.mem.val = c.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
-  have ub' : st2.unboxed = stB.unboxed := by rw [est', est3, est2, hstA]
-  have regs' : st2.regs = st3.regs := by rw [est']
+  have mem' : st1.mem.val = c.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
+  have ub' : st1.unboxed = stB.unboxed := by rw [est', est3, est2, hstA]
+  have regs' : st1.regs = st3.regs := by rw [est']
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
       arB.nodes.val[i]? = some (.Val k) := fun h => old_node g12 noA (old_node fg2 no h)
   rintro u ⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩

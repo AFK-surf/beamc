@@ -33,11 +33,11 @@ structure HeapHere (arch : Arch) (abi : Abi) (s : State W) : Prop where
   sep : Separated arch abi s
   al8 : (s.m.regs arch.heapReg).toNat % 8 = 0
 
-/-- **What is owed of a step that is no runtime row**: it keeps the heap register, or moves it to an aligned word of the
-young generation at or below the limit. -/
+/-- **What is owed of a step that is no runtime row**: it keeps the heap register, or advances it monotonically
+to an aligned word at or below the heap limit (so unallocated `[heapReg, heapLimit)` stays `ctxAddrs`-clean). -/
 def HeapMoves (arch : Arch) (abi : Abi) (s s' : State W) : Prop :=
   s'.m.regs arch.heapReg = s.m.regs arch.heapReg ∨
-    (s.proc.youngLo.toNat ≤ (s'.m.regs arch.heapReg).toNat ∧
+    ((s.m.regs arch.heapReg).toNat ≤ (s'.m.regs arch.heapReg).toNat ∧
       (s'.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
       (s'.m.regs arch.heapReg).toNat % 8 = 0)
 
@@ -47,17 +47,18 @@ theorem HeapHere.congr {s s' : State W} (h : HeapHere arch abi s) (proc : s'.pro
     (hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit) (mv : HeapMoves arch abi s s') :
     HeapHere arch abi s' := by
   obtain ⟨⟨h1, h2, h3, h4, h6, h7⟩, h5⟩ := h
-  have b : s.proc.youngLo.toNat ≤ (s'.m.regs arch.heapReg).toNat ∧
+  have b : (s.m.regs arch.heapReg).toNat ≤ (s'.m.regs arch.heapReg).toNat ∧
       (s'.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
       (s'.m.regs arch.heapReg).toNat % 8 = 0 := by
     rcases mv with e | h
-    · rw [e]; exact ⟨h4, h1, h5⟩
+    · rw [e]; exact ⟨le_rfl, h1, h5⟩
     · exact h
-  refine ⟨⟨?_, ?_, ?_, ?_, by rw [hl]; exact h6, by rw [proc, hl]; exact h7⟩, b.2.2⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, by rw [hl]; exact h6, fun a ha hlim => ?_⟩, b.2.2⟩
   · rw [hl]; exact b.2.1
   · rw [proc, lo, top, hl]; exact h2
   · rw [proc, lo, top, hl]; exact h3
-  · rw [proc]; exact b.1
+  · rw [proc]; exact h4.trans b.1
+  · rw [proc]; exact h7 a (by rwa [proc] at ha) (by rwa [← hl])
 
 /-- **A step keeps `HeapHere`.** -/
 theorem heapHere_step {s s' : State W} {tr : Trace} (h : MachEvStep arch abi prog tbl runtime s tr s')

@@ -348,7 +348,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     rcases List.mem_append.mp hp with hp | hp
     · exact h1 p hp
     · rw [List.mem_singleton] at hp; subst hp; exact h2
-  exact ⟨ba, bm, ⟨rb.1, grown.below rb.2⟩, each lb hlt, E, ρ, φ,
+  exact ⟨ba, bm, ⟨rb.1, grown.below rb.2.1, rb.2.2⟩, each lb hlt, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
       facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
 
@@ -545,7 +545,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h⟩ := co
   have more := termPins_le (st := sy) (st' := st) pn
   have pins : BeamcProofs.CertCheck.Walk.Pinned (termPins npin sy st ρ) ar.nodes.val.length ρ :=
-    termPins_pinned pn rb.2
+    termPins_pinned pn rb.2.1
   refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
     (mvi.pins more).keep pre
       (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)

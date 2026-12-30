@@ -225,10 +225,9 @@ theorem heapView_le_bump {arch : Arch} {prog : Prog} {s s' : State W}
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [mem, proc]
-  by_cases hc : s.proc.ctxAddrs a = true
+  by_cases hc : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true
   · simp [hc] at hx
-  · have hcf : s.proc.ctxAddrs a = false := Bool.eq_false_iff.mpr hc
-    rw [if_neg hc] at hx ⊢
+  · rw [if_neg hc] at hx ⊢
     by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
     · rw [if_pos hin] at hx
       rw [if_pos ⟨hin.1, by omega⟩]

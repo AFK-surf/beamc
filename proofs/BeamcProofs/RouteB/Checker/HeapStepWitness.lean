@@ -220,7 +220,7 @@ def s : MachEv.State Bool := { sG with m := { sG.m with regs := regsAt (young0 +
 def m' : BeamcProofs.Sim.MState := { s.m with pc := s.m.pc + 1, regs := regsAt (young0 + 32#64) }
 
 theorem zonesIn : ZonesIn abiReal s Zn :=
-  (zonesIn_zonesOf (s := sG)).congr rfl rfl rfl rfl rfl
+  (zonesIn_zonesOf (s := sG)).congr rfl rfl rfl rfl rfl rfl
 
 /-- **The walk is coherent** at a machine state whose `r13` is the word of the node the checker
 has for it. -/
@@ -384,8 +384,8 @@ theorem second_bump :
     (Reads.ofState s.m) (Reads.ofState m') run (coh (m := s.m) (x := 2#u32) (by decide) rfl rfl) facts
     noNewVal (inArena (by decide)) (fun E' _ _ _ _ => effect E') segWF (fun h => absurd h noCmp) heapRegFrom
     (by rw [← none_eq]; decide) (ctxWord abiReal s .heapLimit).isLt (HeapWalk.zone_bounds zonesIn)
-  rcases w with e | ⟨l, h, m⟩
+  rcases w with e | ⟨_, hle, u, m⟩
   · exact .inl e
-  · exact .inr ⟨l, h, m.trans (show (young0 + 16#64).toNat % 8 = 0 by decide)⟩
+  · exact .inr ⟨hle, u, m.trans (show (young0 + 16#64).toNat % 8 = 0 by decide)⟩
 
 end BeamcProofs.RouteB.Checker.HeapStepWitness

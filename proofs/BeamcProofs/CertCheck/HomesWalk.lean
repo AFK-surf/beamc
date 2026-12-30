@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.HeapRegFrom
 import BeamcProofs.CertCheck.WalkPrefix
+import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.CertCheck.SlotAddrNoVal
 import BeamcProofs.CertCheck.CutEndLabel
 
@@ -496,11 +497,14 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · peel_bind h as L
+    · subst hb
+      peel_bind h as st1' with hrec
+      obtain ⟨cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as L
       peel_bind h as v13
       peel_bind h
       peel_bind h as b1
-      have est : st1 = st2 := by
+      have est : { st1 with ctx_slots := cs } = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -515,7 +519,8 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
           peel_bind h as v16
           exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2 |> fun e => (Prod.mk.inj e).1
       rw [← est]
-      exact finishBarrier_fixed R hf
+      exact (show fixedPart { st1 with ctx_slots := cs } = fixedPart st1 from rfl).trans
+        (finishBarrier_fixed R hf)
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>

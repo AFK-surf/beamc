@@ -88,6 +88,7 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     split at h
     · rename_i hb
       subst hb
+      peel_bind h as st1'
       peel_bind h
       peel_bind h
       peel_bind h

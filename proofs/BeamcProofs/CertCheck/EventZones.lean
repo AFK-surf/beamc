@@ -124,13 +124,16 @@ theorem bifcmp_zones {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : 
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
     (room : ¬ a.2.room > 0#i64) (coh : CohAtP P Zn R hv cm ma vn pin lits a)
     (hrow : RowSat arch abi prog runtime signals row σ tr σ') (z : ZonesIn abi σ Zn)
-    (sep' : Separated arch abi σ') :
+    (sep' : Separated arch abi σ')
+    (hcur : ∀ a w, Zn.cursor a w → 0 < w ∧ σ'.proc.youngLo.toNat ≤ a ∧
+      a + w ≤ (ctxWord abi σ' .heapLimit).toNat ∧
+      ∀ x, a ≤ x → x < a + w → σ'.proc.ctxAddrs x = true) :
     CohAtP P (dropAlloc Zn) R hv cm ma vn pin lits a ∧ ZonesIn abi σ' (dropAlloc Zn) ∧
       σ'.proc.ctxAddr = σ.proc.ctxAddr := by
   unfold RowSat at hrow
   obtain ⟨-, -, top, lo, -, -, -, -, ca, -⟩ := hrow
-  refine ⟨cohAtP_dropAlloc room coh, ⟨?_, ?_, _, le_rfl, le_trans sep'.2.2.2.1 sep'.1,
-    fun _ _ hz => hz.elim⟩, ca⟩
+  refine ⟨cohAtP_dropAlloc room coh, ⟨?_, ?_, ⟨_, le_rfl, le_trans sep'.2.2.2.1 sep'.1,
+    fun _ _ hz => hz.elim⟩, hcur⟩, ca⟩
   · show Zn.stack = _
     rw [z.stack]; funext x w; simp only [ZonesOf.stackZ, lo, top]
   · show Zn.ctx = _

@@ -60,7 +60,7 @@ theorem region_at {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.Ma
     (lo : st'.stack_lo = st.stack_lo) (hi : st'.stack_hi = st.stack_hi) (room : st'.room = 0#i64)
     (tags : st'.tags.val = []) (hcs : st'.ctx_slots.val = []) : ∃ Zn', Region.RegionFacts Zn' E' ρ' st' ∧ ZonesAt arch abi prog σ Zn' := by
   obtain ⟨zin', es, ec⟩ := ZonesIn.zonesIn_collect zin sep osep sep.2.2.2.1 sep.1 rfl rfl rfl
-  refine ⟨_, ⟨?_, ?_, ?_, ?_, Region.no_cursor_of_nil hcs⟩, zin', fun a x h => ZonesIn.heapView_heapZ (abi := abi) (le_refl _) h⟩
+  refine ⟨_, ⟨?_, ?_, ?_, ?_, Region.cursor_of_nil hcs⟩, zin', fun a x h => ZonesIn.heapView_heapZ (abi := abi) (le_refl _) h⟩
   · rintro k w hw ⟨guard, nl, hg, hn, hk, hs⟩
     rw [lo] at hn
     rw [hi] at hs
@@ -254,7 +254,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     (hentry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val)
     (callee : X.link.callee X.f.id = some (X.f, X.base)) {sigs : BeamcProofs.SsaSym.Sigs}
     (wf : WfTyped sigs X.f) (sig : sigs.params X.f.id = some X.f.param_types.val)
@@ -342,7 +342,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   rw [esp, ectx] at words
   obtain ⟨hloc, hP⟩ := words
   have zin' : ZonesIn.ZonesIn X.mabi σt' Zn := zin.congr hlo htop (by rw [hproc]) (by rw [hproc])
-    (by simp only [BeamcProofs.Sim.MachEv.ctxWord, hmem, hproc])
+    (by simp only [BeamcProofs.Sim.MachEv.ctxWord, hmem, hproc]) (by rw [hproc])
   obtain ⟨wlo, whi⟩ := window_at R ht hy hstart (hk _ hstart) (hfacts _)
   obtain ⟨-, -, -, -, E0, ρ0, φ0, hc0, -, -, -, -, -, -, -, -, -, -, hP0⟩ := coh
   refine ⟨he, S.md, by rw [hcb]; exact S.pc, hfunc, hpcc, by rw [hcb]; exact S.reach, S.safe, viewLe_refl _,

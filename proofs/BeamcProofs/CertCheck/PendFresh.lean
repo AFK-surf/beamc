@@ -3174,6 +3174,7 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
   obtain ⟨vals, ar1, res, terms, hvals, hl1, htms_sub, hfb, -⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of h
+  obtain ⟨st1, hfb, cs, rfl⟩ := hfb
   have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.CutWalk.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
   have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g ho2
   have hfr1 : ar1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? hl1.1 hfr
@@ -3207,9 +3208,10 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
       exact Nat.ne_of_gt (lt_of_lt_of_le hx_lt hle)
   have htms : ∀ t ∈ (alloc.vec.Vec.deref terms).val, t.val ≠ x :=
     fun t ht => hres t (htms_sub t ht)
-  exact (finishBarrier_noKid R hfr1 hnn nk1 nst hcsr hres htms haddr hroots
+  have hres_nk := (finishBarrier_noKid R hfr1 hnn nk1 nst hcsr hres htms haddr hroots
     (fun stp c ar1' st1' ws _ hgb => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hgb hsrt)
     hfb).2 ho2
+  exact hres_nk
 
 /-- An accepted `tgt_event` on any `Ev` preserves `NoKid x` and `¬ StateNodeF st x`
 (only `.Barrier` modifies `ar` or `st`; all other events leave both unchanged). -/

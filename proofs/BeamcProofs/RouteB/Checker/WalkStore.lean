@@ -223,10 +223,16 @@ theorem store_of_zone {prog : Prog} {dep : Nat → Nat → Bool} {s : MachEv.Sta
     obtain ⟨t, h1, -, ha⟩ := zi.alloc
     obtain ⟨-, l, u⟩ := ha a w hz
     exact ⟨le_trans h1 l, u⟩
+  have cur : ∀ a w, Zn.cursor a w → s.proc.youngLo.toNat ≤ a ∧
+      a + w ≤ (ctxWord abiReal s .heapLimit).toNat :=
+    fun a w h => let c := zi.cursor a w h; ⟨c.2.1, c.2.2.1⟩
+  have allocOrCur : ∀ a w, Zn.alloc a w ∨ Zn.cursor a w → s.proc.youngLo.toNat ≤ a ∧
+      a + w ≤ (ctxWord abiReal s .heapLimit).toNat :=
+    fun a w h => h.elim (alloc a w) (cur a w)
   refine ⟨BeamcProofs.CertCheck.StoreKeep.wordKeeps_of_storeZone (fun a w hz => (zi.stack_in hz).2)
-    alloc ctx sep os bs h, ?_, fun i hi j hj he => ?_, fun f hf i hi j hj he => ?_⟩
+    alloc cur ctx sep os bs h, ?_, fun i hi j hj he => ?_, fun f hf i hi j hj he => ?_⟩
   · rw [← link]
-    exact BeamcProofs.CertCheck.StoreKeep.low_of_storeZone alloc ctx sep (by rw [link]; exact low)
+    exact BeamcProofs.CertCheck.StoreKeep.low_of_storeZone alloc cur ctx sep (by rw [link]; exact low)
       big h
   · obtain ⟨eb, o⟩ := BeamcProofs.RouteB.Checker.RunProbe.lim_bytes sep.ctxApart j hj
     have ht := s.stackTop.isLt
@@ -248,7 +254,7 @@ theorem store_of_zone {prog : Prog} {dep : Nat → Nat → Bool} {s : MachEv.Sta
       have hc := s.proc.ctxAddr.isLt
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat] at eb w16 w'
       omega
-    · obtain ⟨l, u⟩ := alloc _ _ h
+    · obtain ⟨l, u⟩ := allocOrCur _ _ h
       have y : (s.proc.ctxAddr + 16#64).toNat + 8 ≤ s.proc.youngLo.toNat ∨
           (ctxWord abiReal s .heapLimit).toNat ≤ (s.proc.ctxAddr + 16#64).toNat :=
         (sep.2.2.1 .stackLimit trivial).2.1
@@ -269,7 +275,7 @@ theorem store_of_zone {prog : Prog} {dep : Nat → Nat → Bool} {s : MachEv.Sta
     · have e' : a = s.proc.ctxAddr + BitVec.ofNat 64 (0x68 + 8 * k) := by rw [e, ctx]; rfl
       rw [e'] at he
       exact BeamcProofs.RouteB.Checker.ExcField.exc_ne_xReg sep.ctxApart hf hk hi hj he
-    · obtain ⟨l, u⟩ := alloc _ _ h
+    · obtain ⟨l, u⟩ := allocOrCur _ _ h
       rw [← he, byte (by omega)] at eb
       omega
 

@@ -223,6 +223,7 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       ((∃ k, A.nodes.val[t.val]? = some (.Fresh k)) ∨ L t.val) ∧ ∀ e ∈ st.tags.val, e.1 ≠ t)
     (hold : ∀ E ρ φ, Coh Zn R A st E ρ φ → P E → ∀ e ∈ st2.mem.val, R'.mem.read64 (ρ e.1.val) = ρ e.2.2.val)
     (zs : Zn'.stack = Zn.stack) (zc : Zn'.ctx = Zn.ctx) (zh : ∀ a w, Zn.heap a w → Zn'.heap a w)
+    (zcur : ∀ a w, Zn.cursor a w → Zn'.cursor a w)
     (env : ∀ E, P E → E.view.Le hv →
       P' { E with view := hv', epoch := st2.epoch.val, live := fun i => E.live i ∨ L i }) :
     CohAtP P' Zn' R' hv' cm ma vn pin lits (A, st2) := by
@@ -269,10 +270,10 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
           exact ⟨h.1, zh _ _ h.2⟩
         · obtain ⟨e, he, h1⟩ := BarZone.termWord_tag ht
           exact absurd h1 (hn e (by rw [← tags]; exact he))
-      · intro b k w
+      · intro b k w hw hcur
         have hce : certcheck_mach.cursor_region_of st2 b k w = certcheck_mach.cursor_region_of st b k w := by
           unfold certcheck_mach.cursor_region_of; rw [hcs]
-        rw [hce]; exact hc.region.no_cursor b k w
+        rw [hce] at hcur; exact ⟨(hc.region.cursor b k w hw hcur).1, zcur _ _ (hc.region.cursor b k w hw hcur).2⟩
   have hl : ∀ i, E.live i → (fun i => E.live i ∨ L i) i := fun _ h => .inl h
   have new : ∀ y : Nat, ((∃ k, A.nodes.val[y]? = some (.Fresh k)) ∨ L y) → RL (fun i => E.live i ∨ L i) A y := by
     rintro y (⟨k, hk⟩ | hy)

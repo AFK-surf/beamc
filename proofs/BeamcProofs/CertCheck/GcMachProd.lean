@@ -149,7 +149,11 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
       (∀ b k w, 0 < w.val → TermWord b k w st' → StateNode st1 b.val →
         ((wArena ar1)[b.val]?.any isValueNode) = true →
         (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
-        Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val)
+        Zn'.heap (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val) ∧
+      (∀ b k w, 0 < w.val → certcheck_mach.cursor_region_of st' b k w = ok certcheck_mach.RG_CURSOR →
+        b ∈ st1.ctx_slots.val → b.val < ar1.nodes.val.length →
+        (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+        Zn'.cursor (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val)
   /-- A `saved` register (`kept`, and the callee-saved registers) that is no root and holds a
   GC-stable word keeps it. -/
   keptReg : SavedKeep R R' roots saved ar1 st1
@@ -242,7 +246,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st2 P P' := by
   classical
   intro fa ba rb E ρ φ hc hP _ evn ema opq cv lt ll vw
-  obtain ⟨g, view', vle', hP', gKeep, gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc hP evn cv vw
+  obtain ⟨g, view', vle', hP', gKeep, gImm, gReg, gSlot, gImmV, gZone, gCursor⟩ := site.move E ρ φ hc hP evn cv vw
   replace gReg := fun r hr => And.intro (gReg r hr).1
     fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
   replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
@@ -713,7 +717,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       first | exact absurd hr (by decide) | (simp [gcState] at hr) | (revert hr; decide)
     · have hbT : b ∈ T.val := by
         simpa [gcState, BeamcProofs.Ssa.deref_val] using BeamcProofs.CertCheck.Region.contains_mem ht.1
-      have hb : b.val < ar1.nodes.val.length := rb.2 b (hT b hbT).1
+      have hb : b.val < ar1.nodes.val.length := rb.2.1 b (hT b hbT).1
       have hvb : ((wArena ar1)[b.val]?.any isValueNode) = true := by
         obtain ⟨⟨u, hu⟩, -⟩ := (hT b hbT).2
         rw [← old hb, hu]; rfl
@@ -721,29 +725,29 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
         Zn'.heap (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat w.val
       rw [cvOld _ hb (.inr hvb)]
       exact gZone b k w hw ht (.inr (.inr (.inr (.inr ⟨b, (hT b hbT).1, rfl⟩)))) hvb
-    · intro b k w he
-      unfold certcheck_mach.cursor_region_of at he
-      split at he
-      · rename_i hw8
-        obtain ⟨b1, hb1, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp he
+    · intro b k w hw he
+      have hbC : b ∈ C.val := by
+        unfold certcheck_mach.cursor_region_of at he
         split at he
-        · rename_i ht
-          have hb1t : certcheck_mach.contains
-              (alloc.vec.Vec.deref (gcState st1 v carry ep er T G Z Mv Pa C).ctx_slots) b = ok true := by
-            simpa [ht] using hb1
-          have hmem : b ∈ st1.ctx_slots.val :=
-            (hC b (by simpa [gcState, BeamcProofs.Ssa.deref_val] using
-              BeamcProofs.CertCheck.Region.contains_mem hb1t)).1
-          exact hc.region.no_cursor b k w (by
-            unfold certcheck_mach.cursor_region_of
-            rw [if_pos hw8]
-            have hb1' : certcheck_mach.contains (alloc.vec.Vec.deref st1.ctx_slots) b = ok true :=
-              BeamcProofs.CertCheck.Region.contains_of_mem (by
-                simpa [BeamcProofs.Ssa.deref_val] using hmem)
-            dsimp only
-            rw [hb1']; simpa using he)
+        · obtain ⟨b1, hb1, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp he
+          split at he
+          · rename_i ht
+            have hb1t : certcheck_mach.contains
+                (alloc.vec.Vec.deref (gcState st1 v carry ep er T G Z Mv Pa C).ctx_slots) b = ok true := by
+              simpa [ht] using hb1
+            simpa [gcState, BeamcProofs.Ssa.deref_val] using
+              BeamcProofs.CertCheck.Region.contains_mem hb1t
+          · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
         · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
-      · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+      have hmem : b ∈ st1.ctx_slots.val := (hC b hbC).1
+      have hb : b.val < ar1.nodes.val.length := rb.2.2 b hmem
+      have hvb : ((wArena ar1)[b.val]?.any isValueNode) = true := by
+        obtain ⟨⟨u, hu⟩, -⟩ := (hC b hbC).2
+        rw [← old hb, hu]; rfl
+      show (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+        Zn'.cursor (collectVal (wArena ar2) E0 ρ φ fv b.val + k.bv).toNat w.val
+      rw [cvOld _ hb (.inr hvb)]
+      exact gCursor b k w hw he hmem hb
   · -- the kept literals' value nodes keep their words, and no kept literal reads an entry word
     intro p hp
     rcases lk p hp with hs | ⟨nl, hi⟩

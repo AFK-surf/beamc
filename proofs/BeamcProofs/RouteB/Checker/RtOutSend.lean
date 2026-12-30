@@ -276,7 +276,7 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {n0 : U32} (hop : cl.op = .CallRt .Send n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
       (σ1 : State World) (tr1 : Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (dst pid msg : BeamcCore.Opt.ssa.ValId) (reds : Bool) (vd vm : FullVal),
@@ -370,7 +370,9 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 hk)
     rwa [deref_val] at h
   refine ⟨a, _, xs, ro, σ1, tr1, b, k, sb, dst, pid, msg, reds, vd, vm, ha,
-    ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_send, ⟨cl.pB, _, arM, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
+    ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_send,
+      .inl (by unfold mach_verify.segprod.B_SEND certcheck_mach.path_check.B_PRIM; decide),
+      ⟨cl.pB, _, arM, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
       UScalar.cast .U32 cl.pB.ri.cret, ?_,
       BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, md, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
     resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
@@ -511,7 +513,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   have ops : CallOp cl.op := .inl ⟨.Send, n0, hcop, .inl rfl⟩
   -- the row

@@ -58,7 +58,8 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   have hbelow := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm
   have shM : BeamcProofs.CertCheck.StartLift.StartShape ar4 stM lits := by
     refine ⟨by rw [hmf]; exact sh.flags, by rw [hmf]; exact sh.epoch,
-      by rw [hmf]; exact sh.facts, by rw [hmf]; exact sh.room, ?_, sh.lits⟩
+      by rw [hmf]; exact sh.facts, by rw [hmf]; exact sh.room,
+      by rw [hmf]; exact sh.ctx_slots, ?_, sh.lits⟩
     intro x hx
     apply sh.named x
     rw [hmf] at hx

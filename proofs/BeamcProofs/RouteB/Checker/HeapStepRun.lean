@@ -332,9 +332,9 @@ theorem heapMoves_of_invBody {X : CutCtx World} {eC : Nat → BitVec 64} {pin : 
     (fun _ => slot) hH (by rw [eh]; exact hn) (ctxWord X.mabi σt .heapLimit).isLt
     (HeapWalk.zone_bounds zi)
   rw [hname] at w
-  rcases w with e | ⟨l, u, m⟩
+  rcases w with e | ⟨_, hle, u, m⟩
   · exact .inl e
-  · exact .inr ⟨l, u, m.trans here.al8⟩
+  · exact .inr ⟨hle, u, m.trans here.al8⟩
 
 /-! ## The bound along a run (CUT-HEAP-BUMP) -/
 

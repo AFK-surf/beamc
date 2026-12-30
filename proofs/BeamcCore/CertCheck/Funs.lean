@@ -46681,11 +46681,76 @@ def certcheck_mach.path_check.B_CALL_FUN : Std.U32 := 5#u32
 @[global_simps, irreducible]
 def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
 
+/-- [beamc_core::certcheck_mach::path_check::PRIM_BS_START_MATCH]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.PRIM_BS_START_MATCH : Std.U64 := 35#u64
+
 /-- [beamc_core::certcheck_mach::path_check::B_PRIM]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def certcheck_mach.path_check.B_PRIM : Std.U32 := 7#u32
+
+/-- [beamc_core::certcheck_mach::path_check::is_bs_start_match_barrier]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.path_check.is_bs_start_match_barrier
+  (op : Std.U32) (imm : Slice Std.U64) : Result Bool := do
+  if op = certcheck_mach.path_check.B_PRIM
+  then
+    let i := Slice.len imm
+    if i = 1#usize
+    then
+      let i1 ← Slice.index_usize imm 0#usize
+      ok (i1 = certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    else ok false
+  else ok false
+
+/-- [beamc_core::certcheck_mach::path_check::record_ctx_slots]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.record_ctx_slots_loop.body
+  (terms : Slice Std.U32) (st : certcheck_mach.MState) (c : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.MState × Std.Usize)
+    certcheck_mach.MState)
+  := do
+  let i := Slice.len terms
+  if c < i
+  then
+    let s := alloc.vec.Vec.deref st.ctx_slots
+    let i1 ← Slice.index_usize terms c
+    let b ← certcheck_mach.contains s i1
+    let v ← if b
+              then ok st.ctx_slots
+              else alloc.vec.Vec.push st.ctx_slots i1
+    let c1 ← c + 1#usize
+    ok (cont ({ st with ctx_slots := v }, c1))
+  else ok (done st)
+
+/-- [beamc_core::certcheck_mach::path_check::record_ctx_slots]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.record_ctx_slots_loop
+  (st : certcheck_mach.MState) (terms : Slice Std.U32) (c : Std.Usize) :
+  Result certcheck_mach.MState
+  := do
+  loop
+    (fun (st1, c1) => certcheck_mach.path_check.record_ctx_slots_loop.body
+      terms st1 c1)
+    (st, c)
+
+/-- [beamc_core::certcheck_mach::path_check::record_ctx_slots]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.record_ctx_slots
+  (st : certcheck_mach.MState) (op : Std.U32) (imm : Slice Std.U64)
+  (terms : Slice Std.U32) :
+  Result certcheck_mach.MState
+  := do
+  let b ← certcheck_mach.path_check.is_bs_start_match_barrier op imm
+  if b
+  then certcheck_mach.path_check.record_ctx_slots_loop st terms 0#usize
+  else ok st
 
 /-- [beamc_core::certcheck_mach::path_check::B_TAIL_APPLY]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -82056,23 +82121,26 @@ def certcheck_mach.path_check.tgt_event
       certcheck_mach.finish_barrier ar1 seg st step s4 s5 cur
     if b
     then
+      let s6 := alloc.vec.Vec.deref imm
+      let s7 := alloc.vec.Vec.deref terms
+      let st2 ← certcheck_mach.path_check.record_ctx_slots st1 op s6 s7
       let v16 ← alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Bool)) l.v
       let v17 ← alloc.vec.Vec.push v3 (st.epoch, v16)
-      let v18 ← alloc.vec.Vec.push v10 st1.epoch
+      let v18 ← alloc.vec.Vec.push v10 st2.epoch
       let b1 ← certcheck_mach.barrier_collects op
       if b1
       then
-        let s6 := alloc.vec.Vec.deref st1.unboxed
-        let l1 ← certcheck_mach.path_check.filter_lits ar2 l st1.epoch s6
-        let s7 := alloc.vec.Vec.deref prev
-        let s8 := alloc.vec.Vec.deref res
-        let now ← certcheck_mach.path_check.boundary_alive ar2 st1 s7 s8
-        let v19 ← alloc.vec.Vec.push v11 (st1.epoch, now)
+        let s8 := alloc.vec.Vec.deref st2.unboxed
+        let l1 ← certcheck_mach.path_check.filter_lits ar2 l st2.epoch s8
+        let s9 := alloc.vec.Vec.deref prev
+        let s10 := alloc.vec.Vec.deref res
+        let now ← certcheck_mach.path_check.boundary_alive ar2 st2 s9 s10
+        let v19 ← alloc.vec.Vec.push v11 (st2.epoch, now)
         let v20 ←
           alloc.vec.Vec.push v4
             ({ step, op, imm, args, results := res, epoch := st.epoch } :
             certcheck_mach.path_check.Bar)
-        ok ((opt_verify.VALID, none), ar2, st1,
+        ok ((opt_verify.VALID, none), ar2, st2,
           {
             env := v,
             readable := v1,
@@ -82105,12 +82173,12 @@ def certcheck_mach.path_check.tgt_event
       else
         let now ← alloc.vec.CloneVec.clone core.clone.CloneU32 prev
         let now1 ← certcheck_mach.path_check.tgt_event_loop2 res now 0#usize
-        let v19 ← alloc.vec.Vec.push v11 (st1.epoch, now1)
+        let v19 ← alloc.vec.Vec.push v11 (st2.epoch, now1)
         let v20 ←
           alloc.vec.Vec.push v4
             ({ step, op, imm, args, results := res, epoch := st.epoch } :
             certcheck_mach.path_check.Bar)
-        ok ((opt_verify.VALID, none), ar2, st1,
+        ok ((opt_verify.VALID, none), ar2, st2,
           {
             env := v,
             readable := v1,

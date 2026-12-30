@@ -294,7 +294,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     simp only [heapView, h26']
     congr 1
     funext a
-    by_cases hctx : ms.proc.ctxAddrs a
+    by_cases hctx : (List.range 8).any (fun i => ms.proc.ctxAddrs (a + i))
     · rw [if_pos hctx, if_pos hctx]
     · rw [if_neg hctx, if_neg hctx]
       by_cases hin : ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs Arch.a64.heapReg).toNat
@@ -342,18 +342,18 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   · rw [if_pos ⟨trivial, rfl⟩]
     refine ⟨[], none, Spec.Runtime.Fetches.done _, by simp [ArgsRepr], le_refl _, by simp, ?_⟩
     cases ms.proc.pendingExit <;> rfl
-  · intro ⟨h1, h2, h3, h4, h5⟩
-    refine ⟨?_, ?_, fun f hf => ?_, ?_, by rw [heapLim]; exact h5⟩
-    rotate_right
-    · show _ ≤ ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat
-      rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26]
-      exact h4
+  · intro ⟨h1, h2, h3, h4, h5, h6⟩
+    refine ⟨?_, ?_, fun f hf => ?_, ?_, by rw [heapLim]; exact h5, fun a ha hlim => ?_⟩
     · show ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat ≤ _
       rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26,
         heapLim]; exact h1
     · rw [heapLim]; exact h2
     · obtain ⟨a1, a2, a3⟩ := h3 f hf
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
+    · show _ ≤ ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat
+      rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26]
+      exact h4
+    · exact h6 a ha (by rwa [heapLim] at hlim)
   · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
     -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
     rintro _ ⟨hin, hos⟩

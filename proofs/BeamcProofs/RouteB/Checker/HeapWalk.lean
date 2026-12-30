@@ -64,8 +64,8 @@ theorem heapMoves_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
   have w := BeamcProofs.CertCheck.HeapMove.iter_heapWord hP R R' sg choices stp h hstp c fa sia nnv nobad kind
     eff swf cmp failR hH hreg (MachEv.ctxWord abi s .heapLimit).isLt (zone_bounds zi)
   rw [hname, hR, hR'] at w
-  rcases w with e | ⟨l, u, m⟩
+  rcases w with e | ⟨_, hle, u, m⟩
   · exact .inl e
-  · exact .inr ⟨l, u, m.trans al8⟩
+  · exact .inr ⟨hle, u, m.trans al8⟩
 
 end BeamcProofs.RouteB.Checker.HeapWalk

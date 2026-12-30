@@ -1841,7 +1841,8 @@ fn cursor_offset_ok(k: i64) -> bool {
 /// `MATCH_CTX_FLAG` (bit 62) set and never carry from bit 61 into bit 62. Fail-closed: accepts
 /// only an immediate with bit 62 set (`Imm(c)` with `c & MATCH_CTX_FLAG != 0`), or an `Add` of an
 /// immediate offset (with bit 62 set) and a bounded bit delta such that `(raw_pos + bits) <
-/// MATCH_CTX_FLAG` (no bit 61→62 carry).
+/// MATCH_CTX_FLAG` (no bit 61→62 carry). Dynamic `Add(Load(b + 14, _), Imm(delta))` is deferred
+/// until it is statically bound to a dominating `remaining >= delta` guard.
 fn cursor_pos_ok(ar: &Arena, v: u32) -> bool {
     let flag = crate::abi_names::term_layout::MATCH_CTX_FLAG;
     match ar.get(v) {
@@ -5789,6 +5790,28 @@ mod path_check {
     pub const B_SEND: u32 = 4;
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
+    /// Serialized `encode::prim_key` opcode of `PrimOp::BsStartMatch` (verified by unit test).
+    const PRIM_BS_START_MATCH: u64 = 35;
+
+    /// Does barrier `(op, imm)` represent `B_PRIM` for `PrimOp::BsStartMatch`?
+    pub fn is_bs_start_match_barrier(op: u32, imm: &[u64]) -> bool {
+        op == B_PRIM && imm.len() == 1 && imm[0] == PRIM_BS_START_MATCH
+    }
+
+    /// Record `MatchCtx` results from a `B_PRIM(BsStartMatch)` barrier into `st.ctx_slots`.
+    /// Kept in a helper so Aeneas does not duplicate the `tgt_event` barrier tail.
+    fn record_ctx_slots(st: &mut MState, op: u32, imm: &[u64], terms: &[u32]) {
+        if is_bs_start_match_barrier(op, imm) {
+            let mut c = 0;
+            while c < terms.len() {
+                if !contains(&st.ctx_slots, terms[c]) {
+                    st.ctx_slots.push(terms[c]);
+                }
+                c += 1;
+            }
+        }
+    }
+
     pub const B_PRIM: u32 = 7;
     /// A tail apply (`src_tail_apply`): no row has this key, so its barrier is a terminator's.
     pub const B_TAIL_APPLY: u32 = 8;
@@ -7878,6 +7901,7 @@ mod path_check {
                 let prev = alive_at(ps, epoch);
                 let terms = barrier_terms(ar, &ps.bar_res, step, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
+                    record_ctx_slots(st, op, &imm, &terms);
                     ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     // No word is carried over a barrier: one that does not collect may still build objects
                     // (`B_ADD`, `B_SUB`), which the closed epoch's memory does not have.
@@ -14654,6 +14678,25 @@ mod cut_tests {
         assert!(cursor_write_ok(&ar, &st, a_pos, v_add_ok, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_add_ok }));
         assert!(!cursor_write_ok(&ar, &st, a_pos, v_add_carry, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_add_carry }));
         assert!(!cursor_write_ok(&ar, &st, a_orig, v_pos_ok, &Write { loc: Loc::Mem { addr: a_orig, width: 8 }, val: v_pos_ok }));
+
+        // Fail-closed: dynamic `Add(Load(ctx + 14, ep), Imm(delta))` without a dominating
+        // `remaining >= delta` guard must be rejected (prevents bit 61 -> 62 carry clearing `MATCH_CTX_FLAG`).
+        let load_pos = ar.intern(Node::Load(a_pos, 0));
+        let v_load_add = ar.intern(Node::Add(load_pos, v_delta_ok));
+        let v_load_add_comm = ar.intern(Node::Add(v_delta_ok, load_pos));
+        let v_delta_max = ar.intern(Node::Imm(flag - 1));
+        let v_load_add_max = ar.intern(Node::Add(load_pos, v_delta_max));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add }));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_comm, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_comm }));
+        assert!(!cursor_write_ok(&ar, &st, a_pos, v_load_add_max, &Write { loc: Loc::Mem { addr: a_pos, width: 8 }, val: v_load_add_max }));
+
+        // `B_PRIM` (`BsStartMatch`) producer key matches `encode::prim_key`.
+        let (code, key) = crate::encode::prim_key(&crate::ssa::PrimOp::BsStartMatch);
+        assert_eq!(code, 35);
+        assert_eq!(key, alloc::vec![35]);
+        assert!(path_check::is_bs_start_match_barrier(path_check::B_PRIM, &key));
+        assert!(!path_check::is_bs_start_match_barrier(path_check::B_PRIM, &[34]));
+        assert!(!path_check::is_bs_start_match_barrier(path_check::B_CALL_BIF, &key));
 
         // GC retains only live-root ctx_slots (red line 4).
         st.ctx_slots.push(other_val);

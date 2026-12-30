@@ -43,7 +43,8 @@ theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits 
   have gs : BeamcProofs.CertCheck.AddSound.Grows ar ar' := ⟨g.1, g.2⟩
   refine ⟨E', ρ', φ', ⟨⟨b.1, fun r x h => lt_of_lt_of_le (b.2.1 r x h) hlen, ?_⟩,
     fun e he => ⟨lt_of_lt_of_le (bm e he).1 hlen, lt_of_lt_of_le (bm e he).2 hlen⟩,
-    ⟨fun h => lt_of_lt_of_le (rb.1 h) hlen, fun t ht => lt_of_lt_of_le (rb.2 t ht) hlen⟩,
+    ⟨fun h => lt_of_lt_of_le (rb.1 h) hlen, fun t ht => lt_of_lt_of_le (rb.2.1 t ht) hlen,
+      fun b hb => lt_of_lt_of_le (rb.2.2 b hb) hlen⟩,
     fun p hp => lt_of_lt_of_le (lb p hp) hlen, hc', opq',
     fun x hx => ((cov x hx).mono gs).monoL hlive,
     LitsTrue.extend lt lb hρ,
@@ -241,6 +242,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have hroom : stM.room = st.room := by rw [hmf]
     have hheap0 : stM.heap0 = st.heap0 := by rw [hmf]
     have hterms : stM.terms = st.terms := by rw [hmf]
+    have hcs : stM.ctx_slots = st.ctx_slots := by rw [hmf]
     have hba' : BeamcProofs.CertCheck.SubstState.Below (ar3, stM) := by
       refine ⟨by rw [hregs]; exact hco.1.1,
         fun r x hx => hco.1.2.1 r x (by unfold RegHolds at *; rwa [hregs] at hx),
@@ -248,7 +250,7 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     have hbm' := fun e he => hco.2.1 e (by rwa [← hmem])
     have hrb' : BeamcProofs.CertCheck.Region.RegionBelow stM ar3.nodes.val.length := by
       have h := hco.2.2.1; unfold BeamcProofs.CertCheck.Region.RegionBelow at *
-      rwa [hroom, hheap0, hterms]
+      rwa [hroom, hheap0, hterms, hcs]
     have hhm' : HoldsM ρ φ Ew stM (Reads.ofState σt.m) :=
       ⟨fun r x hx => hco.2.2.2.2.1.hm.regs r x (by unfold RegHolds at *; rwa [hregs] at hx),
         fun hf => by rw [hflags]; exact hco.2.2.2.2.1.hm.flags (by rwa [← hflags]),

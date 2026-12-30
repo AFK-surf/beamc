@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.BranchFactsOf
+import BeamcProofs.CertCheck.CtxSlotsSub
 import BeamcProofs.CertCheck.GcTgtOf
 import BeamcProofs.CertCheck.InArenaWalk
 import BeamcProofs.CertCheck.OpenSide
@@ -575,8 +576,12 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
   have sia := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa).1
   obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
   obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1
+  have hcs := BeamcProofs.CertCheck.CtxSlotsSub.not_pend_ctx_tgtAt R gcG ht hr fy pf
+    (fun x hx => by
+      obtain ⟨e, he, -, v, hv, rfl⟩ := hx
+      exact rv e he v hv)
   intro Zn vn npin vo coh hzi
-  refine gcTgt_of_site (Vo := fun vn' npin' => vn' = vn ∧ npin' = npin) hi hte hstp hk fa nnv sia hom fy.2.2.1 coh0.1 pf
+  refine gcTgt_of_site (Vo := fun vn' npin' => vn' = vn ∧ npin' = npin) hi hte hstp hk fa nnv sia hom fy.2.2.1 coh0.1 pf hcs
     (fun x hx => by
       obtain ⟨e, he, -, v, hv, rfl⟩ := hx
       exact rv e he v hv)

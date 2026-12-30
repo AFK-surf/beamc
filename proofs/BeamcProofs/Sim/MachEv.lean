@@ -594,7 +594,7 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)) ∧
   s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat ∧
   (ctxWord abi s .heapLimit).toNat + 2 ^ 31 ≤ 2 ^ 64 ∧
-  (∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (ctxWord abi s .heapLimit).toNat →
+  (∀ a, s.proc.youngLo.toNat ≤ a → a < (ctxWord abi s .heapLimit).toNat →
     s.proc.ctxAddrs a = false)
 
 /-- **The heap limit's room below 2^64** (README `R-RT-SEPARATED`): `heap + n` for a heap register at
@@ -669,7 +669,7 @@ def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
       a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a) ∧
     ((s.proc.off a).isSome → ∀ b, (prog.literals b).isSome → a + 8 ≤ b ∨ b + 8 ≤ a) ∧
-    s.proc.ctxAddrs a = false
+    (∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false)
 
 /-- **`proc.off` lies apart from the constant area** (README `R-RT-SEPARATED`): every word of
 `proc.off` and every word of `prog.literals` are disjoint. -/
@@ -724,7 +724,7 @@ off in the certified build, and when they are enabled they come with their own `
 constructor carrying their frame's lifetime, so that a representation survives `FrameExit`. -/
 def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
   stable a :=
-    if s.proc.ctxAddrs a then none
+    if (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) then none
     else if s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat then
       Memory.words s.m.mem a
     else (s.proc.off a).orElse fun _ => prog.literals a
@@ -735,13 +735,16 @@ def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
 visible through `heapView.stable`, so no `FullRepr` constructor can read it. -/
 theorem heapView_stable_ctx_none {arch : Arch} {prog : Prog} {s : State W} {a : Nat}
     (hc : s.proc.ctxAddrs a = true) : (heapView arch prog s).stable a = none := by
-  simp [heapView, hc]
+  have hany : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true := by
+    rw [List.any_eq_true]
+    exact ⟨0, by decide, by simpa using hc⟩
+  simp only [heapView, hany, ↓reduceIte]
 
 /-- Writing into `MatchCtx` cursor words excluded by `proc.ctxAddrs` (so every word outside
 `ctxAddrs` in the young heap keeps its value) leaves `heapView` strictly unchanged (Option 3
 `RG_CURSOR` in-place cursor update). -/
 theorem heapView_write_ctx_eq {arch : Arch} {prog : Prog} {s : State W} {m' : Memory}
-    (hmem : ∀ a, s.proc.ctxAddrs a = false →
+    (hmem : ∀ a, (∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) →
       s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs arch.heapReg).toNat →
       Memory.words m' a = Memory.words s.m.mem a) :
     heapView arch prog { s with m := { s.m with mem := m' } } =
@@ -749,13 +752,18 @@ theorem heapView_write_ctx_eq {arch : Arch} {prog : Prog} {s : State W} {m' : Me
   simp only [heapView]
   congr 1
   funext a
-  by_cases hc : s.proc.ctxAddrs a = true
+  by_cases hc : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true
   · simp [hc]
-  · have hf : s.proc.ctxAddrs a = false := Bool.eq_false_iff.mpr hc
+  · have hf : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = false :=
+      Bool.eq_false_iff.mpr hc
+    have hnone : ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false := by
+      intro y h1 h2
+      have := List.any_eq_false.mp hf (y - a) (by rw [List.mem_range]; omega)
+      simpa [show a + (y - a) = y by omega] using this
     simp only [hf, Bool.false_eq_true, ↓reduceIte]
     split
     · rename_i hy
-      exact hmem a hf hy.1 hy.2
+      exact hmem a hnone hy.1 hy.2
     · rfl
 
 /-- The pending exception recorded in `ctx`: its class code, its reason word and its trace. -/

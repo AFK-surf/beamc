@@ -263,7 +263,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
   have hiU := pre.hi
   have loU := pre.lo
   have topLt := u.stackTop.isLt
-  obtain ⟨sep1, sep2, sep3, sep4, sep5⟩ := pre.sep
+  obtain ⟨sep1, sep2, sep3, sep4, sep5, sep6⟩ := pre.sep
   have env1lo : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat := by omega
   have hiU' : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat := by omega
   have env1 : MoveEnv arch abi prog ({ u with m := m', entered := ent } : MachEv.State W)
@@ -336,16 +336,17 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         by rw [slKept]; exact pre.limitLo, pre.bigLo⟩
       entered := ent'
       sep := by
-        refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact sep5⟩
-        rotate_right
-        · show _ ≤ (m2.regs arch.heapReg).toNat
-          rw [keep2 _ heapP, regs' _ archOk.heap_sp]; exact sep4
+        refine ⟨?_, ?_, ?_, ?_, by rw [hlKept]; exact sep5, fun a ha hlim => ?_⟩
         · show (m2.regs arch.heapReg).toNat ≤ _
           rw [keep2 _ heapP, hlKept, regs' _ archOk.heap_sp]; exact sep1
         · rw [hlKept]; exact sep2
         · intro f hf
           obtain ⟨f1, f2, f3⟩ := sep3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
+        · show _ ≤ (m2.regs arch.heapReg).toNat
+          rw [keep2 _ heapP, regs' _ archOk.heap_sp]; exact sep4
+        · show u.proc.ctxAddrs a = false
+          exact sep6 a ha (by rwa [hlKept] at hlim)
       xplace := by
         have h := pre.xplace
         simp only [XExtraPlaced, ctxKept .xExtra (fun _ h => by cases h), hlKept] at h ⊢

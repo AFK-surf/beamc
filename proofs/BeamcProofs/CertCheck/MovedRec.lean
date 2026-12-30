@@ -185,11 +185,13 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · peel_bind h as L
+    · peel_bind h as L with hrec
       peel_bind h as v13
       peel_bind h
+      peel_bind h
       peel_bind h as b1
-      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ st1 = st2 := by
+      obtain ⟨cs, hcs⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ L = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -205,7 +207,7 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
           peel_bind h as v16
           have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
           exact ⟨e.1, (Prod.mk.inj e.2).1⟩
-      rw [← ear, ← est]
+      rw [← ear, ← est, hcs]
       exact (finishBarrier_rec R hf).imp id fun c =>
         ⟨c.back (tgt_event_loop1_grow (st := st) hl), _, _, _, _, rfl⟩
     · ok_inj h

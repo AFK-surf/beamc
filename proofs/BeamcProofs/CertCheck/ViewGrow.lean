@@ -80,58 +80,57 @@ theorem at_or_above_spec {ar : Arena} {st : MState} {x : U32}
   · cases Result.ok_injective h
 
 /-- Write `w`, resolved to the address node `a` and the value node `v`, passed STORE-REGION, C2's frame check and the
-heap register's rise at some state on the way to `c`. -/
+heap register's rise (or `cursor_write_ok`) at some state on the way to `c`. -/
 def WriteOk (c : Arena × MState) (w : SegWrite) (v a : U32) : Prop :=
   ∃ (ar2 : Arena) (st2 : MState), SStep (ar2, st2) c ∧
-    certcheck_mach.store_region_ok ar2 st2 a w = ok true ∧
-    certcheck_mach.writes_outside_frame ar2 a w = ok false ∧
-    certcheck_mach.heap_reg_rises ar2 st2 v w = ok true
+    ((certcheck_mach.store_region_ok ar2 st2 a w = ok true ∧
+      certcheck_mach.writes_outside_frame ar2 a w = ok false ∧
+      certcheck_mach.heap_reg_rises ar2 st2 v w = ok true) ∨
+     certcheck_mach.cursor_write_ok ar2 st2 a v w = ok true)
 
 theorem WriteOk.mono {c c' : Arena × MState} {w : SegWrite} {v a : U32} (h : WriteOk c w v a)
     (s : SStep c c') : WriteOk c' w v a := by
   obtain ⟨ar2, st2, h1, h2⟩ := h
   exact ⟨ar2, st2, sstep_trans _ _ _ h1 s, h2⟩
 
-private theorem cursor_write_ok_ne_true {ar : Arena} {st : MState} {a v : U32} {w : SegWrite}
-    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR)
-    (h : certcheck_mach.cursor_write_ok ar st a v w = ok true) : False := by
+/-- An accepted `cursor_write_ok` 8-byte write lands in `Zn.cursor`. -/
+private theorem cursorZone_of_ok {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64} {ar : Arena} {st : MState}
+    (rf : RegionFacts Zn E ρ st)
+    (val : BeamcProofs.CertCheck.MemReadSem.AddrVal (fun u => ρ u.val) ar)
+    {a v an : U32} {w : SegWrite} (hl : w.loc = .Mem an 8#u8)
+    (h : certcheck_mach.cursor_write_ok ar st a v w = ok true) :
+    Zn.cursor (ρ a.val).toNat 8 := by
   unfold certcheck_mach.cursor_write_ok at h
-  cases hloc : w.loc with
-  | Reg _ => rw [hloc] at h; exact absurd (Result.ok_injective h) (by simp)
-  | Flags => rw [hloc] at h; exact absurd (Result.ok_injective h) (by simp)
-  | Mem _ width =>
-    rw [hloc] at h
-    dsimp only at h
-    by_cases hwd : (width != 8#u8) = true
-    · rw [if_pos hwd] at h; exact absurd (Result.ok_injective h) (by decide)
-    · rw [if_neg hwd] at h
-      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · exact absurd (Result.ok_injective h) (by decide)
-      · rename_i hne
-        have hir : i = certcheck_mach.RG_CURSOR := by
-          by_contra hc
-          exact hne (by simpa [bne_iff_ne] using hc)
-        subst hir
-        rw [BeamcProofs.CertCheck.Region.region_of_eq] at hi
-        obtain ⟨⟨b, k⟩, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
-        obtain ⟨n, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
-        have hc := BeamcProofs.CertCheck.Region.regionAt_cases hi (by
-          simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_NONE])
-        rcases hc with ⟨-, r, -⟩ | ⟨-, r, -⟩ | ⟨-, -, ⟨r, -⟩ | ⟨r, -⟩⟩ | ⟨-, -, -, -, hcur⟩
-        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_STACK])
-        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_CTX])
-        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_ALLOC])
-        · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_HEAP])
-        · exact hnc b k width hcur
+  rw [hl] at h
+  dsimp only at h
+  rw [if_neg (by decide)] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact absurd (Result.ok_injective h) (by decide)
+  · rename_i hne
+    have hir : i = certcheck_mach.RG_CURSOR := by
+      by_contra hc
+      exact hne (by simpa [bne_iff_ne] using hc)
+    subst hir
+    rw [region_of_eq] at hi
+    obtain ⟨⟨b, k⟩, hb, hi⟩ := (bind_eq_ok _ _ _).mp hi
+    obtain ⟨n, -, hi⟩ := (bind_eq_ok _ _ _).mp hi
+    have hc := regionAt_cases hi (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_NONE])
+    rcases hc with ⟨-, r, -⟩ | ⟨-, r, -⟩ | ⟨-, -, ⟨r, -⟩ | ⟨r, -⟩⟩ | ⟨-, -, -, -, hcur⟩
+    · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_STACK])
+    · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_CTX])
+    · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_ALLOC])
+    · exact absurd r (by simp [certcheck_mach.RG_CURSOR, certcheck_mach.RG_HEAP])
+    · have ea : ρ a.val = ρ b.val + k.bv := base_off_sound (ρ := fun u => ρ u.val) val hb
+      obtain ⟨-, z⟩ := rf.cursor b k 8#u8 (by decide) hcur
+      rwa [ea]
 
 set_option maxHeartbeats 3000000 in
 /-- **Every write of an accepted loop 0 passed the region checks**, at the nodes the loop returns for it. -/
 theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
     {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
     (h : certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
-      (alloc.vec.Vec.new U32) true 0#usize = ok y)
-    (hnc : ∀ b k wd, certcheck_mach.cursor_region_of st b k wd ≠ ok certcheck_mach.RG_CURSOR) :
+      (alloc.vec.Vec.new U32) true 0#usize = ok y) :
     y.2.2.2.2 = true → ∀ k (hv : k < y.2.2.1.val.length) (ha : k < y.2.2.2.1.val.length) (hw : k < ws.val.length),
       WriteOk (y.1, y.2.1) ws.val[k] y.2.2.1.val[k] y.2.2.2.1.val[k] := by
   unfold certcheck_mach.apply_writes_loop0 at h
@@ -209,9 +208,10 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
         have hv' := BeamcProofs.Ssa.push_ok _ _ _ hvals
         have ha' := BeamcProofs.Ssa.push_ok _ _ _ haddrs
         have hst : ar3 = ar2 ∧ st3 = st2 ∧ (ok2 = true →
-            certcheck_mach.store_region_ok ar2 st2 a ws.val[i.val] = ok true ∧
-            certcheck_mach.writes_outside_frame ar2 a ws.val[i.val] = ok false ∧
-            certcheck_mach.heap_reg_rises ar2 st2 v ws.val[i.val] = ok true) := by
+            ((certcheck_mach.store_region_ok ar2 st2 a ws.val[i.val] = ok true ∧
+              certcheck_mach.writes_outside_frame ar2 a ws.val[i.val] = ok false ∧
+              certcheck_mach.heap_reg_rises ar2 st2 v ws.val[i.val] = ok true) ∨
+             certcheck_mach.cursor_write_ok ar2 st2 a v ws.val[i.val] = ok true)) := by
           split at hok2
           · ok_inj hok2; obtain ⟨rfl, rfl, rfl⟩ := hok2; exact ⟨rfl, rfl, fun e => by cases e⟩
           · split at hok2
@@ -241,16 +241,7 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
                       simp only [Bool.false_eq_true, ↓reduceIte] at hb4
                       obtain ⟨b6, hb6, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
                       cases b6 with
-                      | true =>
-                        exfalso
-                        have hcs2 : st2.ctx_slots = st.ctx_slots := by
-                          have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-                          have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
-                          exact e2.trans (e1.trans hcsC)
-                        exact cursor_write_ok_ne_true
-                          (fun b k wd he => hnc b k wd (by
-                            unfold certcheck_mach.cursor_region_of at he ⊢
-                            rw [hcs2] at he; exact he)) hb6
+                      | true => exact .inr hb6
                       | false =>
                         simp only [Bool.false_eq_true, ↓reduceIte] at hb4
                         cases Result.ok_injective hb4
@@ -271,7 +262,7 @@ theorem loop0_writeOk (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrit
                           | true =>
                             simp only [↓reduceIte] at hb4
                             cases Result.ok_injective hb4
-                          | false => exact ⟨h5, h8, h6⟩
+                          | false => exact .inl ⟨h5, h8, h6⟩
         have hcs2 : st2.ctx_slots = st.ctx_slots := by
           have e2 := s2.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
           have e1 := s1.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
@@ -319,10 +310,10 @@ theorem memList_mem {ws : List SegWrite} {vs ads : List U32} {e : U32 × U8 × U
 /-! ## The words of accepted writes -/
 
 /-- Where an accepted store writes, seen from the heap register's word `hp` before the step: in the stack zone, at a
-`ctx` x register, or in the allocation zone at or above `hp`. -/
+`ctx` x register, in the allocation zone at or above `hp`, or at a `MatchCtx` cursor slot. -/
 def StoreAbove (Zn : Zones) (E : WEnv) (hp a : BitVec 64) : Prop :=
   Zn.stack a.toNat 8 ∨ (∃ i < 16, a = E.ctx + BitVec.ofNat 64 (abiReal.ctxOff (.xReg i))) ∨
-    (Zn.alloc a.toNat 8 ∧ hp.toNat ≤ a.toNat)
+    (Zn.alloc a.toNat 8 ∧ hp.toNat ≤ a.toNat) ∨ Zn.cursor a.toNat 8
 
 /-- `ρ (heap0 + k)` is `ρ heap0 + k` as naturals, for `k` inside the room. -/
 theorem room_toNat {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64} {st : MState} (rf : RegionFacts Zn E ρ st)
@@ -343,9 +334,12 @@ theorem storeAbove_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState
     (below : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64) (hn : st.heap_reg ≠ ssa_sym.sym.NONE)
     {w : SegWrite} {v a an : U32} (hl : w.loc = .Mem an 8#u8) (ok1 : WriteOk (ar, st) w v a) :
     StoreAbove Zn E (R.reg st.heap_reg.val) (ρ a.val) := by
-  obtain ⟨ar2, st2, hs, reg, out, -⟩ := ok1
+  obtain ⟨ar2, st2, hs, okh⟩ := ok1
   have h2 : Coh Zn R ar2 st2 E ρ φ := Coh.back (a := (ar2, st2)) hs.1 hc
   have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) h2.pv
+  rcases okh with ⟨reg, out, -⟩ | hcok
+  swap
+  · exact .inr (.inr (.inr (cursorZone_of_ok h2.region val hl hcok)))
   unfold certcheck_mach.store_region_ok at reg
   rw [hl] at reg
   dsimp only at reg
@@ -378,7 +372,7 @@ theorem storeAbove_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState
     have x : abiReal.ctxOff (.xReg i) = 0x68 + 8 * i := rfl
     rw [e, hk, x, BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
     split <;> omega
-  · right; right
+  · right; right; left
     rw [if_neg (by decide +kernel), if_neg (by decide +kernel), if_neg (by decide +kernel)] at h
     refine ⟨by rw [ea]; exact (h2.region.alloc b k 8#u8 h8 ha).2, ?_⟩
     obtain ⟨cur, b', kx, kc, hcur, hcn, hx, hcb, hle⟩ := at_or_above_spec h
@@ -439,7 +433,13 @@ theorem rises_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState} {E 
     {w : SegWrite} {v a : U32} (hl : w.loc = .Reg st.heap_reg) (ok1 : WriteOk (ar, st) w v a) :
     st.heap0 ≠ ssa_sym.sym.NONE ∧ st.room > 0#i64 ∧
       (R.reg st.heap_reg.val).toNat ≤ (ρ v.val).toNat ∧ (ρ v.val).toNat ≤ L := by
-  obtain ⟨ar2, st2, hs, -, -, h⟩ := ok1
+  obtain ⟨ar2, st2, hs, okh⟩ := ok1
+  have h : certcheck_mach.heap_reg_rises ar2 st2 v w = ok true := by
+    rcases okh with ⟨-, -, h⟩ | hcok
+    · exact h
+    · unfold certcheck_mach.cursor_write_ok at hcok
+      rw [hl] at hcok
+      exact absurd (Result.ok_injective hcok) (by decide)
   have h2 : Coh Zn R ar2 st2 E ρ φ := Coh.back (a := (ar2, st2)) hs.1 hc
   have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) h2.pv
   have rs : RegionSame st2 st := hs.1.2.2.2.2.2
@@ -496,7 +496,7 @@ theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.Heap
   have ectx : E'.ctx = E.ctx := keeps.2.2.2.1
   have bl : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64 := fun a w hz => lt_of_le_of_lt (below a w hz) hL
   -- the two loops
-  have ok1 := loop0_writeOk R h0 hc.region.no_cursor rfl
+  have ok1 := loop0_writeOk R h0 rfl
   obtain ⟨s01, hpost⟩ := loop0_spec R ba h0
   dsimp only at s01 hpost ok1
   obtain ⟨hlv, hla, wok, -⟩ := hpost rfl
@@ -594,9 +594,10 @@ theorem heapView_le_of_writes {World : Type} {arch : Arch} {abi : Abi} {prog : P
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [proc]
-  by_cases hca : s.proc.ctxAddrs a = true
+  by_cases hca : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true
   · simp [hca] at hx
-  · have hcaf : s.proc.ctxAddrs a = false := by cases h : s.proc.ctxAddrs a <;> simp_all
+  · have hcaf : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = false := by
+      cases h : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) <;> simp_all
     simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at hx ⊢
     by_cases hin : s.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s.m.regs arch.heapReg).toNat
     · rw [if_pos hin] at hx
@@ -619,10 +620,11 @@ theorem heapView_le_of_writes {World : Type} {arch : Arch} {abi : Abi} {prog : P
 /-- A `StoreAbove` word is outside the heap view, the machine's regions being separated. -/
 theorem out_of_storeAbove {World : Type} {arch : Arch} {s : State World} {Zn : Zones} {E : WEnv} {a : BitVec 64}
     (z : ZonesIn abiReal s Zn) (ctx : E.ctx = s.proc.ctxAddr) (sep : Separated arch abiReal s)
+    (hcur : ∀ a w, Zn.cursor a w → a + w ≤ 2 ^ 64 ∧ (a + w ≤ s.proc.youngLo.toNat ∨ (s.m.regs arch.heapReg).toNat ≤ a))
     (h : StoreAbove Zn E (s.m.regs arch.heapReg) a) :
     a.toNat + 8 ≤ 2 ^ 64 ∧ (a.toNat + 8 ≤ s.proc.youngLo.toNat ∨ (s.m.regs arch.heapReg).toNat ≤ a.toNat) := by
   have h1 := sep.1
-  rcases h with h | ⟨i, hi, rfl⟩ | ⟨h, up⟩
+  rcases h with h | ⟨i, hi, rfl⟩ | ⟨h, up⟩ | h
   · obtain ⟨-, lo, hi⟩ := z.stack_in h
     have := s.stackTop.isLt
     rcases sep.2.1 with h2 | h2 <;> omega
@@ -634,6 +636,7 @@ theorem out_of_storeAbove {World : Type} {arch : Arch} {s : State World} {Zn : Z
     obtain ⟨-, -, hi⟩ := ha _ _ h
     have := (ctxWord abiReal s .heapLimit).isLt
     exact ⟨by omega, .inr up⟩
+  · exact hcur _ _ h
 
 /-- **STORE-REGION: a step whose writes `apply_writes` accepted only grows the heap view** (VIEW-PIN). `st` is the state
 `apply_writes` starts from: for a conditional float, the one after the condition's substitution. `R` / `R'` are
@@ -651,7 +654,16 @@ theorem heapView_le_step {World : Type} {arch : Arch} {prog : Prog} {s s' : Stat
     (m : R.mem = s.m.mem) (m' : R'.mem = s'.m.mem) (g : R.reg arch.heapReg = s.m.regs arch.heapReg)
     (g' : R'.reg arch.heapReg = s'.m.regs arch.heapReg) (proc : s'.proc = s.proc)
     (ctx : ∀ E, P E → E.ctx = s.proc.ctxAddr) (z : ZonesIn abiReal s Zn) (sep : Separated arch abiReal s)
-    (os : OffSeparated abiReal prog s) : (heapView arch prog s).Le (heapView arch prog s') := by
+    (os : OffSeparated abiReal prog s) :
+    (heapView arch prog s).Le (heapView arch prog s') := by
+  have hcur : ∀ a w, Zn.cursor a w → a + w ≤ 2 ^ 64 ∧
+      (a + w ≤ s.proc.youngLo.toNat ∨ (s.m.regs arch.heapReg).toNat ≤ a) := by
+    intro a w hc
+    obtain ⟨hw, h1, h2, ht⟩ := z.cursor a w hc
+    have hf := sep.2.2.2.2.2 a h1 (by omega)
+    have htr := ht a (Nat.le_refl a) (by omega)
+    rw [hf] at htr
+    cases htr
   obtain ⟨top, -, -, hz⟩ := z.alloc
   obtain ⟨E, hp, ⟨l, hl, habove⟩, up, keep⟩ := writes_above R R' h c fa nnv eff swf cmp hH hn
     (ctxWord abiReal s .heapLimit).isLt fun a w ha => (hz a w ha).2.2
@@ -659,7 +671,7 @@ theorem heapView_le_step {World : Type} {arch : Arch} {prog : Prog} {s s' : Stat
   rw [g'] at up keep
   rw [m, m'] at hl
   refine heapView_le_of_writes (abi := abiReal) proc hl
-    (fun p hpl => out_of_storeAbove z (ctx E hp) sep (habove p hpl)) up ?_ os
+    (fun p hpl => out_of_storeAbove z (ctx E hp) sep hcur (habove p hpl)) up ?_ os
   rcases keep with e | e
   · rw [e]; exact sep.1
   · exact e

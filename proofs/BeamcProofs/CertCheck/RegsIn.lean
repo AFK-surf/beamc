@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.WalkPrefix
+import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.CertCheck.ApplyGcSpec
 
 /-!
@@ -1336,17 +1337,20 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-    · generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
+    · subst hb
+      generalize hr : (((opt_verify.VALID, none), ar2, st2, ps1, cur2) :
           (Std.U8 × Option opt_verify.seg.SegEnd) × BeamcCore.Opt.ssa_sym.sym.Arena ×
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
+      peel_bind h as st1' with hrec
+      obtain ⟨cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as b1
-      have fin : ar2 = ar3 → st2 = st1 → KS P (ar, st) (ar2, st2) := by
+      have fin : ar2 = ar3 → st2 = { st1 with ctx_slots := cs } → KS P (ar, st) (ar2, st2) := by
         rintro rfl rfl
         exact ks_trans (ks_same (BeamcProofs.CertCheck.CutWalk.tgt_event_loop1_grow (st := st) hl) rfl rfl)
-          (ks_finishBarrier P R hW hf)
+          (ks_trans (ks_finishBarrier P R hW hf) ⟨⟨List.prefix_refl _, id⟩, fun _ h => h, rfl⟩)
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩

@@ -74,9 +74,9 @@ theorem guardAhead_of_boot {cert : MachRel.Cert}
 
 /-! ## The heap register's bound (`CUT-HEAP-BUMP`) -/
 
-/-- **The heap register after a local step** (register `hr`; r13 on x86-64): kept, or between
-`youngLo` and the `ctx` heap limit. The first hop's `HeapStep` (`Sim/MachToIsa/X86FirstHop.lean`, #1992) is this at
-`hr = 13`. -/
+/-- **The heap register after a local step** (register `hr`; r13 on x86-64): kept, or advanced
+monotonically at or below the `ctx` heap limit. The first hop's `HeapStep` (`Sim/MachToIsa/X86FirstHop.lean`, #1992)
+is this at `hr = 13`. -/
 def HeapStepAt (abi : MachEv.Abi) (hr : Nat) (ms : MachEv.State World) (m' : MState) : Prop :=
   m'.regs hr = ms.m.regs hr ∨
     (ms.proc.youngLo.toNat ≤ (m'.regs hr).toNat ∧

@@ -371,9 +371,10 @@ theorem homes_ncbar (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat �
       s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
     ∀ r ∈ Arch.x86.csrs, homeCsr Arch.x86 P s r = eC r := by
   obtain ⟨vals, ar1, res, terms, -, l1, -, hf, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨st1, hf, cs, rfl⟩ := hf
   have g1 : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar1, st) := ⟨l1.1, l1.2.1⟩
   have g2 := BeamcProofs.CertCheck.CutWalk.finishBarrier_grow gcG.2 hf
-  have fa1 : Facts ar1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (ar2, st2)) g2 fa2
+  have fa1 : Facts ar1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (ar2, st1)) g2 fa2
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar1, st)) g1 fa1
   have hP : BeamcProofs.CertCheck.Walk.FrameStable (CutEnvV X eC pin ma Zn npin y psT) :=
     BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _
@@ -869,6 +870,7 @@ theorem tgt_event_bar_len {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
+    obtain ⟨st1', -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨L, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨v13, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -940,7 +942,7 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
     (hreg : X.abi.heap_reg ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE)
@@ -1723,7 +1725,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
         have al8 := hm.al8
         have hnoctx : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-            (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+            ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
         have memOpen : (P.ma g k0 pi ar0 w0).Opens st2.epoch.val (R.T.st k'.1).m.mem
             (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
           obtain ⟨h1, h2, -⟩ := epo trav' hA ht' hT1 hy' rfl (by
@@ -1787,8 +1789,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               alloc_heap := fun _ _ _ _ h => h.elim }
           have zin' : BeamcProofs.CertCheck.ZonesIn.ZonesIn (P.X g).mabi (R.T.st k'.1) Zn' := by
             rw [F.mabi]
-            refine ⟨?_, ?_, (R.T.st k'.1).proc.youngLo.toNat, le_rfl,
-              M'.sep.2.2.2.1.trans M'.sep.1, fun _ _ h => h.elim⟩
+            refine ⟨?_, ?_, ⟨(R.T.st k'.1).proc.youngLo.toNat, le_rfl,
+              M'.sep.2.2.2.1.trans M'.sep.1, fun _ _ h => h.elim⟩,
+              fun _ _ h => h.elim⟩
             · show Zn.stack = _
               rw [zi.stack]; funext a w
               simp only [BeamcProofs.CertCheck.ZonesOf.stackZ, hlo_eq, htop_eq]
@@ -1808,7 +1811,17 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               (CutEnvV (P.X g) eC pin (P.ma g k0 pi ar0 w0) Zn npin y' psT)
               a (alloc.vec.Vec.deref args0) ar st Zn Zn' := by
             rw [seenA, seenV]
-            refine ⟨zin', rfl, rfl, fun _ _ h => .inl h, fun ad x hx => .inr ⟨rfl, x, by rwa [eA, eP] at hx⟩,
+            refine ⟨zin', rfl, rfl, fun _ _ h => .inl h,
+              (fun a w h => by
+                obtain ⟨hw, h1, h2, ht⟩ := zi.cursor a w h
+                have hlim : (R.T.st k.1).proc.youngLo.toNat ≤ a ∧ a < (MachEv.ctxWord abiReal (R.T.st k.1) .heapLimit).toNat := by
+                  rw [F.mabi] at h2
+                  exact ⟨h1, by omega⟩
+                have hf := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).sep.2.2.2.2.2 a hlim.1 hlim.2
+                have htr := ht a (Nat.le_refl _) (by omega)
+                rw [hf] at htr
+                cases htr),
+              fun ad x hx => .inr ⟨rfl, x, by rwa [eA, eP] at hx⟩,
               ?_, ?_, ?_⟩
             · rw [eA, eP]
               exact sat.viewLe_of_nc coll fun _ => hereS.extra
@@ -2224,7 +2237,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
   have hm := memHere_run b n hin (so.mem n hin)
   have al8 : ((τ.st n).m.regs P.arch.heapReg).toNat % 8 = 0 := hm.al8
   have hnc : ∀ a, (τ.st n).proc.youngLo.toNat ≤ a → a + 8 ≤ ((τ.st n).m.regs P.arch.heapReg).toNat →
-      (τ.st n).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (τ.st n).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g body.1
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := body
   obtain ⟨_, _, _, -, -, ⟨hctx, -⟩, -, -, -, tp⟩ := id hb

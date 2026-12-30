@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.AliveOpen
+import BeamcProofs.CertCheck.BarNcState
 import BeamcProofs.CertCheck.ClobEff
 import BeamcProofs.CertCheck.GcTgtWalk
 import BeamcProofs.CertCheck.SegprodGcSiteDispatch
@@ -210,6 +211,7 @@ structure GcAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (pin : EntryPin) (
   frame : X.prog.frameSize X.func = W.mf.frame_size.val
   noSave : W.mf.frame_size = 0#u32 → X.prog.saved Arch.x86 X.func = []
   ri : W.p0.ri.sp.val = Arch.x86.spReg ∧ W.p0.ri.ctx.val = Arch.x86.ctxReg
+  sep0 : MachEv.Separated X.arch X.mabi σt
   sep : MachEv.Separated X.arch X.mabi σt'
   osep : MachEv.OffSeparated X.mabi X.prog σt'
   omem : MachEv.OffInMem X.prog σt'
@@ -532,6 +534,40 @@ theorem GcAt.homes_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar 
   exact H.homes_unentered (H.sp_at (fun t => by have h := t.1; rw [hr] at h; cases h)
     (fun _ _ h => by cases hop.symm.trans h) (by rw [hop]; exact id)) h0 _ fa tab eC npin
 
+/-- No `RG_CURSOR` region exists when `MachEv.Separated` excludes `ctxAddrs` on `[youngLo, heapLimit)`. -/
+theorem cursor_false_of_sep {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {σ : MachEv.State W}
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st1 st3 : certcheck_mach.MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (coh : Coh Zn R ar1 st1 E ρ φ) (hz : ZonesIn abi σ Zn) (sep : MachEv.Separated arch abi σ)
+    {b : U32} {k : I64} {w : U8} (hw : 0 < w.val)
+    (hcr : certcheck_mach.cursor_region_of st3 b k w = ok certcheck_mach.RG_CURSOR)
+    (hb : b ∈ st1.ctx_slots.val) : False := by
+  have ⟨hw8, hk⟩ : w = 8#u8 ∧ certcheck_mach.cursor_offset_ok k = ok true := by
+    unfold certcheck_mach.cursor_region_of at hcr
+    split at hcr
+    · rename_i hw8
+      obtain ⟨b1, -, hcr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcr
+      split at hcr
+      · obtain ⟨b2, hb2, hcr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcr
+        split at hcr
+        · rename_i ht
+          exact ⟨hw8, by simpa [ht] using hb2⟩
+        · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+      · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+    · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+  have hcr1 : certcheck_mach.cursor_region_of st1 b k w = ok certcheck_mach.RG_CURSOR := by
+    unfold certcheck_mach.cursor_region_of
+    rw [if_pos hw8]
+    have hc : certcheck_mach.contains (alloc.vec.Vec.deref st1.ctx_slots) b = ok true :=
+      BeamcProofs.CertCheck.BarNcState.contains_of_mem (by simpa [BeamcProofs.Ssa.deref_val] using hb)
+    simp [hc, hk]
+  have hzc := (coh.region.cursor b k w hw hcr1).2
+  obtain ⟨-, h1, h2, ht⟩ := hz.cursor _ _ hzc
+  have hf := sep.2.2.2.2.2 _ h1 (by omega)
+  have htr := ht _ (Nat.le_refl _) (by omega)
+  rw [hf] at htr
+  cases htr
+
 set_option maxHeartbeats 1000000 in
 /-- **The site of an inline `CallRt Yield | GcAlloc`**, from its row at the call's op. -/
 theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st st2 cur cur2 k a cl sp rm ro ke)
@@ -567,7 +603,7 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     rw [hfn]
     exact mfIn
   intro Zn vn npin vo hz
-  obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl) sep H.osep
+  obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl rfl) sep H.osep
     sep.2.2.2.1 sep.1
   have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
@@ -592,14 +628,17 @@ theorem site_callRt (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 
     (BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc
       (by have h := (applyGc_at H.iter H.step.at_ H.kind).1; rw [ek] at h; exact h) out srt)
     (H.opens out (nf vn npin vo) ub s8 fun q x h => (zone q x h).2) zst zct rfl
-  exact BeamcProofs.CertCheck.HeapZoneOf.heapZone_collect (R' := Reads.ofState σt'.m) sat hc hres hws xg out s8 tree
-    fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
-    (fun r h => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_reg_loc_in mf' hat nn hl hall noNone' r h, rfl,
-      rfl⟩)
-    (fun E ρ φ coh hP ad w hm => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_slot_evalC mf' hat nn hl
-      (hall _ hm) fa1.1 (gA.trans p01) noA fa1.2.2.2.1 coh.pv (Reads.ofState (movePc σt cl.pos.val).m)
-      (pinSp E ρ φ coh hP), rfl, rfl⟩)
-    zone tagV sizeV rfl
+  exact fun E ρ φ coh hP evn cv le g gImm gRoots =>
+    ⟨BeamcProofs.CertCheck.HeapZoneOf.heapZone_collect (R' := Reads.ofState σt'.m) sat hc hres hws xg out s8 tree
+      fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
+      (fun r h => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_reg_loc_in mf' hat nn hl hall noNone' r h, rfl,
+        rfl⟩)
+      (fun E ρ φ coh hP ad w hm => ⟨_, BeamcProofs.CertCheck.SegprodGcInline.rootOf_slot_evalC mf' hat nn hl
+        (hall _ hm) fa1.1 (gA.trans p01) noA fa1.2.2.2.1 coh.pv (Reads.ofState (movePc σt cl.pos.val).m)
+        (pinSp E ρ φ coh hP), rfl, rfl⟩)
+      zone tagV sizeV rfl E ρ φ coh hP evn cv le g gImm gRoots,
+     fun b k w hw hcr hb _ =>
+      (cursor_false_of_sep coh hz H.sep0 hw hcr hb).elim⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **The site of an inline `GrowStack`**: its row moves nothing, and keeps the argument registers, its roots. -/
@@ -642,7 +681,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     simp only [hres] at h
     exact ⟨h.1.2.1, h.1.2.2.2.1, h.1.2.2.2.2⟩
   intro Zn vn npin vo hz
-  obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl) sep H.osep
+  obtain ⟨hz', zst, zct⟩ := zonesIn_collect_row (Zn := Zn) sat (hz.congr rfl rfl rfl rfl rfl rfl) sep H.osep
     sep.2.2.2.1 sep.1
   have zone := BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep H.osep sep.2.2.2.1 sep.1 (Nat.le_refl _)
   refine ⟨_, hz', fun saved ar1 st1 ar3 st3 out tl ub =>
@@ -661,8 +700,11 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
       exact .inl h
   have hm := H.homes_grow hop (Zn := Zn) fa1 tab eC npin
   exact BeamcProofs.CertCheck.SegprodGcSite.gcSite_keep sat hc hres hws xg hroots hargs
-    (BeamcProofs.CertCheck.HeapZoneOf.heapZone_keep sat hc hres hws xg hroots hargs out fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
-      zone tagV sizeV)
+    (fun E ρ φ coh hP evn cv le =>
+      ⟨BeamcProofs.CertCheck.HeapZoneOf.heapZone_keep sat hc hres hws xg hroots hargs out fa3.2.2.1 fa3.2.2.2.1 fa3.1 tl
+        zone tagV sizeV E ρ φ coh hP evn cv le,
+       fun b k w hw hcr hb _ =>
+        (cursor_false_of_sep coh hz H.sep0 hw hcr hb).elim⟩)
     (BeamcProofs.CertCheck.CsrSiteMach.savedKeep_of_keep sat hc hres hws xg savedOk)
     (BeamcProofs.CertCheck.CsrSiteMach.csrSite_homeCsr hm hfn2 hspS (fun h => hent.trans h)
       (fun h => .inl (hent.symm.trans h)) savedOk)

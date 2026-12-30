@@ -87,7 +87,7 @@ walk's invariant holds: the walk's current call `cl`, and the values the paired 
 theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
     (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .MakeFun k0)) :
     ∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (o : mach_verify.segprod.Op),
       s.func = g ∧ (P.W g).C ci m = some cl ∧ cl.op = .CallRt .MakeFun k0 ∧ s.m.pc = cl.pos.val ∧ cl.r = .Ok o ∧
@@ -218,7 +218,7 @@ theorem rtPre_makeFun {P : WProg World} {s0 : MachEv.State World} {σ0 : State W
       (memHere_run b n hin (so.mem n hin)).al8
       (by
         have hm := memHere_run b n hin (so.mem n hin)
-        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
+        exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) hop
   obtain ⟨f, n1, target, M⟩ := MF g body.1 ci m cl hC k o hcop hr
   obtain ⟨vs, hv⟩ := vals M
   -- the registers

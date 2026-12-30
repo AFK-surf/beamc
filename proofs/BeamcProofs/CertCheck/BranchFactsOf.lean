@@ -196,9 +196,9 @@ theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
       · exact (new E ρ hc.pv lt hE pn evn cv2 b hb old).2
     obtain ⟨x, hr, ho⟩ := held
     exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hr ho h
-  · intro b k w
+  · intro b k w hw hcur
     have hce : certcheck_mach.cursor_region_of st2 b k w = certcheck_mach.cursor_region_of st1 b k w := by
       unfold certcheck_mach.cursor_region_of; rw [est]
-    rw [hce]; exact hc.region.no_cursor b k w
+    rw [hce] at hcur; exact hc.region.cursor b k w hw hcur
 
 end BeamcProofs.CertCheck.BranchFactsOf

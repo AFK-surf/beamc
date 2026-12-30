@@ -197,7 +197,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have cbV : CallContract.CallBack P.arch abiReal P.prog row (movePc (R.T.st k.1) cl.pos.val)
       (movePc (R.T.st kr) (cl.pos.val + 1)) :=
     CallTrans.callBack_trans S.ret.row (t := movePc (R.T.st k.1) cl.pos.val) (b := t3) (c := R.T.st kr) ent top cb1
@@ -409,7 +409,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   -- the resolver's check and the `CallInd`
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
@@ -1266,7 +1266,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false :=
+    fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have key1 : P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1 = kkey.bv := by
     have h' := GuardPreRun.arg1_run (σ := R.T.st) (ev := R.T.ev) (n := j0) (g := g)
       (fun q hq => R.T.step q (hinj0.le (by omega)))
@@ -1359,6 +1360,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
           mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
           mach_verify.segprod.B_BIFCMP
         simp,
+        .inl (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide),
         ⟨cl.pA, rets_cl, arc_cl, ard_cl, cl.arA, hri_eq, by rwa [← hws_eq], hcr_cl, gF'⟩, noNone, UScalar.cast .U32 r0,
         (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1', ?_⟩
       have h := BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc_cl
@@ -2282,6 +2284,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
             mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
             mach_verify.segprod.B_BIFCMP
           simp,
+          .inl (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide),
           ⟨p2, rets_cl, arc_cl, ard_cl, cl.arA, by rw [hpA2_eq, hri_eq], by rwa [← hws_eq2], hcr_cl, gF2⟩, noNone2, UScalar.cast .U32 r0,
           (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1', ?_⟩
         have h := BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc_cl

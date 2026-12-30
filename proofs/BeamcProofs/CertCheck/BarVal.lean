@@ -183,7 +183,7 @@ theorem heapTop_at {X : CutCtx World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     BeamcProofs.CertCheck.MovedWords.HeapTop (Reads.ofState σt.m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) Zn σt.proc.youngLo.toNat ar st := by
   obtain ⟨-, hH, hhr⟩ := k
@@ -197,7 +197,12 @@ theorem heapTop_at {X : CutCtx World} {σt : BeamcProofs.Sim.MachEv.State World}
     obtain ⟨-, h4, h5⟩ := h3 a w hz
     exact ⟨h1.trans h4, lt_of_le_of_lt h5 (BitVec.isLt _)⟩
   · rw [e hn] at h2
-    simp only [BeamcProofs.Sim.MachEv.heapView, hnc a h1 h2, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
+    have hany : (List.range 8).any (fun i => σt.proc.ctxAddrs (a + i)) = false := by
+      rw [List.any_eq_false]
+      intro i hi
+      rw [List.mem_range] at hi
+      rw [hnc a h1 h2 (a + i) (by omega) (by omega)]; decide
+    simp only [BeamcProofs.Sim.MachEv.heapView, hany, Bool.false_eq_true, ↓reduceIte, h1, h2, and_self]
     rfl
 
 /-- **The names at a stop** (`MovedInv`, from the walk state before it), at an arena of the src walk. -/
