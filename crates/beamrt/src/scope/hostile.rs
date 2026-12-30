@@ -1011,7 +1011,7 @@ fn is_little(term: Eterm) -> bool {
 /// has not failed by then.
 fn counted(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> (i64, bool) {
     let island = h.process().scope.island();
-    let later = || island.unpolled.load(Ordering::Relaxed) as i64;
+    let later = || (island.untold.load(Ordering::Relaxed) / crate::scope::WORD) as i64;
     let before = later();
     h.process().ctx.reds_left = 4000;
     let fails = bif::call_entry(h.process(), entry, args).is_err_and(|e| !e.is_trap());

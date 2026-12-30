@@ -1883,7 +1883,10 @@ impl Table {
                 }
                 Store::Ordered(m) => {
                     let mut keys = keys;
-                    keys.sort_by(|a, b| heap::compare(*a, *b));
+                    if !crate::term::sort_terms(&mut keys, |a, b| heap::compare(*a, *b)) {
+                        // The scope ends.
+                        keys.clear();
+                    }
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     let m = m.read().unwrap_or_else(|e| e.into_inner());
                     for k in keys {
@@ -1928,7 +1931,10 @@ impl Table {
             Store::Ordered(m) => {
                 let m = m.read().unwrap_or_else(|e| e.into_inner());
                 if let Some(mut keys) = spec.bound_keys(self.opts.keypos) {
-                    keys.sort_by(|a, b| heap::compare(*b, *a));
+                    if !crate::term::sort_terms(&mut keys, |a, b| heap::compare(*b, *a)) {
+                        // The scope ends.
+                        keys.clear();
+                    }
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     for k in keys {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
@@ -1996,7 +2002,10 @@ impl Table {
     pub(crate) fn scan_cursor(&self, spec: Option<&MatchSpec>, reverse: bool) -> ScanCursor {
         if let Some(mut keys) = spec.and_then(|spec| spec.bound_keys(self.opts.keypos)) {
             if matches!(self.store, Store::Ordered(_)) {
-                keys.sort_by(|a, b| heap::compare(*a, *b));
+                if !crate::term::sort_terms(&mut keys, |a, b| heap::compare(*a, *b)) {
+                    // The scope ends.
+                    keys.clear();
+                }
                 keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                 if reverse {
                     keys.reverse();

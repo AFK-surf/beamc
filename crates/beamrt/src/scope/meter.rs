@@ -13,11 +13,34 @@ use super::{confined, ScopeRef};
 use crate::term::Eterm;
 use std::sync::atomic::Ordering;
 
+/// What a word of a term counts for in a [`Walk`]: the bytes compared or hashed in the time of one word. So
+/// all that is gone through is counted without a remainder.
+pub(crate) const WORD: u64 = 64;
+
 pub(crate) trait Walk {
+    /// Whether to go on.
+    fn more(&self) -> bool;
+    /// Something was gone through that counts for `size` of the term and took `time` ([`WORD`]).
+    fn took(&mut self, size: u64, time: u64);
+
+    /// `bits` of a bitstring were gone through, a byte at a time or more, or a word at a time where they
+    /// begin within a byte.
+    #[inline]
+    fn took_bits(&mut self, bits: u64, by_the_byte: bool) {
+        self.took(bits / 8, if by_the_byte { bits / 8 } else { bits });
+    }
     /// Goes through `words` more words; whether to go on.
-    fn words(&mut self, words: usize) -> bool;
+    #[inline]
+    fn words(&mut self, words: usize) -> bool {
+        let much = (words as u64).saturating_mul(WORD);
+        self.took(much, much);
+        self.more()
+    }
     /// Goes through the object `term` points to; whether to go on.
-    fn object(&mut self, term: Eterm) -> bool;
+    #[inline]
+    fn object(&mut self, term: Eterm) -> bool {
+        self.words(object_words(term))
+    }
 }
 
 /// Goes through anything: the root scope.
@@ -25,9 +48,11 @@ pub(crate) struct Free;
 
 impl Walk for Free {
     #[inline(always)]
-    fn words(&mut self, _: usize) -> bool {
+    fn more(&self) -> bool {
         true
     }
+    #[inline(always)]
+    fn took(&mut self, _: u64, _: u64) {}
     #[inline(always)]
     fn object(&mut self, _: Eterm) -> bool {
         true
@@ -37,24 +62,27 @@ impl Walk for Free {
 /// Goes through what fits in the scope's memory.
 pub(crate) struct Meter {
     scope: ScopeRef,
-    left: usize,
-    /// Words gone through since the last [`Meter::poll`], in this walk and those before.
-    unpolled: usize,
+    left: u64,
+    /// The time that this walk took since it told the scope the last time.
+    untold: u64,
+    more: bool,
 }
 
-const POLL_WORDS: usize = 1 << 14;
+/// A walk tells its scope of so much time.
+const POLL: u64 = WORD << 14;
+/// Of a long bitstring so much is compared, hashed or copied between two looks at whether to go on.
+pub(crate) const STRETCH_BITS: u64 = 8 * POLL;
 /// How many times what fits in the scope's memory one call of a builtin may go through.
 const TIMES_ALL: usize = 8;
 /// Objects of more words, where they are gone through without a [`Walk`], are given to [`pass`].
 pub(crate) const WIDE: usize = 256;
 /// The same for bytes compared or hashed.
-pub(crate) const WIDE_BYTES: usize = WIDE * BYTES_PER_WORD;
+pub(crate) const WIDE_BYTES: usize = WIDE * WORD as usize;
 /// See [`crowd`]. Tables are at most half full, where not one in 2^100 places is this crowded.
 pub(crate) const CROWD: usize = 1024;
 /// Words that take as long as a reduction should.
 const WORDS_PER_RED: usize = 64;
-/// Bytes compared or hashed in the time of one word.
-const BYTES_PER_WORD: usize = 64;
+const PER_RED: u64 = WORDS_PER_RED as u64 * WORD;
 
 pub(super) fn pass_metered(words: usize) -> bool {
     Meter::new().words(words)
@@ -91,7 +119,7 @@ pub(crate) fn crowd(keys: usize) {
 #[cold]
 #[inline(never)]
 pub(crate) fn pass_bytes(bytes: usize) -> bool {
-    pass(bytes / BYTES_PER_WORD)
+    pass(bytes / WORD as usize)
 }
 
 /// Whether the scope has room for `bytes` more, which a builtin is about to take all at once. If
@@ -110,31 +138,45 @@ pub(crate) fn has_room(bytes: usize) -> bool {
 impl Meter {
     /// The bound on a walk that starts now in the current scope.
     pub(crate) fn new() -> Self {
+        Self::having_gone(0)
+    }
+
+    /// The same for one that has gone through `much` already.
+    pub(crate) fn having_gone(much: u64) -> Self {
         let scope = super::current();
         // The program's constants count for no scope, and any may be compared. What is refused
         // once is refused again.
-        let bytes = if scope.is_ending() { 0 } else { scope.account().limit().saturating_add(crate::heap::literal_bytes()) };
-        Self { scope, left: bytes / size_of::<u64>(), unpolled: scope.island().unpolled.load(Ordering::Relaxed) }
+        let more = !scope.is_ending();
+        let bytes = if more { scope.account().limit().saturating_add(crate::heap::literal_bytes()) } else { 0 };
+        let mut meter = Self { scope, left: (bytes as u64).saturating_mul(WORD / size_of::<u64>() as u64), untold: 0, more };
+        meter.took(much, much);
+        meter
     }
 
+    /// Charges what was gone through, with what walks too short to be charged for did before.
     #[cold]
     #[inline(never)]
-    fn poll(&mut self) -> bool {
-        let reds = std::mem::take(&mut self.unpolled) / WORDS_PER_RED;
-        let all = self.scope.account().limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
-        let most = (TIMES_ALL * (all / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
-        if crate::account::charge_running(reds as i64) < -(most as i64) {
-            return self.refuse();
+    fn tell(&mut self) {
+        let untold = &self.scope.island().untold;
+        let much = std::mem::take(&mut self.untold);
+        if untold.fetch_add(much, Ordering::Relaxed) + much >= POLL {
+            let much = untold.swap(0, Ordering::Relaxed);
+            untold.fetch_add(much % PER_RED, Ordering::Relaxed);
+            let reds = (much / PER_RED) as i64;
+            let all = self.scope.account().limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
+            let most = (TIMES_ALL * (all / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
+            if crate::account::charge_running(reds) < -(most as i64) {
+                return self.refuse();
+            }
         }
-        !self.scope.is_ending()
+        self.more &= !self.scope.is_ending();
     }
 
     #[cold]
     #[inline(never)]
-    fn refuse(&mut self) -> bool {
-        self.left = 0;
+    fn refuse(&mut self) {
+        (self.left, self.more) = (0, false);
         self.scope.account().line().pass_limit();
-        false
     }
 
     /// Goes through all of `terms`, so that a walk of each that follows is within the bound:
@@ -165,23 +207,28 @@ pub(crate) fn admit(mut terms: impl Iterator<Item = Eterm>) -> bool {
 
 impl Drop for Meter {
     fn drop(&mut self) {
-        self.scope.island().unpolled.store(self.unpolled, Ordering::Relaxed);
+        if self.untold != 0 {
+            self.tell();
+        }
     }
 }
 
 impl Walk for Meter {
     #[inline]
-    fn words(&mut self, words: usize) -> bool {
-        if words > self.left {
-            return self.refuse();
-        }
-        self.left -= words;
-        self.unpolled += words;
-        self.unpolled < POLL_WORDS || self.poll()
+    fn more(&self) -> bool {
+        self.more
     }
 
-    fn object(&mut self, term: Eterm) -> bool {
-        self.words(object_words(term))
+    #[inline]
+    fn took(&mut self, size: u64, time: u64) {
+        if size > self.left {
+            return self.refuse();
+        }
+        self.left -= size;
+        self.untold = self.untold.saturating_add(time);
+        if self.untold >= POLL {
+            self.tell();
+        }
     }
 }
 
@@ -191,7 +238,7 @@ fn object_words(term: Eterm) -> usize {
         2
     } else if term.is_boxed() {
         let size = if term.is_bitstring() {
-            crate::binary::parts(term).2 as usize / (8 * BYTES_PER_WORD)
+            crate::binary::parts(term).2 as usize / (8 * WORD as usize)
         } else if term.is_map() {
             2 * crate::map::size(term)
         } else {
@@ -204,7 +251,7 @@ fn object_words(term: Eterm) -> usize {
 }
 
 /// Charges for a look at `key` in a table, before that, for a builtin that has any number of them. In a scope the
-/// look is charged as it goes ([`Meter::poll`]). It is worth no more than the rest of the turn.
+/// look is charged as it goes ([`Meter::tell`]). It is worth no more than the rest of the turn.
 #[inline]
 pub(crate) fn charge_look(p: &mut crate::process::Process, key: Eterm) {
     if !key.is_immed() && confined().is_none() {
@@ -217,13 +264,34 @@ pub(crate) fn charge_look(p: &mut crate::process::Process, key: Eterm) {
 pub(crate) struct Few<'a>(pub &'a mut usize);
 
 impl Walk for Few<'_> {
-    fn words(&mut self, words: usize) -> bool {
-        *self.0 = self.0.saturating_sub(words);
+    #[inline]
+    fn more(&self) -> bool {
         *self.0 != 0
     }
 
-    fn object(&mut self, term: Eterm) -> bool {
-        self.words(object_words(term))
+    #[inline]
+    fn took(&mut self, _: u64, time: u64) {
+        *self.0 = self.0.saturating_sub(time.div_ceil(WORD) as usize);
+    }
+}
+
+/// Goes through so much before it stops, and counts all.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Counted {
+    pub(crate) left: u64,
+    /// The size and the time.
+    pub(crate) all: [u64; 2],
+}
+
+#[cfg(test)]
+impl Walk for Counted {
+    fn more(&self) -> bool {
+        self.left != 0
+    }
+    fn took(&mut self, size: u64, time: u64) {
+        self.left = self.left.saturating_sub(time);
+        self.all = [self.all[0] + size, self.all[1] + time];
     }
 }
 
@@ -355,6 +423,135 @@ mod tests {
             assert_eq!(outcome, "memory_exceeded", "way {i}");
             assert!(begun.elapsed() < Duration::from_secs(10), "way {i}");
         }
+    }
+
+    /// The scope is asked again in the midst of a long binary, not only before it.
+    #[test]
+    fn a_long_binary_is_gone_through_no_further_than_the_scope_goes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const STRETCH: usize = super::STRETCH_BITS as usize / 8;
+        let parts = std::sync::Arc::new(AtomicUsize::new(0));
+        // (If the end comes before the first stretch of one, it comes later in that of the other.)
+        for before in [0, 3] {
+            let parts = parts.clone();
+            let outcome = outcome(move |h| {
+                let binary = h.binary(&vec![b'a'; 8 * STRETCH]);
+                let all = term::hash_term(binary, 0);
+                assert!((0..before).all(|_| super::pass_bytes(STRETCH)));
+                let last = std::iter::repeat_with(|| term::hash_term(binary, 0)).find(|&hash| hash != all).unwrap();
+                assert!(super::super::current().is_ending());
+                // Of which nothing is read any more.
+                let nothing = term::hash_term(binary, 0);
+                assert_ne!(nothing, all);
+                parts.fetch_add((last != nothing) as usize, Ordering::Relaxed);
+                h.yield_now();
+            });
+            assert_eq!(outcome, "memory_exceeded");
+        }
+        assert_ne!(parts.load(Ordering::Relaxed), 0);
+    }
+
+    /// What a walk goes through counts once, however deep it is found and whatever has not been charged yet.
+    #[test]
+    fn what_is_gone_through_counts_once() {
+        use super::{PER_RED, POLL, WIDE, WIDE_BYTES, WORD};
+        use std::sync::atomic::Ordering;
+        const BYTES: usize = 40_000 * WORD as usize;
+        let outcome = outcome(|h| {
+            type Way<'a> = &'a dyn Fn(Eterm, Eterm);
+            let counted = |h: &mut Proc, before: u64, way: Way, [a, b]: [Eterm; 2]| {
+                let scope = super::super::current();
+                let island = scope.island();
+                island.untold.store(before, Ordering::Relaxed);
+                h.process().ctx.reds_left = 4000;
+                way(a, b);
+                let reds = 4000 - h.process().ctx.reds_left;
+                reds as u64 * PER_RED + island.untold.load(Ordering::Relaxed) - before
+            };
+            let hash = |a, _| assert_ne!(term::hash_term(a, 0), 1);
+            let equal = |a, b| assert!(term::eq_exact(a, b));
+            let order = |a, b| assert!(term::cmp(a, b).is_eq());
+            let ways: [Way; 3] = [&hash, &equal, &order];
+            let within: [fn(&mut Proc, Eterm) -> Eterm; 3] =
+                [|_, t| t, |h, t| h.tuple(&[Eterm::small(1), t]), |h, t| h.list(&[Eterm::small(1), t])];
+            for (i, wrap) in within.into_iter().enumerate() {
+                for (j, way) in ways.into_iter().enumerate() {
+                    let of = [0, 1, 63, 64, 65].map(|more| {
+                        let terms = [(); 2].map(|()| {
+                            let t = h.binary(&vec![b'a'; BYTES + more]);
+                            wrap(h, t)
+                        });
+                        let of = [0, 5000, POLL - 1].map(|before| counted(h, before, way, terms));
+                        assert_eq!(of, [of[0]; 3], "{i} {j}");
+                        of[0] - more as u64
+                    });
+                    assert_eq!(of, [of[0]; 5], "{i} {j}");
+                    assert!((BYTES as u64..BYTES as u64 + 10 * WORD).contains(&of[0]), "{i} {j}: {}", of[0]);
+                }
+            }
+            // Around where a binary becomes long, one or many of them, whole bytes or not.
+            for (off, long) in [(0, 8 * WIDE_BYTES as u64), (3, WIDE_BYTES as u64)] {
+                for bits in [long / 32, long - 8, long, long + 7, long + 8] {
+                    let backing = [(); 2].map(|()| h.binary(&vec![b'a'; WIDE_BYTES + 3]));
+                    let views = backing.map(|t| heap::make_sub_binary(h.process(), t, off, bits));
+                    for many in [1usize, 2, 39, 40, 255, 256, 257] {
+                        let each = if off == 0 { bits / 8 } else { bits };
+                        let tuples = views.map(|t| h.tuple(&vec![t; many]));
+                        let nested = tuples.map(|t| h.tuple(&[t; 3]));
+                        let lists = tuples.map(|t| h.list(&[t]));
+                        let maps = views.map(|t| {
+                            let pairs: Vec<_> = (0..32).map(|i| (Eterm::small(i), t)).collect();
+                            crate::map::from_pairs(h.process(), &pairs)
+                        });
+                        for (i, (terms, times)) in [(tuples, many), (nested, 3 * many), (lists, many), (maps, 32)].into_iter().enumerate() {
+                            for (j, way) in ways.into_iter().enumerate() {
+                                let all = counted(h, 0, way, terms);
+                                // What a quick look has settled is not known to the scope.
+                                let least = (times as u64 * each).saturating_sub(WIDE as u64 * WORD);
+                                let most = times as u64 * (each + 4 * WORD) + 200 * WORD;
+                                assert!((least..=most).contains(&all), "{off} {bits} {many} {i} {j}: {all} of {least}..{most}");
+                            }
+                        }
+                    }
+                }
+            }
+            // Tuples in a tuple, on both sides of what a quick look takes.
+            for n in [255, 256, 257] {
+                let deep = [(); 2].map(|()| {
+                    let inner = h.tuple(&vec![Eterm::small(1); n]);
+                    h.tuple(&vec![inner; n])
+                });
+                let all = (n * n) as u64 * WORD;
+                for (j, way) in ways.into_iter().enumerate() {
+                    let found = counted(h, 0, way, deep);
+                    assert!((all..all + (4 * n as u64 + 20) * WORD).contains(&found), "{n} {j}: {found} of {all}");
+                }
+            }
+            // What tells large terms apart early counts for little.
+            let numbers = |h: &mut Proc, first| {
+                let mut numbers = vec![Eterm::small(1); 100_000];
+                numbers[0] = Eterm::small(first);
+                h.tuple(&numbers)
+            };
+            let terms = [numbers(h, 1), numbers(h, 2)];
+            let found = counted(h, 0, &|a, b| assert!(term::cmp(a, b).is_lt()), terms);
+            assert!(found < 10 * WORD, "{found}");
+            // One question within another: the order of keys within that of the maps.
+            let maps = [(); 2].map(|()| {
+                let pairs: Vec<_> = (0..40)
+                    .map(|i| {
+                        let mut key = vec![Eterm::small(1); 1000];
+                        key.push(Eterm::small(i));
+                        (h.list(&key), Eterm::NIL)
+                    })
+                    .collect();
+                crate::map::from_pairs(h.process(), &pairs)
+            });
+            let found = counted(h, 0, &order, maps);
+            assert!(found >= 2 * 40 * 1000 * WORD, "{found}");
+            h.yield_now();
+        });
+        assert_eq!(outcome, "{returned,normal}");
     }
 
     /// A builtin that goes on in a scope that has just run out of memory may give up before it has

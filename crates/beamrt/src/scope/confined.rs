@@ -8,16 +8,18 @@ use crate::binary::BadArg;
 use crate::heap::{LiteralSnapshot, TermAlloc};
 use crate::process::Process;
 use crate::scheduler::BadDest;
-use crate::term::Eterm;
+use crate::term::{Comparison, Eterm, Hashing};
 use std::cmp;
 
 pub(crate) struct Confined {
     // How builtins go through terms, within the scope's memory ([`meter`]).
     pub(super) pass: fn(usize) -> bool,
     pub(super) admit: fn(&mut dyn Iterator<Item = Eterm>) -> bool,
-    /// For equality alone if the last argument says so.
-    pub(crate) compare: fn(Eterm, Eterm, bool, bool) -> cmp::Ordering,
-    pub(crate) hash: fn(Eterm, &'static [u64], u64, u64) -> u64,
+    /// Goes on with a comparison, or a hash, that has gone through so much, to its end or that of the scope.
+    pub(crate) compare: fn(&mut Comparison, u64) -> Option<cmp::Ordering>,
+    pub(crate) hash: fn(&mut Hashing, u64) -> Option<u64>,
+    /// The numbers below the first argument in the order the second says.
+    pub(crate) sorted: fn(usize, &dyn Fn(usize, usize) -> cmp::Ordering) -> Option<Vec<usize>>,
     pub(crate) size: fn(Eterm, &'static [u64], usize, &LiteralSnapshot) -> usize,
     pub(crate) stub: fn(Eterm, &mut dyn TermAlloc) -> Eterm,
     pub(crate) flatten: fn(Eterm, &mut Vec<u8>) -> Result<(), BadArg>,
@@ -45,6 +47,7 @@ pub(super) static CONFINED: Confined = Confined {
     admit: meter::admit_metered,
     compare: crate::term::compare_metered,
     hash: crate::term::hash_metered,
+    sorted: crate::term::merged_order,
     size: crate::heap::size_metered,
     stub: crate::heap::stub_of,
     flatten: crate::binary::flatten_metered,

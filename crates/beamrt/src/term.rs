@@ -32,8 +32,14 @@ use beamc_core::abi;
 use core::cmp::Ordering;
 use core::fmt;
 use core::mem::MaybeUninit;
-use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+
+mod compare;
+mod hash;
+
+pub(crate) use compare::{compare_metered, Comparison};
+use hash::finalize_hash;
+pub use hash::hash_term;
+pub(crate) use hash::{hash_metered, key_words, Hashing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -186,6 +192,9 @@ pub(crate) mod cmp_fast_layout {
     pub const SUB_BIN_ORIG_OFF: usize =
         SUB_BIN_ORIG * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
     pub const RC_BINARY_DATA_OFF: usize = RC_BINARY_DATA_OFFSET as usize;
+    /// The bits of a size in bits, as a fixnum, that are set where it is not a whole number of bytes or
+    /// more than a comparison goes through at once.
+    pub const LONG_OR_PART_BITS: i64 = -(8 * crate::scope::WIDE_BYTES as i64) | 7;
     #[cfg(target_arch = "x86_64")]
     pub const MATCH_CTX_BIT: u8 = MATCH_CTX_FLAG_BIT;
     #[cfg(target_arch = "aarch64")]
@@ -1073,7 +1082,7 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 /// Erlang total term order with `==` semantics for numbers (`1 == 1.0`).
 #[inline]
 pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
-    cmp_pair::<2>(a, b, false)
+    compare::order(a, b, false)
 }
 
 /// Sorts `entries` by key in the exact term order of map keys ([`cmp_exact`]), keeping
@@ -1086,8 +1095,74 @@ pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
 pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
     // A sort may end the instance when comparisons contradict each other: none may give up.
     if scope::admit(entries.iter().map(|entry| entry.0)) {
-        entries.sort_by(|a, b| cmp_exact(a.0, b.0));
+        sort_terms(entries, |a, b| cmp_exact(a.0, b.0));
     }
+}
+
+/// Sorts by an order of terms, keeping equal entries in their order; false if the scope ends before that is
+/// done. The standard sort may end the instance where answers contradict each other, as they do once a
+/// comparison gives up: what has a limit is put in order by merges, which take any answers.
+pub(crate) fn sort_terms<T: Copy>(entries: &mut [T], order: impl Fn(&T, &T) -> Ordering) -> bool {
+    let Some(confined) = scope::confined() else {
+        entries.sort_by(order);
+        return true;
+    };
+    let Some(sorted) = (confined.sorted)(entries.len(), &|a, b| order(&entries[a], &entries[b])) else {
+        return false;
+    };
+    // Each goes to its place along the cycle it is in.
+    let mut sorted = sorted;
+    for start in 0..sorted.len() {
+        let mut at = start;
+        while sorted[at] != start {
+            let from = std::mem::replace(&mut sorted[at], at);
+            entries.swap(at, from);
+            at = from;
+        }
+        sorted[at] = at;
+    }
+    true
+}
+
+/// The numbers below `n` in `order`, by merges; `None` if the scope ends.
+pub(crate) fn merged_order(n: usize, order: &dyn Fn(usize, usize) -> Ordering) -> Option<Vec<usize>> {
+    let scope = scope::current();
+    if !scope::has_room(2 * n * size_of::<usize>()) {
+        return None;
+    }
+    let (mut from, mut to): (Vec<_>, _) = ((0..n).collect(), Vec::with_capacity(n));
+    let mut width = 1;
+    while width < n {
+        if !scope::pass(n) {
+            return None;
+        }
+        for run in from.chunks(2 * width) {
+            let (mut a, mut b) = run.split_at(width.min(run.len()));
+            // What is in order already is gone through once.
+            if b.first().is_some_and(|&y| order(y, a[a.len() - 1]) != Ordering::Less) {
+                to.extend_from_slice(run);
+                continue;
+            }
+            while let (Some((&x, after_x)), Some((&y, after_y))) = (a.split_first(), b.split_first()) {
+                if scope.is_ending() {
+                    return None;
+                }
+                if order(y, x) == Ordering::Less {
+                    to.push(y);
+                    b = after_y;
+                } else {
+                    to.push(x);
+                    a = after_x;
+                }
+            }
+            to.extend_from_slice(a);
+            to.extend_from_slice(b);
+        }
+        core::mem::swap(&mut from, &mut to);
+        to.clear();
+        width *= 2;
+    }
+    (!scope.is_ending()).then_some(from)
 }
 
 #[derive(Clone, Copy)]
@@ -1116,61 +1191,7 @@ impl Ord for ExactKey {
 /// Total order used for map keys, including exact numeric types.
 #[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
-    cmp_pair::<2>(a, b, true)
-}
-
-/// Depth-bounded fast path for total term ordering (`2 -> 1 -> 0`) without setting up
-/// `CompareStack` or calling `Eterm::class()` on common ETS `ordered_set`, `gb_trees`,
-/// and flat-map keys (smalls, atoms, bitstrings, any-arity tuples, and 2-level nested tuples).
-/// Deeper or mixed-type terms delegate to iterative `cmp_impl::<false>`.
-#[inline(always)]
-fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
-    if a.0 == b.0 {
-        return Ordering::Equal;
-    }
-    if a.is_small() && b.is_small() {
-        return a.small_value().cmp(&b.small_value());
-    }
-    if a.is_atom() && b.is_atom() {
-        return cmp_atoms(a, b);
-    }
-    if a.is_boxed() && b.is_boxed() {
-        let (ha, hb) = (a.header(), b.header());
-        let ta = header_subtag(ha);
-        let tb = header_subtag(hb);
-        if ta == abi::HDR_TUPLE && tb == abi::HDR_TUPLE {
-            let arity_a = header_arity(ha);
-            let arity_b = header_arity(hb);
-            let ord = arity_a.cmp(&arity_b);
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            if DEPTH > 0 {
-                if arity_a > scope::WIDE && !scope::pass(arity_a) {
-                    return Ordering::Equal;
-                }
-                for index in 0..arity_a {
-                    let elem_ord = match DEPTH {
-                        2 => cmp_pair::<1>(a.word_term(index), b.word_term(index), exact),
-                        _ => cmp_pair::<0>(a.word_term(index), b.word_term(index), exact),
-                    };
-                    if elem_ord != Ordering::Equal {
-                        return elem_ord;
-                    }
-                }
-                return Ordering::Equal;
-            }
-        } else if matches!(
-            ta,
-            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
-        ) && matches!(
-            tb,
-            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
-        ) {
-            return crate::binary::cmp_bitstrings(a, b);
-        }
-    }
-    cmp_impl::<false>(a, b, exact)
+    compare::order(a, b, true)
 }
 
 /// `=:=`
@@ -1187,177 +1208,12 @@ pub fn eq_exact(a: Eterm, b: Eterm) -> bool {
 
 #[inline(never)]
 fn eq_exact_slow(a: Eterm, b: Eterm) -> bool {
-    eq_pair::<2>(a, b, true)
+    compare::equal(a, b, true)
 }
 
 /// `==`
 pub fn eq(a: Eterm, b: Eterm) -> bool {
-    eq_pair::<2>(a, b, false)
-}
-
-#[inline(always)]
-fn equal_tuple<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
-    for index in 0..arity {
-        if !eq_pair::<CHILD_DEPTH>(a.word_term(index), b.word_term(index), exact) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Fast path for flat-map equality without setting up `CompareStack`.
-/// Bounded to compile-time `CHILD_DEPTH`: deeper nested structures delegate to `equal_compound`.
-fn equal_flat_map<const CHILD_DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
-    let (Some((ka, va)), Some((kb, vb))) = (crate::map::flat_parts(a), crate::map::flat_parts(b))
-    else {
-        return equal_compound(a, b, exact);
-    };
-    if ka.len() != kb.len() {
-        return false;
-    }
-    for (&xk, &yk) in ka.iter().zip(kb) {
-        if !eq_pair::<CHILD_DEPTH>(Eterm(xk), Eterm(yk), true) {
-            if crate::map::has_ordered_flat_parts(a) && crate::map::has_ordered_flat_parts(b) {
-                return false;
-            }
-            return equal_compound(a, b, exact);
-        }
-    }
-    for (&xv, &yv) in va.iter().zip(vb) {
-        if !eq_pair::<CHILD_DEPTH>(Eterm(xv), Eterm(yv), exact) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Strictly iterative fast path for cons spines without setting up `CompareStack`.
-/// Non-identical heads resolve through depth-bounded `eq_pair::<CHILD_DEPTH>` (handling
-/// binaries, numbers, atoms, and flat tuples inline); deeper nesting falls back to `equal_compound`.
-fn equal_list<const CHILD_DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool) -> bool {
-    if scope::confined().is_some() {
-        return equal_compound(a, b, exact);
-    }
-    while a.is_cons() && b.is_cons() {
-        if a == b {
-            return true;
-        }
-        let ha = a.head();
-        let hb = b.head();
-        if ha != hb && !eq_pair::<CHILD_DEPTH>(ha, hb, exact) {
-            return false;
-        }
-        a = a.tail();
-        b = b.tail();
-    }
-    if a == b {
-        return true;
-    }
-    eq_pair::<CHILD_DEPTH>(a, b, exact)
-}
-
-fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
-    cmp_impl::<true>(a, b, exact) == Ordering::Equal
-}
-
-/// Resolve equality without classifying both terms or setting up a structural walk.
-/// `DEPTH` is a compile-time recursion bound (2 -> 1 -> 0); at `DEPTH == 0`, compound
-/// containers delegate to iterative `equal_compound` (never unbounded OS-stack recursion).
-#[inline(always)]
-fn eq_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> bool {
-    if a == b {
-        return true;
-    }
-    if (a.0 ^ b.0) & abi::TAG_PRIMARY_MASK != 0 {
-        let (boxed, other) = if a.is_boxed() { (a, b) } else { (b, a) };
-        if !boxed.is_boxed() {
-            return false;
-        }
-        // Local and external encodings can denote the same pid or port.
-        if other.is_local_pid() {
-            return boxed.has_subtag(abi::HDR_EXT_PID)
-                && cmp_ident(a, b, TermClass::Pid) == Ordering::Equal;
-        }
-        if other.is_local_port() {
-            return boxed.has_subtag(abi::HDR_EXT_PORT)
-                && cmp_ident(a, b, TermClass::Port) == Ordering::Equal;
-        }
-        return !exact
-            && other.is_small()
-            && boxed.has_subtag(abi::HDR_FLOAT)
-            && cmp_numbers(a, b, false) == Ordering::Equal;
-    }
-    if a.is_immed() {
-        return false;
-    }
-    if !a.is_boxed() {
-        return match DEPTH {
-            2 => equal_list::<1>(a, b, exact),
-            1 => equal_list::<0>(a, b, exact),
-            _ => equal_compound(a, b, exact),
-        };
-    }
-
-    let (ha, hb) = (a.header(), b.header());
-    let ta = header_subtag(ha);
-    if ta == abi::HDR_TUPLE {
-        return ha == hb
-            && (header_arity(ha) <= scope::WIDE || scope::pass(header_arity(ha)))
-            && match DEPTH {
-                2 => equal_tuple::<1>(a, b, header_arity(ha), exact),
-                1 => equal_tuple::<0>(a, b, header_arity(ha), exact),
-                _ => equal_compound(a, b, exact),
-            };
-    }
-    let tb = header_subtag(hb);
-    let bitstring = |tag| {
-        matches!(
-            tag,
-            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
-        )
-    };
-    if bitstring(ta) {
-        return bitstring(tb) && crate::binary::eq_bitstrings(a, b);
-    }
-    if ta != tb {
-        let is_ref = |tag| {
-            matches!(
-                tag,
-                abi::HDR_REF | abi::HDR_EXT_REF | abi::HDR_RESOURCE_BIN
-            )
-        };
-        if is_ref(ta) && is_ref(tb) {
-            return cmp_ident(a, b, TermClass::Ref) == Ordering::Equal;
-        }
-        let is_integer = |tag| matches!(tag, abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
-        let numeric =
-            (ta == abi::HDR_FLOAT && is_integer(tb)) || (tb == abi::HDR_FLOAT && is_integer(ta));
-        return !exact && numeric && cmp_numbers(a, b, false) == Ordering::Equal;
-    }
-    match ta {
-        abi::HDR_FLOAT => {
-            let (x, y) = (a.float_value(), b.float_value());
-            if exact {
-                x.to_bits() == y.to_bits()
-            } else {
-                x == y || (x.is_nan() && y.is_nan() && x.to_bits() == y.to_bits())
-            }
-        }
-        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => {
-            ha == hb && (header_arity(ha) <= scope::WIDE || scope::pass(header_arity(ha))) && a.payload() == b.payload()
-        }
-        abi::HDR_REF if header_arity(ha) == 2 && header_arity(hb) == 2 => {
-            // The other payload word is alias routing state, independent of identity.
-            a.word(0) == b.word(0)
-        }
-        abi::HDR_REF => cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal,
-        abi::HDR_MAP => match DEPTH {
-            2 => equal_flat_map::<1>(a, b, exact),
-            1 => equal_flat_map::<0>(a, b, exact),
-            _ => equal_compound(a, b, exact),
-        },
-        _ => equal_compound(a, b, exact),
-    }
+    compare::equal(a, b, false)
 }
 
 /// Validates adjacent literal keys without entering the compound term walker.
@@ -1373,108 +1229,16 @@ pub(crate) fn simple_key_order(a: Eterm, b: Eterm) -> Option<Ordering> {
     match ca {
         TermClass::Number => Some(cmp_numbers(a, b, true)),
         TermClass::Atom => Some(cmp_atoms(a, b)),
+        // Of long ones it takes a comparison that can stop.
+        TermClass::Bitstring if crate::binary::bit_size(a).min(crate::binary::bit_size(b)) > 8 * scope::WIDE_BYTES as u64 => None,
         TermClass::Bitstring => Some(crate::binary::cmp_bitstrings(a, b)),
         _ => None,
     }
 }
 
-type MapOrders = HashMap<Eterm, Vec<(Eterm, Eterm)>>;
-
-/// A key's structure can contain maps that themselves need sorting. Compute
-/// those orders bottom-up so the sort comparator never starts another sort.
+/// Sorts the entries of a map by key in map order.
 pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
-    // As in `sort_pairs_by_key_exact`.
-    if !scope::admit(entries.iter().map(|entry| entry.0)) {
-        return;
-    }
-    let mut pending: Vec<_> = entries
-        .iter()
-        .filter(|(key, _)| key.is_boxed() || key.is_cons())
-        .map(|&(key, _)| (key, false))
-        .collect();
-    let mut visited = HashSet::new();
-    let mut orders = MapOrders::new();
-    while let Some((t, after_children)) = pending.pop() {
-        if after_children {
-            let mut nested = crate::map::entries(t);
-            sort_in_map_order(&mut nested, &orders);
-            orders.insert(t, nested);
-        } else if (t.is_boxed() || t.is_cons()) && visited.insert(t) {
-            if t.is_map() {
-                if !crate::map::has_ordered_flat_parts(t) {
-                    pending.push((t, true));
-                }
-                crate::map::for_each(t, &mut |key, value| {
-                    pending.extend([(key, false), (value, false)]);
-                });
-            } else {
-                crate::heap::for_each_child(t, |child| pending.push((child, false)));
-            }
-        }
-    }
-    sort_in_map_order(entries, &orders);
-}
-
-/// Sorts entries by key in map order, nested map keys ordered by `orders` (one instance of
-/// the standard sort for both of `sort_map_entries`' sorts).
-fn sort_in_map_order(entries: &mut [(Eterm, Eterm)], orders: &MapOrders) {
-    entries.sort_by(|a, b| cmp_walk::<false, _>(a.0, b.0, true, Some(orders), Free));
-}
-
-#[cold]
-fn entries_in_order(m: Eterm, orders: Option<&MapOrders>) -> Cow<'_, [(Eterm, Eterm)]> {
-    match orders {
-        Some(orders) => match orders.get(&m) {
-            Some(entries) => Cow::Borrowed(entries),
-            // A map absent from this cache is an already ordered flatmap.
-            None => Cow::Owned(crate::map::entries(m)),
-        },
-        None => Cow::Owned(crate::map::sorted_entries(m)),
-    }
-}
-
-/// Equality of two same-size maps by hash lookup, without sorting either side.
-/// Applies only when every key of `a` is an immediate, a bitstring or a number,
-/// so the lookup's key comparison never walks into a nested map (no OS-stack
-/// recursion through `cmp_impl`), and when `b` holds every key of `a`. Otherwise
-/// returns `false` and leaves `stack` alone for the ordered walk. On `true`, the
-/// key sets are equal and every value pair is pending on `stack`.
-fn push_map_values_by_key(
-    stack: &mut CompareStack,
-    a: Eterm,
-    b: Eterm,
-    exact: bool,
-) -> bool {
-    let entries = crate::map::entries(a);
-    if !entries
-        .iter()
-        .all(|&(key, _)| key.is_immed() || key.is_bitstring() || key.is_number())
-    {
-        return false;
-    }
-    let mut pairs = Vec::with_capacity(entries.len());
-    for &(key, value) in &entries {
-        let Some(other) = crate::map::get(b, key) else {
-            return false;
-        };
-        pairs.push((value, other));
-    }
-    for &(value, other) in pairs.iter().rev() {
-        stack.push_pair(value, other, exact);
-    }
-    true
-}
-
-#[derive(Clone, Copy)]
-enum CompareFrame {
-    Pair(Eterm, Eterm, bool),
-    FlatMap {
-        a: Eterm,
-        b: Eterm,
-        next: usize,
-        exact: bool,
-    },
-    TieBreak(Ordering),
+    sort_pairs_by_key_exact(entries);
 }
 
 /// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
@@ -1524,718 +1288,6 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
             Some(unsafe { self.inline[self.len].assume_init_read() })
         } else {
             None
-        }
-    }
-}
-
-type CompareStack = InlineStack<CompareFrame>;
-
-impl CompareStack {
-    #[inline]
-    fn push_pair(&mut self, a: Eterm, b: Eterm, exact: bool) {
-        if a != b {
-            self.push(CompareFrame::Pair(a, b, exact));
-        }
-    }
-
-    /// Compare the keys before the values, holding just one continuation per flatmap.
-    fn flat_map_pair(
-        &mut self,
-        a: Eterm,
-        b: Eterm,
-        mut next: usize,
-        exact: bool,
-    ) -> Option<(Eterm, Eterm, bool)> {
-        let (ka, va) = crate::map::flat_parts(a)?;
-        let (kb, vb) = crate::map::flat_parts(b)?;
-        let n = ka.len();
-        while next < 2 * n {
-            let is_key = next < n;
-            let (x, y) = if is_key {
-                (ka[next], kb[next])
-            } else {
-                (va[next - n], vb[next - n])
-            };
-            next += 1;
-            if x != y {
-                if next < 2 * n {
-                    self.push(CompareFrame::FlatMap { a, b, next, exact });
-                }
-                return Some((Eterm(x), Eterm(y), is_key || exact));
-            }
-        }
-        None
-    }
-}
-
-fn cmp_impl<const EQUALITY: bool>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
-    match scope::confined() {
-        None => cmp_walk::<EQUALITY, _>(a, b, exact, None, Free),
-        Some(confined) => (confined.compare)(a, b, exact, EQUALITY),
-    }
-}
-
-/// [`cmp_impl`] in a scope with a limit.
-pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool) -> Ordering {
-    if equality {
-        cmp_walk::<true, _>(a, b, exact, None, Meter::new())
-    } else {
-        cmp_walk::<false, _>(a, b, exact, None, Meter::new())
-    }
-}
-
-/// The result of a walk that gives up is [`Ordering::Equal`].
-fn cmp_walk<const EQUALITY: bool, W: Walk>(
-    a0: Eterm,
-    b0: Eterm,
-    exact0: bool,
-    orders: Option<&MapOrders>,
-    mut walk: W,
-) -> Ordering {
-    // Keep shallow comparisons off the allocator and spill when the pending work
-    // no longer fits. Neither nested terms nor wide terms use the OS call stack.
-    let mut stack = CompareStack::new();
-    let (mut a, mut b, mut exact) = (a0, b0, exact0);
-    loop {
-        if a != b {
-            if EQUALITY && a.is_immed() && b.is_immed() {
-                return Ordering::Less;
-            }
-            if !walk.object(a) {
-                return Ordering::Equal;
-            }
-            let ca = a.class();
-            let cb = b.class();
-            if ca != cb {
-                return ca.cmp(&cb);
-            }
-            match ca {
-                TermClass::Number => {
-                    let o = cmp_numbers(a, b, exact);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                TermClass::Atom => {
-                    let o = cmp_atoms(a, b);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                TermClass::Nil => {}
-                TermClass::Pid | TermClass::Port | TermClass::Ref => {
-                    let o = cmp_ident(a, b, ca);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                TermClass::Bitstring => {
-                    let o = if EQUALITY {
-                        if crate::binary::eq_bitstrings(a, b) {
-                            Ordering::Equal
-                        } else {
-                            Ordering::Less
-                        }
-                    } else {
-                        crate::binary::cmp_bitstrings(a, b)
-                    };
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                TermClass::Fun => {
-                    let ea = a.subtag() == abi::HDR_EXPORT;
-                    let eb = b.subtag() == abi::HDR_EXPORT;
-                    match (ea, eb) {
-                        (true, true) => {
-                            stack.push_pair(a.word_term(2), b.word_term(2), exact);
-                            stack.push_pair(a.word_term(1), b.word_term(1), exact);
-                            a = a.word_term(0);
-                            b = b.word_term(0);
-                            continue;
-                        }
-                        // OTP `erts/emulator/beam/utils.c`: local closures precede external funs.
-                        (true, false) => return Ordering::Greater,
-                        (false, true) => return Ordering::Less,
-                        (false, false) => {
-                            // OTP `erts/emulator/beam/utils.c`:
-                            // - non-exact (`cmp` / `==`): module -> old_index -> old_uniq -> num_free -> env
-                            // - exact (`cmp_exact` / `=:=`, map keys): env first, then 16B `uniq` / `arity` tie-break.
-                            let fa_ptr = a.word(0) as *const FunEntry;
-                            let fb_ptr = b.word(0) as *const FunEntry;
-                            let fa = unsafe { &*fa_ptr };
-                            let fb = unsafe { &*fb_ptr };
-                            let o = cmp_atoms(Eterm(fa.module), Eterm(fb.module))
-                                .then(fa.index.cmp(&fb.index))
-                                .then(fa.uniq.cmp(&fb.uniq))
-                                .then(a.arity().cmp(&b.arity()));
-                            if o != Ordering::Equal {
-                                return o;
-                            }
-                            let tie = if exact && fa_ptr != fb_ptr {
-                                crate::program::fun_entry_uniq16(fa)
-                                    .cmp(&crate::program::fun_entry_uniq16(fb))
-                                    .then(fa.arity.cmp(&fb.arity))
-                            } else {
-                                Ordering::Equal
-                            };
-                            if EQUALITY && tie != Ordering::Equal {
-                                return tie;
-                            }
-                            let n = a.arity();
-                            if n > 1 {
-                                if tie != Ordering::Equal {
-                                    stack.push(CompareFrame::TieBreak(tie));
-                                }
-                                for i in (2..n).rev() {
-                                    stack.push_pair(a.word_term(i), b.word_term(i), exact);
-                                }
-                                a = a.word_term(1);
-                                b = b.word_term(1);
-                                continue;
-                            }
-                            if tie != Ordering::Equal {
-                                return tie;
-                            }
-                        }
-                    }
-                }
-                TermClass::Map => {
-                    let sa = crate::map::size(a);
-                    let sb = crate::map::size(b);
-                    if sa != sb {
-                        return sa.cmp(&sb);
-                    }
-                    let same_flat_keys = EQUALITY
-                        && matches!((crate::map::flat_parts(a), crate::map::flat_parts(b)),
-                            (Some((ka, _)), Some((kb, _))) if ka == kb);
-                    if same_flat_keys
-                        || crate::map::has_ordered_flat_parts(a)
-                            && crate::map::has_ordered_flat_parts(b)
-                    {
-                        if let Some(pair) = stack.flat_map_pair(a, b, 0, exact) {
-                            (a, b, exact) = pair;
-                            continue;
-                        }
-                    } else if EQUALITY
-                        && sa > 0
-                        && push_map_values_by_key(&mut stack, a, b, exact)
-                    {
-                        // Equal sizes and every key of `a` found in `b`: equal key sets,
-                        // with each value pair now pending on the stack.
-                    } else if sa > 0 {
-                        let ea = entries_in_order(a, orders);
-                        let eb = entries_in_order(b, orders);
-                        // Values are compared after all keys (LIFO: push values first, then keys).
-                        for i in (0..sa).rev() {
-                            stack.push_pair(ea[i].1, eb[i].1, exact);
-                        }
-                        for i in (1..sa).rev() {
-                            stack.push_pair(ea[i].0, eb[i].0, true);
-                        }
-                        a = ea[0].0;
-                        b = eb[0].0;
-                        exact = true;
-                        continue;
-                    }
-                }
-                TermClass::Record => {
-                    let o = crate::record::cmp_definitions(a, b, cmp_atoms);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                    let n = crate::record::field_count(a);
-                    if n > 0 {
-                        for i in (1..n).rev() {
-                            stack.push_pair(
-                                crate::record::value(a, i),
-                                crate::record::value(b, i),
-                                exact,
-                            );
-                        }
-                        a = crate::record::value(a, 0);
-                        b = crate::record::value(b, 0);
-                        continue;
-                    }
-                }
-                TermClass::Tuple => {
-                    let ea = a.tuple_elems();
-                    let eb = b.tuple_elems();
-                    if ea.len() != eb.len() {
-                        return ea.len().cmp(&eb.len());
-                    }
-                    if !ea.is_empty() {
-                        for i in (1..ea.len()).rev() {
-                            stack.push_pair(ea[i], eb[i], exact);
-                        }
-                        a = ea[0];
-                        b = eb[0];
-                        continue;
-                    }
-                }
-                TermClass::List => {
-                    // Fast path along flat spines of equal or immediate heads without stack growth.
-                    while a.is_cons() && b.is_cons() {
-                        if a.0 == b.0 {
-                            break;
-                        }
-                        if !walk.words(1) {
-                            return Ordering::Equal;
-                        }
-                        let ha = a.head();
-                        let hb = b.head();
-                        if ha.0 == hb.0 {
-                            a = a.tail();
-                            b = b.tail();
-                            continue;
-                        }
-                        if ha.is_immed() && hb.is_immed() {
-                            if EQUALITY {
-                                return Ordering::Less;
-                            }
-                            let ca = ha.class();
-                            let cb = hb.class();
-                            let o = if ca != cb {
-                                ca.cmp(&cb)
-                            } else {
-                                match ca {
-                                    TermClass::Number => ha.small_value().cmp(&hb.small_value()),
-                                    TermClass::Atom => cmp_atoms(ha, hb),
-                                    TermClass::Pid | TermClass::Port => cmp_ident(ha, hb, ca),
-                                    _ => Ordering::Equal,
-                                }
-                            };
-                            if o != Ordering::Equal {
-                                return o;
-                            }
-                            a = a.tail();
-                            b = b.tail();
-                            continue;
-                        }
-                        stack.push_pair(a.tail(), b.tail(), exact);
-                        a = ha;
-                        b = hb;
-                        break;
-                    }
-                    if a.0 != b.0 {
-                        continue;
-                    }
-                }
-            }
-        }
-        loop {
-            match stack.pop() {
-                Some(CompareFrame::Pair(na, nb, nex)) => {
-                    (a, b, exact) = (na, nb, nex);
-                    break;
-                }
-                Some(CompareFrame::FlatMap {
-                    a: ma,
-                    b: mb,
-                    next,
-                    exact: map_exact,
-                }) => {
-                    if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
-                        (a, b, exact) = pair;
-                        break;
-                    }
-                }
-                Some(CompareFrame::TieBreak(o)) => {
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                }
-                None => return Ordering::Equal,
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------------------------------------
-// Structural hashing (copy-invariant; consistent with `=:=`, strictly iterative)
-// ------------------------------------------------------------------------------------------
-
-#[inline]
-fn mix(h: u64, v: u64) -> u64 {
-    let x = (h ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x ^ (x >> 29)
-}
-
-#[inline]
-fn hash_atom_into(mut h: u64, id: u32) -> u64 {
-    let n = atom::name(id).unwrap_or("");
-    h = mix(h, 0xA7);
-    let (words, tail) = n.as_bytes().as_chunks::<8>();
-    for &word in words {
-        h = mix(h, u64::from_le_bytes(word));
-    }
-    if !tail.is_empty() {
-        let mut word = [0; 8];
-        word[..tail.len()].copy_from_slice(tail);
-        h = mix(h, u64::from_le_bytes(word));
-    }
-    mix(h, n.len() as u64)
-}
-
-#[inline]
-fn hash_tuple_header(h: u64, subtag: u64, arity: usize) -> u64 {
-    mix(h, subtag | ((arity as u64) << 8))
-}
-
-#[derive(Clone, Copy)]
-enum HashFrame {
-    Term(Eterm),
-    Terms(&'static [u64]),
-    MapEntries(crate::map::NodeEntries),
-    MapValue(Eterm),
-    MapPair(u64),
-    // Pair hashes are combined without depending on entry order or HAMT shape.
-    // Save the enclosing map's partial sum while hashing this nested map.
-    MapEnd {
-        base: u64,
-        size: u64,
-        outer_acc: u64,
-    },
-}
-
-#[inline]
-fn defer_hash_siblings(stack: &mut InlineStack<HashFrame>, words: &mut &'static [u64]) {
-    if !words.is_empty() {
-        stack.push(HashFrame::Terms(core::mem::take(words)));
-    }
-}
-
-#[inline]
-fn hash_bitstring(h: u64, term: Eterm) -> u64 {
-    let (base, off, bits) = crate::binary::parts(term);
-    let mut h = mix(mix(h, abi::HDR_HEAP_BIN), bits);
-    if bits == 0 {
-        return h;
-    }
-    if bits > 8 * scope::WIDE_BYTES as u64 && !scope::pass_bytes((bits / 8) as usize) {
-        return h;
-    }
-    if off.is_multiple_of(8) {
-        // SAFETY: parts identifies a live binary and these bytes lie wholly within its view.
-        let bytes = unsafe {
-            core::slice::from_raw_parts(base.add((off / 8) as usize), (bits / 8) as usize)
-        };
-        let (words, tail) = bytes.as_chunks::<8>();
-        for &word in words {
-            h = mix(h, u64::from_le_bytes(word));
-        }
-        if !tail.is_empty() || !bits.is_multiple_of(8) {
-            let mut word = [0; 8];
-            word[..tail.len()].copy_from_slice(tail);
-            let remaining = (bits % 8) as u32;
-            if remaining != 0 {
-                let last =
-                    crate::binary::read_bits(base, off + bits - u64::from(remaining), remaining);
-                word[tail.len()] = (last << (8 - remaining)) as u8;
-            }
-            h = mix(h, u64::from_le_bytes(word));
-        }
-    } else {
-        let mut i = 0;
-        while i < bits {
-            let n = (bits - i).min(64) as u32;
-            let word = crate::binary::read_bits(base, off + i, n) << (64 - n);
-            h = mix(h, u64::from_le_bytes(word.to_be_bytes()));
-            i += u64::from(n);
-        }
-    }
-    h
-}
-
-/// VM-local structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
-/// Immediate atoms use their interned IDs, which are stable within the VM.
-/// The explicit work stack spills for deep terms, so nesting cannot overflow the OS stack.
-pub fn hash_term(t: Eterm, seed: u64) -> u64 {
-    finalize_hash(hash_term_raw(t, seed))
-}
-
-#[inline]
-fn finalize_hash(hash: u64) -> u64 {
-    // Shards and HAMT levels use the low bits. Mix the upper half into them.
-    let wide = u128::from(hash) * 0x9E37_79B9_7F4A_7C15_u128;
-    (wide as u64) ^ ((wide >> 64) as u64)
-}
-
-#[inline]
-fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
-    let init = seed ^ 0xA076_1D64_78BD_642F;
-    if t.is_immed() {
-        return mix(init, t.0);
-    }
-    if t.is_bitstring() {
-        return hash_bitstring(init, t);
-    }
-    if t.is_tuple() {
-        let mut words = t.payload();
-        let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
-        if words.len() > scope::WIDE && !scope::pass(words.len()) {
-            return h;
-        }
-        while let Some((&word, rest)) = words.split_first() {
-            let child = Eterm(word);
-            if child.is_immed() {
-                h = mix(h, word);
-            } else if child.is_bitstring() {
-                h = hash_bitstring(h, child);
-            } else {
-                return hash_compound(child, rest, init, h);
-            }
-            words = rest;
-        }
-        return h;
-    }
-    hash_compound(t, &[], init, init)
-}
-
-#[inline(never)]
-fn hash_compound(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
-    match scope::confined() {
-        None => hash_walk(t, siblings, init, h, Free),
-        Some(confined) => (confined.hash)(t, siblings, init, h),
-    }
-}
-
-/// The words that a look at `t` as a key goes through; not more than `most` are counted.
-pub(crate) fn key_words(t: Eterm, most: usize) -> usize {
-    let mut left = most;
-    if !t.is_immed() && most != 0 {
-        hash_walk(t, &[], 0, 0, scope::Few(&mut left));
-    }
-    most - left
-}
-
-/// [`hash_compound`] in a scope with a limit.
-pub(crate) fn hash_metered(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
-    hash_walk(t, siblings, init, h, Meter::new())
-}
-
-fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64, mut walk: W) -> u64 {
-    use crate::map::{node_entries, NodeEntries};
-
-    let mut map_acc = 0u64;
-    let mut stack = InlineStack::new();
-    let mut cur = Some(t);
-    loop {
-        let term = if let Some(x) = cur.take() {
-            x
-        } else if let Some((&first, rest)) = siblings.split_first() {
-            siblings = rest;
-            Eterm(first)
-        } else {
-            match stack.pop() {
-                Some(HashFrame::Term(x)) => x,
-                Some(HashFrame::Terms(words)) => {
-                    siblings = words;
-                    continue;
-                }
-                Some(HashFrame::MapEntries(entries)) => {
-                    let (key, value) = match entries {
-                        NodeEntries::Flat(keys, values) => {
-                            let (Some((&k, keys)), Some((&v, values))) =
-                                (keys.split_first(), values.split_first())
-                            else {
-                                continue;
-                            };
-                            if !keys.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Flat(keys, values)));
-                            }
-                            (Eterm(k), Eterm(v))
-                        }
-                        NodeEntries::Collision(entries) => {
-                            let Some((&[k, v], rest)) = entries.split_first() else {
-                                continue;
-                            };
-                            if !rest.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Collision(rest)));
-                            }
-                            (Eterm(k), Eterm(v))
-                        }
-                        NodeEntries::Children(children) => {
-                            let Some((&child, rest)) = children.split_first() else {
-                                continue;
-                            };
-                            if !rest.is_empty() {
-                                stack.push(HashFrame::MapEntries(NodeEntries::Children(rest)));
-                            }
-                            let child = Eterm(child);
-                            if !child.is_cons() {
-                                stack.push(HashFrame::MapEntries(node_entries(child)));
-                                continue;
-                            }
-                            (child.head(), child.tail())
-                        }
-                    };
-                    stack.push(HashFrame::MapValue(value));
-                    h = init;
-                    cur = Some(key);
-                    continue;
-                }
-                Some(HashFrame::MapValue(value)) => {
-                    stack.push(HashFrame::MapPair(h));
-                    h = init;
-                    cur = Some(value);
-                    continue;
-                }
-                Some(HashFrame::MapPair(key_hash)) => {
-                    map_acc = map_acc.wrapping_add(
-                        (key_hash ^ h.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-                    );
-                    continue;
-                }
-                Some(HashFrame::MapEnd {
-                    base,
-                    size,
-                    outer_acc,
-                }) => {
-                    h = base ^ map_acc ^ size;
-                    map_acc = outer_acc;
-                    continue;
-                }
-                None => return h,
-            }
-        };
-        if term.is_immed() {
-            h = mix(h, term.0);
-            continue;
-        }
-        if !walk.object(term) {
-            return h;
-        }
-        if term.is_cons() {
-            // Fast loop along flat spines of immediate heads without pushing to the stack.
-            let mut list = term;
-            loop {
-                h = mix(h, 0x11);
-                let hd = list.head();
-                let tl = list.tail();
-                if hd.is_immed() {
-                    h = mix(h, hd.0);
-                    if tl.is_cons() {
-                        if !walk.words(2) {
-                            return h;
-                        }
-                        list = tl;
-                        continue;
-                    }
-                    cur = Some(tl);
-                    break;
-                } else {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    stack.push(HashFrame::Term(tl));
-                    cur = Some(hd);
-                    break;
-                }
-            }
-            continue;
-        }
-        let hdr = term.header();
-        let st = header_subtag(hdr);
-        match st {
-            abi::HDR_TUPLE | abi::HDR_EXPORT => {
-                let payload = term.payload();
-                h = hash_tuple_header(h, st, payload.len());
-                if !payload.is_empty() {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    siblings = payload;
-                }
-            }
-            abi::HDR_EXT_PID => {
-                // Hash identically to local immediate PIDs without depending on mutable
-                // `(local_node, local_creation)` so keys stay valid across `net_kernel:start`.
-                let (_, id, serial, _) = ext_pid_parts(term);
-                let id = ((serial as u64) << 32) | id as u64;
-                h = mix(h, Eterm::from_pid(id).0);
-            }
-            abi::HDR_EXT_PORT => {
-                let (_, id, _) = ext_port_parts(term);
-                h = mix(h, Eterm::from_port(id).0);
-            }
-            abi::HDR_EXT_REF => {
-                let (_, _, words, len) = ext_ref_parts(term);
-                let eff_len = ref_effective_len(&words, len);
-                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                for &w in &words[..eff_len] {
-                    h = mix(h, w as u64);
-                }
-            }
-            abi::HDR_REF => {
-                let (words, len) = local_ref_words(term);
-                let eff_len = ref_effective_len(&words, len);
-                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                for &w in &words[..eff_len] {
-                    h = mix(h, w as u64);
-                }
-            }
-            abi::HDR_NATIVE_RECORD => {
-                let n = crate::record::field_count(term);
-                h = mix(h, st | ((n as u64) << 8));
-                h = hash_atom_into(h, crate::record::module(term).atom_id());
-                h = hash_atom_into(h, crate::record::name(term).atom_id());
-                h = mix(h, u64::from(crate::record::exported(term)));
-                for i in 0..n {
-                    h = hash_atom_into(h, crate::record::field(term, i).atom_id());
-                }
-                if n > 0 {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    for i in (1..n).rev() {
-                        stack.push(HashFrame::Term(crate::record::value(term, i)));
-                    }
-                    cur = Some(crate::record::value(term, 0));
-                }
-            }
-            abi::HDR_MAP => {
-                let n = crate::map::size(term);
-                h = mix(h, st | ((n as u64) << 8));
-                if n != 0 {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    stack.push(HashFrame::MapEnd {
-                        base: h,
-                        size: n as u64,
-                        outer_acc: map_acc,
-                    });
-                    stack.push(HashFrame::MapEntries(node_entries(term)));
-                    map_acc = 0;
-                }
-            }
-            abi::HDR_FUN => {
-                let fe_ptr = term.word(0) as *const FunEntry;
-                let fe = unsafe { &*fe_ptr };
-                h = mix(h, st | ((term.arity() as u64) << 8));
-                h = hash_atom_into(h, Eterm(fe.module).atom_id());
-                h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
-                let u16 = crate::program::fun_entry_uniq16(fe);
-                h = mix(h, u64::from_le_bytes(u16[0..8].try_into().unwrap()));
-                h = mix(h, u64::from_le_bytes(u16[8..16].try_into().unwrap()));
-                h = mix(h, fe.arity as u64);
-                let free = &term.payload()[1..];
-                if !free.is_empty() {
-                    defer_hash_siblings(&mut stack, &mut siblings);
-                    siblings = free;
-                }
-            }
-            abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
-                h = hash_bitstring(h, term);
-            }
-            abi::HDR_RESOURCE_BIN => {
-                let (words, len) = resource_ref_words(term);
-                let eff_len = ref_effective_len(&words, len);
-                h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                for &w in &words[..eff_len] {
-                    h = mix(h, w as u64);
-                }
-            }
-            _ => {
-                // Bignums, floats: raw payload identity.
-                h = mix(h, st | ((term.arity() as u64) << 8));
-                for &w in term.payload() {
-                    h = mix(h, w);
-                }
-            }
         }
     }
 }
@@ -2618,6 +1670,7 @@ impl fmt::Display for Eterm {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use super::hash::mix;
 
     type MakeHashTestKey = fn(&mut crate::heap::HeapFrag, i64) -> Eterm;
 
@@ -2735,7 +1788,7 @@ pub(crate) mod tests {
                 for exact in [false, true] {
                     assert_eq!(
                         if exact { eq_exact(a, b) } else { eq(a, b) },
-                        cmp_impl::<false>(a, b, exact) == Ordering::Equal,
+                        compare::in_every_way(a, b, exact) == Ordering::Equal,
                         "a={a:?}, b={b:?}, exact={exact}"
                     );
                 }
@@ -2765,6 +1818,67 @@ pub(crate) mod tests {
                     finalize_hash(expected),
                     "offset {off}, size {bits}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_merge_sorts_and_takes_any_answers() {
+        let mut state = 7u64;
+        let mut next = move || {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(11);
+            (state >> 40) as usize
+        };
+        for n in [0, 1, 2, 3, 17, 64, 1000] {
+            let keys: Vec<_> = (0..n).map(|_| next() % 50).collect();
+            let mut expected: Vec<_> = (0..n).collect();
+            expected.sort_by_key(|&i| keys[i]);
+            assert_eq!(merged_order(n, &|a, b| keys[a].cmp(&keys[b])), Some(expected));
+            let answers = std::cell::RefCell::new(&mut next);
+            let mut any = merged_order(n, &|_, _| (answers.borrow_mut()() % 3).cmp(&1)).unwrap();
+            any.sort_unstable();
+            assert_eq!(any, (0..n).collect::<Vec<_>>());
+        }
+    }
+
+    /// What goes in stretches comes to the same as at once, wherever it differs and begins.
+    #[test]
+    fn long_bitstrings_are_hashed_and_compared_as_a_whole() {
+        use crate::{binary, heap};
+        let mut arena = heap::HeapFrag::new();
+        let stretch = scope::STRETCH_BITS as usize / 8;
+        for bytes in [stretch, 2 * stretch + 9] {
+            let contents: Vec<_> = (0..bytes + 2).map(|n| (n * 127 + 51 + n / 256) as u8).collect();
+            let backing = heap::make_binary(&mut arena, &contents);
+            for off in [0, 8, 3] {
+                for bits in [8 * bytes as u64, 8 * bytes as u64 + 5] {
+                    let view = heap::make_sub_binary(&mut arena, backing, off, bits);
+                    let packed = binary::to_bytes(view);
+                    let mut expected = mix(mix(17 ^ 0xA076_1D64_78BD_642F, abi::HDR_HEAP_BIN), bits);
+                    for chunk in packed.chunks(8) {
+                        let mut word = [0; 8];
+                        word[..chunk.len()].copy_from_slice(chunk);
+                        expected = mix(expected, u64::from_le_bytes(word));
+                    }
+                    assert_eq!(hash_term(view, 17), finalize_hash(expected), "offset {off}, size {bits}");
+
+                    let whole = heap::make_binary(&mut arena, &packed);
+                    let same = heap::make_sub_binary(&mut arena, whole, 0, bits);
+                    assert!(compare::in_every_way(view, same, true).is_eq(), "offset {off}, size {bits}");
+                    for at in [0, scope::WIDE_BYTES - 1, scope::WIDE_BYTES, stretch, bytes - 1] {
+                        if at >= bytes {
+                            continue;
+                        }
+                        let mut other = packed.clone();
+                        other[at] ^= 1;
+                        let less = other[at] < packed[at];
+                        let other = heap::make_binary(&mut arena, &other);
+                        let other = heap::make_sub_binary(&mut arena, other, 0, bits);
+                                                assert_eq!(compare::in_every_way(other, view, true), if less { Ordering::Less } else { Ordering::Greater }, "offset {off}, size {bits}, byte {at}");
+                    }
+                    let shorter = heap::make_sub_binary(&mut arena, whole, 0, bits - 1);
+                    assert!(compare::in_every_way(shorter, view, true).is_lt(), "offset {off}, size {bits}");
+                }
             }
         }
     }
@@ -2820,11 +1934,10 @@ pub(crate) mod tests {
             }
         }
         for seed in [0, 17, u64::MAX] {
-            let init = seed ^ 0xA076_1D64_78BD_642F;
             for &term in &terms {
                 assert_eq!(
                     hash_term(term, seed),
-                    finalize_hash(hash_compound(term, &[], init, init))
+                    finalize_hash(Hashing::of(term, seed).go_on(&mut scope::Free).unwrap())
                 );
             }
         }
@@ -3117,8 +2230,8 @@ pub(crate) mod tests {
         ];
         for &x in &samples {
             for &y in &samples {
-                assert_eq!(cmp(x, y), cmp_impl::<false>(x, y, false));
-                assert_eq!(cmp_exact(x, y), cmp_impl::<false>(x, y, true));
+                assert_eq!(cmp(x, y), compare::in_every_way(x, y, false));
+                assert_eq!(cmp_exact(x, y), compare::in_every_way(x, y, true));
             }
         }
     }

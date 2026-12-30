@@ -11,6 +11,7 @@
 //! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
 
 use crate::heap::{self, TermAlloc};
+use crate::scope::WIDE_BYTES;
 use crate::term::{self, header, Eterm};
 use beamc_core::abi;
 use beamc_core::abi_names::term_layout::{
@@ -37,8 +38,9 @@ fn meta(m: Eterm) -> (i64, i64) {
 #[doc(hidden)]
 #[inline]
 pub fn key_hash(k: Eterm) -> u64 {
-    term::hash_term(k, 0x4D41_5053)
+    term::hash_term(k, KEY_SEED)
 }
+pub(crate) const KEY_SEED: u64 = 0x4D41_5053;
 
 pub fn empty<A: TermAlloc + ?Sized>(a: &mut A) -> Eterm {
     Eterm::make_boxed(alloc_flat(a, 0))
@@ -144,6 +146,79 @@ pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
         })
 }
 
+/// Whether `m` is a flat map that has its keys in order as every one does that was made at run time. Of a
+/// literal it takes [`has_ordered_flat_parts`] to know.
+#[inline]
+pub(crate) fn is_in_order(m: Eterm) -> bool {
+    let (kind, n) = meta(m);
+    kind == KIND_FLAT && (n <= 1 || !heap::is_literal(m.ptr_addr()))
+}
+
+#[inline]
+pub(crate) fn is_hamt(m: Eterm) -> bool {
+    meta(m).0 == KIND_ROOT
+}
+
+/// Whether two nodes are of one kind and have children at the same places, or as many entries.
+#[inline]
+pub(crate) fn is_alike(a: Eterm, b: Eterm) -> bool {
+    meta(a) == meta(b)
+}
+
+/// The places at which a node of a HAMT map has children, a bit each.
+#[inline]
+pub(crate) fn places(node: Eterm) -> u32 {
+    meta(node).1 as u32
+}
+
+/// The entries of a HAMT map that have the hash of a key as far as the tree goes: one, none or a bucket.
+#[derive(Clone, Copy)]
+pub(crate) enum Place {
+    Leaf(Eterm),
+    Bucket(&'static [[u64; 2]]),
+}
+
+impl Place {
+    #[inline]
+    pub(crate) fn first(&self) -> Option<(Eterm, Eterm)> {
+        match self {
+            Self::Leaf(leaf) => Some((leaf.head(), leaf.tail())),
+            Self::Bucket(entries) => entries.first().map(|&[key, value]| (Eterm(key), Eterm(value))),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn rest(self) -> Self {
+        match self {
+            Self::Leaf(_) => Self::Bucket(&[]),
+            Self::Bucket(entries) => Self::Bucket(entries.get(1..).unwrap_or(&[])),
+        }
+    }
+}
+
+/// Where a key of this hash is in the HAMT map `m`, if it has it.
+#[inline]
+pub(crate) fn place_of(m: Eterm, hash: u64) -> Place {
+    let (mut node, mut level) = (m, 0);
+    loop {
+        let (kind, x) = meta(node);
+        if kind == KIND_COLL {
+            return Place::Bucket(node.payload()[1..].as_chunks::<2>().0);
+        }
+        let bit = 1u32 << ((hash >> (level * BITS)) & 31);
+        let bitmap = x as u32;
+        if bitmap & bit == 0 {
+            return Place::Bucket(&[]);
+        }
+        let pos = (bitmap & (bit - 1)).count_ones() as usize;
+        let child = node.word_term(if kind == KIND_ROOT { 2 } else { 1 } + pos);
+        if child.is_cons() {
+            return Place::Leaf(child);
+        }
+        (node, level) = (child, level + 1);
+    }
+}
+
 /// Reads up to the first 8 bytes of `bytes` into a big-endian `u64` (zero-padded on the right).
 /// Order-preserving prefix for lexicographical `&[u8]` comparison: `P(a) < P(b) => a < b`.
 #[inline(always)]
@@ -215,7 +290,7 @@ fn flat_key_index_by_value(keys: &[u64], k: Eterm) -> Option<usize> {
                 let Some(b) = crate::binary::as_bytes(term) else {
                     return term::eq_exact(term, k);
                 };
-                b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || b[8..] == kb[8..])
+                b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || if k_len <= WIDE_BYTES { b[8..] == kb[8..] } else { term::eq_exact(term, k) })
             });
         }
     }
@@ -264,37 +339,9 @@ pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
 }
 
 pub(crate) fn hamt_get(m: Eterm, k: Eterm) -> Option<Eterm> {
-    let h = key_hash(k);
-    let mut node = m;
-    let mut level = 0u32;
-    loop {
-        let (kind, x) = meta(node);
-        if kind == KIND_COLL {
-            let p = &node.payload()[1..];
-            for i in 0..x as usize {
-                if key_eq(Eterm(p[2 * i]), k) {
-                    return Some(Eterm(p[2 * i + 1]));
-                }
-            }
-            return None;
-        }
-        let bitmap = x as u32;
-        let idx = ((h >> (level * BITS)) & 31) as u32;
-        if bitmap & (1 << idx) == 0 {
-            return None;
-        }
-        let pos = (bitmap & ((1u32 << idx) - 1)).count_ones() as usize;
-        let first = if kind == KIND_ROOT { 2 } else { 1 };
-        let child = node.word_term(first + pos);
-        if child.is_cons() {
-            return if key_eq(child.head(), k) {
-                Some(child.tail())
-            } else {
-                None
-            };
-        }
-        node = child;
-        level += 1;
+    match place_of(m, key_hash(k)) {
+        Place::Leaf(leaf) => key_eq(leaf.head(), k).then(|| leaf.tail()),
+        Place::Bucket(entries) => entries.iter().find(|&&[key, _]| key_eq(Eterm(key), k)).map(|&[_, value]| Eterm(value)),
     }
 }
 
@@ -573,7 +620,9 @@ fn cmp_flat_key(a: Eterm, b: Eterm) -> Ordering {
     }
     if a.is_bitstring() && b.is_bitstring() {
         if let (Some(ab), Some(bb)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
-            return ab.cmp(bb);
+            if ab.len() <= WIDE_BYTES {
+                return ab.cmp(bb);
+            }
         }
     }
     term::cmp_exact(a, b)
@@ -748,8 +797,12 @@ struct BinKeyEntry {
 
 #[cold]
 fn cmp_bin_tail(pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Ordering {
-    let a = crate::binary::as_bytes(pairs[a_idx as usize].0).unwrap_or(&[]);
-    let b = crate::binary::as_bytes(pairs[b_idx as usize].0).unwrap_or(&[]);
+    let (ka, kb) = (pairs[a_idx as usize].0, pairs[b_idx as usize].0);
+    let a = crate::binary::as_bytes(ka).unwrap_or(&[]);
+    if a.len() > WIDE_BYTES {
+        return term::cmp_exact(ka, kb);
+    }
+    let b = crate::binary::as_bytes(kb).unwrap_or(&[]);
     a[8..].cmp(&b[8..])
 }
 
@@ -1205,7 +1258,7 @@ fn sort_by_hash_slot(entries: &mut [(u64, Eterm, Eterm)], level: u32) {
     entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
 }
 
-fn build_hamt<A: TermAlloc + ?Sized>(
+pub(crate) fn build_hamt<A: TermAlloc + ?Sized>(
     a: &mut A,
     entries: &mut [(u64, Eterm, Eterm)],
     level: u32,

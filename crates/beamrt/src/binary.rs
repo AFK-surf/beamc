@@ -972,106 +972,172 @@ pub(crate) fn read_bytes_range_into(t: Eterm, start: usize, out: &mut [u8]) {
     }
 }
 
-#[inline]
-fn get_bit(base: *const u8, bit: u64) -> u8 {
-    unsafe { (*base.add((bit / 8) as usize) >> (7 - (bit % 8))) & 1 }
-}
-
 /// Reads `n <= 64` bits MSB-first starting at absolute bit `off`.
 ///
 /// `base` must cover the bits read (binary data pointers come from live binary terms).
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
-    let mut v = 0u64;
-    let mut i = 0u32;
-    // Byte-at-a-time fast path when aligned.
-    if off.is_multiple_of(8) {
-        while i + 8 <= n {
-            v = (v << 8) | unsafe { *base.add(((off + i as u64) / 8) as usize) } as u64;
-            i += 8;
+    debug_assert!(n <= 64);
+    if n == 0 {
+        return 0;
+    }
+    // The bits are in up to nine bytes, after `skip` bits of the first and before `spare` of the last.
+    let skip = (off % 8) as u32;
+    let bytes = (skip + n).div_ceil(8);
+    let spare = 8 * bytes - skip - n;
+    // SAFETY: each of these bytes has bits that are read.
+    let v = unsafe {
+        let at = base.add((off / 8) as usize);
+        if bytes < 8 {
+            let mut v = 0;
+            for i in 0..bytes as usize {
+                v = (v << 8) | u64::from(*at.add(i));
+            }
+            v >> spare
+        } else {
+            let v = u64::from_be(at.cast::<u64>().read_unaligned());
+            if bytes == 8 { v >> spare } else { (v << (8 - spare)) | (u64::from(*at.add(8)) >> spare) }
         }
-    }
-    while i < n {
-        v = (v << 1) | get_bit(base, off + i as u64) as u64;
-        i += 1;
-    }
-    v
+    };
+    v & (u64::MAX >> (64 - n))
 }
 
-/// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte.
+/// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte. In a scope that ends
+/// the rest of a long one is not read: the bytes are as many, and nobody sees them.
 pub fn to_bytes(t: Eterm) -> Vec<u8> {
-    if let Some(s) = as_bytes(t) {
-        if s.len() > scope::WIDE_BYTES && !(scope::has_room(s.len()) && scope::pass_bytes(s.len())) {
-            return vec![0; s.len()];
-        }
+    if let Some(s) = as_bytes(t).filter(|s| s.len() <= scope::WIDE_BYTES) {
         return s.to_vec();
     }
-    let (b, off, size) = parts(t);
-    let bytes = size.div_ceil(8) as usize;
-    if bytes > scope::WIDE_BYTES && !(scope::has_room(bytes) && scope::pass_bytes(8 * bytes)) {
-        return vec![0; bytes];
+    let (base, mut off, mut bits) = parts(t);
+    let bytes = bits.div_ceil(8) as usize;
+    let long = bytes > scope::WIDE_BYTES;
+    // Asked before the room is taken.
+    let fits = !long || scope::has_room(bytes);
+    let mut out = vec![0; bytes];
+    if !fits {
+        return out;
     }
-    let mut out = Vec::with_capacity(bytes);
-    let mut i = 0;
-    while i + 8 <= size {
-        out.push(read_bits(b, off + i, 8) as u8);
-        i += 8;
-    }
-    if i < size {
-        let r = (size - i) as u32;
-        out.push((read_bits(b, off + i, r) << (8 - r)) as u8);
+    for part in out.chunks_mut(scope::STRETCH_BITS as usize / 8) {
+        let n = bits.min(scope::STRETCH_BITS);
+        if long && !scope::pass_bytes(if off % 8 == 0 { n / 8 } else { n } as usize) {
+            break;
+        }
+        write_bits(part, base, off, n);
+        off += n;
+        bits -= n;
     }
     out
 }
 
-pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
-    let (ba, oa, sa) = parts(a);
-    let (bb, ob, sb) = parts(b);
-    let mut i = 0;
-    if oa % 8 == 0 && ob % 8 == 0 {
-        let na = (sa / 8) as usize;
-        let nb = (sb / 8) as usize;
-        let n = na.min(nb);
-        if n > scope::WIDE_BYTES && !scope::pass_bytes(n) {
-            return Ordering::Equal;
-        }
-        if n > 0 {
-            let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
-            let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
-            let o = xa.cmp(xb);
-            if o != Ordering::Equal {
-                return o;
-            }
-            i = n as u64 * 8;
-        }
+/// Writes `bits` that begin at bit `off` of `base`, the last few of them left-aligned in a byte.
+fn write_bits(out: &mut [u8], base: *const u8, off: u64, bits: u64) {
+    let mut done = 0;
+    if off.is_multiple_of(8) {
+        done = (bits / 8) as usize;
+        // SAFETY: a live binary has these bytes.
+        out[..done].copy_from_slice(unsafe { core::slice::from_raw_parts(base.add((off / 8) as usize), done) });
     }
-    let n = sa.min(sb);
-    // Bit by bit, a byte takes the time of a word.
-    if n - i > 8 * scope::WIDE as u64 && !scope::pass(((n - i) / 8) as usize) {
-        return Ordering::Equal;
+    for word in out[done..].chunks_mut(8) {
+        let at = 8 * done as u64;
+        let n = (bits - at).min(64) as u32;
+        word.copy_from_slice(&(read_bits(base, off + at, n) << (64 - n)).to_be_bytes()[..word.len()]);
+        done += 8;
     }
-    while i < n {
-        let k = (n - i).min(64) as u32;
-        let x = read_bits(ba, oa + i, k);
-        let y = read_bits(bb, ob + i, k);
-        if x != y {
-            return x.cmp(&y);
-        }
-        i += k as u64;
-    }
-    sa.cmp(&sb)
 }
 
-#[inline]
-pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
-    match (as_bytes(a), as_bytes(b)) {
-        (Some(a), Some(b)) => {
-            a.len() == b.len()
-                && (a.len() <= scope::WIDE_BYTES || scope::pass_bytes(a.len()))
-                && a == b
-        }
-        _ => cmp_bitstrings(a, b) == Ordering::Equal,
+pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
+    crate::term::cmp(a, b)
+}
+
+/// Two bitstrings to be compared.
+pub(crate) struct Pair {
+    a: (*const u8, u64, u64),
+    b: (*const u8, u64, u64),
+}
+
+impl Pair {
+    #[inline]
+    pub(crate) fn new(a: Eterm, b: Eterm) -> Self {
+        Self { a: parts(a), b: parts(b) }
     }
+
+    /// How many bits both have.
+    #[inline]
+    pub(crate) fn common(&self) -> u64 {
+        self.a.2.min(self.b.2)
+    }
+
+    #[inline]
+    pub(crate) fn sizes(&self) -> Ordering {
+        self.a.2.cmp(&self.b.2)
+    }
+
+    /// Whether both begin with a whole byte.
+    #[inline]
+    pub(crate) fn by_the_byte(&self) -> bool {
+        (self.a.1 | self.b.1).is_multiple_of(8)
+    }
+
+    /// What it takes to compare them ([`scope::WORD`]).
+    #[inline]
+    pub(crate) fn time(&self) -> u64 {
+        if self.by_the_byte() { self.common() / 8 } else { self.common() }
+    }
+
+    #[inline]
+    pub(crate) fn order(&self) -> Ordering {
+        self.order_of(0, self.common()).then_with(|| self.sizes())
+    }
+
+    /// Whether bitstrings of one size are the same.
+    #[inline]
+    pub(crate) fn same(&self) -> bool {
+        debug_assert_eq!(self.a.2, self.b.2);
+        if (self.a.1 | self.b.1 | self.a.2).is_multiple_of(8) {
+            // SAFETY: live binaries have these bytes.
+            let [a, b] = [self.a, self.b].map(|(base, off, bits)| unsafe { bytes_at(base, off, bits) });
+            return a == b;
+        }
+        self.order_of(0, self.a.2) == Ordering::Equal
+    }
+
+    /// The order of the `n` bits after `from`, which both have.
+    #[inline]
+    pub(crate) fn order_of(&self, from: u64, n: u64) -> Ordering {
+        debug_assert!(from + n <= self.common());
+        let ((ba, oa, _), (bb, ob, _)) = (self.a, self.b);
+        let (oa, ob) = (oa + from, ob + from);
+        let mut i = 0;
+        if (oa | ob).is_multiple_of(8) && n >= 8 {
+            // SAFETY: live binaries have these bytes.
+            let found = unsafe { bytes_at(ba, oa, n).cmp(bytes_at(bb, ob, n)) };
+            if found != Ordering::Equal {
+                return found;
+            }
+            i = n - n % 8;
+        }
+        while i < n {
+            let k = (n - i).min(64) as u32;
+            let found = read_bits(ba, oa + i, k).cmp(&read_bits(bb, ob + i, k));
+            if found != Ordering::Equal {
+                return found;
+            }
+            i += u64::from(k);
+        }
+        Ordering::Equal
+    }
+}
+
+/// The whole bytes among `bits` that begin at bit `off` of `base`, which is that of a byte.
+///
+/// # Safety
+/// They are those of a live binary.
+#[inline]
+unsafe fn bytes_at<'a>(base: *const u8, off: u64, bits: u64) -> &'a [u8] {
+    if bits < 8 {
+        return &[];
+    }
+    unsafe { core::slice::from_raw_parts(base.add((off / 8) as usize), (bits / 8) as usize) }
 }
 
 /// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
@@ -3026,9 +3092,9 @@ mod tests {
         assert_eq!(as_bytes(sub_refc), Some(&b"xxxxx"[..]));
 
         let lit_34567 = heap::make_binary(&mut f, b"34567");
-        assert!(eq_bitstrings(sub_heap, lit_34567));
-        assert!(eq_bitstrings(lit_34567, sub_heap));
-        assert!(!eq_bitstrings(sub_heap, sub_refc));
+        assert!(crate::term::eq_exact(sub_heap, lit_34567));
+        assert!(crate::term::eq_exact(lit_34567, sub_heap));
+        assert!(!crate::term::eq_exact(sub_heap, sub_refc));
 
         // Flat list equality fast path: immediate lists, == vs =:= on floats, improper tails.
         let l1 = heap::make_list(

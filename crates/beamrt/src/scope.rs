@@ -26,7 +26,9 @@ pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
 pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
-pub(crate) use meter::{admit, charge_look, crowd, has_room, pass, pass_bytes, pass_wide, Few, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
+#[cfg(test)]
+pub(crate) use meter::Counted;
+pub(crate) use meter::{admit, charge_look, crowd, has_room, pass, pass_bytes, pass_wide, Few, Free, Meter, Walk, CROWD, STRETCH_BITS, WIDE, WIDE_BYTES, WORD};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use runner::tests as testing;
@@ -111,7 +113,7 @@ pub(crate) struct Island {
     /// What its processes asked of the runner since it last looked.
     requests: Mutex<Vec<border::Request>>,
     /// What its builtins went through that has not been charged yet ([`meter`]).
-    unpolled: AtomicUsize,
+    untold: AtomicU64,
     /// Nanoseconds of processor time the longest turn of a process took.
     #[cfg(test)]
     longest_turn: AtomicU64,
@@ -189,7 +191,7 @@ impl Scope {
                 segments: Default::default(),
                 visitors: AtomicUsize::new(0),
                 requests: Default::default(),
-                unpolled: AtomicUsize::new(0),
+                untold: AtomicU64::new(0),
                 #[cfg(test)]
                 longest_turn: AtomicU64::new(0),
             }),

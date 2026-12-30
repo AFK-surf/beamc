@@ -145,6 +145,12 @@ pub fn value(rec: Eterm, i: usize) -> Eterm {
     rec.word_term(FIXED + field_count(rec) + i)
 }
 
+/// The values of all fields.
+#[inline]
+pub(crate) fn values(rec: Eterm) -> &'static [u64] {
+    &rec.payload()[FIXED + field_count(rec)..][..field_count(rec)]
+}
+
 /// Definition index of `field` (a linear scan, as OTP's own field lookups).
 pub fn field_index(rec: Eterm, field: Eterm) -> Option<usize> {
     field_atoms(rec).iter().position(|&w| w == field.0)

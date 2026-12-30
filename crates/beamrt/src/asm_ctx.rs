@@ -2296,7 +2296,8 @@ macro_rules! compiled_thunks {
                 "mov rax, [rsi + {bin_bit_len}]",
                 "mov rcx, [rdx + {bin_bit_len}]",
                 "or rax, rcx",
-                "test al, 7",
+                // What is long, or ends within a byte, takes the slow path.
+                "test rax, {long_or_part}",
                 "jnz 1299f",
                 // Point of no return: r10 = ptr_a, r11 = ptr_b, compute byte lengths.
                 "mov rsi, [rsi + {bin_bit_len}]",
@@ -2411,6 +2412,7 @@ macro_rules! compiled_thunks {
                 sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
                 rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
                 max_inline_bin = const crate::term::HEAP_BIN_LIMIT,
+                long_or_part = const crate::term::cmp_fast_layout::LONG_OR_PART_BITS,
                 match_ctx_bit = const crate::term::cmp_fast_layout::MATCH_CTX_BIT,
                 slow = sym cmp_on_os,
             );
@@ -2806,7 +2808,8 @@ macro_rules! compiled_thunks {
                 "ldur x17, [x1, #{bin_bit_len}]",
                 "ldur x3, [x2, #{bin_bit_len}]",
                 "orr x17, x17, x3",
-                "tst x17, #7",
+                // What is long, or ends within a byte, takes the slow path.
+                "tst x17, #{long_or_part}",
                 "b.ne 1299f",
                 // Point of no return: x15 = ptr_a, x16 = ptr_b.
                 "ldur x1, [x1, #{bin_bit_len}]",
@@ -2903,6 +2906,7 @@ macro_rules! compiled_thunks {
                 sub_orig = const crate::term::cmp_fast_layout::SUB_BIN_ORIG_OFF,
                 rc_data = const crate::term::cmp_fast_layout::RC_BINARY_DATA_OFF,
                 max_inline_bin = const crate::term::HEAP_BIN_LIMIT,
+                long_or_part = const crate::term::cmp_fast_layout::LONG_OR_PART_BITS,
                 match_ctx_clear = const crate::term::cmp_fast_layout::MATCH_CTX_CLEAR_MASK,
                 slow = sym cmp_on_os,
             );
