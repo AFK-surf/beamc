@@ -218,6 +218,24 @@ mod tests {
         t
     }
 
+    /// The same as text that is no Latin-1.
+    fn folded_text(h: &mut Proc) -> Eterm {
+        let mut t = h.list(&[Eterm::small(0x4e2d)]);
+        for _ in 0..60 {
+            t = h.list(&[t, t]);
+        }
+        t
+    }
+
+    fn run_re(h: &mut Proc, subject: Eterm, pattern: Eterm, capture: Eterm) {
+        let mut options = vec![crate::atom!("unicode")];
+        if capture.is_tuple() {
+            options.push(capture);
+        }
+        let options = h.list(&options);
+        let _ = crate::re::run(h.process(), &[subject, pattern, options]);
+    }
+
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {
         f(h.process(), args).unwrap_or_else(|_| panic!("refused"))
     }
@@ -239,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_term_too_large_when_unfolded_ends_the_scope() {
-        let ways: [fn(&mut Proc, Eterm); 10] = [
+        let ways: [fn(&mut Proc, Eterm); 14] = [
             |h, t| h.send(h.pid(), t),
             |h, t| assert!(term::eq_exact(t, folded(h))),
             |h, t| assert!(term::cmp(t, folded(h)).is_eq()),
@@ -270,6 +288,29 @@ mod tests {
             },
             |h, t| {
                 call(h, crate::bif_apps::term_to_string, &[t, Eterm::UNDEFINED]);
+            },
+            |h, _| {
+                let (text, folded) = (h.binary(b"a"), folded_text(h));
+                run_re(h, text, folded, Eterm::NIL);
+            },
+            |h, _| {
+                let (text, folded) = (h.binary(b"a"), folded_text(h));
+                run_re(h, folded, text, Eterm::NIL);
+            },
+            |h, _| {
+                let (text, folded) = (h.binary(b"a"), folded_text(h));
+                let names = h.list(&[folded]);
+                let capture = h.tuple(&[crate::atom!("capture"), names]);
+                run_re(h, text, text, capture);
+            },
+            |h, _| {
+                // Every name is that of many groups.
+                let pattern = format!("(?J){}", ["(?<a>b)"; 400].join("|"));
+                let (text, pattern) = (h.binary(b"a"), h.binary(pattern.as_bytes()));
+                let name = h.binary(b"a");
+                let names = h.list(&vec![name; 8000]);
+                let capture = h.tuple(&[crate::atom!("capture"), names]);
+                run_re(h, text, pattern, capture);
             },
         ];
         for (i, way) in ways.into_iter().enumerate() {

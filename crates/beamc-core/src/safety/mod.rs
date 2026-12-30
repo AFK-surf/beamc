@@ -155,7 +155,8 @@ fn proves(open: &[Claims], types: &mut Types, r: usize) -> bool {
     let mut ok = true;
     let mut more = true;
     while ok && more {
-        match bifs::arguments(types, &ROWS[r], n) {
+        let (e, e2) = (types.variable(1), types.variable(2));
+        match bifs::arguments(types, &ROWS[r], n, e, e2) {
             None => more = false,
             Some(args) => {
                 let says = bifs::returned(types, &ROWS[r], &args, None);

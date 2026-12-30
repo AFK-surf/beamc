@@ -6,7 +6,7 @@
 {module, hostile}.
 {exports, []}.
 {attributes, []}.
-{labels, 116}.
+{labels, 130}.
 
 %% ---- Tuples ----
 
@@ -224,6 +224,14 @@
   {label,115}. {bs_set_position,{x,0},{x,2}}.
   {test,bs_start_match3,{f,113},3,[{x,1}],{x,0}}. {bs_get_position,{x,0},{x,2},2}. {jump,{f,115}}.
 
+%% Joined with a position, a number is none; nor is it once that is joined with one again.
+{function, bad_position_that_may_be_a_number, 2, 117}.
+  {label,116}. {func_info,{atom,hostile},{atom,bad_position_that_may_be_a_number},2}.
+  {label,117}. {test,bs_start_match3,{f,116},2,[{x,0}],{x,0}}. {bs_get_position,{x,0},{x,2},2}.
+  {test,is_eq_exact,{f,118},[{x,1},{atom,true}]}. {move,{integer,99999},{x,2}}.
+  {label,118}. {test,is_eq_exact,{f,119},[{x,1},{atom,false}]}. {bs_get_position,{x,0},{x,2},2}.
+  {label,119}. {bs_set_position,{x,0},{x,2}}. {bs_get_tail,{x,0},{x,0},2}. return.
+
 %% A context changes under whoever holds it.
 {function, bad_returns_a_context, 1, 87}.
   {label,86}. {func_info,{atom,hostile},{atom,bad_returns_a_context},1}.
@@ -278,3 +286,25 @@
 {function, ok_calls_anything, 1, 109}.
   {label,108}. {func_info,{atom,hostile},{atom,ok_calls_anything},1}.
   {label,109}. {move,{x,0},{x,1}}. {allocate,0,2}. {call_fun2,{atom,unsafe},1,{x,1}}. {deallocate,0}. return.
+
+%% ---- Built-in functions ----
+
+%% `maps:to_list/1` takes an iterator, too: it returns for `none`, and with the pairs of what is none.
+{function, bad_element_after_the_pairs_of_none, 1, 121}.
+  {label,120}. {func_info,{atom,hostile},{atom,bad_element_after_the_pairs_of_none},1}.
+  {label,121}. {allocate,1,1}. {move,{x,0},{y,0}}. {move,{atom,none},{x,0}}. {call_ext,1,{extfunc,maps,to_list,1}}.
+  {get_tuple_element,{y,0},0,{x,0}}. {deallocate,1}. return.
+
+{function, bad_value_of_a_map_or_an_iterator, 1, 123}.
+  {label,122}. {func_info,{atom,hostile},{atom,bad_value_of_a_map_or_an_iterator},1}.
+  {label,123}. {test,is_tuple,{f,124},[{x,0}]}. {jump,{f,125}}.
+  {label,124}. {move,{literal,#{a => {b}}},{x,0}}.
+  {label,125}. {allocate,0,1}. {call_ext,1,{extfunc,maps,to_list,1}}. {test,is_nonempty_list,{f,126},[{x,0}]}.
+  {get_hd,{x,0},{x,0}}. {get_tuple_element,{x,0},1,{x,0}}. {get_tuple_element,{x,0},0,{x,0}}.
+  {label,126}. {deallocate,0}. return.
+
+{function, ok_value_of_a_map_or_an_iterator, 1, 128}.
+  {label,127}. {func_info,{atom,hostile},{atom,ok_value_of_a_map_or_an_iterator},1}.
+  {label,128}. {allocate,0,1}. {call_ext,1,{extfunc,maps,to_list,1}}. {test,is_nonempty_list,{f,129},[{x,0}]}.
+  {get_hd,{x,0},{x,0}}. {get_tuple_element,{x,0},1,{x,0}}.
+  {label,129}. {deallocate,0}. return.

@@ -602,6 +602,10 @@ impl Visit<'_> {
             k += 1;
         }
         self.seen[0] = true;
+        // What an edge back to here would bring is in no claim: `ssa` makes none.
+        if self.s.entries[0] != 0 {
+            self.fault(Fault::Claim, u32::MAX, NONE);
+        }
         let mut steps: Vec<Step> = Vec::new();
         steps.push(Step::Visit(0, NOWHERE, SIDE));
         let mut n = steps.len();
@@ -845,7 +849,7 @@ impl Visit<'_> {
             }
             j += 1;
         }
-        self.t.position(name)
+        self.t.with_position(ty, name)
     }
 
     /// An edge from `from` to a block with several entries.
@@ -1018,7 +1022,7 @@ impl Visit<'_> {
     /// The result of a built-in function turned out to be a `ty`. For `element/2` with a
     /// constant index, says which element of what it is.
     fn told(&mut self, m: u32, f: u32, args: &[ValId], ty: Ty) -> Option<(ValId, u32)> {
-        let row = self.p.bifs.find(m, f, args.len())?;
+        let row = &bifs::ROWS[self.p.bifs.built_in(m, f, args.len())?];
         if row.ret == Ret::Element {
             return match self.constant(args[0]) {
                 Some(i) if i >= 1 && i <= MAX_INDEX => Some((args[1], i as u32 - 1)),
@@ -1133,8 +1137,8 @@ impl Visit<'_> {
         };
         let tuple = match self.def(self.canon(a)) {
             Some(SsaInstr::CallBif { mod_atom, fun_atom, args, .. }) if args.len() == 1 => {
-                match self.p.bifs.find(*mod_atom, *fun_atom, 1) {
-                    Some(r) if r.function == "tuple_size" => args[0],
+                match self.p.bifs.built_in(*mod_atom, *fun_atom, 1) {
+                    Some(r) if bifs::ROWS[r].function == "tuple_size" => args[0],
                     _ => return,
                 }
             }
@@ -1202,8 +1206,8 @@ impl Visit<'_> {
     fn sized_case(&mut self, val: ValId, n: i64, truth: bool) {
         let tuple = match self.def(self.canon(val)) {
             Some(SsaInstr::CallBif { mod_atom, fun_atom, args, .. }) if args.len() == 1 => {
-                match self.p.bifs.find(*mod_atom, *fun_atom, 1) {
-                    Some(r) if r.function == "tuple_size" => args[0],
+                match self.p.bifs.built_in(*mod_atom, *fun_atom, 1) {
+                    Some(r) if bifs::ROWS[r].function == "tuple_size" => args[0],
                     _ => return,
                 }
             }
@@ -1564,7 +1568,7 @@ impl Visit<'_> {
         if row == u32::MAX || ret == NONE {
             return ret;
         }
-        let says = bifs::returned(self.t, &bifs::ROWS[row as usize], args, None);
+        let says = bifs::promised(self.t, &bifs::ROWS[row as usize], args);
         self.t.meet(ret, says)
     }
 
@@ -1640,17 +1644,14 @@ impl Visit<'_> {
             _ => None,
         };
         match atoms {
-            Some((m, f)) => match self.p.bifs.index(m, f, args.len()) {
-                Some(r) if self.p.bifs.functions[r] == u32::MAX => self.call_bif(m, f, args),
-                _ => ANY,
-            },
+            Some((m, f)) => self.call_bif(m, f, args),
             None => ANY,
         }
     }
 
     fn call_bif(&mut self, m: u32, f: u32, args: &[ValId]) -> Ty {
-        let row = match self.p.bifs.find(m, f, args.len()) {
-            Some(r) => r,
+        let row = match self.p.bifs.built_in(m, f, args.len()) {
+            Some(r) => &bifs::ROWS[r],
             None => {
                 self.terms(args);
                 return ANY;
@@ -2146,9 +2147,9 @@ fn literal(t: &mut Types, p: &Program<'_>, lit: u32, depth: u32) -> Ty {
             }
             t.map(key, val)
         }
-        LitNode::ExternalFun { mod_atom, fun_atom, arity } => match p.bifs.index(*mod_atom, *fun_atom, *arity as usize) {
-            Some(r) if p.bifs.functions[r] == u32::MAX => t.built_in(r as u32, *arity),
-            _ => t.fun(ANY, *arity),
+        LitNode::ExternalFun { mod_atom, fun_atom, arity } => match p.bifs.built_in(*mod_atom, *fun_atom, *arity as usize) {
+            Some(r) => t.built_in(r as u32, *arity),
+            None => t.fun(ANY, *arity),
         },
         LitNode::NativeRecord { .. } => t.kinds(RECORD),
     }

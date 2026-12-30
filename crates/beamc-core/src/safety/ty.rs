@@ -706,6 +706,13 @@ impl Types {
         self.make(n)
     }
 
+    /// Any term, but of the funs only those that return a `ret`.
+    pub fn any_fun_of(&mut self, ret: Ty) -> Ty {
+        let mut n = self.nodes[ANY as usize].clone();
+        n.ret = ret;
+        self.make(n)
+    }
+
     /// Any term, but of the tuples of two elements only `pair`.
     pub fn any_but_pair(&mut self, pair: Ty) -> Ty {
         let less = self.tuple_of_size(0, true);
@@ -729,6 +736,10 @@ impl Types {
     pub fn list_ending(&mut self, elem: Ty, end: Ty) -> Ty {
         let cells = self.kinds(CONS);
         let end = self.without(end, cells);
+        if elem == ANY && end == self.kinds(ANY_BITS & !CONS) {
+            // The same terms, so the same type.
+            return ANY;
+        }
         let mut n = self.nodes[end as usize].clone();
         n.bits |= CONS;
         n.elem = elem;
@@ -778,10 +789,7 @@ impl Types {
     /// Any term, but of a list only the elements `elem`.
     pub fn any_list_of(&mut self, elem: Ty) -> Ty {
         let end = self.kinds(ANY_BITS & !CONS);
-        let mut n = self.nodes[ANY as usize].clone();
-        n.elem = elem;
-        n.term = end;
-        self.make(n)
+        self.list_ending(elem, end)
     }
 
     /// Any element of the list `t`, up to wherever it ends.
@@ -803,6 +811,13 @@ impl Types {
             k += 1;
         }
         open
+    }
+
+    /// `t`, where it is a position as one in `ctx`.
+    pub fn with_position(&mut self, t: Ty, ctx: u32) -> Ty {
+        let mut n = self.nodes[t as usize].clone();
+        n.pos = ctx;
+        self.make(n)
     }
 
     pub fn position(&mut self, ctx: u32) -> Ty {

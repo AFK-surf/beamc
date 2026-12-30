@@ -1,12 +1,14 @@
 %% The module of the Island `plugins' that the scopes of `scope_main' run.
 -module(plugin).
 -export([answer/1, sorts/1, crash/1, grow/1, spin/1, others/1, names/1, files/1, pids/1, prints/1,
-         forges/1, calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1]).
+         forges/1, calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1, records/1, folds/1, randoms/1]).
 -compile(nowarn_deprecated_catch).
 -behaviour(gen_server).
 -export([init/1, handle_call/3, handle_cast/2]).
 
+-export_record([shown]).
 -record #own{a = 1}.
+-record #shown{a = 1}.
 
 answer(X) -> plugin_util:double(X) + 2.
 
@@ -76,6 +78,22 @@ printer(Leader) ->
     end.
 
 calls({M, F, A}) -> why(catch apply(M, F, A)).
+
+%% The records of the Mainland and its own, and not those of another Island.
+records(_) ->
+    #own{a = 1} = #own{},
+    #plugin:shown{a = 1} = #plugin:shown{},
+    #scope_main:plan{a = 1} = #scope_main:plan{},
+    [why(catch #other:open{}), why(catch #other:secret{})].
+
+%% Far more bytes than their terms take.
+folds(Bytes) ->
+    byte_size(iolist_to_binary(lists:foldl(fun(_, T) -> [T, T] end, [Bytes], lists:seq(1, 12)))).
+
+randoms(N) ->
+    try byte_size(crypto:strong_rand_bytes(N))
+    catch error:undef -> grow([])
+    end.
 
 nests(Limits) -> why(catch beamc_scope:run(Limits, fun ?MODULE:answer/1, 1)).
 

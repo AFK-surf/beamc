@@ -153,12 +153,10 @@ fn build_all_types<A: TermAlloc + ?Sized>(alloc: &mut A) -> Vec<(&'static str, E
 
     // 7. Local & external refs
     let r2w = heap::make_ref(alloc, 0x1234_5678_9ABC_DEF0, 0);
-    // Verify `nif::heap::view` unpacks `View::LocalRef` into `[lo, hi]` u32 words (PR #47 contract).
-    if let nh::View::LocalRef(ws) = nh::view(r2w.0) {
-        assert_eq!(ws, &[0x9ABC_DEF0u64, 0x1234_5678u64]);
-    } else {
-        panic!("expected View::LocalRef");
-    }
+    // Its words are `[lo, hi]`, 32 bits each (PR #47 contract).
+    assert!(matches!(nh::view(r2w.0), nh::View::LocalRef));
+    let (words, len) = term::local_ref_words(r2w);
+    assert_eq!(words[..len], [0x9ABC_DEF0, 0x1234_5678]);
     out.push(("local_ref_2w", r2w, true));
     out.push(("local_ref_alias", heap::make_ref(alloc, 0xCAFE_BABE, 42), true));
     out.push(("local_ref_3w", term::make_local_ref_words(alloc, &[9, 8, 7]), true));

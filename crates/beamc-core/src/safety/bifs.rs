@@ -12,6 +12,7 @@
 //! built-in of `beamrt` or does not return.
 
 use super::ty::*;
+use crate::ssa::bifs::bif_first;
 use crate::ssa::SsaProgram;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -93,7 +94,8 @@ pub enum Ret {
     MapFold,
     /// `maps:update_with/3`: the map that is argument 2, or that with an answer of the fun.
     MapAnswer,
-    /// The map that is this argument, or part of it; or with other values.
+    /// The map that is this argument, or part of it; or with other values. The map of an iterator
+    /// if it is one.
     MapSome(u8),
     MapOther(u8),
     /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
@@ -105,6 +107,8 @@ pub enum Ret {
 const LISTP: u32 = 1 << 30;
 const CONSP: u32 = 1 << 31;
 const NUM: u32 = INT | FLOAT;
+/// A map or an iterator of one: `{Key, Value, Next}`, `[Path | Map]` or `none`.
+const ITER: u32 = MAP | TUPLE | CONS | ATOM;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
@@ -294,7 +298,7 @@ pub const ROWS: &[Row] = &[
     row("maps", "remove", 2, Ret::MapRemove, [0, MAP, 0]),
     row("maps", "size", 1, Ret::Kinds(INT), [MAP, 0, 0]),
     row("maps", "take", 2, Ret::MapTake, [0, MAP, 0]),
-    row("maps", "to_list", 1, Ret::MapToList, [MAP, 0, 0]),
+    row("maps", "to_list", 1, Ret::MapToList, [ITER, 0, 0]),
     row("maps", "update", 3, Ret::MapUpdate, [0, 0, MAP]),
     row("maps", "values", 1, Ret::MapValues, [MAP, 0, 0]),
     row("lists", "append", 1, Ret::Any, [LISTP, 0, 0]),
@@ -324,9 +328,9 @@ pub const ROWS: &[Row] = &[
     row("lists", "partition", 2, Ret::Partition(1), [0, LISTP, 0]),
     row("lists", "search", 2, Ret::Search(1), [0, NIL | CONS, 0]),
     row("lists", "splitwith", 2, Ret::Split(1), [0, NIL | CONS, 0]),
-    row("maps", "filter", 2, Ret::MapSome(1), [0, MAP, 0]),
-    row("maps", "map", 2, Ret::MapOther(1), [0, MAP, 0]),
-    row("maps", "fold", 3, Ret::Fold, [0, 0, MAP]),
+    row("maps", "filter", 2, Ret::MapSome(1), [0, ITER, 0]),
+    row("maps", "map", 2, Ret::MapOther(1), [0, ITER, 0]),
+    row("maps", "fold", 3, Ret::Fold, [0, 0, ITER]),
     row("maps", "update_with", 3, Ret::MapAnswer, [0, FUN, MAP]),
     row("maps", "with", 2, Ret::MapSome(1), [LISTP, MAP, 0]),
     row("maps", "without", 2, Ret::MapSome(1), [LISTP, MAP, 0]),
@@ -336,7 +340,8 @@ pub const ROWS: &[Row] = &[
 #[derive(Debug, Clone, Default)]
 pub struct Bifs {
     rows: Vec<(u32, u32, u32, u32)>,
-    /// The function of the program that is meant by each of `ROWS`, or `u32::MAX`.
+    /// The function of the program that is meant by each of `ROWS`, or `u32::MAX` if a call of that
+    /// name is one of `beamrt`'s built-in.
     pub functions: Vec<u32>,
     /// The atom `monitor`, or `u32::MAX`.
     monitor: u32,
@@ -424,7 +429,10 @@ impl Bifs {
         while k < ssa.exports.len() {
             let (m, f, arity, id) = ssa.exports[k];
             if let Some(r) = b.index(m, f, arity as usize) {
-                b.functions[r] = id.0;
+                // As the call is resolved: the module of these has no more than a stub of them.
+                if !bif_first(ROWS[r].module, ROWS[r].function, arity) {
+                    b.functions[r] = id.0;
+                }
             }
             k += 1;
         }
@@ -438,15 +446,16 @@ impl Bifs {
         n.bits == CONS && n.elem == monitor
     }
 
-    pub fn find(&self, module: u32, function: u32, arity: usize) -> Option<&'static Row> {
+    /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has.
+    pub fn built_in(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
         match self.index(module, function, arity) {
-            Some(r) => Some(&ROWS[r]),
-            None => None,
+            Some(r) if self.functions[r] == u32::MAX => Some(r),
+            _ => None,
         }
     }
 
-    /// Which of `ROWS` is the function's.
-    pub fn index(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
+    /// Which of `ROWS` is of this name.
+    fn index(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
         let key = (module, function, arity as u32, 0);
         let mut lo = 0;
         let mut hi = self.rows.len();
@@ -693,6 +702,10 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let v = t.get(args[0]).val;
             t.list(v)
         }
+        Ret::MapToList if t.bits(args[0]) != MAP => {
+            let pair = t.tuple(alloc::vec![ANY, ANY]);
+            t.list(pair)
+        }
         Ret::MapToList => {
             let (k, v) = (t.get(args[0]).key, t.get(args[0]).val);
             if k == NONE || v == NONE {
@@ -816,6 +829,7 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let v = t.join(v, new);
             t.map(k, if k == NONE { NONE } else { v })
         }
+        Ret::MapSome(a) | Ret::MapOther(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
         Ret::MapSome(a) => {
             let (k, v) = (t.get(args[a as usize]).key, t.get(args[a as usize]).val);
             t.map(k, v)
@@ -865,13 +879,14 @@ fn rest_of(t: &mut Types, l: Ty) -> Ty {
     t.join(nil, cells)
 }
 
-/// The arguments for which a row must hold to hold of all: every one is any term, but what the
-/// row reads of it is of a set nothing is known of, and what is said there of that set is true
-/// of every other. `None` after the last (`k` counts), and at once if the row cannot be proved
-/// so.
-pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
-    let e = t.variable(1);
-    let e2 = t.variable(2);
+/// The arguments of round `k` of a row, for the sets `e` and `e2`: every one is any term, but what
+/// the row reads of it is of these sets. `None` after the last round, and at once if the row
+/// cannot be proved so.
+///
+/// A row is proved if its function returns what `returned` says in every round for sets nothing is
+/// known of (`Types::variable`). Then the same is true with any others in their place, so of
+/// arguments that are within a round (`promised`).
+pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty>> {
     let mut args = Vec::new();
     args.resize(r.arity as usize, ANY);
     match r.ret {
@@ -895,7 +910,7 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
             args[1] = t.any_list_of(e2);
         }
         Ret::Mapped if k <= 2 => {
-            args[0] = t.fun(e, ANY_ARITY);
+            args[0] = t.any_fun_of(e);
             if k == 1 {
                 args[1] = t.kinds(CONS);
             }
@@ -904,7 +919,7 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
             }
         }
         Ret::Fold if k == 0 || k == 1 && r.args[2] == LISTP => {
-            args[0] = t.fun(e, ANY_ARITY);
+            args[0] = t.any_fun_of(e);
             if k == 0 {
                 args[1] = e;
             } else {
@@ -914,7 +929,7 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
         Ret::MapFold if k <= 1 => {
             let pair = t.tuple(alloc::vec![e, e2]);
             let pair = t.any_but_pair(pair);
-            args[0] = t.fun(pair, ANY_ARITY);
+            args[0] = t.any_fun_of(pair);
             if k == 0 {
                 args[1] = e2;
             } else {
@@ -922,11 +937,13 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
             }
         }
         Ret::MapAnswer if k == 0 => {
-            args[1] = t.fun(e, ANY_ARITY);
+            args[1] = t.any_fun_of(e);
             args[2] = t.map(e2, e);
         }
-        Ret::Append if k == 0 => {
-            args[0] = t.any_list_of(e);
+        Ret::Append if k <= 1 => {
+            let l = t.any_list_of(e);
+            let cells = t.kinds(CONS);
+            args[0] = if k == 0 { l } else { t.meet(l, cells) };
             args[1] = t.list_ending(e, e2);
         }
         Ret::MapSome(a) if k == 0 => args[a as usize] = t.map(e, e2),
@@ -934,6 +951,84 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
         _ => return None,
     }
     Some(args)
+}
+
+/// Sets that `args` are most likely within round `k` of `r` for: whether they are is another
+/// question.
+fn sets(t: &mut Types, r: &Row, k: u32, args: &[Ty]) -> (Ty, Ty) {
+    match r.ret {
+        Ret::Rest(a) | Ret::Split(a) => ending(t, args[a as usize]),
+        Ret::Unzip => {
+            let e = t.in_list(args[0]);
+            pair_of(t, e)
+        }
+        Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) | Ret::All(a) => (t.in_list(args[a as usize]), NONE),
+        Ret::Subtract => (t.in_list(args[0]), NONE),
+        Ret::Repeat => (args[1], NONE),
+        Ret::Zip => (t.in_list(args[0]), t.in_list(args[1])),
+        Ret::Mapped => (answer(t, args[0]), NONE),
+        Ret::Fold => {
+            let last = answer(t, args[0]);
+            (if k == 0 { t.join(args[1], last) } else { last }, NONE)
+        }
+        Ret::MapFold => {
+            let both = answer(t, args[0]);
+            let (e, last) = pair_of(t, both);
+            (e, if k == 0 { t.join(args[1], last) } else { last })
+        }
+        Ret::MapAnswer => {
+            let (key, val) = (t.get(args[2]).key, t.get(args[2]).val);
+            let new = answer(t, args[1]);
+            (t.join(val, new), key)
+        }
+        Ret::Append => {
+            let (e, end) = ending(t, args[1]);
+            let first = t.in_list(args[0]);
+            (t.join(first, e), end)
+        }
+        Ret::MapSome(a) => (t.get(args[a as usize]).key, t.get(args[a as usize]).val),
+        _ => (NONE, NONE),
+    }
+}
+
+/// The elements of a list `l`, and what `l` is or ends in.
+fn ending(t: &mut Types, l: Ty) -> (Ty, Ty) {
+    let (elem, end) = (t.get(l).elem, t.get(l).term);
+    let cells = t.kinds(CONS);
+    let other = t.without(l, cells);
+    (elem, t.join(other, end))
+}
+
+/// The elements of the pairs in `e`.
+fn pair_of(t: &mut Types, e: Ty) -> (Ty, Ty) {
+    let pair = t.tuple_of_size(2, true);
+    let pair = t.meet(e, pair);
+    match (t.element(pair, 0), t.element(pair, 1)) {
+        (Some(a), Some(b)) => (a, b),
+        _ => (ANY, ANY),
+    }
+}
+
+/// What a function that `r` is proved of returns for `args`: what all rounds say that these are
+/// within.
+pub fn promised(t: &mut Types, r: &Row, args: &[Ty]) -> Ty {
+    let mut says = ANY;
+    let mut k = 0;
+    let mut more = true;
+    while more {
+        let (e, e2) = sets(t, r, k, args);
+        match arguments(t, r, k, e, e2) {
+            None => more = false,
+            Some(round) => {
+                if t.leq_all(args, &round) {
+                    let one = returned(t, r, &round, None);
+                    says = t.meet(says, one);
+                }
+                k += 1;
+            }
+        }
+    }
+    says
 }
 
 /// The map `m` with a `key` that may be new and a `val`.

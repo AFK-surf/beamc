@@ -197,7 +197,12 @@ pub(crate) fn island_of(module: u32) -> u32 {
 /// Whether the processes of the current scope run module atom `module`: the Mainland's modules are
 /// everyone's, an Island's are for the scopes that were started for it.
 pub(crate) fn is_callable(module: u32) -> bool {
-    let island = island_of(module);
+    is_open(island_of(module))
+}
+
+/// The same for the modules of an Island, or of the Mainland (0).
+#[inline]
+pub(crate) fn is_open(island: u32) -> bool {
     island == 0 || island == crate::scope::current().runs
 }
 
@@ -543,6 +548,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             module: Eterm::from_atom(m),
             name: Eterm::from_atom(name),
             exported,
+            island: island_of(m),
             fields,
             defaults: defs,
         });

@@ -245,6 +245,13 @@ struct Compiled {
 }
 
 impl Compiled {
+    /// The groups of a name, in order.
+    fn groups_named(&self, name: &[u8]) -> &[(Vec<u8>, usize)] {
+        let from = self.names.partition_point(|(n, _)| n.as_slice() < name);
+        let same = &self.names[from..];
+        &same[..same.partition_point(|(n, _)| n == name)]
+    }
+
     /// Group names in sorted order, each once (names repeat under `dupnames`).
     fn distinct_names(&self) -> impl Iterator<Item = &[u8]> {
         self.names
@@ -1036,45 +1043,44 @@ thread_local! {
 /// Groups selected by the capture spec: for each item, the candidate group numbers
 /// (several for a name shared by groups under `dupnames`: the first one that is set
 /// is reported, as PCRE does; empty = never set).
-fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Vec<usize>> {
-    let by_name = |name: &[u8]| -> Vec<usize> {
-        c.names
-            .iter()
-            .filter(|(k, _)| k.as_slice() == name)
-            .map(|(_, i)| *i)
-            .collect()
-    };
-    match spec {
-        CapSpec::All => (0..=c.groups).map(|i| vec![i]).collect(),
-        CapSpec::AllButFirst => (1..=c.groups).map(|i| vec![i]).collect(),
-        CapSpec::First => vec![vec![0]],
-        CapSpec::None => Vec::new(),
-        CapSpec::AllNames => c.distinct_names().map(&by_name).collect(),
-        CapSpec::List(v) => {
-            scope::pass_wide(named.len() * c.names.len());
-            let mut names = named.iter();
-            v.iter()
-                .map(|g| match g {
-                    Some(i) if *i <= c.groups => vec![*i],
-                    Some(_) => Vec::new(),
-                    None => {
-                        let Some(n) = names.next() else {
-                            return Vec::new();
-                        };
-                        let name = if n.is_atom() {
-                            Cow::Borrowed(atom_name(*n).as_bytes())
-                        } else {
-                            match text_bytes(*n, true) {
-                                Ok(t) => t,
-                                Err(_) => return Vec::new(),
-                            }
-                        };
-                        by_name(&name)
-                    }
-                })
-                .collect()
+fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Result<Vec<Vec<usize>>, Exc> {
+    let v = match spec {
+        CapSpec::All => return Ok((0..=c.groups).map(|i| vec![i]).collect()),
+        CapSpec::AllButFirst => return Ok((1..=c.groups).map(|i| vec![i]).collect()),
+        CapSpec::First => return Ok(vec![vec![0]]),
+        CapSpec::None => return Ok(Vec::new()),
+        CapSpec::AllNames => {
+            let names = c.names.chunk_by(|a, b| a.0 == b.0);
+            return Ok(names.map(|same| same.iter().map(|&(_, i)| i).collect()).collect());
         }
+        CapSpec::List(v) => v,
+    };
+    let mut names = named.iter();
+    let mut groups = Vec::with_capacity(v.len());
+    let mut total = 0;
+    for item in v {
+        let candidates = match item {
+            Some(i) if *i <= c.groups => vec![*i],
+            Some(_) => Vec::new(),
+            None => {
+                let name = names.next().expect("one for each that is no number");
+                let same = if name.is_atom() {
+                    c.groups_named(atom_name(*name).as_bytes())
+                } else {
+                    // What is no text names none.
+                    c.groups_named(&text_bytes(*name, true).unwrap_or_default())
+                };
+                // The groups of one name may be asked for as often as there is room for the names.
+                total += same.len();
+                if total > scope::WIDE && !scope::has_room(total * size_of::<usize>()) {
+                    return Err(Exc::system_limit());
+                }
+                same.iter().map(|&(_, i)| i).collect()
+            }
+        };
+        groups.push(candidates);
     }
+    Ok(groups)
 }
 
 /// One match: `(start, end)` of each group (`None` = unset).
@@ -1237,6 +1243,9 @@ fn next_match_fancy(
     }
 
     // Latin-1 subject with non-ASCII bytes: map each byte 0..=255 to char U+0000..=U+00FF.
+    if subj.len() > scope::WIDE_BYTES && !(scope::has_room(10 * subj.len()) && scope::pass_bytes(subj.len())) {
+        return None;
+    }
     let mut text = String::with_capacity(subj.len() * 2);
     let mut byte_to_utf8 = Vec::with_capacity(subj.len() + 1);
     for &b in subj {
@@ -1917,7 +1926,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
     let c = pattern(x[1], &ro)?;
     let unicode = c.flags.unicode;
-    let groups = groups_of(&ro.spec, &c, &named);
+    let groups = groups_of(&ro.spec, &c, &named)?;
     // `all_names` without named groups captures nothing: like `none`.
     let ro = if matches!(ro.spec, CapSpec::AllNames) && c.names.is_empty() {
         RunOpts {

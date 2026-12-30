@@ -168,7 +168,8 @@ impl Solver<'_> {
                 continue;
             }
             let mut n = 0;
-            while let Some(args) = bifs::arguments(&mut self.types, &ROWS[r], n) {
+            let (e, e2) = (self.types.variable(1), self.types.variable(2));
+            while let Some(args) = bifs::arguments(&mut self.types, &ROWS[r], n, e, e2) {
                 self.call(f, &args);
                 n += 1;
             }

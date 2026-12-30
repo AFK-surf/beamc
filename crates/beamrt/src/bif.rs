@@ -1715,6 +1715,9 @@ impl IoState {
                 .ok()
                 .and_then(|total| total.checked_sub(self.binary_offset))
                 .ok_or_else(Exc::system_limit)?;
+            if !crate::scope::has_room(rest) {
+                return Err(Exc::system_limit());
+            }
             self.out
                 .spill
                 .try_reserve_exact(rest)

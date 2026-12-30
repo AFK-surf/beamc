@@ -1169,7 +1169,6 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("nif/api.rs", "ERTS OTP SALT", FIXED),
     ("nif/builtin.rs", "ENTRY FUNCTIONS", FIXED),
     ("nif/exports.rs", "ENIF_EXPORTS", FIXED),
-    ("nif/heap.rs", "HAMT_VIEW_BUF REF_VIEW_BUF", CACHE),
     ("nif/resource.rs", "R REFS", InWorld("nif_types")),
     ("nif/select.rs", "EVENTS", InWorld("selected_descriptors")),
     ("nif/select.rs", "CONTROL", Inside("tests only")),

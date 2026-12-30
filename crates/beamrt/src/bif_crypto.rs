@@ -870,11 +870,7 @@ pub fn strong_rand_bytes(p: &mut Process, x: &[Eterm]) -> BifResult {
                 .as_small()
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or_else(Exc::badarg)? as usize;
-            let mut bytes = Vec::new();
-            bytes
-                .try_reserve_exact(len)
-                .map_err(|_| Exc::system_limit())?;
-            RandJob { bytes, len }
+            RandJob { bytes: crate::bulk::exact_vec(len)?, len }
         }
     };
     while job.bytes.len() < job.len {

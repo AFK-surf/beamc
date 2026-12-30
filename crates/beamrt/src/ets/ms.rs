@@ -9,6 +9,7 @@
 //! stacks with zero OS-stack recursion and a per-object step budget.
 
 use crate::account::Held;
+use crate::map::Entries;
 use crate::nif::atom;
 use crate::scope;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
@@ -89,10 +90,7 @@ fn is_ground(root: Term) -> bool {
                 stack.push(tl);
                 stack.push(h);
             }
-            View::Map { keys, vals } => {
-                stack.extend_from_slice(keys);
-                stack.extend_from_slice(vals);
-            }
+            View::Map => stack.extend(Entries::new(Eterm(t)).flat_map(|(k, v)| [k.0, v.0])),
             _ => {}
         }
     }
@@ -132,7 +130,7 @@ fn builds(expr: Term, pattern: Term, quoted: bool) -> bool {
                 stack.extend(e.iter().zip(p).map(|(&e, &p)| (e, p, true)));
                 e.len() == p.len()
             }
-            (View::Map { .. }, _) | (_, View::Map { .. }) => false,
+            (View::Map, _) | (_, View::Map) => false,
             _ => {
                 !matches!(heap::atom_text(pattern), Some("_" | "$_" | "$$")) && heap::eq_exact(expr, pattern)
             }
@@ -157,15 +155,15 @@ fn collect_head_vars(root: Term, acc: &mut Vec<usize>) -> Result<(), BadMatchSpe
                 stack.push(tl);
                 stack.push(h);
             }
-            View::Map { keys, vals } => {
-                for &k in keys {
-                    if !is_ground(k) {
+            View::Map => {
+                for (k, v) in Entries::new(Eterm(t)) {
+                    if !is_ground(k.0) {
                         return Err(BadMatchSpec(
                             "Map key in match head must be a ground term.".into(),
                         ));
                     }
+                    stack.push(v.0);
                 }
-                stack.extend_from_slice(vals);
             }
             _ => {}
         }
@@ -345,10 +343,7 @@ fn validate_expr(
                     stack.push(cur);
                 }
             }
-            View::Map { keys, vals } => {
-                stack.extend_from_slice(keys);
-                stack.extend_from_slice(vals);
-            }
+            View::Map => stack.extend(Entries::new(Eterm(e)).flat_map(|(k, v)| [k.0, v.0])),
             _ => {}
         }
     }
@@ -683,10 +678,10 @@ impl Eval<'_> {
                     stack.push((pt, tt));
                     stack.push((ph, th));
                 }
-                (View::Map { keys: pk, vals: pv }, View::Map { .. }) => {
-                    for (&k, &v) in pk.iter().zip(pv.iter()).rev() {
-                        match heap::map_get(t, k) {
-                            Some(x) => stack.push((v, x)),
+                (View::Map, View::Map) => {
+                    for (k, v) in Entries::new(Eterm(pat)) {
+                        match heap::map_get(t, k.0) {
+                            Some(x) => stack.push((v.0, x)),
                             None => return false,
                         }
                     }
@@ -824,11 +819,11 @@ impl Eval<'_> {
                                 frames.push(EvalFrame::Eval(h));
                             }
                         }
-                        View::Map { keys, vals: mvals } => {
-                            frames.push(EvalFrame::BuildMap(keys.len()));
-                            for (&k, &v) in keys.iter().zip(mvals.iter()).rev() {
-                                frames.push(EvalFrame::Eval(v));
-                                frames.push(EvalFrame::Eval(k));
+                        View::Map => {
+                            frames.push(EvalFrame::BuildMap(crate::map::size(Eterm(e))));
+                            for (k, v) in Entries::new(Eterm(e)) {
+                                frames.push(EvalFrame::Eval(v.0));
+                                frames.push(EvalFrame::Eval(k.0));
                             }
                         }
                         _ => vals.push(e),
@@ -849,12 +844,8 @@ impl Eval<'_> {
                 }
                 EvalFrame::BuildMap(n) => {
                     let start = vals.len().checked_sub(n * 2)?;
-                    let mut pairs = Vec::with_capacity(n);
-                    let mut i = start;
-                    while i < vals.len() {
-                        pairs.push((vals[i], vals[i + 1]));
-                        i += 2;
-                    }
+                    // The last pair was the first to be evaluated.
+                    let pairs: Vec<_> = vals[start..].rchunks(2).map(|pair| (pair[0], pair[1])).collect();
                     vals.truncate(start);
                     vals.push(out.map(&pairs, false)?);
                 }
@@ -1121,7 +1112,7 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         }
         ("node", []) => crate::dist::local_node_identity().0,
         ("node", [x]) => match heap::view(*x) {
-            View::LocalPid(_) | View::LocalPort(_) | View::LocalRef(_) | View::Resource(_) => {
+            View::LocalPid(_) | View::LocalPort(_) | View::LocalRef | View::Resource(_) => {
                 crate::dist::local_node_identity().0
             }
             View::ExtPid { node, .. } | View::ExtPort { node, .. } | View::ExtRef { node, .. } => {
@@ -1167,6 +1158,25 @@ pub fn atom(s: &str) -> Term {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key of a map is itself any term, with more maps in it than are looked at in one go.
+    #[test]
+    fn the_keys_of_a_map_are_looked_at_with_all_that_is_in_them() {
+        let mut h = Heap::new();
+        let map = |h: &mut Heap, first: Term, value: Term| {
+            let pairs: Vec<_> = (1..40).map(|key| (heap::small(key), value)).chain([(first, value)]).collect();
+            h.map(&pairs, true).expect("a map")
+        };
+        let inner: Vec<_> = (0..500).map(|_| map(&mut h, heap::small(0), heap::small(7))).collect();
+        let key = h.list(&inner);
+        let pattern = map(&mut h, key, atom("$1"));
+        let mut vars = Vec::new();
+        collect_head_vars(pattern, &mut vars).expect("its keys are ground");
+        assert_eq!(vars, [1; 40]);
+        assert!(!is_ground(pattern));
+        let unbound = map(&mut h, pattern, heap::small(7));
+        assert!(collect_head_vars(unbound, &mut vars).is_err());
+    }
 
     #[test]
     fn iterative_match_spec_handles_deep_nesting_without_stack_overflow() {

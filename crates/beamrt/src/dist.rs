@@ -22,6 +22,7 @@ pub mod zlib;
 
 use crate::nif::atom;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
+use crate::term::Eterm;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -1351,15 +1352,13 @@ impl PgScope {
 
     fn set_remote(&mut self, peer: Term, data: Term) {
         let mut groups = Vec::new();
-        if let Some((ks, vs)) = heap::map_parts(data) {
-            for (k, v) in ks.iter().zip(vs.iter()) {
-                let pids = heap::list_to_vec(*v)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(OwnedTerm::new)
-                    .collect();
-                groups.push((OwnedTerm::new(*k), pids));
-            }
+        for (k, v) in crate::map::Entries::new(Eterm(data)) {
+            let pids = heap::list_to_vec(v.0)
+                .unwrap_or_default()
+                .into_iter()
+                .map(OwnedTerm::new)
+                .collect();
+            groups.push((OwnedTerm::new(k.0), pids));
         }
         self.remote
             .insert(Self::peer_key(peer), (OwnedTerm::new(peer), groups));
@@ -1464,7 +1463,7 @@ pub fn term_node(t: Term) -> Option<&'static str> {
         View::ExtPid { node, .. } | View::ExtPort { node, .. } | View::ExtRef { node, .. } => {
             heap::atom_text(node)
         }
-        View::LocalPid(_) | View::LocalPort(_) | View::LocalRef(_) => {
+        View::LocalPid(_) | View::LocalPort(_) | View::LocalRef => {
             heap::atom_text(local_node_identity().0)
         }
         _ => None,

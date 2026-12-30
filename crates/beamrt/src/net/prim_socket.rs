@@ -736,7 +736,7 @@ fn collect_iov<'a>(iov_term: Term) -> Result<(Vec<io::IoSlice<'a>>, usize), Fail
 }
 
 fn is_map(term: Term) -> bool {
-    matches!(nh::view(term), nh::View::Map { .. })
+    matches!(nh::view(term), nh::View::Map)
 }
 
 fn check_no_ctrl(msg: Term) -> Result<(), Failure> {

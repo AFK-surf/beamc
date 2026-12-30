@@ -16,8 +16,6 @@ use crate::term::{self, BoxedView, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
 use core::mem::MaybeUninit;
-use std::cell::RefCell;
-use std::collections::VecDeque;
 
 /// A raw tagged term word (`Eterm::0`).
 pub type Term = u64;
@@ -615,15 +613,12 @@ pub enum View<'a> {
         bits: usize,
         blob: Option<*mut BinBlob>,
     },
-    Map {
-        keys: &'a [Term],
-        vals: &'a [Term],
-    },
-    LocalRef(&'a [u64]),
+    /// Its entries are [`map::Entries`].
+    Map,
+    LocalRef,
     ExtRef {
         node: Term,
         creation: u32,
-        words: &'a [u64],
     },
     ExtPid {
         node: Term,
@@ -647,63 +642,6 @@ pub enum View<'a> {
     Resource(*mut ResourceHdr),
     NonValue,
     Unknown(u64),
-}
-
-/// Bounded per-thread ring buffer holding flattened `(keys, vals)` slices when legacy
-/// `View::Map` / `map_parts` callers (`enif_map_iterator_create`, `ets/ms.rs`, `dist.rs`)
-/// inspect a HAMT map (> 32 keys). Each slot's `Box<[Term]>` has a stable heap address, so
-/// nested recursion or concurrent iterators on the same thread never invalidate earlier slices.
-const HAMT_VIEW_SLOTS: usize = 128;
-const REF_VIEW_SLOTS: usize = 128;
-
-type FlatMapBuf = (Box<[Term]>, Box<[Term]>);
-
-thread_local! {
-    static HAMT_VIEW_BUF: RefCell<VecDeque<FlatMapBuf>> =
-        const { RefCell::new(VecDeque::new()) };
-    static REF_VIEW_BUF: RefCell<VecDeque<Box<[u64; 5]>>> =
-        const { RefCell::new(VecDeque::new()) };
-}
-
-fn unpack_ref_words_for_view<'a>(words: [u32; 5], len: usize) -> &'a [u64] {
-    let mut slot = Box::new([0u64; 5]);
-    for i in 0..len {
-        slot[i] = words[i] as u64;
-    }
-    let ptr = slot.as_ptr();
-    REF_VIEW_BUF.with(|b| {
-        let mut q = b.borrow_mut();
-        if q.len() >= REF_VIEW_SLOTS {
-            q.pop_front();
-        }
-        q.push_back(slot);
-    });
-    // SAFETY: `Box<[u64; 5]>` has a stable heap address for the bounded ring lifetime.
-    unsafe { core::slice::from_raw_parts(ptr, len) }
-}
-
-fn flatten_hamt_for_view<'a>(m: Eterm) -> (&'a [Term], &'a [Term]) {
-    let entries = map::sorted_entries(m);
-    let keys: Box<[Term]> = entries.iter().map(|(k, _)| k.0).collect();
-    let vals: Box<[Term]> = entries.iter().map(|(_, v)| v.0).collect();
-    let kptr = keys.as_ptr();
-    let vptr = vals.as_ptr();
-    let len = entries.len();
-    HAMT_VIEW_BUF.with(|b| {
-        let mut q = b.borrow_mut();
-        if q.len() >= HAMT_VIEW_SLOTS {
-            q.pop_front();
-        }
-        q.push_back((keys, vals));
-    });
-    // SAFETY: `Box<[Term]>` data lives on the heap at a stable address for the bounded
-    // ring lifetime (covers any synchronous `view`/`map_parts` caller or NIF iterator).
-    unsafe {
-        (
-            core::slice::from_raw_parts(kptr, len),
-            core::slice::from_raw_parts(vptr, len),
-        )
-    }
 }
 
 /// Classifies a term. `t` must be a live term produced by this runtime.
@@ -734,28 +672,9 @@ pub fn view<'a>(t: Term) -> View<'a> {
                     blob: binary::root_rc_binary(e),
                 }
             }
-            BoxedView::Map => {
-                if let Some((ks, vs)) = map::flat_parts(e) {
-                    View::Map { keys: ks, vals: vs }
-                } else {
-                    let (ks, vs) = flatten_hamt_for_view(e);
-                    View::Map { keys: ks, vals: vs }
-                }
-            }
-            BoxedView::LocalRef => {
-                let (words, len) = term::local_ref_words(e);
-                View::LocalRef(unpack_ref_words_for_view(words, len))
-            }
-            BoxedView::ExtRef {
-                node,
-                creation,
-                words,
-                len,
-            } => View::ExtRef {
-                node: node.0,
-                creation,
-                words: unpack_ref_words_for_view(words, len),
-            },
+            BoxedView::Map => View::Map,
+            BoxedView::LocalRef => View::LocalRef,
+            BoxedView::ExtRef { node, creation, .. } => View::ExtRef { node: node.0, creation },
             BoxedView::ExtPid {
                 node,
                 id,
@@ -850,18 +769,6 @@ pub fn tuple_elems<'a>(t: Term) -> Option<&'a [Term]> {
         Some(as_terms(e.tuple_elems()))
     } else {
         None
-    }
-}
-
-pub fn map_parts<'a>(t: Term) -> Option<(&'a [Term], &'a [Term])> {
-    let e = Eterm(t);
-    if !e.is_map() {
-        return None;
-    }
-    if let Some((ks, vs)) = map::flat_parts(e) {
-        Some((ks, vs))
-    } else {
-        Some(flatten_hamt_for_view(e))
     }
 }
 

@@ -21,6 +21,7 @@ pub(crate) struct Confined {
     pub(crate) size: fn(Eterm, &'static [u64], usize, &LiteralSnapshot) -> usize,
     pub(crate) stub: fn(Eterm, &mut dyn TermAlloc) -> Eterm,
     pub(crate) flatten: fn(Eterm, &mut Vec<u8>) -> Result<(), BadArg>,
+    pub(crate) chardata: fn(Eterm, &mut Vec<u8>) -> Result<(), Exc>,
     pub(crate) stepped_pattern: crate::re::BuildStepped,
     pub(crate) system_info: fn(Eterm) -> Result<(), Exc>,
 
@@ -49,6 +50,7 @@ pub(super) static CONFINED: Confined = Confined {
     size: crate::heap::size_metered,
     stub: crate::heap::stub_of,
     flatten: crate::binary::flatten_metered,
+    chardata: crate::bif_ext::chardata_metered,
     stepped_pattern: crate::re::STEPPED,
     system_info: crate::bif::may_ask_system_info,
     next_segment: super::next_segment,

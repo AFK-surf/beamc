@@ -984,7 +984,9 @@ fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
     if create {
         let d = match r {
             RecordRef::Local(m, n) => record::declaration(m, n),
-            RecordRef::External(m, n) => record::declaration(m, n).filter(|d| d.exported),
+            RecordRef::External(m, n) => {
+                record::declaration(m, n).filter(|d| d.exported && crate::program::is_open(d.island))
+            }
             RecordRef::Any => None,
         };
         let Some(d) = d else {

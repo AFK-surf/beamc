@@ -12,7 +12,7 @@ use crate::heap;
 use crate::process::Proc;
 use crate::term::Eterm;
 use beamc_core::safety::bifs::{Ret, Row, ROWS};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -106,7 +106,16 @@ fn arguments(h: &mut Proc, parent: Eterm) {
         let pairs: Vec<_> = pairs.iter().map(|&(k, v)| h.tuple(&[k, v])).collect();
         let list = h.list(&pairs);
         h.push_root(list);
+        // Iterators of that map, as `maps` makes them.
+        let path = h.cons(Eterm::small(0), map);
+        h.push_root(path);
     }
+    let mut iterator = atom("none");
+    for i in 0..2 {
+        h.push_root(iterator);
+        iterator = h.tuple(&[Eterm::small(i), Eterm::small(-i), iterator]);
+    }
+    h.push_root(iterator);
     let mfa = [atom("erlang"), atom("node"), Eterm::small(0)];
     let fun = heap::make_export(h.process(), mfa[0], mfa[1], 0);
     h.push_root(fun);
@@ -142,6 +151,7 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
     match name {
         "erlang:and/2" | "erlang:or/2" | "erlang:xor/2" => vec![atom("true"), atom("false")],
         "erlang:binary_to_integer/2" => vec![h.binary(b"42"), small(10)],
+        "erlang:list_to_integer/2" => vec![h.list(&[small(52), small(50)]), small(10)],
         "erlang:binary_to_list/3" => vec![h.binary(b"42"), small(1), small(2)],
         "erlang:map_get/2" | "maps:get/2" => vec![small(1), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
         "maps:update/3" => vec![small(1), small(3), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
@@ -214,6 +224,8 @@ struct Calls {
     name: String,
     /// Calls begun.
     begun: AtomicUsize,
+    /// All have been.
+    over: AtomicBool,
     refused: AtomicUsize,
     /// Calls that returned.
     answered: AtomicUsize,
@@ -224,7 +236,12 @@ struct Calls {
     wrong: Mutex<Vec<String>>,
 }
 
-/// Calls the builtin until all calls are made or the scope or the process ends.
+/// At least as many as [`arguments`] and [`right`] make.
+const POOL: usize = 160;
+
+/// Calls the builtin until all calls are made or the scope or the process ends: `total` with any
+/// arguments, and then, if the compiler knows its answers, one for each argument there is in each
+/// place, with others that fit.
 fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
     let parent = h.x(0);
     arguments(h, parent);
@@ -234,6 +251,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
         h.push_root(*arg);
     }
     let known = h.process().roots.len();
+    assert!(known <= POOL);
     let entry = calls.entry;
     let arity = entry.arity as usize;
     let mut promise = Promise::of(entry.module, entry.name, entry.arity);
@@ -247,18 +265,28 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
     let all = known.checked_pow(arity as u32).unwrap_or(usize::MAX);
     loop {
         let n = calls.begun.fetch_add(1, Ordering::Relaxed);
-        if n >= total.min(all) {
-            return;
+        // The place that has its turn, and with what.
+        let each = n.checked_sub(total.min(all)).map(|n| (n / POOL, n % POOL));
+        if let Some((k, i)) = each {
+            if promise.is_none() || k >= arity {
+                calls.over.store(true, Ordering::Relaxed);
+                return;
+            }
+            if i >= known {
+                continue;
+            }
         }
         // All of them where there are few enough, and otherwise any.
-        let mut choice = if all <= total { n } else { (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
+        let mut choice = if all <= total && each.is_none() { n } else { (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
         let mut last = calls.last.lock().unwrap();
         last.clear();
         let args: Vec<_> = (0..arity)
             .map(|k| {
                 // Mostly those that fit, or few calls would get anywhere.
-                let fit = if all > total && !n.is_multiple_of(4) { &fit[k][..] } else { &[] };
-                let index = if n == 0 && !right.is_empty() {
+                let fit = if each.is_some() || all > total && !n.is_multiple_of(4) { &fit[k][..] } else { &[] };
+                let index = if let Some((_, i)) = each.filter(|each| each.0 == k) {
+                    i
+                } else if (n == 0 || each.is_some()) && !right.is_empty() {
                     first + k
                 } else if fit.is_empty() {
                     choice % known
@@ -268,7 +296,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
                 let arg = h.root(index);
                 last.push(index);
                 choice /= known;
-                if all > total { choice = choice.wrapping_mul(0x5851_f42d_4c95_7f2d).rotate_left(31) }
+                if all > total || each.is_some() { choice = choice.wrapping_mul(0x5851_f42d_4c95_7f2d).rotate_left(31) }
                 arg
             })
             .collect();
@@ -306,12 +334,13 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
 
 /// Makes all calls of `entry`, in as many scopes as they end; what came of it.
 fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize) -> Tried {
-    let calls = Arc::new(Calls { entry, name: name.into(), begun: AtomicUsize::new(0), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
+    let calls = Arc::new(Calls { entry, name: name.into(), begun: AtomicUsize::new(0), over: AtomicBool::new(false), refused: AtomicUsize::new(0), answered: AtomicUsize::new(0), slowest: Default::default(), last: Default::default(), wrong: Default::default() });
     let mut waits = false;
     let mut before = 0;
     // Making the arguments again takes longer than most calls, and some builtins end a scope with
     // nearly each.
-    for _ in 0..1 + total / 25 {
+    let each = if row(entry).is_some() { POOL * entry.arity as usize } else { 0 };
+    for _ in 0..1 + (total + each) / 25 {
         let theirs = calls.clone();
         let me = h.pid();
         let (s, scope) = started(h, 32 * MB, body(move |h| call_on(h, &theirs, total)), me);
@@ -356,7 +385,7 @@ fn try_builtin(h: &mut Proc, entry: &'static BifEntry, name: &str, total: usize)
             calls.wrong.lock().unwrap().push(format!("{name}: a scope ended with {} bytes after call {} of {:?}", scope.account().used(), calls.begun.load(Ordering::Relaxed), calls.last.lock().unwrap()));
         }
         let begun = calls.begun.load(Ordering::Relaxed);
-        if begun >= total || begun == before {
+        if calls.over.load(Ordering::Relaxed) || begun == before {
             break;
         }
         before = begun;

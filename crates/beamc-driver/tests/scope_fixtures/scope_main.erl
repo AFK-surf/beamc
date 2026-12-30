@@ -4,6 +4,9 @@
 -export([main/0, whom/0]).
 -compile(nowarn_deprecated_catch).
 
+-export_record([plan]).
+-record #plan{a = 1}.
+
 -define(IS(Expected, Expr), is(??Expr, Expected, Expr)).
 -define(LIMITS, #{memory => 64_000_000, timeout => 5000}).
 
@@ -36,6 +39,8 @@ run() ->
     {error, {crashed, {oops, [{plugin, crash, 1, _} | _]}}} = beamc_scope:run(?LIMITS, fun plugin:crash/1, oops),
     {error, {crashed, {undef, _}}} = beamc_scope:run(?LIMITS, fun plugin:no_such_function/1, x),
     ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:grow/1, [])),
+    ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:folds/1, <<0:1_000_000/unit:8>>)),
+    ?IS({error, memory_exceeded}, beamc_scope:run(#{memory => 4_000_000}, fun plugin:randoms/1, 4_000_000_000)),
     ?IS({error, timed_out}, beamc_scope:run(#{memory => 4_000_000, timeout => 50}, fun plugin:spin/1, 0)),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_fun/1, 1),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "an atom of the plugin alone"),
@@ -106,6 +111,8 @@ by_name([Plugin, Other]) ->
     {'EXIT', {badarg, _}} = catch erlang:get_module_info(Plugin),
     ?IS({ok, #{is_exported => false}}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Plugin, own]})),
     ?IS({ok, badarg}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Other, secret]})),
+    ?IS({ok, [{badrecord, {other, open}}, {badrecord, {other, secret}}]}, beamc_scope:run(?LIMITS, fun plugin:records/1, x)),
+    {'EXIT', {{badrecord, {plugin, shown}}, _}} = catch #plugin:shown{},
     %% A scope starts none.
     ?IS({ok, notsup}, beamc_scope:run(?LIMITS, fun plugin:nests/1, ?LIMITS)).
 

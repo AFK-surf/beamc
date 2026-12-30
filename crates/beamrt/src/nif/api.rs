@@ -11,6 +11,7 @@ use super::ffi::*;
 use super::heap::{self, Heap, OwnedTerm, Term, View, NIL, NON_VALUE};
 use super::resource::{self, ResourceType};
 use super::{atom, hooks, sys, thread_type};
+use crate::term::Eterm;
 use beamc_core::abi;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -193,7 +194,7 @@ pub extern "C" fn enif_is_empty_list(_env: *mut ErlNifEnv, term: ErlNifTerm) -> 
 }
 #[no_mangle]
 pub extern "C" fn enif_is_map(_env: *mut ErlNifEnv, term: ErlNifTerm) -> c_int {
-    b(heap::map_parts(t(term)).is_some())
+    b(Eterm(t(term)).is_map())
 }
 #[no_mangle]
 pub extern "C" fn enif_is_number(_env: *mut ErlNifEnv, term: ErlNifTerm) -> c_int {
@@ -221,10 +222,10 @@ pub extern "C" fn enif_term_type(_env: *mut ErlNifEnv, term: ErlNifTerm) -> c_in
         View::Fun { .. } | View::Export { .. } => ERL_NIF_TERM_TYPE_FUN,
         View::Small(_) | View::Big { .. } => ERL_NIF_TERM_TYPE_INTEGER,
         View::Nil | View::Cons(..) => ERL_NIF_TERM_TYPE_LIST,
-        View::Map { .. } => ERL_NIF_TERM_TYPE_MAP,
+        View::Map => ERL_NIF_TERM_TYPE_MAP,
         View::LocalPid(_) | View::ExtPid { .. } => ERL_NIF_TERM_TYPE_PID,
         View::LocalPort(_) | View::ExtPort { .. } => ERL_NIF_TERM_TYPE_PORT,
-        View::LocalRef(_) | View::ExtRef { .. } | View::Resource(_) => ERL_NIF_TERM_TYPE_REFERENCE,
+        View::LocalRef | View::ExtRef { .. } | View::Resource(_) => ERL_NIF_TERM_TYPE_REFERENCE,
         View::Tuple(_) => ERL_NIF_TERM_TYPE_TUPLE,
         View::NonValue | View::Unknown(_) => -1,
     }
@@ -895,13 +896,12 @@ pub unsafe extern "C" fn enif_get_map_size(
     term: ErlNifTerm,
     size: *mut usize,
 ) -> c_int {
-    match heap::map_parts(t(term)) {
-        Some((k, _)) => {
-            *size = k.len();
-            1
-        }
-        None => 0,
+    let map = Eterm(t(term));
+    if !map.is_map() {
+        return 0;
     }
+    *size = crate::map::size(map);
+    1
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_make_map_put(
@@ -999,24 +999,43 @@ pub unsafe extern "C" fn enif_map_iterator_create(
     iter: *mut ErlNifMapIterator,
     entry: c_int,
 ) -> c_int {
-    let Some((ks, vs)) = heap::map_parts(t(map)) else {
+    let terms = Eterm(t(map));
+    if !terms.is_map() {
         return 0;
-    };
+    }
     let it = &mut *iter;
     it.map = map;
-    it.size = ks.len() as u64;
+    it.size = crate::map::size(terms) as u64;
     it.idx = match entry {
         ERL_NIF_MAP_ITERATOR_FIRST => 1,
         ERL_NIF_MAP_ITERATOR_LAST => it.size,
         _ => return 0,
     };
-    it.u.ks = ks.as_ptr() as *mut ErlNifTerm;
-    it.u.vs = vs.as_ptr() as *mut ErlNifTerm;
     it.spare = [core::ptr::null_mut(); 2];
+    let (keys, values) = if let Some((keys, values)) = crate::map::flat_parts(terms) {
+        (keys.as_ptr(), values.as_ptr())
+    } else {
+        // The keys and then the values, the iterator's own until it is destroyed.
+        let entries = crate::map::sorted_entries(terms);
+        let words: Box<[u64]> = entries.iter().map(|entry| entry.0 .0).chain(entries.iter().map(|entry| entry.1 .0)).collect();
+        let own = Box::into_raw(words).cast::<u64>();
+        it.spare[0] = own.cast();
+        (own.cast_const(), own.cast_const().add(entries.len()))
+    };
+    it.u.ks = keys as *mut ErlNifTerm;
+    it.u.vs = values as *mut ErlNifTerm;
     1
 }
+/// A library that does not call this leaks what the iterator of a large map holds, as with OTP.
 #[no_mangle]
-pub extern "C" fn enif_map_iterator_destroy(_env: *mut ErlNifEnv, _iter: *mut ErlNifMapIterator) {}
+pub unsafe extern "C" fn enif_map_iterator_destroy(_env: *mut ErlNifEnv, iter: *mut ErlNifMapIterator) {
+    let it = &mut *iter;
+    let own = core::mem::replace(&mut it.spare[0], core::ptr::null_mut());
+    if !own.is_null() {
+        // SAFETY: `enif_map_iterator_create` made it, of `size` keys and as many values.
+        drop(Box::from_raw(core::ptr::slice_from_raw_parts_mut(own.cast::<u64>(), 2 * it.size as usize)));
+    }
+}
 #[no_mangle]
 pub unsafe extern "C" fn enif_map_iterator_is_head(
     _env: *mut ErlNifEnv,

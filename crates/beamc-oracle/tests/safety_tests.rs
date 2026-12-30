@@ -17,6 +17,15 @@ fn hostile() -> SsaProgram {
     lifted(include_bytes!("safety_fixtures/hostile.code"))
 }
 
+/// Modules that call themselves what they are not.
+fn lists() -> SsaProgram {
+    lifted(include_bytes!("safety_fixtures/lists.code"))
+}
+
+fn maps() -> SsaProgram {
+    lifted(include_bytes!("safety_fixtures/maps.code"))
+}
+
 fn name(p: &SsaProgram, f: usize) -> &str {
     &p.atom_table[p.functions[f].fun_atom as usize]
 }
@@ -36,12 +45,16 @@ fn refused(p: &SsaProgram, claims: &[Calls], types: &Types) -> Vec<String> {
 
 #[test]
 fn exactly_the_unsafe_functions_are_refused() {
-    let p = hostile();
-    let found = solve(&p, &Bifs::new(&p), &safety::roots(&p));
-    let bad: Vec<_> =
-        (0..p.functions.len()).map(|f| name(&p, f)).filter(|n| n.split('_').any(|w| w == "bad")).collect();
-    assert_eq!(bad.len(), 31);
-    assert_eq!(refused(&p, &found.claims, &found.types), bad);
+    let (mut bad, mut found_bad) = (Vec::new(), Vec::new());
+    for p in [hostile(), lists(), maps()] {
+        let found = solve(&p, &Bifs::new(&p), &safety::roots(&p));
+        bad.extend(
+            (0..p.functions.len()).map(|f| name(&p, f).to_string()).filter(|n| n.split('_').any(|w| w == "bad")),
+        );
+        found_bad.extend(refused(&p, &found.claims, &found.types));
+    }
+    assert_eq!(bad.len(), 38);
+    assert_eq!(found_bad, bad);
 }
 
 #[test]
@@ -89,11 +102,12 @@ fn a_lying_oracle_is_not_believed() {
 
 /// What is known of a function by its name has to be shown of the code there is by that name.
 #[test]
-fn a_false_lists_module_is_not_believed() {
-    let p = lifted(include_bytes!("safety_fixtures/lists.code"));
-    let bifs = Bifs::new(&p);
-    let mut found = solve(&p, &bifs, &safety::roots(&p));
-    let rows = safety::proved_rows(&p, &bifs, &found.claims, &mut found.types);
-    assert_eq!(p.functions.iter().map(|f| f.arity).collect::<Vec<_>>(), [2]);
-    assert_eq!(rows, [u32::MAX]);
+fn a_false_module_is_not_believed() {
+    for (p, proved) in [(lists(), "append"), (maps(), "filter")] {
+        let bifs = Bifs::new(&p);
+        let mut found = solve(&p, &bifs, &safety::roots(&p));
+        let rows = safety::proved_rows(&p, &bifs, &found.claims, &mut found.types);
+        let proved_of: Vec<_> = (0..rows.len()).filter(|&f| rows[f] != u32::MAX).map(|f| name(&p, f)).collect();
+        assert_eq!(proved_of, [proved]);
+    }
 }

@@ -24,6 +24,7 @@ use crate::map;
 use crate::nif::builtin::MagicRef;
 use crate::nif::heap::{self as nh, Heap as NHeap};
 use crate::nif_bridge::{from_nif, to_nif};
+use crate::scope;
 use crate::process::{holds_nothing, vec_bytes, Process, Suspended};
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -2498,8 +2499,31 @@ fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) {
 
 /// Flattens UTF-8 chardata for immediate callers.
 pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
+    match scope::confined() {
+        None => chardata_walk(t, out, scope::Free),
+        Some(confined) => (confined.chardata)(t, out),
+    }
+}
+
+/// [`chardata_to_utf8`] in a scope with a limit.
+pub(crate) fn chardata_metered(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
+    chardata_walk(t, out, scope::Meter::new())
+}
+
+fn chardata_walk<W: scope::Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(), Exc> {
     let mut cursor = Chardata::text(t, true)?;
     loop {
+        let words = if cursor.current.is_cons() {
+            2
+        } else if cursor.current.is_binary() && cursor.offset == 0 {
+            // All of it, as it is taken up.
+            binary::byte_size(cursor.current) as usize / 8
+        } else {
+            0
+        };
+        if words != 0 && !walk.words(words) {
+            return Err(Exc::badarg());
+        }
         if cursor.current.is_binary() && cursor.partial.len == 0 {
             if let Some(bytes) = binary::as_bytes(cursor.current) {
                 if cursor.offset < bytes.len() {
