@@ -56,6 +56,9 @@ MACHEV_WORKFLOW = "machev-probe.yml"
 LINKREST_WORKFLOW = "linkrest-a64.yml"
 
 EXACT_TREE_STEP = "Exact PR head tree on main"
+CHECK_VERIFY_ENCODED_STEP = (
+    "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)"
+)
 
 CI_JOB_SPECS: dict[str, dict[str, Any]] = {
     "skip_check": {
@@ -64,10 +67,11 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             EXACT_TREE_STEP,
             "Aeneas subset gate (beamc-core)",
             "Boxed-layout SSOT gate (beamrt)",
+            "CUT-SWITCH is set only by --certified --cut-switch",
             "Test CI main reuse planner",
             "Test and clippy",
             "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
-            "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
+            CHECK_VERIFY_ENCODED_STEP,
         ),
         "cache_prefix": "ci-check-v8-Linux-nodebug-",
         "inputs": "check",
@@ -98,22 +102,20 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
     },
 }
 
+BENCH_EXACT_TREE_STEPS = (
+    EXACT_TREE_STEP,
+    "Build head beamc (release) and libbeamrt.a (runtime)",
+    "Run benchmark suite (size, compile speed, runtime speed)",
+)
+
 BENCH_JOB_SPECS: dict[str, dict[str, Any]] = {
     "skip_bench_x86_64": {
         "job_name": "Bench (linux-x86_64)",
-        "required_steps": (
-            EXACT_TREE_STEP,
-            "Build head beamc (release) and libbeamrt.a (runtime)",
-            "Run benchmark suite (size, compile speed, runtime speed)",
-        ),
+        "required_steps": BENCH_EXACT_TREE_STEPS,
     },
     "skip_bench_aarch64": {
         "job_name": "Bench (linux-aarch64)",
-        "required_steps": (
-            EXACT_TREE_STEP,
-            "Build head beamc (release) and libbeamrt.a (runtime)",
-            "Run benchmark suite (size, compile speed, runtime speed)",
-        ),
+        "required_steps": BENCH_EXACT_TREE_STEPS,
     },
 }
 
@@ -124,6 +126,8 @@ MACHEV_JOB_SPECS: dict[str, dict[str, Any]] = {
             EXACT_TREE_STEP,
             "Probe and check",
             "x-entry probe and check",
+            "applyMfaPacked past x15 probe and check (C25, sfxx)",
+            "Crossings between compiled code and the runtime (U-RT-EVENTS)",
             "Nested-binary collection check",
         ),
     },
@@ -137,6 +141,7 @@ LINKREST_JOB_SPECS: dict[str, dict[str, Any]] = {
         "required_steps": (
             EXACT_TREE_STEP,
             LINKREST_RUN_STEP,
+            "Crossings between compiled code and the runtime",
         ),
     },
 }
@@ -147,6 +152,12 @@ MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
     "machev": (MACHEV_WORKFLOW, MACHEV_JOB_SPECS),
     "linkrest": (LINKREST_WORKFLOW, LINKREST_JOB_SPECS),
 }
+
+def job_test_steps(mode: str, output_key: str) -> tuple[str, ...]:
+    """The full job's success steps, without the exact-tree reuse prerequisite."""
+    _, specs = MODE_SPECS[mode]
+    return tuple(step for step in specs[output_key]["required_steps"] if step != EXACT_TREE_STEP)
+
 
 # What a change must touch to make a job's Cargo cache stale: the workspace sources and
 # manifests, the toolchain, the Cargo configuration, and (check jobs) the files outside
@@ -479,7 +490,7 @@ def plan_linkrest_push_paths(
     max_anchor_runs: int = 10,
 ) -> bool:
     """Skip linkrest-aarch64 on push: main only when every path changed since the
-    newest completed push: main run that actually passed LINKREST_RUN_STEP is
+    newest completed push: main run that passed the full linkrest job is
     strictly outside its inputs (so concurrency-cancelled pushes are never skipped)."""
     if not _SHA1_RE.match(head_sha):
         log("linkrest push paths: missing or invalid head_sha; fail-open")
@@ -497,6 +508,7 @@ def plan_linkrest_push_paths(
         log("linkrest push paths: unexpected workflow_runs payload; fail-open")
         return False
     anchor_sha: str | None = None
+    required_steps = job_test_steps("linkrest", "skip")
     checked = 0
     for run in runs_payload["workflow_runs"]:
         if checked >= max_anchor_runs:
@@ -529,7 +541,7 @@ def plan_linkrest_push_paths(
         except Exception as exc:
             log(f"linkrest push paths: failed to fetch jobs for run {run_id}: {exc}; trying older run")
             continue
-        if job_verified(jobs, "linkrest-aarch64", (LINKREST_RUN_STEP,)):
+        if job_verified(jobs, "linkrest-aarch64", required_steps):
             anchor_sha = cand_sha
             break
     if anchor_sha is None:

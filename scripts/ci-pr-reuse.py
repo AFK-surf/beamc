@@ -75,57 +75,20 @@ CHECK_PROOFS_DIVGUARD_PREFIX = "proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun."
 # Scripts whose edits must always invalidate every job's PR reuse digest.
 REUSE_SCRIPT_FILES: frozenset[str] = frozenset(
     {
+        "scripts/ci-main-reuse.py",
         "scripts/ci-pr-reuse.py",
         "scripts/test-ci-pr-reuse.py",
     }
 )
 
-CHECK_DRAFT_REQUIRED_STEPS: tuple[str, ...] = (
-    "Aeneas subset gate (beamc-core)",
-    "Boxed-layout SSOT gate (beamrt)",
-    "CUT-SWITCH is set only by --certified --cut-switch",
-    "Test CI main reuse planner",
-    "Test and clippy",
-    "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
+CHECK_READY_REQUIRED_STEPS = ci_main_reuse.job_test_steps("ci", "skip_check")
+CHECK_VERIFY_ENCODED_STEP = ci_main_reuse.CHECK_VERIFY_ENCODED_STEP
+CHECK_DRAFT_REQUIRED_STEPS = tuple(
+    step for step in CHECK_READY_REQUIRED_STEPS if step != CHECK_VERIFY_ENCODED_STEP
 )
-CHECK_VERIFY_ENCODED_STEP = (
-    "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)"
-)
-CHECK_READY_REQUIRED_STEPS: tuple[str, ...] = (
-    *CHECK_DRAFT_REQUIRED_STEPS,
-    CHECK_VERIFY_ENCODED_STEP,
-)
+CHECK_AARCH64_REQUIRED_STEPS = ci_main_reuse.job_test_steps("ci", "skip_check_aarch64")
+WASM_REQUIRED_STEPS = ci_main_reuse.job_test_steps("ci", "skip_wasm")
 
-CHECK_AARCH64_REQUIRED_STEPS: tuple[str, ...] = tuple(
-    s
-    for s in ci_main_reuse.CI_JOB_SPECS["skip_check_aarch64"]["required_steps"]
-    if s != ci_main_reuse.EXACT_TREE_STEP
-)
-
-WASM_REQUIRED_STEPS: tuple[str, ...] = tuple(
-    s
-    for s in ci_main_reuse.CI_JOB_SPECS["skip_wasm"]["required_steps"]
-    if s != ci_main_reuse.EXACT_TREE_STEP
-)
-
-MACHEV_REQUIRED_STEPS: tuple[str, ...] = (
-    "Probe and check",
-    "x-entry probe and check",
-    "applyMfaPacked past x15 probe and check (C25, sfxx)",
-    "Crossings between compiled code and the runtime (U-RT-EVENTS)",
-    "Nested-binary collection check",
-)
-
-LINKREST_REQUIRED_STEPS: tuple[str, ...] = (
-    ci_main_reuse.LINKREST_RUN_STEP,
-    "Crossings between compiled code and the runtime",
-)
-
-BENCH_REQUIRED_STEPS: tuple[str, ...] = tuple(
-    s
-    for s in ci_main_reuse.BENCH_JOB_SPECS["skip_bench_x86_64"]["required_steps"]
-    if s != ci_main_reuse.EXACT_TREE_STEP
-)
 
 VALID_JOB_KEYS: tuple[str, ...] = (
     "check",
@@ -180,7 +143,7 @@ MODE_TARGETS: dict[str, tuple[str, tuple[TargetSpec, ...]]] = {
                 output_key="skip",
                 job_key="machev",
                 job_name="machev-probe",
-                required_steps=MACHEV_REQUIRED_STEPS,
+                required_steps=ci_main_reuse.job_test_steps("machev", "skip"),
             ),
         ),
     ),
@@ -191,7 +154,7 @@ MODE_TARGETS: dict[str, tuple[str, tuple[TargetSpec, ...]]] = {
                 output_key="skip",
                 job_key="linkrest",
                 job_name="linkrest-aarch64",
-                required_steps=LINKREST_REQUIRED_STEPS,
+                required_steps=ci_main_reuse.job_test_steps("linkrest", "skip"),
             ),
         ),
     ),
@@ -202,13 +165,13 @@ MODE_TARGETS: dict[str, tuple[str, tuple[TargetSpec, ...]]] = {
                 output_key="skip_bench_x86_64",
                 job_key="bench",
                 job_name="Bench (linux-x86_64)",
-                required_steps=BENCH_REQUIRED_STEPS,
+                required_steps=ci_main_reuse.job_test_steps("bench", "skip_bench_x86_64"),
             ),
             TargetSpec(
                 output_key="skip_bench_aarch64",
                 job_key="bench",
                 job_name="Bench (linux-aarch64)",
-                required_steps=BENCH_REQUIRED_STEPS,
+                required_steps=ci_main_reuse.job_test_steps("bench", "skip_bench_aarch64"),
             ),
         ),
     ),
@@ -378,7 +341,7 @@ def _make_bench_includer() -> Callable[[str], bool]:
     ]
 
     def include(path: str) -> bool:
-        if path == "scripts/ci-pr-reuse.py":
+        if path in REUSE_SCRIPT_FILES:
             return True
         hit = False
         for is_neg, regex in compiled:
