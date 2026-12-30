@@ -294,16 +294,22 @@ pub(crate) fn map_single(bytes: usize) -> *mut u8 {
 }
 
 /// Resizes a [`map_single`] block of `old` bytes to `new` bytes (both at least
-/// [`SINGLE_BLOCK_THRESHOLD`](crate::carrier::SINGLE_BLOCK_THRESHOLD)), keeping its contents; it may move. Linux moves the pages
-/// (`mremap`); elsewhere the bytes are copied to a new mapping. Null when the memory is not
-/// there (the old block is then untouched).
+/// [`SINGLE_BLOCK_THRESHOLD`](crate::carrier::SINGLE_BLOCK_THRESHOLD)). Shrinking releases
+/// whole pages in place. Growth can move the mapping (Linux) or copy the bytes (elsewhere).
+/// Null on allocation failure, leaving the old block untouched.
 ///
 /// # Safety
-/// `ptr` came from `map_single(old)` (or this function with `new == old`).
+/// `ptr` owns a single mapping of `old` bytes. The caller relinquishes
+/// any bytes past `new` on success.
 pub(crate) unsafe fn remap_single(ptr: *mut u8, old: usize, new: usize) -> *mut u8 {
     let page = MmapSource::system().page();
     let (old_r, new_r) = (old.div_ceil(page) * page, new.div_ceil(page) * page);
-    if old_r == new_r {
+    if new_r <= old_r {
+        if new_r < old_r {
+            // SAFETY: both ends are page aligned and the discarded suffix
+            // belongs to this mapping. No byte of the prefix moves.
+            unsafe { unmap_or_end(ptr.add(new_r), old_r - new_r) };
+        }
         return ptr;
     }
     #[cfg(target_os = "linux")]
@@ -323,7 +329,7 @@ pub(crate) unsafe fn remap_single(ptr: *mut u8, old: usize, new: usize) -> *mut 
             // SAFETY: both mappings hold at least the smaller size; the old one is not used
             // after this.
             unsafe {
-                core::ptr::copy_nonoverlapping(ptr, p, old.min(new));
+                core::ptr::copy_nonoverlapping(ptr, p, old);
                 unmap_single(ptr, old);
             }
         }

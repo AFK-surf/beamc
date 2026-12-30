@@ -785,6 +785,13 @@ mod tests {
         assert!(check(&v));
         fill(&mut v, 3 * T);
         assert!(check(&v));
+        let address = v.as_ptr().addr();
+        for len in [2 * T + 1, 2 * T, T + 1, T] {
+            v.truncate(len);
+            v.shrink_to_fit();
+            assert_eq!(v.as_ptr().addr(), address);
+            assert!(check(&v));
+        }
         v.truncate(T / 4);
         v.shrink_to_fit(); // back below the threshold, into the C allocator
         assert!(v.capacity() < T && check(&v));
