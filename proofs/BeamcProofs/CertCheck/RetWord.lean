@@ -100,10 +100,13 @@ theorem iter_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {y z z' : WSt
   exact h'.symm
 
 /-- **One running walk state at an index.** -/
-theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
+theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} (h0 : x0.2.2.2.2 = true) :
-    ∀ (n : Nat) (y y' : WState) (ps ps' : certcheck_mach.path_check.P), WalkRun s ch x0 ps0 n y ps →
-      WalkRun s ch x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y' = y ∧ ps' = ps := by
+    ∀ (n : Nat) (y y' : WState) (ps ps' : certcheck_mach.path_check.P),
+      WalkRun s ch f bar_cont x0 ps0 n y ps →
+      WalkRun s ch f bar_cont x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y' = y ∧ ps' = ps := by
   intro n
   induction n with
   | zero =>
@@ -113,9 +116,9 @@ theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WSta
   | succ n ih =>
     intro y y' ps ps' h h' hy hy'
     rcases WalkRun.succ_inv h0 h with ⟨z, hz, hi⟩ |
-        ⟨z, ar, st, cur, ev, q, hz, hi, ar2, st2, cur2, ht, rfl⟩ <;>
+        ⟨z, ar, st, cur, ev, q, hz, hi, ar2, st2, st3, cur2, ht, hp, rfl⟩ <;>
       rcases WalkRun.succ_inv h0 h' with ⟨z', hz', hi'⟩ |
-        ⟨z', ar', st', cur', ev', q', hz', hi', ar2', st2', cur2', ht', rfl⟩ <;>
+        ⟨z', ar', st', cur', ev', q', hz', hi', ar2', st2', st3', cur2', ht', hp', rfl⟩ <;>
       obtain ⟨rfl, rfl⟩ := ih _ _ _ _ hz hz' (iter_running hi) (iter_running hi')
     · exact ⟨iter_det hi hi', rfl⟩
     · rw [iter_det hi' hi] at hy; cases hy
@@ -126,14 +129,19 @@ theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WSta
       rw [ht] at ht'
       simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at ht'
       obtain ⟨rfl, rfl, rfl, rfl⟩ := ht'
+      have hst3 := BeamcProofs.CertCheck.SrcMustFacts.postEv_det hp hp'
+      subst hst3
       exact ⟨rfl, rfl⟩
 
 /-- **Every earlier index of a walk has a running state**, the arena only grows from it, and what is pending
 later was pending there. -/
-theorem run_between {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
+theorem run_between {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} (h0 : x0.2.2.2.2 = true) :
-    ∀ (n : Nat) (z : WState) (ps : certcheck_mach.path_check.P), WalkRun s ch x0 ps0 n z ps →
-      z.2.2.2.2 = true → ∀ i ≤ n, ∃ y q, WalkRun s ch x0 ps0 i y q ∧ y.2.2.2.2 = true ∧
+    ∀ (n : Nat) (z : WState) (ps : certcheck_mach.path_check.P),
+      WalkRun s ch f bar_cont x0 ps0 n z ps →
+      z.2.2.2.2 = true → ∀ i ≤ n, ∃ y q, WalkRun s ch f bar_cont x0 ps0 i y q ∧ y.2.2.2.2 = true ∧
         Grow (y.1, y.2.1) (z.1, z.2.1) ∧ ∀ x, Pend ps x → Pend q x := by
   intro n
   induction n with
@@ -147,12 +155,17 @@ theorem run_between {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WSta
     · obtain rfl : i = n + 1 := by omega
       exact ⟨z, ps, w, hz, ⟨List.prefix_refl _, id⟩, fun _ h => h⟩
     · rcases WalkRun.succ_inv h0 w with ⟨y, hw, hit⟩ |
-        ⟨y, ar, st, cur, ev, q, hw, hit, ar2, st2, cur2, ht, rfl⟩
+        ⟨y, ar, st, cur, ev, q, hw, hit, ar2, st2, st3, cur2, ht, hp, rfl⟩
       · obtain ⟨y1, q1, w1, r1, g1, p1⟩ := ih _ _ hw (iter_running hit) i h
         exact ⟨y1, q1, w1, r1, grow_trans g1 (iter_grow hit fun hf => by rw [hz] at hf; cases hf), p1⟩
       · obtain ⟨y1, q1, w1, r1, g1, p1⟩ := ih _ _ hw (iter_running hit) i h
-        refine ⟨y1, q1, w1, r1, grow_trans (grow_trans g1 (iter_grow hit (good_of_event ht)))
-          (tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) ht), fun x hx => p1 x ?_⟩
+        have hf : BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 :=
+          (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+        unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+        have gpost : Grow (ar2, st2) (ar2, st3) := by
+          refine ⟨List.prefix_refl _, id⟩
+        refine ⟨y1, q1, w1, r1, grow_trans (grow_trans (grow_trans g1 (iter_grow hit (good_of_event ht)))
+          (tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) ht)) gpost, fun x hx => p1 x ?_⟩
         exact Pend.of_push (BeamcProofs.CertCheck.ResVal.tgtEvent_barRes ht) (tgtEvent_barsUp ht) hx
 
 variable {World : Type}
@@ -162,12 +175,12 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
     {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {lits lits' : certcheck_word.Lits}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     (h : TgtAt X pi ci ar0 w0 j y ps lits) (h' : TgtAt X pi ci ar0 w0 j' y' ps' lits') :
-    ∃ x0 ps0, x0.2.2.2.2 = true ∧
-      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j y ps ∧
-      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j' y' ps' := by
+    ∃ x0 ps0 bar_cont, x0.2.2.2.2 = true ∧
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont x0 ps0 j y ps ∧
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := h
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw'⟩ := h'
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hsr', hal', hpr', htr', hsm', hbf', hbc', hw'⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -176,8 +189,9 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
   rw [hl] at hw'
-  exact ⟨_, _, rfl, hw, hw'⟩
+  exact ⟨_, _, _, rfl, hw, hw'⟩
 
 /-! ## The barrier that passes a value -/
 
@@ -210,10 +224,20 @@ theorem BarAt.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
         -, -, -⟩
       ⟨_, _, y', psT', ps1', lits', ar', st', cur', cur2', step', op', imm', args', ht', hy', hi', hte',
         ⟨hp', -, hv'⟩, ⟨-, uq⟩, -, -⟩ hlt
-    obtain ⟨x0, ps0, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
+    obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
     obtain ⟨z, q, wz, rz, gz, pz⟩ := run_between h0 j' y' psT' w' hy' (j + 1) hlt
-    obtain ⟨rfl, rfl⟩ := walkRun_det h0 (j + 1) _ _ _ _ ((w.iter hi).event hte) wz rfl rz
-    have g1 : Grow (ar, st) (ar2, st2) :=
+    rcases WalkRun.succ_inv h0 wz with ⟨y1, wy1, hi1⟩ |
+        ⟨y1, ar1, st1, cur1, ev1, q1, wy1, hi1, ar2', st2', st3', cur2', ht1, hp1, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := walkRun_det h0 j _ _ _ _ w wy1 hy (iter_running hi1)
+      rw [iter_det hi hi1] at rz; cases rz
+    obtain ⟨rfl, rfl⟩ := walkRun_det h0 j _ _ _ _ w wy1 hy (iter_running hi1)
+    have e := iter_det hi hi1
+    simp only [Prod.mk.injEq, and_true] at e
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+    rw [hte] at ht1
+    simp only [Result.ok.injEq, Prod.mk.injEq, true_and] at ht1
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := ht1
+    have g1 : Grow (ar1, st1) (ar2, st2) :=
       tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
     have g2 : Grow (y'.1, y'.2.1) (ar', st') := iter_grow hi' (good_of_event hte')
     have g3 : Grow (ar', st') (ar2', st2') :=
@@ -231,7 +255,7 @@ theorem BarAt.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     ⟨-, uq⟩, -, -⟩ := h
   obtain ⟨_, _, y', psT', ps1', lits', ar', st', cur', cur2', step', op', imm', args', ht', hy', hi', hte',
     ⟨hp', -, hv'⟩, -, -, -⟩ := h'
-  obtain ⟨x0, ps0, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
+  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
   obtain ⟨rfl, rfl⟩ := walkRun_det h0 _ _ _ _ _ w w' hy hy'
   have e := iter_det hi hi'
   simp only [Prod.mk.injEq, and_true, certcheck_mach.Ev.Barrier.injEq] at e
@@ -370,7 +394,7 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
     obtain ⟨z, q, wz, rz, gz, -⟩ := run_between rfl j y psT hw hy 0 (Nat.zero_le _)
     obtain ⟨rfl, rfl⟩ := WalkRun.zero wz rfl
     have no4 : ar4.overflow = false := by
@@ -675,9 +699,13 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
-    have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl)) fa.2.2.1
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
+    have no4 : ar4.overflow = false := by
+      have g0 := walkRun_grow reads0 gc (barGrows gc) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+      have g1 := iter_grow hi (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+      have g2 := tgt_event_grow (barGrows gc) hte
+      have gF' : Grow (ar1, st) (ar2, st2) := gF
+      exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (grow_trans (grow_trans g0 g1) g2) fa.2.2.1
     exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
   have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans fa.2.2.2.1

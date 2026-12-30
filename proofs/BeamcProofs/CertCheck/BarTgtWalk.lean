@@ -258,7 +258,7 @@ theorem pendVal_of_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) (rvl : ResVal psT y.1) :
     ∃ Es, PendVal pw y.1 psT vn Es := by
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, _, _, _, _, _, _, ⟨bar_cont, run⟩, -, preE, -, h0⟩ := tgt_rest R ht hy hs
   have pre0 : y.1.nodes.val <+: arS0.nodes.val :=
     (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
   have back : ∀ {arS : Arena} {Es : Env}, y.1.nodes.val <+: arS.nodes.val → PendVal pw arS psT vn Es →

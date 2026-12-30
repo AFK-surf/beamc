@@ -215,13 +215,13 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   have he := BeamcProofs.CertCheck.SegEnds.end_of_call (ends hs) hc hen
   -- the accepted walk goes on from here
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, _, hstart, -⟩ := src_walk_end hA
-  obtain ⟨hpc, hsg, arE, stE, curE, stpE, e, psE, run, -⟩ := tgt_rest R ht hy hstart
+  obtain ⟨hpc, hsg, arE, stE, curE, stpE, e, psE, ⟨bar_cont, run⟩, -⟩ := tgt_rest R ht hy hstart
   rcases Relation.ReflTransGen.cases_head run with h | ⟨d, h, rest⟩
   · have := congrArg (fun x : RState => x.1.2.2.2.2) h
     simp only [hy] at this
     cases this
   cases h with
-  | event h => cases hy
+  | event h _ => cases hy
   | @iter _ z _ hi =>
     obtain ⟨hz, ⟨k, hev⟩ | hev⟩ := iter_at_end hi hst hk he
     · -- a failure does not go on to the path's end
@@ -232,7 +232,7 @@ theorem no_trap_call (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       · simp at h
       · cases h with
         | iter h => have := BeamcProofs.RouteB.Checker.Walk.iter_running h; cases this
-        | event h =>
+        | event h _ =>
           have hv : k = opt_verify.VALID := by
             unfold certcheck_mach.path_check.tgt_event at h
             have e := Result.ok_injective h

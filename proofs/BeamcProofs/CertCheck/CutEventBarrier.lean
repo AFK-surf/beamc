@@ -102,7 +102,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
         · exact .inr (prem.2 x w hp hx))) id
-  ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco', hcp⟩,
+  ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, .inl nf, mvi hco', hcp⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by
       obtain ⟨_, w, -, -, hw⟩ := pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy)

@@ -316,7 +316,7 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
 /-- **Along the target walk.** -/
 theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choices : Slice U32} {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState} {ps : certcheck_mach.path_check.P} {hr : U32}
-    (h : WalkRun s choices x0 ps0 n y ps)
+    (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1)
     {arH : Arena} (hom : HomesInv arH (x0.1, x0.2.1)) (rv : BeamcProofs.CertCheck.ResVal.ResVal ps0 x0.1)
     (h0 : Kept hr x0.1 x0.2.1) : Kept hr y.1 y.2.1 := by
@@ -348,7 +348,7 @@ theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choic
       have ia' := iter_inArena R s choices stp hi hs ia homY fa nobad
       obtain ⟨hH', hn'⟩ := iter_heapRegFrom R s choices stp hi hs ia.1 fa ia'.1.1 nobad hH
       exact ⟨ia', hH', hn'.trans hn⟩
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 hw ht hp ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -357,6 +357,9 @@ theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choic
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
     have g := tgt_event_grow (barGrows gcG) ht
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+    rw [hof]
     exact tgt_event_kept R ht (ih (.inr hb) (facts_back' g fa))
       (BeamcProofs.CertCheck.HomesWalk.homesInv_run R gcG hw (.inr hb) hom)
       (BeamcProofs.CertCheck.ResVal.resVal_run R gcG hw (.inr hb) rv) fa.2.2.1
@@ -444,7 +447,7 @@ theorem heapReg_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Us
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1) :
     Kept X.abi.heap_reg y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, -, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr

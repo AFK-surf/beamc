@@ -281,7 +281,16 @@ theorem open_barrier' (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     (al : AliveIn y.1 psT y.2.1.epoch) :
     InArena (ar2, st2) ∧ PendFree ps' ps'.lits (ar2, st2) ∧ AliveIn ar2 ps' st2.epoch := by
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  have g := walkRun_grow R gcG (barGrows gcG) (((WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
+  have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+    rcases y with ⟨ay, sy, cy, ey, ry⟩
+    simp only at hr; subst hr
+    rcases hs0 : s.steps.val[cy.step.val]? with _ | stp0
+    · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs0
+      exact ⟨List.prefix_refl _, id⟩
+    · exact BeamcProofs.CertCheck.Walk.iter_grows_v R _ _ stp0 hi hs0
+        (fun _ k hk => by cases hk)
+        (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+  have g := BeamcProofs.CertCheck.Walk.grow_trans gy (tgt_event_grow (barGrows gcG) hte)
   obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr (ovf_of_grows g no)
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep R hi
   have noA : ar.overflow = false := ovf_of_grows (tgt_event_grow (barGrows gcG) hte) no

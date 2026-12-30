@@ -329,20 +329,20 @@ theorem record_must_tag_mem {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : cer
   · by_contra hc; simp [List.getElem?_eq_none (Nat.le_of_not_lt hc)] at g
   · by_contra hc; simp [List.getElem?_eq_none (Nat.le_of_not_lt hc)] at g
 
-/-- `src_must_facts_loop0` only keeps `st.tags` / `st.sizes` or adds nodes already in `ar.nodes`. -/
-theorem src_must_facts_loop0_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+/-- `src_must_facts_at_loop0` only keeps `st.tags` / `st.sizes` or adds nodes already in `ar.nodes`. -/
+theorem src_must_facts_at_loop0_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
     {st st' : certcheck_mach.MState} {blk idx : Std.Usize}
     {aliases : alloc.vec.Vec (Std.U32 × Std.U32)} {steps jumps : Std.Usize} {done1 : Bool}
-    (h : certcheck_mach.path_check.src_must_facts_loop0 ar f st blk idx aliases steps jumps done1 =
+    (h : certcheck_mach.path_check.src_must_facts_at_loop0 ar f st blk idx aliases steps jumps done1 =
       ok st') :
     st'.terms = st.terms ∧
     (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)) ∧
     (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)) := by
-  unfold certcheck_mach.path_check.src_must_facts_loop0 at h
+  unfold certcheck_mach.path_check.src_must_facts_at_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
         alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-      certcheck_mach.path_check.src_must_facts_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+      certcheck_mach.path_check.src_must_facts_at_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
         x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
     (fun x => x.1.terms = st.terms ∧
       (∀ e ∈ x.1.tags.val, e ∈ st.tags.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)) ∧
@@ -353,7 +353,7 @@ theorem src_must_facts_loop0_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : S
     ?_ ?_ (st, blk, idx, aliases, steps, jumps, done1) st'
     ⟨rfl, fun _ he => .inl he, fun _ he => .inl he⟩ h
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩ ⟨htm1, ht1, hz1⟩ step
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · simp only [Bool.false_eq_true, ite_false] at step
@@ -449,7 +449,7 @@ theorem src_must_facts_loop0_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : S
       · nomatch Result.ok_injective step
     · nomatch Result.ok_injective step
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r hinv step
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · simp only [Bool.false_eq_true, ite_false] at step
@@ -495,29 +495,29 @@ theorem srcMustStep_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunctio
     rw [bind_eq_ok] at h; obtain ⟨⟨_, i4⟩, -, h⟩ := h
     change (do let i5 ← lift (UScalar.cast .Usize i4); certcheck_mach.path_check.src_must_facts ar f st i5) = ok st' at h
     rw [bind_eq_ok] at h; obtain ⟨i5, -, h⟩ := h
-    exact src_must_facts_loop0_below h
+    exact src_must_facts_at_loop0_below h
   · rw [if_neg hci] at h
     have hr := Result.ok_injective h; subst hr
     exact ⟨rfl, fun _ he => .inl he, fun _ he => .inl he⟩
 
-/-- `src_must_facts_loop0` only modifies `tags` and `sizes`. -/
-theorem src_must_facts_loop0_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+/-- `src_must_facts_at_loop0` only modifies `tags` and `sizes`. -/
+theorem src_must_facts_at_loop0_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
     {st st' : certcheck_mach.MState} {blk idx : Std.Usize}
     {aliases : alloc.vec.Vec (Std.U32 × Std.U32)} {steps jumps : Std.Usize} {done1 : Bool}
-    (h : certcheck_mach.path_check.src_must_facts_loop0 ar f st blk idx aliases steps jumps done1 =
+    (h : certcheck_mach.path_check.src_must_facts_at_loop0 ar f st blk idx aliases steps jumps done1 =
       ok st') :
     OnlyFactsChanged st st' := by
-  unfold certcheck_mach.path_check.src_must_facts_loop0 at h
+  unfold certcheck_mach.path_check.src_must_facts_at_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
         alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-      certcheck_mach.path_check.src_must_facts_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+      certcheck_mach.path_check.src_must_facts_at_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
         x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
     (fun x => OnlyFactsChanged st x.1)
     (fun r => OnlyFactsChanged st r)
     ?_ ?_ (st, blk, idx, aliases, steps, jumps, done1) st' (OnlyFactsChanged.refl st) h
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩ hinv step
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · simp only [Bool.false_eq_true, ite_false] at step
@@ -598,7 +598,7 @@ theorem src_must_facts_loop0_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : S
       · nomatch Result.ok_injective step
     · nomatch Result.ok_injective step
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r hinv step
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · simp only [Bool.false_eq_true, ite_false] at step
@@ -637,7 +637,7 @@ theorem src_must_facts_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunc
     {st st' : certcheck_mach.MState} {start_blk : Std.Usize}
     (h : certcheck_mach.path_check.src_must_facts ar f st start_blk = ok st') :
     OnlyFactsChanged st st' :=
-  src_must_facts_loop0_frame h
+  src_must_facts_at_loop0_frame h
 
 /-- `srcMustStep` only modifies `tags` and `sizes`. -/
 theorem srcMustStep_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
@@ -774,13 +774,13 @@ theorem resolve_alias_spec {aliases : Slice (Std.U32 × Std.U32)} {v out : Std.U
   have := resolve_alias_loop_spec (i := Slice.len aliases) (le_refl _) h
   simpa using this
 
-/-- `src_must_facts_loop0_loop0` resolves `args[0..next_params.len]` using `aliases`. -/
-theorem src_must_facts_loop0_loop0_spec
+/-- `src_must_facts_at_loop0_loop0` resolves `args[0..next_params.len]` using `aliases`. -/
+theorem src_must_facts_at_loop0_loop0_spec
     {aliases : alloc.vec.Vec (Std.U32 × Std.U32)}
     {args next_params : alloc.vec.Vec ValId}
     {resolved out : alloc.vec.Vec Std.U32} {i : Std.Usize}
     (hi : i.val ≤ next_params.val.length)
-    (h : certcheck_mach.path_check.src_must_facts_loop0_loop0
+    (h : certcheck_mach.path_check.src_must_facts_at_loop0_loop0
       aliases args next_params resolved i = ok out) :
     resolved.val.length + (next_params.val.length - i.val) ≤ out.val.length ∧
     ∀ j, j < next_params.val.length - i.val →
@@ -789,10 +789,10 @@ theorem src_must_facts_loop0_loop0_spec
           (match (aliases.val.reverse.find? (fun p => p.1 == vi)) with
             | some (_, ov) => ov
             | none => vi) := by
-  unfold certcheck_mach.path_check.src_must_facts_loop0_loop0 at h
+  unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.src_must_facts_loop0_loop0.body aliases args next_params x.1 x.2)
+      certcheck_mach.path_check.src_must_facts_at_loop0_loop0.body aliases args next_params x.1 x.2)
     (fun x => i.val ≤ x.2.val ∧ x.2.val ≤ next_params.val.length ∧ x.1.val.length = resolved.val.length + (x.2.val - i.val) ∧
       ∀ j, j < x.2.val - i.val →
         ∃ vi, args.val[i.val + j]? = some vi ∧
@@ -810,7 +810,7 @@ theorem src_must_facts_loop0_loop0_spec
     ?_ ?_ (resolved, i) out ⟨le_refl _, hi, by simp, fun j hj => by simp at hj⟩ h
   · rintro ⟨res1, i1⟩ ⟨res2, i2⟩ ⟨hle, hleN, hlen, hall⟩ step
     dsimp only at hle hleN hlen hall
-    unfold certcheck_mach.path_check.src_must_facts_loop0_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop0.body at step
     dsimp only at step
     by_cases hlt : i1 < alloc.vec.Vec.len next_params
     · rw [if_pos hlt] at step
@@ -848,7 +848,7 @@ theorem src_must_facts_loop0_loop0_spec
     · rw [if_neg hlt] at step; nomatch Result.ok_injective step
   · rintro ⟨res1, i1⟩ r ⟨hle, hleN, hlen, hall⟩ step
     dsimp only at hle hleN hlen hall
-    unfold certcheck_mach.path_check.src_must_facts_loop0_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop0.body at step
     dsimp only at step
     by_cases hlt : i1 < alloc.vec.Vec.len next_params
     · rw [if_pos hlt] at step
@@ -864,23 +864,23 @@ theorem src_must_facts_loop0_loop0_spec
       have hi1_eq : i1.val = next_params.val.length := by omega
       exact ⟨by rw [hlen, hi1_eq], fun j hj => hall j (by omega)⟩
 
-/-- `src_must_facts_loop0_loop1` appends `(next_params[j], resolved[j])` onto `aliases`. -/
-theorem src_must_facts_loop0_loop1_spec
+/-- `src_must_facts_at_loop0_loop1` appends `(next_params[j], resolved[j])` onto `aliases`. -/
+theorem src_must_facts_at_loop0_loop1_spec
     {aliases out : alloc.vec.Vec (Std.U32 × Std.U32)}
     {next_params : alloc.vec.Vec ValId}
     {resolved : alloc.vec.Vec Std.U32} {j : Std.Usize}
     (hj : j.val ≤ next_params.val.length)
-    (h : certcheck_mach.path_check.src_must_facts_loop0_loop1
+    (h : certcheck_mach.path_check.src_must_facts_at_loop0_loop1
       aliases next_params resolved j = ok out) :
     ∃ added, out.val = aliases.val ++ added ∧
       added.length = next_params.val.length - j.val ∧
       ∀ k, k < added.length →
         ∃ pk rk, next_params.val[j.val + k]? = some pk ∧ resolved.val[j.val + k]? = some rk ∧
           added[k]? = some (pk, rk) := by
-  unfold certcheck_mach.path_check.src_must_facts_loop0_loop1 at h
+  unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) =>
-      certcheck_mach.path_check.src_must_facts_loop0_loop1.body next_params resolved x.1 x.2)
+      certcheck_mach.path_check.src_must_facts_at_loop0_loop1.body next_params resolved x.1 x.2)
     (fun x => j.val ≤ x.2.val ∧ x.2.val ≤ next_params.val.length ∧ ∃ added, x.1.val = aliases.val ++ added ∧
       added.length = x.2.val - j.val ∧
       ∀ k, k < added.length →
@@ -894,7 +894,7 @@ theorem src_must_facts_loop0_loop1_spec
     ?_ ?_ (aliases, j) out ⟨le_refl _, hj, [], by simp, by simp, fun k hk => by simp at hk⟩ h
   · rintro ⟨al1, j1⟩ ⟨al2, j2⟩ ⟨hle, hleN, added, hal1, hlen, hall⟩ step
     dsimp only at hle hleN hal1 hlen hall
-    unfold certcheck_mach.path_check.src_must_facts_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop1.body at step
     dsimp only at step
     by_cases hlt : j1 < alloc.vec.Vec.len next_params
     · rw [if_pos hlt] at step
@@ -930,7 +930,7 @@ theorem src_must_facts_loop0_loop1_spec
     · rw [if_neg hlt] at step; nomatch Result.ok_injective step
   · rintro ⟨al1, j1⟩ r ⟨hle, hleN, added, hal1, hlen, hall⟩ step
     dsimp only at hle hleN hal1 hlen hall
-    unfold certcheck_mach.path_check.src_must_facts_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0_loop1.body at step
     dsimp only at step
     by_cases hlt : j1 < alloc.vec.Vec.len next_params
     · rw [if_pos hlt] at step
@@ -1019,6 +1019,43 @@ theorem nodeFacts_of_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       subst hweq
       rcases hz e he with h | ⟨hm, ov, hnode, hne, hnotraw, hsz⟩
       · rw [hz0] at h; cases h
+      · exact hsz v (hcorr e.1 ov v hm hnode hne hnotraw hvn)
+
+/-- Upgrade `NodeFacts ar st0 vn` across a `src_must_facts_at` run given `TagsSound` and
+`SizesSound` on the added entries. -/
+theorem nodeFacts_of_sound_at {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st0 st' : certcheck_mach.MState}
+    {entryVal : Std.U32 → Option FullVal}
+    {vn : Nat → Option (ValType × FullVal)}
+    (hnf0 : NodeFacts ar st0 vn)
+    (ht : TagsSound ar st0 entryVal st'.tags.val)
+    (hz : SizesSound ar st0 entryVal st'.sizes.val)
+    (hterm : ∀ w ∈ st0.terms.val, w.val < ar.nodes.val.length)
+    (hcorr : ∀ (w ov : Std.U32) v, w ∈ st0.terms.val →
+      ar.nodes.val[w.val]? = some (.Val ov) →
+      ov ≠ ssa_sym.sym.NONE → st0.raw.val[ov.val]? ≠ some true →
+      vn w.val = some (.Term, v) → entryVal ov = some v) :
+    NodeFacts ar st' vn := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro e he
+    rcases ht e he with h | ⟨hm, _⟩
+    · exact hnf0.tagsIn e h
+    · exact hterm e.1 hm
+  · intro e he
+    rcases hz e he with h | ⟨hm, _⟩
+    · exact hnf0.sizesIn e h
+    · exact hterm e.1 hm
+  · intro w v hty hvn
+    refine ⟨?_, ?_⟩
+    · intro e he hweq
+      subst hweq
+      rcases ht e he with h | ⟨hm, ov, hnode, hne, hnotraw, hp⟩
+      · exact (hnf0.val e.1 v hty hvn).1 e h rfl
+      · exact (hp v (hcorr e.1 ov v hm hnode hne hnotraw hvn)).2
+    · intro e he hweq
+      subst hweq
+      rcases hz e he with h | ⟨hm, ov, hnode, hne, hnotraw, hsz⟩
+      · exact (hnf0.val e.1 v hty hvn).2 e h rfl
       · exact hsz v (hcorr e.1 ov v hm hnode hne hnotraw hvn)
 
 /-- `record_must_tag` preserves `TagsSound` and `SizesSound` when the recorded tag (and optional
@@ -1122,8 +1159,8 @@ structure PrefixSound (f : SsaFunction) (entryVal : Std.U32 → Option FullVal) 
             | none => av)) →
     At target.val 0 aliases'
 
-/-- Soundness of `src_must_facts_loop0` given a `PrefixSound` contract. -/
-theorem src_must_facts_loop0_sound
+/-- Soundness of `src_must_facts_at_loop0` given a `PrefixSound` contract. -/
+theorem src_must_facts_at_loop0_sound
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
     {st0 st st' : certcheck_mach.MState}
     {entryVal : Std.U32 → Option FullVal}
@@ -1134,14 +1171,14 @@ theorem src_must_facts_loop0_sound
     (ht0 : TagsSound ar st0 entryVal st.tags.val)
     (hz0 : SizesSound ar st0 entryVal st.sizes.val)
     (hat0 : done1 = false → ps.At blk.val idx.val aliases.val)
-    (h : certcheck_mach.path_check.src_must_facts_loop0 ar f st blk idx aliases steps jumps done1 =
+    (h : certcheck_mach.path_check.src_must_facts_at_loop0 ar f st blk idx aliases steps jumps done1 =
       ok st') :
     TagsSound ar st0 entryVal st'.tags.val ∧ SizesSound ar st0 entryVal st'.sizes.val := by
-  unfold certcheck_mach.path_check.src_must_facts_loop0 at h
+  unfold certcheck_mach.path_check.src_must_facts_at_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
         alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-      certcheck_mach.path_check.src_must_facts_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+      certcheck_mach.path_check.src_must_facts_at_loop0.body ar f x.1 x.2.1 x.2.2.1 x.2.2.2.1
         x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
     (fun x => x.1.terms = st0.terms ∧ x.1.raw = st0.raw ∧
       TagsSound ar st0 entryVal x.1.tags.val ∧
@@ -1153,7 +1190,7 @@ theorem src_must_facts_loop0_sound
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩
       ⟨htm1, hraw1, ht1, hz1, hat1⟩ step
     dsimp only at htm1 hraw1 ht1 hz1 hat1
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · have hat := hat1 rfl
@@ -1369,9 +1406,9 @@ theorem src_must_facts_loop0_sound
                     rw [bind_eq_ok] at step; obtain ⟨jp', -, step⟩ := step
                     have hr := ControlFlow.cont.inj (Result.ok_injective step)
                     obtain ⟨rfl, rfl, rfl, rfl, -, -, rfl⟩ := by simpa using hr
-                    obtain ⟨hres_len, hres_all⟩ := src_must_facts_loop0_loop0_spec (by simp) hres
+                    obtain ⟨hres_len, hres_all⟩ := src_must_facts_at_loop0_loop0_spec (by simp) hres
                     obtain ⟨added, hal_eq, hadd_len, hadd_all⟩ :=
-                      src_must_facts_loop0_loop1_spec (by simp) hal'
+                      src_must_facts_at_loop0_loop1_spec (by simp) hal'
                     refine ⟨htm1, hraw1, ht1, hz1, fun _ => ?_⟩
                     dsimp only
                     rw [htb_val]
@@ -1392,7 +1429,7 @@ theorem src_must_facts_loop0_sound
       · nomatch Result.ok_injective step
     · nomatch Result.ok_injective step
   · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r ⟨_, _, ht1, hz1, _⟩ step
-    unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
     dsimp only at step
     cases d1
     · simp only [Bool.false_eq_true, ite_false] at step
@@ -1449,10 +1486,478 @@ theorem srcMustStep_sound
       have := Result.ok_injective hi5; subst this
       rw [BeamcProofs.Ssa.cast_usize i4]
       exact congrArg (fun p => p.2.val) heq4
-    exact src_must_facts_loop0_sound ps rfl rfl (TagsSound.init _ _ _) (SizesSound.init _ _ _)
+    exact src_must_facts_at_loop0_sound ps rfl rfl (TagsSound.init _ _ _) (SizesSound.init _ _ _)
       (fun _ => by rw [hi5_val]; exact hat0 hci_nat) h
   · rw [if_neg hci] at h
     have hr := Result.ok_injective h; subst hr
     exact ⟨TagsSound.init _ _ _, SizesSound.init _ _ _⟩
+
+/-! ## Post-barrier `src_must_facts_at` helpers -/
+
+/-- `src_must_facts_at` only modifies `tags` and `sizes`. -/
+theorem src_must_facts_at_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {start_blk start_idx : Std.Usize}
+    (h : certcheck_mach.path_check.src_must_facts_at ar f st start_blk start_idx = ok st') :
+    OnlyFactsChanged st st' :=
+  src_must_facts_at_loop0_frame h
+
+/-- `src_must_facts_at` only keeps `st.tags` / `st.sizes` or adds nodes already in `ar.nodes`. -/
+theorem src_must_facts_at_below {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {start_blk start_idx : Std.Usize}
+    (h : certcheck_mach.path_check.src_must_facts_at ar f st start_blk start_idx = ok st') :
+    st'.terms = st.terms ∧
+    (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)) ∧
+    (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)) :=
+  src_must_facts_at_loop0_below h
+
+/-- Soundness of `src_must_facts_at` given a `PrefixSound` contract starting at `(start_blk, start_idx)`. -/
+theorem src_must_facts_at_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {start_blk start_idx : Std.Usize}
+    {entryVal : Std.U32 → Option FullVal}
+    (ps : PrefixSound f entryVal)
+    (hat0 : ps.At start_blk.val start_idx.val [])
+    (h : certcheck_mach.path_check.src_must_facts_at ar f st start_blk start_idx = ok st') :
+    TagsSound ar st entryVal st'.tags.val ∧ SizesSound ar st entryVal st'.sizes.val :=
+  src_must_facts_at_loop0_sound ps rfl rfl (TagsSound.init _ _ _) (SizesSound.init _ _ _)
+    (fun _ => hat0) h
+
+/-- `ev_barrier_step` always succeeds. -/
+theorem ev_barrier_step_total (ev : certcheck_mach.Ev) :
+    ∃ s, certcheck_mach.path_check.ev_barrier_step ev = ok s := by
+  cases ev <;> exact ⟨_, rfl⟩
+
+/-- `post_barrier_must_facts_loop` only modifies `tags` and `sizes`. -/
+theorem post_barrier_must_facts_loop_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts : Std.U32} {i0 : Std.Usize} {st' : certcheck_mach.MState}
+    (h : certcheck_mach.path_check.post_barrier_must_facts_loop ar f
+        st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi
+        st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0
+        st.room st.csr_homes st.mem_facts st.moved st.past st.ctx_slots
+        bar_cont ts i0 = ok st') :
+    OnlyFactsChanged st st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+    (fun r => OnlyFactsChanged st r) (fun _ _ _ _ => trivial) ?_ i0 st' trivial h
+  rintro i1 r - step
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop.body at step
+  dsimp only at step
+  by_cases hlt : i1 < Slice.len bar_cont
+  · rw [if_pos hlt] at step
+    rw [bind_eq_ok] at step; obtain ⟨⟨t, b, k⟩, -, step⟩ := step
+    change (if t = ts then do
+      let s ← certcheck_mach.path_check.src_must_facts_at ar f st b k
+      ok (done s)
+    else do
+      let i13 ← i1 + 1#usize
+      ok (cont i13)) = ok (done r) at step
+    by_cases heq : t = ts
+    · rw [if_pos heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨s, hs, step⟩ := step
+      have hr := ControlFlow.done.inj (Result.ok_injective step)
+      subst hr
+      exact src_must_facts_at_frame hs
+    · rw [if_neg heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      nomatch Result.ok_injective step
+  · rw [if_neg hlt] at step
+    have hr := ControlFlow.done.inj (Result.ok_injective step)
+    subst hr
+    exact OnlyFactsChanged.refl st
+
+/-- `post_barrier_must_facts` only modifies `tags` and `sizes`. -/
+theorem post_barrier_must_facts_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts ep_before : Std.U32} {code : Std.U8}
+    (h : certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ts ep_before code =
+      ok st') :
+    OnlyFactsChanged st st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts at h
+  by_cases hc : (code != opt_verify.VALID) = true
+  · rw [if_pos hc] at h; cases Result.ok_injective h; exact OnlyFactsChanged.refl st
+  · rw [if_neg hc] at h
+    by_cases ht : ts = ssa_sym.sym.NONE
+    · rw [if_pos ht] at h; cases Result.ok_injective h; exact OnlyFactsChanged.refl st
+    · rw [if_neg ht] at h
+      by_cases he : st.epoch <= ep_before
+      · rw [if_pos he] at h; cases Result.ok_injective h; exact OnlyFactsChanged.refl st
+      · rw [if_neg he] at h
+        exact post_barrier_must_facts_loop_frame h
+
+/-- `post_barrier_must_facts` leaves `st` unchanged when `ts = NONE`. -/
+theorem post_barrier_must_facts_eq_of_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ep_before : Std.U32} {code : Std.U8}
+    (h : certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ssa_sym.sym.NONE
+        ep_before code = ok st') :
+    st' = st := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts at h
+  by_cases hc : (code != opt_verify.VALID) = true
+  · rw [if_pos hc] at h; exact (Result.ok_injective h).symm
+  · rw [if_neg hc, if_pos rfl] at h; exact (Result.ok_injective h).symm
+
+/-- `post_barrier_must_facts` leaves `st` unchanged when `st` is not a barrier or did not advance
+the epoch. -/
+theorem post_barrier_must_facts_eq_of_le {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts ep_before : Std.U32} {code : Std.U8}
+    (hle : st.epoch <= ep_before)
+    (h : certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ts ep_before code =
+      ok st') :
+    st' = st := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts at h
+  by_cases hc : (code != opt_verify.VALID) = true
+  · rw [if_pos hc] at h; exact (Result.ok_injective h).symm
+  · rw [if_neg hc] at h
+    by_cases ht : ts = ssa_sym.sym.NONE
+    · rw [if_pos ht] at h; exact (Result.ok_injective h).symm
+    · rw [if_neg ht, if_pos hle] at h; exact (Result.ok_injective h).symm
+
+/-- What `post_barrier_must_facts` preserves: every field except `tags`/`sizes`, and any added
+`tags`/`sizes` entry names a node already in `st.terms` and below `ar.nodes.len`. -/
+structure PostBarFacts (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st st' : certcheck_mach.MState) : Prop where
+  frame : OnlyFactsChanged st st'
+  tags : ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)
+  sizes : ∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ (e.1 ∈ st.terms.val ∧ e.1.val < ar.nodes.val.length)
+
+theorem PostBarFacts.refl (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) :
+    PostBarFacts ar st st :=
+  ⟨OnlyFactsChanged.refl st, fun _ h => .inl h, fun _ h => .inl h⟩
+
+/-- `post_barrier_must_facts_loop` preserves `OnlyFactsChanged` and only adds fact nodes from
+`st.terms` below `ar.nodes.len`. -/
+theorem post_barrier_must_facts_loop_pbf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts : Std.U32} {i0 : Std.Usize} {st' : certcheck_mach.MState}
+    (h : certcheck_mach.path_check.post_barrier_must_facts_loop ar f
+        st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi
+        st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0
+        st.room st.csr_homes st.mem_facts st.moved st.past st.ctx_slots
+        bar_cont ts i0 = ok st') :
+    PostBarFacts ar st st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+    (fun r => PostBarFacts ar st r) (fun _ _ _ _ => trivial) ?_ i0 st' trivial h
+  rintro i1 r - step
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop.body at step
+  dsimp only at step
+  by_cases hlt : i1 < Slice.len bar_cont
+  · rw [if_pos hlt] at step
+    rw [bind_eq_ok] at step; obtain ⟨⟨t, b, k⟩, -, step⟩ := step
+    change (if t = ts then do
+      let s ← certcheck_mach.path_check.src_must_facts_at ar f st b k
+      ok (done s)
+    else do
+      let i13 ← i1 + 1#usize
+      ok (cont i13)) = ok (done r) at step
+    by_cases heq : t = ts
+    · rw [if_pos heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨s, hs, step⟩ := step
+      have hr := ControlFlow.done.inj (Result.ok_injective step)
+      subst hr
+      exact ⟨src_must_facts_at_frame hs, (src_must_facts_at_below hs).2.1, (src_must_facts_at_below hs).2.2⟩
+    · rw [if_neg heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      nomatch Result.ok_injective step
+  · rw [if_neg hlt] at step
+    have hr := ControlFlow.done.inj (Result.ok_injective step)
+    subst hr
+    exact PostBarFacts.refl ar st
+
+/-- `post_barrier_must_facts` satisfies `PostBarFacts`. -/
+theorem post_barrier_must_facts_pbf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts ep_before : Std.U32} {code : Std.U8}
+    (h : certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ts ep_before code =
+      ok st') :
+    PostBarFacts ar st st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts at h
+  by_cases hc : (code != opt_verify.VALID) = true
+  · rw [if_pos hc] at h; cases Result.ok_injective h; exact PostBarFacts.refl ar st
+  · rw [if_neg hc] at h
+    by_cases ht : ts = ssa_sym.sym.NONE
+    · rw [if_pos ht] at h; cases Result.ok_injective h; exact PostBarFacts.refl ar st
+    · rw [if_neg ht] at h
+      by_cases he : st.epoch <= ep_before
+      · rw [if_pos he] at h; cases Result.ok_injective h; exact PostBarFacts.refl ar st
+      · rw [if_neg he] at h
+        exact post_barrier_must_facts_loop_pbf h
+
+/-- The deterministic post-barrier `src_must_facts_at` step after an accepted `tgt_event`. -/
+def postEv (f : SsaFunction) (bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize))
+    (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st st2 : certcheck_mach.MState)
+    (ev : certcheck_mach.Ev) (st3 : certcheck_mach.MState) : Prop :=
+  ∃ ts, certcheck_mach.path_check.ev_barrier_step ev = ok ts ∧
+    certcheck_mach.path_check.post_barrier_must_facts ar2 f st2 bar_cont ts st.epoch
+      opt_verify.VALID = ok st3
+
+theorem postEv_det {f : SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {ev : certcheck_mach.Ev} {st3 st3' : certcheck_mach.MState}
+    (h1 : postEv f bar_cont ar2 st st2 ev st3) (h2 : postEv f bar_cont ar2 st st2 ev st3') :
+    st3 = st3' := by
+  obtain ⟨ts1, ht1, hp1⟩ := h1
+  obtain ⟨ts2, ht2, hp2⟩ := h2
+  have hts : ts1 = ts2 := Result.ok_injective (ht1.symm.trans ht2)
+  subst hts
+  exact Result.ok_injective (hp1.symm.trans hp2)
+
+theorem postEv_pbf {f : SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {ev : certcheck_mach.Ev} {st3 : certcheck_mach.MState}
+    (h : postEv f bar_cont ar2 st st2 ev st3) : PostBarFacts ar2 st2 st3 := by
+  obtain ⟨_, _, hp⟩ := h
+  exact post_barrier_must_facts_pbf hp
+
+theorem postEv_eq_of_none {f : SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {ev : certcheck_mach.Ev} {st3 : certcheck_mach.MState}
+    (hn : certcheck_mach.path_check.ev_barrier_step ev = ok ssa_sym.sym.NONE)
+    (h : postEv f bar_cont ar2 st st2 ev st3) : st3 = st2 := by
+  obtain ⟨ts, ht, hp⟩ := h
+  have hts : ts = ssa_sym.sym.NONE := Result.ok_injective (ht.symm.trans hn)
+  subst hts
+  exact post_barrier_must_facts_eq_of_none hp
+
+theorem postEv_eq_of_le {f : SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {ev : certcheck_mach.Ev} {st3 : certcheck_mach.MState}
+    (hle : st2.epoch <= st.epoch)
+    (h : postEv f bar_cont ar2 st st2 ev st3) : st3 = st2 := by
+  obtain ⟨_, _, hp⟩ := h
+  exact post_barrier_must_facts_eq_of_le hle hp
+
+/-- If `post_barrier_must_facts` succeeds and matches an entry `(ts, b, k)` in `bar_cont`,
+then `st' = st` or there exists `(b, k)` with `(ts, b, k) ∈ bar_cont` and
+`src_must_facts_at ar f st b k = ok st'`. -/
+theorem post_barrier_must_facts_loop_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts : Std.U32} {i0 : Std.Usize} {st' : certcheck_mach.MState}
+    (h : certcheck_mach.path_check.post_barrier_must_facts_loop ar f
+        st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi
+        st.terms st.unboxed st.raw st.tags st.sizes st.heap_reg st.heap0
+        st.room st.csr_homes st.mem_facts st.moved st.past st.ctx_slots
+        bar_cont ts i0 = ok st') :
+    st' = st ∨ ∃ b k, (ts, b, k) ∈ bar_cont.val ∧
+      certcheck_mach.path_check.src_must_facts_at ar f st b k = ok st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+    (fun r => r = st ∨ ∃ b k, (ts, b, k) ∈ bar_cont.val ∧
+      certcheck_mach.path_check.src_must_facts_at ar f st b k = ok r)
+    (fun _ _ _ _ => trivial) ?_ i0 st' trivial h
+  rintro i1 r - step
+  unfold certcheck_mach.path_check.post_barrier_must_facts_loop.body at step
+  dsimp only at step
+  by_cases hlt : i1 < Slice.len bar_cont
+  · rw [if_pos hlt] at step
+    rw [bind_eq_ok] at step; obtain ⟨⟨t, b, k⟩, hidx, step⟩ := step
+    obtain ⟨hlt', heq_t⟩ := vidx_ok _ _ _ hidx
+    change (if t = ts then do
+      let s ← certcheck_mach.path_check.src_must_facts_at ar f st b k
+      ok (done s)
+    else do
+      let i13 ← i1 + 1#usize
+      ok (cont i13)) = ok (done r) at step
+    by_cases heq : t = ts
+    · rw [if_pos heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨s, hs, step⟩ := step
+      have hr := ControlFlow.done.inj (Result.ok_injective step)
+      subst hr heq
+      exact .inr ⟨b, k, by
+        have heq_t' : bar_cont.val[i1.val] = (t, b, k) := heq_t.symm
+        have hmem' : bar_cont.val[i1.val] ∈ bar_cont.val := List.getElem_mem hlt'
+        rwa [heq_t'] at hmem', hs⟩
+    · rw [if_neg heq] at step
+      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      nomatch Result.ok_injective step
+  · rw [if_neg hlt] at step
+    have hr := ControlFlow.done.inj (Result.ok_injective step)
+    subst hr
+    exact .inl rfl
+
+def ev_barrier_step_val : certcheck_mach.Ev → Option Std.U32
+  | .Barrier step _ _ _ => some step
+  | _ => none
+
+theorem postEv_cases {f : SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {ev : certcheck_mach.Ev} {st3 : certcheck_mach.MState}
+    (h : postEv f bar_cont ar2 st st2 ev st3) :
+    st3 = st2 ∨ ∃ ts b k, ev_barrier_step_val ev = some ts ∧
+      ts ≠ ssa_sym.sym.NONE ∧ st.epoch < st2.epoch ∧
+      (ts, b, k) ∈ bar_cont.val ∧
+      certcheck_mach.path_check.src_must_facts_at ar2 f st2 b k = ok st3 := by
+  obtain ⟨ts, hts, hp⟩ := h
+  unfold certcheck_mach.path_check.post_barrier_must_facts at hp
+  by_cases hc : (opt_verify.VALID != opt_verify.VALID) = true
+  · rw [if_pos hc] at hp; exact .inl (Result.ok_injective hp).symm
+  · rw [if_neg hc] at hp
+    by_cases hnone : ts = ssa_sym.sym.NONE
+    · rw [if_pos hnone] at hp; exact .inl (Result.ok_injective hp).symm
+    · rw [if_neg hnone] at hp
+      by_cases hle : st2.epoch <= st.epoch
+      · rw [if_pos hle] at hp; exact .inl (Result.ok_injective hp).symm
+      · rw [if_neg hle] at hp
+        rcases post_barrier_must_facts_loop_cases hp with heq | ⟨b, k, hmem, hs⟩
+        · exact .inl heq
+        · refine .inr ⟨ts, b, k, ?_, hnone, by scalar_tac, hmem, hs⟩
+          cases ev <;> simp_all [certcheck_mach.path_check.ev_barrier_step, ev_barrier_step_val]
+
+/-- Every entry `(ts, b, k)` produced by `barrier_conts` came from a pair `(ts, ss) ∈ px.pairs`
+whose `src_row_at` is `some (b, k₀, false)` with `k = k₀ + 1` and `barrier_key` `some _`. -/
+theorem barrier_conts_mem {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+    (h : certcheck_mach.path_check.barrier_conts f pc px = ok bar_cont) :
+    ∀ e ∈ bar_cont.val, ∃ ss k0 sb si ok_k,
+      (e.1, ss) ∈ px.pairs.val ∧
+      certcheck_mach.path_check.src_row_at f pc ss = ok (some (e.2.1, k0, false)) ∧
+      f.blocks.val[e.2.1.val]? = some sb ∧
+      sb.instrs.val[k0.val]? = some si ∧
+      certcheck_mach.path_check.barrier_key si = ok (some ok_k) ∧
+      e.2.2.val = k0.val + 1 := by
+  let P : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize) → Prop := fun out =>
+    ∀ e ∈ out.val, ∃ ss k0 sb si ok_k,
+      (e.1, ss) ∈ px.pairs.val ∧
+      certcheck_mach.path_check.src_row_at f pc ss = ok (some (e.2.1, k0, false)) ∧
+      f.blocks.val[e.2.1.val]? = some sb ∧
+      sb.instrs.val[k0.val]? = some si ∧
+      certcheck_mach.path_check.barrier_key si = ok (some ok_k) ∧
+      e.2.2.val = k0.val + 1
+  unfold certcheck_mach.path_check.barrier_conts certcheck_mach.path_check.barrier_conts_loop at h
+  have step_out : ∀ {f1 : SsaFunction} {out : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+      {i : Std.Usize} {f2 : SsaFunction} {out2 : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+      {i2 : Std.Usize},
+      f1 = f ∧ P out →
+      certcheck_mach.path_check.barrier_conts_loop.body pc px f1 out i = ok (cont (f2, out2, i2)) →
+      f2 = f ∧ P out2 := by
+    rintro f1 out i f2 out2 i2 ⟨rfl, hP⟩ step
+    unfold certcheck_mach.path_check.barrier_conts_loop.body at step
+    dsimp only at step
+    by_cases hlt : i < alloc.vec.Vec.len px.pairs
+    · rw [if_pos hlt] at step
+      rw [bind_eq_ok] at step; obtain ⟨⟨ts, ss⟩, hidx, step⟩ := step
+      obtain ⟨hlt', hpair⟩ := vidx_ok _ _ _ hidx
+      have step : (do
+        let o ← certcheck_mach.path_check.src_row_at f1 pc ss
+        let (f1, out1) ← match o with
+          | none => ok (f1, out)
+          | some t =>
+            let (b, k, b1) := t
+            if b1 then ok (f1, out) else do
+              let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock) f1.blocks b
+              let si ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr) sb.instrs k
+              let o1 ← certcheck_mach.path_check.barrier_key si
+              let b2 := core.option.Option.is_some o1
+              let v ← if b2 then do
+                let i2 ← k + 1#usize
+                alloc.vec.Vec.push out (ts, b, i2)
+              else ok out
+              ok (f1, v)
+        let i2 ← i + 1#usize
+        ok (cont (f1, out1, i2))) = ok (cont (f2, out2, i2)) := step
+      rw [bind_eq_ok] at step; obtain ⟨o, ho, step⟩ := step
+      rw [bind_eq_ok] at step; obtain ⟨⟨f', out'⟩, hmatch, step⟩ := step
+      change (do let i2 ← i + 1#usize; ok (cont (f', out', i2))) = ok (cont (f2, out2, i2)) at step
+      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      have hc := ControlFlow.cont.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at hc
+      obtain ⟨rfl, rfl, -⟩ := hc
+      cases o with
+      | none =>
+        have hr := Result.ok_injective hmatch
+        cases hr; exact ⟨rfl, hP⟩
+      | some t =>
+        obtain ⟨b, k0, b1⟩ := t
+        cases b1
+        · change (do
+            let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock) f1.blocks b
+            let si ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr) sb.instrs k0
+            let o1 ← certcheck_mach.path_check.barrier_key si
+            let b2 := core.option.Option.is_some o1
+            let v ← if b2 then do
+              let i2 ← k0 + 1#usize
+              alloc.vec.Vec.push out (ts, b, i2)
+            else ok out
+            ok (f1, v)) = ok (f', out') at hmatch
+          rw [bind_eq_ok] at hmatch; obtain ⟨sb, hsb, hmatch⟩ := hmatch
+          obtain ⟨hsblt, hsb_eq⟩ := vidx_ok _ _ _ hsb
+          rw [bind_eq_ok] at hmatch; obtain ⟨si, hsi, hmatch⟩ := hmatch
+          obtain ⟨hsilt, hsi_eq⟩ := vidx_ok _ _ _ hsi
+          rw [bind_eq_ok] at hmatch; obtain ⟨o1, ho1, hmatch⟩ := hmatch
+          rw [bind_eq_ok] at hmatch; obtain ⟨v, hv, hmatch⟩ := hmatch
+          have hr := Result.ok_injective hmatch
+          cases hr
+          refine ⟨rfl, fun e he => ?_⟩
+          cases o1 with
+          | none =>
+            have hv_eq := Result.ok_injective hv; subst hv_eq; exact hP e he
+          | some ok_k =>
+            simp only [core.option.Option.is_some, Option.isSome_some, ite_true] at hv
+            rw [bind_eq_ok] at hv; obtain ⟨i_next, hin, hv⟩ := hv
+            have hpush := BeamcProofs.Ssa.push_ok _ _ _ hv
+            rw [hpush] at he
+            rcases List.mem_append.mp he with he | he
+            · exact hP e he
+            · rw [List.mem_singleton] at he; subst he
+              refine ⟨ss, k0, sb, si, ok_k, by have hm := List.getElem_mem hlt'; rwa [← hpair] at hm, ho,
+                by rw [List.getElem?_eq_getElem hsblt, hsb_eq],
+                by rw [List.getElem?_eq_getElem hsilt, hsi_eq], ho1, ?_⟩
+              dsimp only
+              have e_add := UScalar.add_equiv k0 1#usize
+              rw [hin] at e_add
+              simpa using e_add.2.1
+        · dsimp only at hmatch
+          have hr := Result.ok_injective hmatch
+          cases hr; exact ⟨rfl, hP⟩
+    · rw [if_neg hlt] at step
+      nomatch Result.ok_injective step
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun s => s.1 = f ∧ P s.2.1) P
+    (fun s1 s2 hs step => step_out hs step) ?_ (f, alloc.vec.Vec.new _, 0#usize) bar_cont
+    ⟨rfl, fun _ h => by simp at h⟩ h
+  rintro ⟨f1, out1, i1⟩ r ⟨rfl, hP⟩ done
+  unfold certcheck_mach.path_check.barrier_conts_loop.body at done
+  dsimp only at done
+  by_cases hlt : i1 < alloc.vec.Vec.len px.pairs
+  · rw [if_pos hlt] at done
+    rw [bind_eq_ok] at done; obtain ⟨⟨ts, ss⟩, -, done⟩ := done
+    change (do
+      let o ← certcheck_mach.path_check.src_row_at f1 pc ss
+      let (f1, out1) ← match o with
+        | none => ok (f1, out1)
+        | some t =>
+          let (b, k, b1) := t
+          if b1 then ok (f1, out1) else do
+            let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock) f1.blocks b
+            let si ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr) sb.instrs k
+            let o1 ← certcheck_mach.path_check.barrier_key si
+            let b2 := core.option.Option.is_some o1
+            let v ← if b2 then do
+              let i2 ← k + 1#usize
+              alloc.vec.Vec.push out1 (ts, b, i2)
+            else ok out1
+            ok (f1, v)
+      let i2 ← i1 + 1#usize
+      ok (cont (f1, out1, i2))) = ok (ControlFlow.done r) at done
+    rw [bind_eq_ok] at done; obtain ⟨_, -, done⟩ := done
+    rw [bind_eq_ok] at done; obtain ⟨⟨f', out'⟩, -, done⟩ := done
+    change (do let i2 ← i1 + 1#usize; ok (cont (f', out', i2))) = ok (ControlFlow.done r) at done
+    rw [bind_eq_ok] at done; obtain ⟨_, -, done⟩ := done
+    nomatch Result.ok_injective done
+  · rw [if_neg hlt] at done
+    have hr := ControlFlow.done.inj (Result.ok_injective done)
+    subst hr; exact hP
+
+/-- `post_barrier_must_facts` only inspects `ep_before` via `st.epoch <= ep_before`. -/
+theorem post_barrier_must_facts_ep_congr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : SsaFunction}
+    {st st' : certcheck_mach.MState} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {ts ep1 ep2 : Std.U32} {code : Std.U8}
+    (heq : (st.epoch <= ep1) = (st.epoch <= ep2))
+    (h : certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ts ep1 code =
+      ok st') :
+    certcheck_mach.path_check.post_barrier_must_facts ar f st bar_cont ts ep2 code = ok st' := by
+  unfold certcheck_mach.path_check.post_barrier_must_facts at h ⊢
+  simp only [heq] at h ⊢
+  exact h
 
 end BeamcProofs.CertCheck.SrcMustFacts

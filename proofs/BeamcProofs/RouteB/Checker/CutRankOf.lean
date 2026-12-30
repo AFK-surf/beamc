@@ -29,8 +29,10 @@ open BeamcProofs.CertCheck.TgtCover (PathOfCut)
 variable {World : Type}
 
 /-- **A path without a barrier step passes none.** -/
-theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)} {x0 y : Walk.WState}
-    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
+theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 y : Walk.WState}
+    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch f bar_cont x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr)
     (nb : ∀ j (hj : j < tr.length), BeamcProofs.CertCheck.CutShape.barrierAt s (tr[j]).1 = false)
     (b0 : ps0.bars.val = []) :
@@ -61,7 +63,7 @@ theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : Lis
       subst hr
       have e := body_none hn hit
       simp at e
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 w ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 w ht _ ih =>
     refine ⟨?_, fun h => by cases h⟩
     rw [List.eq_nil_iff_forall_not_mem]
     intro b hb

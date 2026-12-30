@@ -304,8 +304,12 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (hreg : ∀ j, j < 2 → ∃ (hj : j < xs.val.length) (a b : XA),
       mach_verify.segprod.reg p a (r j) sp = ok (xs.val[j], b) ∧ Grows b arF) :
     ∀ j, j < 2 → ∃ v, FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs (r j).val) v := by
-  obtain ⟨Zn, vn, npin, co, -, ⟨-, vnl, -, nf, -⟩, -, -, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, co, -, ⟨-, vnl, -, hnf, -⟩, -, -, src, -⟩ := hb
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inl ⟨_, rfl⟩)) src
+  have nf : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn := by
+    rcases hnf with nf | ⟨hss, hso⟩
+    · exact nf
+    · exact absurd hso (not_srcOff_of_stop R0 ht hpc hsg hi (.inr (.inl ⟨_, rfl⟩)) hss)
   rw [hseen] at co
   have ss := BeamcProofs.CertCheck.CovIter.sstep_resolveAll (Reads.ofState σt.m) hr
   have pre : y.1.nodes.val <+: A0.nodes.val := ss.1.1.1

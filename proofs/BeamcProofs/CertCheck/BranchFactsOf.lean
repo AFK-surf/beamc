@@ -44,7 +44,7 @@ theorem vals_linked (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
     ∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : Env), y.1.nodes.val <+: arS.nodes.val ∧
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧ EnvTyped X.f Es ∧ ValLinkV arS arS vn Es := by
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, _, _, _, _, _, _, ⟨bar_cont, run⟩, -, preE, -, h0⟩ := tgt_rest R ht hy hs
   have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
   rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, _, -, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
     ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, typed, -, -, envT, -, ⟨link, -⟩, -⟩

@@ -36,7 +36,7 @@ theorem last_iter {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
       BeamcProofs.CertCheck.CutEndLabel.EndFacts X.segs.val[ci.val] tr cur e := by
   obtain ⟨a, w, h, -⟩ := id hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hsm, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, hsr, hal, hsm, hbc, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨_, _, r⟩ := id ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
@@ -49,7 +49,7 @@ theorem last_iter {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sy
   obtain ⟨m, y, hm, hw', hit⟩ := WalkRun.stopped_inv rfl hw rfl
   obtain rfl : m = i := by omega
   have hT : TgtAt X pi ci ar0 w0 m y ps lits :=
-    ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hsm, hbf, hw'⟩
+    ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw'⟩
   have hy := Walk.iter_running hit
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
   refine ⟨hpc, hseg, y, ps, lits, ar5, st3, cur, stp, e, hT, hy, fa, vu, hit, ?_, ?_, hef⟩

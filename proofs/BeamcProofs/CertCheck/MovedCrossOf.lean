@@ -521,7 +521,7 @@ private theorem run_bars_ge (R : Reads) {s : opt_verify.seg.Segment} {choices : 
   | @tail mid z hprev hstep ih =>
     cases hstep with
     | iter _ => exact ih hb0
-    | event hte0 =>
+    | event hte0 _ =>
       have hle := (BeamcProofs.CertCheck.MovedRec.run_later R hprev
         (BeamcProofs.CertCheck.MovedRec.good_event hte0)).1.1
       cases BeamcProofs.CertCheck.WalkRecord.tgt_event_rec R hte0 with
