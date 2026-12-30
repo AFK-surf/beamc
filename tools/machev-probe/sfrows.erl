@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -486,6 +486,25 @@ bif_direct_rows17() ->
     IRE = erlang:is_reference(erlang:make_ref()),
     ITU = erlang:is_tuple(id({a, b})),
     {bif_direct_rows17, EQ, NE, LT, LE, GT, IB, IBS, IBL, IFL, IFN, IIN, ILI, IMA, INU, IPI, IPO, IRE, ITU}.
+
+bif_direct_rows18() ->
+    IF2 = erlang:is_function(id(ok), id(1)),
+    IR2 = erlang:is_record(id({r, 1}), id(r)),
+    IR3 = erlang:is_record(id({r, 1}), id(r), id(2)),
+    II3 = erlang:is_integer(id(5), id(1), id(10)),
+    PL1 = erlang:'+'(id(7)),
+    FD2 = erlang:'/'(id(6), id(2)),
+    BP3 = erlang:binary_part(id(<<"abcd">>), id(1), id(2)),
+    IE3 = erlang:insert_element(id(1), id({2}), id(1)),
+    DE2 = erlang:delete_element(id(1), id({1, 2})),
+    MG2 = maps:get(id(a), id(#{a => 1})),
+    BF1 = binary:first(id(<<"ab">>)),
+    BL1 = binary:last(id(<<"ab">>)),
+    BA2 = binary:at(id(<<"ab">>), id(1)),
+    BPT2 = binary:part(id(<<"abcd">>), id({1, 2})),
+    BPT3 = binary:part(id(<<"abcd">>), id(1), id(2)),
+    CT2 = erts_internal:cmp_term(id(1), id(2)),
+    {bif_direct_rows18, IF2, IR2, IR3, II3, PL1, FD2, BP3, IE3, DE2, MG2, BF1, BL1, BA2, BPT2, BPT3, CT2}.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

@@ -46,8 +46,8 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 122 entries: the
-two of the fifth batch and those of the sixth to the seventeenth where they are listed below,
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 138 entries: the
+two of the fifth batch and those of the sixth to the eighteenth where they are listed below,
 the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
@@ -492,7 +492,13 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "is_float", 1), ("erlang", "is_function", 1), ("erlang", "is_integer", 1),
     ("erlang", "is_list", 1), ("erlang", "is_map", 1), ("erlang", "is_number", 1),
     ("erlang", "is_pid", 1), ("erlang", "is_port", 1), ("erlang", "is_reference", 1),
-    ("erlang", "is_tuple", 1)]
+    ("erlang", "is_tuple", 1),
+    ("erlang", "is_function", 2), ("erlang", "is_record", 2), ("erlang", "is_record", 3),
+    ("erlang", "is_integer", 3), ("erlang", "+", 1), ("erlang", "/", 2),
+    ("erlang", "binary_part", 3), ("erlang", "insert_element", 3), ("erlang", "delete_element", 2),
+    ("maps", "get", 2), ("binary", "first", 1), ("binary", "last", 1),
+    ("binary", "at", 2), ("binary", "part", 2), ("binary", "part", 3),
+    ("erts_internal", "cmp_term", 2)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

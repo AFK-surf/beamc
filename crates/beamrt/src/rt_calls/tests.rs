@@ -1517,7 +1517,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 190] = [
+        let cases: [Case; 221] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1710,6 +1710,37 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "is_port", vec![Eterm::OK], Ok("false")),
             ("erlang", "is_reference", vec![heap::make_ref(p, 1, p.id)], Ok("true")),
             ("erlang", "is_tuple", vec![object], Ok("true")),
+            ("erlang", "is_function", vec![Eterm::OK, Eterm::small(1)], Ok("false")),
+            ("erlang", "is_function", vec![Eterm::OK, Eterm::small(-1)], Err((error, "badarg"))),
+            ("erlang", "is_record", vec![object, Eterm::OK], Ok("true")),
+            ("erlang", "is_record", vec![object, Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "is_record", vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]), Eterm::OK, Eterm::small(2)], Ok("true")),
+            ("erlang", "is_record", vec![object, Eterm::small(1), Eterm::small(2)], Err((error, "badarg"))),
+            ("erlang", "is_integer", vec![Eterm::small(5), Eterm::small(1), Eterm::small(10)], Ok("true")),
+            ("erlang", "is_integer", vec![Eterm::small(5), Eterm::OK, Eterm::small(10)], Err((error, "badarg"))),
+            ("erlang", "+", vec![Eterm::small(7)], Ok("7")),
+            ("erlang", "+", vec![Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "/", vec![Eterm::small(6), Eterm::small(2)], Ok("3.000000e+00")),
+            ("erlang", "/", vec![Eterm::small(1), Eterm::small(0)], Err((error, "badarith"))),
+            ("erlang", "binary_part", vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)], Ok("<<\"bc\">>")),
+            ("erlang", "binary_part", vec![bytes, Eterm::small(99), Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "insert_element", vec![Eterm::small(1), heap::make_tuple(p, &[Eterm::small(2)]), Eterm::small(1)], Ok("{1,2}")),
+            ("erlang", "insert_element", vec![Eterm::small(0), object, Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "delete_element", vec![Eterm::small(1), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("{2}")),
+            ("erlang", "delete_element", vec![Eterm::small(0), object], Err((error, "badarg"))),
+            ("maps", "get", vec![Eterm::OK, map], Ok("1")),
+            ("maps", "get", vec![Eterm::small(99), map], Err((error, "{badkey,99}"))),
+            ("binary", "first", vec![bytes], Ok("1")),
+            ("binary", "first", vec![heap::make_binary(p, b"")], Err((error, "badarg"))),
+            ("binary", "last", vec![bytes], Ok("2")),
+            ("binary", "last", vec![heap::make_binary(p, b"")], Err((error, "badarg"))),
+            ("binary", "at", vec![bytes, Eterm::small(1)], Ok("2")),
+            ("binary", "at", vec![bytes, Eterm::small(99)], Err((error, "badarg"))),
+            ("binary", "part", vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("<<\"bc\">>")),
+            ("binary", "part", vec![bytes, heap::make_tuple(p, &[Eterm::small(99), Eterm::small(1)])], Err((error, "badarg"))),
+            ("binary", "part", vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)], Ok("<<\"bc\">>")),
+            ("binary", "part", vec![bytes, Eterm::small(99), Eterm::small(1)], Err((error, "badarg"))),
+            ("erts_internal", "cmp_term", vec![Eterm::small(1), Eterm::small(2)], Ok("-1")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3125,6 +3156,37 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "is_port", |_| vec![Eterm::OK]),
     ("erlang", "is_reference", |p| vec![heap::make_ref(p, 1, p.id)]),
     ("erlang", "is_tuple", |p| vec![heap::make_tuple(p, &[Eterm::OK])]),
+    ("erlang", "is_function", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erlang", "is_function", |_| vec![Eterm::OK, Eterm::small(-1)]),
+    ("erlang", "is_record", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]), Eterm::OK]),
+    ("erlang", "is_record", |p| vec![heap::make_tuple(p, &[Eterm::OK]), Eterm::small(1)]),
+    ("erlang", "is_record", |p| vec![heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]), Eterm::OK, Eterm::small(2)]),
+    ("erlang", "is_record", |p| vec![heap::make_tuple(p, &[Eterm::OK]), Eterm::small(1), Eterm::small(2)]),
+    ("erlang", "is_integer", |_| vec![Eterm::small(5), Eterm::small(1), Eterm::small(10)]),
+    ("erlang", "is_integer", |_| vec![Eterm::small(5), Eterm::OK, Eterm::small(10)]),
+    ("erlang", "+", |_| vec![Eterm::small(7)]),
+    ("erlang", "+", |_| vec![Eterm::OK]),
+    ("erlang", "/", |_| vec![Eterm::small(6), Eterm::small(2)]),
+    ("erlang", "/", |_| vec![Eterm::small(1), Eterm::small(0)]),
+    ("erlang", "binary_part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)]),
+    ("erlang", "binary_part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(99), Eterm::small(1)]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(1), heap::make_tuple(p, &[Eterm::small(2)]), Eterm::small(1)]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(0), heap::make_tuple(p, &[Eterm::OK]), Eterm::small(1)]),
+    ("erlang", "delete_element", |p| vec![Eterm::small(1), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
+    ("erlang", "delete_element", |p| vec![Eterm::small(0), heap::make_tuple(p, &[Eterm::OK])]),
+    ("maps", "get", |p| vec![Eterm::OK, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("maps", "get", |p| vec![Eterm::small(99), crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("binary", "first", |p| vec![heap::make_binary(p, b"ab")]),
+    ("binary", "first", |p| vec![heap::make_binary(p, b"")]),
+    ("binary", "last", |p| vec![heap::make_binary(p, b"ab")]),
+    ("binary", "last", |p| vec![heap::make_binary(p, b"")]),
+    ("binary", "at", |p| vec![heap::make_binary(p, b"ab"), Eterm::small(1)]),
+    ("binary", "at", |p| vec![heap::make_binary(p, b"ab"), Eterm::small(99)]),
+    ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
+    ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(99), Eterm::small(1)])]),
+    ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)]),
+    ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(99), Eterm::small(1)]),
+    ("erts_internal", "cmp_term", |_| vec![Eterm::small(1), Eterm::small(2)]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3149,7 +3211,7 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "is_float", "1"), ("erlang", "is_function", "1"), ("erlang", "is_integer", "1"),
       ("erlang", "is_list", "1"), ("erlang", "is_map", "1"), ("erlang", "is_number", "1"),
       ("erlang", "is_pid", "1"), ("erlang", "is_port", "1"), ("erlang", "is_reference", "1"),
-      ("erlang", "is_tuple", "1")];
+      ("erlang", "is_tuple", "1"), ("erts_internal", "cmp_term", "2")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {

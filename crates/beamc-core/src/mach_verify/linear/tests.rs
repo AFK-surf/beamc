@@ -678,7 +678,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "nodes", 2),
         ("erlang", "band", 1),
         ("ets", "get", 1),
-        ("maps", "get", 2),
         ("erlang", "error", 0),
         ("erlang", "error", 4),
         ("erlang", "throw", 0),
@@ -699,7 +698,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "--", 1),
         ("erlang", "bsl", 1),
         ("erlang", "rem", 1),
-        ("erlang", "/", 2),
         ("maps", "merge", 3),
         // (OTP has these two, and `list_to_integer/2`, in Erlang.)
         ("maps", "to_list", 1),
@@ -725,7 +723,6 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "list_to_existing_atom", 1),
         ("erlang", "list_to_atom", 2),
         ("erlang", "-", 3),
-        ("erlang", "+", 1),
         ("erlang", "+", 3),
         ("erlang", "float_to_list", 2),
         ("erlang", "binary_to_integer", 2),
@@ -745,7 +742,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 122);
+    assert_eq!(ADMITTED.len(), 138);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
