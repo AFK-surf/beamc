@@ -2093,6 +2093,7 @@ impl HeapFrag {
     }
 
     /// Moves `other`'s chunks and MSO entries into `self` in O(1), preserving FIFO order.
+    /// Before passing the result to `receive`, bound the number of inputs spliced together.
     #[inline]
     pub fn absorb(&mut self, mut other: HeapFrag) {
         let other_tail = core::mem::replace(&mut other.tail, core::ptr::null_mut());
@@ -3807,6 +3808,8 @@ unsafe fn copy_words_bulk(src: *const u64, dst: *mut u64, words: usize) {
     unsafe { core::ptr::copy_nonoverlapping(src, dst, words) };
 }
 
+const INLINE_BOXED_WORDS: usize = 8;
+
 /// Copies a boxed heap object of `n` words (`n >= 1`) whose header word was already loaded.
 /// Small objects (`n <= 8`: floats, 2..7-tuples, refs, refc/sub binaries, small maps) copy
 /// inline without a dynamic `libc memmove`/`memcpy` call; larger objects call the cold bulk
@@ -3851,7 +3854,7 @@ pub(crate) unsafe fn copy_boxed_words_or(
                 *dst.add(2) = *src.add(2);
                 *dst.add(3) = *src.add(3);
             }
-            5..=8 => {
+            5..=INLINE_BOXED_WORDS => {
                 *dst.add(1) = *src.add(1);
                 *dst.add(2) = *src.add(2);
                 *dst.add(3) = *src.add(3);

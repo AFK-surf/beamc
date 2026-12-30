@@ -12,43 +12,6 @@ pub(crate) enum CopyStep {
     Refused,
 }
 
-#[derive(Default)]
-struct SlotScan {
-    next: *mut u64,
-    len: usize,
-}
-
-impl SlotScan {
-    #[inline(always)]
-    fn advance(&mut self, count: usize) -> *mut u64 {
-        self.len -= count;
-        // The caller scans only the initialized child slots in one object.
-        self.next = unsafe { self.next.add(count) };
-        self.next
-    }
-
-    /// Finds the next field requiring a copy, skipping runs of immediates and literals.
-    #[inline(always)]
-    fn next_copied(
-        &mut self,
-        literals: &LiteralSnapshot,
-        budget: &mut usize,
-    ) -> Option<(Eterm, *mut u64)> {
-        let count = self.len.min(*budget);
-        let words = unsafe { core::slice::from_raw_parts(self.next, count) };
-        if let Some(index) = words.iter().position(|&word| literals.needs_copy(Eterm(word))) {
-            let term = Eterm(words[index]);
-            let dst = unsafe { self.advance(index + 1).sub(1) };
-            *budget -= index;
-            return Some((term, dst));
-        }
-        self.advance(count);
-        *budget -= count;
-        None
-    }
-
-}
-
 /// The sizing pass keeps these frames across turns. Each block can be freed on its own.
 struct CopyStack<T: Copy, const N: usize> {
     inline: [MaybeUninit<T>; N],
@@ -190,116 +153,294 @@ impl<T: Copy, const N: usize> CopyStack<T, N> {
     }
 }
 
-#[derive(Default)]
 struct WalkCursor {
-    root: Option<Eterm>,
-    children: &'static [u64],
-    stack: CopyStack<&'static [u64], 6>,
+    next: Eterm,
+    siblings: &'static [u64],
+    stack: CopyStack<SizeFrame, 6>,
 }
 
-impl WalkCursor {
-    #[inline(always)]
-    fn descend(&mut self, children: &'static [u64]) {
-        if !children.is_empty() {
-            if !self.children.is_empty() {
-                self.stack.push(self.children);
-            }
-            self.children = children;
+/// Skips groups of shareable immediate fields in one bounded source range.
+#[inline(never)]
+fn skip_immediate_prefix(words: &[u64], budget: usize) -> usize {
+    const _: () = assert!(abi::TAG_PRIMARY_IMMED == abi::TAG_PRIMARY_MASK);
+    let visible = words.len().min(budget);
+    let mut rest = &words[..visible];
+    while let Some((&[a, b, c, d], next)) = rest.split_first_chunk::<4>() {
+        if !Eterm(a & b & c & d).is_immed() {
+            break;
         }
+        rest = next;
     }
-
-    #[inline(always)]
-    fn next_child(&mut self, literals: &LiteralSnapshot, budget: &mut usize) -> Option<Eterm> {
-        loop {
-            if self.children.is_empty() {
-                self.children = self.stack.pop()?;
-            }
-            if *budget == 0 {
-                return None;
-            }
-            let live = self.children.len().min(*budget);
-            if let Some(index) = self.children[..live].iter().position(|&word| literals.needs_copy(Eterm(word))) {
-                let term = Eterm(self.children[index]);
-                self.children = &self.children[index + 1..];
-                *budget -= index;
-                return Some(term);
-            }
-            self.children = &self.children[live..];
-            *budget -= live;
-        }
-    }
-
-    fn exhausted(&self) -> bool {
-        self.children.is_empty() && self.stack.is_empty()
-    }
+    visible - rest.len()
 }
 
-struct Object {
+/// Maximal scan span and maximal inline destination write. Ordinary objects
+/// are visited in the destination itself. A wide object can span many turns.
+const WRITE_SEGMENT: usize = 256;
+
+#[derive(Default)]
+struct WriteCursor {
+    scan: *mut u64,
+    cur: *mut u64,
+    end: *mut u64,
+    children: Option<ScanChildren>,
+    payload: Option<WritePayload>,
+}
+
+struct ScanChildren {
+    next: *mut u64,
+    end: *mut u64,
+    object_end: *mut u64,
+}
+
+struct WritePayload {
     src: *const u64,
-    dst: *mut u64,
-    header: Option<u64>,
-    words: usize,
-    written: usize,
+    dest: *mut u64,
+    left: usize,
+    object: Eterm,
 }
 
-impl Object {
-    #[inline(always)]
-    fn new(term: Eterm, dst: *mut u64) -> Self {
-        if term.is_cons() {
-            Self { src: term.cons_ptr(), dst, header: None, words: 2, written: 0 }
-        } else {
-            let header = term.header();
-            Self {
-                src: term.boxed_ptr(),
-                dst,
-                header: Some(header),
-                words: 1 + header_arity(header),
-                written: 0,
-            }
-        }
-    }
-
-    #[inline(always)]
-    fn source_children(&self) -> &'static [u64] {
-        let slots = self.header.map_or(0..2, |header| {
-            let range = boxed_child_words(header);
-            range.start + 1..range.end + 1
-        });
-        // The layout supplies a live slice of the source object; the caller keeps its
-        // heap rooted and unchanged for the duration of the continuation.
-        unsafe { core::slice::from_raw_parts(self.src.add(slots.start), slots.len()) }
-    }
-
-    #[inline(always)]
-    fn write_whole(&self, budget: &mut usize) {
-        debug_assert!(self.words <= *budget && self.written == 0);
+impl WriteCursor {
+    /// Rewrites the fields of complete destination objects. A section has one
+    /// scan boundary and one allocation boundary, with space for each word
+    /// charged by either pointer. The frontier can move as children are copied.
+    #[inline]
+    fn segment<const MSO: bool>(
+        &mut self,
+        budget: &mut usize,
+        literals: &LiteralSnapshot,
+        frag: &mut HeapFrag,
+    ) {
+        let start = self.scan;
+        let first = self.cur;
+        let mut scan = start;
+        let mut cur = first;
+        // SAFETY: there can be at most one new object per scanned word.
+        // Reserve enough for all those objects to be inline. The cold box
+        // path checks any words beyond that reservation before it writes.
+        // The budget reserves the scan span as well as the destination words.
         unsafe {
-            if let Some(header) = self.header {
-                copy_boxed_words(self.src, self.dst, header, self.words);
-            } else {
-                *self.dst = *self.src;
-                *self.dst.add(1) = *self.src.add(1);
+            let available = self.end.offset_from(cur) as usize;
+            let range = WRITE_SEGMENT
+                .min(self.end.offset_from(scan) as usize)
+                .min(available / INLINE_BOXED_WORDS)
+                .min(*budget / (INLINE_BOXED_WORDS + 1));
+            let stop = scan.add(range);
+            let allowance = available.min(*budget - range);
+            let mut extra = allowance - range * INLINE_BOXED_WORDS;
+            'objects: while scan < stop && scan < cur {
+                let (next, fields, count) = copied_object_slots(scan);
+                if next > stop {
+                    break;
+                }
+                let children = core::slice::from_raw_parts_mut(fields, count);
+                for slot in children {
+                    let child = Eterm(*slot);
+                    if !child.is_immed() && literals.needs_copy(child)
+                        && !Self::shallow::<MSO>(child, slot, &mut cur, &mut extra, frag)
+                    {
+                        scan = core::ptr::from_mut(slot);
+                        self.children = Some(ScanChildren {
+                            next: scan,
+                            end: fields.add(count),
+                            object_end: next,
+                        });
+                        break 'objects;
+                    }
+                }
+                scan = next;
             }
+            let written = cur.offset_from(first) as usize;
+            let reserved = allowance - extra;
+            debug_assert!(written <= reserved);
+            debug_assert!(reserved - written <= WRITE_SEGMENT * INLINE_BOXED_WORDS);
+            *budget -= scan.offset_from(start) as usize + written;
         }
-        *budget -= self.words;
+        self.scan = scan;
+        self.cur = cur;
+    }
+
+    /// A single cons at the frontier can carry a run of shareable heads.
+    /// Leave its last copied cell for the ordinary scan to fix the tail.
+    #[inline]
+    fn flat_spine(&mut self, budget: &mut usize, literals: &LiteralSnapshot) -> bool {
+        let scan = self.scan;
+        let first = self.cur;
+        // SAFETY: the section begins at an initialized object. A two-word
+        // frontier with no header is one cons. Each appended cell is within
+        // the reserved range, and the final tail is initialized before return.
+        unsafe {
+            if first.offset_from(scan) != 2 || is_header_word(*scan)
+                || literals.needs_copy(Eterm(*scan))
+            {
+                return false;
+            }
+            let max = (*budget / 4).min(WRITE_SEGMENT / 2).min(self.end.offset_from(first) as usize / 2);
+            let stop = first.add(2 * max);
+            let mut dest = first;
+            let mut tail = Eterm(*scan.add(1));
+            while dest < stop && tail.is_cons() && !literals.is_literal(tail.ptr_addr()) {
+                let head = tail.head();
+                if literals.needs_copy(head) {
+                    break;
+                }
+                *dest = head.0;
+                *dest.add(1) = Eterm::make_cons(dest.add(2)).0;
+                dest = dest.add(2);
+                tail = tail.tail();
+            }
+            if dest == first {
+                return false;
+            }
+            *scan.add(1) = Eterm::make_cons(first).0;
+            *dest.sub(1) = tail.0;
+            self.scan = dest.sub(2);
+            self.cur = dest;
+            *budget -= 2 * dest.offset_from(first) as usize;
+        }
+        true
+    }
+
+    /// A complete shallow copy inside the current section's allowance.
+    #[inline(always)]
+    unsafe fn shallow<const MSO: bool>(
+        term: Eterm,
+        slot: &mut u64,
+        cur: &mut *mut u64,
+        extra: &mut usize,
+        frag: &mut HeapFrag,
+    ) -> bool {
+        let dest = *cur;
+        if term.is_cons() {
+            let src = term.cons_ptr();
+            unsafe {
+                *dest = *src;
+                *dest.add(1) = *src.add(1);
+                *cur = dest.add(2);
+            }
+            *slot = Eterm::make_cons(dest).0;
+        } else {
+            let src = term.boxed_ptr();
+            let header = unsafe { *src };
+            let words = 1 + header_arity(header);
+            unsafe {
+                if words > INLINE_BOXED_WORDS {
+                    if !Self::copy_boxed_in_segment(src, dest, header, words, extra) {
+                        return false;
+                    }
+                } else {
+                    copy_boxed_words(src, dest, header, words);
+                }
+                if MSO {
+                    retain_copied_offheap_with_header(frag, dest, header);
+                }
+                *cur = dest.add(words);
+            }
+            *slot = Eterm::make_boxed(dest).0;
+        }
+        true
     }
 
     #[cold]
-    fn write_part(&mut self, budget: &mut usize) -> bool {
-        let n = (self.words - self.written).min(*budget);
-        // The source is stable and the destination is a separate reserved range.
-        unsafe {
-            let offset = self.written;
-            core::ptr::copy_nonoverlapping(self.src.add(offset), self.dst.add(offset), n);
+    #[inline(never)]
+    unsafe fn copy_boxed_in_segment(
+        src: *const u64,
+        dest: *mut u64,
+        header: u64,
+        words: usize,
+        extra: &mut usize,
+    ) -> bool {
+        let additional = words - INLINE_BOXED_WORDS;
+        if words > WRITE_SEGMENT || additional > *extra {
+            return false;
         }
-        self.written += n;
-        *budget -= n;
-        self.written == self.words
+        *extra -= additional;
+        unsafe {
+            *dest = header;
+            copy_words_bulk(src.add(1), dest.add(1), words - 1);
+        }
+        true
+    }
+
+    /// Starts a copy at the root or at a child that did not fit in a section.
+    /// The scanner does not visit this object until its payload is initialized.
+    #[cold]
+    fn start(&mut self, term: Eterm, frag: &mut HeapFrag, budget: &mut usize) -> Eterm {
+        let dest = self.cur;
+        let (src, words, object) = if term.is_cons() {
+            (term.cons_ptr(), 2, Eterm::make_cons(dest))
+        } else {
+            (term.boxed_ptr(), 1 + header_arity(term.header()), Eterm::make_boxed(dest))
+        };
+        assert!(words <= unsafe { self.end.offset_from(dest) as usize }, "copy_term size mismatch");
+        self.payload = Some(WritePayload { src, dest, left: words, object });
+        self.write_payload(frag, budget);
+        object
+    }
+
+    #[cold]
+    fn write_payload(&mut self, frag: &mut HeapFrag, budget: &mut usize) {
+        let Some(payload) = &mut self.payload else { return };
+        let len = payload.left.min(*budget).min(WRITE_SEGMENT);
+        // SAFETY: start checked this object's allocation. The source is live
+        // and the destination is disjoint and still private to this copy.
+        unsafe {
+            core::ptr::copy_nonoverlapping(payload.src, self.cur, len);
+            self.cur = self.cur.add(len);
+            payload.src = payload.src.add(len);
+        }
+        payload.left -= len;
+        *budget -= len;
+        if payload.left == 0 {
+            if payload.object.is_boxed() {
+                unsafe { retain_copied_offheap(frag, payload.dest) };
+            }
+            self.payload = None;
+        }
+    }
+
+    /// Scans part of an object that crossed the section or turn boundary.
+    /// Only the layout's child range is read, even for wide binary payloads.
+    #[cold]
+    fn scan_object(&mut self, budget: &mut usize, literals: &LiteralSnapshot, frag: &mut HeapFrag) {
+        let mut children = self.children.take().unwrap_or_else(|| {
+            let (object_end, fields, count) = unsafe { copied_object_slots(self.scan) };
+            ScanChildren { next: fields, end: unsafe { fields.add(count) }, object_end }
+        });
+        // SAFETY: all pointers come from the layout of this initialized object.
+        unsafe {
+            if self.scan < children.next {
+                let skip = (*budget).min(children.next.offset_from(self.scan) as usize);
+                self.scan = self.scan.add(skip);
+                *budget -= skip;
+            }
+            while *budget != 0 && children.next < children.end {
+                let slot = children.next;
+                children.next = slot.add(1);
+                self.scan = children.next;
+                *budget -= 1;
+                let child = Eterm(*slot);
+                if !child.is_immed() && literals.needs_copy(child) {
+                    *slot = self.start(child, frag, budget).0;
+                    if self.payload.is_some() {
+                        break;
+                    }
+                }
+            }
+            if children.next == children.end {
+                let skip = (*budget).min(children.object_end.offset_from(self.scan) as usize);
+                self.scan = self.scan.add(skip);
+                *budget -= skip;
+            }
+        }
+        if self.scan != children.object_end {
+            self.children = Some(children);
+        }
     }
 }
 
 /// A copy of one rooted term, without preserving sharing. Both passes use the
-/// same cursor. An ETS caller can also copy the outer tuple of a literal it needs
+/// same object layouts. An ETS caller can also copy the outer tuple of a literal it needs
 /// to mutate, leaving literal descendants shared.
 pub(crate) struct TermCopy {
     root: Eterm,
@@ -308,15 +449,11 @@ pub(crate) struct TermCopy {
     cursor: WalkCursor,
     words: usize,
     sizing: bool,
-    remaining: usize,
-    start: *mut u64,
-    scan: *mut u64,
-    scan_slots: SlotScan,
+    write: WriteCursor,
     references: usize,
     binary_words: usize,
     limit: usize,
     refused: bool,
-    object: Option<Object>,
     output: OwnedTerm,
     cleanup: Option<FragmentCleanup>,
 }
@@ -340,129 +477,17 @@ impl TermCopy {
             root,
             copy_literal_tuple,
             literals: LiteralSnapshot::capture(),
-            cursor: WalkCursor { root: Some(root), ..WalkCursor::default() },
+            cursor: WalkCursor { next: root, siblings: &[], stack: CopyStack::default() },
             words: 0,
             sizing: true,
-            remaining: 0,
-            start: core::ptr::null_mut(),
-            scan: core::ptr::null_mut(),
-            scan_slots: SlotScan::default(),
+            write: WriteCursor::default(),
             references: 0,
             binary_words: 0,
             limit,
             refused: false,
-            object: None,
             output: OwnedTerm { term: root, frag: HeapFrag::new() },
             cleanup: None,
         }
-    }
-
-    fn copies_root(&self, term: Eterm) -> bool {
-        self.literals.needs_copy(term) || self.copy_literal_tuple && term.is_tuple()
-    }
-
-    #[inline]
-    fn write_end(&self) -> *mut u64 {
-        self.start.wrapping_add(self.words - self.remaining)
-    }
-
-    #[inline(always)]
-    fn next_write(&mut self, budget: &mut usize) -> Option<(Eterm, *mut u64)> {
-        while *budget != 0 {
-            if self.scan_slots.len != 0 {
-                if let Some(copied) = self.scan_slots.next_copied(&self.literals, budget) {
-                    return Some(copied);
-                }
-            } else if self.scan == self.write_end() {
-                break;
-            } else {
-                // A partial object is always finished before the scan reaches it.
-                let (next, fields, len) = unsafe { copied_object_slots(self.scan) };
-                self.scan = next;
-                if len == 0 {
-                    *budget -= 1;
-                } else {
-                    self.scan_slots = SlotScan { next: fields, len };
-                }
-            }
-        }
-        None
-    }
-
-    /// The flat-list loop of size_from and shallow cons copying, with an
-    /// explicit bound. The first unresolved tail goes back on the same cursor.
-    /// Either pass can run through consecutive cons cells at once.
-    #[inline(always)]
-    fn linear_cons<const WRITE: bool>(
-        &mut self,
-        mut term: Eterm,
-        slot: *mut u64,
-        budget: &mut usize,
-    ) -> bool {
-        if !term.is_cons() || WRITE && (self.scan_slots.len != 0 || self.scan != self.write_end()) {
-            return false;
-        }
-        let work = if WRITE { 4 } else { 2 };
-        let room = if WRITE { self.remaining } else { self.limit - self.words };
-        let max_cells = (*budget / work).min(room / 2);
-        if max_cells == 0 {
-            return false;
-        }
-        let first = if WRITE {
-            // SAFETY: prepare reserves exactly words writable slots for this private copy.
-            unsafe { self.start.add(self.words - self.remaining) }
-        } else {
-            core::ptr::null_mut()
-        };
-        let mut dst = first;
-        let mut tail = core::ptr::null();
-        let mut cells = 0;
-        // SAFETY: each iteration reads one known cons and writes at most two of the
-        // reserved words. A non-null slot belongs to its already assigned parent.
-        unsafe {
-            while cells < max_cells {
-                let src = term.cons_ptr();
-                let head = Eterm(*src);
-                if self.literals.needs_copy(head) {
-                    break;
-                }
-                if WRITE {
-                    dst.write(head.0);
-                    // Link consecutive destination cells. Fix the final tail below
-                    // before the destination scanner or a receiver can read it.
-                    dst.add(1).write(Eterm::make_cons(dst.add(2)).0);
-                    dst = dst.add(2);
-                }
-                tail = src.add(1);
-                cells += 1;
-                term = Eterm(*tail);
-                if !term.is_cons() || self.literals.is_literal(term.ptr_addr()) {
-                    break;
-                }
-            }
-        }
-        if cells == 0 {
-            return false;
-        }
-        *budget -= cells * work;
-        if WRITE {
-            let copied = Eterm::make_cons(first);
-            if slot.is_null() {
-                self.output.term = copied;
-            } else {
-                unsafe { slot.write(copied.0) };
-            }
-            let tail = unsafe { dst.sub(1) };
-            // Keep the as-yet-untranslated value for the next cursor visit.
-            unsafe { tail.write(term.0) };
-            self.remaining -= 2 * cells;
-            self.scan = self.write_end();
-            self.scan_slots = SlotScan { next: tail, len: 1 };
-        } else {
-            self.cursor.descend(unsafe { core::slice::from_raw_parts(tail, 1) });
-            self.words += 2 * cells;
-        }
-        true
     }
 
     fn refuse(&mut self) -> CopyStep {
@@ -471,25 +496,6 @@ impl TermCopy {
             scope.account().line().pass_limit();
         }
         CopyStep::Refused
-    }
-
-    #[inline(always)]
-    fn count_object(&mut self, term: Eterm, budget: &mut usize) -> bool {
-        if self.linear_cons::<false>(term, core::ptr::null_mut(), budget) {
-            return true;
-        }
-        *budget -= 1;
-        let object = Object::new(term, core::ptr::null_mut());
-        if object.words > self.limit - self.words {
-            return false;
-        }
-        self.words += object.words;
-        if object.header.is_some_and(|header| is_offheap_subtag(header_subtag(header))) {
-            self.references += 1;
-            self.binary_words = self.binary_words.saturating_add(unsafe { offheap_binary_words(object.src) });
-        }
-        self.cursor.descend(object.source_children());
-        true
     }
 
     /// Counts only. A caller that completes the count in its first slice can
@@ -505,29 +511,110 @@ impl TermCopy {
         if *budget == 0 {
             return CopyStep::Pending;
         }
-        if let Some(root) = self.cursor.root.take() {
-            if self.copies_root(root) {
-                if !self.count_object(root, budget) {
-                    return self.refuse();
-                }
-            } else {
-                *budget -= 1;
-            }
+
+        let mut left = *budget;
+        let mut total = self.words;
+        let mut references = self.references;
+        let mut binary_words = self.binary_words;
+        let mut cur = self.cursor.next;
+        let mut siblings = self.cursor.siblings;
+        let literals = &self.literals;
+        let stack = &mut self.cursor.stack;
+
+        if siblings.len() >= WRITE_SEGMENT && left >= WRITE_SEGMENT {
+            // A wide tuple or map can leave a long suffix after a turn.
+            // The skipped fields are shareable and require no allocation.
+            let skipped = skip_immediate_prefix(siblings, left);
+            siblings = &siblings[skipped..];
+            left -= skipped;
         }
-        while *budget != 0 {
-            let Some(term) = self.cursor.next_child(&self.literals, budget) else {
-                if self.cursor.exhausted() {
-                    self.sizing = false;
-                    self.remaining = self.words;
-                    self.cursor.root = Some(self.root);
-                }
-                break;
-            };
-            if !self.count_object(term, budget) {
+        if core::mem::take(&mut self.copy_literal_tuple) && cur.is_tuple() && !literals.needs_copy(cur) {
+            // An ETS caller may need a mutable outer tuple of a literal term.
+            let header = cur.header();
+            total += 1 + header_arity(header);
+            if total > self.limit {
+                *budget = left - 1;
                 return self.refuse();
             }
+            siblings = boxed_children(cur, header);
+            cur = Eterm::NIL;
         }
-        if self.sizing { CopyStep::Pending } else { CopyStep::Ready }
+
+        // This is the depth-first order of size_walk. Each iteration visits a
+        // term or skips a shareable slot. The live sibling slice and stack are
+        // kept for the next turn, including a suffix of a wide tuple or map.
+        let mut ready = false;
+        while left != 0 {
+            left -= 1;
+            if literals.needs_copy(cur) {
+                if cur.is_cons() {
+                    total += 2;
+                    if total > self.limit {
+                        *budget = left;
+                        return self.refuse();
+                    }
+                    let head = cur.head();
+                    let tail = cur.tail();
+                    if literals.needs_copy(head) {
+                        if tail.is_cons() || tail.is_boxed() {
+                            if !siblings.is_empty() {
+                                stack.push(SizeFrame::Children(siblings));
+                                siblings = &[];
+                            }
+                            stack.push(SizeFrame::Term(tail));
+                        }
+                        cur = head;
+                    } else {
+                        cur = tail;
+                    }
+                    continue;
+                }
+                let header = cur.header();
+                let words = 1 + header_arity(header);
+                if words > self.limit - total {
+                    *budget = left;
+                    return self.refuse();
+                }
+                total += words;
+                if is_offheap_subtag(header_subtag(header)) {
+                    references += 1;
+                    binary_words = binary_words.saturating_add(unsafe { offheap_binary_words(cur.boxed_ptr()) });
+                }
+                if let Some((&first, rest)) = boxed_children(cur, header).split_first() {
+                    if !rest.is_empty() {
+                        if !siblings.is_empty() {
+                            stack.push(SizeFrame::Children(siblings));
+                        }
+                        siblings = rest;
+                    }
+                    cur = Eterm(first);
+                    continue;
+                }
+            }
+            if siblings.is_empty() {
+                match stack.pop() {
+                    Some(SizeFrame::Term(next)) => {
+                        cur = next;
+                        continue;
+                    }
+                    Some(SizeFrame::Children(next)) => siblings = next,
+                    None => {
+                        ready = true;
+                        break;
+                    }
+                }
+            }
+            cur = Eterm(siblings[0]);
+            siblings = &siblings[1..];
+        }
+        *budget = left;
+        self.words = total;
+        self.references = references;
+        self.binary_words = binary_words;
+        self.cursor.next = cur;
+        self.cursor.siblings = siblings;
+        self.sizing = !ready;
+        if ready { CopyStep::Ready } else { CopyStep::Pending }
     }
 
     #[cfg(test)]
@@ -552,7 +639,7 @@ impl TermCopy {
         }
         let block = frag_block_words(self.words + MBUF_HDR_WORDS);
         let mso = if self.references > 1 {
-            size_of::<Vec<*mut u64>>().saturating_add(self.references.saturating_mul(size_of::<*mut u64>()))
+            size_of::<ManyMso>().saturating_add(self.references.saturating_mul(size_of::<*mut u64>()))
         } else {
             0
         };
@@ -569,8 +656,13 @@ impl TermCopy {
         unsafe { (*frag.tail).mso = CompactFragMso::with_capacity(self.references) };
         // The fragment is private. Abort reads only the MSO, and every object is
         // written before finish can expose any of these slots.
-        self.start = frag.alloc_words(self.words);
-        self.scan = self.start;
+        let start = frag.alloc_words(self.words);
+        self.write = WriteCursor {
+            scan: start,
+            cur: start,
+            end: unsafe { start.add(self.words) },
+            ..WriteCursor::default()
+        };
         true
     }
 
@@ -588,82 +680,61 @@ impl TermCopy {
         if !self.prepare() {
             return self.refuse();
         }
-        if let Some(mut object) = self.object.take() {
-            if !object.write_part(budget) {
-                self.object = Some(object);
-                return CopyStep::Pending;
-            }
-            self.finish_object(&object);
-        }
-        if let Some(root) = self.cursor.root.take().filter(|_| self.remaining != 0) {
-            if !self.write_object(root, core::ptr::null_mut(), budget) {
-                return CopyStep::Pending;
-            }
+        let scope = scope::running();
+        let frag = &mut self.output.frag;
+        if self.words != 0 && self.write.payload.is_none()
+            && self.write.scan == self.write.cur && self.write.cur != self.write.end
+        {
+            self.output.term = self.write.start(self.root, frag, budget);
         }
         while *budget != 0 {
-            if self.remaining == 0 {
-                // Every field needing a copy accounts for at least one word in the
-                // exact count. The rest of the scan contains only shareable fields.
-                self.scan = self.write_end();
-                self.scan_slots.len = 0;
+            // Let a stopping Scope reclaim the private output, even if the
+            // scheduler turn still has work left.
+            if scope.is_some_and(|scope| scope.is_ending()) {
+                return CopyStep::Pending;
+            }
+            if self.write.payload.is_some() {
+                self.write.write_payload(frag, budget);
+                continue;
+            }
+            if self.write.cur == self.write.end {
+                // The exact size accounts for every copied term. Once the last
+                // object is initialized, any unvisited fields can stay shared.
                 if self.cursor.stack.release_block() {
                     *budget -= 1;
                     continue;
                 }
                 return CopyStep::Ready;
             }
-            let Some((term, slot)) = self.next_write(budget) else {
-                debug_assert_eq!(*budget, 0);
-                return CopyStep::Pending;
-            };
-            if !self.write_object(term, slot, budget) {
-                return CopyStep::Pending;
+            debug_assert!(self.write.scan < self.write.cur);
+            if self.write.children.is_none() && *budget > WRITE_SEGMENT {
+                if self.write.flat_spine(budget, &self.literals) {
+                    continue;
+                }
+                let before = self.write.scan;
+                if self.references == 0 {
+                    self.write.segment::<false>(budget, &self.literals, frag);
+                } else {
+                    self.write.segment::<true>(budget, &self.literals, frag);
+                }
+                if self.write.scan != before {
+                    continue;
+                }
             }
+            let span = (*budget).min(WRITE_SEGMENT);
+            let mut left = span;
+            self.write.scan_object(&mut left, &self.literals, frag);
+            *budget -= span - left;
         }
         CopyStep::Pending
-    }
-
-    #[inline(always)]
-    fn write_object(&mut self, term: Eterm, slot: *mut u64, budget: &mut usize) -> bool {
-        if self.linear_cons::<true>(term, slot, budget) {
-            return true;
-        }
-        *budget -= 1;
-        let dst = unsafe { self.start.add(self.words - self.remaining) };
-        let object = Object::new(term, dst);
-        self.remaining -= object.words;
-        let result = if object.header.is_some() { Eterm::make_boxed(dst) } else { Eterm::make_cons(dst) };
-        if slot.is_null() {
-            self.output.term = result;
-        } else {
-            unsafe { slot.write(result.0) };
-        }
-        if object.words > *budget {
-            let mut object = object;
-            object.write_part(budget);
-            self.object = Some(object);
-            return false;
-        }
-        object.write_whole(budget);
-        self.finish_object(&object);
-        true
-    }
-
-    #[inline]
-    fn finish_object(&mut self, object: &Object) {
-        if let Some(header) = object.header {
-            // Only completed objects hold references recorded in the MSO.
-            unsafe { retain_copied_offheap_with_header(&mut self.output.frag, object.dst, header) };
-        }
     }
 
     /// Takes the completed output.
     pub(crate) fn finish(self) -> OwnedTerm {
         assert!(
             !self.sizing && !self.refused && self.cleanup.is_none()
-                && self.remaining == 0 && self.object.is_none()
-                && self.cursor.root.is_none() && self.cursor.exhausted()
-                && self.scan_slots.len == 0 && self.scan == self.write_end()
+                && self.write.cur == self.write.end && self.write.payload.is_none()
+                && self.cursor.siblings.is_empty() && self.cursor.stack.is_empty()
         );
         self.output
     }
@@ -731,7 +802,11 @@ mod tests {
         let mut copy = unsafe { TermCopy::new(root, force_literal) };
         let mut slice = 0;
         loop {
-            let mut budget = 1 + slice % 113;
+            let mut budget = match slice % 7 {
+                3 => 257,
+                5 => 1021,
+                _ => 1 + slice % 113,
+            };
             match copy.step(&mut budget) {
                 CopyStep::Ready => return copy,
                 CopyStep::Pending => assert_eq!(budget, 0),
@@ -774,6 +849,24 @@ mod tests {
             assert_eq!(copy.frag.used_words(), direct.frag.used_words());
             assert_eq!(copy.frag.allocated_bytes(), direct.frag.allocated_bytes());
         }
+    }
+
+    #[test]
+    fn cooperative_copy_reserves_one_span_for_repeated_and_wide_boxes() {
+        let mut src = HeapFrag::new();
+        let empty = make_tuple(&mut src, &[]);
+        let at_limit = make_tuple(&mut src, &[empty; WRITE_SEGMENT - 1]);
+        let over_limit = make_tuple(&mut src, &[empty; WRITE_SEGMENT]);
+        let repeated = make_tuple(&mut src, &[at_limit, over_limit, empty]);
+        let root = make_tuple(&mut src, &[repeated; 512]);
+
+        // drive alternates tiny and full sections. Each section asserts its
+        // reservation against the number of words actually written.
+        let copy = drive(root, false).finish();
+        let direct = OwnedTerm::copy_of(root);
+        assert!(term::eq_exact(copy.term, direct.term));
+        assert_eq!(copy.frag.used_words(), direct.frag.used_words());
+        assert_eq!(copy.frag.allocated_bytes(), direct.frag.allocated_bytes());
     }
 
     #[test]
