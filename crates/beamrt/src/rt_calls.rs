@@ -98,8 +98,11 @@ pub(crate) fn own_half(p: &Process) -> Items {
         nif_modules: _, fast_mfa_cache: _,
         #[cfg(not(target_arch = "wasm32"))]
         inet_cache: _,
+        // `resume_fn` for a call that is resumed by way of `finish_call`.
+        #[cfg(not(target_arch = "wasm32"))]
+        finishing: _,
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
-        roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
+        gc: _, roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.
         reductions: _, context_switches: _, call_history: _,
         id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
@@ -145,7 +148,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
 /// The half other threads reach.
 pub(crate) fn shared_half(sh: &Shared) -> Items {
     let Shared {
-        inbound, state: _, priority, alive, system, named, id: _, prio_hint, group_leader, trace,
+        inbound, state: _, priority, alive, system, named, id: _, prio_hint, killed, group_leader, trace,
         timed_out, wait_gen,
         // The scheduler's bookkeeping; the sweep of persistent terms.
         idle_heap_deadline: _, home: _, literal_generation: _,
@@ -153,7 +156,7 @@ pub(crate) fn shared_half(sh: &Shared) -> Items {
     let get = Ordering::SeqCst;
     let leader = group_leader.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| show(l.term));
     vec![
-        ("signals", format!("{} {}", inbound.pending(), prio_hint.load(get))),
+        ("signals", format!("{} {} {}", inbound.pending(), prio_hint.load(get), killed.load(get))),
         ("standing", format!("{} {} {} {}", priority.load(get), alive.load(get), system.load(get), named.load(get))),
         ("group_leader", format!("{leader:?}")),
         ("traced", format!("{}", trace.flags())),
@@ -453,6 +456,9 @@ impl HeapParts {
         };
         if let Some(old) = &heap.old {
             add("the old heap", old.start() as usize, heap.old_top);
+        }
+        for aside in &heap.aside {
+            add("a young block set aside", aside.block.start() as usize, aside.top);
         }
         let queued = p.mbox.fragments();
         let own = [("a heap fragment", &heap.frags), ("an overflow fragment", &heap.overflow)];

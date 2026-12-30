@@ -1217,6 +1217,8 @@ pub(crate) const BIF_IS_7BIT: usize = 71;
 pub(crate) const BIF_SEND_COPY: usize = 72;
 pub(crate) const BIF_SPAWN_COPY: usize = 73;
 pub(crate) const BIF_MAP_LINKS: usize = 76;
+/// The process collects its own large heap. Nothing is kept, so there is nothing to scan.
+pub(crate) const BIF_COLLECTED: usize = 77;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1237,7 +1239,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
-    BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_MAP_LINKS,
+    BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_MAP_LINKS, BIF_COLLECTED,
 ];
 
 struct SuspendTrap {
@@ -3657,16 +3659,29 @@ fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_int(p, scheduler::new_ref_id() as i64))
 }
 fn b_garbage_collect(p: &mut Process, _: &[Eterm]) -> BifResult {
+    if has_collected_itself(p) {
+        return Ok(Eterm::TRUE);
+    }
     request_gc(p, true)
 }
 pub(crate) fn internal_garbage_collect(p: &mut Process, args: &[Eterm]) -> BifResult {
+    if has_collected_itself(p) {
+        return Ok(Eterm::TRUE);
+    }
     match args[0] {
         mode if mode == crate::atom!("major") => request_gc(p, true),
         mode if mode == crate::atom!("minor") => request_gc(p, false),
         _ => Err(Exc::badarg()),
     }
 }
+/// Whether this call goes on after the collection it asked for: its arguments were not kept.
+pub(crate) fn has_collected_itself(p: &mut Process) -> bool {
+    take_trap::<()>(p, BIF_COLLECTED).is_some()
+}
 fn request_gc(p: &mut Process, major: bool) -> BifResult {
+    if crate::gc::request_if_large(p, major) {
+        return Err(set_trap(p, BIF_COLLECTED, ()));
+    }
     // Adjust the limit to collect at the next safe point, with the live stack mapped.
     if major {
         p.heap.minor_since_major = p.heap.fullsweep_after;
@@ -6350,7 +6365,7 @@ mod tests {
                 assert_eq!(written, if collect && slices > 1 { 0 } else { 16 * ELEMS_PER_RED });
                 if collect {
                     let collections = p.heap.gc_count;
-                    assert!(!crate::gc::collect_at_suspend(&mut p, true));
+                    assert_eq!(crate::gc::collect_at_suspend(&mut p, true), crate::gc::Collected::Later);
                     assert_eq!(p.heap.gc_count, collections);
                     assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top());
                 }

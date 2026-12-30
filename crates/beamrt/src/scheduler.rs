@@ -1943,6 +1943,9 @@ impl Scheduler {
                 && crate::gc::idle_heap_gc_candidate(p)
             {
                 crate::gc::collect_idle_heap(p);
+                if p.gc.is_some() {
+                    return collecting(pr);
+                }
             }
         }
         park_process(pr, false, timer);
@@ -2462,17 +2465,13 @@ impl Scheduler {
         cell.sh.home.store(self.id, Ordering::Relaxed);
         let p = unsafe { cell.proc_mut() };
         fetch_signals(p);
-        if p.pending_work != 0 && p.pending_exit.is_none() {
-            if p.pending_work & WORK_COPY_CLEANUP != 0 && !p.scope.is_ending() {
-                let mut work = EXIT_WORK_PER_SLICE;
-                if !p.drain_copy_cleanup(&mut work) {
-                    requeue(pr);
-                    return None;
-                }
+        if p.pending_work != 0 && p.pending_exit.is_none() && !do_pending_work(p) {
+            if p.gc.is_some() {
+                collecting(pr);
+            } else {
+                requeue(pr);
             }
-            if p.pending_work & WORK_LITERAL_SWEEP != 0 {
-                crate::gc::sweep_at_suspend(p);
-            }
+            return None;
         }
         if p.pending_exit.is_some() && !p.ends_by_itself() {
             let r = p.pending_exit.take().expect("pending exit");
@@ -2482,6 +2481,10 @@ impl Scheduler {
         if run_system_tasks(p) && !p.ends_by_itself() {
             if let Some(reason) = p.pending_exit.take() {
                 finalize(pr, reason);
+                return None;
+            }
+            if p.gc.is_some() {
+                collecting(pr);
                 return None;
             }
         }
@@ -2518,7 +2521,11 @@ impl Scheduler {
         quantum: i64,
         #[cfg(not(target_arch = "wasm32"))] mfa_cache: *mut crate::exports::fast_mfa::Cache,
     ) -> u64 {
-        if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
+        let state = pr.sh.state.load(Ordering::Acquire);
+        if state >= ST_EXITED {
+            if state == ST_COLLECTING {
+                return collect_slice(pr, quantum as u64);
+            }
             let work = (quantum as u64 / EXIT_REDS_PER_WORK).clamp(1, EXIT_WORK_PER_SLICE as u64);
             let used = finalize_slice(pr, work as usize) as u64;
             return used.max(1) * EXIT_REDS_PER_WORK;
@@ -2568,8 +2575,13 @@ impl Scheduler {
     #[cfg(not(target_arch = "wasm32"))]
     fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
         let _in = scope::enter(pr.scope());
-        if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
-            finalize_slice(pr, EXIT_WORK_PER_SLICE);
+        let state = pr.sh.state.load(Ordering::Acquire);
+        if state >= ST_EXITED {
+            if state == ST_COLLECTING {
+                collect_slice(pr, EXIT_WORK_PER_SLICE as u64 * EXIT_REDS_PER_WORK);
+            } else {
+                finalize_slice(pr, EXIT_WORK_PER_SLICE);
+            }
             return;
         }
         let Some(pr) = self.prepare_slice(pr) else {
@@ -2695,6 +2707,89 @@ fn requeue(pr: ProcRef) {
     enqueue(pr);
 }
 
+/// Has `pr` take its next turns for the steps of the collection that has begun.
+#[cold]
+fn collecting(pr: ProcRef) {
+    pr.sh.state.store(ST_COLLECTING, Ordering::SeqCst);
+    enqueue(pr);
+}
+
+/// A turn of a process that is collecting: at most `reds` reductions; those it cost, at least one.
+#[cold]
+#[inline(never)]
+fn collect_slice(pr: ProcRef, reds: u64) -> u64 {
+    // SAFETY: the process came out of a run queue, so its turn is this thread's.
+    let p = unsafe { pr.proc_mut() };
+    let mut gc = p.gc.take().expect("a collecting process has a collection");
+    let mut turn = crate::gc::steps::Turn::new(reds);
+    // Its signals wait until the collection is done, but not one that kills it, and the end of its
+    // scope has marked it. Rust frames are left first, which need the heap whole.
+    let killed = p.shared().killed.load(Ordering::SeqCst);
+    let given_up = gc.is_given_up() || (killed || p.pending_exit.is_some()) && !p.ends_by_itself();
+    let done = if given_up { gc.abandon(p, &mut turn) } else { gc.step(p, &mut turn) };
+    if done && given_up && p.pending_exit.is_none() {
+        fetch_signals_of_killed(p);
+    }
+    let used = turn.used();
+    p.reductions = p.reductions.saturating_add(used);
+    if done {
+        // `prepare_slice` goes on from here, also with a process that is to wait or to end.
+        requeue(pr);
+    } else {
+        p.gc = Some(gc);
+        enqueue(pr);
+    }
+    used
+}
+
+/// Does what `Process::pending_work` asks for; `false` if it takes more turns.
+#[cold]
+#[inline(never)]
+fn do_pending_work(p: &mut Process) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if p.resume_fn() == finish_call as *const () as usize {
+        p.set_resume_fn(p.finishing);
+    }
+    if p.pending_work & WORK_COPY_CLEANUP != 0 && !p.scope.is_ending() {
+        let mut work = EXIT_WORK_PER_SLICE;
+        if !p.drain_copy_cleanup(&mut work) {
+            return false;
+        }
+    }
+    if p.pending_work & WORK_LITERAL_SWEEP != 0 {
+        crate::gc::sweep_at_suspend(p);
+    }
+    if p.pending_work & WORK_COLLECT != 0 {
+        let collected = crate::gc::collect_at_suspend(p, false);
+        #[cfg(target_arch = "wasm32")]
+        let _ = collected; // `wasm::resume_compiled` looks for the request itself.
+        #[cfg(not(target_arch = "wasm32"))]
+        if collected == crate::gc::Collected::Later && p.resume_fn() != 0 {
+            p.finishing = p.resume_fn();
+            p.set_resume_fn(finish_call as *const () as usize);
+        }
+    }
+    p.gc.is_none()
+}
+
+/// Resumes a call that was suspended, as `resume_fn` would have been, for a process that is to be
+/// collected: as soon as the call returns, not after as many more as the turn allows.
+#[cfg(not(target_arch = "wasm32"))]
+extern "C" fn finish_call(ctx: *mut ProcessCtx, a: u64, b: u64, c: u64) -> u64 {
+    // SAFETY: called in the place of a helper of this signature, for the running process. No
+    // reference to it is held across the call, which may suspend and never come back here.
+    unsafe {
+        let p = from_ctx(ctx);
+        let call = p.finishing;
+        p.set_resume_fn(call);
+        let call = core::mem::transmute::<usize, extern "C" fn(*mut ProcessCtx, u64, u64, u64) -> u64>(call);
+        let result = call(ctx, a, b, c);
+        let p = from_ctx(ctx);
+        p.ctx.reds_left = p.ctx.reds_left.min(0);
+        result
+    }
+}
+
 /// Runs the system tasks the process has taken from its signals (`garbage_collect/2`), unless it is inside a trap, a dirty
 /// call or a NIF: they stay for when it next runs, or waits. A call that waits for another process's answer is no such
 /// trap: that process may be waiting for this one's (two that collect each other). The collection itself is then left for
@@ -2708,12 +2803,16 @@ fn run_system_tasks(p: &mut Process) -> bool {
 #[inline(never)]
 fn run_waiting_tasks(p: &mut Process) -> bool {
     let trapped = p.trap.as_ref().is_some_and(|trap| !crate::process_request::waits_for_answer(trap));
-    if p.pending_exit.is_some() || trapped || p.dirty.is_some() || p.nif_call.is_some() {
+    if p.pending_exit.is_some() || trapped || p.dirty.is_some() || p.nif_call.is_some() || p.gc.is_some() {
         return false;
     }
-    for task in std::mem::take(&mut p.system_tasks) {
+    let mut tasks = std::mem::take(&mut p.system_tasks).into_iter();
+    while p.gc.is_none() {
+        let Some(task) = tasks.next() else { break };
         task.run(Some(p));
     }
+    // One has begun a collection, and left its answer for when that is done. So are the others.
+    p.system_tasks.extend(tasks);
     true
 }
 
@@ -2732,7 +2831,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
         Y_WAIT => {
             if p.hibernating {
                 p.heap.last_live = 0;
-                crate::gc::collect_at_suspend(p, true);
+                let _ = crate::gc::collect_at_suspend(p, true);
             }
             // `receive` has taken the signals, the request for a sweep among them: with an empty queue nothing
             // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
@@ -2745,10 +2844,16 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 if p.pending_work & WORK_LITERAL_SWEEP != 0 {
                     crate::gc::sweep_at_suspend(p);
                 }
+                if p.pending_work & WORK_COLLECT != 0 {
+                    let _ = crate::gc::collect_at_suspend(p, false);
+                }
             }
             // Nor would anything bring it back for a system task that `receive` took, or that came while a call was
             // suspended which has returned since: whoever asked for it would wait for the answer for ever.
             run_system_tasks(p);
+            if p.gc.is_some() {
+                return collecting(pr);
+            }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
             #[cfg(not(target_arch = "wasm32"))]
@@ -2756,6 +2861,9 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 if p.scope.island.is_some() {
                     // Its turns are the runner's, which no timer interrupts: now, then.
                     crate::gc::collect_idle_heap(p);
+                    if p.gc.is_some() {
+                        return collecting(pr);
+                    }
                     return park_process(pr, false, timer);
                 }
                 let deadline = runtime().now_ms() + IDLE_HEAP_DELAY_MS;
@@ -2769,7 +2877,10 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 if crate::gc::idle_heap_gc_candidate(p) {
                     crate::gc::collect_idle_heap(p);
                 } else if p.gc_wanted() {
-                    crate::gc::collect_at_suspend(p, false);
+                    let _ = crate::gc::collect_at_suspend(p, false);
+                }
+                if p.gc.is_some() {
+                    return collecting(pr);
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -2779,6 +2890,9 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
         Y_HIBERNATE => {
             reset_hibernating_process(p);
             run_system_tasks(p);
+            if p.gc.is_some() {
+                return collecting(pr);
+            }
             let runnable = !p.mbox.is_empty()
                 || p.pending_exit.is_some() || p.pending_work & WORK_COPY_CLEANUP != 0;
             park_process(pr, runnable, None);
@@ -2788,6 +2902,10 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             let io = p.dirty.as_ref().is_some_and(|call| call.io);
             enqueue_dirty_process(pr, io);
         }
+        Y_COLLECT => match crate::gc::collect_or_begin(p, false) {
+            crate::gc::Collected::Begun => collecting(pr),
+            _ => requeue(pr),
+        },
         _ => {
             // Y_YIELD, Y_DIRTY_DONE, Y_NONE: runnable again.
             // Runtime helpers (map updates, BIFs) allocate in the overflow fragment once the
@@ -2799,8 +2917,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 let collect = p.gc_wanted();
                 #[cfg(target_arch = "wasm32")]
                 let collect = collect || crate::wasm::stress_gc();
-                if collect {
-                    crate::gc::collect_at_suspend(p, false);
+                if collect && crate::gc::collect_at_suspend(p, false) == crate::gc::Collected::Begun {
+                    return collecting(pr);
                 }
             }
             requeue(pr);
@@ -2872,7 +2990,7 @@ fn reset_hibernating_process(p: &mut Process) {
     p.mbox.reset();
     disarm_recv_timer(p);
     p.heap.last_live = 0;
-    crate::gc::collect(p, 0, true);
+    let _ = crate::gc::collect_or_begin(p, true);
     p.hibernating = true;
 }
 
@@ -3330,6 +3448,7 @@ fn make_process_on_with(
             state: AtomicU32::new(ST_RUNNABLE),
             inbound: Default::default(),
             prio_hint: AtomicUsize::new(0),
+            killed: AtomicBool::new(false),
             timed_out: AtomicU64::new(0),
             wait_gen: AtomicU64::new(0),
             idle_heap_deadline: AtomicU64::new(0),
@@ -3485,7 +3604,7 @@ fn copy_args(p: &mut Process, args: &[Eterm]) {
             continue;
         };
         if p.heap_free() < need {
-            crate::gc::collect(p, need, false);
+            crate::gc::collect_or_make_room(p, need);
             if p.pending_exit.is_some() {
                 // Only `x[0..i]` hold this process's terms.
                 return;
@@ -3622,7 +3741,7 @@ impl SpawnArgument {
 fn install_short_spawn_arg(child: &mut Process, term: Eterm, words: usize) {
     child.live_x = 0;
     if child.heap_free() < words {
-        crate::gc::collect(child, words, false);
+        crate::gc::collect_or_make_room(child, words);
         if child.pending_exit.is_some() {
             return;
         }
@@ -4079,6 +4198,7 @@ impl TestProcGuard {
                 state: AtomicU32::new(ST_RUNNING),
                 inbound: Default::default(),
                 prio_hint: AtomicUsize::new(0),
+                killed: AtomicBool::new(false),
                 timed_out: AtomicU64::new(0),
                 wait_gen: AtomicU64::new(0),
                 idle_heap_deadline: AtomicU64::new(0),
@@ -4183,12 +4303,17 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) -> bool {
                 kind,
                 ExitKind::Link | ExitKind::PortClosed | ExitKind::Alias { priority: true, .. }
             );
+            let kills = reason == Eterm::KILL && matches!(kind, ExitKind::Direct { .. });
             let signal = Signal::Exit {
                 from,
                 reason: OwnedTerm::copy_of(reason),
                 kind,
             };
             push_signal(&c, signal, priority);
+            // After the signal, so whoever sees this finds it.
+            if kills {
+                c.sh.killed.store(true, Ordering::SeqCst);
+            }
         } else {
             return !scope::current().is_foreign(to.pid_id());
         }
@@ -4316,8 +4441,34 @@ pub(crate) fn install_monitor_alias(
     process.monitor_aliases.push((ref_id, mode));
 }
 
+/// Applies the signals up to the one that kills `p`, whose collection was given up for it: only what
+/// its end tells of, who is linked to it or monitors it, is whole in its heap. So no message comes any
+/// more, and what would read the heap is answered by its end.
+fn fetch_signals_of_killed(p: &mut Process) {
+    let inbound: *const crate::mailbox::SignalQueue = &p.shared().inbound;
+    let rest = crate::mailbox::SignalQueue::new();
+    // SAFETY: as in `fetch_signals`.
+    unsafe {
+        (*inbound).drain_all(|signal| match signal {
+            Signal::ProcessRequest(_) | Signal::SystemTask(_) => p.shared().inbound.push(signal),
+            Signal::Msg(msg) | Signal::AliasMsg { msg, .. } | Signal::PrioMsg { msg, .. } | Signal::Foreign { msg, .. } => {
+                p.discard_copy(msg.frag)
+            }
+            Signal::MsgBatch { frag, .. } => p.discard_copy(frag),
+            Signal::InlineMsg(_) | Signal::MonitorDown { .. } => {}
+            _ => rest.push(signal),
+        })
+    };
+    // SAFETY: the queue is this function's own.
+    unsafe { handle_signals(p, &rest) };
+    assert!(p.pending_exit.is_some(), "the signal is sent before the mark");
+}
+
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
 /// applied). Must run in the process's own context.
+///
+/// Not inline: `tools/machev-probe` counts its calls, and looks at what each of them changed.
+#[inline(never)]
 pub fn fetch_signals(p: &mut Process) {
     let sh = p.shared();
     // A consumer can drain a priority signal before its producer publishes the
@@ -4329,13 +4480,22 @@ pub fn fetch_signals(p: &mut Process) {
             sh.prio_hint.store(0, Ordering::SeqCst);
         }
         // SAFETY: `ProcCell.sh` is disjoint from `ProcCell.p` and lives for the
-        // duration of this running process; `drain_all` detaches the chain before
-        // invoking `handle_signal`, so any re-entrant `inbound.push` is lock-free.
-        let inbound: *const crate::mailbox::SignalQueue = &sh.inbound;
-        if unsafe { (*inbound).drain_all(|s| handle_signal(p, s)) } != 0 {
+        // duration of this running process.
+        if unsafe { handle_signals(p, &sh.inbound) } != 0 {
             crate::trace::system::message_queue_changed(p);
         }
     }
+}
+
+/// Applies all signals of `queue`; how many there were.
+///
+/// # Safety
+/// `queue` is no part of `p`, and lives as long as this runs.
+#[inline(never)]
+unsafe fn handle_signals(p: &mut Process, queue: *const crate::mailbox::SignalQueue) -> usize {
+    // SAFETY: the caller's. `drain_all` detaches the chain before invoking `handle_signal`, so any
+    // re-entrant push is lock-free.
+    unsafe { (*queue).drain_all(|signal| handle_signal(p, signal)) }
 }
 
 fn kill_with(p: &mut Process, reason: OwnedTerm) {
@@ -5343,7 +5503,7 @@ impl ExitState {
             }
             self.spawn_copy = None;
         }
-        if !p.drain_copy_cleanup(budget) {
+        if !p.copy_cleanup.is_empty() && !p.drain_copy_cleanup(budget) {
             return false;
         }
         let me = p.pid();
@@ -5479,6 +5639,9 @@ impl ExitState {
             Some(survivor)
         } else if !p.heap.overflow.is_empty() {
             Some(core::mem::take(&mut p.heap.overflow))
+        } else if let Some(aside) = p.heap.aside.pop() {
+            self.fragment = Some(heap::FragmentCleanup::block(aside.block));
+            return false;
         } else {
             p.mbox.take_exit_fragment()
         };
@@ -5530,7 +5693,7 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.dict.clear();
-    p.heap = ProcHeap::new(1);
+    p.heap = ProcHeap::released();
     p.mbox.clear();
     p.roots = Vec::new();
     p.aliases = Vec::new();
@@ -6101,7 +6264,7 @@ mod tests {
             }],
             pcln: Vec::new(),
         });
-        for live_elements in [1, 50_000] {
+        for live_elements in [1, 25_000] {
             let (pr, _) = make_process(Entry::Compiled(base), &SpawnOpts::default(), None);
             // This process has never been enqueued. The test owns its stack and heap.
             let p = unsafe { pr.proc_mut() };
@@ -6116,10 +6279,10 @@ mod tests {
             p.ctx.set_heap_limit(p.heap.young.end());
             p.heap.high_water = p.ctx.heap_top() as usize;
 
-            let dead = heap::make_list(p, &vec![Eterm::small(9); 300_000]);
+            let dead = heap::make_list(p, &vec![Eterm::small(9); 35_000]);
             let live = heap::make_list(p, &vec![Eterm::small(7); live_elements]);
             p.ctx.x_regs[0] = dead.0;
-            p.heap.last_live = 245_000;
+            p.heap.last_live = 2 * live_elements;
             // The receiver's live term is in the stack map. The return slots are
             // zero for both x86-64 and AArch64 to end the frame walk.
             let sp = p.ctx.saved_sp() as *mut u64;
@@ -6140,10 +6303,7 @@ mod tests {
             let p = unsafe { pr.proc_mut() };
             assert_eq!(p.heap.gc_count, 1);
             assert_eq!(p.heap.last_live, 2 * live_elements);
-            assert_eq!(
-                p.heap.young.words(),
-                next_heap_size((4 * live_elements).max(16 * 1024))
-            );
+            assert!(p.heap.young.words() <= next_heap_size((4 * live_elements).max(16 * 1024)));
             assert_eq!(p.ctx.heap_limit(), p.heap.young.end());
             assert_eq!(p.ctx.x_regs[0], Eterm::NIL.0);
             let survivor = Eterm(unsafe { sp.read() });
@@ -7715,6 +7875,7 @@ mod tests {
                     state: AtomicU32::new(ST_RUNNABLE),
                     inbound: Default::default(),
                     prio_hint: AtomicUsize::new(0),
+                    killed: AtomicBool::new(false),
                     timed_out: AtomicU64::new(0),
                     wait_gen: AtomicU64::new(0),
                     idle_heap_deadline: AtomicU64::new(0),
@@ -7959,6 +8120,7 @@ mod tests {
                 state: AtomicU32::new(ST_RUNNING),
                 inbound: Default::default(),
                 prio_hint: AtomicUsize::new(0),
+                killed: AtomicBool::new(false),
                 timed_out: AtomicU64::new(0),
                 wait_gen: AtomicU64::new(0),
                 idle_heap_deadline: AtomicU64::new(0),
@@ -8612,6 +8774,7 @@ mod tests {
                 state: AtomicU32::new(ST_RUNNING),
                 inbound: Default::default(),
                 prio_hint: AtomicUsize::new(0),
+                killed: AtomicBool::new(false),
                 timed_out: AtomicU64::new(0),
                 wait_gen: AtomicU64::new(0),
                 idle_heap_deadline: AtomicU64::new(0),

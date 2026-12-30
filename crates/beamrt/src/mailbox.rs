@@ -826,6 +826,25 @@ pub(crate) mod scan_layout {
     };
 }
 
+/// What a collection took of a fragment offered by [`MsgQueue::take_pending_fragments`].
+pub(crate) enum Took {
+    It,
+    /// It, and wants no more for now.
+    TheLast,
+    /// Not even this one.
+    Nothing,
+}
+
+/// A place among the roots of a queue; see [`MsgQueue::visit_roots_from`].
+#[derive(Default)]
+pub(crate) struct RootsAt {
+    lane: usize,
+    /// Whether `next` and `contiguous` are of that lane.
+    inside: bool,
+    next: u32,
+    contiguous: bool,
+}
+
 impl Default for MsgQueue {
     fn default() -> Self {
         Self::new()
@@ -939,7 +958,10 @@ impl MsgQueue {
     /// Visit roots whose storage may change during a minor collection. The collector
     /// must reset the prefix before a major sweep or if an old object acquired a young edge.
     pub(crate) fn visit_minor_roots(&mut self, mut visit: impl FnMut(&mut Eterm) -> bool) {
-        for cursor in [&mut self.old_prio, &mut self.old_ord] {
+        for (cursor, tail) in [(&mut self.old_prio, self.prio_tail), (&mut self.old_ord, self.ord_tail)] {
+            if *cursor == tail {
+                continue;
+            }
             let mut next = self.nodes[*cursor as usize].next;
             let mut contiguous = true;
             while let Some(node) = self.nodes.get_mut(next as usize) {
@@ -962,21 +984,60 @@ impl MsgQueue {
         self.push(msg, priority);
     }
 
-    /// A collection adopts only the new fragments after its previous visit.
-    pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(HeapFrag)) {
-        for cursor in [&mut self.attached_prio, &mut self.attached_ord] {
-            loop {
+    /// [`Self::visit_minor_roots`] in turns: `visit` says besides whether to go on; whether all
+    /// have been visited. After [`Self::reset_old_prefix`] these are all messages.
+    pub(crate) fn visit_roots_from(&mut self, at: &mut RootsAt, mut visit: impl FnMut(&mut Eterm) -> (bool, bool)) -> bool {
+        while let Some(cursor) = [&mut self.old_prio, &mut self.old_ord].into_iter().nth(at.lane) {
+            if !at.inside {
+                (at.inside, at.contiguous) = (true, true);
+                at.next = self.nodes[*cursor as usize].next;
+            }
+            while let Some(node) = self.nodes.get_mut(at.next as usize) {
+                let mut go = true;
+                if !node.term.is_non_value() {
+                    let (stable, more) = visit(&mut node.term);
+                    at.contiguous &= stable;
+                    go = more;
+                }
+                if at.contiguous {
+                    *cursor = at.next;
+                }
+                at.next = node.next;
+                if !go {
+                    return false;
+                }
+            }
+            at.inside = false;
+            at.lane += 1;
+        }
+        true
+    }
+
+    /// A collection adopts only the new fragments after its previous visit, until `take` leaves one
+    /// with the queue or asks to stop; whether there is none left.
+    #[inline(always)]
+    pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(&mut HeapFrag) -> Took) -> bool {
+        for (cursor, tail) in [(&mut self.attached_prio, self.prio_tail), (&mut self.attached_ord, self.ord_tail)] {
+            while *cursor != tail {
                 let next = self.nodes[*cursor as usize].next;
                 let Some(node) = self.nodes.get(next as usize) else {
                     break;
                 };
                 let frag = &mut self.frags[next as usize];
                 if !node.term.is_non_value() && !(self.foreign && frag.is_lent()) {
-                    take(std::mem::take(frag));
+                    match take(frag) {
+                        Took::It => {}
+                        Took::TheLast => {
+                            *cursor = next;
+                            return false;
+                        }
+                        Took::Nothing => return false,
+                    }
                 }
                 *cursor = next;
             }
         }
+        true
     }
 
     pub(crate) fn terms(&self) -> impl Iterator<Item = Eterm> + '_ {
@@ -1513,7 +1574,10 @@ mod tests {
         let marker = queue.marker_reserve();
         queue.marker_bind(marker, 1);
         queue.push(message(2), true);
-        queue.take_pending_fragments(|frag| heap.push(frag));
+        queue.take_pending_fragments(|frag| {
+            heap.push(std::mem::take(frag));
+            Took::It
+        });
         assert_eq!(heap.len(), 2);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
 
@@ -1522,7 +1586,10 @@ mod tests {
         assert!(queue.remove().is_some());
         queue.push(message(3), true);
         queue.push(message(4), false);
-        queue.take_pending_fragments(|frag| heap.push(frag));
+        queue.take_pending_fragments(|frag| {
+            heap.push(std::mem::take(frag));
+            Took::It
+        });
         assert_eq!(heap.len(), 4);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
 
@@ -1530,13 +1597,19 @@ mod tests {
         drop(heap);
         queue.set_data(MessageQueueData::OnHeap);
         let mut heap = Vec::new();
-        queue.take_pending_fragments(|frag| heap.push(frag));
+        queue.take_pending_fragments(|frag| {
+            heap.push(std::mem::take(frag));
+            Took::It
+        });
         assert_eq!(heap.len(), 3);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
 
         queue.clear();
         queue.push(message(5), true);
-        queue.take_pending_fragments(|frag| heap.push(frag));
+        queue.take_pending_fragments(|frag| {
+            heap.push(std::mem::take(frag));
+            Took::It
+        });
         assert_eq!(heap.len(), 4);
     }
 

@@ -69,6 +69,11 @@ impl StripedCounter {
     pub fn add(&self, n: i64) {
         self.cells[stripe()].fetch_add(n, Ordering::Relaxed);
     }
+    /// [`Self::add`] on a stripe looked up before, for several counters at once.
+    #[inline]
+    pub(crate) fn add_at(&self, stripe: usize, n: i64) {
+        self.cells[stripe % STRIPES].fetch_add(n, Ordering::Relaxed);
+    }
     /// The total, clamped at 0 (as an unsigned count).
     pub fn load(&self, order: Ordering) -> u64 {
         let s: i64 = self.cells.iter().map(|c| c.load(order)).sum();

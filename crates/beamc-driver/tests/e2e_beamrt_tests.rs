@@ -253,6 +253,20 @@ fn e2e_ram_file_driver() {
     assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
 }
 
+/// Heaps that are collected in many turns, while their processes do all they may do (`gc::steps`).
+#[test]
+fn e2e_large_heaps_are_collected_in_turns() {
+    let exe = build_exe(
+        "large_collections",
+        &[e2e_fixture("large_collections.beam")],
+        "large_collections",
+        true,
+    );
+    for schedulers in ["1", "4"] {
+        assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)])), &["ok"]);
+    }
+}
+
 #[test]
 fn e2e_process_max_heap_size() {
     let exe = build_exe(

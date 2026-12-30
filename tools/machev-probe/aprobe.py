@@ -10,7 +10,7 @@ pushes nothing) and its result in x0. A process has one call in flight, so a cal
 ends where compiled code runs on at its x30 with its ctx or its SP: the other of the two is then C1's or C2's to
 judge. Unreturned, it ends when its ctx makes another: an exit, a raise, a restart, or another process at the same
 address (`Process.id` tells). ApplyMfaPacked and ApplyFun jump on to `apply_mfa_or_arg_row`, which is not probed."""
-import collections, gdb, hashlib, json, os, re, struct, subprocess, sys, traceback
+import collections, gdb, hashlib, json, os, struct, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cmpval, frames, funcells, mqstate, procroots, termfp  # noqa: E402  (no gdb)
 from acheck import live_x, thunks  # noqa: E402
@@ -31,7 +31,7 @@ RECV = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 ONLY = COLLECTING if os.environ.get("APROBE_COLLECTING") == "1" else None  # these thunks alone (a boot calls the others often)
 inf = None
 pending, waiting, returns, restores, symbols = {}, collections.Counter(), {}, {}, {}
-n, ended, errors, collections_of = [0], collections.Counter(), [], collections.Counter()
+n, ended, errors = [0], collections.Counter(), []
 
 
 def rd(a, k):
@@ -90,10 +90,15 @@ def snap(callee, ctx, sp, names):
     return s
 
 
+def collections_of(ctx):
+    """How often the process was collected (`ProcHeap::gc_count`; probe.py)."""
+    return rd64(ctx + LAYOUT["gc_count"]) or 0
+
+
 def resolving(e, s, by):
     """C16, C17, C25 and C26: what a call that makes or resolves a fun is given (at the call) and gives (at its return)."""
     c, ctx, x, pre = e["callee"], e["ctx"], s["x"], e["pre"]
-    top, gc = x["x%d" % ROWS["arch"]["heapReg"]], collections_of[ctx]
+    top, gc = x["x%d" % ROWS["arch"]["heapReg"]], collections_of(ctx)
     if c in funcells.FUN_ROWS:
         if s is pre:
             s["fun_in"] = funcells.fun_in(c, [x["x1"], x["x2"], x["x3"]], ctx, s["ctx"], top, gc)
@@ -133,13 +138,13 @@ def before(e, s, sp):
         model = {k for r, _, _ in walk["frames"] for (kind, _, k) in r[2] if kind == 0}
         e["roots"] = {"model": sorted(model), "real": sorted({k for k, _ in frames._csr_reg_roots_from_frames(walk["frames"])}),
                       "complete": walk["c18_complete"]}
-    e["collections"] = collections_of[ctx]
+    e["collections"] = collections_of(ctx)
 
 
 def after(e, s, sp):
     pre, (word, by) = e["pre"], terms_of(s)
     s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
-             c36=procroots.stale(pre["c36"], lists_of(e["ctx"], by)), c5_collected=collections_of[e["ctx"]] > e["collections"])
+             c36=procroots.stale(pre["c36"], lists_of(e["ctx"], by)), c5_collected=collections_of(e["ctx"]) > e["collections"])
     resolving(e, s, by)
     if sp != pre["sp"]:
         return  # C1's to judge: the roots are not at these places from here
@@ -200,16 +205,6 @@ class Restore(Stop):
         self.enabled = any(k[0] == self.pc for k in frames.restores)
 
 
-class Collection(gdb.Breakpoint):
-    """`beamrt::gc::collect_inner`, which every collection runs, on its Process: the ctx's address (`from_ctx`)."""
-    def stop(self):
-        try:
-            collections_of[int(gdb.selected_frame().read_register("x0")) & MASK] += 1
-        except Exception:
-            errors.append(traceback.format_exc())
-        return False
-
-
 class Entry(Stop):
     def at(self, ctx, sp, ra):
         e = pending.get(ctx)
@@ -243,13 +238,6 @@ frames.CODE_START = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start")) 
 funcells.rd, funcells.rd64, funcells.where, funcells.LAYOUT, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, LAYOUT, CTXOFF, termfp.DEC_LIMIT
 funcells.APPLY = funcells.apply_atoms(os.environ.get("APROBE_GLOBALS"))
 OUT.write(json.dumps({"code_start": frames.CODE_START}) + "\n")
-symbol = {p[2]: int(p[0], 16) for p in (l.split() for l in subprocess.run(
-    ["nm", gdb.current_progspace().filename], capture_output=True, text=True, check=True).stdout.splitlines()) if len(p) == 3}
-collectors = [a for name, a in symbol.items() if re.search(r"6beamrt2gc13collect_inner", name)]
-if not collectors:
-    raise SystemExit("aprobe: no beamrt::gc::collect_inner")  # no collection would be seen
-for a in collectors:
-    Collection("*%d" % (a - symbol["beamc_code_start"] + frames.CODE_START), internal=True)
 for symbol, callee in thunks().items():
     # the first instruction: a breakpoint by name may land after it. A symbol that is not there ends the script
     if ONLY is None or callee in ONLY:
@@ -270,5 +258,5 @@ try:
 except (gdb.error, ValueError):
     code = None
 OUT.write(json.dumps({"c10abandoned": frames.abandoned[0] + len(frames.restores)}) + "\n")
-OUT.write(json.dumps({"end": n[0], "ended": ended, "collections": sum(collections_of.values()), "exit": code, "errors": len(errors), "first": errors[:3]}) + "\n")
+OUT.write(json.dumps({"end": n[0], "ended": ended, "exit": code, "errors": len(errors), "first": errors[:3]}) + "\n")
 OUT.close()

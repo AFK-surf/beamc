@@ -4088,8 +4088,10 @@ fn out_of_reductions(p: &mut Process) {
 }
 
 /// Room in the young heap for the arguments of one case and its answer; or, without `room`, none for the answer: a collection is
-/// wanted then as soon as the arguments are there.
+/// wanted then as soon as the arguments are there. What the cases before left is collected first.
 fn arguments(p: &mut Process, args: Arguments, room: bool) -> Vec<Eterm> {
+    // (At a yield here the collection would find no stack map for the caller, and wait.)
+    crate::gc::collect(p, 0, true);
     call(p, beamrt_gc_alloc_thunk as *const (), [6 * LONG as u64, 0, 0]);
     // A binary among the arguments is no reason to collect.
     p.heap.set_binary_heap_floor(usize::MAX);

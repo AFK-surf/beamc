@@ -25,9 +25,12 @@
 //! entry trampoline or Rust code). Wasm walks a SiteDesc table indexed by the
 //! saved site id, using frame headers and synthetic chunk links.
 
+pub(crate) mod steps;
+
 use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
 use crate::ets::pterm;
+use crate::mailbox::Took;
 use crate::pad::StripedCounter;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pcln::{CompactLines, PackedLines};
@@ -818,7 +821,22 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
 /// [`walk_frame_views`] that stops as soon as `f` returns `false`.
 #[cfg(not(target_arch = "wasm32"))]
 fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool) -> bool) {
-    if p.ctx.saved_pc() == 0 {
+    let mut top = true;
+    walk_frame_views_from(p, (p.ctx.saved_pc(), p.ctx.saved_sp()), |frame, _, sp| {
+        f(frame, sp, core::mem::replace(&mut top, false))
+    });
+}
+
+/// Visits the compiled frames from the one at `(pc, sp)` on, as `f(frame, pc, sp)`, until it
+/// returns `false`.
+#[inline(always)]
+#[cfg(not(target_arch = "wasm32"))]
+fn walk_frame_views_from(
+    p: &Process,
+    (mut pc, mut sp): (usize, usize),
+    mut f: impl FnMut(StackMapFrame<'_>, usize, usize) -> bool,
+) {
+    if pc == 0 {
         return;
     }
     with_code(|generation, mods| {
@@ -826,21 +844,16 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
             return;
         }
         let mut walk = |cache: Option<&[std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE]>| {
-            let (mut pc, mut sp) = (p.ctx.saved_pc(), p.ctx.saved_sp());
-            let mut top = true;
             let (lo, hi) = (p.stack_lo(), p.stack_hi());
             while let Some(e) = stack_map_for_with_cache(cache, generation, mods, pc) {
                 let frame_size = e.frame_size();
                 if !frame_in_bounds(sp, frame_size, lo, hi) {
                     break;
                 }
-                if !f(e, sp, top) {
+                if !f(e, pc, sp) {
                     break;
                 }
-                let (r, s) = next_frame(sp, frame_size);
-                pc = r;
-                sp = s;
-                top = false;
+                (pc, sp) = next_frame(sp, frame_size);
             }
         };
         if STACK_MAP_CACHE.try_with(|cache| walk(Some(cache))).is_err() {
@@ -870,14 +883,35 @@ pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) 
 /// chunk order. Each frame or link stays within its owning allocation.
 #[cfg(target_arch = "wasm32")]
 fn walk_site_frames(p: &Process, mut visit: impl FnMut(u32, &SiteDesc, usize) -> bool) {
+    walk_site_frames_from(p, &SiteAt::anchor(p), |site, desc, at| visit(site, desc, at.sp));
+}
+
+/// A place in the walk of [`walk_site_frames`].
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+struct SiteAt {
+    site: u32,
+    sp: usize,
+    /// Chunks behind, from the current one down.
+    chunks: usize,
+    top: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl SiteAt {
+    fn anchor(p: &Process) -> Self {
+        let site = beamc_wasm_abi::site_id(p.ctx.saved_pc() as u32);
+        SiteAt { site, sp: p.ctx.saved_sp(), chunks: 0, top: true }
+    }
+}
+
+/// [`walk_site_frames`] from the frame `at` on.
+#[cfg(target_arch = "wasm32")]
+fn walk_site_frames_from(p: &Process, at: &SiteAt, mut visit: impl FnMut(u32, &SiteDesc, SiteAt) -> bool) {
     let Some(stack) = p.stack.as_ref() else { return };
-    let mut chunks = stack.chunk_bounds().rev();
+    let SiteAt { mut site, mut sp, chunks: mut behind, mut top } = *at;
+    let mut chunks = stack.chunk_bounds().rev().skip(behind);
     let Some(mut chunk) = chunks.next() else { return };
-    let (mut site, mut sp) = (
-        beamc_wasm_abi::site_id(p.ctx.saved_pc() as u32),
-        p.ctx.saved_sp(),
-    );
-    let mut top = true;
     loop {
         if sp < chunk.start
             || sp > chunk.end - core::mem::size_of::<FrameHeader>()
@@ -893,6 +927,7 @@ fn walk_site_frames(p: &Process, mut visit: impl FnMut(u32, &SiteDesc, usize) ->
                     break;
                 }
                 let Some(previous) = chunks.next() else { break };
+                behind += 1;
                 sp = unsafe { (*(sp as *const ChunkLink)).prev_sp as usize };
                 chunk = previous;
             }
@@ -902,7 +937,8 @@ fn walk_site_frames(p: &Process, mut visit: impl FnMut(u32, &SiteDesc, usize) ->
                 let Some(next_sp) = sp.checked_add(bytes) else { break };
                 // A frame-less saved site may sit on the caller's header. It
                 // can occur only at the walk anchor, so it cannot cause a cycle.
-                if next_sp > link_sp || (bytes == 0 && !top) || !visit(site, desc, sp) {
+                let here = SiteAt { site, sp, chunks: behind, top };
+                if next_sp > link_sp || (bytes == 0 && !top) || !visit(site, desc, here) {
                     break;
                 }
                 sp = next_sp;
@@ -964,10 +1000,74 @@ impl TermAlloc for ToSpace {
     }
 }
 
-struct RetiredCopies {
-    sweep: pterm::Sweep,
-    forwarded: std::collections::HashMap<usize, Eterm>,
+/// How much a collection does before it stops: all of it, or a turn's worth.
+trait Budget {
+    /// Whether it stops at all. Where not, what is about stopping is left out of the code.
+    const STEPS: bool;
+    /// Notes work that is as much as copying `words`, and that the collection has copied
+    /// `copied` until now; whether to go on.
+    fn spend(&mut self, copied: usize, words: usize) -> bool;
+    /// [`Self::spend`] for one more slot looked at.
+    #[inline(always)]
+    fn go_on(&mut self, copied: usize) -> bool {
+        self.spend(copied, 1)
+    }
+    /// How far to look into the words from `from` to `to`.
+    fn reach(&self, from: *mut u64, to: *mut u64) -> *mut u64;
 }
+
+/// A small heap is collected at once.
+struct Whole;
+
+impl Budget for Whole {
+    const STEPS: bool = false;
+    #[inline(always)]
+    fn spend(&mut self, _: usize, _: usize) -> bool {
+        true
+    }
+    #[inline(always)]
+    fn reach(&self, _: *mut u64, to: *mut u64) -> *mut u64 {
+        to
+    }
+}
+
+/// Visits `items` from the one numbered `at` on; whether all have been.
+#[inline(always)]
+fn visit_from<B: Budget, T>(
+    c: &mut Collector,
+    items: &mut [T],
+    at: &mut usize,
+    budget: &mut B,
+    mut visit: impl FnMut(&mut Collector, &mut T),
+) -> bool {
+    if !B::STEPS {
+        for item in items {
+            visit(c, item);
+        }
+        return true;
+    }
+    while let Some(item) = items.get_mut(*at) {
+        visit(c, item);
+        *at += 1;
+        if !budget.go_on(c.copied) {
+            return false;
+        }
+    }
+    *at = 0;
+    true
+}
+
+/// How far [`Collector::scan`] has come.
+struct ScanAt {
+    young: *mut u64,
+    old: *mut u64,
+    spilled: heap::FragCursor,
+    /// Words of the spill that the cursor is past but the scan is not.
+    spill: (*mut u64, *mut u64),
+}
+
+/// Words of an object from which on it is copied in parts, where a collection stops at all.
+const WIDE: usize = 4096;
 
 struct Collector {
     /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range
@@ -996,7 +1096,11 @@ struct Collector {
     old_start: usize,
     old_has_young: bool,
     copied: usize,
-    retired: Option<RetiredCopies>,
+    retired: Option<Box<pterm::Sweep>>,
+    /// Whether [`WIDE`] objects are left for later: parts still to be copied (from, to, words),
+    /// before the scan comes to them.
+    steps: bool,
+    wide: Vec<(*const u64, *mut u64, usize)>,
 }
 
 impl Collector {
@@ -1159,7 +1263,7 @@ impl Collector {
                 }
                 let n = 1 + header_arity(h);
                 let dst = self.dest_alloc(promote, n);
-                heap::copy_boxed_words(src, dst, h, n);
+                heap::copy_boxed_words_or(src, dst, h, n, || self.copy_large(src, dst, n));
                 let nt = Eterm::make_boxed(dst).0;
                 *src = nt;
                 *slot = nt;
@@ -1170,18 +1274,39 @@ impl Collector {
     #[cold]
     #[inline(never)]
     fn evacuate_retired(&mut self, slot: &mut u64, term: Eterm) {
-        let Some(retired) = self.retired.as_mut() else { return };
-        let address = term.ptr_addr();
-        if !retired.sweep.contains(address) {
-            return;
+        let Some(moved) = self.retired.as_mut().and_then(|sweep| sweep.moved(term.ptr_addr())) else { return };
+        if *moved == 0 {
+            // The regular scan fixes children in to-space. The slab itself stays as it is.
+            let words = if term.is_cons() { 2 } else { 1 + header_arity(term.header()) };
+            self.copied += words;
+            *moved = if self.steps && words > WIDE {
+                let (src, dst) = (term.boxed_ptr(), self.to.alloc(words));
+                // SAFETY: as in `copy_large`. An object with an off-heap reference is not wide.
+                unsafe { *dst = *src };
+                self.wide.push((unsafe { src.add(1) }, unsafe { dst.add(1) }, words - 1));
+                Eterm::make_boxed(dst).0
+            } else {
+                heap::copy_shallow(term, &mut self.to).0
+            };
         }
-        let copied = retired.forwarded.entry(address).or_insert_with(|| {
-            self.copied += if term.is_cons() { 2 } else { 1 + header_arity(term.header()) };
-            // The regular scan fixes children in to-space. Only this
-            // collector's forwarding map is mutable.
-            heap::copy_shallow(term, &mut self.to)
-        });
-        *slot = copied.0;
+        *slot = *moved;
+    }
+
+    /// Copies all but the header of an object of more than 8 words, or notes it for later.
+    ///
+    /// # Safety
+    /// As [`heap::copy_boxed_words`].
+    #[cold]
+    #[inline(never)]
+    unsafe fn copy_large(&mut self, src: *mut u64, dst: *mut u64, words: usize) {
+        unsafe {
+            let (src, dst) = (src.add(1), dst.add(1));
+            if self.steps && words > WIDE {
+                self.wide.push((src, dst, words - 1));
+            } else {
+                core::ptr::copy_nonoverlapping(src, dst, words - 1);
+            }
+        }
     }
 
     #[inline]
@@ -1206,12 +1331,18 @@ impl Collector {
         }
     }
 
-    /// Scans all newly copied objects until fixpoint.
-    #[inline(never)]
-    fn scan(&mut self, old_scan_start: *mut u64) {
-        let mut ys = self.to.block.start();
-        let mut os = old_scan_start;
-        let mut spilled = heap::FragCursor::START;
+    /// Where [`Self::scan`] is to start: to be taken before anything is moved.
+    fn scan_start(&self) -> ScanAt {
+        let null = core::ptr::null_mut();
+        ScanAt { young: self.to.block.start(), old: self.old_top, spilled: heap::FragCursor::START, spill: (null, null) }
+    }
+
+    /// Scans all newly copied objects until fixpoint; whether it got there. What it finds is
+    /// complete, so nothing [`WIDE`] may be left to copy when it starts, nor is any gone on to.
+    #[inline(always)]
+    fn scan<B: Budget>(&mut self, at: &mut ScanAt, budget: &mut B) -> bool {
+        let (mut ys, mut os) = (at.young, at.old);
+        let mut more = true;
         loop {
             let mut progress = false;
             // Scan newly promoted old-gen objects first and promote their unforwarded
@@ -1223,10 +1354,11 @@ impl Collector {
             // `old`; if it exceeds `promote_bound` and fills `old`, `dest_alloc`'s release-mode
             // capacity check falls back to `to`-space and `stable_root_non_immed` sets
             // `old_has_young = true` to trigger a safe fullsweep retry.
-            while os < self.old_top {
-                let upto = self.old_top;
-                unsafe {
-                    heap::scan_range_with(os, upto, |w| {
+            while more && os < self.old_top {
+                let upto = budget.reach(os, self.old_top);
+                let from = os;
+                os = unsafe {
+                    heap::scan_range_while(os, upto, |w| {
                         if !Eterm(*w).is_immed() {
                             self.evacuate_non_immed_to_old(w);
                             // A child already forwarded to young to-space (or spilled out
@@ -1235,27 +1367,57 @@ impl Collector {
                                 self.old_has_young = true;
                             }
                         }
+                        budget.go_on(self.copied)
                     })
                 };
-                os = upto;
                 progress = true;
+                more = self.goes_on(budget, from, os);
             }
-            while ys < self.to.top {
-                let upto = self.to.top;
-                unsafe { heap::scan_range_with(ys, upto, |w| self.evacuate_child(w)) };
-                ys = upto;
+            while more && ys < self.to.top {
+                let upto = budget.reach(ys, self.to.top);
+                let from = ys;
+                ys = unsafe {
+                    heap::scan_range_while(ys, upto, |w| {
+                        self.evacuate_child(w);
+                        budget.go_on(self.copied)
+                    })
+                };
                 progress = true;
+                more = self.goes_on(budget, from, ys);
             }
-            // SAFETY: `spilled` has only been used with `to.spill`, which only allocates while
-            // the collector runs.
-            while let Some((from, to)) = unsafe { self.to.spill.take_new(&mut spilled) } {
-                unsafe { heap::scan_range_with(from, to, |w| self.evacuate(w)) };
+            while more {
+                if !B::STEPS || at.spill.0 >= at.spill.1 {
+                    // SAFETY: `spilled` has only been used with `to.spill`, which only allocates
+                    // while the collector runs.
+                    let Some(words) = (unsafe { self.to.spill.take_new(&mut at.spilled) }) else { break };
+                    at.spill = words;
+                }
+                let upto = budget.reach(at.spill.0, at.spill.1);
+                let from = at.spill.0;
+                at.spill.0 = unsafe {
+                    heap::scan_range_while(at.spill.0, upto, |w| {
+                        self.evacuate(w);
+                        budget.go_on(self.copied)
+                    })
+                };
                 progress = true;
+                more = self.goes_on(budget, from, at.spill.0);
             }
-            if !progress {
+            if !progress || !more {
                 break;
             }
         }
+        if B::STEPS {
+            (at.young, at.old) = (ys, os);
+        }
+        more
+    }
+
+    /// Between two ranges of a scan: whether to go on with the next.
+    #[inline(always)]
+    fn goes_on<B: Budget>(&self, budget: &mut B, from: *mut u64, to: *mut u64) -> bool {
+        // Objects without children are passed over fast, but not for nothing.
+        !B::STEPS || budget.spend(self.copied, 1 + (to as usize - from as usize) / 32) && self.wide.is_empty()
     }
 
     fn is_from(&self, addr: usize) -> bool {
@@ -1268,44 +1430,116 @@ impl Collector {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn sweep_old_mso(
-    c: &Collector,
-    old_mso: &mut Vec<*mut u64>,
-    young_mso: &mut Vec<*mut u64>,
-) -> usize {
-    let mut live_words = 0usize;
-    for obj in old_mso.drain(..) {
-        if !c.is_from(obj as usize) {
-            live_words = live_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
-            young_mso.push(obj);
-            continue;
+/// Releases the off-heap objects of `mso` that nothing moved, and notes where the others are now.
+/// Whatever it stops at, `mso` and `old_mso` are what the process owns.
+fn sweep_young_mso<B: Budget>(p: &mut Process, c: &Collector, at: &mut usize, live: &mut usize, budget: &mut B) -> bool {
+    let heap = &mut p.heap;
+    while let Some(slot) = heap.mso.get_mut(*at) {
+        let mut obj = *slot;
+        let header = unsafe { *obj };
+        if c.is_from(obj as usize) {
+            if header & abi::TAG_PRIMARY_MASK != abi::TAG_PRIMARY_BOXED {
+                heap.mso.swap_remove(*at);
+                unsafe { heap::release_offheap_obj(obj) };
+                if !budget.spend(c.copied, steps::OFFHEAP) {
+                    return false;
+                }
+                continue;
+            }
+            obj = Eterm(header).boxed_ptr();
+            *slot = obj;
         }
-        let h = unsafe { *obj };
-        if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-            let new_obj = Eterm(h).boxed_ptr();
-            live_words =
-                live_words.saturating_add(unsafe { heap::offheap_binary_words(new_obj) });
-            young_mso.push(new_obj);
+        let words = unsafe { heap::offheap_binary_words(obj) };
+        if c.is_old(obj as usize) {
+            heap.mso.swap_remove(*at);
+            heap.old_mso.push(obj);
+            heap.old_bin_vheap_words = heap.old_bin_vheap_words.saturating_add(words);
         } else {
-            unsafe { heap::release_offheap_obj(obj) };
+            *live = live.saturating_add(words);
+            *at += 1;
+        }
+        if !budget.spend(c.copied, steps::OFFHEAP) {
+            return false;
         }
     }
-    if old_mso.capacity() > 256 {
-        *old_mso = Vec::new();
-    }
-    live_words
+    true
 }
 
-/// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
+/// [`sweep_young_mso`] for those of the old generation, which a major leaves in the young one.
+#[cold]
+#[inline(never)]
+fn sweep_old_mso<B: Budget>(p: &mut Process, c: &Collector, live: &mut usize, budget: &mut B) -> bool {
+    while let Some(mut obj) = p.heap.old_mso.pop() {
+        let mut lives = true;
+        if c.is_from(obj as usize) {
+            let header = unsafe { *obj };
+            lives = header & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED;
+            if lives {
+                obj = Eterm(header).boxed_ptr();
+            } else {
+                unsafe { heap::release_offheap_obj(obj) };
+            }
+        }
+        if lives {
+            *live = live.saturating_add(unsafe { heap::offheap_binary_words(obj) });
+            p.heap.mso.push(obj);
+        }
+        if !budget.spend(c.copied, steps::OFFHEAP) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Gives the process the off-heap references of what was copied out of retired literals.
+fn take_copied_mso<B: Budget>(p: &mut Process, c: &mut Collector, live: &mut usize, budget: &mut B) -> bool {
+    while let Some(obj) = c.to.mso.pop() {
+        *live = live.saturating_add(unsafe { heap::offheap_binary_words(obj) });
+        p.heap.mso.push(obj);
+        if !budget.spend(c.copied, steps::OFFHEAP) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards,
+/// without stopping: not for where other processes wait for the thread.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
-    p.heap.bootstrap_fragment = false;
+    if !collect_small(p, need, force_major) {
+        steps::collect_whole(p, need, force_major);
+    }
+}
+
+/// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards, if
+/// that is at most about a turn's work. Whether it did: if not, the heap is as good as it was,
+/// and a collection of it is to be made in steps, from where the process can be switched out.
+pub(crate) fn collect_small(p: &mut Process, need: usize, force_major: bool) -> bool {
     if crate::trace::system::gc_enabled() {
-        crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0, false));
+        return crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0, false));
+    }
+    collect_inner(p, need, force_major, 0, false)
+}
+
+/// [`collect_small`], or room for `need` words in a young block of its own: where the process
+/// has to go on. The large heap is then collected at its next yield, which is close.
+pub(crate) fn collect_or_make_room(p: &mut Process, need: usize) {
+    if !collect_small(p, need, false) {
+        steps::make_room(p, need);
+    }
+}
+
+/// A collection a Rust body of the runtime asks for, with its terms among the process's roots.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn collect_or_switch_out(p: &mut Process, major: bool) {
+    if collect_small(p, 0, major) {
         return;
     }
-    collect_inner(p, need, force_major, 0, false);
+    if major {
+        p.heap.minor_since_major = p.heap.fullsweep_after;
+    }
+    p.yield_reason = crate::process::Y_COLLECT;
+    unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
 }
 
 /// Runs the collection `p` asked for (`Process::gc_wanted`: a full young heap, large
@@ -1343,18 +1577,40 @@ pub(crate) fn collect_wanted_at_call(p: &mut Process, live_x: usize) {
 pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
     // state the collector does not scan: the resolver is being re-entered to finish it.
-    if p.heap.bootstrap_fragment || !mapped_stack(p) {
+    if !mapped_stack(p) {
         return false;
     }
     let saved = p.live_x;
     p.live_x = arity;
-    collect(p, 0, false);
+    if !collect_small(p, 0, false) {
+        steps::request(p);
+    }
     p.live_x = saved;
     true
 }
 
+/// Asks for a collection of `p` at the pause its running builtin makes now, if the heap is large.
+/// A smaller one is collected at the next safepoint, before anything can tell.
+pub(crate) fn request_if_large(p: &mut Process, major: bool) -> bool {
+    if !steps::is_large(p, major) {
+        return false;
+    }
+    if major {
+        p.heap.minor_since_major = p.heap.fullsweep_after;
+    }
+    steps::request(p);
+    true
+}
+
+/// Whether Rust state that is not looked through may hold terms of `p`.
+fn holds_terms(p: &Process) -> bool {
+    p.trap.as_ref().is_some_and(|trap| trap.bif != crate::bif::BIF_COLLECTED)
+        || p.dirty.is_some()
+        || p.nif_call.is_some()
+}
+
 fn mapped_stack(p: &Process) -> bool {
-    if p.ctx.saved_pc() == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+    if p.ctx.saved_pc() == 0 || holds_terms(p) {
         return false;
     }
     let (sp, lo, hi) = (p.ctx.saved_sp(), p.stack_lo(), p.stack_hi());
@@ -1380,16 +1636,38 @@ fn defer_gc(p: &mut Process, major: bool) {
     p.ctx.set_heap_limit(p.ctx.heap_top());
 }
 
-/// Runs a collection while `p` is suspended between scheduler slices.
-///
-/// Returns `true` when `p` is at a GC-safe suspend point and the collection
-/// ran; otherwise requests a collection at the next safepoint and returns
-/// `false` so opaque Rust state (trapped BIF, dirty/NIF call, or helper
-/// continuation with unmapped roots) is never corrupted.
-pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
-    if p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+/// What became of a collection of a process that is switched out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum Collected {
+    Now,
+    /// It has begun (`Process::gc`): the scheduler has the process take its steps.
+    Begun,
+    /// It is not possible here. The process asks again at its next safepoint.
+    Later,
+}
+
+/// Collects a heap whose roots are the process's own, or begins to.
+pub(crate) fn collect_or_begin(p: &mut Process, major: bool) -> Collected {
+    if p.gc.is_some() {
+        return Collected::Begun;
+    }
+    if collect_small(p, 0, major) {
+        p.pending_work &= !crate::process::WORK_COLLECT;
+        return Collected::Now;
+    }
+    steps::begin(p, major);
+    Collected::Begun
+}
+
+/// Runs or begins a collection while `p` is suspended between scheduler slices, if it is at a
+/// GC-safe suspend point; otherwise requests a collection at the next safepoint so opaque Rust
+/// state (trapped BIF, dirty/NIF call, or helper continuation with unmapped roots) is never
+/// corrupted.
+pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> Collected {
+    if holds_terms(p) {
         defer_gc(p, major);
-        return false;
+        return Collected::Later;
     }
     // hibernate/3 discarded the previous stack. Its saved call in x0 is
     // already registered as a live root by reset_hibernating_process (`live_x = 1`).
@@ -1397,21 +1675,21 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
         && p.yield_reason == crate::process::Y_HIBERNATE
         && p.ctx.saved_pc() == 0
     {
-        collect(p, 0, major);
-        return true;
+        return collect_or_begin(p, major);
     }
     // Brand-new compiled process before its first slice: `spawn_compiled`
     // populated its live arguments in `x_regs` and left unused slots as NIL.
     if !p.started && p.yield_reason == crate::process::Y_NONE && p.ctx.saved_pc() == 0 {
-        collect(p, 0, major);
-        return true;
+        return collect_or_begin(p, major);
     }
     let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn() == 0;
     let suspended_receive = is_suspended_receive(p);
     let suspended_hibernate0_bif = p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
         && suspended_helper(p) == crate::exports::beamrt_call_bif as *const () as usize;
-    let suspend_live_x = if reduction_yield || suspended_receive || suspended_hibernate0_bif {
+    // `garbage_collect` of the process itself looks at none of its arguments again.
+    let collects_itself = p.trap.is_some();
+    let suspend_live_x = if reduction_yield || suspended_receive || suspended_hibernate0_bif || collects_itself {
         Some(0)
     } else if p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
@@ -1429,20 +1707,27 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
     // helpers may hold opaque arguments, so defer collection to the next safepoint.
     let Some(live_x) = suspend_live_x else {
         defer_gc(p, major);
-        return false;
+        return Collected::Later;
     };
     if !mapped_stack(p) {
         defer_gc(p, major);
-        return false;
+        return Collected::Later;
+    }
+    if p.gc.is_some() {
+        return Collected::Begun;
     }
     let saved = p.live_x;
     p.live_x = live_x;
     if live_x < abi::CTX_X_REG_COUNT {
         p.ctx.x_regs[live_x..].fill(Eterm::NIL.0);
     }
-    collect(p, 0, major);
-    p.live_x = saved;
-    true
+    let collected = collect_or_begin(p, major);
+    match &mut p.gc {
+        // Until it is done, what the registers hold are roots.
+        Some(gc) => gc.live_x = saved,
+        None => p.live_x = saved,
+    }
+    collected
 }
 
 fn suspended_helper(p: &Process) -> usize {
@@ -1482,11 +1767,17 @@ pub(crate) fn collect_idle_heap(p: &mut Process) {
     if p.mbox.has_unexamined() {
         return;
     }
-    if collect_at_suspend(p, true) {
-        let target = p.heap.min_heap.max(p.heap.last_live.saturating_mul(2));
-        p.heap.young.shrink_mapped(target);
-        p.ctx.set_heap_limit(p.heap.young.end());
+    match collect_at_suspend(p, true) {
+        Collected::Now => shrink_idle_heap(p),
+        Collected::Begun => steps::shrink_after(p),
+        Collected::Later => {}
     }
+}
+
+fn shrink_idle_heap(p: &mut Process) {
+    let target = p.heap.min_heap.max(p.heap.last_live.saturating_mul(2));
+    p.heap.young.shrink_mapped(target);
+    p.ctx.set_heap_limit(p.heap.young.end());
 }
 
 pub(crate) fn sweep_at_suspend(p: &mut Process) {
@@ -1496,7 +1787,8 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
         p.pending_work &= !crate::process::WORK_LITERAL_SWEEP;
         return;
     }
-    collect_at_suspend(p, true);
+    // The one way or the other: `gc` tells the caller, and what cannot be swept yet keeps the request.
+    let _ = collect_at_suspend(p, true);
 }
 
 /// Allocation-rate adaptation of the young heap (Track 12B). The young heap is normally
@@ -1523,6 +1815,7 @@ const YOUNG_HOLD_SLICES: u64 = 8;
 /// allocators (~5k words/slice, e.g. JSON encode loops) from oscillating on a tiny young heap.
 const YOUNG_GROW_MAX_GAP_SLICES: u64 = 2;
 
+#[inline(always)]
 fn adapt_young_target(p: &mut Process, requested_major: bool) {
     let slice = p.context_switches;
     let used_words = (p.ctx.heap_top() as usize).saturating_sub(p.heap.young.start() as usize) / 8;
@@ -1610,87 +1903,90 @@ fn trim_stale_young_mapping(
     }
 }
 
-fn collect_inner(
-    p: &mut Process,
+/// What a pass over the heap is asked for.
+#[derive(Clone, Copy)]
+struct Pass {
+    /// Words to be free in the young heap afterwards.
     need: usize,
     force_major: bool,
+    /// Passes of the same collection before it.
     retries: u32,
+    /// Only packs the young survivors of the pass before into a block of the right size.
     repack_minor: bool,
-) {
-    let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
-    if mailbox_roots {
-        let heap = &mut p.heap;
-        p.mbox.take_pending_fragments(|frag| heap.attach_frag(frag));
-    }
-    let retired = if p.literal_borrower
-        && p.trap.is_none()
-        && p.dirty.is_none()
-        && p.nif_call.is_none()
-    {
-        pterm::Sweep::pending(p.scope, p.shared().literal_generation.load(Ordering::Acquire))
-            .map(|sweep| RetiredCopies {
-                sweep,
-                forwarded: Default::default(),
-            })
-    } else {
-        None
-    };
-    // Forced Wasm safepoint collections still move live objects, but their
-    // frequency does not measure allocation pressure. Keep the normal tuning
-    // for demand-driven collections and explicitly requested fullsweeps.
-    #[cfg(target_arch = "wasm32")]
-    let stress_only = crate::wasm::stress_gc()
-        && !force_major
-        && p.heap_free() >= need
-        && !p.gc_wanted()
-        && p.heap.minor_since_major < p.heap.fullsweep_after;
-    #[cfg(not(target_arch = "wasm32"))]
-    let stress_only = false;
-    if retries == 0 && !stress_only {
-        adapt_young_target(p, force_major);
-    }
-    let force_major = force_major || p.heap.old_binary_full() || retired.is_some();
+}
+
+/// Which generations a pass collects.
+struct Reach {
+    major: bool,
+    /// The words that a minor promotes, and whether the old generation is still to be made.
+    promote_bound: usize,
+    alloc_old: bool,
+    /// Live words of the young objects the last time, at most.
+    young_live: usize,
+    young_start: usize,
+    htop: usize,
+    high_water: usize,
+}
+
+#[inline(always)]
+fn reach(p: &Process, pass: &Pass, retired: bool) -> Reach {
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top() as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
     // A minor repack pass (`repack_minor`) re-evacuates young survivors after an undersized
     // initial minor pass at the same safepoint: age-1 objects were already promoted in pass 0,
     // so suppress promotion here to keep age-0 survivors in young space with accurate `last_live`.
-    let promote_bound = if repack_minor {
+    let mut promote_bound = if pass.repack_minor {
         0
     } else {
-        (high_water - young_start) / 8
-            + p.heap
-                .survivors
-                .iter()
-                .map(|f| f.used_words())
-                .sum::<usize>()
+        (high_water - young_start) / 8 + p.heap.survivors.iter().map(|f| f.used_words()).sum::<usize>()
     };
-
-    let mut major =
-        force_major || (!repack_minor && p.heap.minor_since_major >= p.heap.fullsweep_after);
-    let mut alloc_old = false;
-    if !major && promote_bound > 0 {
-        let free_old = p
-            .heap
-            .old
-            .as_ref()
-            .map(|b| (b.end() as usize - p.heap.old_top) / 8)
-            .unwrap_or(0);
-        if p.heap.old.is_none() {
-            alloc_old = true;
-        } else if free_old < promote_bound {
-            major = true;
+    let mut young_live = p.heap.last_live;
+    for aside in &p.heap.aside {
+        let start = aside.block.start() as usize;
+        young_live += (aside.top - start) / 8;
+        if !pass.repack_minor {
+            promote_bound += (aside.high_water - start) / 8;
         }
     }
+    let mut major = pass.force_major
+        || p.heap.old_binary_full()
+        || retired
+        || (!pass.repack_minor && p.heap.minor_since_major >= p.heap.fullsweep_after);
+    let mut alloc_old = false;
+    if !major && promote_bound > 0 {
+        match &p.heap.old {
+            None => alloc_old = true,
+            Some(old) => major = (old.end() as usize - p.heap.old_top) / 8 < promote_bound,
+        }
+    }
+    Reach { major, promote_bound, alloc_old, young_live, young_start, htop, high_water }
+}
 
+/// Decides how large the new young block is to be, and makes the old one if there is none;
+/// `None` if the heap may not grow by them (`max_heap_size` ends the process).
+#[inline(always)]
+fn size_spaces(p: &mut Process, pass: &Pass, reach: &Reach, retired_words: usize) -> Option<usize> {
+    // Forced Wasm safepoint collections still move live objects, but their
+    // frequency does not measure allocation pressure. Keep the normal tuning
+    // for demand-driven collections and explicitly requested fullsweeps.
+    #[cfg(target_arch = "wasm32")]
+    let stress_only = crate::wasm::stress_gc()
+        && !pass.force_major
+        && p.heap_free() >= pass.need
+        && !p.gc_wanted()
+        && p.heap.minor_since_major < p.heap.fullsweep_after;
+    #[cfg(not(target_arch = "wasm32"))]
+    let stress_only = false;
+    if pass.retries == 0 && !stress_only {
+        adapt_young_target(p, pass.force_major);
+    }
     // A fullsweep needs room to evacuate the old generation. Its allocated words are
     // an upper bound on the copy, including garbage that accumulated between fullsweeps.
     // Reserve that bound once and use the observed young survivors to size growth headroom.
-    let young_live = p.heap.last_live;
-    let mut target = 2 * young_live;
-    if major {
-        target = target.max(young_live + p.heap.old_used_words());
+    let mut target = 2 * reach.young_live;
+    if reach.major {
+        target = target.max(reach.young_live + p.heap.old_used_words());
     }
     // A retry can find literals retired since the previous pass (another scheduler erased or
     // replaced a persistent term), whose copies `last_live` does not count: reserve their
@@ -1698,33 +1994,28 @@ fn collect_inner(
     // short again. `beamrt_gc_alloc` relies on the last one leaving `need` words free; if it
     // does not, that is a runtime bug, and it ends the instance as an internal error
     // (`fatal::collection_short`, Wasm kind 2), not as memory running out.
-    if retries > 0 {
-        target = target.saturating_add(retired.as_ref().map_or(0, |r| r.sweep.words()));
+    if pass.retries > 0 {
+        target = target.saturating_add(retired_words);
     }
-    let mut size = next_heap_size(
-        p.heap
-            .min_heap
-            .max(p.heap.young_target)
-            .max(target + need),
-    );
-    let new_old_words = if alloc_old {
+    let size = next_heap_size(p.heap.min_heap.max(p.heap.young_target).max(target + pass.need));
+    let new_old_words = if reach.alloc_old {
         let coexisting_words = if p.max_heap.size() != 0 {
             p.max_heap.base_words(p).saturating_add(size)
         } else {
             0
         };
-        compute_new_old_words(promote_bound, p.heap.min_heap, p.max_heap.size(), coexisting_words)
+        compute_new_old_words(reach.promote_bound, p.heap.min_heap, p.max_heap.size(), coexisting_words)
     } else {
         0
     };
     if p.max_heap.size() != 0
         && !p.max_heap.allow_collection(p, size.saturating_add(new_old_words))
     {
-        return;
+        return None;
     }
     if new_old_words != 0 {
         // Without the growth headroom, the promoted words still fit.
-        let exact = next_heap_size(promote_bound.max(p.heap.min_heap));
+        let exact = next_heap_size(reach.promote_bound.max(p.heap.min_heap));
         let Some(block) = Block::try_new(new_old_words)
             .or_else(|| (exact < new_old_words).then(|| try_exact_block(exact)).flatten())
         else {
@@ -1733,81 +2024,44 @@ fn collect_inner(
         p.heap.old_top = block.start() as usize;
         p.heap.old = Some(block);
     }
+    Some(size)
+}
 
-    // From-space ranges.
-    let mut from = std::mem::take(&mut p.heap.gc_from);
-    from.clear();
-    from.reserve(p.heap.frag_chunks);
-    from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
-    from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
-    let promote_survivors = !major && !repack_minor;
-    for f in &p.heap.survivors {
-        from.extend(f.ranges().map(|(s, e)| (s, e, promote_survivors)));
-    }
-    if major {
-        if let Some(b) = &p.heap.old {
-            from.push((b.start() as usize, p.heap.old_top, false));
-        }
-    }
-    from.retain(|r| r.1 > r.0);
-    let (
-        from_start,
-        from_bytes,
-        last_from_start,
-        last_from_bytes,
-        last_from_promote,
-        last_from2_start,
-        last_from2_bytes,
-        last_from2_promote,
-    ) = match from.as_mut_slice() {
-        [] => (0, 0, 0, 0, false, 0, 0, false),
-        [r] => (r.0, r.1 - r.0, r.0, r.1 - r.0, r.2, 0, 0, false),
-        [a, b] => {
-            if a.0 > b.0 {
-                core::mem::swap(a, b);
+impl Collector {
+    /// Notes the span of `from`, which is in order and not empty, and its two largest ranges.
+    #[inline(always)]
+    fn index_from_space(&mut self) {
+        let [first, rest @ ..] = self.from.as_slice() else { return };
+        let last = rest.last().unwrap_or(first);
+        self.from_start = first.0;
+        self.from_bytes = last.1 - first.0;
+        let (mut best, mut second) = (*first, (0, 0, false));
+        for &range in rest {
+            let bytes = range.1 - range.0;
+            if bytes > best.1 - best.0 {
+                second = best;
+                best = range;
+            } else if bytes > second.1 - second.0 {
+                second = range;
             }
-            let (best, second) = if (a.1 - a.0) >= (b.1 - b.0) { (*a, *b) } else { (*b, *a) };
-            (
-                a.0,
-                b.1 - a.0,
-                best.0,
-                best.1 - best.0,
-                best.2,
-                second.0,
-                second.1 - second.0,
-                second.2,
-            )
         }
-        slice => {
-            slice.sort_unstable_by_key(|r| r.0);
-            let first = slice[0];
-            let last = slice[slice.len() - 1];
-            let mut best = (0usize, 0usize, false);
-            let mut second = (0usize, 0usize, false);
-            for &r in slice.iter() {
-                let len = r.1 - r.0;
-                if len >= best.1 - best.0 {
-                    second = best;
-                    best = r;
-                } else if len >= second.1 - second.0 {
-                    second = r;
-                }
-            }
-            (
-                first.0,
-                last.1 - first.0,
-                best.0,
-                best.1 - best.0,
-                best.2,
-                second.0,
-                second.1 - second.0,
-                second.2,
-            )
-        }
-    };
-    let young_bytes = htop - young_start;
-    let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
+        (self.last_from_start, self.last_from_bytes, self.last_from_promote) = (best.0, best.1 - best.0, best.2);
+        (self.last_from2_start, self.last_from2_bytes, self.last_from2_promote) =
+            (second.0, second.1 - second.0, second.2);
+    }
+}
 
+/// Makes the new young block and what moves the live objects into it.
+#[inline(always)]
+fn open(
+    p: &Process,
+    pass: &Pass,
+    reach: &Reach,
+    from: Vec<(usize, usize, bool)>,
+    size: usize,
+    before_words: usize,
+    retired: Option<Box<pterm::Sweep>>,
+) -> Collector {
     // `before_words` plus the words of retired literal slabs bounds what this pass copies,
     // so a to-space of that plus `need` never spills: the fallback when the growth-sized
     // space cannot be allocated (Wasm linear memory near its maximum). Counting whole
@@ -1815,36 +2069,33 @@ fn collect_inner(
     let block = match Block::try_new(size) {
         Some(block) => block,
         None => {
-            let copied = before_words + retired.as_ref().map_or(0, |r| r.sweep.words());
-            let exact = next_heap_size(p.heap.min_heap.max(copied.saturating_add(need)));
+            let copied = before_words + retired.as_ref().map_or(0, |sweep| sweep.words());
+            let exact = next_heap_size(p.heap.min_heap.max(copied.saturating_add(pass.need)));
             match (exact < size).then(|| try_exact_block(exact)).flatten() {
-                Some(block) => {
-                    size = exact;
-                    block
-                }
+                Some(block) => block,
                 None => crate::fatal::out_of_memory(size.min(exact).saturating_mul(8)),
             }
         }
     };
     let top = block.start();
     let end = block.end();
-    let (old_top, old_end, old_start) = match (&p.heap.old, major) {
+    let (old_top, old_end, old_start) = match (&p.heap.old, reach.major) {
         (Some(b), false) => (p.heap.old_top as *mut u64, b.end(), b.start() as usize),
         _ => (core::ptr::null_mut(), core::ptr::null_mut(), 0),
     };
-    let mut c = Collector {
+    Collector {
         from,
-        from_start,
-        from_bytes,
-        last_from_start,
-        last_from_bytes,
-        last_from_promote,
-        last_from2_start,
-        last_from2_bytes,
-        last_from2_promote,
-        promote_limit: if major || repack_minor { 0 } else { high_water },
-        young_start,
-        young_bytes,
+        from_start: 0,
+        from_bytes: 0,
+        last_from_start: 0,
+        last_from_bytes: 0,
+        last_from_promote: false,
+        last_from2_start: 0,
+        last_from2_bytes: 0,
+        last_from2_promote: false,
+        promote_limit: if reach.major || pass.repack_minor { 0 } else { reach.high_water },
+        young_start: reach.young_start,
+        young_bytes: reach.htop - reach.young_start,
         to_start: top as usize,
         to: ToSpace {
             block,
@@ -1859,38 +2110,296 @@ fn collect_inner(
         old_has_young: false,
         copied: 0,
         retired,
-    };
-    debug_assert!(
-        c.from.len() > 2
-            || c.from.iter().all(|&(s, e, promote)| {
-                (s == c.last_from_start && e - s == c.last_from_bytes && promote == c.last_from_promote)
-                    || (s == c.last_from2_start
-                        && e - s == c.last_from2_bytes
-                        && promote == c.last_from2_promote)
-            }),
-        "Collector 2-slot MRU must cover all ranges when from.len() <= 2"
-    );
-    let old_scan_start = old_top;
+        steps: false,
+        wide: Vec::new(),
+    }
+}
 
-    // ---- roots ----
+/// The roots that are few: the x registers and the pending exception.
+#[inline(always)]
+fn evacuate_registers(p: &mut Process, c: &mut Collector) {
     let live_x = p.live_x.min(abi::CTX_X_MAX_ARGS);
-    for x in p.ctx.x_regs.iter_mut().take(live_x) {
+    let (live, stale) = p.ctx.x_regs.split_at_mut(live_x.min(abi::CTX_X_REG_COUNT));
+    for x in live {
         c.evacuate(x);
     }
     // Clear un-evacuated x registers so stale from-space pointers can never
     // survive past a narrowed collection (`collect_at_call`, `gc_alloc_impl`).
-    if live_x < abi::CTX_X_REG_COUNT {
-        p.ctx.x_regs[live_x..].fill(Eterm::NIL.0);
-    }
+    stale.fill(Eterm::NIL.0);
     // F2 overflow registers x[16..live_x].
     if live_x > abi::CTX_X_REG_COUNT {
         for x in p.x_extra().iter_mut().take(live_x - abi::CTX_X_REG_COUNT) {
             c.evacuate(x);
         }
     }
-    for r in p.roots.iter_mut() {
-        c.evacuate(&mut r.0);
+    c.evacuate(&mut p.ctx.exc_reason);
+    c.evacuate(&mut p.ctx.exc_trace);
+}
+
+#[inline(always)]
+fn evacuate_monitor(c: &mut Collector, monitor: &mut crate::process::MonEntry) {
+    let term = match monitor {
+        crate::process::MonEntry::Out { target, tag, .. } => {
+            c.evacuate(&mut tag.0);
+            target
+        }
+        crate::process::MonEntry::In { watcher, .. } => watcher,
+    };
+    c.evacuate(&mut term.0);
+}
+
+/// Match states are rebased once every object (incl. sub-binary originals) is fixed.
+#[inline(always)]
+fn rebase_match_states<B: Budget>(rebase: &mut Vec<(usize, u64, u64)>, copied: usize, budget: &mut B) -> bool {
+    while let Some((s, rel, rel_end)) = rebase.pop() {
+        let ms = unsafe { &mut *(s as *mut BsMatchState) };
+        let (base, off, _) = crate::binary::parts(Eterm(ms.bin));
+        ms.set_base(base);
+        ms.offset = off + rel;
+        ms.end = off + rel_end;
+        if !budget.go_on(copied) {
+            return false;
+        }
     }
+    true
+}
+
+/// Puts the new spaces in the place of the old, which are given back, or left in `dead` to be:
+/// whether a full collection has to follow, as something old refers to something young. The
+/// retired literals it has let go of stay with `c`.
+#[inline(always)]
+fn install(
+    p: &mut Process,
+    pass: &Pass,
+    major: bool,
+    c: &mut Collector,
+    before_words: usize,
+    mut dead: Option<&mut Vec<heap::FragmentCleanup>>,
+) -> bool {
+    let needs_old_rescan = c.old_has_young;
+    if needs_old_rescan {
+        p.mbox.reset_old_prefix();
+    }
+    let top = c.to.top;
+    let copied = c.copied;
+    let new_old_top = c.old_top;
+    p.heap.gc_from = std::mem::take(&mut c.from);
+    let young_live = (top as usize - c.to.block.start() as usize) / 8;
+    let spill_words = c.to.spill.used_words();
+    let live = young_live + spill_words;
+    let size = c.to.block.words();
+    if size > YOUNG_ADAPT_MAX {
+        trim_stale_young_mapping(p, &mut c.to.block, size, live, pass.need);
+    }
+    // One lookup for the four counters.
+    let stripe = crate::pad::stripe();
+    if major {
+        if let Some(old_block) = p.heap.old.take() {
+            match &mut dead {
+                Some(dead) => dead.push(heap::FragmentCleanup::block(old_block)),
+                None => old_block.drop_large_now(),
+            }
+        }
+        p.heap.old_top = 0;
+        GC_MAJOR.add_at(stripe, 1);
+        p.heap.minor_since_major = 0;
+    } else {
+        if !new_old_top.is_null() {
+            p.heap.old_top = new_old_top as usize;
+        }
+        GC_MINOR.add_at(stripe, 1);
+        if !pass.repack_minor {
+            p.heap.minor_since_major += 1;
+        }
+    }
+    p.heap.frag_words = 0;
+    p.heap.frag_chunks = 0;
+    match &mut dead {
+        Some(dead) => {
+            let heap = &mut p.heap;
+            let frags = [core::mem::take(&mut heap.frags), core::mem::take(&mut heap.overflow)];
+            dead.extend(frags.into_iter().chain(heap.survivors.drain(..)).map(heap::FragmentCleanup::new));
+            dead.extend(heap.aside.drain(..).map(|aside| heap::FragmentCleanup::block(aside.block)));
+        }
+        None => {
+            debug_assert!(p.heap.aside.is_empty());
+            p.heap.frags.clear_attached_chunks();
+            p.heap.overflow = HeapFrag::new();
+            p.heap.survivors.clear();
+        }
+    }
+    #[cfg(not(target_os = "wasi"))]
+    p.clear_removed_inet_cache();
+    if spill_words > 0 {
+        p.heap.survivors.push(std::mem::take(&mut c.to.spill));
+    }
+    p.ctx.set_heap_top(top);
+    p.ctx.set_heap_limit(c.to.block.end());
+    p.heap.high_water = top as usize;
+    let block = std::mem::replace(&mut c.to.block, Block::released());
+    let prev_young = std::mem::replace(&mut p.heap.young, block);
+    if let Some(dead) = &mut dead {
+        dead.push(heap::FragmentCleanup::block(prev_young));
+    } else if prev_young.words() != p.heap.young.words() {
+        // Steady-state GC keeps the same ladder rung and reuses `prev_young` via the
+        // block pool; drop immediately in both branches so a recursive retry below
+        // sees the returned block in the pool.
+        prev_young.drop_large_now();
+    } else {
+        drop(prev_young);
+    }
+    p.heap.last_live = live;
+    p.heap.gc_count += 1;
+    let reclaimed = before_words.saturating_sub(copied) as u64;
+    p.heap.words_reclaimed += reclaimed;
+    GC_WORDS_COPIED.add_at(stripe, copied as i64);
+    GC_WORDS_RECLAIMED.add_at(stripe, reclaimed as i64);
+
+    if let Some(sweep) = &c.retired {
+        p.shared().literal_generation.store(sweep.generation, Ordering::Release);
+        p.pending_work &= !crate::process::WORK_LITERAL_SWEEP;
+        p.scope.terms.request_reap();
+    }
+    needs_old_rescan
+}
+
+/// The pass that has to follow `pass`, if one has to.
+#[inline(always)]
+fn next_pass(p: &Process, pass: &Pass, major: bool, needs_old_rescan: bool) -> Option<Pass> {
+    if !needs_old_rescan && p.heap_free() >= pass.need || pass.retries >= 2 {
+        return None;
+    }
+    // A promotion may leave an old-to-young edge. Fullsweep before exposing the
+    // resulting heap to another minor collection, which does not scan old parents.
+    // If pass 0 was already major, stay major; when `!major && !needs_old_rescan`,
+    // a first retry (`retries == 0`) repacks young survivors into a properly sized
+    // young block without premature promotion (`repack_minor = true`); the second
+    // retry forces a fullsweep, into a growth-sized space (exact-size only when that
+    // cannot be allocated), so callers (`beamrt_gc_alloc`) are guaranteed at least
+    // `need` free words.
+    let force_major = major || needs_old_rescan || pass.retries >= 1;
+    Some(Pass { need: pass.need, force_major, retries: pass.retries + 1, repack_minor: !force_major })
+}
+
+/// The retired literals `p` may still hold terms of, if there are any.
+#[inline(always)]
+fn pending_sweep(p: &Process) -> Option<Box<pterm::Sweep>> {
+    if !p.literal_borrower || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+        return None;
+    }
+    pterm::Sweep::pending(p.scope, p.shared().literal_generation.load(Ordering::Acquire))
+}
+
+/// Lists what is collected apart from the young block, in order; its words.
+#[inline(always)]
+fn list_from_space(
+    p: &Process,
+    from: &mut Vec<(usize, usize, bool)>,
+    major: bool,
+    promote_survivors: bool,
+) -> usize {
+    from.reserve(p.heap.frag_chunks);
+    from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
+    from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
+    for f in &p.heap.survivors {
+        from.extend(f.ranges().map(|(s, e)| (s, e, promote_survivors)));
+    }
+    if major {
+        if let Some(b) = &p.heap.old {
+            from.push((b.start() as usize, p.heap.old_top, false));
+        }
+    }
+    let mut words = 0;
+    from.retain(|r| {
+        words += (r.1 - r.0) / 8;
+        r.1 > r.0
+    });
+    match from.as_mut_slice() {
+        [] | [_] => {}
+        [a, b] => {
+            if a.0 > b.0 {
+                core::mem::swap(a, b);
+            }
+        }
+        ranges => ranges.sort_unstable_by_key(|r| r.0),
+    }
+    words
+}
+
+/// Collects at once, unless the heap is large ([`steps::is_large`]): whether it did.
+fn collect_inner(
+    p: &mut Process,
+    need: usize,
+    force_major: bool,
+    retries: u32,
+    repack_minor: bool,
+) -> bool {
+    let pass = Pass { need, force_major, retries, repack_minor };
+    let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
+    if mailbox_roots {
+        if p.mbox.len() >> steps::GLANCE != 0 && steps::is_large(p, false) {
+            return false;
+        }
+        let heap = &mut p.heap;
+        let all = p.mbox.take_pending_fragments(|frag| {
+            if !frag.is_quick() {
+                return Took::Nothing;
+            }
+            heap.attach_frag(std::mem::take(frag));
+            Took::It
+        });
+        if !all {
+            return false;
+        }
+    }
+    let mut retired = pending_sweep(p);
+    if let Some(sweep) = &mut retired {
+        if !steps::list_few_retired(p.scope, sweep) {
+            return false;
+        }
+    }
+    let reach = reach(p, &pass, retired.is_some());
+    let Reach { major, young_start, htop, .. } = reach;
+    // Each of these below 2^13 has them, and what they weigh, well below a turn's work.
+    let apart = p.heap.frag_words | p.heap.overflow.used_words() | (p.heap.frag_chunks << 4);
+    let any = ((htop - young_start) / 8)
+        | (p.heap.aside.len() << steps::GLANCE)
+        | reach.promote_bound
+        | apart
+        | (p.heap.mso.len() << 2)
+        | p.mbox.len()
+        | (p.dict.allocated_bytes() / 8)
+        | p.links.len()
+        | p.monitors.len()
+        | p.roots.len()
+        | p.saved_stack();
+    if (any >> steps::GLANCE != 0 || major && p.heap.old_used_words() >> steps::GLANCE != 0)
+        && steps::is_large(p, major)
+    {
+        return false;
+    }
+    let retired_words = retired.as_ref().map_or(0, |sweep| sweep.words());
+    let Some(size) = size_spaces(p, &pass, &reach, retired_words) else {
+        return true;
+    };
+
+    let mut from = std::mem::take(&mut p.heap.gc_from);
+    from.clear();
+    let mut before_words = (htop - young_start) / 8;
+    if major || apart | p.heap.survivors.len() != 0 {
+        before_words += list_from_space(p, &mut from, major, !major && !repack_minor);
+    }
+    let mut c = open(p, &pass, &reach, from, size, before_words, retired);
+    if !c.from.is_empty() {
+        c.index_from_space();
+    }
+    let mut scan = c.scan_start();
+
+    // ---- roots ----
+    evacuate_registers(p, &mut c);
+    let budget = &mut Whole;
+    let at = &mut 0;
+    visit_from(&mut c, &mut p.roots, at, budget, |c, r| c.evacuate(&mut r.0));
     if major {
         p.mbox.reset_old_prefix();
     }
@@ -1905,38 +2414,18 @@ fn collect_inner(
         }
     }
     p.dict.visit_roots(|term| c.evacuate(&mut term.0));
-    c.evacuate(&mut p.ctx.exc_reason);
-    c.evacuate(&mut p.ctx.exc_trace);
     // Boxed peers continue to be roots after a retired value has moved
     // from its slab onto the process heap.
-    for link in &mut p.links {
-        c.evacuate(&mut link.peer.0);
-    }
-    for monitor in &mut p.monitors {
-        let term = match monitor {
-            crate::process::MonEntry::Out { target, tag, .. } => {
-                c.evacuate(&mut tag.0);
-                target
-            }
-            crate::process::MonEntry::In { watcher, .. } => watcher,
-        };
-        c.evacuate(&mut term.0);
-    }
+    visit_from(&mut c, &mut p.links, at, budget, |c, link| c.evacuate(&mut link.peer.0));
+    visit_from(&mut c, &mut p.monitors, at, budget, evacuate_monitor);
     let mut rebase = std::mem::take(&mut p.heap.gc_rebase);
+    let mut frames = FramesAt::top(p);
     #[cfg(not(target_arch = "wasm32"))]
-    scan_stack_roots(p, &mut c, &mut rebase);
+    scan_stack_roots(p, &mut c, &mut rebase, &mut frames, budget);
     #[cfg(target_arch = "wasm32")]
-    scan_stack_roots(p, &mut c, &mut rebase, major);
-    c.scan(old_scan_start);
-    // Match states are rebased once every object (incl. sub-binary originals) is fixed.
-    for (s, rel, rel_end) in rebase.drain(..) {
-        let ms = unsafe { &mut *(s as *mut BsMatchState) };
-        let (base, off, _) = crate::binary::parts(Eterm(ms.bin));
-        ms.set_base(base);
-        ms.offset = off + rel;
-        ms.end = off + rel_end;
-    }
-
+    scan_stack_roots(p, &mut c, &mut rebase, &mut frames, major, budget);
+    c.scan(&mut scan, budget);
+    rebase_match_states(&mut rebase, c.copied, budget);
     p.heap.gc_rebase = rebase;
 
     // ---- MSO sweep ----
@@ -1944,133 +2433,37 @@ fn collect_inner(
     // into `old_mso`, avoiding O(total_old_mso) scanning on every minor collection.
     let mut young_live_binary_words = 0usize;
     if !p.heap.mso.is_empty() {
-        let old_mso = &mut p.heap.old_mso;
-        let old_bin_words = &mut p.heap.old_bin_vheap_words;
-        p.heap.mso.retain_mut(|obj| {
-            if !c.is_from(*obj as usize) {
-                young_live_binary_words = young_live_binary_words
-                    .saturating_add(unsafe { heap::offheap_binary_words(*obj) });
-                return true;
-            }
-            let h = unsafe { **obj };
-            if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-                let new_obj = Eterm(h).boxed_ptr();
-                let words = unsafe { heap::offheap_binary_words(new_obj) };
-                if c.is_old(new_obj as usize) {
-                    old_mso.push(new_obj);
-                    *old_bin_words = old_bin_words.saturating_add(words);
-                    false
-                } else {
-                    *obj = new_obj;
-                    young_live_binary_words = young_live_binary_words.saturating_add(words);
-                    true
-                }
-            } else {
-                unsafe { heap::release_offheap_obj(*obj) };
-                false
-            }
-        });
+        sweep_young_mso(p, &c, at, &mut young_live_binary_words, budget);
     }
     if major && !p.heap.old_mso.is_empty() {
-        young_live_binary_words = young_live_binary_words.saturating_add(sweep_old_mso(
-            &c,
-            &mut p.heap.old_mso,
-            &mut p.heap.mso,
-        ));
+        sweep_old_mso(p, &c, &mut young_live_binary_words, budget);
+        if p.heap.old_mso.capacity() > 256 {
+            p.heap.old_mso = Vec::new();
+        }
         p.heap.old_bin_vheap_words = 0;
     }
-    for &obj in core::mem::replace(&mut c.to.mso, crate::heap::FragMso::Empty).as_slice() {
-        young_live_binary_words =
-            young_live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
-        p.heap.mso.push(obj);
-    }
+    take_copied_mso(p, &mut c, &mut young_live_binary_words, budget);
     p.heap.resize_binary_heap(young_live_binary_words, major);
 
     // ---- install new spaces ----
-    let needs_old_rescan = c.old_has_young;
-    if needs_old_rescan {
-        p.mbox.reset_old_prefix();
-    }
-    let ToSpace {
-        mut block,
-        top,
-        end: _,
-        spill,
-        mso: _,
-    } = c.to;
-    let copied = c.copied;
-    let new_old_top = c.old_top;
-    p.heap.gc_from = c.from;
-    let young_live = (top as usize - block.start() as usize) / 8;
-    let spill_words = spill.used_words();
-    let live = young_live + spill_words;
-    if size > YOUNG_ADAPT_MAX {
-        trim_stale_young_mapping(p, &mut block, size, live, need);
-    }
-    if major {
-        if let Some(old_block) = p.heap.old.take() {
-            old_block.drop_large_now();
+    let needs_old_rescan = install(p, &pass, major, &mut c, before_words, None);
+    {
+        // What little is left in it, each by itself: a drop of all together would be a call.
+        let Collector { from: _from, to, retired, wide: _wide, .. } = c;
+        if let Some(sweep) = retired {
+            drop(sweep);
         }
-        p.heap.old_top = 0;
-        GC_MAJOR.add(1);
-        p.heap.minor_since_major = 0;
-    } else {
-        if !new_old_top.is_null() {
-            p.heap.old_top = new_old_top as usize;
-        }
-        GC_MINOR.add(1);
-        if !repack_minor {
-            p.heap.minor_since_major += 1;
+        let ToSpace { block: _block, spill: _spill, mso: _mso, .. } = to;
+    }
+    if let Some(next) = next_pass(p, &pass, major, needs_old_rescan) {
+        if !collect_inner(p, next.need, next.force_major, next.retries, next.repack_minor) {
+            if next.force_major {
+                p.heap.minor_since_major = p.heap.fullsweep_after;
+            }
+            return false;
         }
     }
-    p.heap.frags.clear_attached_chunks();
-    p.heap.frag_words = 0;
-    p.heap.frag_chunks = 0;
-    p.heap.overflow = HeapFrag::new();
-    p.heap.survivors.clear();
-    #[cfg(not(target_os = "wasi"))]
-    p.clear_removed_inet_cache();
-    if spill_words > 0 {
-        p.heap.survivors.push(spill);
-    }
-    p.ctx.set_heap_top(top);
-    p.ctx.set_heap_limit(block.end());
-    p.heap.high_water = top as usize;
-    let prev_young = std::mem::replace(&mut p.heap.young, block);
-    // Steady-state GC keeps the same ladder rung and reuses `prev_young` via the
-    // block pool; drop immediately in both branches so a recursive retry below
-    // sees the returned block in the pool.
-    if prev_young.words() != p.heap.young.words() {
-        prev_young.drop_large_now();
-    } else {
-        drop(prev_young);
-    }
-    p.heap.last_live = live;
-    p.heap.gc_count += 1;
-    let reclaimed = before_words.saturating_sub(copied) as u64;
-    p.heap.words_reclaimed += reclaimed;
-    GC_WORDS_COPIED.add(copied as i64);
-    GC_WORDS_RECLAIMED.add(reclaimed as i64);
-
-    if let Some(retired) = c.retired {
-        let generation = retired.sweep.generation;
-        p.shared().literal_generation.store(generation, Ordering::Release);
-        p.pending_work &= !crate::process::WORK_LITERAL_SWEEP;
-        p.scope.terms.request_reap();
-    }
-
-    if (needs_old_rescan || p.heap_free() < need) && retries < 2 {
-        // A promotion may leave an old-to-young edge. Fullsweep before exposing the
-        // resulting heap to another minor collection, which does not scan old parents.
-        // If pass 0 was already major, stay major; when `!major && !needs_old_rescan`,
-        // a first retry (`retries == 0`) repacks young survivors into a properly sized
-        // young block without premature promotion (`repack_minor = true`); the second
-        // retry forces a fullsweep, into a growth-sized space (exact-size only when that
-        // cannot be allocated), so callers (`beamrt_gc_alloc`) are guaranteed at least
-        // `need` free words.
-        let retry_major = major || needs_old_rescan || retries >= 1;
-        collect_inner(p, need, retry_major, retries + 1, !retry_major);
-    }
+    true
 }
 
 /// An exact-size collector space, after returning cached free blocks to the allocator if
@@ -2115,19 +2508,54 @@ fn csr_save_slot_offset(frame_size: usize, saved_count: usize, k: usize) -> Opti
     Some(base + k * 8)
 }
 
+/// A place in the walk of [`scan_stack_roots`]: the frame it goes on with.
+struct FramesAt {
+    #[cfg(not(target_arch = "wasm32"))]
+    frame: (usize, usize),
+    /// Maps canonical CSR index `0..CSR_COUNT` to the mutable storage currently holding
+    /// that CSR's value for that frame: the register itself for the topmost frame, redirected
+    /// to each callee's prologue save slot as we unwind toward the caller.
+    #[cfg(not(target_arch = "wasm32"))]
+    csr_locs: [*mut u64; 8],
+    #[cfg(target_arch = "wasm32")]
+    frame: SiteAt,
+}
+
+impl FramesAt {
+    #[inline(always)]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn top(p: &mut Process) -> Self {
+        let registers = p.cs_regs.as_mut_ptr();
+        FramesAt {
+            frame: (p.ctx.saved_pc(), p.ctx.saved_sp()),
+            csr_locs: core::array::from_fn(|i| registers.wrapping_add(i)),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn top(p: &mut Process) -> Self {
+        FramesAt { frame: SiteAt::anchor(p) }
+    }
+}
+
+/// Evacuates the roots in the compiled frames from `at` on; whether in all of them. `rebase`
+/// takes what match states are to be rebased after the scan: slot, relative offset, relative end.
 #[cfg(not(target_arch = "wasm32"))]
-fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
-    let mut cs = p.cs_regs;
-    let cs_base = cs.as_mut_ptr() as usize;
-    let cs_end = cs_base + core::mem::size_of_val(&cs);
-    // Maps canonical CSR index `0..CSR_COUNT` to the mutable storage currently holding
-    // that CSR's value for the frame being scanned: `&mut cs[i]` for the topmost frame,
-    // redirected to each callee's prologue save slot as we unwind toward the caller.
-    let mut csr_locs: [*mut u64; 8] = core::array::from_fn(|i| &mut cs[i] as *mut u64);
-    let mut regs_touched = false;
+fn scan_stack_roots<B: Budget>(
+    p: &mut Process,
+    c: &mut Collector,
+    rebase: &mut Vec<(usize, u64, u64)>,
+    at: &mut FramesAt,
+    budget: &mut B,
+) -> bool {
     let stack_hi = p.stack_hi();
-    // (slot, relative offset, relative end) of match states to rebase after the scan.
-    walk_frame_views(p, |e, sp, _top| {
+    let mut all = true;
+    let FramesAt { frame, csr_locs } = at;
+    walk_frame_views_from(p, *frame, |e, pc, sp| {
+        if B::STEPS && !budget.go_on(c.copied) {
+            (*frame, all) = ((pc, sp), false);
+            return false;
+        }
         let mut saved_csr_mask: u8 = 0;
         for r in e.roots() {
             let slot: *mut u64 = match r.loc_kind {
@@ -2142,8 +2570,7 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                 GcLocKind::StackSlot => (sp as isize + r.reg_or_slot as isize) as *mut u64,
                 GcLocKind::PhysReg => {
                     // A physical register holds a single 8-byte word, never a 32-byte
-                    // `BsMatchState`. Rejecting here also prevents pushing a pointer into
-                    // the stack-local `cs` copy onto `rebase`.
+                    // `BsMatchState`.
                     if r.root_kind == GcRootKind::BinaryMatchBase {
                         continue;
                     }
@@ -2154,10 +2581,6 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                     let ptr = csr_locs[idx];
                     if ptr.is_null() {
                         continue;
-                    }
-                    let addr = ptr as usize;
-                    if addr >= cs_base && addr < cs_end {
-                        regs_touched = true;
                     }
                     ptr
                 }
@@ -2181,10 +2604,9 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize,
                 }
             }
         }
+        true
     });
-    if regs_touched {
-        p.cs_regs = cs;
-    }
+    all
 }
 
 #[inline]
@@ -2235,12 +2657,14 @@ unsafe fn scan_stack_root(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn scan_stack_roots(
+fn scan_stack_roots<B: Budget>(
     p: &mut Process,
     c: &mut Collector,
     rebase: &mut Vec<(usize, u64, u64)>,
+    at: &mut FramesAt,
     major: bool,
-) {
+    budget: &mut B,
+) -> bool {
     use beamc_wasm_abi::{
         site_id, ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_OLD_ROOTS,
     };
@@ -2251,9 +2675,16 @@ fn scan_stack_roots(
     // invalidates the cache before relocating the old generation. GC stress
     // revisits deep stacks at every safepoint, where remembering the suffix
     // amortizes scanning. Keep ordinary minor GCs off this bookkeeping path.
-    let cache = !major && crate::wasm::stress_gc();
+    let cache = !B::STEPS && !major && crate::wasm::stress_gc();
     let mut suffix = Vec::new();
-    walk_site_frames(p, |word, site, sp| {
+    let from = at.frame;
+    let mut all = true;
+    walk_site_frames_from(p, &from, |word, site, here| {
+        if B::STEPS && !budget.go_on(c.copied) {
+            (at.frame, all) = (here, false);
+            return false;
+        }
+        let sp = here.sp;
         if cache && word & SITE_OLD_ROOTS != 0 {
             return false;
         }
@@ -2295,6 +2726,7 @@ fn scan_stack_roots(
     for (header, word) in suffix {
         unsafe { (*header).site = word | SITE_OLD_ROOTS };
     }
+    all
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2950,11 +3382,14 @@ mod mailbox_collection_tests {
             old_has_young: false,
             copied: 0,
             retired: None,
+            steps: false,
+            wide: Vec::new(),
         };
+        let mut scan = c.scan_start();
         let mut root = parent.0;
         c.evacuate(&mut root);
         assert!(c.stable_root(Eterm(root)));
-        c.scan(old.start());
+        c.scan(&mut scan, &mut Whole);
         assert!(c.old_has_young, "promotion of the child required fallback");
         let child = Eterm(root).word_term(0);
         assert!(!c.stable_root(child));
@@ -3009,11 +3444,14 @@ mod mailbox_collection_tests {
             old_has_young: false,
             copied: 0,
             retired: None,
+            steps: false,
+            wide: Vec::new(),
         };
+        let mut scan = c.scan_start();
         let mut root = parent.0;
         c.evacuate(&mut root);
         assert!(c.stable_root(Eterm(root)));
-        c.scan(old.start());
+        c.scan(&mut scan, &mut Whole);
         assert!(
             !c.old_has_young,
             "unforwarded young and frag children of promoted parent should promote straight into old"
@@ -3123,7 +3561,7 @@ mod mailbox_collection_tests {
         p.ctx.set_saved_sp(p.stack_hi() - 64);
         p.live_x = abi::CTX_X_REG_COUNT;
         p.ctx.x_regs[10] = bogus_boxed;
-        assert!(collect_at_suspend(&mut p, true));
+        assert_eq!(collect_at_suspend(&mut p, true), Collected::Now);
         assert_eq!(p.ctx.x_regs[10], Eterm::NIL.0);
 
         // 2. Suspended in hibernate/0 via erlang:apply/3: preserves x_regs[0..3] and clears stale x_regs[10].
@@ -3136,7 +3574,7 @@ mod mailbox_collection_tests {
         p.ctx.x_regs[1] = crate::atom!("hibernate").0;
         p.ctx.x_regs[2] = kept.0;
         p.ctx.x_regs[10] = Eterm::make_boxed(unsafe { holder2.boxed_ptr().add(1) }).0;
-        assert!(collect_at_suspend(&mut p, true));
+        assert_eq!(collect_at_suspend(&mut p, true), Collected::Now);
         assert_eq!(Eterm(p.ctx.x_regs[2]).word_term(0), Eterm::small(7));
         assert_eq!(p.ctx.x_regs[10], Eterm::NIL.0);
         p.hibernating = false;
@@ -3146,7 +3584,7 @@ mod mailbox_collection_tests {
         p.set_resume_fn(0xdead_beef);
         p.ctx.x_regs[10] = Eterm::make_boxed(unsafe { holder2.boxed_ptr().add(1) }).0;
         let before_gc = p.heap.gc_count;
-        assert!(!collect_at_suspend(&mut p, true));
+        assert_eq!(collect_at_suspend(&mut p, true), Collected::Later);
         assert_eq!(p.heap.gc_count, before_gc);
         assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top());
     }
@@ -3326,6 +3764,8 @@ mod mailbox_collection_tests {
             old_has_young: false,
             copied: 0,
             retired: None,
+            steps: false,
+            wide: Vec::new(),
         };
 
         // Young heap hit (below/above promote_limit)
@@ -3757,7 +4197,7 @@ mod mailbox_collection_tests {
 
         assert!(mapped_stack(&p), "PhysReg root must be accepted by mapped_stack");
         assert!(
-            collect_at_suspend(&mut p, true),
+            collect_at_suspend(&mut p, true) == Collected::Now,
             "collect_at_suspend must run with live PhysReg roots"
         );
         assert_ne!(p.cs_regs[0], term);
@@ -3964,7 +4404,7 @@ mod mailbox_collection_tests {
         p.ctx.x_regs[0] = Eterm::NIL.0;
         p.live_x = 0;
 
-        assert!(collect_at_suspend(&mut p, true));
+        assert_eq!(collect_at_suspend(&mut p, true), Collected::Now);
         let forwarded = p.cs_regs[0];
         assert_ne!(forwarded, term, "GC must evacuate term in cs_regs[0]");
         assert_pair_tuple(Eterm(forwarded), 900, 901);

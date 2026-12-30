@@ -83,6 +83,7 @@ E2E_CASES = [
     e2e("e2e_min_bin_vheap_size", "min_bin_vheap_size"),
     e2e("e2e_dead_binaries_are_collected_at_the_next_construction", "dead_binaries"),
     e2e("e2e_ram_file_driver", "ram_file_driver"),
+    e2e("e2e_large_heaps_are_collected_in_turns", "large_collections"),
     e2e("e2e_process_max_heap_size", "process_max_heap"),
     e2e("e2e_legacy_system_monitor", "system_monitor", ("system_monitor.beam", "otp29_lists.beam")),
     e2e("e2e_linked_module_reflection", "module_reflection"),

@@ -230,12 +230,21 @@ fn monitor(target: Eterm) -> Option<Monitor> {
         .filter(|monitor| monitor.pid != target)
 }
 
-pub(crate) fn collect(p: &mut Process, collect: impl FnOnce(&mut Process)) {
+/// Runs `collect`, which says whether it did.
+pub(crate) fn collect(p: &mut Process, collect: impl FnOnce(&mut Process) -> bool) -> bool {
+    let started = Instant::now();
+    let did = collect(p);
+    if did {
+        collected(p, elapsed_ms(started));
+    }
+    did
+}
+
+/// Tells of a collection that took `ms`, all its steps together.
+pub(crate) fn collected(p: &mut Process, ms: u64) {
     let gc_threshold = LONG_GC.load(Ordering::Relaxed);
     let heap_threshold = LARGE_HEAP.load(Ordering::Relaxed);
-    let started = (gc_threshold != 0).then(Instant::now);
-    collect(p);
-    let long = started.map(elapsed_ms).filter(|&ms| ms > gc_threshold);
+    let long = Some(ms).filter(|&ms| gc_threshold != 0 && ms > gc_threshold);
     let blocks = p.heap.young.words() + p.heap.old.as_ref().map_or(0, |old| old.words());
     let large = heap_threshold != 0 && blocks as u64 >= heap_threshold;
     if long.is_none() && !large {

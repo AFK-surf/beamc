@@ -213,7 +213,10 @@ impl Drop for Store {
 #[derive(Default)]
 pub(crate) struct Terms {
     store: OnceLock<Box<Store>>,
+    /// Oldest first.
     retired: Mutex<Vec<RetiredSlab>>,
+    /// How many were freed before the first of `retired`, which guards it: the two together number a slab for good.
+    retired_freed: AtomicUsize,
     retired_gen: AtomicU64,
     retired_count: AtomicUsize,
     reap_requested: AtomicBool,
@@ -328,42 +331,125 @@ pub(crate) fn reap(scope: ScopeRef) {
         };
         let count = retired.partition_point(|slab| slab.generation <= generation);
         let dropped = retired.drain(..count).collect::<Vec<_>>();
+        terms.retired_freed.fetch_add(count, Ordering::Relaxed);
         terms.retired_count.store(retired.len(), Ordering::Release);
         dropped
     };
     drop(dropped);
 }
 
+/// The slabs retired since a process last let go of them, which it may still hold terms of. They
+/// stay for as long as it has not recorded `generation`, so where they are is enough.
 pub(crate) struct Sweep {
     pub generation: u64,
-    slabs: Vec<Arc<PersistentSlab>>,
+    /// The numbers ([`Terms::retired_freed`]) of those still to be listed.
+    unlisted: core::ops::Range<usize>,
+    /// Start and end of each; in order before they are placed ([`Self::place`]).
+    slabs: Vec<(usize, usize, bool)>,
+    words: usize,
+    moved: Moved,
+}
+
+/// Where the objects of the slabs of a [`Sweep`] have gone: a word for each word of a slab, by
+/// pages that are made as an object of theirs moves.
+#[derive(Default)]
+struct Moved {
+    pages: Vec<Option<Box<[u64; Moved::PAGE]>>>,
+    /// The first page of each slab.
+    first: Vec<usize>,
+}
+
+impl Moved {
+    const PAGE: usize = 512;
 }
 
 impl Sweep {
-    pub(crate) fn pending(scope: ScopeRef, seen: u64) -> Option<Self> {
+    #[inline]
+    pub(crate) fn pending(scope: ScopeRef, seen: u64) -> Option<Box<Self>> {
         let terms = &scope.terms;
         if seen == NO_BORROW || terms.retired_count.load(Ordering::Acquire) == 0 || seen >= terms.generation() {
             return None;
         }
+        Some(Self::since(terms, seen))
+    }
+
+    /// Those retired since `seen`.
+    #[cold]
+    #[inline(never)]
+    fn since(terms: &Terms, seen: u64) -> Box<Self> {
         let retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
         let generation = terms.generation();
-        let mut slabs: Vec<_> = retired
-            .iter()
-            .filter(|entry| entry.generation > seen)
-            .map(|entry| Arc::clone(&entry.slab))
-            .collect();
-        slabs.sort_unstable_by_key(|slab| slab.range.0);
-        Some(Self { generation, slabs })
+        let freed = terms.retired_freed.load(Ordering::Relaxed);
+        let first = freed + retired.partition_point(|entry| entry.generation <= seen);
+        let end = freed + retired.len();
+        let slabs = Vec::with_capacity(end - first);
+        Box::new(Self { generation, unlisted: first..end, slabs, words: 0, moved: Moved::default() })
+    }
+
+    /// Slabs still to be listed.
+    pub(crate) fn unlisted(&self) -> usize {
+        self.unlisted.len()
+    }
+
+    /// Lists up to `most` more of the slabs.
+    pub(crate) fn list(&mut self, scope: ScopeRef, most: usize) {
+        let retired = scope.terms.retired.lock().unwrap_or_else(|e| e.into_inner());
+        let freed = scope.terms.retired_freed.load(Ordering::Relaxed);
+        for number in self.unlisted.by_ref().take(most) {
+            let (start, end) = retired[number - freed].slab.range;
+            self.slabs.push((start, end, false));
+            self.words += (end - start) / 8;
+        }
+    }
+
+    /// What has been listed, for the caller to sort by start.
+    pub(crate) fn ranges(&mut self) -> &mut Vec<(usize, usize, bool)> {
+        &mut self.slabs
+    }
+
+    /// Prepares the places of `most` more slabs, all of which are listed and in order; whether
+    /// that was all.
+    pub(crate) fn place(&mut self, most: usize) -> bool {
+        if self.moved.first.capacity() == 0 {
+            self.moved.first.reserve_exact(self.slabs.len() + 1);
+            self.moved.first.push(0);
+        }
+        let done = self.moved.first.len() - 1;
+        let mut page = self.moved.first[done];
+        for &(start, end, _) in self.slabs.iter().skip(done).take(most) {
+            page += ((end - start) / 8).div_ceil(Moved::PAGE);
+            self.moved.first.push(page);
+        }
+        let all = self.moved.first.len() > self.slabs.len();
+        if all {
+            self.moved.pages = vec![None; page];
+        }
+        all
     }
 
     /// Words in the retired slabs: a bound on what a collection copies out of them.
     pub(crate) fn words(&self) -> usize {
-        self.slabs.iter().map(|slab| (slab.range.1 - slab.range.0) / 8).sum()
+        self.words
     }
 
-    pub(crate) fn contains(&self, addr: usize) -> bool {
-        let end = self.slabs.partition_point(|slab| slab.range.0 <= addr);
-        end != 0 && addr < self.slabs[end - 1].range.1
+    /// Where it is written down what the object at `addr` has become, 0 if nothing yet; `None`
+    /// if `addr` is in none of the slabs.
+    pub(crate) fn moved(&mut self, addr: usize) -> Option<&mut u64> {
+        let slab = self.slabs.partition_point(|slab| slab.0 <= addr).checked_sub(1)?;
+        let (start, end, _) = self.slabs[slab];
+        if addr >= end {
+            return None;
+        }
+        let word = (addr - start) / 8;
+        let page = &mut self.moved.pages[self.moved.first[slab] + word / Moved::PAGE];
+        Some(&mut page.get_or_insert_with(|| Box::new([0; Moved::PAGE]))[word % Moved::PAGE])
+    }
+
+    /// Frees up to `most` pages of it; whether none is left.
+    pub(crate) fn release(&mut self, most: usize) -> bool {
+        let left = self.moved.pages.len().saturating_sub(most);
+        self.moved.pages.truncate(left);
+        left == 0
     }
 }
 

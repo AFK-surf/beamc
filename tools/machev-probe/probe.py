@@ -425,27 +425,15 @@ class Restore(gdb.Breakpoint):
 # is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
 # `[ptr, heap_top)` and its old block, by field name from the runtime's debug info (the probe
 # build carries it; without it nothing here is decided and C10 counts the roots undecided).
-# Whether a collection ran during a call: `beamrt::gc::collect_inner` hits counted around it. Every
-# collection of a process runs `collect_inner` (gc.rs: `collect`'s two calls and its own retry are
-# its only callers) and it always evacuates the young block (a minor or a major pass); the entries
-# around it (`collect_at_call`, `collect_wanted_at_call`, `collect_at_suspend`, `collect`) may
-# return without collecting (`mapped_stack` false, `gc_wanted` false, a trap / dirty / NIF call
-# deferring it with `defer_gc`), so a hit there is no collection.
-gc_hits = {}
-
-class GcCount(gdb.Breakpoint):
-    """Collections per process: the first argument of the collector entries is the `Process`,
-    whose address is its ctx's (`from_ctx`)."""
-    def stop(self):
-        try:
-            p = int(gdb.selected_frame().read_register("rdi")) & MASK
-            gc_hits[p] = gc_hits.get(p, 0) + 1
-        except Exception:
-            pass
-        return False
-
 LAYOUT = json.load(open(os.environ["PROBE_LAYOUT"])) if os.environ.get("PROBE_LAYOUT") else None
 FRAMES.LAYOUT = funcells.LAYOUT = LAYOUT
+
+def collections_of(ctx):
+    """How often the process was collected (`ProcHeap::gc_count`, `gc.rs` `install`): once the new spaces are in the
+    place of the old, be that at one go or in turns (`gc/steps.rs`). An entry that finds the heap too large to collect
+    there, and has the process go on in another young block, is none."""
+    return LAYOUT and rd64(ctx + LAYOUT["gc_count"]) or 0
+
 funcells.rd, funcells.rd64, funcells.where, funcells.decode, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, decode, CTXOFF, DEC_LIMIT
 
 heap_bounds = FRAMES.heap_bounds
@@ -845,7 +833,7 @@ def pending_exit_hex(ctx):
 
 
 def rtstate(ctx):
-    st = {"gc_hits": gc_hits.get(ctx, 0)}
+    st = {"gc_hits": collections_of(ctx)}
     if SIGNALS_ON[0]:
         st["signals"] = signals[gdb.selected_thread().num]
     if LAYOUT is not None and "gc_count" in LAYOUT:
@@ -929,14 +917,14 @@ class Ret(gdb.Breakpoint):
                         w = struct.unpack_from("<Q", ctx, CTXOFF[f])[0]
                         c5[f] = {"word": w, "fp": fingerprint(w, fp_word, fp_cache)}
                     s["c5"] = c5
-                    s["c5_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c5_gc", 0)
+                    s["c5_collected"] = collections_of(s["regs"]["r15"]) > pre.get("c5_gc", 0)
                     s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 sp_pre = s["regs"]["rsp"] - 8  # SP is 8 higher after the return
                 s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
                 if "c36" in pre:
                     s["c36"] = procroots.stale(pre["c36"], lists_of(s["regs"]["r15"], fp_word, fp_cache))
                 for c21 in [k for k in ("c21", "c10", "c36") if k in s]:
-                    s[c21 + "_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get(c21 + "_gc", 0)
+                    s[c21 + "_collected"] = collections_of(s["regs"]["r15"]) > pre.get(c21 + "_gc", 0)
                     s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
                 for c, cq in zip(pre.get("c10") or [], s.get("c10") or []):
                     ra = FRAMES.arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
@@ -953,7 +941,7 @@ class Ret(gdb.Breakpoint):
                     s["spec_blocks"] = spec_blocks.pop(s["regs"]["r15"], [])
                 if sym in FUN_ROWS and s["ctx"]:
                     s["fun_out"] = funcells.fun_out(sym, pre.get("fun_in", {}), s["regs"]["rax"], s["regs"]["r15"], s["ctx"],
-                                                    s["regs"]["r13"], gc_hits.get(s["regs"]["r15"], 0), LIT[0])
+                                                    s["regs"]["r13"], collections_of(s["regs"]["r15"]), LIT[0])
                 # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
                 s["xextra"] = xextra_state(s["regs"]["r15"])
                 if pre.get("xx") and s["ctx"]:
@@ -991,18 +979,18 @@ class Ret(gdb.Breakpoint):
                     s["rax_sym"] = where(s["regs"]["rax"])
                 if sym == "rt.Prim" and s["ctx"]:
                     if "bs_prim" in pre:
-                        s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
+                        s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, collections_of(s["regs"]["r15"]), pending_exit_hex(s["regs"]["r15"]))
                     else:
                         s["prim"] = excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)
-                        s["prim"]["gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                        s["prim"]["gc"] = collections_of(s["regs"]["r15"])
                 if sym in ("rt.BsStartMatch", "rt.BsMatch") and s["ctx"]:
-                    s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, pre["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
+                    s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, pre["regs"]["rsi"], rd, collections_of(s["regs"]["r15"]), pending_exit_hex(s["regs"]["r15"]))
                 if eid in FRAMES.c18_pre:
                     s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"])
                 if sym in NC_ROWS and pre.get("c28") is not None:
                     s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"])
                     s["c28_rehash"] = nc_rehash(pre["c28"])
-                    s["c28_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                    s["c28_gc"] = collections_of(s["regs"]["r15"])
                 OUT.write(json.dumps({"id": eid, "callee": sym, "ra": self.addr, "site": where(self.addr), "pre": pre, "post": s}) + "\n")
                 break
         return False
@@ -1169,7 +1157,7 @@ class Entry(gdb.Breakpoint):
                     s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"], fp_word, fp_cache)
         if self.callee in FUN_ROWS and s["ctx"]:
             s["fun_in"] = funcells.fun_in(self.callee, [s["regs"][r] for r in ("rsi", "rdx", "rcx")], s["regs"]["r15"], s["ctx"],
-                                          s["regs"]["r13"], gc_hits.get(s["regs"]["r15"], 0))
+                                          s["regs"]["r13"], collections_of(s["regs"]["r15"]))
             if self.callee == "rt.ApplyFun":
                 s["fun_in"]["args_dec"] = args_of(s["ctx"], s["regs"]["rdx"], s["regs"]["r15"])
         if self.callee == "rt.BifCmp":
@@ -1183,13 +1171,13 @@ class Entry(gdb.Breakpoint):
         if self.callee == "rt.Prim" and s["ctx"]:
             _op = prim_op(s["regs"]["rsi"])
             if _op in bsmatch.BS_OPS:
-                s["bs_prim"] = dict(bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"])),
+                s["bs_prim"] = dict(bsmatch.prim_side(s["ctx"], CTXOFF, collections_of(s["regs"]["r15"]), pending_exit_hex(s["regs"]["r15"])),
                                     op=_op, nargs=s["regs"]["rdx"])
             else:
-                s["prim"] = {"op": _op, "nargs": s["regs"]["rdx"], "gc": gc_hits.get(s["regs"]["r15"], 0),
+                s["prim"] = {"op": _op, "nargs": s["regs"]["rdx"], "gc": collections_of(s["regs"]["r15"]),
                              "at": excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)}
         if self.callee in ("rt.BsStartMatch", "rt.BsMatch") and s["ctx"]:
-            s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, s["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
+            s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, s["regs"]["rsi"], rd, collections_of(s["regs"]["r15"]), pending_exit_hex(s["regs"]["r15"]))
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
             s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))
@@ -1208,7 +1196,7 @@ class Entry(gdb.Breakpoint):
                     c5[f] = {"word": w, "fp": fingerprint(w, fp_word, fp_cache)}
                 s["c5"] = c5
                 s["c5_heap"] = heap_bounds(s["regs"]["r15"])
-                s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                s["c5_gc"] = collections_of(s["regs"]["r15"])
             sp0 = rsp
             walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
             s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
@@ -1216,7 +1204,7 @@ class Entry(gdb.Breakpoint):
             for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s), ("c36", True)) if has]:
                 # tagged-term slots are compared as terms; raw heap pointers and match bases counted
                 s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
-                s[c21 + "_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                s[c21 + "_gc"] = collections_of(s["regs"]["r15"])
         if any(p[2] == s["regs"]["r15"] and p[3] == rsp + 8 for p in pending.get(ra, [])):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
@@ -1224,7 +1212,7 @@ class Entry(gdb.Breakpoint):
             s["c18"] = FRAMES.c18_enter(eid, rsp, s["regs"]["r15"], walk)
         if self.callee in NC_ROWS:
             s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"]) if C28_ON else None
-            s["c28_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+            s["c28_gc"] = collections_of(s["regs"]["r15"])
         pending.setdefault(ra, []).append((eid, self.callee, s["regs"]["r15"], rsp + 8, s))
         return False
 
@@ -1367,14 +1355,6 @@ if LITAREAS is not None:
 _missing = [b.location for b in _entries if b.pending or not b.locations]
 if _missing:
     ERR.write("probe: entry symbols not found: %s\n" % ", ".join(_missing)); ERR.flush()
-# `beamrt::gc::collect_inner` must be found: without it no collection is ever seen and C10's
-# stale-root rule never fires (a probe error, run.sh exits 2)
-try:
-    _bp = GcCount("beamrt::gc::collect_inner", internal=True)
-    if _bp.pending or not _bp.locations:
-        ERR.write("C10: beamrt::gc::collect_inner not found (breakpoint pending)\n"); ERR.flush()
-except Exception as e:
-    ERR.write("C10: no breakpoint on beamrt::gc::collect_inner (%s)\n" % e); ERR.flush()
 SIGNAL_FUNS = []
 try:
     # by linkage name from the symbol table (the probed program has no debug info)

@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(call_nif_xregs(&mut p, &export(schedule_dirty, 1), 1), BLOCK);
         assert_eq!(p.yield_reason, Y_DIRTY);
         p.set_x(0, Eterm::NIL);
-        assert!(!crate::gc::collect_at_suspend(&mut p, true));
+        assert_eq!(crate::gc::collect_at_suspend(&mut p, true), crate::gc::Collected::Later);
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
                 assert_eq!(resume_nif_xregs(&mut p), BLOCK);
@@ -354,7 +354,7 @@ mod tests {
             }).join().unwrap()
         });
         assert_eq!(p.yield_reason, Y_DIRTY_DONE);
-        assert!(!crate::gc::collect_at_suspend(&mut p, true));
+        assert_eq!(crate::gc::collect_at_suspend(&mut p, true), crate::gc::Collected::Later);
         assert_ne!(resume_nif_xregs(&mut p), 0);
         assert_eq!(p.x(0).0, result);
         assert_eq!(p.x(0).tuple_elems()[0], original);

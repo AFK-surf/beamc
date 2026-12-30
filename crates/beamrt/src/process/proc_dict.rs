@@ -292,6 +292,19 @@ impl ProcDict {
         }
     }
 
+    /// [`Self::visit_roots`] in turns, `at` slots of which are behind: `visit` says whether to go
+    /// on; whether all have been visited.
+    pub(crate) fn visit_roots_from(&mut self, at: &mut usize, mut visit: impl FnMut(&mut Eterm, &mut Eterm) -> bool) -> bool {
+        while let Some(slot) = self.slots.get_mut(*at) {
+            *at += 1;
+            // Those of an empty slot are immediates.
+            if !visit(&mut slot.key, &mut slot.value) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(crate) fn allocated_bytes(&self) -> usize {
         core::mem::size_of_val(&*self.slots)
     }

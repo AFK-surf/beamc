@@ -1253,7 +1253,7 @@ fn a_wide_tuple_is_copied_in_turns() {
                         match answer {
                             Err(e) if e.is_trap() => {
                                 assert!(h.process().ctx.reds_left <= 0 && h.process().ctx.reds_left > -8);
-                                assert!(!crate::gc::collect_at_suspend(h.process(), true), "{name}");
+                                assert_eq!(crate::gc::collect_at_suspend(h.process(), true), crate::gc::Collected::Later, "{name}");
                                 (left, turns) = (1000, turns + 1);
                             }
                             answer => break answer.unwrap(),

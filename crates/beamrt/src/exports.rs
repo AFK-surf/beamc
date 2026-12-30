@@ -888,7 +888,7 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     let stress = false;
     if stress || p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
-        gc::collect(p, need, false);
+        gc::collect_or_make_room(p, need);
         if p.pending_exit.is_some() {
             return scheduler::exit_helper(p);
         }

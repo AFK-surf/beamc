@@ -1163,11 +1163,19 @@ impl Block {
 }
 
 impl Drop for Block {
+    #[inline]
     fn drop(&mut self) {
-        let words = self.words();
-        if words == 0 {
-            return;
+        if self.words() != 0 {
+            self.give_back();
         }
+    }
+}
+
+impl Block {
+    /// The end of a block that has memory.
+    #[inline(never)]
+    fn give_back(&mut self) {
+        let words = self.words();
         crate::account::block_drop(words * 8);
         // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
@@ -1590,6 +1598,65 @@ impl FragMso {
     }
 }
 
+impl FragMso {
+    pub(crate) fn pop(&mut self) -> Option<*mut u64> {
+        match self {
+            Self::Empty => None,
+            Self::One(a) => {
+                let last = *a;
+                *self = Self::Empty;
+                Some(last)
+            }
+            Self::Two([a, b]) => {
+                let last = *b;
+                *self = Self::One(*a);
+                Some(last)
+            }
+            Self::Many(v) => v.pop(),
+        }
+    }
+}
+
+/// A fragment on its way to a process: its off-heap references go over one at a time.
+pub(crate) struct FragAdoption {
+    frag: HeapFrag,
+    /// The chunk whose references are going over; null once all have.
+    at: *mut MbufHeader,
+    words: usize,
+    chunks: usize,
+}
+
+impl FragAdoption {
+    pub(crate) fn new(frag: HeapFrag) -> Self {
+        let at = if frag.tail.is_null() { frag.tail } else { unsafe { (*frag.tail).next } };
+        FragAdoption { frag, at, words: 0, chunks: 0 }
+    }
+
+    /// The next reference, whose owner is the caller from now on. `None` after each chunk, and
+    /// when [`Self::is_done`].
+    pub(crate) fn next(&mut self) -> Option<*mut u64> {
+        // SAFETY: `at` is null or a chunk of the fragment, which this owns.
+        let chunk = unsafe { self.at.as_mut() }?;
+        let object = chunk.mso.pop();
+        if object.is_none() {
+            drop(chunk.mso.take());
+            self.words += chunk.used_words as usize;
+            self.chunks += 1;
+            self.at = if self.at == self.frag.tail { core::ptr::null_mut() } else { chunk.next };
+        }
+        object
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        self.at.is_null()
+    }
+
+    /// The fragment, the words used in it and its chunks (of those passed so far).
+    pub(crate) fn into_parts(self) -> (HeapFrag, usize, usize) {
+        (self.frag, self.words, self.chunks)
+    }
+}
+
 /// A place in a [`HeapFrag`] that is still growing; see [`HeapFrag::take_new`].
 pub(crate) struct FragCursor {
     /// Null before the first chunk.
@@ -1707,6 +1774,37 @@ impl HeapFrag {
     #[inline]
     pub fn is_default(&self) -> bool {
         self.tail.is_null()
+    }
+
+    /// Whether attaching it to a process is little work: few chunks with few off-heap references.
+    #[inline]
+    pub(crate) fn is_quick(&self) -> bool {
+        // SAFETY: the tail is null or a chunk of this fragment.
+        unsafe { self.tail.as_ref() }.is_none_or(|tail| {
+            core::ptr::eq(tail.next, self.tail) && tail.mso.is_empty() || self.has_little_to_attach()
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn has_little_to_attach(&self) -> bool {
+        const MOST: usize = 64;
+        let mut left = MOST;
+        // SAFETY: the caller has seen that there is a chunk; the chunks are this fragment's.
+        unsafe {
+            let mut chunk = (*self.tail).next;
+            loop {
+                let weight = 1 + (*chunk).mso.as_slice().len();
+                if weight > left {
+                    return false;
+                }
+                left -= weight;
+                if chunk == self.tail {
+                    return true;
+                }
+                chunk = (*chunk).next;
+            }
+        }
     }
 
     /// Address ranges `[start, start+used)` of all chunks in FIFO allocation order.
@@ -2262,7 +2360,6 @@ fn return_step(most: usize) -> usize {
 /// The system allocators shrink a large allocation where it is (glibc and musl: `mremap`), and
 /// the account follows the allocation's size. Only what is left at the end, at most a step, may
 /// be moved or be freed as a whole.
-#[allow(dead_code)] // Its first users come with the commits after this one.
 pub(crate) fn release_vec_step<T>(vec: &mut Vec<T>, most: usize) -> Returned {
     assert!(vec.is_empty(), "a vec is given back with elements in it");
     let capacity = vec.capacity();
@@ -2288,6 +2385,14 @@ pub(crate) struct FragmentCleanup {
 unsafe impl Send for FragmentCleanup {}
 
 impl FragmentCleanup {
+    /// Gives back a block of a heap that nothing refers to any more, like the chunk of a fragment.
+    pub(crate) fn block(mut block: Block) -> Self {
+        if !block.is_mapping() || block.give_to_pool() {
+            block = Block::released();
+        }
+        Self { fragment: HeapFrag::new(), scan: core::ptr::null_mut(), chunk: Some(block) }
+    }
+
     pub(crate) fn new(fragment: HeapFrag) -> Self {
         let scan = if fragment.tail.is_null() {
             fragment.tail
@@ -3650,6 +3755,21 @@ unsafe fn copy_words_bulk(src: *const u64, dst: *mut u64, words: usize) {
 ///   non-overlapping.
 #[inline(always)]
 pub(crate) unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u64, n: usize) {
+    unsafe { copy_boxed_words_or(src, dst, header, n, || copy_words_bulk(src.add(1), dst.add(1), n - 1)) }
+}
+
+/// [`copy_boxed_words`] with `bulk` to see to all but the header of an object of more than 8 words.
+///
+/// # Safety
+/// As [`copy_boxed_words`].
+#[inline(always)]
+pub(crate) unsafe fn copy_boxed_words_or(
+    src: *const u64,
+    dst: *mut u64,
+    header: u64,
+    n: usize,
+    bulk: impl FnOnce(),
+) {
     debug_assert!(n >= 1);
     unsafe {
         *dst = header;
@@ -3682,7 +3802,7 @@ pub(crate) unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u6
                     *dst.add(7) = *src.add(7);
                 }
             }
-            _ => copy_words_bulk(src.add(1), dst.add(1), n - 1),
+            _ => bulk(),
         }
     }
 }
@@ -3731,11 +3851,27 @@ fn copy_shallow_unchecked<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
 /// # Safety
 /// The range must contain well-formed copied objects.
 #[inline(always)]
-pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
+pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(from: *mut u64, to: *mut u64, mut fix: F) {
+    unsafe {
+        scan_range_while(from, to, |child| {
+            fix(child);
+            true
+        })
+    };
+}
+
+/// [`scan_range_with`] until `fix` returns `false` for a child, or an object ends at `to` or past
+/// it; where the scan goes on. That may be in the middle of a tuple: what is left of it are terms,
+/// and read like those of cons cells. Any other object has few children, and is left at its end.
+///
+/// # Safety
+/// The range must contain well-formed copied objects, or start where a scan of them stopped.
+#[inline(always)]
+pub(crate) unsafe fn scan_range_while<F: FnMut(&mut u64) -> bool>(
     from: *mut u64,
     to: *mut u64,
     mut fix: F,
-) {
+) -> *mut u64 {
     let mut p = from;
     while p < to {
         let w = *p;
@@ -3746,26 +3882,37 @@ pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
                 let mut child = p.add(1);
                 let end = child.add(arity);
                 while child < end {
-                    fix(&mut *child);
+                    let go = fix(&mut *child);
                     child = child.add(1);
+                    if !go {
+                        return child;
+                    }
                 }
             } else {
                 let slots = boxed_child_words(w);
                 if !slots.is_empty() {
                     let mut child = p.add(1 + slots.start);
                     let end = p.add(1 + slots.end);
+                    let mut go = true;
                     while child < end {
-                        fix(&mut *child);
+                        go &= fix(&mut *child);
                         child = child.add(1);
+                    }
+                    if !go {
+                        return p.add(1 + arity);
                     }
                 }
             }
             p = p.add(1 + arity);
         } else {
-            fix(&mut *p);
+            let go = fix(&mut *p);
             p = p.add(1);
+            if !go {
+                break;
+            }
         }
     }
+    p
 }
 
 /// Dynamic-dispatch wrapper over [`scan_range_with`] for non-GC callers.
