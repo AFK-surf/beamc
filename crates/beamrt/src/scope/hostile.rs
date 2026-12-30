@@ -156,6 +156,10 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         "erlang:list_to_integer/2" => vec![h.list(&[small(52), small(50)]), small(10)],
         "erlang:binary_to_list/3" => vec![h.binary(b"42"), small(1), small(2)],
         "erlang:map_get/2" | "maps:get/2" => vec![small(1), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
+        "erts_internal:map_next/3" => {
+            let map = crate::map::from_pairs(h.process(), &[(small(1), small(2)), (small(2), small(3))]);
+            vec![small(0), map, atom("iterator")]
+        }
         "maps:update/3" => vec![small(1), small(3), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
         "erlang:monitor/2" => vec![atom("process"), h.pid()],
         "erlang:monitor/3" => vec![atom("process"), h.pid(), Eterm::NIL],
@@ -946,15 +950,20 @@ fn a_wide_tuple_is_copied_in_turns() {
 fn a_tuple_copied_in_part_goes_with_its_scope() {
     for (name, arguments) in COPIES {
         for room in [true, false] {
-            let begun = Arc::new(AtomicBool::new(false));
-            let tell = begun.clone();
+            // What the first turn of the copy came to.
+            let first = Arc::new(std::sync::OnceLock::new());
+            let tell = first.clone();
             owner(move |h| {
                 let entry = body(move |h| {
                     let tuple = h.tuple(&vec![Eterm::NIL; 32 * LARGE]);
                     let args = arguments(tuple, 0);
                     h.process().ctx.reds_left = 1;
-                    let begins = bif::call_entry(h.process(), builtin(name), &args);
-                    tell.store(begins.is_err_and(|e| e.is_trap()), Ordering::SeqCst);
+                    let came_to = match bif::call_entry(h.process(), builtin(name), &args) {
+                        Err(e) if e.is_trap() => "a part",
+                        Err(_) => "an error",
+                        Ok(_) => "all of it",
+                    };
+                    tell.set(came_to).unwrap();
                     loop {
                         h.yield_now();
                     }
@@ -962,14 +971,14 @@ fn a_tuple_copied_in_part_goes_with_its_scope() {
                 // The tuple is of 16 MB.
                 let (s, scope) = started(h, if room { 64 * MB } else { 24 * MB }, entry, Eterm::NIL);
                 if room {
-                    while !begun.load(Ordering::SeqCst) {
+                    while first.get().is_none() {
                         h.yield_now();
                     }
                     scope.island().stop();
                 }
                 let outcome = super::runner::tests::outcome(h, &s, &scope);
-                assert_eq!(outcome == "memory_exceeded", !room, "{name}: {outcome}");
-                assert_eq!(begun.load(Ordering::SeqCst), room, "{name}");
+                assert_eq!(outcome, if room { "{stopped,0}" } else { "memory_exceeded" }, "{name}");
+                assert_eq!(first.get(), room.then_some(&"a part"), "{name}");
                 assert_eq!(scope.account().used(), 0, "{name}");
             });
         }

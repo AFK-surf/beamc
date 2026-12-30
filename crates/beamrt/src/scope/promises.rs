@@ -154,10 +154,17 @@ fn holds(t: &Types, ty: Ty, term: Eterm) -> bool {
         n.bits & TUPLE != 0
             && n.tuples.iter().any(|shape| {
                 let mut link = term;
-                while shape.again && link.is_tuple() && one(shape, link) {
+                while link.is_tuple() && one(shape, link) {
+                    if !shape.again {
+                        return true;
+                    }
+                    // What may end a chain may look like a link of it.
                     link = link.tuple_elems()[shape.size as usize - 1];
+                    if holds(t, shape.elems[shape.elems.len() - 1], link) {
+                        return true;
+                    }
                 }
-                if link == term { one(shape, term) } else { holds(t, shape.elems[shape.elems.len() - 1], link) }
+                false
             })
     } else if term.is_map() {
         let mut entries = crate::map::entries(term).into_iter().take(MOST_ELEMENTS);
@@ -190,4 +197,24 @@ fn a_broken_promise_is_noticed() {
     assert!(broken("erlang", "tl", &[cell], one));
     assert!(!broken("erlang", "tl", &[cell], Eterm::NIL));
     assert!(broken("erlang", "integer_to_list", &[one], Eterm::NIL));
+}
+
+#[test]
+fn a_chain_ends_where_it_may() {
+    let mut p = crate::process::Process::new(1, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
+    let mut t = Types::new();
+    let (int, atom, nil) = (t.kinds(INT), t.kinds(ATOM), t.kinds(NIL));
+    let end = t.tuple(vec![int, atom, nil]);
+    let chain = t.chain(vec![int, atom, end]);
+    let link = |p: &mut _, last| crate::heap::make_tuple(p, &[Eterm::small(1), crate::atom!("true"), last]);
+    let only_end = link(&mut p, Eterm::NIL);
+    assert!(!holds(&t, chain, only_end));
+    let mut long = only_end;
+    for _ in 0..3 {
+        long = link(&mut p, long);
+        assert!(holds(&t, chain, long), "{long}");
+    }
+    let other = link(&mut p, Eterm::small(1));
+    let other = link(&mut p, other);
+    assert!(!holds(&t, chain, other));
 }

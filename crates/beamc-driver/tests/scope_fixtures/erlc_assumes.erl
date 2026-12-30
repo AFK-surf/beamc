@@ -1,18 +1,11 @@
 -module(erlc_assumes).
--compile([nowarn_unused_vars]).
-%% One function for each function of `beam_call_types` whose answer has parts erlc knows the types
-%% of: each takes such an answer apart, and erlc leaves out the tests that it is what it is.
--export([append/2, subtract/2, foldl/2, foldr/2, droplast/2, dropwhile/3, duplicate/2, filter/3,
-         map/2, reverse/2, sort/2, takewhile/3, usort/2, zip/2, zipwith/2, mapfoldl/2, mapfoldr/2,
-         partition/3, search/2, splitwith/3, unzip/2, keyfind/2, m_filter/3, m_find/2, m_fold/2,
-         m_from_keys/2, m_from_list/2, m_get2/2, m_get3/2, m_keys/2, m_map/2, m_merge/2, m_put/2,
-         m_remove/2, m_take/2, m_to_list/2, m_update_with/2, m_values/2, m_with/3, m_without/3,
-         map_some/2, foldl_some/2, foldr_some/2, zip_some/2, zip_some_right/2, zipwith_some/2,
-         zipwith_some_right/2, mapfoldl_some/2, mapfoldr_some/2, m_iterator/1,
-         all/2, any/2, append1/1, flatten/1, prefix/2, suffix/2]).
+%% A function for everything erlc assumes of the functions of `lists` and `maps`
+%% (`erlc_assumes.txt`): each takes an answer apart, and erlc leaves out the tests that it is what
+%% it is.
+-compile([export_all, nowarn_export_all, nowarn_unused_vars]).
 
-append(X, Y) -> one_append(lists:append([{X, 1}], [{Y, 2}])).
-one_append([{A, _} | _]) -> A.
+append(X, Y) -> [{A, _} | _] = lists:append(case Y of [] -> [{X, 1}]; _ -> [{X, 1}, {Y, 2}] end, [{Y, 3}]), A.
+append_end(X, L) -> [{A, _} | _] = lists:append(L, [{X, 1}]), A.
 subtract(X, Y) -> case lists:subtract([{X, 1}, {Y, 2}], [Y]) of [{A, _} | _] -> A; [] -> no end.
 foldl(X, L) -> {A, _} = lists:foldl(fun(E, _) -> {E, 1} end, {X, 0}, L), A.
 foldr(X, L) -> {A, _} = lists:foldr(fun(E, _) -> {E, 1} end, {X, 0}, L), A.
@@ -69,7 +62,7 @@ mapfoldr_some(X, Y) -> {[{A, _} | _], {B, _}} = lists:mapfoldr(fun(E, _) -> {{E,
 %% Of an iterator erlc knows nothing, and tests what it gets.
 m_iterator(M) -> [{K, V} || K := {V, _} <- maps:map(fun(_, V) -> {V, 1} end, maps:iterator(M))].
 
-%% Of these erlc knows no more than that it is a boolean, or a list.
+%% Of these erlc knows that they return a boolean or a list, and of `append/1` nothing.
 all(F, L) -> case lists:all(F, L) of true -> yes; false -> no end.
 any(F, L) -> case lists:any(F, L) of true -> yes; false -> no end.
 append1(L) -> case lists:append(L) of [] -> no; [A | _] -> A end.
