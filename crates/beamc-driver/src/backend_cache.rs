@@ -48,15 +48,17 @@ use beamc_core::mach::{
     RegAllocSource, SwitchTableKind, SwitchValKind, SymRef,
 };
 use beamc_core::ssa::{
-    BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordName, RecordRef, RecordScope,
-    SsaFunction, SsaInstr, SsaProgram, SsaTerm, TypeTest, ValType,
+    CallConv, FuncId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValType,
 };
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
 use beamc_core::{CompileError, Target};
 
 use crate::cas::{CacheKey, Cas, Pack, Sha256};
 use crate::pipeline::{par_map, Timings};
-use crate::v3_cache::Enc;
+use crate::v3_cache::{
+    backend_to_v3_prim_tag, decode_prim, encode_prim, v3_to_backend_prim_tag, Enc, PrimWireDec,
+    PrimWireEnc,
+};
 
 /// Bump when the key derivation or the entry codec changes.
 pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v20";
@@ -557,525 +559,36 @@ impl<'a> R<'a> {
     }
 }
 
-fn put_type_test(w: &mut W, t: TypeTest) {
-    w.u8(match t {
-        TypeTest::Integer => 0,
-        TypeTest::Float => 1,
-        TypeTest::Number => 2,
-        TypeTest::Atom => 3,
-        TypeTest::Pid => 4,
-        TypeTest::Reference => 5,
-        TypeTest::Port => 6,
-        TypeTest::Nil => 7,
-        TypeTest::Binary => 8,
-        TypeTest::Bitstring => 9,
-        TypeTest::List => 10,
-        TypeTest::NonEmptyList => 11,
-        TypeTest::Tuple => 12,
-        TypeTest::Map => 13,
-        TypeTest::Function => 14,
-        TypeTest::Boolean => 15,
-        TypeTest::AnyNativeRecord => 16,
-    });
+impl PrimWireEnc for W {
+    fn enc_u8(&mut self, v: u8) { self.u8(v); }
+    fn enc_u32(&mut self, v: u32) { self.u32(v); }
+    fn enc_u64(&mut self, v: u64) { self.u64(v); }
+    fn enc_bool(&mut self, v: bool) { self.bool(v); }
+    fn enc_len(&mut self, n: usize) { self.u32(n as u32); }
+    fn enc_bytes(&mut self, b: &[u8]) { self.bytes(b); }
+    fn enc_u32s(&mut self, v: &[u32]) { self.u32s(v); }
+    fn enc_atom(&mut self, a: u32) { self.u32(a); }
+    fn enc_atoms_list(&mut self, v: &[u32]) { self.u32s(v); }
+    fn enc_prim_tag(&mut self, v3_tag: u8) { self.u8(v3_to_backend_prim_tag(v3_tag)); }
 }
 
-fn get_type_test(r: &mut R) -> Option<TypeTest> {
-    Some(match r.u8()? {
-        0 => TypeTest::Integer,
-        1 => TypeTest::Float,
-        2 => TypeTest::Number,
-        3 => TypeTest::Atom,
-        4 => TypeTest::Pid,
-        5 => TypeTest::Reference,
-        6 => TypeTest::Port,
-        7 => TypeTest::Nil,
-        8 => TypeTest::Binary,
-        9 => TypeTest::Bitstring,
-        10 => TypeTest::List,
-        11 => TypeTest::NonEmptyList,
-        12 => TypeTest::Tuple,
-        13 => TypeTest::Map,
-        14 => TypeTest::Function,
-        15 => TypeTest::Boolean,
-        16 => TypeTest::AnyNativeRecord,
-        _ => return None,
-    })
-}
-
-fn put_cmp(w: &mut W, c: CmpOp) {
-    w.u8(match c {
-        CmpOp::EqExact => 0,
-        CmpOp::NeExact => 1,
-        CmpOp::Eq => 2,
-        CmpOp::Ne => 3,
-        CmpOp::Lt => 4,
-        CmpOp::Ge => 5,
-    });
-}
-
-fn get_cmp(r: &mut R) -> Option<CmpOp> {
-    Some(match r.u8()? {
-        0 => CmpOp::EqExact,
-        1 => CmpOp::NeExact,
-        2 => CmpOp::Eq,
-        3 => CmpOp::Ne,
-        4 => CmpOp::Lt,
-        5 => CmpOp::Ge,
-        _ => return None,
-    })
-}
-
-fn put_float_op(w: &mut W, o: FloatOp) {
-    w.u8(match o {
-        FloatOp::Add => 0,
-        FloatOp::Sub => 1,
-        FloatOp::Mul => 2,
-        FloatOp::Div => 3,
-        FloatOp::Neg => 4,
-        FloatOp::Sqrt => 5,
-    });
-}
-
-fn get_float_op(r: &mut R) -> Option<FloatOp> {
-    Some(match r.u8()? {
-        0 => FloatOp::Add,
-        1 => FloatOp::Sub,
-        2 => FloatOp::Mul,
-        3 => FloatOp::Div,
-        4 => FloatOp::Neg,
-        5 => FloatOp::Sqrt,
-        _ => return None,
-    })
-}
-
-fn put_bs_kind(w: &mut W, k: BsKind) {
-    w.u8(match k {
-        BsKind::Integer => 0,
-        BsKind::Float => 1,
-        BsKind::Binary => 2,
-        BsKind::Utf8 => 3,
-        BsKind::Utf16 => 4,
-        BsKind::Utf32 => 5,
-        BsKind::String => 6,
-        BsKind::Append => 7,
-        BsKind::PrivateAppend => 8,
-    });
-}
-
-fn get_bs_kind(r: &mut R) -> Option<BsKind> {
-    Some(match r.u8()? {
-        0 => BsKind::Integer,
-        1 => BsKind::Float,
-        2 => BsKind::Binary,
-        3 => BsKind::Utf8,
-        4 => BsKind::Utf16,
-        5 => BsKind::Utf32,
-        6 => BsKind::String,
-        7 => BsKind::Append,
-        8 => BsKind::PrivateAppend,
-        _ => return None,
-    })
-}
-
-fn put_record_name(w: &mut W, r: &RecordName) {
-    w.u32(r.mod_atom);
-    w.u32(r.name_atom);
-}
-
-fn get_record_name(r: &mut R) -> Option<RecordName> {
-    Some(RecordName {
-        mod_atom: r.u32()?,
-        name_atom: r.u32()?,
-    })
-}
-
-fn put_record_ref(w: &mut W, r: &RecordRef) {
-    match r {
-        RecordRef::Any => w.u8(0),
-        RecordRef::Local(x) => {
-            w.u8(1);
-            put_record_name(w, x);
-        }
-        RecordRef::External(x) => {
-            w.u8(2);
-            put_record_name(w, x);
-        }
-    }
-}
-
-fn get_record_ref(r: &mut R) -> Option<RecordRef> {
-    match r.u8()? {
-        0 => Some(RecordRef::Any),
-        1 => Some(RecordRef::Local(get_record_name(r)?)),
-        2 => Some(RecordRef::External(get_record_name(r)?)),
-        _ => None,
-    }
-}
-
-fn put_record_scope(w: &mut W, s: &RecordScope) {
-    match s {
-        RecordScope::External => w.u8(0),
-        RecordScope::Module { mod_atom } => {
-            w.u8(1);
-            w.u32(*mod_atom);
-        }
-    }
-}
-
-fn get_record_scope(r: &mut R) -> Option<RecordScope> {
-    match r.u8()? {
-        0 => Some(RecordScope::External),
-        1 => Some(RecordScope::Module {
-            mod_atom: r.u32()?,
-        }),
-        _ => None,
-    }
+impl<'a> PrimWireDec for R<'a> {
+    fn dec_u8(&mut self) -> Option<u8> { self.u8() }
+    fn dec_u32(&mut self) -> Option<u32> { self.u32() }
+    fn dec_u64(&mut self) -> Option<u64> { self.u64() }
+    fn dec_bool(&mut self) -> Option<bool> { self.bool() }
+    fn dec_len(&mut self) -> Option<usize> { self.len() }
+    fn dec_bytes(&mut self) -> Option<Vec<u8>> { self.bytes() }
+    fn dec_u32s(&mut self) -> Option<Vec<u32>> { self.u32s() }
+    fn dec_prim_tag(&mut self) -> Option<u8> { Some(backend_to_v3_prim_tag(self.u8()?)) }
 }
 
 fn put_prim(w: &mut W, p: &PrimOp) {
-    match p {
-        PrimOp::TypeTest(t) => {
-            w.u8(0);
-            put_type_test(w, *t);
-        }
-        PrimOp::IsFunctionArity => w.u8(1),
-        PrimOp::TestArity(n) => {
-            w.u8(2);
-            w.u32(*n);
-        }
-        PrimOp::IsTaggedTuple { arity, tag_atom } => {
-            w.u8(3);
-            w.u32(*arity);
-            w.u32(*tag_atom);
-        }
-        PrimOp::IsNativeRecord(r) => {
-            w.u8(4);
-            put_record_name(w, r);
-        }
-        PrimOp::IsRecordAccessible(s) => {
-            w.u8(5);
-            put_record_scope(w, s);
-        }
-        PrimOp::Cmp(c) => {
-            w.u8(6);
-            put_cmp(w, *c);
-        }
-        PrimOp::HasMapFields => w.u8(7),
-        PrimOp::TupleSetElement { idx } => {
-            w.u8(8);
-            w.u32(*idx);
-        }
-        PrimOp::UpdateRecord {
-            size,
-            idxs,
-            inplace,
-        } => {
-            w.u8(9);
-            w.u32(*size);
-            w.u32s(idxs);
-            w.bool(*inplace);
-        }
-        PrimOp::MapGetElements => w.u8(10),
-        PrimOp::MapPutAssoc => w.u8(11),
-        PrimOp::MapPutExact => w.u8(12),
-        PrimOp::PutRecord {
-            record,
-            create,
-            keys,
-        } => {
-            w.u8(13);
-            put_record_ref(w, record);
-            w.bool(*create);
-            w.u32s(keys);
-        }
-        PrimOp::GetRecordElements { keys } => {
-            w.u8(14);
-            w.u32s(keys);
-        }
-        PrimOp::GetRecordField { record, field } => {
-            w.u8(15);
-            put_record_ref(w, record);
-            w.u32(*field);
-        }
-        PrimOp::GetException => w.u8(16),
-        PrimOp::CatchValue => w.u8(17),
-        PrimOp::BuildStacktrace => w.u8(18),
-        PrimOp::RawRaise => w.u8(19),
-        PrimOp::ReRaise => w.u8(20),
-        PrimOp::Raise { class } => {
-            w.u8(21);
-            w.u64(*class);
-        }
-        PrimOp::FloatFromTerm => w.u8(22),
-        PrimOp::FloatUnbox => w.u8(23),
-        PrimOp::FloatBox => w.u8(24),
-        PrimOp::FloatArith(o) => {
-            w.u8(25);
-            put_float_op(w, *o);
-        }
-        PrimOp::FloatArithUnchecked(o) => {
-            w.u8(51);
-            put_float_op(w, *o);
-        }
-        PrimOp::FloatCmp(c) => {
-            w.u8(49);
-            put_cmp(w, *c);
-        }
-        PrimOp::FloatTrunc { mod_atom, fun_atom } => {
-            w.u8(50);
-            w.u32(*mod_atom);
-            w.u32(*fun_atom);
-        }
-        PrimOp::CheckTimeout => w.u8(26),
-        PrimOp::RecvNext => w.u8(27),
-        PrimOp::RecvTimeout => w.u8(28),
-        PrimOp::RecvMarkerReserve => w.u8(29),
-        PrimOp::RecvMarkerBind => w.u8(30),
-        PrimOp::RecvMarkerUse => w.u8(31),
-        PrimOp::RecvMarkerClear => w.u8(32),
-        PrimOp::BsStartMatch => w.u8(33),
-        PrimOp::BsGetPosition => w.u8(34),
-        PrimOp::BsSetPosition => w.u8(35),
-        PrimOp::BsGetTail => w.u8(36),
-        PrimOp::BsTestTail { bits } => {
-            w.u8(37);
-            w.u64(*bits);
-        }
-        PrimOp::BsTestUnit { unit } => {
-            w.u8(38);
-            w.u32(*unit);
-        }
-        PrimOp::BsEnsureAtLeast { bits, unit } => {
-            w.u8(39);
-            w.u64(*bits);
-            w.u32(*unit);
-        }
-        PrimOp::BsEnsureExactly { bits } => {
-            w.u8(40);
-            w.u64(*bits);
-        }
-        PrimOp::BsMatchString { bits, bytes } => {
-            w.u8(41);
-            w.u64(*bits);
-            w.bytes(bytes);
-        }
-        PrimOp::BsEqual { bits, value } => {
-            w.u8(42);
-            w.u32(*bits);
-            w.u64(*value);
-        }
-        PrimOp::BsGet { kind, unit, flags } => {
-            w.u8(43);
-            put_bs_kind(w, *kind);
-            w.u32(*unit);
-            w.u32(*flags);
-        }
-        PrimOp::BsSkip { kind, unit, flags } => {
-            w.u8(44);
-            put_bs_kind(w, *kind);
-            w.u32(*unit);
-            w.u32(*flags);
-        }
-        PrimOp::BsInitWritable => w.u8(45),
-        PrimOp::BsCreateBin { unit, segments } => {
-            w.u8(46);
-            w.u32(*unit);
-            w.u32(segments.len() as u32);
-            for s in segments {
-                let BsSegment {
-                    kind,
-                    unit,
-                    flags,
-                    bytes,
-                } = s;
-                put_bs_kind(w, *kind);
-                w.u32(*unit);
-                w.u32(*flags);
-                w.bytes(bytes);
-            }
-        }
-        PrimOp::NifStart => w.u8(47),
-        PrimOp::Bif {
-            bif,
-            mod_atom,
-            fun_atom,
-        } => {
-            w.u8(48);
-            w.u8(match bif {
-                InlineBif::Element => 0,
-                InlineBif::TupleSize => 1,
-                InlineBif::Hd => 2,
-                InlineBif::Tl => 3,
-                InlineBif::ByteSize => 4,
-                InlineBif::BitSize => 5,
-                InlineBif::MathSqrt => 6,
-                InlineBif::Trunc => 7,
-                InlineBif::Rem => 8,
-                InlineBif::Div => 9,
-                InlineBif::Band => 10,
-                InlineBif::Bor => 11,
-                InlineBif::Bxor => 12,
-                InlineBif::Bsl => 13,
-                InlineBif::Bsr => 14,
-                InlineBif::Bnot => 15,
-            });
-            w.u32(*mod_atom);
-            w.u32(*fun_atom);
-        }
-        PrimOp::IntBitOp(bop) => {
-            w.u8(52);
-            match bop {
-                beamc_core::ssa::IntBitOp::Band => w.u8(0),
-                beamc_core::ssa::IntBitOp::Bor => w.u8(1),
-                beamc_core::ssa::IntBitOp::Bxor => w.u8(2),
-                beamc_core::ssa::IntBitOp::Bnot => w.u8(3),
-                beamc_core::ssa::IntBitOp::Shl(k) => {
-                    w.u8(4);
-                    w.u8(*k);
-                }
-                beamc_core::ssa::IntBitOp::Sar(k) => {
-                    w.u8(5);
-                    w.u8(*k);
-                }
-            }
-        }
-    }
+    encode_prim(w, p);
 }
 
 fn get_prim(r: &mut R) -> Option<PrimOp> {
-    Some(match r.u8()? {
-        0 => PrimOp::TypeTest(get_type_test(r)?),
-        1 => PrimOp::IsFunctionArity,
-        2 => PrimOp::TestArity(r.u32()?),
-        3 => PrimOp::IsTaggedTuple {
-            arity: r.u32()?,
-            tag_atom: r.u32()?,
-        },
-        4 => PrimOp::IsNativeRecord(get_record_name(r)?),
-        5 => PrimOp::IsRecordAccessible(get_record_scope(r)?),
-        6 => PrimOp::Cmp(get_cmp(r)?),
-        7 => PrimOp::HasMapFields,
-        8 => PrimOp::TupleSetElement { idx: r.u32()? },
-        9 => PrimOp::UpdateRecord {
-            size: r.u32()?,
-            idxs: r.u32s()?,
-            inplace: r.bool()?,
-        },
-        10 => PrimOp::MapGetElements,
-        11 => PrimOp::MapPutAssoc,
-        12 => PrimOp::MapPutExact,
-        13 => PrimOp::PutRecord {
-            record: get_record_ref(r)?,
-            create: r.bool()?,
-            keys: r.u32s()?,
-        },
-        14 => PrimOp::GetRecordElements { keys: r.u32s()? },
-        15 => PrimOp::GetRecordField {
-            record: get_record_ref(r)?,
-            field: r.u32()?,
-        },
-        16 => PrimOp::GetException,
-        17 => PrimOp::CatchValue,
-        18 => PrimOp::BuildStacktrace,
-        19 => PrimOp::RawRaise,
-        20 => PrimOp::ReRaise,
-        21 => PrimOp::Raise { class: r.u64()? },
-        22 => PrimOp::FloatFromTerm,
-        23 => PrimOp::FloatUnbox,
-        24 => PrimOp::FloatBox,
-        25 => PrimOp::FloatArith(get_float_op(r)?),
-        51 => PrimOp::FloatArithUnchecked(get_float_op(r)?),
-        26 => PrimOp::CheckTimeout,
-        27 => PrimOp::RecvNext,
-        28 => PrimOp::RecvTimeout,
-        29 => PrimOp::RecvMarkerReserve,
-        30 => PrimOp::RecvMarkerBind,
-        31 => PrimOp::RecvMarkerUse,
-        32 => PrimOp::RecvMarkerClear,
-        33 => PrimOp::BsStartMatch,
-        34 => PrimOp::BsGetPosition,
-        35 => PrimOp::BsSetPosition,
-        36 => PrimOp::BsGetTail,
-        37 => PrimOp::BsTestTail { bits: r.u64()? },
-        38 => PrimOp::BsTestUnit { unit: r.u32()? },
-        39 => PrimOp::BsEnsureAtLeast {
-            bits: r.u64()?,
-            unit: r.u32()?,
-        },
-        40 => PrimOp::BsEnsureExactly { bits: r.u64()? },
-        41 => PrimOp::BsMatchString {
-            bits: r.u64()?,
-            bytes: r.bytes()?,
-        },
-        42 => PrimOp::BsEqual {
-            bits: r.u32()?,
-            value: r.u64()?,
-        },
-        43 => PrimOp::BsGet {
-            kind: get_bs_kind(r)?,
-            unit: r.u32()?,
-            flags: r.u32()?,
-        },
-        44 => PrimOp::BsSkip {
-            kind: get_bs_kind(r)?,
-            unit: r.u32()?,
-            flags: r.u32()?,
-        },
-        45 => PrimOp::BsInitWritable,
-        46 => {
-            let unit = r.u32()?;
-            let n = r.len()?;
-            let mut segments = Vec::with_capacity(n);
-            for _ in 0..n {
-                segments.push(BsSegment {
-                    kind: get_bs_kind(r)?,
-                    unit: r.u32()?,
-                    flags: r.u32()?,
-                    bytes: r.bytes()?,
-                });
-            }
-            PrimOp::BsCreateBin { unit, segments }
-        }
-        47 => PrimOp::NifStart,
-        49 => PrimOp::FloatCmp(get_cmp(r)?),
-        50 => PrimOp::FloatTrunc {
-            mod_atom: r.u32()?,
-            fun_atom: r.u32()?,
-        },
-        48 => PrimOp::Bif {
-            bif: match r.u8()? {
-                0 => InlineBif::Element,
-                1 => InlineBif::TupleSize,
-                2 => InlineBif::Hd,
-                3 => InlineBif::Tl,
-                4 => InlineBif::ByteSize,
-                5 => InlineBif::BitSize,
-                6 => InlineBif::MathSqrt,
-                7 => InlineBif::Trunc,
-                8 => InlineBif::Rem,
-                9 => InlineBif::Div,
-                10 => InlineBif::Band,
-                11 => InlineBif::Bor,
-                12 => InlineBif::Bxor,
-                13 => InlineBif::Bsl,
-                14 => InlineBif::Bsr,
-                15 => InlineBif::Bnot,
-                _ => return None,
-            },
-            mod_atom: r.u32()?,
-            fun_atom: r.u32()?,
-        },
-        52 => PrimOp::IntBitOp(match r.u8()? {
-            0 => beamc_core::ssa::IntBitOp::Band,
-            1 => beamc_core::ssa::IntBitOp::Bor,
-            2 => beamc_core::ssa::IntBitOp::Bxor,
-            3 => beamc_core::ssa::IntBitOp::Bnot,
-            4 => beamc_core::ssa::IntBitOp::Shl(r.u8()?),
-            5 => beamc_core::ssa::IntBitOp::Sar(r.u8()?),
-            _ => return None,
-        }),
-        _ => return None,
-    })
+    decode_prim(r)
 }
 
 fn put_reloc_kind(w: &mut W, k: RelocKind) {
@@ -2186,6 +1699,9 @@ fn ensure_lowered(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamc_core::ssa::{
+        BsKind, BsSegment, CmpOp, FloatOp, InlineBif, RecordName, RecordRef, TypeTest,
+    };
     use beamc_core::ssa::{BlockId, SsaBlock, ValId};
 
     #[test]
@@ -2459,5 +1975,33 @@ mod tests {
         let mut longer = b.clone();
         longer.push(0);
         assert!(decode_entry(&longer).is_none());
+    }
+
+    #[test]
+    fn backend_prim_codec_preserves_version_tags_and_roundtrips() {
+        let mut w = W::default();
+        put_prim(&mut w, &PrimOp::CheckTimeout);
+        put_prim(&mut w, &PrimOp::NifStart);
+        put_prim(&mut w, &PrimOp::Bif { bif: InlineBif::Element, mod_atom: 1, fun_atom: 2 });
+        put_prim(&mut w, &PrimOp::FloatCmp(CmpOp::Lt));
+        put_prim(&mut w, &PrimOp::FloatTrunc { mod_atom: 3, fun_atom: 4 });
+        assert_eq!(w.0[0], 26); // CheckTimeout in backend_cache
+        assert_eq!(w.0[1], 47); // NifStart in backend_cache
+        assert_eq!(w.0[2], 48); // Bif in backend_cache
+        assert_eq!(w.0[12], 49); // FloatCmp in backend_cache
+        assert_eq!(w.0[14], 50); // FloatTrunc in backend_cache
+        let mut r = R { b: &w.0, at: 0 };
+        assert_eq!(get_prim(&mut r), Some(PrimOp::CheckTimeout));
+        assert_eq!(get_prim(&mut r), Some(PrimOp::NifStart));
+        assert_eq!(
+            get_prim(&mut r),
+            Some(PrimOp::Bif { bif: InlineBif::Element, mod_atom: 1, fun_atom: 2 })
+        );
+        assert_eq!(get_prim(&mut r), Some(PrimOp::FloatCmp(CmpOp::Lt)));
+        assert_eq!(
+            get_prim(&mut r),
+            Some(PrimOp::FloatTrunc { mod_atom: 3, fun_atom: 4 })
+        );
+        assert_eq!(r.at, w.0.len());
     }
 }

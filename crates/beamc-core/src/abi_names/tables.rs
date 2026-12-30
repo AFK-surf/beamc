@@ -49,6 +49,14 @@ pub const PROGRAM_DESC_FLAG_CERTIFIED: u64 = 1 << 52;
 pub const PROGRAM_DESC_FLAG_MASK: u64 =
     super::PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE | PROGRAM_DESC_FLAG_CERTIFIED;
 pub const BUNDLE_VERSION: u32 = 3;
+/// Linker symbol of the [`BundleDesc`] block.
+pub const BUNDLE_SYMBOL: &str = "beamc_bundle";
+/// Linker symbol of the bundle's read-only data payload.
+pub const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
+/// Linker symbol of the read-only literal area in `.rodata`.
+pub const PURE_LITERALS_SYMBOL: &str = "beamc_pure_literals";
+/// Linker symbol of the unpacked literal storage in `.bss`.
+pub const LITERAL_STORAGE_SYMBOL: &str = "beamc_literal_storage";
 /// The one virtual root of everything a bundle embeds, laid out like an OTP release
 /// (`lib/<app>/{ebin,priv}`, `releases/`).
 pub const BUNDLE_ROOT: &str = "/__beamrt__";
@@ -68,6 +76,82 @@ table_record!(BundleDesc, 88, {
     islands: u64 = 72,
     islands_len: u64 = 80,
 });
+
+/// Byte offsets of each record array inside a [`BUNDLE_SYMBOL`] block, following [`BundleDesc`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleLayout {
+    pub static_nifs_at: usize,
+    pub static_nifs_len: usize,
+    pub apps_at: usize,
+    pub apps_len: usize,
+    pub files_at: usize,
+    pub files_len: usize,
+    pub boot_args_at: usize,
+    pub boot_args_len: usize,
+    pub islands_at: usize,
+    pub islands_len: usize,
+    pub end: usize,
+}
+
+impl BundleLayout {
+    pub const fn new(
+        static_nifs: usize,
+        apps: usize,
+        files: usize,
+        boot_args: usize,
+        islands: usize,
+    ) -> Self {
+        let static_nifs_at = size_of::<BundleDesc>();
+        let apps_at = static_nifs_at + static_nifs * size_of::<StaticNifEntry>();
+        let files_at = apps_at + apps * size_of::<EmbeddedAppEntry>();
+        let boot_args_at = files_at + files * size_of::<EmbeddedFileEntry>();
+        let islands_at = boot_args_at + boot_args * size_of::<BootArgEntry>();
+        let end = islands_at + islands * size_of::<IslandEntry>();
+        Self {
+            static_nifs_at,
+            static_nifs_len: static_nifs,
+            apps_at,
+            apps_len: apps,
+            files_at,
+            files_len: files,
+            boot_args_at,
+            boot_args_len: boot_args,
+            islands_at,
+            islands_len: islands,
+            end,
+        }
+    }
+
+    /// Header with zeroed pointer fields (the caller relocates each non-empty array).
+    pub const fn header(&self) -> BundleDesc {
+        BundleDesc {
+            version: BUNDLE_VERSION,
+            flags: 0,
+            static_nifs: 0,
+            static_nifs_len: self.static_nifs_len as u64,
+            apps: 0,
+            apps_len: self.apps_len as u64,
+            files: 0,
+            files_len: self.files_len as u64,
+            boot_args: 0,
+            boot_args_len: self.boot_args_len as u64,
+            islands: 0,
+            islands_len: self.islands_len as u64,
+        }
+    }
+
+    /// `(BundleDesc field offset, array offset inside beamc_bundle, element count)` for
+    /// each record array in wire order.
+    pub const fn sections(&self) -> [(usize, usize, usize); 5] {
+        [
+            (offset_of!(BundleDesc, static_nifs), self.static_nifs_at, self.static_nifs_len),
+            (offset_of!(BundleDesc, apps), self.apps_at, self.apps_len),
+            (offset_of!(BundleDesc, files), self.files_at, self.files_len),
+            (offset_of!(BundleDesc, boot_args), self.boot_args_at, self.boot_args_len),
+            (offset_of!(BundleDesc, islands), self.islands_at, self.islands_len),
+        ]
+    }
+}
 
 // A module that only the processes of a scope of its Island run, by its atom; `island` is not 0.
 // The records are sorted. Every other module of the program is the Mainland's.

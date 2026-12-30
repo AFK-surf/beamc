@@ -788,6 +788,239 @@ pub enum PrimOp {
     NifStart,
 }
 
+macro_rules! define_enum_codes {
+    ($ty:ident, $to_fn:ident, $from_fn:ident, { $($variant:ident => $code:literal),+ $(,)? }) => {
+        pub const fn $to_fn(v: $ty) -> u32 {
+            match v {
+                $($ty::$variant => $code,)+
+            }
+        }
+
+        pub const fn $from_fn(code: u32) -> Option<$ty> {
+            match code {
+                $($code => Some($ty::$variant),)+
+                _ => None,
+            }
+        }
+    };
+    ($ty:ident, $to_fn:ident, $from_fn:ident, consts { $($cname:ident: $variant:ident => $code:literal),+ $(,)? }) => {
+        $(pub const $cname: u32 = $code;)+
+
+        pub const fn $to_fn(v: $ty) -> u32 {
+            match v {
+                $($ty::$variant => $cname,)+
+            }
+        }
+
+        pub const fn $from_fn(code: u32) -> Option<$ty> {
+            match code {
+                $($cname => Some($ty::$variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+// Canonical wire codes (`0..=16`) for `TypeTest`.
+define_enum_codes!(TypeTest, type_test_code, type_test_from_code, {
+    Integer => 0,
+    Float => 1,
+    Number => 2,
+    Atom => 3,
+    Pid => 4,
+    Reference => 5,
+    Port => 6,
+    Nil => 7,
+    Binary => 8,
+    Bitstring => 9,
+    List => 10,
+    NonEmptyList => 11,
+    Tuple => 12,
+    Map => 13,
+    Function => 14,
+    Boolean => 15,
+    AnyNativeRecord => 16,
+});
+
+// Canonical wire codes (`0..=8`) for `BsKind`.
+define_enum_codes!(BsKind, bs_kind_code, bs_kind_from_code, consts {
+    BSK_INTEGER: Integer => 0,
+    BSK_FLOAT: Float => 1,
+    BSK_BINARY: Binary => 2,
+    BSK_UTF8: Utf8 => 3,
+    BSK_UTF16: Utf16 => 4,
+    BSK_UTF32: Utf32 => 5,
+    BSK_STRING: String => 6,
+    BSK_APPEND: Append => 7,
+    BSK_PRIVATE_APPEND: PrivateAppend => 8,
+});
+
+// Canonical wire codes (`0..=5`) for `CmpOp`.
+define_enum_codes!(CmpOp, cmp_op_code, cmp_op_from_code, {
+    EqExact => 0,
+    NeExact => 1,
+    Eq => 2,
+    Ne => 3,
+    Lt => 4,
+    Ge => 5,
+});
+
+// Canonical wire codes (`0..=5`) for `FloatOp`.
+// `Sqrt` is core-only (never emitted to the runtime primitive table).
+define_enum_codes!(FloatOp, float_op_code, float_op_from_code, {
+    Add => 0,
+    Sub => 1,
+    Mul => 2,
+    Div => 3,
+    Neg => 4,
+    Sqrt => 5,
+});
+
+// Canonical wire codes (`0..=15`) for `InlineBif`.
+define_enum_codes!(InlineBif, inline_bif_code, inline_bif_from_code, {
+    Element => 0,
+    TupleSize => 1,
+    Hd => 2,
+    Tl => 3,
+    ByteSize => 4,
+    BitSize => 5,
+    MathSqrt => 6,
+    Trunc => 7,
+    Rem => 8,
+    Div => 9,
+    Band => 10,
+    Bor => 11,
+    Bxor => 12,
+    Bsl => 13,
+    Bsr => 14,
+    Bnot => 15,
+});
+
+/// Stable primitive descriptor opcodes (fixed values; never renumber by declaration order).
+pub const PRIM_TYPE_TEST: u32 = 1;
+pub const PRIM_IS_FUNCTION_ARITY: u32 = 2;
+pub const PRIM_TEST_ARITY: u32 = 3;
+pub const PRIM_IS_TAGGED_TUPLE: u32 = 4;
+pub const PRIM_IS_NATIVE_RECORD: u32 = 5;
+pub const PRIM_IS_RECORD_ACCESSIBLE: u32 = 6;
+pub const PRIM_CMP: u32 = 7;
+pub const PRIM_HAS_MAP_FIELDS: u32 = 8;
+pub const PRIM_TUPLE_SET_ELEMENT: u32 = 9;
+pub const PRIM_UPDATE_RECORD: u32 = 10;
+pub const PRIM_MAP_GET_ELEMENTS: u32 = 11;
+pub const PRIM_MAP_PUT_ASSOC: u32 = 12;
+pub const PRIM_MAP_PUT_EXACT: u32 = 13;
+pub const PRIM_PUT_RECORD: u32 = 14;
+pub const PRIM_GET_RECORD_ELEMENTS: u32 = 15;
+pub const PRIM_GET_RECORD_FIELD: u32 = 16;
+// 17 is intentionally unused (historical gap; preserved for ABI stability).
+pub const PRIM_GET_EXCEPTION: u32 = 18;
+pub const PRIM_CATCH_VALUE: u32 = 19;
+pub const PRIM_BUILD_STACKTRACE: u32 = 20;
+pub const PRIM_RAW_RAISE: u32 = 21;
+pub const PRIM_RE_RAISE: u32 = 22;
+pub const PRIM_RAISE: u32 = 23;
+pub const PRIM_FLOAT_FROM_TERM: u32 = 24;
+pub const PRIM_FLOAT_UNBOX: u32 = 25;
+pub const PRIM_FLOAT_BOX: u32 = 26;
+pub const PRIM_FLOAT_ARITH: u32 = 27;
+pub const PRIM_CHECK_TIMEOUT: u32 = 28;
+pub const PRIM_RECV_NEXT: u32 = 29;
+pub const PRIM_RECV_TIMEOUT: u32 = 30;
+pub const PRIM_RECV_MARKER_RESERVE: u32 = 31;
+pub const PRIM_RECV_MARKER_BIND: u32 = 32;
+pub const PRIM_RECV_MARKER_USE: u32 = 33;
+pub const PRIM_RECV_MARKER_CLEAR: u32 = 34;
+pub const PRIM_BS_START_MATCH: u32 = 35;
+pub const PRIM_BS_GET_POSITION: u32 = 36;
+pub const PRIM_BS_SET_POSITION: u32 = 37;
+pub const PRIM_BS_GET_TAIL: u32 = 38;
+pub const PRIM_BS_TEST_TAIL: u32 = 39;
+pub const PRIM_BS_TEST_UNIT: u32 = 40;
+pub const PRIM_BS_ENSURE_AT_LEAST: u32 = 41;
+pub const PRIM_BS_ENSURE_EXACTLY: u32 = 42;
+pub const PRIM_BS_MATCH_STRING: u32 = 43;
+pub const PRIM_BS_EQUAL: u32 = 44;
+pub const PRIM_BS_GET: u32 = 45;
+pub const PRIM_BS_SKIP: u32 = 46;
+pub const PRIM_BS_INIT_WRITABLE: u32 = 47;
+pub const PRIM_BS_CREATE_BIN: u32 = 48;
+pub const PRIM_NIF_START: u32 = 49;
+
+/// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
+pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
+
+/// Canonical primitive descriptor opcode for `op` (`PRIM_OP_CORE_ONLY` for core-only variants).
+pub fn prim_opcode(op: &PrimOp) -> u32 {
+    match op {
+        PrimOp::TypeTest(_) => PRIM_TYPE_TEST,
+        PrimOp::IsFunctionArity => PRIM_IS_FUNCTION_ARITY,
+        PrimOp::TestArity(_) => PRIM_TEST_ARITY,
+        PrimOp::IsTaggedTuple { .. } => PRIM_IS_TAGGED_TUPLE,
+        PrimOp::IsNativeRecord(_) => PRIM_IS_NATIVE_RECORD,
+        PrimOp::IsRecordAccessible(_) => PRIM_IS_RECORD_ACCESSIBLE,
+        PrimOp::Cmp(_) => PRIM_CMP,
+        PrimOp::HasMapFields => PRIM_HAS_MAP_FIELDS,
+        PrimOp::TupleSetElement { .. } => PRIM_TUPLE_SET_ELEMENT,
+        PrimOp::UpdateRecord { .. } => PRIM_UPDATE_RECORD,
+        PrimOp::MapGetElements => PRIM_MAP_GET_ELEMENTS,
+        PrimOp::MapPutAssoc => PRIM_MAP_PUT_ASSOC,
+        PrimOp::MapPutExact => PRIM_MAP_PUT_EXACT,
+        PrimOp::PutRecord { .. } => PRIM_PUT_RECORD,
+        PrimOp::GetRecordElements { .. } => PRIM_GET_RECORD_ELEMENTS,
+        PrimOp::GetRecordField { .. } => PRIM_GET_RECORD_FIELD,
+        PrimOp::GetException => PRIM_GET_EXCEPTION,
+        PrimOp::CatchValue => PRIM_CATCH_VALUE,
+        PrimOp::BuildStacktrace => PRIM_BUILD_STACKTRACE,
+        PrimOp::RawRaise => PRIM_RAW_RAISE,
+        PrimOp::ReRaise => PRIM_RE_RAISE,
+        PrimOp::Raise { .. } => PRIM_RAISE,
+        PrimOp::FloatFromTerm => PRIM_FLOAT_FROM_TERM,
+        PrimOp::FloatUnbox => PRIM_FLOAT_UNBOX,
+        PrimOp::FloatBox => PRIM_FLOAT_BOX,
+        PrimOp::FloatArith(FloatOp::Sqrt)
+        | PrimOp::FloatArithUnchecked(_)
+        | PrimOp::Bif { .. }
+        | PrimOp::FloatCmp(_)
+        | PrimOp::FloatTrunc { .. }
+        | PrimOp::IntBitOp(_) => PRIM_OP_CORE_ONLY,
+        PrimOp::FloatArith(_) => PRIM_FLOAT_ARITH,
+        PrimOp::CheckTimeout => PRIM_CHECK_TIMEOUT,
+        PrimOp::RecvNext => PRIM_RECV_NEXT,
+        PrimOp::RecvTimeout => PRIM_RECV_TIMEOUT,
+        PrimOp::RecvMarkerReserve => PRIM_RECV_MARKER_RESERVE,
+        PrimOp::RecvMarkerBind => PRIM_RECV_MARKER_BIND,
+        PrimOp::RecvMarkerUse => PRIM_RECV_MARKER_USE,
+        PrimOp::RecvMarkerClear => PRIM_RECV_MARKER_CLEAR,
+        PrimOp::BsStartMatch => PRIM_BS_START_MATCH,
+        PrimOp::BsGetPosition => PRIM_BS_GET_POSITION,
+        PrimOp::BsSetPosition => PRIM_BS_SET_POSITION,
+        PrimOp::BsGetTail => PRIM_BS_GET_TAIL,
+        PrimOp::BsTestTail { .. } => PRIM_BS_TEST_TAIL,
+        PrimOp::BsTestUnit { .. } => PRIM_BS_TEST_UNIT,
+        PrimOp::BsEnsureAtLeast { .. } => PRIM_BS_ENSURE_AT_LEAST,
+        PrimOp::BsEnsureExactly { .. } => PRIM_BS_ENSURE_EXACTLY,
+        PrimOp::BsMatchString { .. } => PRIM_BS_MATCH_STRING,
+        PrimOp::BsEqual { .. } => PRIM_BS_EQUAL,
+        PrimOp::BsGet { .. } => PRIM_BS_GET,
+        PrimOp::BsSkip { .. } => PRIM_BS_SKIP,
+        PrimOp::BsInitWritable => PRIM_BS_INIT_WRITABLE,
+        PrimOp::BsCreateBin { .. } => PRIM_BS_CREATE_BIN,
+        PrimOp::NifStart => PRIM_NIF_START,
+    }
+}
+
+/// Whether the runtime may run a GC before executing primitive opcode `op` (shared by
+/// `lower_rt::instr_may_collect` and `beamrt::prim::may_create_offheap_binary`).
+pub const fn prim_opcode_may_collect(op: u32) -> bool {
+    op == PRIM_BS_CREATE_BIN || op == PRIM_GET_EXCEPTION
+}
+
+/// Whether the runtime may run a GC before executing primitive `op`.
+pub fn prim_may_collect(op: &PrimOp) -> bool {
+    prim_opcode_may_collect(prim_opcode(op))
+}
+
 /// Lift decoded OTP 29 `BeamProgram` into `SsaProgram`.
 ///
 /// The program is closed-world: remote calls are resolved to `FuncId`s when the callee module

@@ -136,66 +136,66 @@ pub unsafe fn read_descriptor_bytes_for_test(desc: u64, len: usize) -> Option<(u
     Some((op, slice.to_vec()))
 }
 
-// Opcodes of `beamc_core::encode::serialize_prim` (`PrimOp` declaration order from 1).
-const OP_TYPE_TEST: u32 = 1;
-const OP_IS_FUNCTION_ARITY: u32 = 2;
-const OP_TEST_ARITY: u32 = 3;
-const OP_IS_TAGGED_TUPLE: u32 = 4;
-const OP_IS_NATIVE_RECORD: u32 = 5;
-const OP_IS_RECORD_ACCESSIBLE: u32 = 6;
-const OP_CMP: u32 = 7;
-const OP_HAS_MAP_FIELDS: u32 = 8;
-const OP_TUPLE_SET_ELEMENT: u32 = 9;
-const OP_UPDATE_RECORD: u32 = 10;
-const OP_MAP_GET_ELEMENTS: u32 = 11;
-const OP_MAP_PUT_ASSOC: u32 = 12;
-const OP_MAP_PUT_EXACT: u32 = 13;
-const OP_PUT_RECORD: u32 = 14;
-const OP_GET_RECORD_ELEMENTS: u32 = 15;
-const OP_GET_RECORD_FIELD: u32 = 16;
+// Opcodes of `beamc_core::encode::serialize_prim` (single source of truth in `beamc_core::ssa`).
+const OP_TYPE_TEST: u32 = beamc_core::encode::PRIM_TYPE_TEST;
+const OP_IS_FUNCTION_ARITY: u32 = beamc_core::encode::PRIM_IS_FUNCTION_ARITY;
+const OP_TEST_ARITY: u32 = beamc_core::encode::PRIM_TEST_ARITY;
+const OP_IS_TAGGED_TUPLE: u32 = beamc_core::encode::PRIM_IS_TAGGED_TUPLE;
+const OP_IS_NATIVE_RECORD: u32 = beamc_core::encode::PRIM_IS_NATIVE_RECORD;
+const OP_IS_RECORD_ACCESSIBLE: u32 = beamc_core::encode::PRIM_IS_RECORD_ACCESSIBLE;
+const OP_CMP: u32 = beamc_core::encode::PRIM_CMP;
+const OP_HAS_MAP_FIELDS: u32 = beamc_core::encode::PRIM_HAS_MAP_FIELDS;
+const OP_TUPLE_SET_ELEMENT: u32 = beamc_core::encode::PRIM_TUPLE_SET_ELEMENT;
+const OP_UPDATE_RECORD: u32 = beamc_core::encode::PRIM_UPDATE_RECORD;
+const OP_MAP_GET_ELEMENTS: u32 = beamc_core::encode::PRIM_MAP_GET_ELEMENTS;
+const OP_MAP_PUT_ASSOC: u32 = beamc_core::encode::PRIM_MAP_PUT_ASSOC;
+const OP_MAP_PUT_EXACT: u32 = beamc_core::encode::PRIM_MAP_PUT_EXACT;
+const OP_PUT_RECORD: u32 = beamc_core::encode::PRIM_PUT_RECORD;
+const OP_GET_RECORD_ELEMENTS: u32 = beamc_core::encode::PRIM_GET_RECORD_ELEMENTS;
+const OP_GET_RECORD_FIELD: u32 = beamc_core::encode::PRIM_GET_RECORD_FIELD;
 const OP_GET_EXCEPTION: u32 = beamc_core::encode::PRIM_GET_EXCEPTION;
 const OP_CATCH_VALUE: u32 = beamc_core::encode::PRIM_CATCH_VALUE;
-const OP_BUILD_STACKTRACE: u32 = 20;
-const OP_RAW_RAISE: u32 = 21;
-const OP_RE_RAISE: u32 = 22;
-const OP_RAISE: u32 = 23;
-const OP_FLOAT_FROM_TERM: u32 = 24;
-const OP_FLOAT_UNBOX: u32 = 25;
-const OP_FLOAT_BOX: u32 = 26;
-const OP_FLOAT_ARITH: u32 = 27;
-const OP_CHECK_TIMEOUT: u32 = 28;
-const OP_RECV_NEXT: u32 = 29;
-const OP_RECV_TIMEOUT: u32 = 30;
-const OP_RECV_MARKER_RESERVE: u32 = 31;
-const OP_RECV_MARKER_BIND: u32 = 32;
-const OP_RECV_MARKER_USE: u32 = 33;
-const OP_RECV_MARKER_CLEAR: u32 = 34;
-const OP_BS_START_MATCH: u32 = 35;
-const OP_BS_GET_POSITION: u32 = 36;
-const OP_BS_SET_POSITION: u32 = 37;
-const OP_BS_GET_TAIL: u32 = 38;
-const OP_BS_TEST_TAIL: u32 = 39;
-const OP_BS_TEST_UNIT: u32 = 40;
-const OP_BS_ENSURE_AT_LEAST: u32 = 41;
-const OP_BS_ENSURE_EXACTLY: u32 = 42;
-const OP_BS_MATCH_STRING: u32 = 43;
-const OP_BS_EQUAL: u32 = 44;
-const OP_BS_GET: u32 = 45;
-const OP_BS_SKIP: u32 = 46;
-const OP_BS_INIT_WRITABLE: u32 = 47;
-const OP_BS_CREATE_BIN: u32 = 48;
-const OP_NIF_START: u32 = 49;
+const OP_BUILD_STACKTRACE: u32 = beamc_core::encode::PRIM_BUILD_STACKTRACE;
+const OP_RAW_RAISE: u32 = beamc_core::encode::PRIM_RAW_RAISE;
+const OP_RE_RAISE: u32 = beamc_core::encode::PRIM_RE_RAISE;
+const OP_RAISE: u32 = beamc_core::encode::PRIM_RAISE;
+const OP_FLOAT_FROM_TERM: u32 = beamc_core::encode::PRIM_FLOAT_FROM_TERM;
+const OP_FLOAT_UNBOX: u32 = beamc_core::encode::PRIM_FLOAT_UNBOX;
+const OP_FLOAT_BOX: u32 = beamc_core::encode::PRIM_FLOAT_BOX;
+const OP_FLOAT_ARITH: u32 = beamc_core::encode::PRIM_FLOAT_ARITH;
+const OP_CHECK_TIMEOUT: u32 = beamc_core::encode::PRIM_CHECK_TIMEOUT;
+const OP_RECV_NEXT: u32 = beamc_core::encode::PRIM_RECV_NEXT;
+const OP_RECV_TIMEOUT: u32 = beamc_core::encode::PRIM_RECV_TIMEOUT;
+const OP_RECV_MARKER_RESERVE: u32 = beamc_core::encode::PRIM_RECV_MARKER_RESERVE;
+const OP_RECV_MARKER_BIND: u32 = beamc_core::encode::PRIM_RECV_MARKER_BIND;
+const OP_RECV_MARKER_USE: u32 = beamc_core::encode::PRIM_RECV_MARKER_USE;
+const OP_RECV_MARKER_CLEAR: u32 = beamc_core::encode::PRIM_RECV_MARKER_CLEAR;
+const OP_BS_START_MATCH: u32 = beamc_core::encode::PRIM_BS_START_MATCH;
+const OP_BS_GET_POSITION: u32 = beamc_core::encode::PRIM_BS_GET_POSITION;
+const OP_BS_SET_POSITION: u32 = beamc_core::encode::PRIM_BS_SET_POSITION;
+const OP_BS_GET_TAIL: u32 = beamc_core::encode::PRIM_BS_GET_TAIL;
+const OP_BS_TEST_TAIL: u32 = beamc_core::encode::PRIM_BS_TEST_TAIL;
+const OP_BS_TEST_UNIT: u32 = beamc_core::encode::PRIM_BS_TEST_UNIT;
+const OP_BS_ENSURE_AT_LEAST: u32 = beamc_core::encode::PRIM_BS_ENSURE_AT_LEAST;
+const OP_BS_ENSURE_EXACTLY: u32 = beamc_core::encode::PRIM_BS_ENSURE_EXACTLY;
+const OP_BS_MATCH_STRING: u32 = beamc_core::encode::PRIM_BS_MATCH_STRING;
+const OP_BS_EQUAL: u32 = beamc_core::encode::PRIM_BS_EQUAL;
+const OP_BS_GET: u32 = beamc_core::encode::PRIM_BS_GET;
+const OP_BS_SKIP: u32 = beamc_core::encode::PRIM_BS_SKIP;
+const OP_BS_INIT_WRITABLE: u32 = beamc_core::encode::PRIM_BS_INIT_WRITABLE;
+const OP_BS_CREATE_BIN: u32 = beamc_core::encode::PRIM_BS_CREATE_BIN;
+const OP_NIF_START: u32 = beamc_core::encode::PRIM_NIF_START;
 
-// `encode::bs_kind_code`.
-const BSK_INTEGER: u32 = 0;
-const BSK_FLOAT: u32 = 1;
-const BSK_BINARY: u32 = 2;
-const BSK_UTF8: u32 = 3;
-const BSK_UTF16: u32 = 4;
-const BSK_UTF32: u32 = 5;
-const BSK_STRING: u32 = 6;
-const BSK_APPEND: u32 = 7;
-const BSK_PRIVATE_APPEND: u32 = 8;
+// `encode::bs_kind_code` (single source of truth in `beamc_core::ssa`).
+const BSK_INTEGER: u32 = beamc_core::encode::BSK_INTEGER;
+const BSK_FLOAT: u32 = beamc_core::encode::BSK_FLOAT;
+const BSK_BINARY: u32 = beamc_core::encode::BSK_BINARY;
+const BSK_UTF8: u32 = beamc_core::encode::BSK_UTF8;
+const BSK_UTF16: u32 = beamc_core::encode::BSK_UTF16;
+const BSK_UTF32: u32 = beamc_core::encode::BSK_UTF32;
+const BSK_STRING: u32 = beamc_core::encode::BSK_STRING;
+const BSK_APPEND: u32 = beamc_core::encode::BSK_APPEND;
+const BSK_PRIVATE_APPEND: u32 = beamc_core::encode::BSK_PRIVATE_APPEND;
 
 /// BEAM `field_flags` (`beamc_core::ssa::BS_FLAG_*`) → `binary::BS_FLAG_*`.
 #[inline(always)]
@@ -1034,25 +1034,26 @@ fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
 // ------------------------------------------------------------------------------------------
 
 fn type_test(code: u32, v: Eterm) -> bool {
-    match code {
-        0 => v.is_integer(),
-        1 => v.is_float(),
-        2 => v.is_number(),
-        3 => v.is_atom(),
-        4 => v.is_pid(),
-        5 => v.is_ref(),
-        6 => v.is_port(),
-        7 => v.is_nil(),
-        8 => v.is_binary() && !is_match_ctx(v),
-        9 => v.is_bitstring() && !is_match_ctx(v),
-        10 => v.is_list(),
-        11 => v.is_cons(),
-        12 => v.is_tuple(),
-        13 => v.is_map(),
-        14 => v.is_fun(),
-        15 => v.is_boolean(),
-        16 => v.is_record(),
-        _ => false,
+    use beamc_core::ssa::TypeTest as T;
+    match beamc_core::ssa::type_test_from_code(code) {
+        Some(T::Integer) => v.is_integer(),
+        Some(T::Float) => v.is_float(),
+        Some(T::Number) => v.is_number(),
+        Some(T::Atom) => v.is_atom(),
+        Some(T::Pid) => v.is_pid(),
+        Some(T::Reference) => v.is_ref(),
+        Some(T::Port) => v.is_port(),
+        Some(T::Nil) => v.is_nil(),
+        Some(T::Binary) => v.is_binary() && !is_match_ctx(v),
+        Some(T::Bitstring) => v.is_bitstring() && !is_match_ctx(v),
+        Some(T::List) => v.is_list(),
+        Some(T::NonEmptyList) => v.is_cons(),
+        Some(T::Tuple) => v.is_tuple(),
+        Some(T::Map) => v.is_map(),
+        Some(T::Function) => v.is_fun(),
+        Some(T::Boolean) => v.is_boolean(),
+        Some(T::AnyNativeRecord) => v.is_record(),
+        None => false,
     }
 }
 
@@ -1081,14 +1082,15 @@ const INLINE_ARGS: usize = abi::CTX_X_REG_COUNT;
 /// (OTP: `1.0 / 0.0`, overflow to infinity and NaN all raise).
 #[inline]
 fn float_arith(p: &mut Process, op: u32) -> u64 {
+    use beamc_core::ssa::FloatOp as F;
     let x = f64::from_bits(p.ctx.x_regs[0]);
     let y = f64::from_bits(p.ctx.x_regs[1]);
-    let r = match op {
-        0 => x + y,
-        1 => x - y,
-        2 => x * y,
-        3 => x / y,
-        _ => -x,
+    let r = match beamc_core::ssa::float_op_from_code(op) {
+        Some(F::Add) => x + y,
+        Some(F::Sub) => x - y,
+        Some(F::Mul) => x * y,
+        Some(F::Div) => x / y,
+        Some(F::Neg | F::Sqrt) | None => -x,
     };
     if !r.is_finite() {
         return err(p, Exc::badarith());
@@ -1376,14 +1378,15 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             return b(t.is_tuple() && t.arity() == n && n > 0 && t.word_term(0) == tag);
         }
         OP_CMP => {
+            use beamc_core::ssa::CmpOp as C;
             let (a0, a1) = (x(p, 0), x(p, 1));
-            return b(match rd.u32() {
-                0 => term::eq_exact(a0, a1),
-                1 => !term::eq_exact(a0, a1),
-                2 => term::eq(a0, a1),
-                3 => !term::eq(a0, a1),
-                4 => term::cmp(a0, a1) == core::cmp::Ordering::Less,
-                _ => term::cmp(a0, a1) != core::cmp::Ordering::Less,
+            return b(match beamc_core::ssa::cmp_op_from_code(rd.u32()) {
+                Some(C::EqExact) => term::eq_exact(a0, a1),
+                Some(C::NeExact) => !term::eq_exact(a0, a1),
+                Some(C::Eq) => term::eq(a0, a1),
+                Some(C::Ne) => !term::eq(a0, a1),
+                Some(C::Lt) => term::cmp(a0, a1) == core::cmp::Ordering::Less,
+                Some(C::Ge) | None => term::cmp(a0, a1) != core::cmp::Ordering::Less,
             });
         }
         OP_TUPLE_SET_ELEMENT => {
@@ -1659,7 +1662,7 @@ fn recv_timeout(p: &mut Process) {
 /// addresses (over 64 bytes; at most 512). `bs_init_writable` creates an empty binary, which
 /// is always on the heap.
 const fn may_create_offheap_binary(op: u32) -> bool {
-    matches!(op, OP_BS_CREATE_BIN | OP_GET_EXCEPTION)
+    beamc_core::ssa::prim_opcode_may_collect(op)
 }
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
@@ -1711,34 +1714,159 @@ mod tests {
     use super::*;
 
     /// `may_create_offheap_binary` (the primitives `prim_impl` collects before) and the
-    /// compiler's `lower_rt::instr_may_collect` name the same primitives: every primitive code
-    /// the runtime lists is the code of a primitive the compiler lists, and back.
+    /// compiler's `lower_rt::instr_may_collect` name the same primitives across every `PrimOp`
+    /// variant (exhaustive check) and every opcode in `0..1024`.
     #[test]
     fn collecting_prims_match_the_compiler() {
-        use beamc_core::ssa::{PrimOp, SsaInstr, ValId};
-        let compiler: [PrimOp; 2] = [
-            PrimOp::BsCreateBin {
-                unit: 8,
-                segments: Vec::new(),
-            },
+        use beamc_core::ssa::{
+            BsKind, CmpOp, FloatOp, InlineBif, IntBitOp, PrimOp, RecordName, RecordRef,
+            RecordScope, SsaInstr, TypeTest, ValId,
+        };
+        let all_prims: [PrimOp; 54] = [
+            PrimOp::TypeTest(TypeTest::Integer),
+            PrimOp::IsFunctionArity,
+            PrimOp::TestArity(1),
+            PrimOp::IsTaggedTuple { arity: 2, tag_atom: 1 },
+            PrimOp::IsNativeRecord(RecordName { mod_atom: 1, name_atom: 2 }),
+            PrimOp::IsRecordAccessible(RecordScope::External),
+            PrimOp::Cmp(CmpOp::Eq),
+            PrimOp::HasMapFields,
+            PrimOp::TupleSetElement { idx: 0 },
+            PrimOp::UpdateRecord { size: 2, idxs: vec![0], inplace: false },
+            PrimOp::MapGetElements,
+            PrimOp::MapPutAssoc,
+            PrimOp::MapPutExact,
+            PrimOp::PutRecord { record: RecordRef::Any, create: true, keys: vec![1] },
+            PrimOp::GetRecordElements { keys: vec![1] },
+            PrimOp::GetRecordField { record: RecordRef::Any, field: 1 },
             PrimOp::GetException,
+            PrimOp::CatchValue,
+            PrimOp::BuildStacktrace,
+            PrimOp::RawRaise,
+            PrimOp::ReRaise,
+            PrimOp::Raise { class: 1 },
+            PrimOp::FloatFromTerm,
+            PrimOp::FloatUnbox,
+            PrimOp::FloatBox,
+            PrimOp::FloatArith(FloatOp::Add),
+            PrimOp::FloatArith(FloatOp::Sqrt),
+            PrimOp::FloatArithUnchecked(FloatOp::Add),
+            PrimOp::FloatCmp(CmpOp::Lt),
+            PrimOp::FloatTrunc { mod_atom: 1, fun_atom: 2 },
+            PrimOp::IntBitOp(IntBitOp::Band),
+            PrimOp::Bif { bif: InlineBif::Element, mod_atom: 1, fun_atom: 2 },
+            PrimOp::CheckTimeout,
+            PrimOp::RecvNext,
+            PrimOp::RecvTimeout,
+            PrimOp::RecvMarkerReserve,
+            PrimOp::RecvMarkerBind,
+            PrimOp::RecvMarkerUse,
+            PrimOp::RecvMarkerClear,
+            PrimOp::BsStartMatch,
+            PrimOp::BsGetPosition,
+            PrimOp::BsSetPosition,
+            PrimOp::BsGetTail,
+            PrimOp::BsTestTail { bits: 8 },
+            PrimOp::BsTestUnit { unit: 8 },
+            PrimOp::BsEnsureAtLeast { bits: 8, unit: 8 },
+            PrimOp::BsEnsureExactly { bits: 8 },
+            PrimOp::BsMatchString { bits: 8, bytes: vec![0] },
+            PrimOp::BsEqual { bits: 8, value: 1 },
+            PrimOp::BsGet { kind: BsKind::Integer, unit: 1, flags: 0 },
+            PrimOp::BsSkip { kind: BsKind::Integer, unit: 1, flags: 0 },
+            PrimOp::BsInitWritable,
+            PrimOp::BsCreateBin { unit: 8, segments: Vec::new() },
+            PrimOp::NifStart,
         ];
-        let mut codes = Vec::new();
-        for op in compiler.iter() {
+        // Exhaustiveness guard: adding a `PrimOp` variant fails to compile until added above.
+        let mut seen_variants = [false; 53];
+        let mut collecting_codes = Vec::new();
+        let mut runtime_codes = Vec::new();
+        for op in &all_prims {
+            let idx = match op {
+                PrimOp::TypeTest(_) => 0,
+                PrimOp::IsFunctionArity => 1,
+                PrimOp::TestArity(_) => 2,
+                PrimOp::IsTaggedTuple { .. } => 3,
+                PrimOp::IsNativeRecord(_) => 4,
+                PrimOp::IsRecordAccessible(_) => 5,
+                PrimOp::Cmp(_) => 6,
+                PrimOp::HasMapFields => 7,
+                PrimOp::TupleSetElement { .. } => 8,
+                PrimOp::UpdateRecord { .. } => 9,
+                PrimOp::MapGetElements => 10,
+                PrimOp::MapPutAssoc => 11,
+                PrimOp::MapPutExact => 12,
+                PrimOp::PutRecord { .. } => 13,
+                PrimOp::GetRecordElements { .. } => 14,
+                PrimOp::GetRecordField { .. } => 15,
+                PrimOp::GetException => 16,
+                PrimOp::CatchValue => 17,
+                PrimOp::BuildStacktrace => 18,
+                PrimOp::RawRaise => 19,
+                PrimOp::ReRaise => 20,
+                PrimOp::Raise { .. } => 21,
+                PrimOp::FloatFromTerm => 22,
+                PrimOp::FloatUnbox => 23,
+                PrimOp::FloatBox => 24,
+                PrimOp::FloatArith(_) => 25,
+                PrimOp::FloatArithUnchecked(_) => 26,
+                PrimOp::FloatCmp(_) => 27,
+                PrimOp::FloatTrunc { .. } => 28,
+                PrimOp::IntBitOp(_) => 29,
+                PrimOp::Bif { .. } => 30,
+                PrimOp::CheckTimeout => 31,
+                PrimOp::RecvNext => 32,
+                PrimOp::RecvTimeout => 33,
+                PrimOp::RecvMarkerReserve => 34,
+                PrimOp::RecvMarkerBind => 35,
+                PrimOp::RecvMarkerUse => 36,
+                PrimOp::RecvMarkerClear => 37,
+                PrimOp::BsStartMatch => 38,
+                PrimOp::BsGetPosition => 39,
+                PrimOp::BsSetPosition => 40,
+                PrimOp::BsGetTail => 41,
+                PrimOp::BsTestTail { .. } => 42,
+                PrimOp::BsTestUnit { .. } => 43,
+                PrimOp::BsEnsureAtLeast { .. } => 44,
+                PrimOp::BsEnsureExactly { .. } => 45,
+                PrimOp::BsMatchString { .. } => 46,
+                PrimOp::BsEqual { .. } => 47,
+                PrimOp::BsGet { .. } => 48,
+                PrimOp::BsSkip { .. } => 49,
+                PrimOp::BsInitWritable => 50,
+                PrimOp::BsCreateBin { .. } => 51,
+                PrimOp::NifStart => 52,
+            };
+            seen_variants[idx] = true;
             let ins = SsaInstr::Prim {
                 dsts: vec![ValId(0)],
                 op: op.clone(),
                 args: Vec::new(),
                 fail: None,
             };
-            assert!(beamc_core::lower_rt::instr_may_collect(&ins), "{op:?}");
             let mut out = Vec::new();
             let code = beamc_core::encode::serialize_prim(op, &mut out);
-            assert!(may_create_offheap_binary(code), "{op:?} (code {code})");
-            codes.push(code);
+            assert_eq!(code, beamc_core::ssa::prim_opcode(op), "{op:?}");
+            let compiler_collects = beamc_core::lower_rt::instr_may_collect(&ins);
+            let runtime_collects = may_create_offheap_binary(code);
+            assert_eq!(compiler_collects, runtime_collects, "{op:?} (code {code})");
+            if compiler_collects {
+                collecting_codes.push(code);
+            }
+            if code != beamc_core::encode::PRIM_OP_CORE_ONLY {
+                runtime_codes.push(code);
+            }
         }
+        assert!(seen_variants.iter().all(|&s| s));
+        assert_eq!(runtime_codes.len(), 48);
+        assert_eq!(collecting_codes, vec![OP_GET_EXCEPTION, OP_BS_CREATE_BIN]);
         for code in 0..1024u32 {
-            assert_eq!(may_create_offheap_binary(code), codes.contains(&code), "code {code}");
+            assert_eq!(
+                may_create_offheap_binary(code),
+                collecting_codes.contains(&code),
+                "code {code}"
+            );
         }
     }
 

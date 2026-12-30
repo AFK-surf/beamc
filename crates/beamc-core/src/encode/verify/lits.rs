@@ -19,7 +19,9 @@ use crate::abi::{
     TAG_PRIMARY_LIST, TERM_NIL, ATOM_FALSE, ATOM_TRUE, NATIVE_RECORD_EXPORTED_WORD,
     NATIVE_RECORD_FIXED_WORDS, NATIVE_RECORD_MODULE_WORD, NATIVE_RECORD_NAME_WORD,
 };
-use crate::abi_names::tables::PACKED_LITERAL_READONLY;
+use crate::abi_names::tables::{
+    LITERAL_STORAGE_SYMBOL, PACKED_LITERAL_READONLY, PURE_LITERALS_SYMBOL,
+};
 use crate::mach::{MachOp, PhysMachProgram, SymRef};
 use crate::ssa::LitNode;
 use crate::CompileError;
@@ -90,7 +92,7 @@ pub fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
 
 /// Decode both literal areas (their relocations unchecked).
 pub(super) fn decode_areas(out: &CompiledProgram) -> Result<Decoded, CompileError> {
-    let pure = match find(out, "beamc_pure_literals") {
+    let pure = match find(out, PURE_LITERALS_SYMBOL) {
         Some(i) => i,
         None => return Err(verr("missing literal area")),
     };
@@ -165,11 +167,11 @@ fn relro_relocs_ok(out: &CompiledProgram, hb: usize, packed: bool) -> bool {
     let want = if packed { 2 } else { 1 };
     let mut ok = r.len() == want && rd64(&out.relro, hb) == Some(0);
     if ok {
-        ok = reloc_is(&r[0], hb, "beamc_pure_literals");
+        ok = reloc_is(&r[0], hb, PURE_LITERALS_SYMBOL);
     }
     if ok && packed {
         ok = rd64(&out.relro, hb + STORAGE_BASE) == Some(0)
-            && reloc_is(&r[1], hb + STORAGE_BASE, "beamc_literal_storage");
+            && reloc_is(&r[1], hb + STORAGE_BASE, LITERAL_STORAGE_SYMBOL);
     }
     ok
 }
@@ -514,7 +516,7 @@ pub(super) fn check(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(),
     c.place.resize(n, NOWHERE);
     let mut seen = Vec::new();
     seen.resize(n, false);
-    let pure = match find(out, "beamc_pure_literals") {
+    let pure = match find(out, PURE_LITERALS_SYMBOL) {
         Some(pi) => out.symbols[pi].offset,
         None => return Err(verr("missing literal area")),
     };
@@ -993,7 +995,7 @@ fn is_table(name: &str) -> bool {
         || name == abi::SYM_PCLN_TABLE
         || name == abi::SYM_ON_LOAD_TABLE
         || name == abi::SYM_PRIM_TABLE
-        || name == "beamc_pure_literals"
+        || name == PURE_LITERALS_SYMBOL
 }
 
 fn symbol_known(out: &CompiledProgram, i: usize) -> bool {
@@ -1003,7 +1005,7 @@ fn symbol_known(out: &CompiledProgram, i: usize) -> bool {
         SymSection::Text => true,
         SymSection::Rodata => lit || is_table(&s.name),
         SymSection::Relro => s.name == abi::SYM_LITERALS,
-        SymSection::Bss => lit || (s.name == "beamc_literal_storage" && s.offset == 0 && s.size == out.literal_bss_size),
+        SymSection::Bss => lit || (s.name == LITERAL_STORAGE_SYMBOL && s.offset == 0 && s.size == out.literal_bss_size),
     }
 }
 

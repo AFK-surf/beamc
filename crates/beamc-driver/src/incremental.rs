@@ -14,14 +14,6 @@ use crate::cas::{self, CacheKey, Sha256};
 /// Bump when allocation policy, the canonical form, or the witness codec changes.
 pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v6";
 
-fn target_tag(t: Target) -> &'static str {
-    match t {
-        Target::LinuxX86_64 => "linux-x86_64",
-        Target::LinuxAArch64 => "linux-aarch64",
-        Target::MacOSAArch64 => "macos-aarch64",
-    }
-}
-
 /// Opaque wrapper for cross-crate hashing (exposes `canonical_bytes_into`).
 pub struct SsaFunctionHashInput<'a>(pub &'a SsaFunction);
 
@@ -36,7 +28,7 @@ pub fn func_regalloc_key(target: Target, f: &SsaFunction) -> CacheKey {
     let ver = env!("CARGO_PKG_VERSION").as_bytes();
     h.update(&(ver.len() as u64).to_le_bytes());
     h.update(ver);
-    let tt = target_tag(target).as_bytes();
+    let tt = cas::target_tag(target).as_bytes();
     h.update(&(tt.len() as u64).to_le_bytes());
     h.update(tt);
     // Track 11B: the function's canonical binary encoding (`v3_cache::Enc`, exhaustive over

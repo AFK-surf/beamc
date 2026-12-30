@@ -12,12 +12,13 @@ use beamc_core::abi::{
 };
 use beamc_core::abi_names::bif_family::{FAMILIES, TABLE_SYMBOL as BIF_FAMILIES_TABLE};
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, BootArgEntry, BundleDesc, CodeExportEntry, EmbeddedAppEntry, EmbeddedFileEntry, IslandEntry,
-    LiteralAreaHeader, LocalFunEntry, ModuleReflectionEntry, OnLoadEntry, PrimTableEntry,
-    RecordTableEntry, RecordTableField, StaticNifEntry, TableHeader, BUNDLE_VERSION,
-    CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE,
-    LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
-    PROGRAM_DESC_FLAG_BUNDLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO,
+    AtomTableEntry, BootArgEntry, BundleLayout, CodeExportEntry, EmbeddedAppEntry,
+    EmbeddedFileEntry, IslandEntry, LiteralAreaHeader, LocalFunEntry, ModuleReflectionEntry,
+    OnLoadEntry, PrimTableEntry, RecordTableEntry, RecordTableField, StaticNifEntry, TableHeader,
+    BUNDLE_DATA_SYMBOL, BUNDLE_SYMBOL, CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS,
+    CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN,
+    ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PROGRAM_DESC_FLAG_BUNDLE,
+    PURE_LITERALS_SYMBOL as PURE_LITERALS, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO,
     RECORD_DEFAULT_RODATA,
 };
 use beamc_core::abi_names::{
@@ -31,10 +32,6 @@ use beamc_core::CompileError;
 use beamc_wasm_abi::{RootDesc, RootTableHeader, SiteDesc, SiteTableHeader, SYM_XENTRY_TABLE};
 
 use crate::obj::{Code, Data, DataBytes, Func, Object, ValType::I32};
-
-const PURE_LITERALS: &str = "beamc_pure_literals";
-const BUNDLE_SYMBOL: &str = "beamc_bundle";
-const BUNDLE_DATA_SYMBOL: &str = "beamc_bundle_data";
 
 /// Controls the tiers emitted into a compilation unit.
 #[derive(Clone, Copy, Default)]
@@ -821,41 +818,15 @@ fn bundle(object: &mut Object, bundle: &Bundle<'_>) -> Option<Data> {
     let data_symbol = object.reserve_data(BUNDLE_DATA_SYMBOL, false);
     let mut data = Vec::new();
     let mut block = DataBytes::default();
-    BundleDesc {
-        version: BUNDLE_VERSION,
-        flags: 0,
-        static_nifs: 0,
-        static_nifs_len: bundle.static_nifs.len() as u64,
-        apps: 0,
-        apps_len: bundle.apps.len() as u64,
-        files: 0,
-        files_len: bundle.files.len() as u64,
-        boot_args: 0,
-        boot_args_len: bundle.boot_args.len() as u64,
-        islands: 0,
-        islands_len: bundle.islands.len() as u64,
-    }
-    .write_to(&mut block.bytes);
-    let nifs_at = size_of::<BundleDesc>();
-    let apps_at = nifs_at + bundle.static_nifs.len() * size_of::<StaticNifEntry>();
-    let files_at = apps_at + bundle.apps.len() * size_of::<EmbeddedAppEntry>();
-    let boot_at = files_at + bundle.files.len() * size_of::<EmbeddedFileEntry>();
-    let islands_at = boot_at + bundle.boot_args.len() * size_of::<BootArgEntry>();
-    for (field, start, count) in [
-        (
-            offset_of!(BundleDesc, static_nifs),
-            nifs_at,
-            bundle.static_nifs.len(),
-        ),
-        (offset_of!(BundleDesc, apps), apps_at, bundle.apps.len()),
-        (offset_of!(BundleDesc, files), files_at, bundle.files.len()),
-        (
-            offset_of!(BundleDesc, boot_args),
-            boot_at,
-            bundle.boot_args.len(),
-        ),
-        (offset_of!(BundleDesc, islands), islands_at, bundle.islands.len()),
-    ] {
+    let layout = BundleLayout::new(
+        bundle.static_nifs.len(),
+        bundle.apps.len(),
+        bundle.files.len(),
+        bundle.boot_args.len(),
+        bundle.islands.len(),
+    );
+    layout.header().write_to(&mut block.bytes);
+    for (field, start, count) in layout.sections() {
         if count != 0 {
             block.patch_pointer(field as u32, symbol, start as i32);
         }
