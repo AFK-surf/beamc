@@ -122,6 +122,9 @@ impl Flags {
             ucp: self.ucp,
             newline: self.newline,
             bsr_anycrlf: self.bsr_anycrlf,
+            never_utf: self.never_utf,
+            notempty: false,
+            notempty_atstart: false,
             notbol: self.notbol,
             noteol: self.noteol,
         }

@@ -34,7 +34,7 @@ fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Ma
 }
 
 fn asked(offset: usize, most: usize) -> Asked {
-    Asked { offset, notempty: false, notempty_atstart: false, want: Want::Groups, most, splits: false }
+    Asked { offset, notempty: false, notempty_atstart: false, want: Want::Groups, most, splits: false, places: false }
 }
 
 fn next_match(c: &Arc<Compiled>, subj: &[u8], at: usize) -> Option<Match> {
@@ -553,7 +553,7 @@ fn compiling_and_searching_take_turns() {
 
 /// Calls `f` until it is done; how many turns that took, and what came of it.
 #[cfg(not(target_arch = "wasm32"))]
-fn turns_of(h: &mut crate::process::Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> (usize, Option<Eterm>) {
+fn turns_of(h: &mut crate::process::Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> (usize, BifResult) {
     let mut turns = 1;
     loop {
         let answer = f(h.process(), args);
@@ -561,7 +561,7 @@ fn turns_of(h: &mut crate::process::Proc, f: fn(&mut Process, &[Eterm]) -> BifRe
         assert!(h.process().ctx.reds_left > -600, "{} left", h.process().ctx.reds_left);
         match answer {
             Err(e) if e.is_trap() => h.yield_now(),
-            answer => return (turns, answer.ok()),
+            answer => return (turns, answer),
         }
         turns += 1;
     }
@@ -581,10 +581,15 @@ fn calls_are_answered_as_in_otp() {
             let f = match atom_name(function) {
                 "run" => run,
                 "split" => split,
-                _ => replace,
+                "replace" => replace,
+                other => panic!("{other} is no such function"),
             };
             let args: Vec<_> = args.list_iter().collect();
-            let answer = turns_of(h, f, &args).1.unwrap_or(a("error"));
+            let answer = match turns_of(h, f, &args).1 {
+                Err(e) if e == Exc::badarg() => a("badarg"),
+                Err(e) => panic!("{function}{} fails with {e:?}", h.list(&args)),
+                Ok(answer) => answer,
+            };
             let kind = if expected.is_atom() { atom_name(expected) } else { "match" };
             *told.entry((atom_name(function), kind)).or_default() += 1;
             if !crate::term::eq_exact(answer, expected) {
@@ -592,8 +597,8 @@ fn calls_are_answered_as_in_otp() {
             }
         }
         assert!(bad.is_empty(), "{} of {told:?}:\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"));
-        for kind in [("run", "match"), ("run", "nomatch"), ("run", "error"), ("split", "match"), ("replace", "match")] {
-            assert!(told[&kind] > 50, "{told:?}");
+        for kind in [("run", "match"), ("run", "nomatch"), ("run", "badarg"), ("split", "badarg"), ("replace", "badarg"), ("split", "match"), ("replace", "match")] {
+            assert!(told[&kind] > 20, "{told:?}");
         }
     });
 }
@@ -692,11 +697,11 @@ fn all_that_a_call_goes_through_takes_turns() {
         // The subject: bytes that are only looked at, chardata, and a list of small binaries.
         let long = h.binary(&vec![b'a'; 40 << 20]);
         let (took, told) = turns_of(h, run, &[long, word, unicode]);
-        assert_eq!(told, Some(a("nomatch")));
+        assert_eq!(told, Ok(a("nomatch")));
         is_long("text", took, 10);
         let letters = h.list(&vec![Eterm::small(0xE9); 400_000]);
         let (took, told) = turns_of(h, run, &[letters, word, unicode]);
-        assert_eq!(told, Some(a("nomatch")));
+        assert_eq!(told, Ok(a("nomatch")));
         is_long("characters", took, 400_000 / 64_000);
         let binaries = h.list(&vec![word; 400_000]);
         let (took, told) = turns_of(h, run, &[binaries, word, none]);
@@ -744,7 +749,7 @@ fn all_that_a_call_goes_through_takes_turns() {
         let subject = h.binary(&vec![b'b'; 300_000]);
         let options = h.list(&[a("trim")]);
         let (took, told) = turns_of(h, split, &[subject, word, options]);
-        assert_eq!(told, Some(Eterm::NIL));
+        assert_eq!(told, Ok(Eterm::NIL));
         is_long("parts", took, 300_000 / 16_000);
         // A sum over what was exported, wherever it begins.
         let options = h.list(&[a("export")]);
@@ -788,7 +793,7 @@ fn long_lists_of_options_take_turns() {
         for (name, f, args) in calls {
             let (took, told) = turns_of(h, f, &args);
             assert!(took >= MANY / 64_000, "{name}: {took} turns");
-            let told = told.unwrap_or_else(|| panic!("{name} fails"));
+            let told = told.unwrap_or_else(|e| panic!("{name} fails with {e:?}"));
             match name {
                 "compile" => assert_eq!(told.tuple_elems()[0], a("ok")),
                 "split" => assert_eq!(told.to_string(), "[<<>>,<<>>]"),
@@ -796,6 +801,140 @@ fn long_lists_of_options_take_turns() {
                 "capture" => assert_eq!(told.tuple_elems()[1].list_iter().count(), MANY),
                 _ => assert_eq!(told.to_string(), "{match,[{0,1}]}"),
             }
+        }
+    });
+}
+
+/// Telling what was found takes turns of its own, also of rows that there is nothing in.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn matches_are_told_in_turns() {
+    const MANY: usize = 100_000;
+    crate::scope::testing::owner(|h| {
+        let subject = h.binary(&vec![b'a'; MANY]);
+        let [global, group] = [a("global"), a("group")];
+        let [but_first, first, list] = [("capture", "all_but_first"), ("capture", "first"), ("return", "list")].map(|(key, of)| h.tuple(&[a(key), a(of)]));
+        type Call<'a> = (fn(&mut Process, &[Eterm]) -> BifResult, &'a str, &'a [Eterm], usize, &'a str);
+        // How many lists or parts there are, and what each is.
+        let calls: [Call; 6] = [
+            (run, "a", &[global, but_first], MANY, "[]"),
+            (run, "a(b)?", &[global, but_first], MANY, "[]"),
+            (run, "(a)", &[global, but_first], MANY, "[{0,1}]"),
+            (run, "a", &[global, first], MANY, "[{0,1}]"),
+            (split, "a", &[], MANY + 1, "<<>>"),
+            (split, "a", &[group, list], MANY + 1, "[[]]"),
+        ];
+        for (f, pattern, options, count, told_first) in calls {
+            let args = [subject, h.binary(pattern.as_bytes()), h.list(options)];
+            let mut paused = 0;
+            let answer = loop {
+                match f(h.process(), &args) {
+                    Err(e) if e.is_trap() => {}
+                    answer => break answer.expect("an answer"),
+                }
+                let left = h.process().ctx.reds_left;
+                let job = h.process().trap.as_ref().and_then(|trap| trap.saved::<Job>()).expect("it goes on");
+                if matches!(job.stage, Stage::Tell | Stage::Parts) && job.telling.progress() > 0 {
+                    paused += 1;
+                    assert!(left > -100, "{pattern}: {left} left");
+                }
+                h.yield_now();
+            };
+            assert!(paused >= MANY / ELEMS_PER_RED / 4_000, "{pattern}: {paused} turns");
+            let rows = if answer.is_tuple() { answer.tuple_elems()[1] } else { answer };
+            assert_eq!(rows.list_iter().count(), count, "{pattern}");
+            assert_eq!(rows.head().to_string(), told_first, "{pattern}");
+            // Places in the subject have more digits later on.
+            let least = rows.list_iter().map(|row| row.to_string().len()).min();
+            assert_eq!(least, Some(told_first.len()), "{pattern}");
+        }
+    });
+}
+
+/// The options that a pattern begins with are read in turns, the last of a kind counts, and what they say
+/// is what OTP 29.1.2 takes it for.
+#[test]
+fn options_before_the_pattern_are_read_in_turns() {
+    // Nothing but these takes more than one turn.
+    let zeros = "0".repeat(100_000);
+    for (src, steps) in [("(*LF)".repeat(50_000) + "(*CR)a$", 250_000), (format!("(*CR)(*LIMIT_MATCH={zeros}1)a$"), 100_000)] {
+        let mut compiling = begin(src.as_bytes(), Flags::default()).unwrap();
+        let mut turns = 1;
+        let (engine, pattern) = loop {
+            match compiling.go_on(&mut { 1_000 }) {
+                Some(made) => break made.unwrap(),
+                None => turns += 1,
+            }
+        };
+        assert!(turns >= steps / 1_000, "{turns} turns for {src:.20}");
+        let c = Compiled::new(Flags::default(), engine, pattern);
+        assert_eq!(next_match(&c, b"a\r", 0), Some(vec![Some((0, 1))]), "{src:.20}");
+        assert_eq!(next_match(&c, b"a\n", 0), None, "{src:.20}");
+    }
+    let plain = Flags::default();
+    let never = Flags { never_utf: true, ..plain };
+    let unicode = Flags { unicode: true, ..never };
+    for (src, flags, error) in [
+        ("(*LIMIT_MATCH=)a", plain, Some(14)),
+        ("(*LIMIT_MATCH=x)a", plain, Some(14)),
+        ("(*LIMIT_MATCH=1x)a", plain, Some(15)),
+        ("(*LIMIT_MATCH=1", plain, Some(15)),
+        ("(*LF)(*LIMIT_MATCH=-1)a", plain, Some(19)),
+        ("(*LIMIT_MATCH=4294967295)a", plain, Some(23)),
+        ("(*LIMIT_MATCH=429496728)a", plain, None),
+        ("(*LIMIT_HEAP=0)(*LIMIT_DEPTH=5)(*LIMIT_RECURSION=5)a", plain, None),
+        ("(*UTF)a", never, Some(6)),
+        ("(*LF)(*UTF)a", never, Some(11)),
+        ("(*UTF)(*LF)a", never, Some(11)),
+        ("(*LF)a", unicode, Some(5)),
+        ("a", unicode, Some(0)),
+        ("(*LF)a", never, None),
+    ] {
+        assert_eq!(compile_src(src.as_bytes(), flags).err().map(|e| e.1), error, "{src}");
+    }
+    for (src, subject, expected) in [
+        ("(*NOTEMPTY)a*?", "a", &[(0, 1)][..]),
+        ("(*NOTEMPTY)a*?", "ba", &[(1, 2)]),
+        ("(*NOTEMPTY)", "ba", &[]),
+        ("(*NOTEMPTY_ATSTART)a*?", "ba", &[(1, 1), (1, 2)]),
+        ("(*LF)(*NOTEMPTY_ATSTART)x?", "ba", &[(1, 1), (2, 2)]),
+    ] {
+        assert_eq!(spans(src, plain, subject), expected, "{src}");
+    }
+}
+
+/// What a pattern says itself of newlines cannot be changed, where OTP 29.1.2 compiles it before it is used.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_pattern_keeps_its_newlines() {
+    crate::scope::testing::owner(|h| {
+        let subject = h.binary(b"a\rb");
+        let [cr, lf] = [a("cr"), a("lf")].map(|kind| h.tuple(&[a("newline"), kind]));
+        let (any, only, global) = (a("bsr_unicode"), a("bsr_anycrlf"), a("global"));
+        for (src, option, fits) in [
+            ("(*CR)a", cr, true),
+            ("(*CR)a", lf, false),
+            ("(*LF)a", cr, false),
+            ("a", lf, true),
+            ("a", cr, false),
+            ("(*BSR_ANYCRLF)a", only, true),
+            ("(*BSR_ANYCRLF)a", any, false),
+            ("a", only, false),
+        ] {
+            let pattern = h.binary(src.as_bytes());
+            let compiled = turns_of(h, compile, &[pattern]).1.expect("it can be").tuple_elems()[1];
+            let (one, all) = (h.list(&[option]), h.list(&[global, option]));
+            let mut is = |f, args: &[Eterm], fits: bool| {
+                let answer = turns_of(h, f, args).1;
+                assert_eq!(answer.map(|_| ()), if fits { Ok(()) } else { Err(Exc::badarg()) }, "{src} {option}");
+            };
+            is(run, &[subject, compiled, one], fits);
+            is(run, &[subject, pattern, one], true);
+            // Options are those of the pattern, unless that says something else.
+            let same = fits || src == "a";
+            is(run, &[subject, pattern, all], same);
+            is(split, &[subject, pattern, one], same);
+            is(split, &[Eterm::NIL, pattern, one], true);
         }
     });
 }
@@ -815,7 +954,10 @@ fn read_in_turns(h: &mut crate::process::Proc, subject: Eterm, unicode: bool, re
         match answer {
             Ok(false) => assert!(took >= reds, "{took} of {reds} in a turn that ends early"),
             Ok(true) => return (turns, charged, Some(crate::binary::to_bytes(input.text()))),
-            Err(_) => return (turns, charged, None),
+            Err(e) => {
+                assert_eq!(e, Exc::badarg());
+                return (turns, charged, None);
+            }
         }
     }
 }
@@ -967,12 +1109,12 @@ fn groups_are_told_by_their_names() {
                 h.tuple(&[a("capture"), items, a(ty)])
             };
             let options: Vec<_> = options.split_whitespace().map(|own| match own.split_once(':') {
-                Some((name @ ("newline" | "return"), kind)) => h.tuple(&[a(name), a(kind)]),
+                Some((name @ ("newline" | "return" | "capture"), kind)) => h.tuple(&[a(name), a(kind)]),
                 Some((ty, of)) => capture(h, of, ty),
                 None => a(own),
             }).collect();
             let args = [h.binary(subject.as_bytes()), h.binary(pattern.as_bytes()), h.list(&options)];
-            turns_of(h, f, &args).1.map_or("error".to_string(), |told| told.to_string())
+            turns_of(h, f, &args).1.expect("an answer").to_string()
         };
         // One number for the groups in several branches, and what is after them.
         assert_eq!(told(run, "bcd", "(?|(a)|(?<n>b)(c))(d)", "index:n,1,2,3"), "{match,[{0,1},{0,1},{1,1},{2,1}]}");
@@ -988,6 +1130,9 @@ fn groups_are_told_by_their_names() {
         assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:a binary:b"), "{match,[<<\"b\">>]}");
         assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:b binary:a"), "{match,[<<\"a\">>]}");
         assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:a,b index:"), "match");
+        // An empty match that is found once more, with other groups, is told if those are.
+        assert_eq!(told(run, "\rab", "(?<x>(\\s\\K)?)", "global capture:first"), "{match,[[{1,0}],[{2,0}],[{3,0}]]}");
+        assert_eq!(told(run, "\rab", "(?<x>(\\s\\K)?)", "global capture:all"), "{match,[[{1,0},{0,1},{0,1}],[{1,0},{1,0}],[{2,0},{2,0}],[{3,0},{3,0}]]}");
         // Where OTP is mistaken: docs/OTP29_CONFORMANCE.md.
         assert_eq!(told(run, "b", "(?J)(?<n>a)|(?<n>b)", "list:n"), "{match,[\"b\"]}");
         assert_eq!(told(run, "ab", "(a)(b)", "global list:0 index:0,1,2"), "{match,[[{0,2},{0,1},{1,1}]]}");

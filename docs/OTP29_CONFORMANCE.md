@@ -534,6 +534,17 @@ OTP 29.1.2 answers these calls by accident of how `re.erl` and `erl_bif_re.c` wo
 | `re:split("aab", "\|aa\\K")`, `re:replace("ab", "\|.b?\\K.?", "x", [global])`: a match that begins before the one before it ended | `badmatch` in `re:do_split/6`, `function_clause` in `re:do_mlist/5` | what is between them is taken as empty |
 | `re:replace("ab", "a", "\\g{1")`: a template that ends within `\g{` | `{badmatch,...}` in `re:precomp_repl/1` | `badarg` |
 
+The limits on the work of a search, `{match_limit, N}`, `{match_limit_recursion, N}`, `(*LIMIT_MATCH=N)`, `(*LIMIT_DEPTH=N)`, `(*LIMIT_RECURSION=N)` and `(*LIMIT_HEAP=N)`, are accepted and checked, and change nothing. They count steps within PCRE2, which there is no such thing as in beamrt, and are there to end a search that would hold up its scheduler; in beamrt every search gives up its turn and goes on in the next. So OTP 29.1.2 answers these with a limit, and beamrt with the match:
+
+| Call | OTP 29.1.2 | beamrt |
+|---|---|---|
+| `re:run("a", "a", [report_errors, {match_limit, 1}])` | `{error,match_limit}` | `{match,[{0,1}]}` |
+| `re:run("a", "a", [report_errors, {match_limit_recursion, 1}])` | `{error,match_limit_recursion}` | `{match,[{0,1}]}` |
+| `re:run("a", "a", [{match_limit, 1}])` | `nomatch` | `{match,[{0,1}]}` |
+| `re:run("aa", "(*LIMIT_MATCH=1)(a)\\1")` | `nomatch` | `{match,[{0,2},{0,1}]}` |
+
+From `{match_limit, 10}` on, OTP finds these matches, too. beamrt has one limit of its own, which these do not change: a search that backtracks gives up after 10,000,000 choices, the number that is OTP's default `match_limit`, with `nomatch`, or `{error,match_limit}` with `report_errors`.
+
 A program that beamrt compiles a pattern to has room for 131072 instructions. Whatever OTP compiles fits (`what_otp_has_room_for_there_is_room_for`), and so do some patterns that OTP refuses as too large.
 
 ## Exit signals of ports

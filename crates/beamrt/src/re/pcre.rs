@@ -29,6 +29,10 @@ pub struct Options {
     pub ucp: bool,
     pub newline: Newline,
     pub bsr_anycrlf: bool,
+    pub never_utf: bool,
+    /// Said by the pattern itself: what the options of a search of this name say of one search.
+    pub notempty: bool,
+    pub notempty_atstart: bool,
     /// Run-time `notbol`: the subject start is not the start of a line.
     pub notbol: bool,
     /// Run-time `noteol`: the subject end is not the end of a line.
@@ -323,6 +327,10 @@ impl Opened {
 
 /// What was begun and is gone on with before anything else.
 enum Doing {
+    /// The options that the pattern begins with, such as `(*UTF)`.
+    Verbs,
+    /// The number in one of them, as far as it was read.
+    Limit(Option<u32>),
     /// The next item.
     Item,
     /// What comes after an item: how often it is there,
@@ -441,33 +449,9 @@ impl Options {
 
 impl Parser {
     /// Of `src`, UTF-8 with `unicode`, else latin-1 bytes.
-    pub fn new(src: Vec<u8>, mut opts: Options) -> Result<Self, Error> {
+    pub fn new(src: Vec<u8>, opts: Options) -> Result<Self, Error> {
         if src.len() > MAX_SOURCE {
             return err(TOO_LARGE, MAX_SOURCE);
-        }
-        // Leading option-setting verbs: (*UTF), (*CR), (*LIMIT_MATCH=n), ...
-        let mut pos = 0;
-        while src[pos..].starts_with(b"(*") {
-            // The longest has a number of ten digits.
-            let Some(len) = src[pos..].iter().take(40).position(|&c| c == b')') else {
-                break;
-            };
-            match &src[pos + 2..pos + len] {
-                b"UTF" | b"UTF8" => opts.unicode = true,
-                b"UCP" => opts.ucp = true,
-                b"CR" => opts.newline = Newline::Cr,
-                b"LF" => opts.newline = Newline::Lf,
-                b"CRLF" => opts.newline = Newline::CrLf,
-                b"ANYCRLF" => opts.newline = Newline::AnyCrLf,
-                b"ANY" => opts.newline = Newline::Any,
-                b"NUL" => opts.newline = Newline::Nul,
-                b"BSR_ANYCRLF" => opts.bsr_anycrlf = true,
-                b"BSR_UNICODE" => opts.bsr_anycrlf = false,
-                b"NO_START_OPT" | b"NO_AUTO_POSSESS" | b"NO_DOTSTAR_ANCHOR" | b"NO_JIT" | b"NOTEMPTY" | b"NOTEMPTY_ATSTART" => {}
-                n if [&b"LIMIT_MATCH="[..], b"LIMIT_RECURSION=", b"LIMIT_DEPTH=", b"LIMIT_HEAP="].iter().any(|limit| n.starts_with(limit)) => {}
-                _ => break,
-            }
-            pos += len + 1;
         }
         let scope = Scope {
             caseless: opts.caseless,
@@ -480,9 +464,9 @@ impl Parser {
             dupnames: opts.dupnames,
         };
         Ok(Self {
-            checked: if opts.unicode { 0 } else { src.len() },
+            checked: src.len(),
             src,
-            pos,
+            pos: 0,
             opts,
             scope,
             next_group: 1,
@@ -493,13 +477,13 @@ impl Parser {
             also: HashSet::new(),
             given: 0,
             opened: 0,
-            levels: vec![Level::new(Opened::Plain, pos, scope)],
-            doing: Doing::Item,
+            levels: vec![Level::new(Opened::Plain, 0, scope)],
+            doing: Doing::Verbs,
             comment: None,
             quoted: false,
             pending_forward: Vec::new(),
             references: Vec::new(),
-            parsed: Parsed { opts, ..Parsed::default() },
+            parsed: Parsed::default(),
             known_sets: HashMap::new(),
             known: HashMap::new(),
             numbered: HashMap::new(),
@@ -523,6 +507,63 @@ impl Parser {
                 Err(e) => return Some(Err(e)),
             }
         }
+    }
+
+    /// Reads one of the options that come before the pattern: what is to be done next, unless there is none.
+    fn verb(&mut self) -> Option<Doing> {
+        let rest = self.src[self.pos..].strip_prefix(b"(*")?;
+        // No name is that long.
+        let len = rest.iter().take(32).position(|&c| c == b')' || c == b'=')?;
+        let mut next = Doing::Verbs;
+        let opts = &mut self.opts;
+        match (&rest[..len], rest[len]) {
+            (b"UTF" | b"UTF8", b')') => opts.unicode = true,
+            (b"UCP", b')') => opts.ucp = true,
+            (b"CR", b')') => opts.newline = Newline::Cr,
+            (b"LF", b')') => opts.newline = Newline::Lf,
+            (b"CRLF", b')') => opts.newline = Newline::CrLf,
+            (b"ANYCRLF", b')') => opts.newline = Newline::AnyCrLf,
+            (b"ANY", b')') => opts.newline = Newline::Any,
+            (b"NUL", b')') => opts.newline = Newline::Nul,
+            (b"BSR_ANYCRLF", b')') => opts.bsr_anycrlf = true,
+            (b"BSR_UNICODE", b')') => opts.bsr_anycrlf = false,
+            (b"NOTEMPTY", b')') => opts.notempty = true,
+            (b"NOTEMPTY_ATSTART", b')') => opts.notempty_atstart = true,
+            // These change how PCRE searches, not what it finds.
+            (b"NO_START_OPT" | b"NO_AUTO_POSSESS" | b"NO_DOTSTAR_ANCHOR" | b"NO_JIT", b')') => {}
+            // Of the work of PCRE, which there is no such thing as here: see `docs/OTP29_CONFORMANCE.md`.
+            (b"LIMIT_MATCH" | b"LIMIT_RECURSION" | b"LIMIT_DEPTH" | b"LIMIT_HEAP", b'=') => next = Doing::Limit(None),
+            _ => return None,
+        }
+        self.pos += 2 + len + 1;
+        Some(next)
+    }
+
+    /// Reads the next digit of a limit, or its end.
+    fn limit(&mut self, limit: Option<u32>) -> Result<Doing, Error> {
+        let next = match self.src.get(self.pos) {
+            // As much as PCRE takes.
+            Some(&c) if c.is_ascii_digit() && limit.is_none_or(|limit| limit < u32::MAX / 10) => {
+                Doing::Limit(Some(limit.unwrap_or(0) * 10 + u32::from(c - b'0')))
+            }
+            Some(b')') if limit.is_some() => Doing::Verbs,
+            _ => return err("(*VERB) not recognized or malformed", self.pos),
+        };
+        self.pos += 1;
+        Ok(next)
+    }
+
+    /// The options are known, and what comes next is the pattern.
+    fn begin(&mut self) -> Result<(), Error> {
+        if self.opts.unicode {
+            if self.opts.never_utf {
+                return err("using UTF is disabled by the application", self.pos);
+            }
+            self.checked = 0;
+        }
+        self.parsed.opts = self.opts;
+        self.levels[0].start = self.pos;
+        Ok(())
     }
 
     /// Whether the source is UTF-8, a part at a time.
@@ -772,6 +813,11 @@ impl Parser {
     /// Goes on with what it is doing; whether that was the end.
     fn step(&mut self) -> Result<bool, Error> {
         match core::mem::replace(&mut self.doing, Doing::Item) {
+            Doing::Verbs => match self.verb() {
+                Some(next) => self.doing = next,
+                None => self.begin()?,
+            },
+            Doing::Limit(limit) => self.doing = self.limit(limit)?,
             Doing::Item if self.quoted => self.quoted_char()?,
             Doing::Item => {
                 if !self.skip_trivia()? {

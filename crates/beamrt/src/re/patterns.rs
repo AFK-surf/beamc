@@ -21,8 +21,12 @@ pub(super) struct Compiled {
     pub flags: Flags,
     /// The newline convention, which the pattern may say itself.
     pub newline: pcre::Newline,
+    pub bsr_anycrlf: bool,
     /// The characters newlines are made of.
     pub newlines: &'static [(u32, u32)],
+    /// What it says itself of the matches it has.
+    pub notempty: bool,
+    pub notempty_atstart: bool,
     /// Capture groups (without group 0).
     pub groups: usize,
     pub names: Arc<pcre::Names>,
@@ -38,7 +42,10 @@ impl Compiled {
             engine,
             flags,
             newline: pattern.opts.newline,
+            bsr_anycrlf: pattern.opts.bsr_anycrlf,
             newlines: pattern.opts.newlines(),
+            notempty: pattern.opts.notempty,
+            notempty_atstart: pattern.opts.notempty_atstart,
             groups: pattern.groups,
             names: pattern.names,
             src: pattern.src,
@@ -132,11 +139,7 @@ impl PatternCache {
 
 pub(super) type CompileError = (String, usize);
 
-/// Reads the options of pattern text, for as long as nothing has been compiled.
 pub(super) fn begin(src: &[u8], flags: Flags) -> Result<Compiling, CompileError> {
-    if flags.never_utf && (flags.unicode || src.starts_with(b"(*UTF)") || src.starts_with(b"(*UTF8)")) {
-        return Err(("using UTF is disabled by the application".to_string(), 0));
-    }
     Compiling::new(src.to_vec(), flags.pcre_options()).map_err(|e| (e.msg, e.offset))
 }
 

@@ -18,6 +18,7 @@ one() ->
         Own when Function =/= run -> lists:flatten(string:replace(Own, "\\K", "", all));
         Own -> Own
     end,
+    Said = case n(12) of 1 -> "(*NOTEMPTY)"; 2 -> "(*NOTEMPTY_ATSTART)"; 3 -> pick(["(*LF)(*CR)", "(*BSR_ANYCRLF)", "(*BSR_UNICODE)"]); _ -> "" end,
     %% Names that `(?J)` lets groups share are told as they are only with `dupnames`, and of two `capture`
     %% options something of the first may stay: OTP 29.1.2 is wrong there, and is not asked.
     Dupnames = [dupnames || string:find(Pattern, "(?J)") =/= nomatch],
@@ -25,8 +26,8 @@ one() ->
     Text = if Unicode -> Subject; true -> [case C of 16#e9 -> 16#e9; 16#2028 -> $b; _ -> C end || C <- Subject] end,
     Given = given(Text, Unicode),
     Args = case Function of
-        replace -> [Given, Pattern, template(), [{return, pick([list, binary])} | Options]];
-        _ -> [Given, Pattern, Options]
+        replace -> [Given, Said ++ Pattern, template(), [{return, pick([list, binary])} | Options]];
+        _ -> [Given, Said ++ Pattern, Options]
     end,
     {Function, Args, answer(Function, Args)}.
 
@@ -44,7 +45,7 @@ given(Text, Unicode) ->
 
 answer(Function, Args) ->
     try apply(re, Function, Args)
-    catch error:_ -> error
+    catch error:badarg -> badarg
     end.
 
 subject() -> [pick([$a, $a, $a, $b, $b, $b, $c, $c, $\n, $\r, $\s, 16#e9, 16#2028]) || _ <- lists:seq(1, n(12) - 1)].
@@ -60,7 +61,7 @@ options(N, F) ->
         6 -> multiline;
         7 -> dotall;
         8 -> pick([anchored, caseless, ungreedy, extended]);
-        9 -> pick([notbol, noteol, dollar_endonly, bsr_anycrlf, no_auto_capture]);
+        9 -> pick([notbol, noteol, dollar_endonly, bsr_anycrlf, bsr_unicode, no_auto_capture]);
         10 -> dupnames;
         _ when F =:= run -> pick([global, global, {capture, capture()}, {capture, capture(), pick([index, list, binary])}]);
         _ when F =:= replace -> global;

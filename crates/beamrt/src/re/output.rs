@@ -91,50 +91,56 @@ impl Telling {
         items: impl Fn(&mut Process, usize) -> usize,
         mut span: impl FnMut(&mut Process, usize, usize) -> (usize, usize),
     ) -> Option<Eterm> {
+        let mut left = self.items.take();
+        let mut list = if nested { self.own } else { self.out };
         while self.at < count {
+            // An item or a list without any at a time.
+            if is_spent(p) {
+                self.items = left;
+                *if nested { &mut self.own } else { &mut self.out } = list;
+                return None;
+            }
             let at = count - 1 - self.at;
-            let mut left = match self.items.take() {
-                Some(left) => left,
-                None => items(p, at),
-            };
-            let mut list = if nested { self.own } else { self.out };
-            while left > 0 {
-                let own = if is_spent(p) {
-                    None
-                } else if ty == CapType::List {
+            let mut more = left.take().unwrap_or_else(|| items(p, at));
+            if more > 0 {
+                let own = if ty == CapType::List {
                     let letters = self.letters.get_or_insert_with(|| {
-                        let (from, to) = span(p, at, left - 1);
+                        let (from, to) = span(p, at, more - 1);
                         Letters::new(if (from, to) == UNSET { (0, 0) } else { (from, to) })
                     });
-                    let own = letters.go_on(p, text);
-                    if own.is_some() {
-                        self.letters = None;
-                    }
+                    let Some(own) = letters.go_on(p, text) else {
+                        left = Some(more);
+                        continue;
+                    };
+                    self.letters = None;
                     own
                 } else {
-                    Some(match span(p, at, left - 1) {
+                    match span(p, at, more - 1) {
                         UNSET if ty == CapType::Index => heap::make_tuple(p, &[Eterm::small(-1), Eterm::small(0)]),
                         UNSET => heap::make_binary(p, &[]),
                         (from, to) if ty == CapType::Index => {
                             heap::make_tuple(p, &[Eterm::small(from as i64), Eterm::small((to - from) as i64)])
                         }
                         place => part_of(p, whole, text.0, place),
-                    })
-                };
-                let Some(own) = own else {
-                    self.items = Some(left);
-                    *if nested { &mut self.own } else { &mut self.out } = list;
-                    return None;
+                    }
                 };
                 list = heap::make_list_with_tail(p, &[own], list);
-                left -= 1;
-                if left.is_multiple_of(4) {
+                more -= 1;
+                if more.is_multiple_of(4) {
                     charge(p, 1);
                 }
             }
-            self.out = if nested { heap::make_list_with_tail(p, &[list], self.out) } else { list };
-            self.own = Eterm::NIL;
+            if more > 0 {
+                left = Some(more);
+                continue;
+            }
             self.at += 1;
+            if nested {
+                self.out = heap::make_list_with_tail(p, &[list], self.out);
+                list = Eterm::NIL;
+            } else {
+                self.out = list;
+            }
         }
         Some(self.out)
     }

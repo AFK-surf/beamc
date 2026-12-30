@@ -256,7 +256,7 @@ impl Making {
             Of::Newlines => program.newlines,
         };
         if let Some(&(from, to)) = ranges.get(turn as usize / 2) {
-            self.next.push(Reverse((if turn % 2 == 0 { from } else { to + 1 }, set, turn)));
+            self.next.push(Reverse((if turn.is_multiple_of(2) { from } else { to + 1 }, set, turn)));
         }
     }
 

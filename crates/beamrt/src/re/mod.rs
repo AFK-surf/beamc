@@ -165,6 +165,8 @@ struct Job {
     parts: Parts,
     /// It fails for an option: `erl_stdlib_errors` explains that only when told, as ERTS does.
     bad_option: bool,
+    /// The options say other things of newlines than the pattern, and may not.
+    other_newlines: bool,
 }
 
 struct Replacing {
@@ -217,6 +219,7 @@ impl Job {
             telling: Telling::new(),
             parts: Parts { count: 0, last: 0 },
             bad_option: false,
+            other_newlines: false,
         })
     }
 
@@ -448,11 +451,12 @@ impl Job {
             What::Run | What::Replace | What::Split => {
                 let options = &self.options;
                 // A precompiled pattern's mode cannot be switched to Unicode at run time, nor can its newline
-                // convention and \R meaning be changed.
-                if options.flags.unicode && !c.flags.unicode
-                    || options.newline.is_some_and(|nl| nl != c.flags.newline)
-                    || options.bsr_anycrlf.is_some_and(|b| b != c.flags.bsr_anycrlf)
-                {
+                // convention and \R meaning be changed. OTP compiles the pattern of `split` and with `global`
+                // first, too, so that what it says itself has to be what the options say; `split` sees that only
+                // when there is something to split.
+                let others = options.newline.is_some_and(|nl| nl != c.newline) || options.bsr_anycrlf.is_some_and(|b| b != c.bsr_anycrlf);
+                self.other_newlines = others && (options.global || self.what == What::Split || from_mp(p, x[1]).is_some());
+                if options.flags.unicode && !c.flags.unicode || self.other_newlines && self.what != What::Split {
                     return Err(Exc::badarg());
                 }
                 charge(p, 10);
@@ -505,6 +509,9 @@ impl Job {
     fn search(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
         let options = &self.options;
         let splits = self.what == What::Split;
+        if self.other_newlines && !bytes_of(&self.subject).is_empty() {
+            return Err(Exc::badarg());
+        }
         // As in OTP: where more matches than one are looked for, there are none after the end.
         if options.offset > 0 {
             let (c, bytes) = (self.compiled(), bytes_of(&self.subject));
@@ -525,6 +532,7 @@ impl Job {
             want: self.want,
             most,
             splits,
+            places: self.what == What::Run && self.want == Want::Whole,
         };
         self.finder = Some(Finder::new(Arc::clone(self.compiled()), asked));
         self.look(p, x)
