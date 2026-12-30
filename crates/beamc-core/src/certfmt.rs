@@ -177,8 +177,9 @@ pub struct Cert {
 
 /// Work budget factor: the checker charges every path its blocks' rows + terminators on both
 /// sides *before* walking it, and rejects once the total exceeds
-/// `MAX_WORK_FACTOR × (rows + blocks of f and g)`. 64 = the next power of two above the repo
-/// corpus maximum of work / size (identity certificates, 13,260 functions, 12-11: p50 1.36,
-/// p99 3.25, max 35.55, none over 64; V2 12-11); the Lean `Sound` theorem does not mention it
-/// (over budget only rejects).
-pub const MAX_WORK_FACTOR: u64 = 64;
+/// `MAX_WORK_FACTOR × (rows + blocks of f and g)`. 256 = the next power of two above the
+/// measured corpus maximum of work / size (identity certificates, 13,260 functions, 12-11:
+/// p50 1.36, p99 3.25, max 35.55; OTP 29.1.2 `erl_parse:yeccgoto_*`, 25 multi-arm switch
+/// functions, 12-30: min 57.37, p50 121.47, max 138.20); the Lean `Sound` theorem does not
+/// mention it (over budget only rejects).
+pub const MAX_WORK_FACTOR: u64 = 256;

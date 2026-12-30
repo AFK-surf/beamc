@@ -5385,7 +5385,7 @@ def certcheck.Role.Insts.CoreCmpPartialEqRole.eq
 /-- [beamc_core::certfmt::MAX_WORK_FACTOR]
     Source: 'crates/beamc-core/src/certfmt.rs'
     Visibility: public -/
-@[global_simps, irreducible] def certfmt.MAX_WORK_FACTOR : Std.U64 := 64#u64
+@[global_simps, irreducible] def certfmt.MAX_WORK_FACTOR : Std.U64 := 256#u64
 
 /-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::clear]:
     Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
