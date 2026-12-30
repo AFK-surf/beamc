@@ -35,23 +35,37 @@ fn is_start(i: &SsaInstr) -> bool {
     }
 }
 
-fn mark_start_destination(instr: &SsaInstr, is_ctx: &mut [bool]) {
-    if let SsaInstr::Prim {
-        op: PrimOp::BsStartMatch,
-        dsts,
-        ..
-    } = instr
-    {
-        if dsts.len() == 1 {
-            is_ctx[dsts[0].0 as usize] = true;
+pub(crate) fn start_destination(instr: &SsaInstr) -> Option<ValId> {
+    match instr {
+        SsaInstr::Prim {
+            op: PrimOp::BsStartMatch,
+            dsts,
+            ..
+        } => {
+            if dsts.len() == 1 {
+                Some(dsts[0])
+            } else {
+                None
+            }
         }
+        _ => None,
+    }
+}
+
+pub(crate) fn is_term_parameter(value_types: &[ValType], param: ValId) -> bool {
+    let slot = param.0 as usize;
+    slot < value_types.len() && value_types[slot] == ValType::Term
+}
+
+fn mark_start_destination(instr: &SsaInstr, is_ctx: &mut [bool]) {
+    if let Some(dst) = start_destination(instr) {
+        is_ctx[dst.0 as usize] = true;
     }
 }
 
 fn mark_term_parameter(value_types: &[ValType], param: ValId, is_ctx: &mut [bool]) {
-    let slot = param.0 as usize;
-    if value_types[slot] == ValType::Term {
-        is_ctx[slot] = true;
+    if is_term_parameter(value_types, param) {
+        is_ctx[param.0 as usize] = true;
     }
 }
 
