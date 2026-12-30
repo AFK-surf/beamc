@@ -106,6 +106,11 @@ E2E_CASES = [
         entry="e2e_unicode_chardata:main/1", invocations=(Invocation(args=("gc",)),), modes=("gc", "triple")),
     e2e("e2e_the_emulators_atoms_exist", "e2e_existing_atoms",
         invocations=(Invocation(expected=E2E / "e2e_existing_atoms.expected"),)),
+    # It says whether another process ran during a call, so not where the host has a slice end early
+    # ("reds", "triple", "schedule"); "gc" would copy lists of 200,000 at every allocation.
+    e2e("e2e_wide_tuples_are_copied_in_turns_from_any_call", "e2e_wide_tuples",
+        invocations=(Invocation(expected=E2E / "e2e_wide_tuples.expected"),),
+        modes=("normal", "stack", "min-budget", "cps")),
     e2e("e2e_ets_arguments_answer_as_otp", "e2e_ets_arguments",
         invocations=(Invocation(expected=E2E / "e2e_ets_arguments.expected"),)),
     e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",

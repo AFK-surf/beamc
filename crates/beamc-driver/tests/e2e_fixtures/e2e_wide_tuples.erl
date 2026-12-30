@@ -95,7 +95,7 @@ split(N, [E | After], Before) -> split(N - 1, After, [E | Before]).
 %% do if it gives that up.
 turns(Call) ->
     Small = list_to_tuple(up_to(200, [])),
-    Wide = list_to_tuple(up_to(1000000, [])),
+    Wide = list_to_tuple(up_to(200000, [])),
     [case Call(What, 1, Small) of
          none -> none;
          _ -> {during(Call, What, Small), during(Call, What, Wide)}
