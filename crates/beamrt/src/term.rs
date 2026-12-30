@@ -1046,7 +1046,8 @@ fn cmp_ident(a: Eterm, b: Eterm, class: TermClass) -> Ordering {
 // Ordering and equality
 // ------------------------------------------------------------------------------------------
 
-fn cmp_atoms(a: Eterm, b: Eterm) -> Ordering {
+#[inline]
+pub(crate) fn cmp_atoms(a: Eterm, b: Eterm) -> Ordering {
     if a.0 == b.0 {
         return Ordering::Equal;
     }

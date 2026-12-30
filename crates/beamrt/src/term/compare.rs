@@ -490,6 +490,9 @@ fn eq_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look
 #[inline(always)]
 fn eq_quick_words<const DEPTH: usize>(mut words: Words, look: &mut Look) -> Quick {
     while let Some((x, y)) = words.next() {
+        if x == y {
+            continue;
+        }
         let found = eq_quick::<DEPTH>(x, y, words.exact, look);
         if found != EQUAL {
             return if found == UNEQUAL { found } else { look.leave_words(found, words) };

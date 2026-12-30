@@ -146,6 +146,14 @@ impl Run {
         self.len = 0;
     }
 
+    /// # Safety
+    /// The next `more` were written ([`Runs::apart`]).
+    #[inline]
+    pub(crate) unsafe fn grew(&mut self, more: usize) {
+        debug_assert!(self.len + more <= self.room);
+        self.len += more;
+    }
+
     pub(crate) fn is_before(&self, other: &Self) -> bool {
         (self.piece, self.from) < (other.piece, other.from)
     }
@@ -185,19 +193,6 @@ impl<T: Copy> Runs<T> {
         self.pieces[run.piece].truncate(run.from);
     }
 
-    /// Where the next one will begin, for [`Runs::back_to`].
-    pub(crate) fn mark(&mut self) -> Option<Run> {
-        (!self.pieces.is_empty()).then(|| self.make(0))
-    }
-
-    /// All go that were made after the mark.
-    pub(crate) fn back_to(&mut self, mark: Option<Run>) {
-        match mark {
-            Some(mark) => self.give_back(mark),
-            None => self.pieces.clear(),
-        }
-    }
-
     #[inline]
     pub(crate) fn of(&self, run: &Run) -> &[T] {
         let all = &self.pieces[run.piece][run.from..run.from + run.len];
@@ -231,6 +226,16 @@ impl<T: Copy> Runs<T> {
         // SAFETY: the two are apart, as all runs are, and the first one was put.
         unsafe { core::ptr::copy_nonoverlapping(values.cast(), to, more) };
         run.len += more;
+    }
+
+    /// What was put in `from`, and the room that `to` has left.
+    #[inline]
+    pub(crate) fn apart(&mut self, from: &Run, to: &Run) -> (&[T], &mut [MaybeUninit<T>]) {
+        assert!((to.piece, to.from) != (from.piece, from.from));
+        let room = &mut self.pieces[to.piece][to.from + to.len..to.from + to.room];
+        let (room, left) = (room.as_mut_ptr(), room.len());
+        // SAFETY: the two are apart, as all runs are.
+        (unsafe { &*core::ptr::from_ref(self.of(from)) }, unsafe { core::slice::from_raw_parts_mut(room, left) })
     }
 
     pub(crate) fn insert(&mut self, run: &mut Run, at: usize, value: T) {

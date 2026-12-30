@@ -11,8 +11,6 @@
 //! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
 
 use crate::heap::{self, TermAlloc};
-use crate::keyed::{Keyed, Outer, Sorting};
-use crate::pieces::{Run, Runs};
 use crate::scope::{Walk, WIDE_BYTES, WORD, WORDS_PER_RED};
 use crate::term::{self, header, Eterm, Glance};
 use beamc_core::abi;
@@ -22,7 +20,9 @@ use beamc_core::abi_names::term_layout::{
 };
 use core::cmp::Ordering;
 
+mod build;
 mod in_turns;
+pub(crate) use build::MapBuilder;
 pub(crate) use in_turns::{find, get_all, put_all, take, update, Building, MapInput};
 
 pub const FLAT_MAX: usize = 32;
@@ -210,24 +210,28 @@ impl Place {
 
 /// Where a key of this hash is in the HAMT map `m`, if it has it.
 #[inline]
-pub(crate) fn place_of(m: Eterm, hash: u64) -> Place {
-    let (mut node, mut level) = (m, 0);
+pub(crate) fn place_of(m: Eterm, mut hash: u64) -> Place {
+    let bucket = |node: Eterm| Place::Bucket(node.payload()[1..].as_chunks::<2>().0);
+    // (The root has its size before the children. Debug BIFs can expose other nodes as maps, too.)
+    let (mut node, mut first) = match meta(m).0 {
+        KIND_ROOT => (m, MAP_ROOT_SIZE),
+        KIND_COLL => return bucket(m),
+        _ => (m, MAP_META),
+    };
     loop {
-        let (kind, x) = meta(node);
-        if kind == KIND_COLL {
-            return Place::Bucket(node.payload()[1..].as_chunks::<2>().0);
-        }
-        let bit = 1u32 << ((hash >> (level * BITS)) & 31);
-        let bitmap = x as u32;
+        let bitmap = meta(node).1 as u32;
+        let bit = 1u32 << (hash & 31);
         if bitmap & bit == 0 {
             return Place::Bucket(&[]);
         }
-        let pos = (bitmap & (bit - 1)).count_ones() as usize;
-        let child = node.word_term(if kind == KIND_ROOT { 2 } else { 1 } + pos);
+        let child = node.word_term(first + (bitmap & (bit - 1)).count_ones() as usize);
         if child.is_cons() {
             return Place::Leaf(child);
         }
-        (node, level) = (child, level + 1);
+        if meta(child).0 == KIND_COLL {
+            return bucket(child);
+        }
+        (node, first, hash) = (child, MAP_META, hash >> BITS);
     }
 }
 
@@ -326,13 +330,13 @@ pub(crate) trait Knows {
         Self: Sized,
     {
         let Some(&last) = keys.last() else { return Some(0) };
-        if self.order(Eterm(last), k)?.is_lt() {
+        if cmp_flat_key(self, Eterm(last), k)?.is_lt() {
             return Some(keys.len());
         }
         let (mut low, mut high) = (0, keys.len() - 1);
         while low < high {
             let middle = (low + high) / 2;
-            if self.order(Eterm(keys[middle]), k)?.is_lt() {
+            if cmp_flat_key(self, Eterm(keys[middle]), k)?.is_lt() {
                 low = middle + 1;
             } else {
                 high = middle;
@@ -448,24 +452,15 @@ fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
 #[inline(never)]
 fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
     if k.is_bitstring() {
-        if let Some(kb) = crate::binary::as_bytes(k) {
-            let k_len = kb.len();
+        if let Some(kb) = crate::binary::as_bytes(k).filter(|kb| kb.len() <= WIDE_BYTES && knows.takes(keys.len() * (kb.len() / WORD as usize))) {
             let k_prefix = read_prefix8(kb);
             for (i, &word) in keys.iter().enumerate() {
                 let term = Eterm(word);
                 let same = word == k.0
                     || term.is_bitstring()
                         && match crate::binary::as_bytes(term) {
+                            Some(b) => b.len() == kb.len() && read_prefix8(b) == k_prefix && (kb.len() <= 8 || b[8..] == kb[8..]),
                             None => knows.equal(term, k)?,
-                            Some(b) if b.len() != k_len || read_prefix8(b) != k_prefix => false,
-                            Some(_) if k_len <= 8 => true,
-                            Some(b) if k_len <= WIDE_BYTES => {
-                                if !knows.takes(k_len / WORD as usize) {
-                                    return None;
-                                }
-                                b[8..] == kb[8..]
-                            }
-                            Some(_) => knows.equal(term, k)?,
                         };
                 if same {
                     return Some(Some(i));
@@ -811,8 +806,8 @@ unsafe fn write_flat_entry(map: *mut u64, n: usize, i: usize, (k, v): (Eterm, Et
     }
 }
 
-/// Fast map-key comparator for common flat-map key types (small ints, byte-aligned binaries,
-/// atoms) before falling back to [`Knows::order`].
+/// Fast map-key comparator for common flat-map key types (small ints, atoms, short tuples, byte-aligned
+/// binaries) before falling back to [`Knows::order`].
 #[inline]
 fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> {
     if a.0 == b.0 {
@@ -820,6 +815,25 @@ fn cmp_flat_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<Ordering> 
     }
     if a.is_small() && b.is_small() {
         return Some((a.0 as i64).cmp(&(b.0 as i64)));
+    }
+    if a.is_atom() && b.is_atom() {
+        return Some(term::cmp_atoms(a, b));
+    }
+    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && knows.takes(b.arity()) {
+        for (&x, &y) in a.payload().iter().zip(b.payload()) {
+            let (x, y) = (Eterm(x), Eterm(y));
+            if x.0 == y.0 {
+                continue;
+            }
+            if x.is_small() && y.is_small() {
+                return Some((x.0 as i64).cmp(&(y.0 as i64)));
+            }
+            let order = knows.order(x, y)?;
+            if order.is_ne() {
+                return Some(order);
+            }
+        }
+        return Some(Ordering::Equal);
     }
     if a.is_bitstring() && b.is_bitstring() {
         if let (Some(ab), Some(bb)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
@@ -922,24 +936,7 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         // (It knows all.)
         return flat_from_pairs(a, &mut AtOnce, pairs).unwrap_or(Eterm::NIL);
     }
-    // The sort is stable, so equal keys stay in insertion order; keep the last of each run.
-    let mut sorted = pairs.to_vec();
-    term::sort_pairs_by_key_exact(&mut sorted);
-    let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(sorted.len());
-    for (n, &pair) in sorted.iter().enumerate() {
-        let last_of_run =
-            n + 1 == sorted.len() || term::cmp_exact(pair.0, sorted[n + 1].0) != Ordering::Equal;
-        if last_of_run {
-            v.push(pair);
-        }
-    }
-    if v.len() <= FLAT_MAX {
-        make_flat(a, &v)
-    } else {
-        let mut hv: Vec<(u64, Eterm, Eterm)> =
-            v.iter().map(|&(k, val)| (key_hash(k), k, val)).collect();
-        build_hamt(a, &mut hv, 0, true)
-    }
+    build::from_all(a, pairs)
 }
 
 /// [`from_pairs`] for no more than [`FLAT_MAX`] of them.
@@ -968,8 +965,7 @@ fn from_pairs_or_few<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl Knows, p
 }
 
 /// Builds a canonical map from key-value pairs, returning `None` if any two keys are
-/// identical under exact equality (`=:=`). Avoids heap allocations for flat maps (`<= FLAT_MAX`)
-/// and performs a single sort across all sizes.
+/// identical under exact equality (`=:=`). Avoids heap allocations for flat maps (`<= FLAT_MAX`).
 pub fn from_pairs_unique<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
     if pairs.len() < 2 {
         return Some(make_flat(a, pairs));
@@ -992,18 +988,8 @@ pub fn from_pairs_unique<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eter
             out[..kept].iter().map(|&idx| pairs[idx as usize]),
         ));
     }
-    let mut sorted = pairs.to_vec();
-    term::sort_pairs_by_key_exact(&mut sorted);
-    for w in sorted.windows(2) {
-        if term::cmp_exact(w[0].0, w[1].0) == Ordering::Equal {
-            return None;
-        }
-    }
-    let mut hv: Vec<(u64, Eterm, Eterm)> = sorted
-        .into_iter()
-        .map(|(k, val)| (key_hash(k), k, val))
-        .collect();
-    Some(build_hamt(a, &mut hv, 0, true))
+    let map = build::from_all(a, pairs);
+    (size(map) == pairs.len()).then_some(map)
 }
 
 #[derive(Clone, Copy)]
@@ -1504,195 +1490,6 @@ pub(crate) fn build_hamt<A: TermAlloc + ?Sized>(
         &children[..nchildren],
         if root { Some(entries.len()) } else { None },
     )
-}
-
-/// Incremental bulk builder. The order key places the low hash digits first
-/// (HAMT traversal order), breaking collisions by the canonical exact key.
-#[derive(Default)]
-pub(crate) struct MapBuilder {
-    /// By [`path_of`] their hashes.
-    sorted: Keyed<Eterm>,
-    size: Option<usize>,
-    branches: Vec<BuildBranch>,
-    previous: u64,
-    /// The keys of a small map, if it takes long to put them in order.
-    order: Option<(Sorting, Runs<(Eterm, Eterm)>)>,
-    /// A bucket, what belongs in it, and how much of that is written.
-    bucket: Option<(Eterm, Run, usize)>,
-}
-
-struct BuildBranch {
-    bitmap: u32,
-    children: Vec<Eterm>,
-}
-
-impl BuildBranch {
-    fn new() -> Self {
-        Self {
-            bitmap: 0,
-            children: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, slot: u32, child: Eterm) {
-        debug_assert!(self.bitmap < 1 << slot);
-        self.bitmap |= 1 << slot;
-        self.children.push(child);
-    }
-}
-
-fn path_shared(a: u64, b: u64) -> usize {
-    ((a ^ b).leading_zeros() - (64 - PATH_BITS)) as usize / BITS as usize
-}
-
-/// The digits of a hash, the lowest first.
-fn path_of(mut hash: u64) -> u64 {
-    let mut path = 0;
-    for _ in 0..MAX_DEPTH {
-        path = path << BITS | hash & 31;
-        hash >>= BITS;
-    }
-    path
-}
-
-fn path_slot(path: u64, depth: usize) -> u32 {
-    ((path >> (PATH_BITS as usize - (depth + 1) * BITS as usize)) & 31) as u32
-}
-
-impl MapBuilder {
-    #[cfg(test)]
-    pub(crate) fn pieces(&self) -> usize {
-        self.sorted.pieces()
-    }
-
-    /// Begins another map, which is done with before this one goes on.
-    pub(crate) fn nest(&mut self) -> Outer {
-        self.sorted.nest()
-    }
-
-    /// Goes on with the map before.
-    pub(crate) fn unnest(&mut self, outer: Outer) {
-        self.sorted.unnest(outer);
-        (self.size, self.order) = (None, None);
-    }
-
-    /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did. `None` if a quick look at the
-    /// key is not enough: it is for [`MapBuilder::insert`] then. `room` is that of [`term::hash_at_a_look`], and to compare
-    /// the key takes no more than to hash it.
-    #[inline]
-    pub(crate) fn insert_at_a_look(&mut self, key: Eterm, value: Eterm, room: &mut u64) -> Option<bool> {
-        debug_assert!(self.size.is_none());
-        let place = self.sorted.glimpse(key, path_of(term::hash_at_a_look(key, KEY_SEED, room)?))?;
-        Some(self.sorted.put(place, key, value))
-    }
-
-    /// The same for any key. `None` if `walk` stops before that is done: the next one is to be with the same key.
-    pub(crate) fn insert<W: Walk>(&mut self, key: Eterm, value: Eterm, walk: &mut W) -> Option<bool> {
-        let hash = term::hash_at_a_look(key, KEY_SEED, &mut { term::A_LOOK }).map(path_of);
-        let place = self.sorted.find(key, hash, KEY_SEED, path_of, walk)?;
-        Some(self.sorted.put(place, key, value))
-    }
-
-    /// Goes on with the map: how much was done, and the map if that is all. An entry counts for one, and otherwise
-    /// what a reduction is worth does.
-    pub(crate) fn step(&mut self, out: &mut impl TermAlloc, budget: usize) -> (usize, Option<Eterm>) {
-        let size = *self.size.get_or_insert(self.sorted.len());
-        if size <= FLAT_MAX {
-            return self.step_small(out, budget);
-        }
-        let mut work = 0;
-        loop {
-            if let Some((node, all, written)) = &mut self.bucket {
-                let rest = &self.sorted.all_of(all)[*written..];
-                let n = rest.len().min(budget - work);
-                for (i, (key, value)) in rest[..n].iter().enumerate() {
-                    // SAFETY: the bucket was allocated for all of its entries, and nobody else has it yet.
-                    unsafe {
-                        let to = node.boxed_ptr().add(2 + 2 * (*written + i));
-                        *to = key.0;
-                        *to.add(1) = value.0;
-                    }
-                }
-                work += n;
-                *written += n;
-                if n < rest.len() {
-                    return (work, None);
-                }
-                self.branches[MAX_DEPTH as usize - 1].push(path_slot(self.previous, MAX_DEPTH as usize - 1), *node);
-                self.bucket = None;
-            }
-            if work >= budget {
-                return (work, None);
-            }
-            let Some((path, (key, value), collision)) = self.sorted.pop_first() else {
-                self.close_branches(out, 0);
-                let root = self.branches.pop().expect("large map has a root");
-                return (
-                    work,
-                    Some(emit_node(out, root.bitmap, &root.children, Some(size))),
-                );
-            };
-            let previous_depth = if self.branches.is_empty() {
-                0
-            } else {
-                path_shared(self.previous, path)
-            };
-            self.close_branches(out, previous_depth);
-            let next_depth = self.sorted.first_hash().map_or(0, |next| path_shared(path, next));
-            // A collision node is only valid below all hash digits.
-            let depth = if collision.is_none() { previous_depth.max(next_depth) } else { MAX_DEPTH as usize - 1 };
-            while self.branches.len() <= depth {
-                self.branches.push(BuildBranch::new());
-            }
-            self.previous = path;
-            match collision {
-                None => {
-                    let child = heap::make_cons(out, key, value);
-                    self.branches[depth].push(path_slot(path, depth), child);
-                    work += 1;
-                }
-                Some(all) => self.bucket = Some((alloc_collision(out, all.len()), all, 0)),
-            }
-        }
-    }
-
-    fn step_small(&mut self, out: &mut impl TermAlloc, budget: usize) -> (usize, Option<Eterm>) {
-        let (order, runs) = match &mut self.order {
-            Some(order) => order,
-            order => {
-                let entries: Vec<_> = self.sorted.iter().collect();
-                if let Some(map) = flat_from_pairs(out, &mut Glance::new(), &entries) {
-                    return (entries.len(), Some(map));
-                }
-                let mut runs = Runs::new();
-                let mut sorting = Sorting::new(&mut runs, entries.len());
-                entries.into_iter().for_each(|(key, value)| sorting.push(&mut runs, key, value));
-                order.insert((sorting, runs))
-            }
-        };
-        let all = budget.max(1).saturating_mul(WORDS_PER_RED);
-        let mut left = all;
-        while let Some(sorted) = order.step(runs, &mut crate::scope::Few(&mut left)) {
-            if sorted {
-                let entries = runs.of(order.sorted());
-                return ((all - left) / WORDS_PER_RED + entries.len(), Some(make_flat(out, entries)));
-            }
-            if left == 0 {
-                break;
-            }
-        }
-        crate::scope::pass(all);
-        (budget.max(1), None)
-    }
-
-    fn close_branches(&mut self, out: &mut impl TermAlloc, depth: usize) {
-        while self.branches.len() > depth + 1 {
-            let branch = self.branches.pop().expect("nested branch");
-            let parent_depth = self.branches.len() - 1;
-            let child = emit_node(out, branch.bitmap, &branch.children, None);
-            self.branches[parent_depth].push(path_slot(self.previous, parent_depth), child);
-        }
-    }
 }
 
 fn emit_collision<A: TermAlloc + ?Sized>(

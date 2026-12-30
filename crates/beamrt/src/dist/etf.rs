@@ -554,7 +554,7 @@ impl EncodeState {
                         let mut words = scope::WORDS_PER_RED;
                         while words != 0 {
                             if let Some((key, value)) = entries.next() {
-                                sorting.push(&mut self.sorted, key, value);
+                                sorting.push(&mut self.sorted, (key, value));
                                 words = words.saturating_sub(4);
                                 continue;
                             }
@@ -917,7 +917,7 @@ enum DecodeFrame {
     },
     Map {
         /// What this one is within ([`DecodeState::map`]).
-        outer: crate::keyed::Outer,
+        outer: usize,
         pending_key: Option<Term>,
         remaining_pairs: usize,
     },
@@ -961,7 +961,7 @@ enum DecodeLeaf {
         negative: bool,
         limbs: Vec<u64>,
     },
-    Map(crate::keyed::Outer),
+    Map { outer: usize },
 }
 
 #[derive(Default)]
@@ -1173,29 +1173,14 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         remaining_pairs,
                         ..
                     } => {
-                        let map = &mut state.map;
-                        if let Some(key) = *pending_key {
-                            let mut words = scope::WORDS_PER_RED;
-                            let new = map
-                                .insert_at_a_look(Eterm(key), Eterm(val), &mut { term::A_LOOK })
-                                .or_else(|| map.insert(Eterm(key), Eterm(val), &mut scope::Few(&mut words)));
-                            let Some(new) = new else {
-                                // Another unit goes on with it.
-                                went_on()?;
-                                state.value = Some(val);
-                                continue;
-                            };
-                            // A key twice (exactly equal) is invalid, as in OTP 29.1.2.
-                            if !new {
-                                return Err(EtfError::BadTag(MAP_EXT));
-                            }
-                            *pending_key = None;
+                        if let Some(key) = pending_key.take() {
+                            state.map.push(Eterm(key), Eterm(val));
                             *remaining_pairs -= 1;
                             if *remaining_pairs == 0 {
                                 let Some(DecodeFrame::Map { outer, .. }) = frames.pop() else {
                                     unreachable!()
                                 };
-                                state.leaf = Some(DecodeLeaf::Map(outer));
+                                state.leaf = Some(DecodeLeaf::Map { outer });
                             }
                         } else {
                             *pending_key = Some(val);
@@ -1308,14 +1293,16 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             state.value = Some(self.heap.big_from_mag(*negative, limbs));
                         }
                     }
-                    DecodeLeaf::Map(_) => {
+                    DecodeLeaf::Map { outer } => {
                         let left = budget - work;
                         let (used, done) = state.map.step(&mut self.heap, left);
                         if let Some(map) = done {
-                            state.value = Some(map.0);
-                            if let DecodeLeaf::Map(outer) = leaf {
-                                state.map.unnest(outer);
+                            // A key twice (exactly equal) is invalid, as in OTP 29.1.2.
+                            if map::size(map) != state.map.len() {
+                                return Err(EtfError::BadTag(MAP_EXT));
                             }
+                            state.map.unnest(*outer);
+                            state.value = Some(map.0);
                             return Ok((work + used, None));
                         }
                         if scope::current().is_ending() {

@@ -16,21 +16,8 @@ pub(crate) struct Keyed<V> {
     spots: Row<Spot<V>>,
     /// The keys that share a spot.
     shared: Runs<(Eterm, V)>,
-    /// The spots before this one are of tables that this one is within.
-    from: usize,
-    len: usize,
     /// How far the look for a large key has got.
     seeking: Option<Box<Seeking>>,
-}
-
-/// What a table has to know again that another one was within.
-pub(crate) struct Outer {
-    root: Node,
-    forks: usize,
-    spots: usize,
-    shared: Option<Run>,
-    from: usize,
-    len: usize,
 }
 
 /// A fork, twice its number, or a spot, twice its number and one.
@@ -105,41 +92,11 @@ where
     V: Copy,
 {
     fn default() -> Self {
-        Self { root: Node::NONE, forks: Row::new(), spots: Row::new(), shared: Runs::new(), from: 0, len: 0, seeking: None }
+        Self { root: Node::NONE, forks: Row::new(), spots: Row::new(), shared: Runs::new(), seeking: None }
     }
 }
 
 impl<V: Copy> Keyed<V> {
-    #[cfg(test)]
-    pub(crate) fn pieces(&self) -> usize {
-        self.forks.pieces() + self.spots.pieces() + self.shared.pieces()
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Begins another table, which is done with before this one goes on.
-    pub(crate) fn nest(&mut self) -> Outer {
-        let (forks, spots) = (self.forks.len(), self.spots.len());
-        Outer {
-            root: core::mem::replace(&mut self.root, Node::NONE),
-            forks,
-            spots,
-            shared: self.shared.mark(),
-            from: core::mem::replace(&mut self.from, spots),
-            len: core::mem::take(&mut self.len),
-        }
-    }
-
-    /// Goes on with the table before.
-    pub(crate) fn unnest(&mut self, outer: Outer) {
-        self.forks.truncate(outer.forks);
-        self.spots.truncate(outer.spots);
-        self.shared.back_to(outer.shared);
-        (self.root, self.from, self.len) = (outer.root, outer.from, outer.len);
-    }
-
     /// The spot with this hash, or else one with the longest beginning in common.
     #[inline]
     fn nearest(&self, hash: u64) -> Option<usize> {
@@ -239,7 +196,6 @@ impl<V: Copy> Keyed<V> {
         let nearest = self.nearest(place.hash);
         let Some(at) = nearest.filter(|&at| self.spots[at].hash == place.hash) else {
             self.put_spot(nearest, place.hash, key, value);
-            self.len += 1;
             return true;
         };
         match (&mut self.spots[at].keys, place.at) {
@@ -268,7 +224,6 @@ impl<V: Copy> Keyed<V> {
             }
             (Keys::None, Ok(_)) => return false,
         }
-        self.len += usize::from(place.at.is_err());
         place.at.is_err()
     }
 
@@ -309,22 +264,18 @@ impl<V: Copy> Keyed<V> {
         }
     }
 
-    /// Takes the spot out of the tree to which `side` leads.
+    /// Takes the spot with this hash out of the tree.
     #[inline]
-    fn take_spot(&mut self, side: impl Fn(&Fork) -> usize) -> Option<usize> {
-        if self.root == Node::NONE {
-            return None;
-        }
+    fn take_spot(&mut self, hash: u64) {
         let (mut node, mut above, mut last) = (self.root, None, None);
         while let Some(at) = node.as_fork() {
             let fork = &self.forks[at];
-            let side = side(fork);
+            let side = fork.side(hash);
             (above, last) = (last, Some((at, side)));
             node = fork.sides[side];
         }
         let left = last.map_or(Node::NONE, |(fork, side)| self.forks[fork].sides[1 - side]);
         self.hang(above, left);
-        Some(node.0 / 2)
     }
 
     pub(crate) fn remove(&mut self, place: Place) {
@@ -332,53 +283,10 @@ impl<V: Copy> Keyed<V> {
         match &mut self.spots[spot].keys {
             Keys::Many(run) if run.len() > 1 => self.shared.remove(run, at),
             _ => {
-                self.take_spot(|fork| fork.side(place.hash));
+                self.take_spot(place.hash);
                 self.spots[spot].keys = Keys::None;
             }
         }
-        self.len -= 1;
-    }
-
-    /// All entries, in no order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Eterm, V)> + '_ {
-        self.spots.iter_from(self.from).flat_map(|spot| {
-            let (one, many) = match &spot.keys {
-                &Keys::One(key, value) => (Some((key, value)), [].as_slice()),
-                Keys::Many(run) => (None, self.shared.of(run)),
-                Keys::None => (None, [].as_slice()),
-            };
-            one.into_iter().chain(many.iter().copied())
-        })
-    }
-
-    pub(crate) fn first_hash(&self) -> Option<u64> {
-        if self.root == Node::NONE {
-            return None;
-        }
-        let mut node = self.root;
-        while let Some(fork) = node.as_fork() {
-            node = self.forks[fork].sides[0];
-        }
-        Some(self.spots[node.0 / 2].hash)
-    }
-
-    /// Takes those that hash to the least: the first of them, and all if there are more.
-    pub(crate) fn pop_first(&mut self) -> Option<(u64, (Eterm, V), Option<Run>)> {
-        let at = self.take_spot(|_| 0)?;
-        let spot = &mut self.spots[at];
-        let hash = spot.hash;
-        let (first, all) = match core::mem::replace(&mut spot.keys, Keys::None) {
-            Keys::One(key, value) => ((key, value), None),
-            Keys::Many(run) => (self.shared.of(&run)[0], Some(run).filter(|run| run.len() > 1)),
-            Keys::None => return None,
-        };
-        self.len -= all.as_ref().map_or(1, Run::len);
-        Some((hash, first, all))
-    }
-
-    /// Those of [`Keyed::pop_first`].
-    pub(crate) fn all_of(&self, run: &Run) -> &[(Eterm, V)] {
-        self.shared.of(run)
     }
 }
 
@@ -398,9 +306,26 @@ impl<V> core::ops::Deref for Alike<'_, V> {
     }
 }
 
-/// Puts entries in the exact order of their keys, by merges, a little at a time. They are in [`Runs`], which can
-/// have those of other tables before them.
-pub(crate) struct Sorting {
+/// Says which of two entries comes first.
+pub(crate) trait Rank<T> {
+    /// Whether `right` comes before `left`. `None` if `walk` stops before that is known: it is asked again then.
+    fn is_before<W: Walk>(&mut self, right: &T, left: &T, walk: &mut W) -> Option<bool>;
+}
+
+/// In the exact order of the keys.
+#[derive(Default)]
+pub(crate) struct ByKey(Option<Box<Comparison>>);
+
+impl<V> Rank<(Eterm, V)> for ByKey {
+    #[inline]
+    fn is_before<W: Walk>(&mut self, right: &(Eterm, V), left: &(Eterm, V), walk: &mut W) -> Option<bool> {
+        Some(term::order_with(right.0, left.0, &mut self.0, walk)?.is_lt())
+    }
+}
+
+/// Puts entries in order, by merges, a little at a time. Those of one rank stay as they came. They are in [`Runs`],
+/// which can have those of others before them.
+pub(crate) struct Sorting<R = ByKey> {
     /// In runs of `width`, each in order, which `to` gets by twos.
     from: Run,
     to: Run,
@@ -409,28 +334,34 @@ pub(crate) struct Sorting {
     start: usize,
     left: usize,
     right: usize,
-    open: Option<Box<Comparison>>,
+    rank: R,
 }
 
-impl Sorting {
+impl<R: Default> Sorting<R> {
     /// For `n` entries, all of which are to be pushed.
-    pub(crate) fn new<V: Copy>(runs: &mut Runs<(Eterm, V)>, n: usize) -> Self {
+    pub(crate) fn new<T: Copy>(runs: &mut Runs<T>, n: usize) -> Self {
         let (mut from, mut to) = (runs.make(n), runs.make(n));
         // They change places after each pass: in the end all is in the first one.
         if n > 1 && (n - 1).ilog2() % 2 == 0 {
             (from, to) = (to, from);
         }
-        Self { from, to, width: 0, start: 0, left: 0, right: 0, open: None }
+        Self { from, to, width: 0, start: 0, left: 0, right: 0, rank: R::default() }
     }
+}
 
+impl<R> Sorting<R> {
     /// Before the first [`Sorting::step`].
-    pub(crate) fn push<V: Copy>(&mut self, runs: &mut Runs<(Eterm, V)>, key: Eterm, value: V) {
-        runs.put(&mut self.from, (key, value));
+    #[inline]
+    pub(crate) fn push<T: Copy>(&mut self, runs: &mut Runs<T>, entry: T) {
+        runs.put(&mut self.from, entry);
     }
 
     /// Whether all is in order now; `None` if `walk` stops before the next entry has its place.
-    pub(crate) fn step<V: Copy, W: Walk>(&mut self, runs: &mut Runs<(Eterm, V)>, walk: &mut W) -> Option<bool> {
-        const COPIED: usize = 64;
+    pub(crate) fn step<T: Copy, W: Walk>(&mut self, runs: &mut Runs<T>, walk: &mut W) -> Option<bool>
+    where
+        R: Rank<T>,
+    {
+        const STRETCH: usize = 64;
         let all = self.from.len();
         if self.width == 0 {
             self.begin(1);
@@ -440,19 +371,28 @@ impl Sorting {
         }
         let middle = all.min(self.start + self.width);
         let end = all.min(middle + self.width);
-        if self.left < middle && self.right < end {
-            let from = runs.of(&self.from);
-            let (left, right) = (from[self.left], from[self.right]);
-            if term::order_with(right.0, left.0, &mut self.open, walk)?.is_lt() {
-                runs.put(&mut self.to, right);
-                self.right += 1;
-            } else {
-                runs.put(&mut self.to, left);
-                self.left += 1;
+        let (mut left, mut right) = (self.left, self.right);
+        if left < middle && right < end {
+            let (from, to) = runs.apart(&self.from, &self.to);
+            let (from, to) = (&from[..end], to);
+            let mut put = 0;
+            while left < middle && right < end && put < STRETCH && (put == 0 || walk.more()) {
+                let Some(is_before) = self.rank.is_before(&from[right], &from[left], walk) else { break };
+                to[put].write(from[if is_before { right } else { left }]);
+                right += usize::from(is_before);
+                left += usize::from(!is_before);
+                put += 1;
             }
-        } else if self.left < middle || self.right < end {
-            let (at, end) = if self.left < middle { (&mut self.left, middle) } else { (&mut self.right, end) };
-            let some = *at..end.min(*at + COPIED);
+            // SAFETY: they were.
+            unsafe { self.to.grew(put) };
+            (self.left, self.right) = (left, right);
+            if put == 0 {
+                return None;
+            }
+            walk.words(put);
+        } else if left < middle || right < end {
+            let (at, end) = if left < middle { (&mut self.left, middle) } else { (&mut self.right, end) };
+            let some = *at..end.min(*at + STRETCH);
             *at = some.end;
             walk.words(some.len());
             runs.copy(&mut self.to, &self.from, some);
@@ -478,7 +418,7 @@ impl Sorting {
     }
 
     /// The same, of which it is the end. All goes that was made after it.
-    pub(crate) fn finish<V: Copy>(self, runs: &mut Runs<(Eterm, V)>) -> Run {
+    pub(crate) fn finish<T: Copy>(self, runs: &mut Runs<T>) -> Run {
         debug_assert!(!self.to.is_before(&self.from));
         runs.give_back(self.to);
         self.from
@@ -529,21 +469,12 @@ mod tests {
                         None => model.push((key, i)),
                     }
                 }
-                assert_eq!(table.len(), model.len());
             }
-            model.sort_by(|a, b| hash(a.0).cmp(&hash(b.0)).then_with(|| term::cmp_exact(a.0, b.0)));
-            let mut all: Vec<_> = table.iter().collect();
-            all.sort_by_key(|entry| model.iter().position(|other| other == entry));
-            assert_eq!(all, model);
-            let mut left = model.as_slice();
-            while let Some((hash_of_all, first, all)) = table.pop_first() {
-                let n = all.as_ref().map_or(1, Run::len);
-                assert!(all.is_none_or(|all| n > 1 && *table.all_of(&all) == left[..n]));
-                assert_eq!((hash_of_all, first), (hash(left[0].0), left[0]));
-                left = &left[n..];
-                assert_eq!((table.len(), table.first_hash()), (left.len(), left.first().map(|next| hash(next.0))));
+            for &key in &keys {
+                let had = model.iter().find(|entry| term::eq_exact(entry.0, key));
+                let place = table.find(key, None, 0, spread, &mut Free).unwrap();
+                assert_eq!(table.get_mut(place).copied(), had.map(|entry| entry.1));
             }
-            assert!(left.is_empty());
         }
     }
 
@@ -554,8 +485,8 @@ mod tests {
         for n in [0, 1, 2, 3, 7, 64, 65, 200] {
             let mut expected: Vec<_> = keys[..n].iter().copied().zip(0..).collect();
             let mut runs = Runs::new();
-            let mut sorting = Sorting::new(&mut runs, n);
-            expected.iter().for_each(|&(key, i): &(Eterm, usize)| sorting.push(&mut runs, key, i));
+            let mut sorting = Sorting::<ByKey>::new(&mut runs, n);
+            expected.iter().for_each(|&entry: &(Eterm, usize)| sorting.push(&mut runs, entry));
             while !sorting.step(&mut runs, &mut Free).unwrap() {}
             expected.sort_by(|a, b| term::cmp_exact(a.0, b.0));
             let sorted = sorting.finish(&mut runs);

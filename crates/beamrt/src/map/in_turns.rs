@@ -6,7 +6,7 @@
 //! leaves the map so far, and how many keys it has.
 
 use super::*;
-use crate::bif::{charge, set_trap, take_trap, Exc, BIF_MAP_KEYS};
+use crate::bif::{budget_chunk, charge, set_trap, take_trap, Exc, BIF_MAP_KEYS};
 use crate::process::Process;
 use crate::scope::PER_RED;
 use crate::term::{equal_with, order_with, Comparison, Hashing, Turn};
@@ -452,14 +452,12 @@ impl MapInput {
 /// A map that is made of entries of which later ones replace those before.
 pub(crate) struct Building {
     source: MapInput,
-    /// What the source gave last, if the turn was over before its key had its place.
-    given: Option<(Eterm, Eterm)>,
     builder: MapBuilder,
 }
 
 impl Building {
     pub(crate) fn new(source: MapInput) -> Self {
-        Self { source, given: None, builder: MapBuilder::default() }
+        Self { source, builder: MapBuilder::default() }
     }
 
     fn with(m: Eterm, k: Eterm, v: Eterm) -> Box<Self> {
@@ -472,14 +470,10 @@ impl Building {
 
     /// The map; `None` if the turn is over before that is made.
     pub(crate) fn go_on(&mut self, p: &mut Process) -> Result<Option<Eterm>, Exc> {
-        while let Some((key, value)) = self.given.take().map_or_else(|| self.source.next(), |given| Ok(Some(given)))? {
-            let mut room = term::A_LOOK;
-            if self.builder.insert_at_a_look(key, value, &mut room).is_none() && self.builder.insert(key, value, &mut Turn::new(p)).is_none() {
-                self.given = Some((key, value));
-                return Ok(None);
-            }
-            charge(p, 1 + ((term::A_LOOK - room) / PER_RED) as i64);
-            if p.ctx.reds_left <= 0 {
+        let mut steps = 0;
+        while let Some((key, value)) = self.source.next()? {
+            self.builder.push(key, value);
+            if budget_chunk(p, &mut steps) {
                 return Ok(None);
             }
         }
