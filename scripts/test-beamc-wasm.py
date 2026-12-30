@@ -352,6 +352,16 @@ def checked(command, **kwargs):
     return subprocess.run(command, cwd=ROOT, check=True, **kwargs)
 
 
+def cache_dir(scratch, name="cas"):
+    """Return the shared CAS directory when BEAMC_TEST_CACHE_DIR is set, else scratch/name."""
+    shared = os.environ.get("BEAMC_TEST_CACHE_DIR")
+    if shared:
+        path = Path(shared)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return scratch / name
+
+
 def runtime_profile(profile):
     """The Cargo profile of the `libbeamrt.a` that goes with a `profile` compiler: a `release`
     compiler links the `runtime` archive (`release` with `panic = "abort"`, `Cargo.toml`)."""
@@ -452,7 +462,7 @@ def run_case(case, args, root, abi, target_dir):
                 if tier is not None:
                     compile_env["BEAMC_WASM_TIER"] = tier
                 result = run([beamc, *target_flags, *extra_flags, "--emit", "exe", "--entry", case.entry,
-                              "--runtime", runtime, "--cache-dir", root / "cas", *case.flags,
+                              "--runtime", runtime, "--cache-dir", cache_dir(root), *case.flags,
                               "-o", artifact, *case.beams], args.timeout,
                              env=compile_env)
                 check_status(result, 0, b"")

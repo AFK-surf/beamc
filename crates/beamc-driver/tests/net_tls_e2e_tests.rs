@@ -386,6 +386,127 @@ impl Drop for Scratch {
     }
 }
 
+fn shared_cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BEAMC_TEST_CACHE_DIR") {
+        if !dir.is_empty() {
+            let path = PathBuf::from(dir);
+            std::fs::create_dir_all(&path).unwrap();
+            return Some(path);
+        }
+    }
+    option_env!("CARGO_TARGET_TMPDIR").map(|dir| {
+        let path = PathBuf::from(dir).join("beamc-net-tls-cas");
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    })
+}
+
+fn add_cache_dir(cmd: &mut Command) {
+    if let Some(dir) = shared_cache_dir() {
+        cmd.arg("--cache-dir").arg(dir);
+    }
+}
+
+fn hash_file_identity(hash: &mut u128, path: &Path) {
+    let bytes = path.to_string_lossy();
+    for b in bytes.as_bytes() {
+        *hash ^= u128::from(*b);
+        *hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
+    }
+    let meta = std::fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for v in [
+        meta.len(),
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64),
+    ] {
+        for b in v.to_le_bytes() {
+            *hash ^= u128::from(b);
+            *hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
+        }
+    }
+}
+
+fn compile_start_clean_boot(boot_file: &Path, runtime: &Path, beams: &[PathBuf], out: &Path) {
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
+        .arg(boot_file)
+        .arg("--runtime")
+        .arg(runtime)
+        .arg("-o")
+        .arg(out)
+        .args(beams);
+    add_cache_dir(&mut compiler);
+    run(&mut compiler);
+}
+
+fn start_clean_boot_exe(otp: &Path, dest: &Path) -> PathBuf {
+    let boot_file = otp.join("releases/29/start_clean.boot");
+    assert!(boot_file.is_file(), "missing {}", boot_file.display());
+    let runtime = runtime_archive();
+    let mut beams = Vec::new();
+    for app in ["erts", "kernel", "stdlib"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        modules.sort_unstable();
+        beams.extend(modules);
+    }
+
+    #[cfg(unix)]
+    if let Some(cache_root) = shared_cache_dir() {
+        use std::os::unix::io::AsRawFd;
+        extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        const LOCK_EX: i32 = 2;
+        const EINTR: i32 = 4;
+
+        let shared_dir = cache_root.join("shared-exes");
+        std::fs::create_dir_all(&shared_dir).unwrap();
+        let mut key: u128 = 0x6c62272e07bb014262b821756295c58d;
+        hash_file_identity(&mut key, Path::new(env!("CARGO_BIN_EXE_beamc")));
+        hash_file_identity(&mut key, &runtime);
+        hash_file_identity(&mut key, &boot_file);
+        for beam in &beams {
+            hash_file_identity(&mut key, beam);
+        }
+        let cached = shared_dir.join(format!("start-clean-{key:032x}"));
+        let lock_path = shared_dir.join(format!("start-clean-{key:032x}.lock"));
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        loop {
+            let rc = unsafe { flock(lock_file.as_raw_fd(), LOCK_EX) };
+            if rc == 0 {
+                break;
+            }
+            if std::io::Error::last_os_error().raw_os_error() != Some(EINTR) {
+                panic!("flock {} failed: {}", lock_path.display(), std::io::Error::last_os_error());
+            }
+        }
+        if !cached.is_file() {
+            let tmp = shared_dir.join(format!("start-clean-{key:032x}.tmp.{}", std::process::id()));
+            compile_start_clean_boot(&boot_file, &runtime, &beams, &tmp);
+            std::fs::rename(&tmp, &cached).unwrap();
+        }
+        std::fs::copy(&cached, dest).unwrap();
+        return dest.to_path_buf();
+    }
+
+    compile_start_clean_boot(&boot_file, &runtime, &beams, dest);
+    dest.to_path_buf()
+}
+
 fn run(cmd: &mut Command) -> Output {
     let shown = format!("{cmd:?}");
     let mut child = cmd
@@ -516,6 +637,7 @@ fn run_pair(test: &str, aot_entry: &str, otp_entry: &str) -> (Output, Output) {
     ] {
         cc.args(modules.iter().map(|name| module(&otp, app, name)));
     }
+    add_cache_dir(&mut cc);
     run(&mut cc);
     let native = run(Command::new(exe).env("BEAMRT_SCHEDULERS", "2"));
     (otp_result, native)
@@ -659,6 +781,7 @@ fn otp29_stock_nif_on_load() {
     ] {
         cc.args(names.iter().map(|name| module(&otp, app, name)));
     }
+    add_cache_dir(&mut cc);
     run(&mut cc);
     let native = run(Command::new(exe)
         .env("BEAMRT_SCHEDULERS", "2")
@@ -873,6 +996,7 @@ fn otp29_tls13_loopback() {
         beams.sort_unstable();
         cc.args(beams);
     }
+    add_cache_dir(&mut cc);
     run(&mut cc);
     let native = run(Command::new(exe)
         .env("BEAMRT_SCHEDULERS", "2")
@@ -912,15 +1036,17 @@ run() ->
         .args(["+S", "2:2", "-noshell", "-pa"])
         .arg(&scratch.0)
         .args(["-s", "socket_options_probe", "run"]));
-    run(Command::new(env!("CARGO_BIN_EXE_beamc"))
-        .args(["--emit", "exe", "--entry", "socket_options_probe:run/0", "--runtime"])
+    let mut cc = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    cc.args(["--emit", "exe", "--entry", "socket_options_probe:run/0", "--runtime"])
         .arg(runtime_archive())
         .arg("-o")
         .arg(&exe)
         .arg(src.with_extension("beam"))
         .arg(module(&otp, "erts", "prim_socket"))
         .arg(module(&otp, "stdlib", "maps"))
-        .arg(module(&otp, "stdlib", "lists")));
+        .arg(module(&otp, "stdlib", "lists"));
+    add_cache_dir(&mut cc);
+    run(&mut cc);
     let native = run(Command::new(&exe).env("BEAMRT_RELEASE_ROOT", &otp));
     assert_eq!(reference.stdout.trim_ascii_end(), native.stdout.trim_ascii_end());
 }
@@ -1018,6 +1144,7 @@ fn otp29_release_runs_on_load_after_application_controller() {
         modules.sort_unstable();
         compiler.args(modules);
     }
+    add_cache_dir(&mut compiler);
     run(&mut compiler);
     let native = run(Command::new(exe)
         .env("BEAMRT_RELEASE_ROOT", &otp)
@@ -1061,28 +1188,7 @@ fn otp29_release_runs_on_load_after_application_controller() {
 fn otp29_boots_from_the_release_tree_in_the_executable() {
     let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
     let scratch = Scratch::new("otp-embedded-boot");
-    let boot_file = otp.join("releases/29/start_clean.boot");
-    assert!(boot_file.is_file(), "missing {}", boot_file.display());
-    let built = scratch.0.join("built");
-    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
-    compiler
-        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
-        .arg(&boot_file)
-        .arg("--runtime")
-        .arg(runtime_archive())
-        .arg("-o")
-        .arg(&built);
-    for app in ["erts", "kernel", "stdlib"] {
-        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
-            .collect();
-        modules.sort_unstable();
-        compiler.args(modules);
-    }
-    run(&mut compiler);
+    let built = start_clean_boot_exe(&otp, &scratch.0.join("built"));
 
     // Alone in an empty directory, with an empty environment.
     let empty = scratch.0.join("empty");
@@ -1198,6 +1304,7 @@ ERL_NIF_INIT(beamc_bundle_nif, funcs, NULL, NULL, NULL, NULL)
         modules.sort_unstable();
         compiler.args(modules);
     }
+    add_cache_dir(&mut compiler);
     run(&mut compiler);
 
     let empty = scratch.0.join("empty");
@@ -1268,6 +1375,7 @@ fn otp29_carried_application_reloads_with_a_release_root_on_disk() {
         modules.sort_unstable();
         compiler.args(modules);
     }
+    add_cache_dir(&mut compiler);
     run(&mut compiler);
 
     let eval = "A = application:start(beamc_reload_app), \
@@ -1307,26 +1415,7 @@ fn otp29_carried_application_reloads_with_a_release_root_on_disk() {
 fn otp29_connected_udp_sends_to_its_peer() {
     let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
     let scratch = Scratch::new("otp-connected-udp");
-    let exe = scratch.0.join("udp");
-    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
-    compiler
-        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
-        .arg(otp.join("releases/29/start_clean.boot"))
-        .arg("--runtime")
-        .arg(runtime_archive())
-        .arg("-o")
-        .arg(&exe);
-    for app in ["erts", "kernel", "stdlib"] {
-        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
-            .collect();
-        modules.sort_unstable();
-        compiler.args(modules);
-    }
-    run(&mut compiler);
+    let exe = start_clean_boot_exe(&otp, &scratch.0.join("udp"));
 
     let eval = "Run = fun(Family, Loopback, Any) -> \
             {ok, Peer} = gen_udp:open(0, [binary, Family, {active, false}, {ip, Loopback}]), \
@@ -1366,26 +1455,7 @@ fn otp29_connected_udp_sends_to_its_peer() {
 fn otp29_socket_otp_level_options() {
     let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
     let scratch = Scratch::new("otp-socket-otp-options");
-    let exe = scratch.0.join("sock");
-    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
-    compiler
-        .args(["--emit", "exe", "--entry", "init:boot/1", "--tree-shake", "--keep-boot"])
-        .arg(otp.join("releases/29/start_clean.boot"))
-        .arg("--runtime")
-        .arg(runtime_archive())
-        .arg("-o")
-        .arg(&exe);
-    for app in ["erts", "kernel", "stdlib"] {
-        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
-            .collect();
-        modules.sort_unstable();
-        compiler.args(modules);
-    }
-    run(&mut compiler);
+    let exe = start_clean_boot_exe(&otp, &scratch.0.join("sock"));
 
     let eval = "{ok, S} = socket:open(inet, stream, tcp), \
         Get = fun(O) -> socket:getopt(S, {otp, O}) end, \
@@ -1422,33 +1492,7 @@ fn otp29_socket_otp_level_options() {
 fn otp29_socket_io_counters() {
     let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
     let scratch = Scratch::new("otp-socket-counters");
-    let exe = scratch.0.join("socket-counters");
-    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
-    compiler
-        .args([
-            "--emit",
-            "exe",
-            "--entry",
-            "init:boot/1",
-            "--tree-shake",
-            "--keep-boot",
-        ])
-        .arg(otp.join("releases/29/start_clean.boot"))
-        .arg("--runtime")
-        .arg(runtime_archive())
-        .arg("-o")
-        .arg(&exe);
-    for app in ["erts", "kernel", "stdlib"] {
-        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "beam"))
-            .collect();
-        modules.sort_unstable();
-        compiler.args(modules);
-    }
-    run(&mut compiler);
+    let exe = start_clean_boot_exe(&otp, &scratch.0.join("socket-counters"));
 
     // A small send buffer and a peer that has not read yet force a short write.
     // The kernel's chosen fragment size can differ, so compare the maximum to
@@ -1560,6 +1604,7 @@ fn otp29_start_clean_sigterm_graceful_shutdown() {
         modules.sort_unstable();
         compiler.args(modules);
     }
+    add_cache_dir(&mut compiler);
     run(&mut compiler);
 
     let send_sig = |pid: u32, sig: &str| {

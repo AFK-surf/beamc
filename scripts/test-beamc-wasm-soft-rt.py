@@ -42,7 +42,7 @@ def main():
         for name, (flags, runtime, link_env) in targets.items():
             subprocess.run(
                 [host / "beamc", *flags, "--emit", "exe", "--entry", "soft_rt:main/1",
-                 "--runtime", runtime, "--cache-dir", scratch / "cas", "-o", scratch / name,
+                 "--runtime", runtime, "--cache-dir", corpus.cache_dir(scratch), "-o", scratch / name,
                  scratch / "soft_rt.beam"],
                 cwd=root, check=True, timeout=120, env={**os.environ, **link_env},
             )
