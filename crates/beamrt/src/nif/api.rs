@@ -1720,21 +1720,13 @@ pub unsafe extern "C" fn enif_now_time(env: *mut ErlNifEnv) -> ErlNifTerm {
         }
     };
     let e = envr(env);
-    r(e.heap.tuple(&[
-        heap::small(us / 1_000_000_000_000),
-        heap::small(us / 1_000_000 % 1_000_000),
-        heap::small(us % 1_000_000),
-    ]))
+    r(e.heap.tuple(&crate::heap::timestamp_parts(i128::from(us)).map(heap::small)))
 }
 #[no_mangle]
 pub unsafe extern "C" fn enif_cpu_time(env: *mut ErlNifEnv) -> ErlNifTerm {
     let us = ns(sys::now(sys::CLOCK_PROCESS_CPUTIME_ID)) / 1000;
     let e = envr(env);
-    r(e.heap.tuple(&[
-        heap::small(us / 1_000_000_000_000),
-        heap::small(us / 1_000_000 % 1_000_000),
-        heap::small(us % 1_000_000),
-    ]))
+    r(e.heap.tuple(&crate::heap::timestamp_parts(i128::from(us)).map(heap::small)))
 }
 
 // ---------------------------------------------------------------------------

@@ -3015,11 +3015,7 @@ fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
     let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
     Ok(heap::make_tuple(
         p,
-        &[
-            Eterm::small(us / 1_000_000_000_000),
-            Eterm::small((us / 1_000_000) % 1_000_000),
-            Eterm::small(us % 1_000_000),
-        ],
+        &heap::timestamp_parts(i128::from(us)).map(Eterm::small),
     ))
 }
 fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {

@@ -1114,11 +1114,7 @@ pub fn now(p: &mut Process, _: &[Eterm]) -> BifResult {
     let micros = wall.max(micros.saturating_add(1));
     Ok(heap::make_tuple(
         p,
-        &[
-            Eterm::small((micros / 1_000_000_000_000) as i64),
-            Eterm::small((micros / 1_000_000 % 1_000_000) as i64),
-            Eterm::small((micros % 1_000_000) as i64),
-        ],
+        &heap::timestamp_parts(i128::from(micros)).map(Eterm::small),
     ))
 }
 
