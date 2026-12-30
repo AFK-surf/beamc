@@ -2160,6 +2160,8 @@ fn rt_entries_invariants() {
         ("erlang", "setelement", 3),
         ("erlang", "insert_element", 3),
         ("erlang", "delete_element", 2),
+        ("erlang", "float_to_binary", 2),
+        ("erlang", "float_to_list", 2),
         ("erlang", "binary_to_float", 1),
         ("erlang", "list_to_float", 1),
     ];

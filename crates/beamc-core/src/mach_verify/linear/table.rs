@@ -420,7 +420,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "cmp_term", arity: 2, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
-    // Pure math, binary_part/2, float formatting/parsing, and constant time units (nineteenth batch; a text of a float may be long):
+    // Pure math, binary_part/2, float formatting/parsing, and constant time units (nineteenth batch; a text of a float, or a list of options, may be long):
     Admitted { module: "math", function: "sqrt", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "math", function: "floor", arity: 1, footprint: 0,
@@ -442,9 +442,9 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "float_to_binary", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "float_to_binary", arity: 2, footprint: 0,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "float_to_list", arity: 2, footprint: 0,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "binary_to_float", arity: 1, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "list_to_float", arity: 1, footprint: 0,

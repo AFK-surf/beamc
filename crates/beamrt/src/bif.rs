@@ -5482,6 +5482,17 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
         b.name,
         b.arity
     );
+    // What the certified build proves of an admitted builtin takes its row's word for this.
+    debug_assert!(
+        !matches!(&result, Err(e) if e.is_trap())
+            || !beamc_core::mach_verify::linear::table::ADMITTED
+                .iter()
+                .any(|row| !row.suspends && (row.module, row.function, row.arity) == (b.module, b.name, b.arity.into())),
+        "{}:{}/{} gave up the turn, and its row in ADMITTED says that it does not",
+        b.module,
+        b.name,
+        b.arity
+    );
     result
 }
 

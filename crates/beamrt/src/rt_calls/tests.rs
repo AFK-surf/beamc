@@ -3818,6 +3818,11 @@ fn sevens(p: &mut Process, tail: Eterm) -> Eterm {
     (0..LONG).fold(tail, |list, _| heap::make_cons(p, Eterm::small(i64::from(b'7')), list))
 }
 
+/// The option `short`, [`LONG`] times, before `tail`.
+fn shorts(p: &mut Process, tail: Eterm) -> Eterm {
+    (0..LONG).fold(tail, |list, _| heap::make_cons(p, crate::atom!("short"), list))
+}
+
 /// `"1.77..7"` before `tail`.
 fn one_and_sevens(p: &mut Process, tail: Eterm) -> Eterm {
     let sevens = sevens(p, tail);
@@ -3888,6 +3893,10 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "delete_element", |p| vec![Eterm::small(1), wide(p)]),
     ("erlang", "delete_element", |p| vec![Eterm::small(LONG / 2), wide(p)]),
     ("erlang", "delete_element", |p| vec![Eterm::small(LONG), wide(p)]),
+    ("erlang", "float_to_binary", |p| vec![heap::make_float(p, 1.5), shorts(p, Eterm::NIL)]),
+    ("erlang", "float_to_binary", |p| vec![heap::make_float(p, 1.5), shorts(p, Eterm::OK)]),
+    ("erlang", "float_to_list", |p| vec![heap::make_float(p, 1.5), shorts(p, Eterm::NIL)]),
+    ("erlang", "float_to_list", |p| vec![heap::make_float(p, 1.5), shorts(p, Eterm::OK)]),
     ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..]].concat())]),
     ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..], b"x"].concat())]),
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::NIL)]),

@@ -155,7 +155,8 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
 SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1",
                          "erlang:iolist_to_binary/1", "lists:keysearch/3", "maps:from_list/1", "maps:keys/1", "maps:merge/2",
-                         "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2", "erlang:list_to_float/1", "erlang:binary_to_float/1"),
+                         "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2", "erlang:list_to_float/1", "erlang:binary_to_float/1",
+                         "erlang:float_to_list/2", "erlang:float_to_binary/2"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2"),
             "cutlate": ("erlang:length/1",)}
