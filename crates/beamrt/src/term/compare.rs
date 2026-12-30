@@ -286,7 +286,7 @@ impl Glance {
         self.look.takes((words as u64).saturating_mul(scope::WORD))
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(crate) fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
         match eq_quick::<2>(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
@@ -294,7 +294,7 @@ impl Glance {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(crate) fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
         match cmp_quick::<2>(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order),
@@ -353,12 +353,7 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
                 return EQUAL;
             }
         } else if is_bitstring(ta) && is_bitstring(tb) {
-            let bits = crate::binary::Pair::new(a, b);
-            return if look.takes(bits.time()) {
-                Quick::Settled(bits.order())
-            } else {
-                look.leave(Frame::Pair(a, b, exact))
-            };
+            return cmp_quick_bits(a, b, exact, look);
         }
     } else if a.is_cons() && b.is_cons() {
         return match DEPTH {
@@ -368,6 +363,12 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
         };
     }
     cmp_other(a, b, exact, look)
+}
+
+#[inline(never)]
+fn cmp_quick_bits(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    let bits = crate::binary::Pair::new(a, b);
+    if look.takes(bits.time()) { Quick::Settled(bits.order()) } else { look.leave(Frame::Pair(a, b, exact)) }
 }
 
 fn cmp_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, look: &mut Look) -> Quick {

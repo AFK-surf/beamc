@@ -418,17 +418,26 @@ fn is_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
     if a.is_word_only_immed() || b.is_word_only_immed() {
         return Some(false);
     }
+    if is_short_tuple(b) && a.is_boxed() && a.header() == b.header() && knows.takes(b.arity()) {
+        return is_tuple_key(knows, a, b);
+    }
     knows.equal(a, b)
 }
 
-/// The most words of a tuple that is compared here with each key of a flat map.
+/// The most words of a tuple whose words are compared here.
 const SHORT_TUPLE: usize = 16;
+
+#[inline]
+fn is_short_tuple(k: Eterm) -> bool {
+    k.is_tuple() && k.arity() <= SHORT_TUPLE
+}
 
 /// The same for two tuples of one size.
 #[inline(always)]
 fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
     for (&x, &y) in a.payload().iter().zip(b.payload()) {
-        if !is_key(knows, Eterm(x), Eterm(y))? {
+        let (x, y) = (Eterm(x), Eterm(y));
+        if x.0 != y.0 && (x.is_word_only_immed() || y.is_word_only_immed() || !knows.equal(x, y)?) {
             return Some(false);
         }
     }
@@ -464,7 +473,7 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
             }
             return Some(None);
         }
-    } else if k.is_tuple() && k.arity() <= SHORT_TUPLE && knows.takes(keys.len() * k.arity()) {
+    } else if is_short_tuple(k) && knows.takes(keys.len() * k.arity()) {
         for (i, &word) in keys.iter().enumerate() {
             if word == k.0 || Eterm(word).is_boxed() && Eterm(word).header() == k.header() && is_tuple_key(knows, Eterm(word), k)? {
                 return Some(Some(i));

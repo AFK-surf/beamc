@@ -776,20 +776,16 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `maps:from_keys(Keys, Value)`.
 pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
-    /// As many keys at most are put together in one go.
-    const FEW: usize = 1024;
     if p.trap.is_none() {
-        let mut rest = x[0];
-        let mut len = 0;
-        while rest.is_cons() && len < FEW {
-            rest = rest.tail();
-            len += 1;
+        let mut few = [(Eterm::NIL, x[1]); map::FLAT_MAX];
+        let (mut rest, mut len) = (x[0], 0);
+        while rest.is_cons() && len < few.len() {
+            few[len].0 = rest.head();
+            (rest, len) = (rest.tail(), len + 1);
         }
         if rest.is_nil() {
-            let mut glance = Glance::new();
-            if x[0].list_iter().all(|key| glance.hash(key, 0).is_some()) {
-                let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
-                return Ok(map::from_pairs(p, &pairs));
+            if let Some(map) = map::flat_from_pairs(p, &mut Glance::new(), &few[..len]) {
+                return Ok(map);
             }
         }
     }

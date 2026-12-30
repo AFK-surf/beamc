@@ -106,6 +106,9 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
 /// [`hash_term`] if a quick look settles it, of which `room` is what it may go through ([`A_LOOK`]) and has left.
 #[inline]
 pub(crate) fn hash_at_a_look(t: Eterm, seed: u64, room: &mut u64) -> Option<u64> {
+    if t.is_immed() {
+        return Some(finalize_hash(hash_immediate(t, seed)));
+    }
     hash_quick(t, seed, room).ok().map(finalize_hash)
 }
 
@@ -128,14 +131,24 @@ pub(crate) fn hash_metered(hashing: &mut Hashing, gone: u64) -> Option<u64> {
     hashing.go_on(&mut Meter::having_gone(gone))
 }
 
+#[inline]
+fn first_hash(seed: u64) -> u64 {
+    seed ^ 0xA076_1D64_78BD_642F
+}
+
+#[inline]
+fn hash_immediate(t: Eterm, seed: u64) -> u64 {
+    mix(first_hash(seed), t.0)
+}
+
 /// The hash of `t`, but for [`finalize_hash`], or what is left of a term that is large or deep. It takes from `room`
 /// what it goes through ([`scope::WORD`]).
 #[inline]
 pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Left> {
-    let init = seed ^ 0xA076_1D64_78BD_642F;
     if t.is_immed() {
-        return Ok(mix(init, t.0));
+        return Ok(hash_immediate(t, seed));
     }
+    let init = first_hash(seed);
     let had = *room;
     let left = |term, siblings, h, room: u64| Left { term, siblings, init, h, gone: had - room };
     if t.is_tuple() {
@@ -171,7 +184,7 @@ impl Glance {
     /// [`hash_term`] of a term that is small and not deep.
     #[inline]
     pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
-        hash_quick(t, seed, self.room()).ok().map(finalize_hash)
+        hash_at_a_look(t, seed, self.room())
     }
 }
 
@@ -251,7 +264,7 @@ pub(crate) struct Hashing {
 
 impl Hashing {
     pub(crate) fn of(t: Eterm, seed: u64) -> Self {
-        let init = seed ^ 0xA076_1D64_78BD_642F;
+        let init = first_hash(seed);
         Left { term: t, siblings: &[], init, h: init, gone: 0 }.hashing()
     }
 
