@@ -55,13 +55,15 @@ use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
-/// The modelled runtime callees by symbol: the admitted rows, but `Prim` (`PRIM`), of
-/// `mach_verify::linear::table::RT_ENTRIES` (Yield, GcAlloc, Raise, CallBifDirect, ApplyMfaPacked, GrowStack, MakeFun, ApplyFun, ApplyMfa, BifCmp, BifAdd, BifSub, Send; the table and
+/// The modelled runtime callees by symbol: the admitted rows of
+/// `mach_verify::linear::table::RT_ENTRIES` (Yield, GcAlloc, Raise, CallBifDirect, ApplyMfaPacked, GrowStack, MakeFun, ApplyFun, ApplyMfa, BifCmp, BifAdd, BifSub, BifMul, Send, Prim; the table and
 /// `NativeThunk` are crate-private). `main` checks each is a native thunk's symbol
 /// (`native_thunk_symbol`), so a rename fails here, not silently; a row admitted there and not
 /// listed here is counted as unmodelled (conservative).
-const MODELED: [&str; 14] =
-    ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_make_fun_thunk", "beamrt_apply_fun_thunk", "beamrt_apply_mfa_thunk", "beamrt_bif_cmp_thunk", "beamrt_bif_add_thunk", "beamrt_bif_sub_thunk", "beamrt_bif_mul_thunk", "beamrt_send_thunk"];
+/// `Prim` (`beamrt_prim_thunk`) is admitted as a runtime symbol (`encode::verify::certified_rt_symbol`
+/// lets it through); per-`PrimOp` admission is enforced by `selection` (`linear_check` / `certcheck_mach`).
+const MODELED: [&str; 15] =
+    ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_make_fun_thunk", "beamrt_apply_fun_thunk", "beamrt_apply_mfa_thunk", "beamrt_bif_cmp_thunk", "beamrt_bif_add_thunk", "beamrt_bif_sub_thunk", "beamrt_bif_mul_thunk", "beamrt_send_thunk", "beamrt_prim_thunk"];
 
 /// The generic primitive dispatch (`RtSym::Prim`: `sel_prim_staged`, `CallRt Prim(ctx,
 /// PrimDesc, nargs)`), broken down by the `PrimOp`s of the function's descriptor table.
@@ -340,8 +342,8 @@ fn main() {
             for sym in &relocs[i] {
                 *by_sym.entry(sym.clone()).or_default() += 1;
             }
-            if relocs[i].contains(PRIM) {
-                let only_reloc = relocs[i].len() == 1;
+            if thunk_relocs[i].contains(PRIM) {
+                let only_reloc = relocs[i].is_empty();
                 let only = only_reloc && oks[0] && oks[1] && oks[2];
                 let mut kinds: BTreeSet<String> = mf.prims.iter().map(prim_kind).collect();
                 if kinds.is_empty() {
