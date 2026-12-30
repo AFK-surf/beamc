@@ -52,11 +52,34 @@ cut_off() ->
 
 output() ->
     Self = self(),
+    Before = length(processes()),
     {error, {crashed, {terminated, _}}} = beamc_scope:run(?LIMITS, fun plugin:prints/1, "a"),
     Output = fun(Text) -> Self ! {output, Text} end,
     Limits = ?LIMITS,
     ?IS({ok, normal}, beamc_scope:run(Limits#{output => Output}, fun plugin:prints/1, "b")),
-    [receive {output, Text} -> ok end || Text <- [<<"hello b\n">>, <<"and more">>]].
+    [receive {output, Text} -> ok end || Text <- [<<"hello b\n">>, <<"and more">>]],
+    %% The process that prints is gone with its scope, whatever the scope made it do, and is gone if
+    %% there was none.
+    ?IS({ok, ok}, beamc_scope:run(Limits#{output => Output}, fun plugin:forges/1, Self)),
+    {'EXIT', {badarg, _}} = catch beamc_scope:run(Limits#{output => Output, memory := -1}, fun plugin:answer/1, 1),
+    are_left(Before, erlang:monotonic_time(second) + 30),
+    ?IS([<<"forged">>, <<"last">>], printed()),
+    receive {printed, _} -> ok end.
+
+printed() ->
+    receive
+        {output, <<"x">>} -> printed();
+        {output, Text} -> [Text | printed()]
+    after 0 -> []
+    end.
+
+are_left(Processes, Until) ->
+    case length(processes()) of
+        Left when Left =< Processes -> ok;
+        More ->
+            erlang:monotonic_time(second) < Until orelse error({processes, More, Processes}),
+            receive after 10 -> are_left(Processes, Until) end
+    end.
 
 %% Names the compiler does not see in the program: outside its scopes an Island has no functions.
 by_name([Plugin, Other]) ->
@@ -71,6 +94,14 @@ by_name([Plugin, Other]) ->
     ?IS({ok, undef}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {Other, f, [1]})),
     ?IS({ok, 4}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {Plugin, answer, [1]})),
     ?IS({ok, undefined}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {?MODULE, whom, []})),
+    %% Nor does anything tell of a module where it has no functions.
+    Asked = fun(Name, Args) -> {ok, Answer} = beamc_scope:run(?LIMITS, fun plugin:calls/1, {erlang, Name, Args}), Answer end,
+    ?IS([true, false, true], [Asked(module_loaded, [M]) || M <- [Plugin, Other, ?MODULE]]),
+    ?IS([Plugin, badarg, ?MODULE], [Asked(get_module_info, [M, module]) || M <- [Plugin, Other, ?MODULE]]),
+    ?IS(false, erlang:module_loaded(Plugin)),
+    {'EXIT', {badarg, _}} = catch erlang:get_module_info(Plugin),
+    ?IS({ok, #{is_exported => false}}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Plugin, own]})),
+    ?IS({ok, badarg}, beamc_scope:run(?LIMITS, fun plugin:calls/1, {records, get_definition, [Other, secret]})),
     %% A scope starts none.
     ?IS({ok, notsup}, beamc_scope:run(?LIMITS, fun plugin:nests/1, ?LIMITS)).
 

@@ -818,20 +818,26 @@ impl Visit<'_> {
         }
     }
 
+    /// Whether context `of` is the same one for as long as `to` is run, again and again.
+    fn is_known_in(&self, of: u32, to: usize) -> bool {
+        if of == NO_CTX {
+            return false;
+        }
+        let at = self.s.def[of as usize].0 as usize;
+        at != to && self.s.cfg.dominates(at, to)
+    }
+
     /// The types of `args` for the parameters of `to`, by parameter.
     fn passed(&mut self, to: usize, args: &[ValId], k: usize) -> Ty {
         let ty = self.ty(args[k]);
         if self.t.bits(ty) & POS == 0 {
             return ty;
         }
-        // A position is of the context as `to` calls it: its own parameter, if it gets one.
+        // A position is of the context as `to` calls it: its own parameter, if it gets one. What
+        // is defined in `to` itself is another once `to` is entered again.
         let of = self.t.get(ty).pos;
         let ps = &self.f.blocks[to].params;
-        let mut name = if of != NO_CTX && self.s.cfg.dominates(self.s.def[of as usize].0 as usize, to) {
-            of
-        } else {
-            NO_CTX
-        };
+        let mut name = if self.is_known_in(of, to) { of } else { NO_CTX };
         let mut j = 0;
         while of != NO_CTX && j < args.len() && j < ps.len() {
             if self.canon(ps[j]) == ps[j].0 && self.ctx[self.canon(args[j]) as usize] == of {

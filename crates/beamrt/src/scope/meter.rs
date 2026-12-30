@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_term_too_large_when_unfolded_ends_the_scope() {
-        let ways: [fn(&mut Proc, Eterm); 9] = [
+        let ways: [fn(&mut Proc, Eterm); 10] = [
             |h, t| h.send(h.pid(), t),
             |h, t| assert!(term::eq_exact(t, folded(h))),
             |h, t| assert!(term::cmp(t, folded(h)).is_eq()),
@@ -267,6 +267,9 @@ mod tests {
             },
             |_, t| {
                 scheduler::send_after(1 << 30, Eterm::NIL, OwnedTerm::copy_of(t));
+            },
+            |h, t| {
+                call(h, crate::bif_apps::term_to_string, &[t, Eterm::UNDEFINED]);
             },
         ];
         for (i, way) in ways.into_iter().enumerate() {
@@ -307,6 +310,37 @@ mod tests {
             unreachable!("the scope has ended");
         });
         assert_eq!(outcome, "memory_exceeded");
+    }
+
+    /// `ets:match_spec_run_r/3` gives up its turns, so that it ends when its scope does.
+    #[test]
+    fn a_match_specification_is_run_on_a_list_in_slices() {
+        let run = |h: &mut Proc, list: Eterm| {
+            let var = Eterm::from_atom(crate::atom::try_intern("$1").unwrap());
+            let body = h.list(&[var]);
+            let clause = h.tuple(&[var, Eterm::NIL, body]);
+            let spec = h.list(&[clause]);
+            let spec = call(h, crate::bif_ext::ets_match_spec_compile, &[spec]);
+            let mut turns = 1;
+            loop {
+                match crate::bif_ext::ets_match_spec_run_r(h.process(), &[list, spec, Eterm::NIL]) {
+                    Err(e) if e.is_trap() => h.yield_now(),
+                    answer => return (turns, answer.ok()),
+                }
+                turns += 1;
+            }
+        };
+        const N: i64 = 100_000;
+        let outcome = outcome(move |h| {
+            let items: Vec<_> = (0..N).map(Eterm::small).collect();
+            let list = h.list(&items);
+            let (turns, answer) = run(h, list);
+            assert!(turns > 1);
+            assert!(answer.unwrap().list_iter().eq(items.iter().rev().copied()));
+            let improper = heap::make_list_with_tail(h.process(), &items, Eterm::small(1));
+            assert!(run(h, improper).1.is_none());
+        });
+        assert_eq!(outcome, "{returned,normal}");
     }
 
     /// The first `n` integers of which `hash` has the same `bits` high bits.

@@ -1126,22 +1126,6 @@ pub fn now(p: &mut Process, _: &[Eterm]) -> BifResult {
 // Code, funs, processes
 // ------------------------------------------------------------------------------------------
 
-/// `erlang:module_loaded(Module)`: in a closed world, "loaded" = compiled into the program
-/// (it has exports) or implemented by the runtime (a BIF module such as `erlang`).
-pub fn module_loaded(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let m = x[0];
-    if !m.is_atom() {
-        return Err(Exc::badarg());
-    }
-    if crate::program::has_module(m.atom_id()) {
-        return Ok(Eterm::TRUE);
-    }
-    let name = atom::name(m.atom_id()).unwrap_or("");
-    Ok(Eterm::from_bool(
-        crate::bif::registered().iter().any(|b| b.module == name),
-    ))
-}
-
 /// `erlang:make_fun(Module, Function, Arity)`: an external fun.
 pub fn make_fun(p: &mut Process, x: &[Eterm]) -> BifResult {
     let arity = x[2].as_small().filter(|n| (0..=255).contains(n));

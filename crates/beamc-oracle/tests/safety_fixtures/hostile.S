@@ -6,7 +6,7 @@
 {module, hostile}.
 {exports, []}.
 {attributes, []}.
-{labels, 110}.
+{labels, 116}.
 
 %% ---- Tuples ----
 
@@ -210,6 +210,19 @@
   {label,84}. {func_info,{atom,hostile},{atom,ok_position},1}.
   {label,85}. {test,bs_start_match3,{f,84},1,[{x,0}],{x,0}}. {bs_get_position,{x,0},{x,1},1}.
   {bs_set_position,{x,0},{x,1}}. {bs_get_tail,{x,0},{x,0},2}. return.
+
+%% A loop calls every round's context the same: a position does not outlive its round.
+{function, bad_position_of_the_last_round, 2, 111}.
+  {label,110}. {func_info,{atom,hostile},{atom,bad_position_of_the_last_round},2}.
+  {label,111}. {test,bs_start_match3,{f,110},2,[{x,0}],{x,0}}. {bs_get_position,{x,0},{x,2},2}.
+  {label,112}. {bs_set_position,{x,0},{x,2}}. {bs_get_position,{x,0},{x,2},2}.
+  {test,bs_start_match3,{f,110},3,[{x,1}],{x,0}}. {jump,{f,112}}.
+
+{function, ok_position_of_every_round, 2, 114}.
+  {label,113}. {func_info,{atom,hostile},{atom,ok_position_of_every_round},2}.
+  {label,114}. {test,bs_start_match3,{f,113},2,[{x,0}],{x,0}}. {bs_get_position,{x,0},{x,2},2}.
+  {label,115}. {bs_set_position,{x,0},{x,2}}.
+  {test,bs_start_match3,{f,113},3,[{x,1}],{x,0}}. {bs_get_position,{x,0},{x,2},2}. {jump,{f,115}}.
 
 %% A context changes under whoever holds it.
 {function, bad_returns_a_context, 1, 87}.

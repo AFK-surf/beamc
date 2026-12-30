@@ -281,8 +281,8 @@ pub(crate) struct EtsDrain {
     count: usize,
 }
 
-// The tables' terms are counted as what they are in: blocks.
-holds_nothing!(EtsDrain, EtsScan);
+// The tables' terms are counted as what they are in: blocks. A match specification counts itself.
+holds_nothing!(EtsDrain, EtsScan, SpecRun);
 
 fn drain_ets(
     p: &mut Process,
@@ -463,20 +463,40 @@ pub fn ets_is_compiled_ms(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(bool_term(compiled_ms_type().get(&x[0]).is_some()))
 }
 
+/// `ets:match_spec_run_r(List, Spec, Acc)` between two slices.
+pub(crate) struct SpecRun {
+    left: Eterm,
+    acc: Eterm,
+}
+
 pub fn ets_match_spec_run_r(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let items = list_vec(x[0])?;
-    let spec = Arc::clone(compiled_ms_type().get(&x[1]).ok_or_else(Exc::badarg)?);
-    let mut acc = x[2];
-    charge(p, items.len());
+    use crate::bif::{set_trap, take_trap, BIF_MATCH_SPEC_RUN};
+    let state = take_trap::<SpecRun>(p, BIF_MATCH_SPEC_RUN);
+    let SpecRun { mut left, mut acc } = state.map_or(SpecRun { left: x[0], acc: x[2] }, |state| *state);
+    let spec = compiled_ms_type().get(&x[1]).ok_or_else(Exc::badarg)?;
+    let weight = spec.weight();
     let pid = caller(p);
     let mut h = Scratch::take();
-    for item in items {
-        let term = to_nif(item, &mut h);
+    let mut steps = 0;
+    while left.is_cons() {
+        let term = to_nif(left.head(), &mut h);
         if let Some(res) = spec.run_with_pid(term, &mut h, pid) {
             let out = from_nif(res, p);
             acc = heap::make_cons(p, out, acc);
         }
         h.clear();
+        left = left.tail();
+        steps += weight;
+        if steps >= 16 {
+            charge(p, steps);
+            steps %= 16;
+        }
+        if p.ctx.reds_left <= 0 && left.is_cons() {
+            return Err(set_trap(p, BIF_MATCH_SPEC_RUN, SpecRun { left, acc }));
+        }
+    }
+    if !left.is_nil() {
+        return Err(Exc::badarg());
     }
     Ok(acc)
 }

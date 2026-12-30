@@ -111,10 +111,15 @@ open(#{memory := Memory} = Options, Entry, Input) when is_function(Entry, 1) ->
     Call = {Module, Name, [Input]},
     case Options of
         #{output := Output} ->
-            Printer = printer(Output),
-            Opened = open(Memory, Module, Printer, Call),
-            Printer ! Opened,
-            Opened;
+            Secret = make_ref(),
+            Printer = printer(Output, Secret),
+            try open(Memory, Module, Printer, Call) of
+                Opened -> Printer ! {Secret, Opened}, Opened
+            catch
+                Class:Reason:Trace ->
+                    Printer ! {Secret, none},
+                    erlang:raise(Class, Reason, Trace)
+            end;
         #{} -> open(Memory, Module, none, Call)
     end.
 
@@ -130,13 +135,15 @@ open(Memory, Module, Printer, Call) ->
 %% An answer is the Mainland's memory until it is received, and who asks need not receive it. So
 %% each text comes from a process of its own, which ends when it has its answer, and there is no
 %% next answer before it has ended.
-printer(Output) ->
+%% Any process of the scope may find out who this is and send it anything. It could send the same
+%% to whomever it says it is, but not the `Secret'.
+printer(Output, Secret) ->
     Owner = self(),
     spawn(fun() ->
         Monitor = erlang:monitor(process, Owner),
         receive
-            {ok, #scope{runner = Runner}, _} -> print(Output, erlang:monitor(process, Runner));
-            {error, _} -> ok;
+            {Secret, {ok, #scope{runner = Runner}, _}} -> print(Output, erlang:monitor(process, Runner));
+            {Secret, _} -> ok;
             {'DOWN', Monitor, process, _, _} -> ok
         end
     end).
@@ -144,12 +151,17 @@ printer(Output) ->
 print(Output, Monitor) ->
     receive
         {print, From, Text} when is_pid(From), is_binary(Text) ->
-            Output(Text),
-            Asked = erlang:monitor(process, From),
-            From ! {printed, self()},
-            receive
-                {'DOWN', Asked, process, _, _} -> print(Output, Monitor)
-            after ?ANSWER_TAKEN -> ok
+            case unicode:characters_to_binary(Text) of
+                Text ->
+                    Output(Text),
+                    Asked = erlang:monitor(process, From),
+                    From ! {printed, self()},
+                    receive
+                        {'DOWN', Asked, process, _, _} -> print(Output, Monitor);
+                        {'DOWN', Monitor, process, _, _} -> ok
+                    after ?ANSWER_TAKEN -> ok
+                    end;
+                _ -> print(Output, Monitor)
             end;
         {'DOWN', Monitor, process, _, _} -> ok;
         _ -> print(Output, Monitor)

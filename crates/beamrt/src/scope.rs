@@ -28,6 +28,8 @@ pub(crate) use runner::step;
 pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
 pub(crate) use meter::{admit, crowd, has_room, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
 pub(crate) use runner::Runner;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use runner::tests as testing;
 
 use confined::Confined;
 use crate::account::{self, Account, Line};
@@ -104,7 +106,7 @@ pub(crate) struct Island {
     /// The scope is to end.
     stopping: AtomicBool,
     segments: Mutex<Vec<u64>>,
-    /// Threads at work in the scope that do not run a process of it ([`border::Visit`]).
+    /// What may come to work in the scope without a process of it: threads, and timers ([`Stay`]).
     visitors: AtomicUsize,
     /// What its processes asked of the runner since it last looked.
     requests: Mutex<Vec<border::Request>>,
@@ -141,12 +143,10 @@ impl Directory {
     }
 
     /// Finds the scope of process number `id` and holds it.
-    fn visit(&self, id: u64) -> Option<Handle> {
+    fn visit(&self, id: u64) -> Option<Stay> {
         let segments = self.segments.read().unwrap_or_else(|e| e.into_inner());
-        let scope = segments.get(&(id / SEGMENT))?;
         // Under the lock: `Scope::close` takes the scope out of the map before it looks.
-        scope.island().visitors.fetch_add(1, Ordering::Relaxed);
-        Some(Handle::new(scope.clone()))
+        segments.get(&(id / SEGMENT))?.stay()
     }
 
     fn remove(&self, segments: &[u64]) {
@@ -213,9 +213,13 @@ impl Scope {
         self.island.as_ref().expect("the scope is an island")
     }
 
-    /// A handle for what may outlive the scope, `None` for the root's.
-    pub(crate) fn handle(&self) -> Option<Handle> {
-        self.me.upgrade().map(Handle::new)
+    /// For one who has terms of the scope, or will work in it, and is no process of it; `None` for
+    /// the root scope. The caller is in the scope, or stays in it, or found it under the lock of
+    /// the [`Directory`].
+    pub(crate) fn stay(&self) -> Option<Stay> {
+        let scope = self.me.upgrade()?;
+        self.island().visitors.fetch_add(1, Ordering::Relaxed);
+        Some(Stay(Handle::new(scope)))
     }
 
     /// The number of a new process.
@@ -292,7 +296,7 @@ impl Scope {
     }
 
     /// Gives up the numbers of a scope without processes, so that nobody finds it any more.
-    /// Whether nobody is at work in it either.
+    /// Whether nobody stays in it either: nobody can come to after that.
     fn close(&self) -> bool {
         debug_assert_eq!(self.process_count(), 0);
         let island = self.island();
@@ -303,8 +307,8 @@ impl Scope {
     /// Frees what is left of a scope that is closed. The caller is in the scope.
     fn dissolve(&self) {
         self.patterns.clear();
-        // SAFETY: the processes and timers were all that has terms of the scope, and nobody but the
-        // caller is in it or finds it.
+        // SAFETY: processes and those who stay ([`Stay`]) are all that has terms of the scope or
+        // is in it. It has none of either ([`Self::close`]).
         unsafe {
             self.terms.clear();
             self.atoms.as_ref().expect("an island has its own atoms").clear();
@@ -324,6 +328,7 @@ impl Scope {
             + segments * SEGMENT_BYTES
             + self.process_count() * PROCESS_BYTES
             + tables
+            + self.terms.footprint()
     }
 
     pub(crate) fn new(first_pid: u64) -> Self {
@@ -415,10 +420,10 @@ fn next_segment(scope: ScopeRef) -> u64 {
 fn home(id: u64) -> Option<border::Visit> {
     let runtime = runtime();
     if id < ROOT_PIDS_END {
-        return Some(border::Visit { scope: runtime.root(), island: None });
+        return Some(border::Visit { scope: runtime.root(), _stay: None });
     }
     let island = runtime.scopes.visit(id)?;
-    Some(border::Visit { scope: *island, island: Some(island) })
+    Some(border::Visit { scope: *island, _stay: Some(island) })
 }
 
 /// What `f` makes of live process `id`, whichever scope it is in; `None` if there is none.
@@ -500,21 +505,13 @@ impl Deref for ScopeRef {
     }
 }
 
-/// Holds a scope other than the root's for what may outlive it: an `Arc<Scope>`, except that the
-/// code to free a scope is in [`Confined`].
-pub(crate) struct Handle(ScopeRef);
+/// Holds a scope other than the root's: an `Arc<Scope>`, except that the code to free a scope is in
+/// [`Confined`]. What the scope holds may be gone.
+struct Handle(ScopeRef);
 
 impl Handle {
     fn new(scope: Arc<Scope>) -> Self {
         Self(ScopeRef(NonNull::new(Arc::into_raw(scope).cast_mut()).expect("an `Arc` is not null")))
-    }
-}
-
-impl Clone for Handle {
-    fn clone(&self) -> Self {
-        // SAFETY: `self` came from an `Arc` and has a count of its own.
-        unsafe { Arc::increment_strong_count(self.0 .0.as_ptr()) };
-        Self(self.0)
     }
 }
 
@@ -527,6 +524,29 @@ impl Drop for Handle {
 }
 
 impl Deref for Handle {
+    type Target = ScopeRef;
+    fn deref(&self) -> &ScopeRef {
+        &self.0
+    }
+}
+
+/// Keeps a scope other than the root's from being dissolved ([`Scope::stay`]): its memory is good,
+/// and that of its terms, until this is dropped. That has to be after those terms.
+pub(crate) struct Stay(Handle);
+
+impl Clone for Stay {
+    fn clone(&self) -> Self {
+        self.stay().expect("the scope is an island")
+    }
+}
+
+impl Drop for Stay {
+    fn drop(&mut self) {
+        self.island().visitors.fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl Deref for Stay {
     type Target = ScopeRef;
     fn deref(&self) -> &ScopeRef {
         &self.0

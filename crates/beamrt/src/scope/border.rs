@@ -7,7 +7,7 @@
 
 use super::cross::{Packed, Refused};
 use super::confined::Confined;
-use super::{current, enter, home, Handle, ScopeRef};
+use super::{current, enter, home, ScopeRef, Stay};
 use crate::account::{self, Account};
 use crate::bif::Exc;
 use crate::heap::OwnedTerm;
@@ -243,25 +243,16 @@ pub(super) fn exited() -> Eterm {
     crate::atom!("exited")
 }
 
-/// The scope a process number belongs to, for as long as a thread works in it: an island is not
-/// dissolved while it has visitors.
+/// The scope a process number belongs to, for as long as a thread works in it.
 pub(super) struct Visit {
     pub(super) scope: ScopeRef,
-    pub(super) island: Option<Handle>,
+    pub(super) _stay: Option<Stay>,
 }
 
 impl std::ops::Deref for Visit {
     type Target = super::Scope;
     fn deref(&self) -> &super::Scope {
         &self.scope
-    }
-}
-
-impl Drop for Visit {
-    fn drop(&mut self) {
-        if let Some(scope) = &self.island {
-            scope.island().visitors.fetch_sub(1, Ordering::Release);
-        }
     }
 }
 

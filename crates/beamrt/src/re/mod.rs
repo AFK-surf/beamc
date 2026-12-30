@@ -692,13 +692,32 @@ fn export_pattern(p: &mut Process, src: &[u8], opts: Eterm, flags: Flags) -> Ete
 
 /// Imports OTP's portable regex representation through its source fallback.
 pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let state = match crate::bif::take_trap::<CompileRun>(p, TRAP_RE_COMPILE) {
+        Some(state) => *state,
+        None => {
+            let (src, flags) = imported_source(x)?;
+            // All of the source has been read.
+            CompileRun { src, flags, phase: CompilePhase::Read(crate::bif_ext::Chardata::text(Eterm::NIL, flags.unicode)?) }
+        }
+    };
+    let compiled = state.resume(p)?.map_err(|_| Exc::badarg())?;
+    make_mp(p, compiled)
+}
+
+fn imported_source(x: &[Eterm]) -> Result<(Vec<u8>, Flags), Exc> {
     if !x[0].is_tuple() {
         return Err(Exc::badarg());
     }
     let [tag, header, source, opts, encoded] = x[0].tuple_elems() else {
         return Err(Exc::badarg());
     };
-    if *tag != a("re_exported_pattern") || !header.is_binary() || !source.is_binary() {
+    // No pattern that compiles has a longer source: it is not worth a copy.
+    let too_long = |bytes: usize| bytes > pcre::MAX_SOURCE;
+    if *tag != a("re_exported_pattern")
+        || !header.is_binary()
+        || !source.is_binary()
+        || too_long(crate::binary::byte_size(*source) as usize)
+    {
         return Err(Exc::badarg());
     }
     let header = crate::binary::borrow_or_pack(*header);
@@ -712,19 +731,26 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
         let encoded = crate::binary::borrow_or_pack(*encoded);
         let checksum = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
-        if crate::bif_apps::crc32_update(0, &encoded) != checksum {
+        let mut crc = 0;
+        for part in encoded.chunks(1 << 16) {
+            if !crate::scope::pass_bytes(part.len()) {
+                return Err(Exc::badarg());
+            }
+            crc = crate::bif_apps::crc32_update(crc, part);
+        }
+        if crc != checksum {
             return Err(Exc::badarg());
         }
         if header[12] == BEAMRT_EXPORT_VERSION {
             if let Some(src) = decode_section(&encoded) {
-                let compiled = compile_src(src, flags).map_err(|_| Exc::badarg())?;
-                return make_mp(p, compiled);
+                if too_long(src.len()) {
+                    return Err(Exc::badarg());
+                }
+                return Ok((src.to_vec(), flags));
             }
         }
     }
-    let source = text_bytes(*source, flags.unicode)?;
-    let compiled = compile_src(&source, flags).map_err(|_| Exc::badarg())?;
-    make_mp(p, compiled)
+    Ok((text_bytes(*source, flags.unicode)?.into_owned(), flags))
 }
 
 enum CompilePhase {
@@ -2439,6 +2465,48 @@ mod tests {
     }
 
     /// PCRE semantics through the front end; expectations are OTP 29's results.
+    /// A long pattern is imported as it is compiled, one phase in a turn; what comes of it matches.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_long_pattern_is_imported_in_slices() {
+        crate::scope::testing::owner(|h| {
+            let wait = |h: &mut crate::process::Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]| {
+                let mut turns = 1;
+                loop {
+                    match f(h.process(), args) {
+                        Err(e) if e.is_trap() => h.yield_now(),
+                        answer => return (turns, answer.ok()),
+                    }
+                    turns += 1;
+                }
+            };
+            let text = h.binary(&[&b"a|".repeat(1000)[..], b"(b+)c"].concat());
+            let options = h.list(&[a("export")]);
+            let exported = wait(h, compile, &[text, options]).1.unwrap().tuple_elems()[1];
+            let own = exported.tuple_elems();
+            // As OTP reads it: an encoding it does not know is passed over for the source.
+            let mut header = crate::binary::to_bytes(own[1]);
+            header[12] = 0;
+            let header = h.binary(&header);
+            let source = h.binary(&[&b"d|".repeat(1000)[..], b"(b+)c"].concat());
+            let other = h.tuple(&[own[0], header, source, own[3], Eterm::NIL]);
+            let subject = h.binary(b"xbbc");
+            for exported in [exported, other] {
+                let (turns, imported) = wait(h, import, &[exported]);
+                // One that was compiled before is found.
+                assert!(turns > 1 || exported != other);
+                let found = wait(h, run, &[subject, imported.unwrap()]).1.unwrap();
+                assert_eq!(found.to_string(), "{match,[{1,3},{1,2}]}");
+            }
+            let bad = h.binary(&[&b"a|".repeat(1000)[..], b"("].concat());
+            let bad = h.tuple(&[own[0], header, bad, own[3], Eterm::NIL]);
+            assert!(wait(h, import, &[bad]).1.is_none());
+            let long = h.binary(&vec![b'a'; pcre::MAX_SOURCE + 1]);
+            let long = h.tuple(&[own[0], header, long, own[3], Eterm::NIL]);
+            assert_eq!(wait(h, import, &[long]), (1, None));
+        });
+    }
+
     #[test]
     fn pcre_front_end_matches_otp() {
         let nl = |n| Flags {

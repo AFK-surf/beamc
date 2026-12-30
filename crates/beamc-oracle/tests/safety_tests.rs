@@ -8,9 +8,13 @@ use beamc_core::safety::{self};
 use beamc_core::ssa::{self, SsaProgram};
 use beamc_oracle::safety::{prove, solve};
 
-fn hostile() -> SsaProgram {
-    let m = beam::decode_module(include_bytes!("safety_fixtures/hostile.code")).expect("decode");
+fn lifted(code: &[u8]) -> SsaProgram {
+    let m = beam::decode_module(code).expect("decode");
     ssa::lift_program(&BeamProgram { modules: vec![m] }).expect("lift")
+}
+
+fn hostile() -> SsaProgram {
+    lifted(include_bytes!("safety_fixtures/hostile.code"))
 }
 
 fn name(p: &SsaProgram, f: usize) -> &str {
@@ -36,7 +40,7 @@ fn exactly_the_unsafe_functions_are_refused() {
     let found = solve(&p, &Bifs::new(&p), &safety::roots(&p));
     let bad: Vec<_> =
         (0..p.functions.len()).map(|f| name(&p, f)).filter(|n| n.split('_').any(|w| w == "bad")).collect();
-    assert_eq!(bad.len(), 30);
+    assert_eq!(bad.len(), 31);
     assert_eq!(refused(&p, &found.claims, &found.types), bad);
 }
 
@@ -81,4 +85,15 @@ fn a_lying_oracle_is_not_believed() {
     }
     let now = refused(&p, &claims, &types);
     assert!(now.contains(&name(&p, maybe).to_string()));
+}
+
+/// What is known of a function by its name has to be shown of the code there is by that name.
+#[test]
+fn a_false_lists_module_is_not_believed() {
+    let p = lifted(include_bytes!("safety_fixtures/lists.code"));
+    let bifs = Bifs::new(&p);
+    let mut found = solve(&p, &bifs, &safety::roots(&p));
+    let rows = safety::proved_rows(&p, &bifs, &found.claims, &mut found.types);
+    assert_eq!(p.functions.iter().map(|f| f.arity).collect::<Vec<_>>(), [2]);
+    assert_eq!(rows, [u32::MAX]);
 }

@@ -86,7 +86,8 @@ pub fn declaration_at(id: usize) -> Option<&'static Decl> {
 
 /// `records:get_definition(Module, Name)`: `{#{is_exported => B}, [Field | {Field, Default}]}`.
 pub fn get_definition(p: &mut crate::process::Process, args: &[Eterm]) -> crate::bif::BifResult {
-    let d = declaration(args[0], args[1]).ok_or_else(crate::bif::Exc::badarg)?;
+    let d = declaration(args[0], args[1]).filter(|_| crate::program::is_callable(args[0].atom_id()));
+    let d = d.ok_or_else(crate::bif::Exc::badarg)?;
     let fields: Vec<_> = d
         .fields
         .iter()

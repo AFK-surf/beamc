@@ -151,6 +151,26 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         "erlang:spawn_request/3" => vec![atom("erlang"), atom("node"), Eterm::NIL],
         "erlang:spawn_request/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
         "erlang:spawn_request/5" => vec![atom("nonode@nohost"), atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
+        "atomics:new/2" | "counters:new/2" | "persistent_term:put/2" | "persistent_term:put_new/2" => vec![small(8), Eterm::NIL],
+        "erts_internal:atomics_new/2" => vec![small(8), small(0)],
+        "erts_internal:counters_new/1" => vec![small(8)],
+        "ets:new/2" => vec![atom("table"), Eterm::NIL],
+        "ets:match_spec_compile/1" => {
+            let body = h.list(&[small(1)]);
+            let clause = h.tuple(&[small(1), Eterm::NIL, body]);
+            vec![h.list(&[clause; 20])]
+        }
+        "ets:select/3" | "ets:select_reverse/3" | "ets:match/3" | "ets:match_object/3" => {
+            let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            for i in 0..1000 {
+                let row = h.tuple(&[small(i)]);
+                named(h, "ets:insert/2", &[table, row]);
+            }
+            let row = h.tuple(&["$1"].map(atom));
+            let body = h.list(&["$1"].map(atom));
+            let clause = h.tuple(&[row, Eterm::NIL, body]);
+            vec![table, if name.contains("select") { h.list(&[clause]) } else { row }, small(1)]
+        }
         _ => Vec::new(),
     }
 }
@@ -488,4 +508,158 @@ fn no_builtin_does_harm_whatever_it_is_called_with() {
     println!("refused: {}", told.iter().filter(|builtin| builtin.2).count());
     wrong.extend(told.iter().filter(|builtin| builtin.0 > Duration::from_secs(3)).map(|(longest, name, ..)| format!("{name} keeps its thread for {longest:?}")));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Bytes this process has from the C allocator.
+#[cfg(target_env = "gnu")]
+fn allocated() -> i64 {
+    // SAFETY: it only reads the allocator's own counts.
+    let info = unsafe { libc::mallinfo2() };
+    (info.uordblks + info.hblkhd) as i64
+}
+
+/// Arguments that `entry` answers for, each by its place on the roots of `h`.
+#[cfg(target_env = "gnu")]
+fn answered(h: &mut Proc, entry: &BifEntry, name: &str) -> Vec<Vec<usize>> {
+    let known = h.process().roots.len();
+    let arity = entry.arity as usize;
+    let mut found = Vec::new();
+    let right = right(h, name);
+    if !right.is_empty() {
+        for &arg in &right {
+            h.push_root(arg);
+        }
+        return vec![(known..known + arity).collect()];
+    }
+    let mut promise = Promise::of(entry.module, entry.name, entry.arity);
+    let fit: Vec<Vec<usize>> = (0..arity)
+        .map(|k| (0..known).filter(|&i| promise.as_mut().is_none_or(|promise| promise.takes(k, h.root(i)))).collect())
+        .collect();
+    if fit.iter().any(Vec::is_empty) {
+        return found;
+    }
+    let mut n = 0x9e37_79b9_7f4a_7c15u64;
+    for _ in 0..300 {
+        let places: Vec<_> = fit
+            .iter()
+            .map(|fit| {
+                n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f).rotate_left(29);
+                fit[n as usize % fit.len()]
+            })
+            .collect();
+        let args: Vec<_> = places.iter().map(|&at| h.root(at)).collect();
+        h.process().ctx.reds_left = 4000;
+        let answer = bif::call_entry(h.process(), entry, &args);
+        if current().is_ending() {
+            break;
+        }
+        // One that takes longer than a turn is not gone on with.
+        h.process().trap = None;
+        if answer.is_ok() {
+            found.push(places);
+            if found.len() == 3 {
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Calls `entry` again and again and keeps all it answers: what that takes, and what the scope is
+/// charged for it, by call. The first argument, if it is a number, goes up from `from`.
+#[cfg(target_env = "gnu")]
+fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i64, i64)> {
+    const CALLS: usize = 400;
+    h.process().roots.reserve(CALLS);
+    let settle = |h: &mut Proc| {
+        // Signals are charged for when the process that runs the scope has had its turn.
+        for _ in 0..8 {
+            h.bump_reds(4000);
+            h.yield_now();
+        }
+        (allocated(), current().account().used())
+    };
+    let (taken, charged) = settle(h);
+    let limit = current().limit() as i64;
+    let mut calls = 0;
+    while calls < CALLS as i64 && current().account().used() < limit / 2 {
+        let mut args: Vec<_> = args.iter().map(|&at| h.root(at)).collect();
+        // The same number twice is often the same thing.
+        if let Some(first) = args.first_mut().filter(|first| first.is_small()) {
+            *first = Eterm::small(from + calls);
+        }
+        h.process().ctx.reds_left = 4000;
+        let answer = bif::call_entry(h.process(), entry, &args);
+        h.process().trap = None;
+        h.push_root(answer.ok()?);
+        calls += 1;
+    }
+    let (taken_then, charged_then) = settle(h);
+    (calls > 50).then(|| ((taken_then - taken) / calls, (charged_then - charged) / calls))
+}
+
+/// A scope is charged for whatever its builtins have it keep, or its limit is none. Nothing else
+/// may run meanwhile, so the test has a process to itself.
+#[test]
+#[cfg(target_env = "gnu")]
+fn what_a_builtin_keeps_is_charged() {
+    const NAME: &str = "scope::hostile::what_a_builtin_keeps_is_charged";
+    if std::env::var_os("BEAMRT_KEEPS").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        let out = command.args(["--exact", NAME, "--nocapture"]).env("BEAMRT_KEEPS", "1").output().unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let free = Arc::new(Mutex::new(Vec::new()));
+    let tried = Arc::new(Mutex::new(Vec::new()));
+    let (told, counted) = (free.clone(), tried.clone());
+    owner(move |h| {
+        for entry in bif::every_entry() {
+            let name = format!("{}:{}/{}", entry.module, entry.name, entry.arity);
+            println!("{name}");
+            let (told, counted) = (told.clone(), counted.clone());
+            let entry = body(move |h| {
+                // What it sends to others is theirs once they have it.
+                let me = h.pid();
+                arguments(h, me);
+                for args in answered(h, entry, &name) {
+                    let known = h.process().roots.len();
+                    // The allocator rounds up, and lists double.
+                    let free = |&(taken, charged): &(i64, i64)| taken > 2 * charged + 48;
+                    let mut found = kept(h, entry, &args, 1);
+                    if found.is_some() {
+                        counted.lock().unwrap().push(name.clone());
+                    }
+                    if found.as_ref().is_some_and(free) {
+                        // A table that has grown is there to be used again.
+                        h.process().roots.truncate(known);
+                        h.gc(true);
+                        found = kept(h, entry, &args, 1000);
+                    }
+                    if let Some((taken, charged)) = found {
+                        println!("{name} keeps {taken} bytes and is charged {charged}");
+                        if free(&(taken, charged)) {
+                            told.lock().unwrap().push(format!("{name} keeps {taken} bytes and is charged {charged}"));
+                        }
+                    }
+                    h.process().roots.truncate(known);
+                }
+            });
+            let (s, _scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            loop {
+                let message = h.receive_any(Some(Duration::from_secs(60))).expect("the scope ends");
+                if message.is_tuple() && message.arity() == 5 && message.word_term(3) == s.runner {
+                    break;
+                }
+            }
+            h.gc(true);
+        }
+    });
+    let (free, mut tried) = (free.lock().unwrap(), tried.lock().unwrap());
+    tried.dedup();
+    println!("{} tried", tried.len());
+    for name in ["atomics:new/2", "counters:new/2", "ets:match_spec_compile/1", "ets:new/2", "ets:select/3", "persistent_term:put/2"] {
+        assert!(tried.iter().any(|tried| tried == name), "{name} was not tried");
+    }
+    assert!(free.is_empty(), "{}", free.join("\n"));
 }
