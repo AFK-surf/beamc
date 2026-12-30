@@ -181,7 +181,7 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
             let insert = builtin("ets:insert/2");
             for i in 0..1000 {
                 let row = h.tuple(&[small(i)]);
-                let _ = call(h, insert, &[table, row]);
+                assert!(call(h, insert, &[table, row]).is_ok());
             }
             let row = h.tuple(&["$1"].map(atom));
             let body = h.list(&["$1"].map(atom));

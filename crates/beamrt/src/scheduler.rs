@@ -2468,7 +2468,6 @@ impl Scheduler {
         &self,
         pr: ProcRef,
         quantum: i64,
-        #[cfg(not(target_arch = "wasm32"))] dirty_timer: &mut Option<bool>,
         #[cfg(not(target_arch = "wasm32"))] mfa_cache: *mut crate::exports::fast_mfa::Cache,
     ) -> u64 {
         if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
@@ -2510,12 +2509,10 @@ impl Scheduler {
             slice.complete(p);
         }
         let used = reductions_used(p, budget).max(1);
-        // Only an island uses turn on native. A dirty handoff can give
-        // another thread the process before turn returns to its runner.
+        // An island has no NIFs (`NO_NIF_MODULES`) and may not ask for the dirty pools: a thread of
+        // theirs would have the process while the runner ends the scope.
         #[cfg(not(target_arch = "wasm32"))]
-        if p.yield_reason == Y_DIRTY {
-            *dirty_timer = Some(p.recv_timer.is_some());
-        }
+        assert!(p.yield_reason != Y_DIRTY, "a process of an island for the dirty pools");
         after_switch_out(pr, false, budget);
         used
     }
@@ -3010,7 +3007,7 @@ impl DirtyPool {
     fn ensure_started(&self) {
         self.started.call_once(|| {
             for i in 0..self.wall_time.len() {
-                account::allocations::shared(|| spawn_dirty_thread(self.io, i));
+                spawn_dirty_thread(self.io, i);
             }
         });
     }

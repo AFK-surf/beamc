@@ -144,12 +144,7 @@ impl<T> DirtyQueue<T> {
         }
         let notify = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            // The pool owns the queue across jobs from different scopes.
-            if state.jobs.len() == state.jobs.capacity() {
-                crate::account::allocations::shared(|| state.jobs.push_back(job));
-            } else {
-                state.jobs.push_back(job);
-            }
+            state.jobs.push_back(job);
             if state.jobs.len() == 1 {
                 self.has_work.store(true, Ordering::SeqCst);
             }
