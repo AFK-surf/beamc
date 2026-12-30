@@ -1470,7 +1470,12 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     all_px.push(px);
                 }
                 None => {
-                    failures.push((exc_path, Some(first_code.unwrap_or(CC_DECIDE)), false));
+                    let code = first_code.unwrap_or(CC_DECIDE);
+                    // A non-exception path failure with a checker code always wins the final error.
+                    if !exc_path {
+                        return Err(format!("check_mach:{}", code_name(code)));
+                    }
+                    failures.push((exc_path, Some(code), false));
                 }
             }
         }
