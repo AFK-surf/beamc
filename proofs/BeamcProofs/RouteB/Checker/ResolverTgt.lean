@@ -426,10 +426,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · obtain ⟨_, hc', -⟩ := rs0.1.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases Nat.lt_or_ge i0 k with h | h
-    · refine R.prop (.inl ⟨i0, h, hu, fun m a b => .inl ?_⟩)
-      rcases hall m a (by omega) with h1 | ⟨-, h1⟩
-      · exact h1
-      · omega
+    · exact R.prop (.inl ⟨i0, h, hu, fun m a b => hall m a (by omega)⟩)
     rcases Nat.lt_or_ge i0 i with h' | h'
     · rcases hu with hu | ⟨c, hc, -⟩
       · exact (pass i0 h h').nu hu

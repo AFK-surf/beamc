@@ -219,9 +219,7 @@ theorem np_step {st : Nat → MachEv.State World} {k i : Nat} (hlt : k < i + 1)
       exact np
   rintro (⟨m, hm, hj, ch⟩ | ⟨m, hm, h2, hr, z⟩)
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
-    · exact npi (.inl ⟨m, h, hj, fun q h1 h2 => (ch q h1 (by omega)).elim .inl fun h => by
-        have := h.2
-        omega⟩)
+    · exact npi (.inl ⟨m, h, hj, fun q h1 h2 => ch q h1 (by omega)⟩)
     · rcases hj with h | ⟨c, h, -⟩
       · exact nu h
       · cases off.symm.trans h
