@@ -504,20 +504,14 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         Item::MessageQueueLen => heap::make_int(out, process.mbox.len() as i64),
         Item::Binary => {
             // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
-            let objs: Vec<*mut u64> = process
-                .heap
-                .mso
-                .iter()
-                .chain(process.heap.old_mso.iter())
-                .copied()
-                .collect();
-            if !pass_wide(objs.len()) {
+            let count = process.heap.offheap_len();
+            if !pass_wide(count) {
                 return None;
             }
             // The number is where the binary is.
             let named = current().sees_addresses();
-            let mut items = Vec::with_capacity(objs.len());
-            for obj in objs {
+            let mut items = Vec::with_capacity(count);
+            for obj in process.heap.offheap() {
                 // SAFETY: MSO entries of `process` stay live while it is inspected.
                 if let Some((id, size, refc)) = unsafe { heap::refc_binary_info(obj) } {
                     let id = heap::make_uint(out, if named { id as u64 } else { 0 });

@@ -343,6 +343,8 @@ pub struct ProcHeap {
     pub last_live: usize,
     pub frag_words: usize,
     pub(crate) frag_chunks: usize,
+    /// Off-heap references that are still with `frags`.
+    pub(crate) frag_offheap: usize,
     /// Refc-binary / resource objects owned by the heap (young, old or attached fragments).
     pub mso: Vec<*mut u64>,
     pub(crate) min_bin_vheap_size: usize,
@@ -391,46 +393,27 @@ impl ProcHeap {
         self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
     }
 
+    /// Takes what is in a received message. Its off-heap references stay where they are until a
+    /// collection takes them ([`HeapFrag::receive`]).
     #[inline]
     pub(crate) fn attach_frag(&mut self, frag: HeapFrag) {
-        if frag.is_empty() {
-            return;
+        let received = self.frags.receive(frag);
+        self.frag_words += received.words;
+        self.frag_chunks += received.chunks;
+        if received.offheap != 0 {
+            self.frag_offheap += received.offheap;
+            self.charge_bin_vheap_words(received.binary_words);
         }
-        let mut charged_words = 0usize;
-        let (added_words, added_chunks) =
-            self.frags.absorb_into_proc(frag, &mut self.mso, |obj| {
-                charged_words = charged_words.saturating_add(Self::received_offheap(obj));
-            });
-        if charged_words != 0 {
-            self.bin_vheap_words = self.bin_vheap_words.saturating_add(charged_words);
-        }
-        self.frag_words += added_words;
-        self.frag_chunks += added_chunks;
     }
 
-    /// Notes that the process has the off-heap `obj` of a message now; the binary words of it.
-    #[inline]
-    fn received_offheap(obj: *mut u64) -> usize {
-        let words = unsafe { crate::heap::offheap_binary_words(obj) };
-        let obj = Eterm::make_boxed(obj);
-        if obj.resource_ref().is_some() {
-            crate::scope::received(obj);
-        }
-        words
+    /// Every off-heap object the process has a reference for.
+    pub(crate) fn offheap(&self) -> impl Iterator<Item = *mut u64> + '_ {
+        self.mso.iter().chain(&self.old_mso).copied().chain(self.frags.offheap())
     }
 
-    /// Takes over an off-heap reference of a fragment that is being attached in turns.
-    pub(crate) fn adopt_offheap(&mut self, obj: *mut u64) {
-        self.bin_vheap_words = self.bin_vheap_words.saturating_add(Self::received_offheap(obj));
-        self.mso.push(obj);
-    }
-
-    /// Attaches a fragment whose off-heap references the heap has already
-    /// ([`Self::adopt_offheap`]); it has that many words and chunks.
-    pub(crate) fn attach_adopted(&mut self, frag: HeapFrag, words: usize, chunks: usize) {
-        self.frags.absorb(frag);
-        self.frag_words += words;
-        self.frag_chunks += chunks;
+    /// How many [`Self::offheap`] has.
+    pub(crate) fn offheap_len(&self) -> usize {
+        self.mso.len() + self.old_mso.len() + self.frag_offheap
     }
 
     /// Words of the blocks set aside.
@@ -471,6 +454,7 @@ impl ProcHeap {
             last_live: 0,
             frag_words: 0,
             frag_chunks: 0,
+            frag_offheap: 0,
             mso: Vec::new(),
             min_bin_vheap_size: MIN_BIN_VHEAP_SIZE,
             bin_vheap_words: 0,
@@ -556,6 +540,7 @@ impl ProcHeap {
         self.frags = HeapFrag::new();
         self.frag_words = 0;
         self.frag_chunks = 0;
+        self.frag_offheap = 0;
         self.survivors.clear();
         self.aside.clear();
         self.overflow = HeapFrag::new();

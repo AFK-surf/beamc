@@ -3193,7 +3193,7 @@ mod tests {
         assert_eq!(tab.size(), 0);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
         assert!(p.heap.frag_words > 0);
-        assert_eq!(p.heap.mso.len(), 1);
+        assert_eq!(p.heap.offheap_len(), 1);
         assert!(list.is_cons());
         assert_eq!(list.tail(), Eterm::NIL);
         assert_eq!(

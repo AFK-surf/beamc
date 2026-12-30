@@ -13,7 +13,7 @@
 //! the process owns whole again, in both the old spaces and the new, for its exit to release.
 
 use super::*;
-use crate::heap::{FragAdoption, FragCursor, FragmentCleanup, Returned};
+use crate::heap::{OffheapTaker, FragCursor, FragmentCleanup, Returned};
 use crate::mailbox::{MessageQueueData, RootsAt};
 use crate::process::{YoungAside, WORK_COLLECT, WORK_COPY_CLEANUP};
 use std::time::{Duration, Instant};
@@ -43,7 +43,7 @@ pub(super) fn is_large(p: &Process, major: bool) -> bool {
         + heap.overflow.used_words()
         + heap.survivors.iter().map(HeapFrag::used_words).sum::<usize>()
         + heap.frag_chunks * CHUNK
-        + heap.mso.len() * OFFHEAP
+        + (heap.mso.len() + heap.frag_offheap) * OFFHEAP
         + p.mbox.len() * 2
         + (p.dict.allocated_bytes() + p.saved_stack()) / 8
         + p.links.len() * 2
@@ -290,6 +290,8 @@ impl FromSpace {
 enum Phase {
     /// Taking over the fragments of messages that came since the last collection.
     Adopt,
+    /// Taking over the off-heap references of what was received.
+    TakeOffheap,
     /// Listing the retired literals the process may still hold terms of.
     ListRetired,
     SortRetired,
@@ -328,7 +330,8 @@ pub(crate) struct Collection {
     phase: Phase,
     /// How far a phase has come that goes through a table.
     at: usize,
-    adopting: Option<FragAdoption>,
+    /// `ProcHeap::frags`, while the heap takes over its off-heap references.
+    adopting: Option<OffheapTaker>,
     /// Before the collector has it, and after.
     retired: Option<Box<pterm::Sweep>>,
     chunks: FragCursor,
@@ -404,7 +407,20 @@ impl Collection {
     fn advance(&mut self, p: &mut Process, turn: &mut Turn) -> bool {
         match self.phase {
             Phase::Adopt => {
-                if p.mbox.data() == MessageQueueData::OnHeap && !self.adopt(p, turn) {
+                if p.mbox.data() == MessageQueueData::OnHeap {
+                    let heap = &mut p.heap;
+                    let all = p.mbox.take_pending_fragments(|frag| {
+                        heap.attach_frag(frag);
+                        turn.pay(CHUNK)
+                    });
+                    if !all {
+                        return false;
+                    }
+                }
+                self.enter(Phase::TakeOffheap);
+            }
+            Phase::TakeOffheap => {
+                if !self.take_offheap(p, turn) {
                     return false;
                 }
                 self.enter(Phase::ListRetired);
@@ -575,33 +591,23 @@ impl Collection {
         done
     }
 
-    /// Takes over fragments of messages; whether all.
-    fn adopt(&mut self, p: &mut Process, turn: &mut Turn) -> bool {
-        loop {
-            while let Some(adopting) = &mut self.adopting {
-                if let Some(obj) = adopting.next() {
-                    p.heap.adopt_offheap(obj);
-                } else if adopting.is_done() {
-                    let (frag, words, chunks) = self.adopting.take().expect("just seen").into_parts();
-                    p.heap.attach_adopted(frag, words, chunks);
-                }
-                if !turn.pay(OFFHEAP) {
-                    return false;
-                }
+    /// Has the heap take over the off-heap references of the messages it received; whether all.
+    fn take_offheap(&mut self, p: &mut Process, turn: &mut Turn) -> bool {
+        if p.heap.frag_offheap == 0 && self.adopting.is_none() {
+            return true;
+        }
+        let frags = self.adopting.get_or_insert_with(|| OffheapTaker::new(core::mem::take(&mut p.heap.frags)));
+        while !frags.is_done() {
+            if let Some(obj) = frags.next() {
+                p.heap.frag_offheap -= 1;
+                p.heap.mso.push(obj);
             }
-            let (heap, adopting) = (&mut p.heap, &mut self.adopting);
-            let all = p.mbox.take_pending_fragments(|frag| {
-                if frag.is_quick() {
-                    heap.attach_frag(core::mem::take(frag));
-                    return if turn.pay(CHUNK) { Took::It } else { Took::TheLast };
-                }
-                *adopting = Some(FragAdoption::new(core::mem::take(frag)));
-                Took::TheLast
-            });
-            if all || self.adopting.is_none() {
-                return all;
+            if !turn.pay(OFFHEAP) {
+                return false;
             }
         }
+        p.heap.frags = self.adopting.take().expect("just seen").into_frag();
+        true
     }
 
     /// Lists the few whole blocks that are moved from.
@@ -721,7 +727,7 @@ impl Collection {
             self.retired = c.retired;
         }
         if let Some(adopting) = self.adopting.take() {
-            p.heap.frags.absorb(adopting.into_parts().0);
+            p.heap.frags = adopting.into_frag();
         }
         if !self.dead.is_empty() {
             p.copy_cleanup.append(&mut self.dead);

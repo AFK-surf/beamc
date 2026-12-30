@@ -30,7 +30,6 @@ pub(crate) mod steps;
 use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
 use crate::ets::pterm;
-use crate::mailbox::Took;
 use crate::pad::StripedCounter;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pcln::{CompactLines, PackedLines};
@@ -2341,16 +2340,10 @@ fn collect_inner(
             return false;
         }
         let heap = &mut p.heap;
-        let all = p.mbox.take_pending_fragments(|frag| {
-            if !frag.is_quick() {
-                return Took::Nothing;
-            }
-            heap.attach_frag(std::mem::take(frag));
-            Took::It
+        p.mbox.take_pending_fragments(|frag| {
+            heap.attach_frag(frag);
+            true
         });
-        if !all {
-            return false;
-        }
     }
     let mut retired = pending_sweep(p);
     if let Some(sweep) = &mut retired {
@@ -2366,7 +2359,7 @@ fn collect_inner(
         | (p.heap.aside.len() << steps::GLANCE)
         | reach.promote_bound
         | apart
-        | (p.heap.mso.len() << 2)
+        | ((p.heap.mso.len() | p.heap.frag_offheap) << 2)
         | p.mbox.len()
         | (p.dict.allocated_bytes() / 8)
         | p.links.len()
@@ -2383,6 +2376,10 @@ fn collect_inner(
         return true;
     };
 
+    if p.heap.frag_offheap != 0 {
+        p.heap.frag_offheap = 0;
+        p.heap.frags.take_mso_into(&mut p.heap.mso);
+    }
     let mut from = std::mem::take(&mut p.heap.gc_from);
     from.clear();
     let mut before_words = (htop - young_start) / 8;
@@ -3033,11 +3030,11 @@ mod mailbox_collection_tests {
             let mut msgs = Vec::new();
             let mut mso: Vec<*mut u64> = p.heap.mso.iter().chain(p.heap.old_mso.iter()).copied().collect();
             for f in [&p.heap.frags, &p.heap.overflow].into_iter().chain(p.heap.survivors.iter()) {
-                mso.extend(f.mso_objects());
+                mso.extend(f.offheap());
             }
             p.mbox.visit_messages(|m| {
                 msgs.extend(m.frag.ranges());
-                mso.extend(m.frag.mso_objects());
+                mso.extend(m.frag.offheap());
             });
             for (a, b) in msgs {
                 ranges.push(("message fragment", a, b));

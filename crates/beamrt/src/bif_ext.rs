@@ -3268,7 +3268,7 @@ mod tests {
         let frags_before = p.heap.frags.used_words();
         let overflow_before = p.heap.overflow.used_words();
         let frag_words_before = p.heap.frag_words;
-        let mso_before = p.heap.mso.len();
+        let mso_before = p.heap.offheap_len();
         let bin_words_before = p.heap.binary_words();
 
         // Repeated badarg decodes must leave zero heap/overflow/MSO residue and never kill `p`.
@@ -3278,7 +3278,7 @@ mod tests {
         assert_eq!(p.heap.frags.used_words(), frags_before);
         assert_eq!(p.heap.overflow.used_words(), overflow_before);
         assert_eq!(p.heap.frag_words, frag_words_before);
-        assert_eq!(p.heap.mso.len(), mso_before);
+        assert_eq!(p.heap.offheap_len(), mso_before);
         assert_eq!(p.heap.binary_words(), bin_words_before);
         assert!(p.max_heap.allow_collection(&mut p, 0));
         assert!(p.pending_exit.is_none());

@@ -530,7 +530,7 @@ pub(crate) fn borrowable(p: &Process) -> Vec<((usize, usize), Vec<*mut u64>)> {
     // No writer is between the new snapshot and the retirement of what it left out.
     let terms = &p.scope.terms;
     let _writer = terms.store().writer.lock().unwrap_or_else(|e| e.into_inner());
-    let part = |slab: &PersistentSlab| (slab.range, slab.storage.mso_objects());
+    let part = |slab: &PersistentSlab| (slab.range, slab.storage.offheap().collect());
     let mut parts: Vec<_> = read(p.scope, |s| s.entries().filter(|e| e.slab.shares_storage()).map(|e| part(&e.slab)).collect());
     let retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
     parts.extend(retired.iter().filter(|entry| entry.generation > seen).map(|entry| part(&entry.slab)));

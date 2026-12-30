@@ -467,7 +467,7 @@ impl HeapParts {
         let mut objects = [&heap.mso[..], &heap.old_mso[..]].concat();
         for (what, frag) in fragments {
             frag.ranges().for_each(|(start, end)| add(what, start, end));
-            objects.extend(frag.mso_objects());
+            objects.extend(frag.offheap());
         }
         // SAFETY: a slab stays until the process that may have borrowed from it has collected.
         for ((start, end), mso) in crate::ets::pterm::borrowable(p) {

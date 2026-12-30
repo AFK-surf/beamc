@@ -826,15 +826,6 @@ pub(crate) mod scan_layout {
     };
 }
 
-/// What a collection took of a fragment offered by [`MsgQueue::take_pending_fragments`].
-pub(crate) enum Took {
-    It,
-    /// It, and wants no more for now.
-    TheLast,
-    /// Not even this one.
-    Nothing,
-}
-
 /// A place among the roots of a queue; see [`MsgQueue::visit_roots_from`].
 #[derive(Default)]
 pub(crate) struct RootsAt {
@@ -1013,10 +1004,10 @@ impl MsgQueue {
         true
     }
 
-    /// A collection adopts only the new fragments after its previous visit, until `take` leaves one
-    /// with the queue or asks to stop; whether there is none left.
+    /// A collection adopts only the new fragments after its previous visit, until `take` wants no
+    /// more for now; whether it has seen all.
     #[inline(always)]
-    pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(&mut HeapFrag) -> Took) -> bool {
+    pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(HeapFrag) -> bool) -> bool {
         for (cursor, tail) in [(&mut self.attached_prio, self.prio_tail), (&mut self.attached_ord, self.ord_tail)] {
             while *cursor != tail {
                 let next = self.nodes[*cursor as usize].next;
@@ -1024,17 +1015,10 @@ impl MsgQueue {
                     break;
                 };
                 let frag = &mut self.frags[next as usize];
-                if !node.term.is_non_value() && !(self.foreign && frag.is_lent()) {
-                    match take(frag) {
-                        Took::It => {}
-                        Took::TheLast => {
-                            *cursor = next;
-                            return false;
-                        }
-                        Took::Nothing => return false,
-                    }
-                }
                 *cursor = next;
+                if !node.term.is_non_value() && !(self.foreign && frag.is_lent()) && !take(std::mem::take(frag)) {
+                    return false;
+                }
             }
         }
         true
@@ -1596,8 +1580,8 @@ mod tests {
         queue.marker_bind(marker, 1);
         queue.push(message(2), true);
         queue.take_pending_fragments(|frag| {
-            heap.push(std::mem::take(frag));
-            Took::It
+            heap.push(frag);
+            true
         });
         assert_eq!(heap.len(), 2);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
@@ -1608,8 +1592,8 @@ mod tests {
         queue.push(message(3), true);
         queue.push(message(4), false);
         queue.take_pending_fragments(|frag| {
-            heap.push(std::mem::take(frag));
-            Took::It
+            heap.push(frag);
+            true
         });
         assert_eq!(heap.len(), 4);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
@@ -1619,8 +1603,8 @@ mod tests {
         queue.set_data(MessageQueueData::OnHeap);
         let mut heap = Vec::new();
         queue.take_pending_fragments(|frag| {
-            heap.push(std::mem::take(frag));
-            Took::It
+            heap.push(frag);
+            true
         });
         assert_eq!(heap.len(), 3);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
@@ -1628,8 +1612,8 @@ mod tests {
         queue.clear();
         queue.push(message(5), true);
         queue.take_pending_fragments(|frag| {
-            heap.push(std::mem::take(frag));
-            Took::It
+            heap.push(frag);
+            true
         });
         assert_eq!(heap.len(), 4);
     }

@@ -1222,7 +1222,7 @@ pub trait TermAlloc {
 /// 8-byte tagged-pointer MSO list stored inline in [`MbufHeader`]:
 /// - `null`: empty (no off-heap objects).
 /// - non-null, bit 0 == `0`: single `>= 2`-byte aligned `*mut u64` off-heap object header.
-/// - non-null, bit 0 == `1`: tagged `Box<Vec<*mut u64>>` pointer (`raw | 1`) for `>= 2` entries.
+/// - non-null, bit 0 == `1`: tagged `Box<ManyMso>` pointer (`raw | 1`) for `>= 2` entries.
 ///
 /// Using an 8-byte tagged pointer alongside `u32` word counts shrinks [`MbufHeader`] from
 /// 48 bytes (6 words) to 24 bytes (3 words), keeping small 9–13 word ETS/message fragments
@@ -1230,13 +1230,19 @@ pub trait TermAlloc {
 #[repr(transparent)]
 struct CompactFragMso(*mut u64);
 
+struct ManyMso {
+    objects: Vec<*mut u64>,
+    /// `offheap_binary_words` of all that were put in, for who receives them.
+    binary_words: usize,
+}
+
 const COMPACT_MSO_MANY_TAG: usize = 1;
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(core::mem::size_of::<CompactFragMso>() == 8);
     assert!(core::mem::align_of::<CompactFragMso>() == 8);
-    assert!(core::mem::align_of::<Vec<*mut u64>>() >= 2);
+    assert!(core::mem::align_of::<ManyMso>() >= 2);
 };
 
 impl CompactFragMso {
@@ -1248,19 +1254,19 @@ impl CompactFragMso {
     }
 
     #[inline]
-    fn many_ptr(&self) -> *const Vec<*mut u64> {
+    fn many_ptr(&self) -> *const ManyMso {
         self.0
             .cast::<u8>()
             .wrapping_sub(COMPACT_MSO_MANY_TAG)
-            .cast::<Vec<*mut u64>>()
+            .cast::<ManyMso>()
     }
 
     #[inline]
-    fn many_ptr_mut(&mut self) -> *mut Vec<*mut u64> {
+    fn many_ptr_mut(&mut self) -> *mut ManyMso {
         self.0
             .cast::<u8>()
             .wrapping_sub(COMPACT_MSO_MANY_TAG)
-            .cast::<Vec<*mut u64>>()
+            .cast::<ManyMso>()
     }
 
     #[inline]
@@ -1268,19 +1274,18 @@ impl CompactFragMso {
         if self.0.is_null() {
             true
         } else if self.is_many() {
-            unsafe { (*self.many_ptr()).is_empty() }
+            unsafe { (*self.many_ptr()).objects.is_empty() }
         } else {
             false
         }
     }
 
-    #[cfg(test)]
     #[inline]
     fn len(&self) -> usize {
         if self.0.is_null() {
             0
         } else if self.is_many() {
-            unsafe { (*self.many_ptr()).len() }
+            unsafe { (*self.many_ptr()).objects.len() }
         } else {
             1
         }
@@ -1291,9 +1296,20 @@ impl CompactFragMso {
         if self.0.is_null() {
             &[]
         } else if self.is_many() {
-            unsafe { (*self.many_ptr()).as_slice() }
+            unsafe { (*self.many_ptr()).objects.as_slice() }
         } else {
             core::slice::from_ref(&self.0)
+        }
+    }
+
+    /// `offheap_binary_words` of them all.
+    #[inline]
+    fn binary_words(&self) -> usize {
+        if self.is_many() {
+            unsafe { (*self.many_ptr()).binary_words }
+        } else {
+            // SAFETY: it is the header of a live object.
+            unsafe { self.0.as_ref() }.map_or(0, |obj| unsafe { offheap_binary_words(obj) })
         }
     }
 
@@ -1306,13 +1322,19 @@ impl CompactFragMso {
         if self.0.is_null() {
             self.0 = obj;
         } else if self.is_many() {
-            unsafe { (*self.many_ptr_mut()).push(obj) };
+            unsafe {
+                let many = &mut *self.many_ptr_mut();
+                many.objects.push(obj);
+                many.binary_words = many.binary_words.saturating_add(offheap_binary_words(obj));
+            }
         } else {
             let first = self.0;
-            let raw = Box::into_raw(Box::new(vec![first, obj]));
+            // SAFETY: both are the headers of live objects.
+            let binary_words = unsafe { offheap_binary_words(first).saturating_add(offheap_binary_words(obj)) };
+            let raw = Box::into_raw(Box::new(ManyMso { objects: vec![first, obj], binary_words }));
             assert!(
                 ((raw as usize) & COMPACT_MSO_MANY_TAG) == 0,
-                "Box<Vec<*mut u64>> must be >= 2-byte aligned"
+                "Box<ManyMso> must be >= 2-byte aligned"
             );
             self.0 = raw
                 .cast::<u8>()
@@ -1325,13 +1347,13 @@ impl CompactFragMso {
         if count <= 1 {
             return Self::EMPTY;
         }
-        let raw = Box::into_raw(Box::new(Vec::<*mut u64>::with_capacity(count)));
+        let raw = Box::into_raw(Box::new(ManyMso { objects: Vec::with_capacity(count), binary_words: 0 }));
         Self(raw.cast::<u8>().wrapping_add(COMPACT_MSO_MANY_TAG).cast::<u64>())
     }
 
     fn pop(&mut self) -> Option<*mut u64> {
         if self.is_many() {
-            return unsafe { (*self.many_ptr_mut()).pop() };
+            return unsafe { (*self.many_ptr_mut()).objects.pop() };
         }
         let ptr = core::mem::replace(&mut self.0, core::ptr::null_mut());
         (!ptr.is_null()).then_some(ptr)
@@ -1349,14 +1371,14 @@ impl CompactFragMso {
             return;
         }
         if ((raw as usize) & COMPACT_MSO_MANY_TAG) != 0 {
-            let mut boxed: Box<Vec<*mut u64>> = unsafe {
+            let mut boxed: Box<ManyMso> = unsafe {
                 Box::from_raw(
                     raw.cast::<u8>()
                         .wrapping_sub(COMPACT_MSO_MANY_TAG)
-                        .cast::<Vec<*mut u64>>(),
+                        .cast::<ManyMso>(),
                 )
             };
-            dst.append(&mut boxed);
+            dst.append(&mut boxed.objects);
         } else {
             dst.push(raw);
         }
@@ -1368,14 +1390,14 @@ impl CompactFragMso {
         if raw.is_null() {
             FragMso::Empty
         } else if ((raw as usize) & COMPACT_MSO_MANY_TAG) != 0 {
-            let boxed: Box<Vec<*mut u64>> = unsafe {
+            let boxed: Box<ManyMso> = unsafe {
                 Box::from_raw(
                     raw.cast::<u8>()
                         .wrapping_sub(COMPACT_MSO_MANY_TAG)
-                        .cast::<Vec<*mut u64>>(),
+                        .cast::<ManyMso>(),
                 )
             };
-            FragMso::Many(boxed)
+            FragMso::Many(Box::new(boxed.objects))
         } else {
             FragMso::One(raw)
         }
@@ -1383,8 +1405,8 @@ impl CompactFragMso {
 
     fn heap_bytes(&self) -> usize {
         if self.is_many() {
-            let v = unsafe { &*self.many_ptr() };
-            core::mem::size_of::<Vec<*mut u64>>() + v.capacity() * core::mem::size_of::<*mut u64>()
+            let many = unsafe { &*self.many_ptr() };
+            core::mem::size_of::<ManyMso>() + many.objects.capacity() * core::mem::size_of::<*mut u64>()
         } else {
             0
         }
@@ -1417,7 +1439,7 @@ struct MbufHeader {
     alloc_words: u32,
     /// Payload words used in this chunk (excluding `MBUF_HDR_WORDS`).
     used_words: u32,
-    /// Off-heap MSO entries owned by this chunk (transferred to `ProcHeap.mso` on attach).
+    /// Off-heap MSO entries owned by this chunk (transferred to `ProcHeap.mso` by a collection).
     mso: CompactFragMso,
 }
 
@@ -1617,19 +1639,17 @@ impl FragMso {
     }
 }
 
-/// A fragment on its way to a process: its off-heap references go over one at a time.
-pub(crate) struct FragAdoption {
+/// What a process received, giving up its off-heap references one at a time.
+pub(crate) struct OffheapTaker {
     frag: HeapFrag,
-    /// The chunk whose references are going over; null once all have.
+    /// The chunk whose references are taken; null once all are.
     at: *mut MbufHeader,
-    words: usize,
-    chunks: usize,
 }
 
-impl FragAdoption {
+impl OffheapTaker {
     pub(crate) fn new(frag: HeapFrag) -> Self {
         let at = if frag.tail.is_null() { frag.tail } else { unsafe { (*frag.tail).next } };
-        FragAdoption { frag, at, words: 0, chunks: 0 }
+        OffheapTaker { frag, at }
     }
 
     /// The next reference, whose owner is the caller from now on. `None` after each chunk, and
@@ -1640,8 +1660,6 @@ impl FragAdoption {
         let object = chunk.mso.pop();
         if object.is_none() {
             drop(chunk.mso.take());
-            self.words += chunk.used_words as usize;
-            self.chunks += 1;
             self.at = if self.at == self.frag.tail { core::ptr::null_mut() } else { chunk.next };
         }
         object
@@ -1651,10 +1669,19 @@ impl FragAdoption {
         self.at.is_null()
     }
 
-    /// The fragment, the words used in it and its chunks (of those passed so far).
-    pub(crate) fn into_parts(self) -> (HeapFrag, usize, usize) {
-        (self.frag, self.words, self.chunks)
+    /// The fragment, with the references that were not taken.
+    pub(crate) fn into_frag(self) -> HeapFrag {
+        self.frag
     }
+}
+
+/// What [`HeapFrag::receive`] found.
+#[derive(Default)]
+pub(crate) struct Received {
+    pub(crate) words: usize,
+    pub(crate) chunks: usize,
+    pub(crate) offheap: usize,
+    pub(crate) binary_words: usize,
 }
 
 /// A place in a [`HeapFrag`] that is still growing; see [`HeapFrag::take_new`].
@@ -1805,37 +1832,6 @@ impl HeapFrag {
         self.tail.is_null()
     }
 
-    /// Whether attaching it to a process is little work: few chunks with few off-heap references.
-    #[inline]
-    pub(crate) fn is_quick(&self) -> bool {
-        // SAFETY: the tail is null or a chunk of this fragment.
-        unsafe { self.tail.as_ref() }.is_none_or(|tail| {
-            core::ptr::eq(tail.next, self.tail) && tail.mso.is_empty() || self.has_little_to_attach()
-        })
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn has_little_to_attach(&self) -> bool {
-        const MOST: usize = 64;
-        let mut left = MOST;
-        // SAFETY: the caller has seen that there is a chunk; the chunks are this fragment's.
-        unsafe {
-            let mut chunk = (*self.tail).next;
-            loop {
-                let weight = 1 + (*chunk).mso.as_slice().len();
-                if weight > left {
-                    return false;
-                }
-                left -= weight;
-                if chunk == self.tail {
-                    return true;
-                }
-                chunk = (*chunk).next;
-            }
-        }
-    }
-
     /// Address ranges `[start, start+used)` of all chunks in FIFO allocation order.
     #[inline]
     pub fn ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -1980,26 +1976,6 @@ impl HeapFrag {
         }
     }
 
-    /// The MSO objects (on-fragment headers of off-heap binaries and resources) of every chunk.
-    #[cfg(test)]
-    pub(crate) fn mso_objects(&self) -> Vec<*mut u64> {
-        let mut out = Vec::new();
-        if self.tail.is_null() {
-            return out;
-        }
-        unsafe {
-            let mut cur = (*self.tail).next;
-            loop {
-                out.extend_from_slice((*cur).mso.as_slice());
-                if cur == self.tail {
-                    break;
-                }
-                cur = (*cur).next;
-            }
-        }
-        out
-    }
-
     #[cfg(test)]
     pub(crate) fn mso_heap_bytes(&self) -> usize {
         if self.tail.is_null() {
@@ -2124,57 +2100,82 @@ impl HeapFrag {
         self.splice_tail(other_tail);
     }
 
-    /// Absorbs `other` into `self` (a process's attached fragment list), transferring all
-    /// MSO entries into `proc_mso` and invoking `on_mso` for each transferred object, and
-    /// returning `(added_used_words, added_chunk_count)`.
+    /// Moves `other`, a message, into `self`, what a process received, and says what is in it. The
+    /// off-heap references stay with its chunks until a collection takes them ([`Self::take_mso_into`]).
+    ///
+    /// Each chunk of a fragment is at least twice as large as the one before it, and few parts are
+    /// put together to one message: there are no more than some dozens.
     #[inline]
-    pub(crate) fn absorb_into_proc(
-        &mut self,
-        mut other: HeapFrag,
-        proc_mso: &mut Vec<*mut u64>,
-        mut on_mso: impl FnMut(*mut u64),
-    ) -> (usize, usize) {
-        let other_tail = core::mem::replace(&mut other.tail, core::ptr::null_mut());
-        if other_tail.is_null() {
-            return (0, 0);
-        }
-        unsafe {
-            let other_head = (*other_tail).next;
-            if other_head == other_tail {
-                // Fast path: single-chunk message (99.9% of sends).
-                if !(*other_tail).mso.is_empty() {
-                    let objects = (*other_tail).mso.take();
-                    for &obj in objects.as_slice() {
-                        on_mso(obj);
-                    }
-                    objects.drain_into(proc_mso);
-                }
-                let words = (*other_tail).used_words as usize;
-                self.splice_tail(other_tail);
-                return (words, 1);
+    pub(crate) fn receive(&mut self, mut other: HeapFrag) -> Received {
+        let tail = core::mem::replace(&mut other.tail, core::ptr::null_mut());
+        let mut received = Received::default();
+        // SAFETY: the chunks are `other`'s, whose they are no more; what they list is alive.
+        let Some(last) = (unsafe { tail.as_ref() }) else {
+            return received;
+        };
+        let mut chunk = last;
+        loop {
+            received.chunks += 1;
+            received.words += chunk.used_words as usize;
+            if !chunk.mso.is_empty() {
+                received.offheap += chunk.mso.len();
+                received.binary_words = received.binary_words.saturating_add(chunk.mso.binary_words());
             }
-            // Multi-chunk path: walk `other`'s circular chain once to transfer MSO and sum stats.
-            let mut words = 0usize;
-            let mut chunks = 0usize;
-            let mut cur = other_head;
-            loop {
-                if !(*cur).mso.is_empty() {
-                    let objects = (*cur).mso.take();
-                    for &obj in objects.as_slice() {
-                        on_mso(obj);
-                    }
-                    objects.drain_into(proc_mso);
-                }
-                words += (*cur).used_words as usize;
-                chunks += 1;
-                if cur == other_tail {
-                    break;
-                }
-                cur = (*cur).next;
+            chunk = unsafe { &*chunk.next };
+            if core::ptr::eq(chunk, last) {
+                break;
             }
-            self.splice_tail(other_tail);
-            (words, chunks)
         }
+        // As for `is_lent`, the loan is the last.
+        if let Some(&obj) = last.mso.as_slice().last() {
+            let obj = Eterm::make_boxed(obj);
+            if obj.resource_ref().is_some() {
+                crate::scope::received(obj);
+            }
+        }
+        self.splice_tail(tail);
+        received
+    }
+
+    /// Hands all off-heap references over to `mso`.
+    pub(crate) fn take_mso_into(&mut self, mso: &mut Vec<*mut u64>) {
+        let Some(last) = (unsafe { self.tail.as_ref() }) else {
+            return;
+        };
+        let mut chunk = last.next;
+        loop {
+            // SAFETY: a chunk of this fragment, which is borrowed for this.
+            unsafe {
+                (*chunk).mso.take().drain_into(mso);
+                if chunk == self.tail {
+                    return;
+                }
+                chunk = (*chunk).next;
+            }
+        }
+    }
+
+    /// The off-heap objects of every chunk.
+    pub(crate) fn offheap(&self) -> impl Iterator<Item = *mut u64> + '_ {
+        let mut left = self.chunks();
+        let mut objects: core::slice::Iter<'_, *mut u64> = [].iter();
+        core::iter::from_fn(move || loop {
+            if let Some(&obj) = objects.next() {
+                return Some(obj);
+            }
+            objects = left.next()?.mso.as_slice().iter();
+        })
+    }
+
+    fn chunks(&self) -> impl Iterator<Item = &MbufHeader> + '_ {
+        // SAFETY: the chunks are this fragment's.
+        let last = unsafe { self.tail.as_ref() };
+        let mut next = last.map(|last| unsafe { &*last.next });
+        core::iter::from_fn(move || {
+            let chunk = next?;
+            next = (!core::ptr::eq(chunk, last?)).then(|| unsafe { &*chunk.next });
+            Some(chunk)
+        })
     }
 
     /// Relocates a small single-chunk fragment (`<= 64` words) directly onto `p`'s young heap
@@ -5740,11 +5741,10 @@ mod tests {
             assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
         }
 
-        // 2. absorb_into_proc transfers multi-chunk FragMso::Many to proc_mso and leaves
-        //    attached chunks' MSO empty so clear_attached_chunks doesn't double-decref.
+        // 2. What is received keeps its references, over several chunks, until they are taken;
+        //    clear_attached_chunks does not release them again.
         let mut proc_frags = HeapFrag::new();
         let mut proc_mso = Vec::new();
-        let mut charged = 0usize;
         {
             let mut msg = HeapFrag::with_capacity(8);
             let _ = msg.alloc_words(8);
@@ -5753,13 +5753,13 @@ mod tests {
                 unsafe { RcBinary::inc(rc) }; // msg ownership -> refcount == 2
                 let _ = make_refc_binary(&mut msg, rc, 96);
             }
-            let (words, chunks) = proc_frags.absorb_into_proc(msg, &mut proc_mso, |_| {
-                charged += 1;
-            });
-            assert!(chunks >= 2);
-            assert!(words >= 32);
+            let received = proc_frags.receive(msg);
+            assert!(received.chunks >= 2);
+            assert!(received.words >= 32);
+            assert_eq!((received.offheap, received.binary_words), (4, 4 * (96 / 8)));
         }
-        assert_eq!(charged, 4);
+        assert_eq!(proc_frags.offheap().count(), 4);
+        proc_frags.take_mso_into(&mut proc_mso);
         assert_eq!(proc_mso.len(), 4);
         assert_eq!(proc_frags.mso_len(), 0);
         // Release transferred MSO refs before clearing chunks (matches GC/exit ordering).

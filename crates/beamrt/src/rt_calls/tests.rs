@@ -4260,9 +4260,9 @@ fn arguments(p: &mut Process, args: Arguments, room: bool) -> Vec<Eterm> {
 }
 
 /// The room above `top` is free again: the answer there is gone. One that refers to a binary outside the heap stays, for the process
-/// lists it (`mso`, `off_heap` entries before the answer), and a collection reads what is listed.
+/// lists it (`ProcHeap::offheap`, `off_heap` entries before the answer), and a collection reads what is listed.
 fn forget_what_is_above(p: &mut Process, top: *mut u64, off_heap: usize) {
-    if p.heap.mso.len() == off_heap {
+    if p.heap.offheap_len() == off_heap {
         p.ctx.set_heap_top(top);
     }
 }
@@ -4297,7 +4297,7 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
                 let args = arguments(p, *args, room);
                 let given: Vec<_> = args.iter().map(|arg| show(*arg)).collect();
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
-                let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
+                let (top, off_heap) = (p.ctx.heap_top(), p.heap.offheap_len());
                 p.ctx.reds_left = i64::MAX / 2;
                 let expected = match bif::call(p, index, &args) {
                     Ok(answer) => show(answer),
@@ -4408,7 +4408,7 @@ fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
                 let args = arguments(p, *args, true);
                 let what = format!("case {case}, {module}:{name}, {through:?}");
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
-                let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
+                let (top, off_heap) = (p.ctx.heap_top(), p.heap.offheap_len());
                 p.ctx.reds_left = i64::MAX / 2;
                 let quietly = match bif::call(p, index, &args) {
                     Ok(answer) => show(answer),
