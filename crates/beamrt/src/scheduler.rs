@@ -8470,9 +8470,6 @@ mod tests {
 
     #[test]
     fn start_timer_10k_fire_and_cancel_leaves_timer_refs_empty() {
-        if !crate::scope::alone("scheduler::tests::start_timer_10k_fire_and_cancel_leaves_timer_refs_empty") {
-            return;
-        }
         let rt = start(Config {
             schedulers: 2,
             ..Config::default()
@@ -8535,9 +8532,6 @@ mod tests {
 
     #[test]
     fn mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency() {
-        if !crate::scope::alone("scheduler::tests::mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency") {
-            return;
-        }
         use std::io::{Read, Write};
         use std::os::fd::AsRawFd;
         use std::os::unix::net::UnixStream;

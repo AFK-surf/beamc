@@ -545,6 +545,11 @@ pub(crate) fn float_prefix(p: &mut Process, text: Eterm) -> Result<Option<(f64, 
             return Ok(short);
         }
     }
+    long_float_prefix(p, text)
+}
+
+/// [`float_prefix`] of a text of any length, in turns.
+fn long_float_prefix(p: &mut Process, text: Eterm) -> Result<Option<(f64, Eterm)>, Exc> {
     let mut scan = take_trap::<FloatScan>(p, BIF_FLOAT_PARSE).map_or_else(|| FloatScan::new(text), |scan| *scan);
     let mut steps = 0;
     while let Some(byte) = list_byte(scan.rest) {
@@ -569,7 +574,8 @@ pub(crate) fn float_prefix(p: &mut Process, text: Eterm) -> Result<Option<(f64, 
 }
 
 /// [`float_prefix`] of a text that ends, or goes on with something else, within [`SMALL_INT_TEXT`] bytes: no
-/// more are read, whatever comes.
+/// more are read, whatever comes. It is the grammar of [`FloatScan`] once more, for speed:
+/// `a_float_prefix_is_the_same_both_ways` holds the two together.
 fn short_float_prefix(mut list: Eterm) -> Option<Option<(f64, Eterm)>> {
     let mut text = [0; SMALL_INT_TEXT];
     let mut len = 0;
@@ -6089,6 +6095,51 @@ mod tests {
                 assert_eq!(read.map(|f| f.float_value().to_bits()), expected.ok_or_else(Exc::badarg), "{text}");
             }
         }
+    }
+
+    /// [`short_float_prefix`] and [`FloatScan`] have the same grammar: the same float, and the same rest.
+    #[test]
+    fn a_float_prefix_is_the_same_both_ways() {
+        let guard = crate::scheduler::TestProcGuard::register(990_906);
+        let p = unsafe { guard.cell.proc_mut() };
+        let edge = SMALL_INT_TEXT - 1;
+        let mut texts: Vec<String> = ["", "1", "1.", "1,", ".5", "1e5", "1.e5", "x1.5", " 1.5", "1..5", "1x.5"].map(String::from).into();
+        let mut numbers: Vec<String> =
+            ["1.5", "1,5", "0.0", "00.50", "9007199254740993.0", "1.7976931348623159"].map(String::from).into();
+        for len in [edge - 2, edge - 1, edge, edge + 1, edge + 2] {
+            numbers.extend([format!("1.{}", "7".repeat(len - 2)), format!("{},5", "3".repeat(len - 2))]);
+            texts.extend(["3".repeat(len), format!("{}.", "3".repeat(len - 1)), format!("1.5e{}", "0".repeat(len - 4))]);
+        }
+        let ends = [
+            "", "e", "E", "e+", "e-", "e5", "E+5", "e-5", "e05", "e308", "e309", "e-400", "e99999999999999999999", "e5e5", "e5.5", "e,5",
+            "e+-5", "e+x", "ex", ".5", ",5", "x", " ", "+", "-1.5",
+        ];
+        texts.extend(numbers.iter().flat_map(|number| ends.map(|end| format!("{number}{end}"))));
+        // What a list ends with, or goes on with, that is no text.
+        let after = [Eterm::NIL, Eterm::small(7), crate::atom!("ok"), heap::make_cons(p, Eterm::small(300), Eterm::NIL)];
+        let after = after.into_iter().chain([heap::make_cons(p, crate::atom!("ok"), Eterm::NIL)]).collect::<Vec<_>>();
+        let (mut floats, mut none, mut long, mut turns) = (0, 0, 0, 0);
+        for text in texts.iter().flat_map(|text| ["", "+", "-", "+-"].map(|sign| format!("{sign}{text}"))) {
+            for &end in &after {
+                let list = text.bytes().rev().fold(end, |list, byte| heap::make_cons(p, Eterm::small(byte.into()), list));
+                let Some(short) = short_float_prefix(list) else {
+                    long += 1;
+                    assert!(text.len() >= edge, "{text}");
+                    continue;
+                };
+                let scanned = loop {
+                    p.ctx.reds_left = 1;
+                    match long_float_prefix(p, list) {
+                        Err(e) if e.is_trap() => turns += 1,
+                        scanned => break scanned.unwrap(),
+                    }
+                };
+                let bits = |read: Option<(f64, Eterm)>| read.map(|(value, rest)| (value.to_bits(), rest));
+                assert_eq!(bits(short), bits(scanned), "{text} {end:?}");
+                *(if short.is_some() { &mut floats } else { &mut none }) += 1;
+            }
+        }
+        assert!(floats > 0 && none > 0 && long > 0 && turns > 0, "{floats} {none} {long} {turns}");
     }
 
     #[test]

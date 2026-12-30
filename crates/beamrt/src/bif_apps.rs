@@ -2040,7 +2040,7 @@ mod tests {
                     h.yield_now();
                 };
                 assert!(slices > 1 || work < 50_000, "{i}");
-                assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");
+                assert_eq!(answer.map(|t| Int::from_term(t).unwrap()), once, "{i}");
                 h.gc_if_needed();
             }
         };
