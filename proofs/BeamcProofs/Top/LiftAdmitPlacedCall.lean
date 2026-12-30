@@ -248,12 +248,13 @@ theorem closure_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : 
     exact ⟨tail, tailRun⟩
   · exact absurd bad (by decide)
 
-/-- A placed `call_fun2` (178) on an X register has a tail decision. -/
+/-- A placed `call_fun2` (178) on a plain or typed X register has a tail decision. -/
 theorem closure2_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
     (within : site.bytecode < stop) {ins : beam.BeamInstr}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
-    {tag : beam.BeamArg} {n : U64} {r : U32} (args : ins.args.val = [tag, .Unsigned n, .XReg r]) :
+    {tag fnArg : beam.BeamArg} {n : U64} {r : U32} (args : ins.args.val = [tag, .Unsigned n, fnArg])
+    (fnX : fnArg = .XReg r ∨ ∃ ty, fnArg = .TypedReg r false ty) :
     ∃ tail, FnLift.tail_after site.state site.lifted.input site.bytecode site.block = ok tail := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have call := LiftB0FunCalls.fun_call_dispatch found (.inr opcode) dispatch
@@ -262,10 +263,10 @@ theorem closure2_tail_run {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t :
     LiftB0Funs.fun_call_parts call
   rcases which with ⟨bad, _⟩ | ⟨_, argAt, closureArg, closureAt, readRun⟩
   · exact absurd bad (by decide)
-  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok (.XReg r) := by
+  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok fnArg := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
   obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
-  obtain ⟨rfl, _⟩ := LiftB0Test.read_x readRun
+  obtain ⟨rfl, _⟩ := LiftB0Test.read_x_or_typed fnX readRun
   obtain ⟨tail, tailRun, _⟩ := tailCase
   exact ⟨tail, tailRun⟩
 
@@ -335,13 +336,15 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
 /-- A constant closure operand of `call_fun2` (an atom, `[]` or a small integer: `F0Src`) is not a
 closure. -/
 theorem src_const_not_fn {ctx : Frontend.Context} {f : beam.BeamArg} (f0 : LiftAdmit.F0FunSrc f)
-    (notReg : ∀ r, f ≠ .XReg r) {src : FullBeam.Src} (decoded : ctx.src f = some src)
+    (notReg : ∀ r, f ≠ .XReg r) (notTyped : ∀ r ty, f ≠ .TypedReg r false ty)
+    {src : FullBeam.Src} (decoded : ctx.src f = some src)
     {regs : RegFile} {v : FullVal} (read : src.read regs = some v) : ∀ target captures, v ≠ .fn target captures := by
   intro target captures isFn
   subst isFn
   cases f <;> (try simp only [LiftAdmit.F0FunSrc] at f0)
   all_goals first
     | exact notReg _ rfl
+    | (subst f0; exact notTyped _ _ rfl)
     | (simp only [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at decoded
        simp at decoded
        first
@@ -407,22 +410,33 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
       subst imageEq
       obtain ⟨fn, values, r, v, d⟩ := callFun_reads (LiftGuard.source_fetch_reference runtime folded s fetched) moves
       exact ⟨fn, values, r, v, _, d⟩
-  cases f with
-  | XReg r =>
+  have xBranch : ∀ r (fnX : f = .XReg r ∨ ∃ ty, f = .TypedReg r false ty),
+      ∃ width, ContinuingSite runtime folded lifted core s t width := by
+    intro r fnX
     have srcEq : fnSrc = .reg r.val := by
-      simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
-      split at decoded
-      · simp only [Option.map_some] at decoded
-        exact (Option.some.inj (show some (FullBeam.Src.reg r.val) = some fnSrc from decoded)).symm
-      · simp [Frontend.immediate] at decoded
+      rcases fnX with rfl | ⟨ty, rfl⟩
+      · simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+        split at decoded
+        · simp only [Option.map_some] at decoded
+          exact (Option.some.inj (show some (FullBeam.Src.reg r.val) = some fnSrc from decoded)).symm
+        · simp [Frontend.immediate] at decoded
+      · simp only [Frontend.Context.src, Frontend.source, Frontend.register] at decoded
+        split at decoded
+        · simp only [Option.map_some] at decoded
+          exact (Option.some.inj (show some (FullBeam.Src.reg r.val) = some fnSrc from decoded)).symm
+        · simp [Frontend.immediate] at decoded
     subst srcEq
-    obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
+    obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq fnX
     rw [closure_fold setting site clear sUncaught found (.inr op) tailRun] at imageEq
     have rBelow : r.val < site.state.lay.nx.val := by
-      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
-        within found (.XReg r) (by simp [argsEq])
+      have fMem : f ∈ ins.args.val := by simp [argsEq]
+      rcases fnX with rfl | ⟨ty, rfl⟩
+      · simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
+          within found (.XReg r) fMem
+      · simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
+          within found (.TypedReg r false ty) fMem
     obtain ⟨xBank, rBank, fitsOf⟩ :=
-      LiftClosureFaultStop.call_fun2_facts site fitsRows stopAt within found opcode16 argsEq rBelow
+      LiftClosureFaultStop.call_fun2_facts site fitsRows stopAt within found opcode16 argsEq fnX rBelow
         (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting
         found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [argsEq]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
@@ -434,7 +448,7 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
         callFun_reads (LiftGuard.source_fetch_tail_closure runtime folded s fetched clear) moves
       have callee := closure_callee pi setting allowed tailBif sameModule clear stackClear dispatch
       exact LiftB0FunCalls.closure2_tail_site site setting.links unique fitsRows stopAt within found opcode16
-        argsEq byte xBank rBank fetched
+        argsEq fnX byte xBank rBank fetched
         (fun tail' run' => by
           obtain rfl := Result.ok_injective (tailRun.symm.trans run')
           simpa [UScalar.lt_equiv] using pos)
@@ -450,12 +464,18 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
         obtain rfl := Result.ok_injective (tailRun.symm.trans run')
         simpa [UScalar.lt_equiv] using pos
       exact LiftB0FunCalls.closure2_call_site site setting.links unique fitsRows (fitsOf nonTail) stopAt within
-        found opcode16 argsEq byte xBank rBank fetched offset nonTail
+        found opcode16 argsEq fnX byte xBank rBank fetched offset nonTail
         clear sUncaught (by simpa [FullBeam.Src.read] using fnRead) valuesRead callee
+  cases f with
+  | XReg r => exact xBranch r (.inl rfl)
+  | TypedReg r isY ty =>
+    have hfalse : isY = false := by simpa [LiftAdmit.F0FunSrc] using f0
+    subst hfalse
+    exact xBranch r (.inr ⟨ty, rfl⟩)
   | _ =>
     exfalso
     obtain ⟨fn, values, fnRead, _, mode, dispatch⟩ := dispatchNext
     exact not_fn_no_next clear stackClear
-      (src_const_not_fn f0 (fun r h => by cases h) decoded fnRead) dispatch
+      (src_const_not_fn f0 (fun r h => by cases h) (fun r ty h => by cases h) decoded fnRead) dispatch
 
 end BeamcProofs.Top.LiftF0Sites
