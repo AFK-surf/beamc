@@ -21,8 +21,13 @@ For `ci.yml` jobs that populate main Cargo caches keyed by commit (`check`,
 `refs/heads/main` cache `{prefix}{RUST_CACHEKEY}-{CARGO_LOCK_HASH}-<sha>` is
 still warm for this push: `<sha>` is the pushed commit itself, or an ancestor
 from which the compare API lists no change to that job's Rust build inputs.
-A skipped job saves no cache, so a push that changes them always runs it and
-saves its own commit's cache for the pull requests after it.
+A skipped job saves no cache. When a same-repo PR run passed every required
+step on the exact tree and the only reason not to skip is a proven-stale main
+cache (complete `ahead` compare listing a Rust build input change), the
+planner emits `warm_check` / `warm_check_aarch64` / `warm_wasm` so `push: main`
+compiles and saves the warm cache without re-running tests or gates. Missing
+caches, path-filter-only Wasm skips, incomplete compares, unmatched trees, and
+API errors all fail open to a full run (`skip=false`, `warm=false`).
 
 Any API error, timeout, exhausted wall-clock budget, missing input, git error,
 or unexpected payload fails open (outputs `false` for all affected jobs) and
@@ -546,6 +551,21 @@ def plan_linkrest_push_paths(
     return False
 
 
+def warm_output_key(skip_key: str) -> str:
+    if not skip_key.startswith("skip_"):
+        raise ValueError(f"expected skip_* output key, got {skip_key!r}")
+    return "warm_" + skip_key[len("skip_"):]
+
+
+def default_outputs(mode: str) -> dict[str, bool]:
+    _, job_specs = MODE_SPECS[mode]
+    outputs: dict[str, bool] = {key: False for key in job_specs}
+    if mode == "ci":
+        for key in job_specs:
+            outputs[warm_output_key(key)] = False
+    return outputs
+
+
 def plan_reuse(
     mode: str,
     repo: str,
@@ -563,7 +583,7 @@ def plan_reuse(
     if mode not in MODE_SPECS:
         raise ValueError(f"unknown mode: {mode}")
     workflow_file, job_specs = MODE_SPECS[mode]
-    outputs: dict[str, bool] = {key: False for key in job_specs}
+    outputs = default_outputs(mode)
 
     if not repo or "/" not in repo:
         log("missing or invalid repo; fail-open")
@@ -602,31 +622,32 @@ def plan_reuse(
         + ", ".join(str(r["id"]) for r in matched_runs)
     )
 
-    verified_jobs: dict[str, int] = {}
+    full_verified_jobs: dict[str, int] = {}
     wasm_paths_run: int | None = None
     for run in matched_runs:
-        if len(verified_jobs) == len(job_specs):
+        if len(full_verified_jobs) == len(job_specs):
             break
         run_id = run["id"]
         try:
             jobs = fetch_run_jobs(get_json, repo, run_id)
         except BudgetExceededError as exc:
             log(f"budget exhausted while fetching jobs for run {run_id}: {exc}; fail-open")
-            return {key: False for key in job_specs}
+            return default_outputs(mode)
         except Exception as exc:
             log(f"failed to fetch jobs for run {run_id}: {exc}; trying next matched run")
             continue
         for out_key, spec in job_specs.items():
-            if out_key in verified_jobs:
+            if out_key in full_verified_jobs:
                 continue
             if job_verified(jobs, spec["job_name"], spec["required_steps"]):
-                verified_jobs[out_key] = run_id
+                full_verified_jobs[out_key] = run_id
             elif out_key == "skip_wasm" and job_verified(
                 jobs, "wasm", (EXACT_TREE_STEP, WASM_PATH_STEP),
                 skipped=tuple(step for step in spec["required_steps"] if step != EXACT_TREE_STEP),
             ):
                 wasm_paths_run = run_id
 
+    verified_jobs: dict[str, int] = dict(full_verified_jobs)
     if mode != "ci":
         for out_key in job_specs:
             if out_key in verified_jobs:
@@ -639,7 +660,7 @@ def plan_reuse(
         return outputs
 
     # Prefer a full verification if any matched run supplied one.
-    paths_only = wasm_paths_run is not None and "skip_wasm" not in verified_jobs
+    paths_only = wasm_paths_run is not None and "skip_wasm" not in full_verified_jobs
     if wasm_paths_run is not None:
         verified_jobs.setdefault("skip_wasm", wasm_paths_run)
 
@@ -715,7 +736,7 @@ def plan_reuse(
             caches_payload = get_json(cache_path)
         except BudgetExceededError as exc:
             log(f"{out_key}=false (budget exhausted querying caches for {key_prefix!r}: {exc}; fail-open)")
-            return {key: False for key in job_specs}
+            return default_outputs(mode)
         except Exception as exc:
             log(f"{out_key}=false (failed to query caches for {key_prefix!r}: {exc}; fail-open)")
             continue
@@ -733,6 +754,19 @@ def plan_reuse(
             log(
                 f"{out_key}=true (verified by PR run {verified_jobs[out_key]}; main cache "
                 f"{key_prefix}{cached_sha} holds the {spec['inputs']} inputs of {head_sha})"
+            )
+        elif (
+            out_key in full_verified_jobs
+            and _SHA1_RE.match(cached_sha)
+            and _SHA1_RE.match(head_sha)
+            and cached_sha != head_sha
+            and changed_paths(cached_sha) is not None
+        ):
+            warm_key = warm_output_key(out_key)
+            outputs[warm_key] = True
+            log(
+                f"{out_key}=false, {warm_key}=true (PR run {full_verified_jobs[out_key]} passed all "
+                f"required steps; main cache {key_prefix}{cached_sha} is stale for {head_sha})"
             )
         else:
             log(
@@ -776,8 +810,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=float, default=45.0)
     args = parser.parse_args(argv)
 
-    _, job_specs = MODE_SPECS[args.mode]
-    outputs: dict[str, bool] = {key: False for key in job_specs}
+    outputs = default_outputs(args.mode)
 
     try:
         if not args.token:
@@ -805,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
             )
     except Exception as exc:
         log(f"unexpected error: {exc}; fail-open")
-        outputs = {key: False for key in job_specs}
+        outputs = default_outputs(args.mode)
 
     try:
         write_outputs(outputs, args.github_output)

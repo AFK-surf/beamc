@@ -155,6 +155,25 @@ def plan_ci(api, *, before_sha="") -> dict:
     )
 
 
+def ci_out(
+    *,
+    skip_check: bool = False,
+    skip_check_aarch64: bool = False,
+    skip_wasm: bool = False,
+    warm_check: bool = False,
+    warm_check_aarch64: bool = False,
+    warm_wasm: bool = False,
+) -> dict[str, bool]:
+    return {
+        "skip_check": skip_check,
+        "skip_check_aarch64": skip_check_aarch64,
+        "skip_wasm": skip_wasm,
+        "warm_check": warm_check,
+        "warm_check_aarch64": warm_check_aarch64,
+        "warm_wasm": warm_wasm,
+    }
+
+
 
 # Literal includes resolve from the source. Tests also read files at run time
 # using concat! or Path::new/PathBuf::from followed by literal joins.
@@ -682,7 +701,7 @@ class TestLandedPR(unittest.TestCase):
                 })
                 out = mod.plan_reuse(mode, REPO, TREE_A, api, rust_cachekey=RUST_KEY,
                                      cargo_lock_hash=LOCK_HASH, head_sha=HEAD_SHA)
-                self.assertEqual(out, dict.fromkeys(specs, False))
+                self.assertEqual(out, mod.default_outputs(mode))
                 self.assertEqual(len(api.calls), 2)  # rejected before even looking at caches
 
 
@@ -912,7 +931,7 @@ class TestCiMainReuse(unittest.TestCase):
             }
         )
         out = plan_ci(api)
-        self.assertEqual(out, {"skip_check": True, "skip_check_aarch64": True, "skip_wasm": True})
+        self.assertEqual(out, ci_out(skip_check=True, skip_check_aarch64=True, skip_wasm=True))
         self.assertFalse([c for c in api.calls if c.startswith(COMPARE)])
 
     def test_non_rust_changes_since_cache_skip_with_one_shared_compare(self) -> None:
@@ -930,7 +949,7 @@ class TestCiMainReuse(unittest.TestCase):
             }
         )
         out = plan_ci(api)
-        self.assertEqual(out, {"skip_check": True, "skip_check_aarch64": True, "skip_wasm": True})
+        self.assertEqual(out, ci_out(skip_check=True, skip_check_aarch64=True, skip_wasm=True))
         self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 1)
 
     def test_cache_query_asks_for_the_newest_main_caches_of_the_key_prefix(self) -> None:
@@ -965,7 +984,7 @@ class TestCiMainReuse(unittest.TestCase):
                 )
                 self.assertEqual(
                     plan_ci(api),
-                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
+                    ci_out(warm_check=True, warm_check_aarch64=True, warm_wasm=True),
                 )
 
     def test_wasm_ignores_paths_its_build_does_not_read(self) -> None:
@@ -989,7 +1008,7 @@ class TestCiMainReuse(unittest.TestCase):
                 )
                 self.assertEqual(
                     plan_ci(api),
-                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": True},
+                    ci_out(skip_wasm=True, warm_check=True, warm_check_aarch64=True),
                 )
 
     def test_missing_new_version_cache_does_not_skip(self) -> None:
@@ -1007,10 +1026,7 @@ class TestCiMainReuse(unittest.TestCase):
                 caches_path(WASM_PREFIX): urllib.error.URLError("transient 502"),
             }
         )
-        self.assertEqual(
-            plan_ci(api),
-            {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
-        )
+        self.assertEqual(plan_ci(api), ci_out())
         self.assertFalse([c for c in api.calls if c.startswith(COMPARE)])
 
     def test_compare_that_cannot_prove_freshness_fails_open(self) -> None:
@@ -1032,10 +1048,7 @@ class TestCiMainReuse(unittest.TestCase):
                         f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": payload,
                     }
                 )
-                self.assertEqual(
-                    plan_ci(api),
-                    {"skip_check": False, "skip_check_aarch64": False, "skip_wasm": False},
-                )
+                self.assertEqual(plan_ci(api), ci_out())
                 self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 1)
 
     def test_compare_against_the_newest_main_cache(self) -> None:
@@ -1060,7 +1073,7 @@ class TestCiMainReuse(unittest.TestCase):
         )
         self.assertEqual(
             plan_ci(api),
-            {"skip_check": True, "skip_check_aarch64": False, "skip_wasm": True},
+            ci_out(skip_check=True, skip_wasm=True, warm_check_aarch64=True),
         )
         self.assertEqual(len([c for c in api.calls if c.startswith(COMPARE)]), 2)
 
@@ -1212,14 +1225,7 @@ class TestCiMainReuse(unittest.TestCase):
             cargo_lock_hash=LOCK_HASH,
             head_sha=HEAD_SHA,
         )
-        self.assertEqual(
-            out,
-            {
-                "skip_check": False,
-                "skip_check_aarch64": False,
-                "skip_wasm": False,
-            },
-        )
+        self.assertEqual(out, ci_out())
         self.assertEqual(len(api.calls), 1)
 
     def test_skipped_exact_tree_or_test_step_does_not_allow_skip(self) -> None:
@@ -1251,14 +1257,7 @@ class TestCiMainReuse(unittest.TestCase):
             cargo_lock_hash=LOCK_HASH,
             head_sha=HEAD_SHA,
         )
-        self.assertEqual(
-            out,
-            {
-                "skip_check": False,
-                "skip_check_aarch64": True,
-                "skip_wasm": False,
-            },
-        )
+        self.assertEqual(out, ci_out(skip_check_aarch64=True))
 
     def test_cache_is_fresh_and_latest_main_cache_sha(self) -> None:
         prefix = CHECK_PREFIX
@@ -1314,14 +1313,7 @@ class TestCiMainReuse(unittest.TestCase):
             cargo_lock_hash=LOCK_HASH,
             head_sha=HEAD_SHA,
         )
-        self.assertEqual(
-            out,
-            {
-                "skip_check": False,
-                "skip_check_aarch64": False,
-                "skip_wasm": False,
-            },
-        )
+        self.assertEqual(out, ci_out())
 
     def test_fetch_run_jobs_pagination(self) -> None:
         page1_jobs = [make_job(f"filler-{i}", {}) for i in range(100)]
@@ -1491,14 +1483,7 @@ class TestCiMainReuse(unittest.TestCase):
             cargo_lock_hash=LOCK_HASH,
             head_sha=HEAD_SHA,
         )
-        self.assertEqual(
-            out,
-            {
-                "skip_check": False,
-                "skip_check_aarch64": False,
-                "skip_wasm": False,
-            },
-        )
+        self.assertEqual(out, ci_out())
 
     def test_git_head_tree_real_temp_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1542,8 +1527,154 @@ class TestCiMainReuse(unittest.TestCase):
                     "skip_check=false",
                     "skip_check_aarch64=false",
                     "skip_wasm=false",
+                    "warm_check=false",
+                    "warm_check_aarch64=false",
+                    "warm_wasm=false",
                 ],
             )
+
+    def test_warm_only_never_triggers_on_paths_only_wasm_or_missing_steps_or_push_run(self) -> None:
+        # Path-filter-only Wasm PR run with stale cache must fail open (neither skip nor warm).
+        spec = mod.CI_JOB_SPECS["skip_wasm"]
+        skipped_steps = dict.fromkeys(spec["required_steps"], "skipped")
+        skipped_steps.update({mod.EXACT_TREE_STEP: "success", mod.WASM_PATH_STEP: "success"})
+        api = FakeGitHubAPI({
+            f"/repos/{REPO}/actions/workflows/ci.yml/runs": {"workflow_runs": [make_run(910)]},
+            f"/repos/{REPO}/actions/runs/910/jobs": {"jobs": [make_job("wasm", skipped_steps)]},
+            caches_path(WASM_PREFIX): {"actions_caches": [make_cache_entry(WASM_PREFIX)]},
+            f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload("crates/beamrt/src/lib.rs"),
+        })
+        self.assertEqual(plan_ci(api), ci_out())
+
+        # Missing or skipped required step on check/check-aarch64/wasm with stale cache must fail open.
+        for idx, req_idx in ((0, 4), (1, 2), (2, 2)):
+            jobs = full_ci_jobs()
+            jobs[idx]["steps"][req_idx]["conclusion"] = "skipped"
+            api_bad = FakeGitHubAPI({
+                f"/repos/{REPO}/actions/workflows/ci.yml/runs": {"workflow_runs": [make_run(911)]},
+                f"/repos/{REPO}/actions/runs/911/jobs": {"jobs": jobs},
+                CACHES: {"actions_caches": [
+                    make_cache_entry(CHECK_PREFIX),
+                    make_cache_entry(AARCH64_PREFIX),
+                    make_cache_entry(WASM_PREFIX),
+                ]},
+                f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}": compare_payload("crates/beamrt/src/lib.rs"),
+            })
+            expected_warm = {
+                "warm_check": idx != 0,
+                "warm_check_aarch64": idx != 1,
+                "warm_wasm": idx != 2,
+            }
+            self.assertEqual(plan_ci(api_bad), ci_out(**expected_warm))
+
+        # A warm-only push: main run must never qualify as a PR verification source.
+        self.assertFalse(mod.is_matching_pr_run(make_run(912, event="push"), REPO, TREE_A))
+
+        # Budget exhaustion during cache query clears both skip_* and warm_*.
+        calls = [0]
+
+        def budget_api(path: str) -> object:
+            calls[0] += 1
+            if path.startswith(f"/repos/{REPO}/actions/workflows/ci.yml/runs"):
+                return {"workflow_runs": [make_run(913)]}
+            if path.startswith(f"/repos/{REPO}/actions/runs/913/jobs"):
+                return {"total_count": 3, "jobs": full_ci_jobs()}
+            if path.startswith(caches_path(CHECK_PREFIX)):
+                return {"actions_caches": [make_cache_entry(CHECK_PREFIX)]}
+            if path.startswith(f"{COMPARE}{CACHED_SHA}...{HEAD_SHA}"):
+                return compare_payload("crates/beamrt/src/lib.rs")
+            if path.startswith(caches_path(AARCH64_PREFIX)):
+                raise mod.BudgetExceededError("budget exhausted")
+            raise AssertionError(f"unexpected call: {path}")
+
+        self.assertEqual(plan_ci(budget_api), ci_out())
+
+    def test_ci_workflow_warm_only_contract(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+
+        doc = yaml.safe_load((ROOT / ".github/workflows" / mod.CI_WORKFLOW).read_text(encoding="utf-8"))
+        plan_outputs = doc["jobs"]["plan"]["outputs"]
+        for key in ("warm_check", "warm_check_aarch64", "warm_wasm"):
+            expr = plan_outputs[key]
+            self.assertIn("github.event_name == 'push'", expr)
+            self.assertIn("github.ref == 'refs/heads/main'", expr)
+            self.assertIn(f"steps.reuse.outputs.{key}", expr)
+            self.assertTrue(expr.endswith("|| 'false' }}"))
+
+        opt_flags = "--config 'profile.dev.package.\"*\".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'"
+        check_steps = {s.get("name", s.get("uses", "")): s for s in doc["jobs"]["check"]["steps"]}
+        warm_check_cond = "!(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')"
+        for sname in (
+            "Start CI planner tests",
+            "Aeneas subset gate (beamc-core)",
+            "Boxed-layout SSOT gate (beamrt)",
+            "CUT-SWITCH is set only by --certified --cut-switch",
+            "Test CI main reuse planner",
+            "Install cargo-nextest",
+            "erlef/setup-beam@v1",
+            "Point the OTP 29 differential tests at it",
+            "Test and clippy",
+            "F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run",
+            "verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)",
+        ):
+            self.assertIn(warm_check_cond, check_steps[sname]["if"], sname)
+        warm_check_step = check_steps["Warm Cargo cache (main)"]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true'", warm_check_step["if"])
+        self.assertIn(f"cargo test --workspace --no-run {opt_flags}", warm_check_step["run"])
+        self.assertIn(f"cargo build -q --workspace --tests --bin beamc-verify-check {opt_flags}", warm_check_step["run"])
+        self.assertIn(f"cargo clippy --workspace --all-targets {opt_flags} -- -D warnings", warm_check_step["run"])
+        for cache_step in (
+            "Restore Cargo registry and build artifacts",
+            "Restore the mtimes of sources unchanged since the cache",
+            "Mark the restored Cargo units (main)",
+            "Drop Cargo units this build did not use (main)",
+            "Save Cargo registry and build artifacts (main)",
+        ):
+            self.assertNotIn("needs.plan.outputs.warm_check", check_steps[cache_step]["if"], cache_step)
+        self.assertIn("github.ref == 'refs/heads/main'", check_steps["Save Cargo registry and build artifacts (main)"]["if"])
+
+        a64_steps = {s.get("name", s.get("uses", "")): s for s in doc["jobs"]["check-aarch64"]["steps"]}
+        warm_a64_cond = "!(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')"
+        for sname in (
+            "Start x86-64 binutils installation",
+            "Install cargo-nextest",
+            "erlef/setup-beam@v1",
+            "Point the OTP 29 differential tests at it",
+            "Install x86-64 binutils, and clippy",
+            "Test",
+            "Network, TLS and release tests against OTP 29",
+        ):
+            self.assertIn(warm_a64_cond, a64_steps[sname]["if"], sname)
+        warm_a64_step = a64_steps["Warm Cargo cache (main)"]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true'", warm_a64_step["if"])
+        self.assertIn(f"cargo test --workspace --no-run {opt_flags}", warm_a64_step["run"])
+        self.assertIn(f"cargo clippy --workspace --all-targets {opt_flags} -- -D warnings", warm_a64_step["run"])
+        self.assertIn("github.ref == 'refs/heads/main'", a64_steps["Save Cargo registry and build artifacts (main)"]["if"])
+
+        wasm_steps = {s.get("name", s.get("uses", "")): s for s in doc["jobs"]["wasm"]["steps"]}
+        warm_wasm_cond = "!(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')"
+        for sname in (
+            "Start Playwright image pull and Wasm prerequisites",
+            "Keep Node 22 for the JS host package",
+            "Start installing JS host tools",
+            "oven-sh/setup-bun@v2",
+            "erlef/setup-beam@v1",
+            "Build compiler and runtimes",
+            "Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)",
+            "JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox, and over HTTP",
+            "Wasm crypto subset gate",
+            "Single-scheduler latency and frozen-clock gate",
+        ):
+            self.assertIn(warm_wasm_cond, wasm_steps[sname]["if"], sname)
+        start_wasm = wasm_steps["Start compiler and runtime builds"]
+        self.assertNotIn("needs.plan.outputs.warm_wasm", start_wasm["if"])
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true'", start_wasm["env"]["WASM_WARM_ONLY"])
+        self.assertIn('test_args+=(--no-run)', start_wasm["run"])
+        self.assertIn('bash -eo pipefail "$RUNNER_TEMP/wasm-rust.sh"', start_wasm["run"])
+        self.assertIn("github.ref == 'refs/heads/main'", wasm_steps["Save Cargo registry and build artifacts (main)"]["if"])
 
     def test_workflow_step_names_and_exact_tree_step_match_actual_workflows(self) -> None:
         try:
