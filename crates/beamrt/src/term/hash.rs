@@ -8,6 +8,7 @@ use crate::map::{node_entries, NodeEntries};
 
 /// Bitstrings that take more time are hashed by a [`Hashing`] ([`scope::WORD`]).
 pub(super) const SHORT: u64 = scope::WIDE_BYTES as u64;
+pub(crate) const A_LOOK: u64 = SHORT;
 
 #[inline]
 pub(super) fn mix(h: u64, v: u64) -> u64 {
@@ -102,10 +103,10 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     }
 }
 
-/// [`hash_term`] if a quick look settles it.
+/// [`hash_term`] if a quick look settles it, of which `room` is what it may go through ([`A_LOOK`]) and has left.
 #[inline]
-pub(crate) fn hash_at_a_look(t: Eterm, seed: u64) -> Option<u64> {
-    hash_quick(t, seed, &mut { SHORT }).ok().map(finalize_hash)
+pub(crate) fn hash_at_a_look(t: Eterm, seed: u64, room: &mut u64) -> Option<u64> {
+    hash_quick(t, seed, room).ok().map(finalize_hash)
 }
 
 /// The words that a look at `t` as a key goes through; not more than `most` are counted.

@@ -6,6 +6,9 @@
 //! that nobody sees. What builtins go through is charged as reductions, too, and a builtin that
 //! goes on far beyond its turn without giving it up ends the scope in the same way.
 //!
+//! A builtin that goes through terms in turns ([`Turn`](crate::term::Turn)) needs no such bound: each turn is
+//! charged and ends, and the scope can be stopped between any two. Only what it keeps and makes counts.
+//!
 //! The loops are generic over [`Walk`], and choose once, where a term turns out to be nested. The bounded
 //! ones are in [`Confined`](super::confined::Confined).
 
@@ -338,7 +341,11 @@ mod tests {
         loop {
             match f(h.process(), args) {
                 Err(e) if e.is_trap() => h.yield_now(),
-                Err(_) => panic!("refused"),
+                Err(_) => {
+                    // Only in a scope that has ended, and in that nothing goes on.
+                    h.yield_now();
+                    panic!("refused");
+                }
                 Ok(value) => return value,
             }
         }

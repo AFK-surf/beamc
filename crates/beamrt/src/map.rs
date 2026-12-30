@@ -421,6 +421,20 @@ fn is_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
     knows.equal(a, b)
 }
 
+/// The most words of a tuple that is compared here with each key of a flat map.
+const SHORT_TUPLE: usize = 16;
+
+/// The same for two tuples of one size.
+#[inline(always)]
+fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
+    for (&x, &y) in a.payload().iter().zip(b.payload()) {
+        if !is_key(knows, Eterm(x), Eterm(y))? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 #[cold]
 #[inline(never)]
 fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
@@ -450,6 +464,13 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
             }
             return Some(None);
         }
+    } else if k.is_tuple() && k.arity() <= SHORT_TUPLE && knows.takes(keys.len() * k.arity()) {
+        for (i, &word) in keys.iter().enumerate() {
+            if word == k.0 || Eterm(word).is_boxed() && Eterm(word).header() == k.header() && is_tuple_key(knows, Eterm(word), k)? {
+                return Some(Some(i));
+            }
+        }
+        return Some(None);
     }
     for (i, &word) in keys.iter().enumerate() {
         if is_key(knows, Eterm(word), k)? {
@@ -1530,6 +1551,11 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        self.sorted.pieces()
+    }
+
     /// Begins another map, which is done with before this one goes on.
     pub(crate) fn nest(&mut self) -> Outer {
         self.sorted.nest()
@@ -1542,17 +1568,18 @@ impl MapBuilder {
     }
 
     /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did. `None` if a quick look at the
-    /// key is not enough: it is for [`MapBuilder::insert`] then.
+    /// key is not enough: it is for [`MapBuilder::insert`] then. `room` is that of [`term::hash_at_a_look`], and to compare
+    /// the key takes no more than to hash it.
     #[inline]
-    pub(crate) fn insert_at_a_look(&mut self, key: Eterm, value: Eterm) -> Option<bool> {
+    pub(crate) fn insert_at_a_look(&mut self, key: Eterm, value: Eterm, room: &mut u64) -> Option<bool> {
         debug_assert!(self.size.is_none());
-        let place = self.sorted.glimpse(key, path_of(term::hash_at_a_look(key, KEY_SEED)?))?;
+        let place = self.sorted.glimpse(key, path_of(term::hash_at_a_look(key, KEY_SEED, room)?))?;
         Some(self.sorted.put(place, key, value))
     }
 
     /// The same for any key. `None` if `walk` stops before that is done: the next one is to be with the same key.
     pub(crate) fn insert<W: Walk>(&mut self, key: Eterm, value: Eterm, walk: &mut W) -> Option<bool> {
-        let hash = term::hash_at_a_look(key, KEY_SEED).map(path_of);
+        let hash = term::hash_at_a_look(key, KEY_SEED, &mut { term::A_LOOK }).map(path_of);
         let place = self.sorted.find(key, hash, KEY_SEED, path_of, walk)?;
         Some(self.sorted.put(place, key, value))
     }

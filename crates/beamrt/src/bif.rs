@@ -1683,7 +1683,9 @@ struct SubtractState {
 fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
     /// What it is known by, and how often it is there, if it is.
     fn find(p: &mut Process, counts: &mut Keyed<usize>, value: Eterm) -> Option<Place> {
-        let hash = if value.is_word_only_immed() { Some(value.0) } else { term::hash_at_a_look(value, map::KEY_SEED) };
+        let mut room = term::A_LOOK;
+        let hash = if value.is_word_only_immed() { Some(value.0) } else { term::hash_at_a_look(value, map::KEY_SEED, &mut room) };
+        charge(p, ((term::A_LOOK - room) / crate::scope::PER_RED) as i64);
         hash.and_then(|hash| counts.glimpse(value, hash))
             .or_else(|| counts.find(value, hash, map::KEY_SEED, |hash| hash, &mut term::Turn::new(p)))
     }

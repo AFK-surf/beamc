@@ -79,6 +79,8 @@ enum Keys<V> {
     None,
 }
 
+// (It is kept in a box of its own.)
+#[allow(clippy::large_enum_variant)]
 enum Seeking {
     Hash(Hashing),
     /// It is or belongs from `low` up to `high` among those of its hash, and is compared with the one in the middle.
@@ -108,6 +110,11 @@ where
 }
 
 impl<V: Copy> Keyed<V> {
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        self.forks.pieces() + self.spots.pieces() + self.shared.pieces()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.len
     }

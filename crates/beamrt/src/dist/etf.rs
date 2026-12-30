@@ -943,6 +943,9 @@ enum DecodeFrame {
     },
 }
 
+// Nothing has to be given back for each of what is within each other, however deep.
+const _: () = assert!(!core::mem::needs_drop::<DecodeFrame>() && !core::mem::needs_drop::<MapEncode>());
+
 enum DecodeLeaf {
     Bytes {
         end: usize,
@@ -963,7 +966,7 @@ enum DecodeLeaf {
 
 #[derive(Default)]
 pub(crate) struct DecodeState {
-    frames: Vec<DecodeFrame>,
+    frames: Row<DecodeFrame>,
     /// The innermost map.
     map: map::MapBuilder,
     terms: Runs<Term>,
@@ -1174,7 +1177,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         if let Some(key) = *pending_key {
                             let mut words = scope::WORDS_PER_RED;
                             let new = map
-                                .insert_at_a_look(Eterm(key), Eterm(val))
+                                .insert_at_a_look(Eterm(key), Eterm(val), &mut { term::A_LOOK })
                                 .or_else(|| map.insert(Eterm(key), Eterm(val), &mut scope::Few(&mut words)));
                             let Some(new) = new else {
                                 // Another unit goes on with it.
@@ -1778,6 +1781,36 @@ pub fn decode(data: &[u8], h: &mut Heap) -> Result<Term, EtfError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is kept of maps that are within each other is in few pieces of memory at any time.
+    #[test]
+    fn what_is_given_up_in_deep_maps_is_given_back_at_once() {
+        const DEPTH: usize = 20_000;
+        let mut h = crate::heap::HeapFrag::new();
+        let map = (0..DEPTH).fold(Eterm::NIL, |inner, _| {
+            let pairs: Vec<_> = (0..40).map(|i| (Eterm::small(i), if i == 0 { inner } else { Eterm::NIL })).collect();
+            map::from_pairs(&mut h, &pairs)
+        });
+        // A piece holds thousands of entries.
+        let few = 2 * 40 * DEPTH / 4096;
+        let (mut encoding, mut bytes, mut deep) = (EncodeState::new(map.0), vec![VERSION], 0);
+        while !encoding.step(1000, &mut bytes).unwrap().1 {
+            deep = deep.max(encoding.maps.len());
+            assert!(encoding.maps.pieces() + encoding.sorted.pieces() + encoding.stack.pieces() < few);
+        }
+        assert!(deep > DEPTH - 100);
+        let (mut decoding, mut to, mut deep) = (DecodeJob::new(false), TermHeap::from_alloc(crate::heap::HeapFrag::new()), 0);
+        let back = loop {
+            if let Some((term, _)) = decoding.step(&bytes, &mut to, 1000).unwrap().1 {
+                break term;
+            }
+            let state = &decoding.state;
+            deep = deep.max(state.frames.len());
+            assert!(state.frames.pieces() + state.terms.pieces() + state.map.pieces() < few);
+        };
+        assert!(deep > DEPTH - 100);
+        assert!(term::eq_exact(Eterm(back), map));
+    }
 
     #[test]
     fn roundtrip_core_tags() {

@@ -14,9 +14,20 @@ pub(crate) struct Row<T> {
     more: Vec<Vec<T>>,
 }
 
+impl<T> Default for Row<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> Row<T> {
     pub(crate) const fn new() -> Self {
         Self { first: Vec::new(), more: Vec::new() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        1 + self.more.len()
     }
 
     #[inline]
@@ -57,6 +68,16 @@ impl<T> Row<T> {
         value
     }
 
+    #[inline]
+    pub(crate) fn last(&self) -> Option<&T> {
+        self.more.last().unwrap_or(&self.first).last()
+    }
+
+    #[inline]
+    pub(crate) fn last_mut(&mut self) -> Option<&mut T> {
+        self.more.last_mut().unwrap_or(&mut self.first).last_mut()
+    }
+
     /// Those from the one with this number on.
     pub(crate) fn iter_from(&self, from: usize) -> impl Iterator<Item = &T> {
         let (first, more, at) = match (from / PIECE).checked_sub(1) {
@@ -71,6 +92,13 @@ impl<T> Row<T> {
         let pieces = len.saturating_sub(1) / PIECE;
         self.more.truncate(pieces);
         self.more.last_mut().unwrap_or(&mut self.first).truncate(len - pieces * PIECE);
+    }
+}
+
+impl<T> Extend<T> for Row<T> {
+    #[inline]
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
+        values.into_iter().for_each(|value| self.push(value));
     }
 }
 
@@ -132,6 +160,11 @@ impl<T> Default for Runs<T> {
 impl<T: Copy> Runs<T> {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        self.pieces.len()
     }
 
     pub(crate) fn make(&mut self, room: usize) -> Run {
@@ -221,6 +254,7 @@ mod tests {
         for i in 0..3 * PIECE + 5 {
             assert_eq!(row.len(), i);
             row.push(i);
+            assert_eq!((row.last().copied(), row.last_mut().copied()), (Some(i), Some(i)));
             assert_eq!(row.pop(), Some(i));
             assert_eq!(row.len(), i);
             row.push(i);

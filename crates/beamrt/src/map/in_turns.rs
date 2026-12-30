@@ -473,11 +473,12 @@ impl Building {
     /// The map; `None` if the turn is over before that is made.
     pub(crate) fn go_on(&mut self, p: &mut Process) -> Result<Option<Eterm>, Exc> {
         while let Some((key, value)) = self.given.take().map_or_else(|| self.source.next(), |given| Ok(Some(given)))? {
-            if self.builder.insert_at_a_look(key, value).is_none() && self.builder.insert(key, value, &mut Turn::new(p)).is_none() {
+            let mut room = term::A_LOOK;
+            if self.builder.insert_at_a_look(key, value, &mut room).is_none() && self.builder.insert(key, value, &mut Turn::new(p)).is_none() {
                 self.given = Some((key, value));
                 return Ok(None);
             }
-            charge(p, 1);
+            charge(p, 1 + ((term::A_LOOK - room) / PER_RED) as i64);
             if p.ctx.reds_left <= 0 {
                 return Ok(None);
             }
@@ -486,5 +487,68 @@ impl Building {
         let (work, map) = self.builder.step(p, budget);
         charge(p, work as i64);
         Ok(map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A large literal map is given a key that it has and then ones that it has not, in as small turns as there can be.
+    #[test]
+    fn a_large_literal_is_updated_in_turns_like_a_map_made_at_run_time() {
+        let mut p = Process::new(1, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
+        let large = |p: &mut Process, i: i64| {
+            let words: Vec<_> = (0..500).map(|at| Eterm::small(if at == 499 { i } else { at })).collect();
+            crate::heap::make_tuple(p, &words)
+        };
+        let entries: Vec<_> = (0..300)
+            .map(|i| (if i % 3 == 0 { large(&mut p, i) } else { Eterm::small(i) }, Eterm::small(-i)))
+            .collect();
+        let literal = leak_literal_flat(&mut p, &entries);
+        let runtime = from_pairs(&mut p, &entries);
+        // (The first one is there twice, and so is one that is not in the map.)
+        let there = [large(&mut p, 297), Eterm::small(1), large(&mut p, 297)];
+        let new = [large(&mut p, 1000), Eterm::small(1001), large(&mut p, 1000)];
+        let with_values = |keys: &[Eterm]| -> Vec<_> { keys.iter().zip(5000..).map(|(&key, value)| (key, Eterm::small(value))).collect() };
+        for keys in [there.to_vec(), new.to_vec(), [there, new].concat(), [new, there].concat()] {
+            let pairs = with_values(&keys);
+            let defined = pairs.iter().fold(runtime, |map, &(key, value)| crate::map::put(&mut p, map, key, value));
+            for reds in [1, 50, 4000] {
+                for exact in [false, true] {
+                    let mut turns = 0;
+                    let put = loop {
+                        p.ctx.reds_left = reds;
+                        turns += 1;
+                        match put_all(&mut p, literal, &pairs, exact) {
+                            Err(e) if e.is_trap() => assert!(p.ctx.reds_left > -200, "{} in a turn", reds - p.ctx.reds_left),
+                            Err(_) => panic!("refused"),
+                            Ok(put) => break put,
+                        }
+                    };
+                    assert!(turns > 1 || reds > 50, "{turns}");
+                    match pairs.iter().find(|pair| exact && crate::map::get(runtime, pair.0).is_none()) {
+                        Some(&(absent, _)) => assert_eq!(put.unwrap_err(), absent),
+                        None => {
+                            let put = put.unwrap();
+                            assert!(size(put) == size(defined) && term::eq_exact(put, defined));
+                        }
+                    }
+                }
+            }
+            // One by one.
+            let mut map = literal;
+            for &(key, value) in &pairs {
+                map = loop {
+                    p.ctx.reds_left = 1;
+                    match update(&mut p, map, key, value, false) {
+                        Err(e) if e.is_trap() => {}
+                        Err(_) => panic!("refused"),
+                        Ok(put) => break put.unwrap(),
+                    }
+                };
+            }
+            assert!(term::eq_exact(map, defined));
+        }
     }
 }

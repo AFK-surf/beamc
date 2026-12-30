@@ -8,7 +8,7 @@
 use super::*;
 use crate::bif::{set_trap, take_trap, BIF_LARGE_TERMS};
 use crate::map::NodeEntries;
-use crate::pieces::{Run, Runs};
+use crate::pieces::{Row, Run, Runs};
 use crate::process::{Process, Trap};
 
 /// A quick look goes through no more than this ([`scope::WORD`]). What is left of it is no more work to look
@@ -586,17 +586,15 @@ fn cmp_leaf<W: Walk>(a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut W)
 pub(crate) struct Comparison {
     stack: InlineStack<Frame>,
     /// The maps whose keys are being put in order, each within a key or a value of the one before.
-    maps: Vec<Maps>,
-    /// Their entries, and what is still to be gone through of them: of the innermost ones last.
-    entries: Runs<[u64; 2]>,
-    items: Vec<Item>,
+    maps: Row<Maps>,
+    theirs: Theirs,
     /// Which one comes first is asked for, and not only whether they are equal.
     order: bool,
 }
 
 impl Comparison {
     fn with(order: bool) -> Self {
-        Self { stack: InlineStack::new(), maps: Vec::new(), entries: Runs::new(), items: Vec::new(), order }
+        Self { stack: InlineStack::new(), maps: Row::new(), theirs: Theirs::new(), order }
     }
 
     /// Of `a` and `b`, whose order is asked for.
@@ -620,11 +618,9 @@ impl Comparison {
             };
             let mut found = self.open(frame, walk);
             while found != Ordering::Equal {
-                if self.maps.is_empty() {
-                    return Some(found);
-                }
                 // It answers the question of the maps, of which nothing else is left to be compared.
-                while !matches!(self.stack.pop(), None | Some(Frame::Question)) {}
+                let Some(maps) = self.maps.last() else { return Some(found) };
+                self.stack.truncate(maps.asked_at);
                 found = self.answer(found, walk);
             }
         }
@@ -635,7 +631,7 @@ impl Comparison {
     /// the rest is then on the stack.
     fn open<W: Walk>(&mut self, mut frame: Frame, walk: &mut W) -> Ordering {
         // (Within the maps each question is one of order.)
-        let order = self.order || !self.maps.is_empty();
+        let order = self.order || self.maps.last().is_some();
         loop {
             if !walk.more() {
                 self.stack.push(frame);
@@ -834,7 +830,7 @@ impl Comparison {
             }
         } else if crate::map::is_hamt(a) && crate::map::is_hamt(b) {
             if order {
-                let first = First::new(a, b, &mut self.items);
+                let first = First::new(a, b, &mut self.theirs.items);
                 self.within(MapsWork::First(first), exact);
                 return Ok(None);
             }
@@ -915,17 +911,17 @@ impl Comparison {
     // --- Maps whose keys are in no order ---
 
     fn within(&mut self, work: MapsWork, exact: bool) {
-        self.maps.push(Maps { work, exact });
+        self.maps.push(Maps { work, exact, asked_at: 0 });
     }
 
     fn sort(&mut self, a: Eterm, b: Eterm, exact: bool) {
-        let sorted = Sorted::new(a, b, &mut self.entries);
+        let sorted = Sorted::new(a, b, &mut self.theirs.entries);
         self.within(MapsWork::Sorted(sorted), exact);
     }
 
     fn answer<W: Walk>(&mut self, found: Ordering, walk: &mut W) -> Ordering {
         if let Some(maps) = self.maps.last_mut() {
-            maps.answer(found, &mut self.entries, &mut self.items);
+            maps.answer(found, &mut self.theirs);
         }
         self.ask(walk)
     }
@@ -937,15 +933,16 @@ impl Comparison {
                 self.stack.push(Frame::Maps);
                 break;
             }
-            match maps.next(&mut self.entries, &mut self.items) {
+            match maps.next(&mut self.theirs) {
                 MapsStep::Ask(a, b, exact) => {
                     let mut look = Look::new();
                     let found = cmp_quick::<2>(a, b, exact, &mut look);
                     let much = look.gone() + 2 * scope::WORD;
                     walk.took(much, much);
                     match found {
-                        Quick::Settled(found) => maps.answer(found, &mut self.entries, &mut self.items),
+                        Quick::Settled(found) => maps.answer(found, &mut self.theirs),
                         Quick::Rest(n) => {
+                            maps.asked_at = self.stack.len();
                             self.stack.push(Frame::Question);
                             look.hand_to(&mut self.stack, n);
                             break;
@@ -956,10 +953,10 @@ impl Comparison {
                     walk.words(2 + words);
                 }
                 // (It goes through something of the key itself, however little there is time for.)
-                MapsStep::Hash => maps.hash(walk),
+                MapsStep::Hash => maps.hash(&mut self.theirs.hashing, walk),
                 MapsStep::Done(found) => {
                     if let Some(Maps { work: MapsWork::Sorted(sorted), .. }) = self.maps.pop() {
-                        sorted.done(&mut self.entries);
+                        sorted.done(&mut self.theirs.entries);
                     }
                     return found;
                 }
@@ -969,14 +966,33 @@ impl Comparison {
     }
 }
 
+/// What all the [`Maps`] of a comparison have together, so that nothing has to be given back for each of them.
+struct Theirs {
+    /// The entries, and what is still to be gone through of them: of the innermost maps last.
+    entries: Runs<[u64; 2]>,
+    items: Row<Item>,
+    /// Of the key that a [`Finding::Hash`] is about.
+    hashing: Option<Box<Hashing>>,
+    /// Those of a [`Side`] that are still to be taken. Before all are there it asks for nothing: so it is only one.
+    to_come: crate::map::Entries,
+}
+
+impl Theirs {
+    fn new() -> Self {
+        Self { entries: Runs::new(), items: Row::new(), hashing: None, to_come: crate::map::Entries::Empty }
+    }
+}
+
 /// Two maps of one size of which not both have their keys in order, or two nodes of theirs.
 struct Maps {
     work: MapsWork,
+    /// How much was on the stack before what it asked for last.
+    asked_at: usize,
     /// Whether 1 differs from 1.0 in the values. In keys it does.
     exact: bool,
 }
 
-// (All are in one piece of memory, and there is nothing to be given back for each.)
+// (All are in one piece of memory.)
 #[allow(clippy::large_enum_variant)]
 enum MapsWork {
     Sorted(Sorted),
@@ -994,32 +1010,34 @@ enum MapsStep {
 }
 
 impl Maps {
-    fn next(&mut self, entries: &mut Runs<[u64; 2]>, items: &mut Vec<Item>) -> MapsStep {
+    fn next(&mut self, theirs: &mut Theirs) -> MapsStep {
         match &mut self.work {
-            MapsWork::Sorted(sorted) => sorted.next(self.exact, entries),
-            MapsWork::First(first) => first.next(self.exact, items),
-            MapsWork::Found(found) => found.next(self.exact),
+            MapsWork::Sorted(sorted) => sorted.next(self.exact, theirs),
+            MapsWork::First(first) => first.next(self.exact, &mut theirs.items),
+            MapsWork::Found(found) => found.next(self.exact, &mut theirs.hashing),
         }
     }
 
-    fn answer(&mut self, found: Ordering, entries: &mut Runs<[u64; 2]>, items: &mut Vec<Item>) {
+    fn answer(&mut self, found: Ordering, theirs: &mut Theirs) {
         match &mut self.work {
-            MapsWork::Sorted(sorted) => sorted.answer(found, entries),
-            MapsWork::First(first) => first.answer(found, items),
+            MapsWork::Sorted(sorted) => sorted.answer(found, &mut theirs.entries),
+            MapsWork::First(first) => first.answer(found, &mut theirs.items),
             MapsWork::Found(finding) => finding.answer(found),
         }
     }
 
-    fn hash<W: Walk>(&mut self, walk: &mut W) {
-        if let MapsWork::Found(Found { tree, state, .. }) = &mut self.work {
-            if let Finding::Hash(hashing) = state {
-                if let Some(hash) = hashing.go_on(walk) {
-                    *state = Finding::Among(crate::map::place_of(*tree, finalize_hash(hash)));
-                }
+    fn hash<W: Walk>(&mut self, hashing: &mut Option<Box<Hashing>>, walk: &mut W) {
+        if let (MapsWork::Found(Found { tree, state, .. }), Some(open)) = (&mut self.work, &mut *hashing) {
+            if let Some(hash) = open.go_on(walk) {
+                *state = Finding::Among(crate::map::place_of(*tree, finalize_hash(hash)));
+                *hashing = None;
             }
         }
     }
 }
+
+// Nothing has to be given back for each of the maps that are within each other.
+const _: () = assert!(!core::mem::needs_drop::<Maps>());
 
 /// Whether a HAMT map has each key of a flat one, with the same value.
 struct Found {
@@ -1032,7 +1050,7 @@ struct Found {
 
 enum Finding {
     Key,
-    Hash(Box<Hashing>),
+    Hash,
     /// The entries that can have the key: the first one is asked for.
     Among(crate::map::Place),
     Value(Eterm),
@@ -1040,7 +1058,7 @@ enum Finding {
 }
 
 impl Found {
-    fn next(&mut self, exact: bool) -> MapsStep {
+    fn next(&mut self, exact: bool, hashing: &mut Option<Box<Hashing>>) -> MapsStep {
         let (Some(&key), Some(&value)) = (self.keys.first(), self.values.first()) else {
             return MapsStep::Done(Ordering::Equal);
         };
@@ -1048,11 +1066,14 @@ impl Found {
             Finding::Key => {
                 self.state = match hash::hash_quick(Eterm(key), crate::map::KEY_SEED, &mut { hash::SHORT }) {
                     Ok(hash) => Finding::Among(crate::map::place_of(self.tree, finalize_hash(hash))),
-                    Err(left) => Finding::Hash(Box::new(left.hashing())),
+                    Err(left) => {
+                        *hashing = Some(Box::new(left.hashing()));
+                        Finding::Hash
+                    }
                 };
                 MapsStep::Took(1)
             }
-            Finding::Hash(_) => MapsStep::Hash,
+            Finding::Hash => MapsStep::Hash,
             Finding::Among(place) => match place.first() {
                 Some((other, _)) => MapsStep::Ask(Eterm(key), other, true),
                 None => MapsStep::Done(Ordering::Less),
@@ -1087,7 +1108,7 @@ struct Sorted {
 /// The entries of one map: they are taken together and then sorted by merges.
 struct Side {
     entries: Run,
-    to_come: crate::map::Entries,
+    map: Eterm,
     /// Made when it is needed.
     merged: Option<Run>,
     /// The entries may be in order as they are, and up to this one they are.
@@ -1106,8 +1127,7 @@ impl Side {
         let run = if crate::map::is_in_order(map) { n.max(1) } else { 1 };
         // (Those of a literal mostly are.)
         let unsorted = (run < n && crate::map::flat_parts(map).is_some()).then_some(0);
-        let (entries, to_come) = (all.make(n), crate::map::Entries::new(map));
-        Self { entries, to_come, merged: None, unsorted, run, begin: 0, left: 0, right: run }
+        Self { entries: all.make(n), map, merged: None, unsorted, run, begin: 0, left: 0, right: run }
     }
 
     /// The end of the run that begins at `at`.
@@ -1116,10 +1136,13 @@ impl Side {
     }
 
     /// What is to be asked or was done; `None` once the entries are in order.
-    fn next(&mut self, all: &mut Runs<[u64; 2]>) -> Option<MapsStep> {
+    fn next(&mut self, Theirs { entries: all, to_come, .. }: &mut Theirs) -> Option<MapsStep> {
         let taken = self.entries.len();
         if taken < self.entries.room() {
-            for (key, value) in self.to_come.by_ref().take(STEP) {
+            if taken == 0 {
+                *to_come = crate::map::Entries::new(self.map);
+            }
+            for (key, value) in to_come.by_ref().take(STEP) {
                 all.put(&mut self.entries, [key.0, value.0]);
             }
             return Some(MapsStep::Took(2 * (self.entries.len() - taken)));
@@ -1194,16 +1217,16 @@ impl Sorted {
         all.give_back(run);
     }
 
-    fn next(&mut self, exact: bool, all: &mut Runs<[u64; 2]>) -> MapsStep {
+    fn next(&mut self, exact: bool, theirs: &mut Theirs) -> MapsStep {
         if let Some(found) = self.differ {
             return MapsStep::Done(found);
         }
         for side in &mut self.sides {
-            if let Some(step) = side.next(all) {
+            if let Some(step) = side.next(theirs) {
                 return step;
             }
         }
-        let [a, b] = [&self.sides[0], &self.sides[1]].map(|side| all.of(&side.entries));
+        let [a, b] = [&self.sides[0], &self.sides[1]].map(|side| theirs.entries.of(&side.entries));
         let (key_or_value, at) = if self.same < a.len() { (0, self.same) } else { (1, self.same - a.len()) };
         match (a.get(at), b.get(at)) {
             (Some(x), Some(y)) => MapsStep::Ask(Eterm(x[key_or_value]), Eterm(y[key_or_value]), exact || key_or_value == 0),
@@ -1272,7 +1295,7 @@ enum Asked {
 }
 
 impl First {
-    fn new(a: Eterm, b: Eterm, items: &mut Vec<Item>) -> Self {
+    fn new(a: Eterm, b: Eterm, items: &mut Row<Item>) -> Self {
         let from = items.len();
         items.push(Item::Both(a, b));
         Self { a, b, from, asked: Asked::Nothing, first: None, values: false, found: false }
@@ -1283,9 +1306,9 @@ impl First {
         MapsStep::Ask(a, b, exact)
     }
 
-    fn next(&mut self, exact: bool, items: &mut Vec<Item>) -> MapsStep {
+    fn next(&mut self, exact: bool, items: &mut Row<Item>) -> MapsStep {
         let left = items.len() > self.from;
-        let Some(item) = items.pop_if(|_| left) else {
+        let Some(item) = left.then(|| items.pop()).flatten() else {
             return match self.first {
                 Some((_, order)) => MapsStep::Done(order),
                 None if self.values => MapsStep::Done(Ordering::Equal),
@@ -1353,7 +1376,7 @@ impl First {
         MapsStep::Took(1)
     }
 
-    fn both(&mut self, x: Eterm, y: Eterm, items: &mut Vec<Item>) -> MapsStep {
+    fn both(&mut self, x: Eterm, y: Eterm, items: &mut Row<Item>) -> MapsStep {
         if x == y {
             return MapsStep::Took(1);
         }
@@ -1398,12 +1421,12 @@ impl First {
     }
 
     /// `key` of the map that comes `order` is at the place of a whole node of the other one.
-    fn apart(key: Eterm, order: Ordering, node: Eterm, items: &mut Vec<Item>) {
+    fn apart(key: Eterm, order: Ordering, node: Eterm, items: &mut Row<Item>) {
         items.push(Item::Alone(key, order));
         items.push(Item::Below { node, except: Some(key), order: Some(order.reverse()) });
     }
 
-    fn below(&mut self, key: Eterm, except: Option<Eterm>, order: Option<Ordering>, items: &mut Vec<Item>) -> MapsStep {
+    fn below(&mut self, key: Eterm, except: Option<Eterm>, order: Option<Ordering>, items: &mut Row<Item>) -> MapsStep {
         match except {
             Some(except) => return self.ask(Asked::Except(key, order), key, except, true),
             None => items.extend(order.map(|order| Item::Differs(key, order))),
@@ -1411,7 +1434,7 @@ impl First {
         MapsStep::Took(1)
     }
 
-    fn answer(&mut self, found: Ordering, items: &mut Vec<Item>) {
+    fn answer(&mut self, found: Ordering, items: &mut Row<Item>) {
         let equal = found == Ordering::Equal;
         match std::mem::replace(&mut self.asked, Asked::Nothing) {
             Asked::Keys(a, b) if !equal => {
@@ -1665,6 +1688,32 @@ mod tests {
     }
 
     /// Keys of one hash are in a bucket in the order they came in.
+    /// What is kept of maps that are within each other is in few pieces of memory at any time.
+    #[test]
+    fn what_is_given_up_in_deep_maps_is_given_back_at_once() {
+        let depth = if cfg!(miri) { 300 } else { 20_000 };
+        let mut h = heap::HeapFrag::new();
+        let mut deep = |least: i64| {
+            (0..depth).fold(Eterm::small(least), |inner, _| {
+                let pairs: Vec<_> = (0..40).map(|i| (Eterm::small(i), if i == 0 { inner } else { Eterm::NIL })).collect();
+                map::from_pairs(&mut h, &pairs)
+            })
+        };
+        let (a, b) = (deep(1), deep(2));
+        let (mut comparison, mut most) = (Comparison::of(a, b, false), 0);
+        let found = loop {
+            let mut walk = scope::Counted { left: 1000 * scope::WORD, ..scope::Counted::default() };
+            if let Some(found) = comparison.go_on(&mut walk) {
+                break found;
+            }
+            let Comparison { stack, maps, theirs: Theirs { entries, items, .. }, .. } = &comparison;
+            most = most.max(maps.len() + stack.len());
+            assert!(stack.pieces() + maps.pieces() + entries.pieces() + items.pieces() < 200);
+        };
+        assert!(most >= depth - 100, "{most}");
+        assert_eq!(found, Ordering::Less);
+    }
+
     #[test]
     fn the_order_of_buckets_is_that_of_their_keys() {
         let mut random = Random(3);

@@ -27,6 +27,7 @@
 //! Cons cells are two words `[car, cdr]`, `term = ptr | 1`.
 
 use crate::atom;
+use crate::pieces::Row;
 use crate::scope::{self, Free, Meter, Walk};
 use beamc_core::abi;
 use core::cmp::Ordering;
@@ -42,7 +43,7 @@ pub(crate) use compare::equal_at_a_look;
 pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance};
 use hash::finalize_hash;
 pub use hash::hash_term;
-pub(crate) use hash::{hash_at_a_look, hash_metered, key_words, Hashing};
+pub(crate) use hash::{hash_at_a_look, hash_metered, key_words, Hashing, A_LOOK};
 pub(crate) use turns::{equal_with, order_with, Turn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1250,7 +1251,8 @@ pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
 pub(crate) struct InlineStack<T: Copy, const N: usize = 16> {
     inline: [MaybeUninit<T>; N],
     len: usize,
-    spill: Vec<T>,
+    /// All but the first `N`.
+    spill: Row<T>,
 }
 
 impl<T: Copy, const N: usize> Default for InlineStack<T, N> {
@@ -1259,7 +1261,7 @@ impl<T: Copy, const N: usize> Default for InlineStack<T, N> {
         Self {
             inline: [const { MaybeUninit::uninit() }; N],
             len: 0,
-            spill: Vec::new(),
+            spill: Row::new(),
         }
     }
 }
@@ -1272,27 +1274,42 @@ impl<T: Copy> InlineStack<T> {
 }
 
 impl<T: Copy, const N: usize> InlineStack<T, N> {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
 
     #[inline]
     pub(crate) fn push(&mut self, frame: T) {
-        if self.len < self.inline.len() {
+        if self.len < N {
             self.inline[self.len].write(frame);
-            self.len += 1;
         } else {
             self.spill.push(frame);
         }
+        self.len += 1;
     }
 
     #[inline]
     pub(crate) fn pop(&mut self) -> Option<T> {
-        if let Some(last) = self.spill.pop() {
-            Some(last)
-        } else if self.len > 0 {
-            self.len -= 1;
+        self.len = self.len.checked_sub(1)?;
+        if self.len < N {
             // push initialized every slot below the previous length.
             Some(unsafe { self.inline[self.len].assume_init_read() })
         } else {
-            None
+            self.spill.pop()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        self.spill.pieces()
+    }
+
+    /// With all after the first `len` gone.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        if len < self.len {
+            self.spill.truncate(len.saturating_sub(N));
+            self.len = len;
         }
     }
 }
