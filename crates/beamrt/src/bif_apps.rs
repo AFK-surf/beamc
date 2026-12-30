@@ -174,17 +174,27 @@ fn convert_small(t: i64, from: i64, to: i64) -> i128 {
 
 /// A native time (`erlang:monotonic_time/0,1`, `system_time/0,1`) in `unit`, or in native units when absent.
 /// The clock is read once, by the turn that begins: in a unit so wide that the conversion takes more, they go
-/// on with what that has read. (In nanoseconds, the time is that of a small number until 2262.)
-pub(crate) fn native_time_in(p: &mut Process, read: impl FnOnce() -> i64, unit: Option<Eterm>) -> BifResult {
+/// on with what that has read. What it says may be of any size: a Wasm host gives its time in milliseconds.
+pub(crate) fn native_time_in(p: &mut Process, read: impl FnOnce() -> i128, unit: Option<Eterm>) -> BifResult {
+    let wide = |ns: i128| Int::from_u128(ns.unsigned_abs(), ns < 0);
+    let ticks = || Int::from_i64(NATIVE_TIME_TICKS);
     let Some(unit) = unit else {
-        return Ok(heap::make_int(p, read()));
+        return Ok(heap::make_int_i128(p, read()));
     };
     if let Some(to) = unit_ticks_small(unit) {
-        return Ok(heap::make_int_i128(p, convert_small(read(), NATIVE_TIME_TICKS, to)));
+        let ns = read();
+        if to == NATIVE_TIME_TICKS {
+            return Ok(heap::make_int_i128(p, ns));
+        }
+        // (The ticks are positive, so Euclidean division is the floor.)
+        return match ns.checked_mul(i128::from(to)) {
+            Some(product) => Ok(heap::make_int_i128(p, product.div_euclid(i128::from(NATIVE_TIME_TICKS)))),
+            None => convert(&wide(ns), &ticks(), &Int::from_i64(to))?.to_term_checked(p).map_err(|_| Exc::badarg()),
+        };
     }
     converted(p, || {
         let to = unit_ticks(unit)?;
-        Some((Int::from_i64(read()), Int::from_i64(NATIVE_TIME_TICKS), to))
+        Some((wide(read()), ticks(), to))
     })
 }
 
@@ -250,7 +260,7 @@ fn now_ns() -> i128 {
 
 /// `erlang:time_offset/0,1`: Erlang system time minus Erlang monotonic time.
 pub fn time_offset(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let offset = || (now_ns() - scheduler::runtime().start.elapsed().as_nanos() as i128) as i64;
+    let offset = || now_ns() - scheduler::runtime().start.elapsed().as_nanos() as i128;
     // As OTP, a unit so large that the result is past `BIG_ARITY_MAX` limbs is `badarg`.
     native_time_in(p, offset, x.first().copied())
 }
@@ -1949,26 +1959,49 @@ mod tests {
     #[test]
     fn a_clock_is_read_once() {
         let run = |h: &mut crate::process::Proc| {
-            let p = h.process();
-            let unit = heap::make_bignum(p, false, &[u64::MAX; 5000]);
-            let ns = 1_234_567_890_123_456_789;
-            let (mut reads, mut turns) = (0, 0);
-            let late = loop {
-                p.ctx.reds_left = 1;
-                turns += 1;
-                let read = || {
-                    reads += 1;
-                    ns
+            let unit = heap::make_bignum(h.process(), false, &[u64::MAX; 5000]);
+            let unit = h.push_root(unit);
+            let in_unit = |h: &mut crate::process::Proc, ns: i128| {
+                let (mut reads, mut turns) = (0, 0);
+                let late = loop {
+                    h.process().ctx.reds_left = 1;
+                    turns += 1;
+                    let read = || {
+                        reads += 1;
+                        ns
+                    };
+                    let unit = h.root(unit);
+                    match native_time_in(h.process(), read, Some(unit)) {
+                        Err(e) if e.is_trap() => h.yield_now(),
+                        answer => break answer.unwrap(),
+                    }
                 };
-                match native_time_in(p, read, Some(unit)) {
-                    Err(e) if e.is_trap() => {}
-                    answer => break answer.unwrap(),
-                }
+                assert!(turns > 2 && reads == 1, "{turns} turns, {reads} readings");
+                Int::from_term(late).unwrap()
             };
-            assert!(turns > 2 && reads == 1, "{turns} turns, {reads} readings");
-            let expected = convert(&Int::from_i64(ns), &Int::from_i64(NATIVE_TIME_TICKS), &Int::from_term(unit).unwrap());
-            assert!(Int::from_term(late).unwrap().cmp_int(&expected.unwrap()).is_eq());
+            // What a clock says need not fit a machine word, before 1970 or after.
+            let least = [i128::from(i64::MIN), i128::from(i64::MAX)];
+            let host = [i128::from(i64::MIN) * 1_000_000, i128::from(i64::MAX) * 1_000_000, 9_223_372_036_855_000_000];
+            let near = [1_234_567_890_123_456_789, -1, 0, least[0], least[0] - 1, least[1], least[1] + 1];
+            for ns in near.into_iter().chain(host).chain([-host[2]]) {
+                let p = h.process();
+                let time = Int::from_u128(ns.unsigned_abs(), ns < 0);
+                let ticks = Int::from_i64(NATIVE_TIME_TICKS);
+                let mut short = |unit| Int::from_term(native_time_in(p, || ns, unit).unwrap()).unwrap();
+                for unit in [None, Some(crate::atom!("native")), Some(crate::atom!("nanosecond")), Some(Eterm::small(NATIVE_TIME_TICKS))] {
+                    assert_eq!(short(unit), time);
+                }
+                let seconds = ns.div_euclid(1_000_000_000);
+                assert_eq!(short(Some(crate::atom!("second"))), Int::from_u128(seconds.unsigned_abs(), seconds < 0));
+                for to in [1, 3, 1000, 1 << 40, crate::term::MAX_SMALL] {
+                    assert_eq!(short(Some(Eterm::small(to))), convert(&time, &ticks, &Int::from_i64(to)).unwrap(), "{ns} in {to}");
+                }
+                let wide = Int::from_term(h.root(unit)).unwrap();
+                assert_eq!(in_unit(h, ns), convert(&time, &ticks, &wide).unwrap(), "{ns}");
+                h.gc_if_needed();
+            }
             // What is no unit is refused without a reading.
+            let p = h.process();
             let wrong = [Eterm::small(0), heap::make_bignum(p, true, &[1, 1]), Eterm::NIL, crate::atom!("no_unit")];
             assert!(wrong.iter().all(|&unit| native_time_in(p, || unreachable!(), Some(unit)) == Err(Exc::badarg())));
         };

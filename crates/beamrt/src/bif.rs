@@ -3602,11 +3602,11 @@ fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
     })
 }
 fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    crate::bif_apps::native_time_in(p, || scheduler::runtime().start.elapsed().as_nanos() as i64, a.first().copied())
+    crate::bif_apps::native_time_in(p, || scheduler::runtime().start.elapsed().as_nanos() as i128, a.first().copied())
 }
 
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    crate::bif_apps::native_time_in(p, || crate::sys::clock::system_time_ns() as i64, a.first().copied())
+    crate::bif_apps::native_time_in(p, crate::sys::clock::system_time_ns, a.first().copied())
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
     let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
