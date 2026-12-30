@@ -108,8 +108,15 @@ pub(crate) fn cache_push<T>(cache: &mut Vec<T>, item: T) {
 pub(crate) fn with_active<T>(f: impl FnOnce(Option<&Account>) -> T) -> T {
     // SAFETY: the scope (or the temporary account of an incoming message)
     // outlives its selection. The reference cannot escape the call.
-    let ptr = ACTIVE.try_with(Cell::get).ok().flatten();
-    f(ptr.map(|p| unsafe { p.as_ref() }))
+    f(active().map(|p| unsafe { p.as_ref() }))
+}
+
+/// Not inline where there are threads: a function that allocates on the stack of a process may give
+/// up its turn and go on on another thread. It must not keep the address of what the first one had.
+#[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+#[cfg_attr(target_arch = "wasm32", inline)]
+fn active() -> Option<NonNull<Account>> {
+    ACTIVE.try_with(Cell::get).ok().flatten()
 }
 
 #[inline]

@@ -525,6 +525,81 @@ pub(crate) mod tests {
         });
     }
 
+    /// A block belongs to the scope of the process that made it, whatever thread it grows and goes on.
+    #[test]
+    fn a_process_that_moves_to_another_thread_is_charged_in_its_own_scope() {
+        use std::hint::black_box;
+        use std::sync::atomic::AtomicUsize;
+        const MOVES: usize = 20;
+        const SIZE: usize = 5000;
+        // Not inline, as `timer_bytes`.
+        #[inline(never)]
+        fn thread() -> Option<usize> {
+            scheduler::current_scheduler_index()
+        }
+        if runtime().schedulers.len() < 2 {
+            return;
+        }
+        owner(|h| {
+            // How often it has been woken, how often it has waited since, and how often that was
+            // on another thread than the time before.
+            let counts: Arc<[AtomicUsize; 3]> = Arc::default();
+            let told = counts.clone();
+            let entry = body(move |h| {
+                let [woken, waited, moved] = &*told;
+                let scope = h.process().scope;
+                let live = || {
+                    let (bytes, blocks, _) = scope.account().live_allocations();
+                    (bytes, blocks as i64)
+                };
+                let block = || black_box(vec![7u8; black_box(SIZE)]);
+                let (mut held, mut last, mut before) = (block(), thread(), None);
+                while moved.load(Ordering::Relaxed) < MOVES {
+                    let turn = waited.fetch_add(1, Ordering::Release) + 1;
+                    while woken.load(Ordering::Acquire) < turn {
+                        h.wait_bif();
+                    }
+                    // (The scope's queue has its first block from the first time on.)
+                    let (bytes, blocks) = *before.get_or_insert_with(live);
+                    assert_eq!(live(), (bytes, blocks), "with what it held");
+                    held.reserve_exact(black_box(2 * SIZE - held.len()));
+                    assert_eq!(live(), (bytes + SIZE as i64, blocks), "with what grew");
+                    assert!(held.iter().all(|&b| b == 7));
+                    drop(black_box(held));
+                    assert_eq!(live(), (bytes - SIZE as i64, blocks - 1), "without it");
+                    held = block();
+                    let now = thread();
+                    moved.fetch_add(usize::from(now != last), Ordering::Relaxed);
+                    last = now;
+                }
+                waited.fetch_add(1, Ordering::Release);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            let [woken, waited, moved] = &*counts;
+            let wake = || super::super::with_process(s.entry.pid_id(), scheduler::wake_process);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            for turn in 1.. {
+                while waited.load(Ordering::Acquire) < turn {
+                    assert!(Instant::now() < deadline, "moved {} times", moved.load(Ordering::Relaxed));
+                    h.yield_now();
+                    // (Again: it may not have been waiting yet.)
+                    wake();
+                }
+                if moved.load(Ordering::Relaxed) >= MOVES {
+                    break;
+                }
+                // It is woken here. If this thread stays busy another takes it over, else it goes on here.
+                woken.store(turn, Ordering::Release);
+                wake();
+                let busy = Instant::now() + Duration::from_micros(200);
+                while turn % 2 == 0 && waited.load(Ordering::Acquire) <= turn && Instant::now() < busy {
+                    std::hint::spin_loop();
+                }
+            }
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
     /// A scope that has no room for its input is as gone as one that has ended.
     #[test]
     fn a_scope_that_does_not_start_leaves_nothing() {
