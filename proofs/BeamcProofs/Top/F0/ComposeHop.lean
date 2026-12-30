@@ -278,6 +278,24 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kceil := not_getD (l := objF0.atoms) (s := "ceil") (by decide) (by decide)
   have kfloor := not_getD (l := objF0.atoms) (s := "floor") (by decide) (by decide)
   have ksize := not_getD (l := objF0.atoms) (s := "size") (by decide) (by decide)
+  have keq2 := not_getD (l := objF0.atoms) (s := "==") (by decide) (by decide)
+  have kne2 := not_getD (l := objF0.atoms) (s := "/=") (by decide) (by decide)
+  have klt2 := not_getD (l := objF0.atoms) (s := "<") (by decide) (by decide)
+  have kle2 := not_getD (l := objF0.atoms) (s := "=<") (by decide) (by decide)
+  have kgt2 := not_getD (l := objF0.atoms) (s := ">") (by decide) (by decide)
+  have kibin := not_getD (l := objF0.atoms) (s := "is_binary") (by decide) (by decide)
+  have kibit := not_getD (l := objF0.atoms) (s := "is_bitstring") (by decide) (by decide)
+  have kibool := not_getD (l := objF0.atoms) (s := "is_boolean") (by decide) (by decide)
+  have kiflt := not_getD (l := objF0.atoms) (s := "is_float") (by decide) (by decide)
+  have kifun := not_getD (l := objF0.atoms) (s := "is_function") (by decide) (by decide)
+  have kiint := not_getD (l := objF0.atoms) (s := "is_integer") (by decide) (by decide)
+  have kilst := not_getD (l := objF0.atoms) (s := "is_list") (by decide) (by decide)
+  have kimap := not_getD (l := objF0.atoms) (s := "is_map") (by decide) (by decide)
+  have kinum := not_getD (l := objF0.atoms) (s := "is_number") (by decide) (by decide)
+  have kipid := not_getD (l := objF0.atoms) (s := "is_pid") (by decide) (by decide)
+  have kiport := not_getD (l := objF0.atoms) (s := "is_port") (by decide) (by decide)
+  have kiref := not_getD (l := objF0.atoms) (s := "is_reference") (by decide) (by decide)
+  have kitup := not_getD (l := objF0.atoms) (s := "is_tuple") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -298,7 +316,11 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -403,6 +425,24 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (kceil f)
   · exact absurd hf (kfloor f)
   · exact absurd hf (ksize f)
+  · exact absurd hf (keq2 f)
+  · exact absurd hf (kne2 f)
+  · exact absurd hf (klt2 f)
+  · exact absurd hf (kle2 f)
+  · exact absurd hf (kgt2 f)
+  · exact absurd hf (kibin f)
+  · exact absurd hf (kibit f)
+  · exact absurd hf (kibool f)
+  · exact absurd hf (kiflt f)
+  · exact absurd hf (kifun f)
+  · exact absurd hf (kiint f)
+  · exact absurd hf (kilst f)
+  · exact absurd hf (kimap f)
+  · exact absurd hf (kinum f)
+  · exact absurd hf (kipid f)
+  · exact absurd hf (kiport f)
+  · exact absurd hf (kiref f)
+  · exact absurd hf (kitup f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/

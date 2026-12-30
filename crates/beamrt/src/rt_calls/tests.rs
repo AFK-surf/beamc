@@ -1518,7 +1518,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 172] = [
+        let cases: [Case; 190] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1693,6 +1693,24 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "floor", vec![Eterm::OK], Err((error, "badarg"))),
             ("erlang", "size", vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("2")),
             ("erlang", "size", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "==", vec![Eterm::small(1), heap::make_float(p, 1.0)], Ok("true")),
+            ("erlang", "/=", vec![Eterm::small(1), Eterm::small(2)], Ok("true")),
+            ("erlang", "<", vec![Eterm::small(1), Eterm::small(2)], Ok("true")),
+            ("erlang", "=<", vec![Eterm::small(2), Eterm::small(1)], Ok("false")),
+            ("erlang", ">", vec![Eterm::small(2), Eterm::small(1)], Ok("true")),
+            ("erlang", "is_binary", vec![bytes], Ok("true")),
+            ("erlang", "is_bitstring", vec![bytes], Ok("true")),
+            ("erlang", "is_boolean", vec![Eterm::TRUE], Ok("true")),
+            ("erlang", "is_float", vec![float], Ok("true")),
+            ("erlang", "is_function", vec![Eterm::OK], Ok("false")),
+            ("erlang", "is_integer", vec![Eterm::small(42)], Ok("true")),
+            ("erlang", "is_list", vec![Eterm::NIL], Ok("true")),
+            ("erlang", "is_map", vec![map], Ok("true")),
+            ("erlang", "is_number", vec![float], Ok("true")),
+            ("erlang", "is_pid", vec![p.pid()], Ok("true")),
+            ("erlang", "is_port", vec![Eterm::OK], Ok("false")),
+            ("erlang", "is_reference", vec![heap::make_ref(p, 1, p.id)], Ok("true")),
+            ("erlang", "is_tuple", vec![object], Ok("true")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3089,6 +3107,24 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "floor", |_| vec![Eterm::OK]),
     ("erlang", "size", |p| vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
     ("erlang", "size", |_| vec![Eterm::OK]),
+    ("erlang", "==", |p| vec![Eterm::small(1), heap::make_float(p, 1.0)]),
+    ("erlang", "/=", |_| vec![Eterm::small(1), Eterm::small(2)]),
+    ("erlang", "<", |_| vec![Eterm::small(1), Eterm::small(2)]),
+    ("erlang", "=<", |_| vec![Eterm::small(2), Eterm::small(1)]),
+    ("erlang", ">", |_| vec![Eterm::small(2), Eterm::small(1)]),
+    ("erlang", "is_binary", |p| vec![heap::make_binary(p, b"ab")]),
+    ("erlang", "is_bitstring", |p| vec![heap::make_binary(p, b"ab")]),
+    ("erlang", "is_boolean", |_| vec![Eterm::TRUE]),
+    ("erlang", "is_float", |p| vec![heap::make_float(p, 1.5)]),
+    ("erlang", "is_function", |_| vec![Eterm::OK]),
+    ("erlang", "is_integer", |_| vec![Eterm::small(42)]),
+    ("erlang", "is_list", |_| vec![Eterm::NIL]),
+    ("erlang", "is_map", |p| vec![crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("erlang", "is_number", |p| vec![heap::make_float(p, 1.5)]),
+    ("erlang", "is_pid", |p| vec![p.pid()]),
+    ("erlang", "is_port", |_| vec![Eterm::OK]),
+    ("erlang", "is_reference", |p| vec![heap::make_ref(p, 1, p.id)]),
+    ("erlang", "is_tuple", |p| vec![heap::make_tuple(p, &[Eterm::OK])]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3107,7 +3143,13 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2"), ("erlang", "is_atom", "1"), ("erts_internal", "binary_to_integer", "2"),
       ("erlang", "make_ref", "0"), ("erlang", ">=", "2"), ("erlang", "max", "2"), ("erlang", "min", "2"),
-      ("erlang", "monotonic_time", "0")];
+      ("erlang", "monotonic_time", "0"),
+      ("erlang", "==", "2"), ("erlang", "/=", "2"), ("erlang", "<", "2"), ("erlang", "=<", "2"), ("erlang", ">", "2"),
+      ("erlang", "is_binary", "1"), ("erlang", "is_bitstring", "1"), ("erlang", "is_boolean", "1"),
+      ("erlang", "is_float", "1"), ("erlang", "is_function", "1"), ("erlang", "is_integer", "1"),
+      ("erlang", "is_list", "1"), ("erlang", "is_map", "1"), ("erlang", "is_number", "1"),
+      ("erlang", "is_pid", "1"), ("erlang", "is_port", "1"), ("erlang", "is_reference", "1"),
+      ("erlang", "is_tuple", "1")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
