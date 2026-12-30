@@ -154,8 +154,8 @@ for name, program, text, returned, want in OUT:
 class Nm:
     stdout = ""
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cutrt.sh")) as f:
-    ROWS = {l.split(" ")[0]: l.split(" ")[2].strip().strip('"') for l in f if l.startswith(("cutalloc ", "cutyield ", "cutint "))}
-if sorted(ROWS) != ["cutalloc", "cutint", "cutyield"]:
+    ROWS = {l.split(" ")[0]: l.split(" ")[2].strip().strip('"') for l in f if l.startswith(("cutalloc ", "cutyield ", "cutint ", "cutwide "))}
+if sorted(ROWS) != ["cutalloc", "cutint", "cutwide", "cutyield"]:
     print("FAIL: cutrt.sh's rows of the programs that raise on a wrong answer: %r" % ROWS); bad += 1
 NATIVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/native_thunk.rs")
 ENDS = [("halt", "thunk.applyMfaPacked", 0), ("raise", "rt.Raise", 1)]

@@ -2395,7 +2395,7 @@ def entryOf : Callee → Option RtEntry
   -- on huge bignums and resumes inside the thunk. Modeled conservatively as collecting and suspending.
   | .rt .BifMul => some ⟨.rt .BifMul, .specValue, 0, true, excFields, true, false, true⟩
   -- The send row (Front C #1704; R-RT-SEND) and the receive rows (R-RT-MAILBOX), which are not admitted (CUT-UNADMITTED-ROWS).
-  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, false, false, true⟩
+  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, true, true, true⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩

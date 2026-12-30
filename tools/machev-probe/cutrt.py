@@ -169,7 +169,10 @@ SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists
                          "erlang:float_to_list/2", "erlang:float_to_binary/2", "ets:new/2", "ets:insert/2", "erlang:alias/1", "erlang:error/3"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2", "erts_internal:binary_to_integer/2", "erlang:monotonic_time/1", "os:system_time/1",
-                       "erlang:integer_to_binary/1", "erlang:integer_to_binary/2", "erlang:system_time/1", "unicode:bin_is_7bit/1"),
+                       "erlang:integer_to_binary/1", "erlang:integer_to_binary/2", "erlang:system_time/1", "unicode:bin_is_7bit/1",
+                       "binary:decode_unsigned/1", "binary:decode_unsigned/2"),
+            "cutwide": ("erlang:==/2", "erlang:/=/2", "erlang:=:=/2", "erlang:=/=/2", "erlang:</2", "erlang:=</2", "erlang:>/2", "erlang:>=/2", "erlang:max/2", "erlang:min/2", "erts_internal:cmp_term/2",
+                        "maps:get/2", "erlang:map_get/2", "maps:find/2", "maps:is_key/2", "erlang:is_map_key/2", "maps:put/3", "maps:update/3", "maps:take/2", "maps:remove/2"),
             "cutlate": ("erlang:length/1",)}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"

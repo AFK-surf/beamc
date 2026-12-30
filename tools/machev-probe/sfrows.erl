@@ -637,15 +637,16 @@ batch_loop(T, Op) ->
 batch_take(T, K) -> ets:take(T, K).
 batch_info(T, I) -> ets:info(T, I).
 
-%% the twentieth batch: integer_to_binary/1,2, bin_is_7bit/1 and system_time/1 give up the processor part-way
+%% the twentieth batch: integer_to_binary/1,2, decode_unsigned/1,2, bin_is_7bit/1 and system_time/1 give up the processor part-way
 bif_direct_rows25() ->
     IB1 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000))) end),
     IB2 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000), 7)) end),
     AB2 = erlang:atom_to_binary(id(ok), id(utf8)),
     EU1 = binary:encode_unsigned(id(258)),
     EU2 = binary:encode_unsigned(id(258), id(little)),
-    DU1 = binary:decode_unsigned(id(<<1, 2>>)),
-    DU2 = binary:decode_unsigned(id(<<2, 1>>), id(little)),
+    Zeros = binary:copy(<<0>>, id(1000000)),
+    DU1 = [binary:decode_unsigned(id(<<1, 2>>)) | few_reductions(fun() -> decode_unsigned_tail(<<Zeros/binary, 1, 2>>) end)],
+    DU2 = [binary:decode_unsigned(id(<<2, 1>>), id(little)) | few_reductions(fun() -> decode_unsigned_tail(<<2, 1, Zeros/binary>>, little) end)],
     RBS = binary:referenced_byte_size(id(<<"abcd">>)),
     B7 = [few_reductions(fun() -> bin_is_7bit_tail(<<(binary:copy(<<"a">>, id(100000)))/binary, C>>) end) || C <- id([$a, 200])],
     BA2 = erlang:binary_to_atom(id(<<"ok">>), id(utf8)),
@@ -662,6 +663,8 @@ iolist_to_binary_tail(L) -> iolist_to_binary(L).
 integer_to_list_tail(I, B) -> integer_to_list(I, B).
 integer_to_binary_tail(I) -> erlang:integer_to_binary(I).
 integer_to_binary_tail(I, B) -> erlang:integer_to_binary(I, B).
+decode_unsigned_tail(B) -> binary:decode_unsigned(B).
+decode_unsigned_tail(B, E) -> binary:decode_unsigned(B, E).
 bin_is_7bit_tail(B) -> unicode:bin_is_7bit(B).
 system_time_tail(U) -> erlang:system_time(U).
 keys_tail(M) -> maps:keys(M).

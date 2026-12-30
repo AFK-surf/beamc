@@ -2,7 +2,8 @@
 %% div/2, integer_to_list/1,2 and integer_to_binary/1,2, each called 64 times, as cutyield.erl. The integers are powers of two that bsl/2 makes, up to
 %% 1,000,000 bits (the probe reads no larger one), the last of them the unit in which erlang:monotonic_time/1, erlang:system_time/1 and
 %% os:system_time/1 answer. erts_internal:binary_to_integer/2 comes then, on 4,096 zeros: it gives up the processor among those that
-%% come first, and unicode:bin_is_7bit/1 last, on 64 times as many bytes. A wrong answer matches no clause (Raise).
+%% come first, then unicode:bin_is_7bit/1, on 64 times as many
+%% bytes, and binary:decode_unsigned/1,2 last, on 2^19 bytes of zeros, more than the largest integer has. A wrong answer matches no clause (Raise).
 -module(cutint).
 -export([main/0]).
 -compile(no_type_opt).
@@ -22,7 +23,16 @@ run(mono, A, B, C) -> x64(mono, A, B, C), run(system, A, B, C);
 run(system, A, B, C) -> x64(system, A, B, C), run(system2, A, B, C);
 run(system2, A, B, C) -> x64(system2, A, B, C), text();
 run(text, A, B, C) -> x64(text, A, B, C), run(ascii, A, B, C);
-run(ascii, A, B, C) -> x64(ascii, A, B, C), erlang:halt(0, []).
+run(ascii, A, B, C) -> x64(ascii, A, B, C), zeros();
+run(unsigned, A, B, C) -> x64(unsigned, A, B, C), run(unsigned2, A, B, C);
+run(unsigned2, A, B, C) -> x64(unsigned2, A, B, C), erlang:halt(0, []).
+zeros() -> L = one(0), zeros(L).
+zeros(L) -> M = x64(L), zeros2(M).
+zeros2(L) -> M = x8(L), zeros3(M).
+zeros3(L) -> T = erlang:list_to_binary(L), zeros4(T).
+zeros4(T) -> U = eight(T), zeros5(U).
+zeros5(T) -> U = eight(T), zeros6(U).
+zeros6(T) -> U = eight(T), run(unsigned, U, U, U).
 text() -> L = one($0), text(L).
 text(L) -> M = x64(L), text2(M).
 text2(L) -> M = x64(L), text3(M).
@@ -44,7 +54,9 @@ do(mono, A, _, _) -> do_mono(A);
 do(system, A, _, _) -> do_system(A);
 do(system2, A, _, _) -> do_system2(A);
 do(text, T, _, _) -> do_text(T);
-do(ascii, _, B, _) -> do_ascii(B).
+do(ascii, _, B, _) -> do_ascii(B);
+do(unsigned, T, _, _) -> R = binary:decode_unsigned(T), zero(R);
+do(unsigned2, T, _, _) -> R = binary:decode_unsigned(T, little), zero(R).
 do_mono(A) -> R = erlang:monotonic_time(A), integer(R).
 do_system(A) -> R = os:system_time(A), integer(R).
 do_system2(A) -> R = erlang:system_time(A), integer(R).
