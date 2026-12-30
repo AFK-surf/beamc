@@ -799,6 +799,131 @@ fn ends(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
     told
 }
 
+/// Trap once with only private rows, then with published work (including
+/// the hash index under construction). Scope exit must reclaim both.
+#[test]
+fn partial_ets_batches_go_with_the_scope() {
+    for turns in [1, 9, 11] {
+        owner(move |h| {
+            let begun = Arc::new(AtomicBool::new(false));
+            let tell = begun.clone();
+            let entry = body(move |h| {
+                let tab = named(h, "ets:new/2", &[Eterm::OK, Eterm::NIL]).unwrap();
+                let objects: Vec<_> = (0..4096).map(|i| h.tuple(&[Eterm::small(i)])).collect();
+                let list = h.list(&objects);
+                let insert = builtin("ets:insert/2");
+                for _ in 0..turns {
+                    h.process().ctx.reds_left = 513;
+                    assert!(bif::call_entry(h.process(), insert, &[tab, list]).is_err_and(|e| e.is_trap()));
+                }
+                tell.store(true, Ordering::Release);
+                loop {
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            while !begun.load(Ordering::Acquire) {
+                h.yield_now();
+            }
+            scope.island().stop();
+            assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+}
+
+#[test]
+fn a_helper_relinquishes_the_batch_to_teardown_after_the_limit() {
+    let outcome = ends(32 * MB, |h| {
+        let id = named(h, "ets:new/2", &[Eterm::OK, Eterm::NIL]).unwrap();
+        let table = crate::ets::whereis(id.0).unwrap();
+        let objects: Vec<_> = (0..16).map(|i| h.tuple(&[Eterm::small(i)])).collect();
+        let mut batch = crate::ets::Batch::new(h.list(&objects));
+        let mut budget = 17;
+        assert_eq!(batch.step(id.0, table.owner(), false, &mut budget), Ok(None));
+        assert!(!super::has_room(usize::MAX));
+        let mut budget = 512;
+        table.help(&mut budget);
+        assert_eq!(table.read_size(), Err(crate::ets::EtsError::Busy));
+        assert!(batch.exit(&mut budget));
+    });
+    assert_eq!(outcome, "memory_exceeded");
+}
+
+#[test]
+fn ets_update_lists_validate_overwritten_positions_and_keep_every_counter_result() {
+    owner(|h| {
+        let tab = named(h, "ets:new/2", &[Eterm::OK, Eterm::NIL]).unwrap();
+        let key = Eterm::OK;
+        let obj = h.tuple(&[key, Eterm::small(0)]);
+        assert_eq!(named(h, "ets:insert/2", &[tab, obj]), Some(Eterm::TRUE));
+        let read = |h: &mut Proc| named(h, "ets:lookup_element/3", &[tab, key, Eterm::small(2)]).unwrap();
+        let update = builtin("ets:update_element/3");
+        let step = h.tuple(&[Eterm::small(2), Eterm::small(1)]);
+        let last = h.tuple(&[Eterm::small(2), Eterm::small(7)]);
+        for pos in [0, 1, 3] {
+            let invalid = h.tuple(&[Eterm::small(pos), Eterm::OK]);
+            let mut ops = vec![step; 2000];
+            ops.extend([invalid, invalid, last]);
+            let list = h.list(&ops);
+            assert!(call(h, update, &[tab, key, list]).is_err());
+            assert_eq!(read(h), Eterm::small(0));
+        }
+        let mut ops = vec![step; 2000];
+        ops.push(last);
+        let list = h.list(&ops);
+        let mut turns = 0;
+        loop {
+            h.process().ctx.reds_left = 101;
+            turns += 1;
+            match bif::call_entry(h.process(), update, &[tab, key, list]) {
+                Err(e) if e.is_trap() => assert_eq!(h.process().ctx.reds_left, 0),
+                done => {
+                    assert_eq!(done.unwrap(), Eterm::TRUE);
+                    break;
+                }
+            }
+        }
+        assert_eq!(turns, 21);
+        assert_eq!(read(h), Eterm::small(7));
+
+        let counter = builtin("ets:update_counter/3");
+        // OTP accepts an integer on its own but only tuples inside a list.
+        for n in [1, 9] {
+            let bad = h.list(&vec![Eterm::small(1); n]);
+            assert!(call(h, counter, &[tab, key, bad]).is_err());
+            assert_eq!(read(h), Eterm::small(7));
+        }
+        let mut ops = vec![step; 4096];
+        ops.push(h.tuple(&[Eterm::small(3), Eterm::small(1)]));
+        let bad = h.list(&ops);
+        assert!(call(h, counter, &[tab, key, bad]).is_err());
+        assert_eq!(read(h), Eterm::small(7));
+
+        let list = h.list(&ops[..4096]);
+        for _ in 0..9 {
+            h.process().ctx.reds_left = 513;
+            assert!(bif::call_entry(h.process(), counter, &[tab, key, list]).is_err_and(|e| e.is_trap()));
+        }
+        // The initiator is asleep. A later reader finishes the same
+        // operation, so the first value it sees is the final value.
+        let t = crate::ets::whereis(tab.0).unwrap();
+        let mut waits = 0;
+        while t.read_size() == Err(crate::ets::EtsError::Busy) {
+            waits += 1;
+            assert!(waits < 20);
+        }
+        assert!(waits >= 7);
+        let mut values = call(h, counter, &[tab, key, list]).unwrap();
+        for i in 8..=4103 {
+            assert_eq!(values.head(), Eterm::small(i));
+            values = values.tail();
+        }
+        assert!(values.is_nil());
+        assert_eq!(read(h), Eterm::small(4103));
+    });
+}
+
 /// Tables take memory for places no object is in: for those of objects that are gone, for shards,
 /// and for readers.
 #[test]

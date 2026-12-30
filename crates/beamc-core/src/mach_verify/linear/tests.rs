@@ -2142,7 +2142,7 @@ fn rt_entries_invariants() {
         match b.pauses {
             Pauses::Never => {}
             Pauses::ArgumentsOnly => assert_eq!(b.footprint, 0, "{}:{}/{} suspends and has a footprint", b.module, b.function, b.arity),
-            Pauses::AfterReading | Pauses::BeforeActing => assert_ne!(b.footprint, 0, "{}:{}/{} touches nothing", b.module, b.function, b.arity),
+            Pauses::AfterReading | Pauses::OneAction => assert_ne!(b.footprint, 0, "{}:{}/{} touches nothing", b.module, b.function, b.arity),
         }
         assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
         assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
@@ -2157,6 +2157,10 @@ fn rt_entries_invariants() {
         ("erlang", "alias", 1),
         ("os", "system_time", 1),
         ("maps", "remove", 2),
+        ("ets", "insert", 2),
+        ("ets", "member", 2),
+        ("ets", "lookup", 2),
+        ("ets", "lookup_element", 3),
         ("erlang", "error", 3),
         ("erlang", "=:=", 2),
         ("erlang", "=/=", 2),
@@ -2175,6 +2179,10 @@ fn rt_entries_invariants() {
         ("erlang", "binary_to_list", 1),
         ("erlang", "list_to_binary", 1),
         ("erts_internal", "binary_to_integer", 2),
+        ("ets", "first", 1),
+        ("ets", "next", 2),
+        ("ets", "delete", 2),
+        ("ets", "delete_object", 2),
         ("ets", "new", 2),
         ("erlang", "rem", 2),
         ("erlang", "iolist_to_binary", 1),
@@ -2191,6 +2199,8 @@ fn rt_entries_invariants() {
         ("erlang", "min", 2),
         ("maps", "take", 2),
         ("erlang", "*", 2),
+        ("ets", "take", 2),
+        ("ets", "info", 2),
         ("erlang", "setelement", 3),
         ("maps", "is_key", 2),
         ("maps", "update", 3),

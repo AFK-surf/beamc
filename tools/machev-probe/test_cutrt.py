@@ -192,7 +192,15 @@ for name, events, want in LATES:
     if rc != want or (want and err.getvalue() != "cutrt: cutlate: not decided: no builtin raised after the process was switched out in it\n"):
         print("FAIL cutlate, %s: %d %r" % (name, rc, err.getvalue())); bad += 1
 suspends = {m for m, s in check.admitted_builtins().items() if s}
-listed = {m for ms in cutrt.SWITCHED.values() for m in ms}
+single = {m for ms in cutrt.SWITCHED.values() for m in ms}
+if single & cutrt.CONCURRENT:
+    print("FAIL: a concurrent-only switch also listed as certified"); bad += 1
+listed = single | cutrt.CONCURRENT
+# In the concurrent program, omitting any one of these calls must fail C11.
+for missing in cutrt.CONCURRENT:
+    seen = {m: [1, 1] for m in listed if m != missing}
+    if check.yielding_missing(check.admitted_builtins(), seen, 1) != [missing + " never switched out in a call"]:
+        print("FAIL: sfrows does not require a switch in " + missing); bad += 1
 if suspends != listed:
     print("FAIL: ADMITTED's builtins that yield part-way and cutrt.py's differ: %s" % sorted(suspends ^ listed)); bad += 1
 # the table's text: what does not change it, and what check.py cannot read

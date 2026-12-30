@@ -740,6 +740,12 @@ impl Process {
         if crate::scope::current().is_ending() {
             self.drop_trap();
         }
+        self.take_exit_trap(id)
+    }
+
+    /// Exit cleanup has its own budget to dispose of large continuations,
+    /// including those of a scope that has already stopped.
+    pub(crate) fn take_exit_trap<T: 'static>(&mut self, id: usize) -> Option<Box<T>> {
         let trap = self.trap.take()?;
         if trap.bif != id {
             // The slot is empty after `take`: forgetting the `None` it held drops nothing.

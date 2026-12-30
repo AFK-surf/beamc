@@ -916,7 +916,7 @@ def gcroom_check(e, stats, add_fail):
     if g["heap_top"] + 8 * g["words"] > g["heap_limit"]:
         add_fail("C23 gcAlloc room", "heap_top %#x + 8 * %d > heap_limit %#x" % (g["heap_top"], g["words"], g["heap_limit"]))
 
-PAUSES = {"Never": False, "ArgumentsOnly": True, "AfterReading": True, "BeforeActing": True}
+PAUSES = {"Never": False, "ArgumentsOnly": True, "AfterReading": True, "OneAction": True}
 
 def admitted_rows(src=None):
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and

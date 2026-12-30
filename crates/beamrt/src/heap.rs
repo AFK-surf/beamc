@@ -2171,6 +2171,14 @@ impl HeapFrag {
     fn drop_non_empty(&mut self) {
         let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
         let head = unsafe { (*tail).next };
+        if head == tail {
+            // A single chunk cannot reference another chunk in this
+            // fragment. Release its MSOs and storage in one pass.
+            // SAFETY: we took the entire live chain out of self above.
+            let allocation = unsafe { MbufHeader::into_block_allocation(head) };
+            drop(Block { allocation: ManuallyDrop::new(allocation) });
+            return;
+        }
         unsafe { (*tail).next = core::ptr::null_mut() };
         // Pass 1: release all off-heap MSO references (and drop any `CompactFragMso` storage)
         // across the entire chain while every chunk's payload is still live. This eliminates
@@ -2209,11 +2217,12 @@ pub(crate) struct Returned {
     pub(crate) bytes: usize,
 }
 
+const MIN_RETURN: usize = 64 * 1024;
+
 /// The bytes that a step asked for about `most` gives back: a multiple of every page size, so that
 /// each step gives something back, and at most 1 MiB.
 fn return_step(most: usize) -> usize {
-    const LEAST: usize = 64 * 1024;
-    most.clamp(LEAST, 1 << 20) & !(LEAST - 1)
+    most.clamp(MIN_RETURN, 1 << 20) & !(MIN_RETURN - 1)
 }
 
 /// [`Block::release_step`] for the memory of a `Vec` whose elements are gone already.
@@ -2221,8 +2230,9 @@ fn return_step(most: usize) -> usize {
 /// The system allocators shrink a large allocation where it is (glibc and musl: `mremap`), and
 /// the account follows the allocation's size. Only what is left at the end, at most a step, may
 /// be moved or be freed as a whole.
-#[allow(dead_code)] // Its first users come with the commits after this one.
 pub(crate) fn release_vec_step<T>(vec: &mut Vec<T>, most: usize) -> Returned {
+    // Even the smallest step must give back at least one element.
+    const { assert!(size_of::<T>() <= MIN_RETURN) }
     assert!(vec.is_empty(), "a vec is given back with elements in it");
     let capacity = vec.capacity();
     let step = return_step(most) / size_of::<T>().max(1);

@@ -16,37 +16,40 @@
 
 use crate::nif::heap::{self, OwnedTerm, Term};
 use crate::scope;
+use super::batch::{release, release_queue};
+use std::collections::VecDeque;
 
 const EMPTY: u32 = u32::MAX;
 const MIN_INDEX: usize = 16;
 
 /// The objects stored under one key: exactly one for a `set`, one or more for bags.
 pub enum Objs {
-    One(OwnedTerm),
-    Many(Vec<OwnedTerm>),
+    // Keep row_words with the key even for a single row. Removing
+    // the key then needs no visit to its fragment under the lock.
+    One(OwnedTerm, usize),
+    /// Values in insertion order and their combined row_words.
+    Many(Vec<OwnedTerm>, usize),
 }
 
 impl Objs {
     #[inline]
-    pub fn as_slice(&self) -> &[OwnedTerm] {
-        match self {
-            Objs::One(o) => core::slice::from_ref(o),
-            Objs::Many(v) => v,
-        }
+    pub(super) fn one(obj: OwnedTerm) -> Self {
+        let words = super::row_words(&obj);
+        Self::One(obj, words)
     }
 
-    pub fn as_mut_slice(&mut self) -> &mut [OwnedTerm] {
+    #[inline]
+    pub fn as_slice(&self) -> &[OwnedTerm] {
         match self {
-            Objs::One(o) => core::slice::from_mut(o),
-            Objs::Many(v) => v,
+            Objs::One(o, _) => core::slice::from_ref(o),
+            Objs::Many(v, _) => v,
         }
     }
 
     #[inline]
-    pub fn first_mut(&mut self) -> Option<&mut OwnedTerm> {
+    fn words(&self) -> usize {
         match self {
-            Objs::One(o) => Some(o),
-            Objs::Many(v) => v.first_mut(),
+            Self::One(_, words) | Self::Many(_, words) => *words,
         }
     }
 
@@ -58,14 +61,33 @@ impl Objs {
         self.len() == 0
     }
 
+    // A bag scans previous values for equality. A duplicate_bag only
+    // touches them when push would have to move the backing allocation.
+    #[inline]
+    pub(super) fn defer_push(&self, dup: bool, additional: usize) -> bool {
+        let Self::Many(items, _) = self else { return false };
+        let total = items.len() + additional;
+        total > super::batch::SLICE && (!dup || total > items.capacity())
+    }
+
     pub fn push(&mut self, o: OwnedTerm) {
+        let words = super::row_words(&o);
+        self.push_counted(o, words);
+    }
+
+    #[inline]
+    fn push_counted(&mut self, o: OwnedTerm, added: usize) {
         match self {
-            Objs::Many(v) => v.push(o),
-            Objs::One(_) => {
-                let Objs::One(first) = core::mem::replace(self, Objs::Many(Vec::new())) else {
+            Objs::Many(v, words) => {
+                v.push(o);
+                *words += added;
+            }
+            Objs::One(_, words) => {
+                let words = *words + added;
+                let Objs::One(first, _) = core::mem::replace(self, Objs::Many(Vec::new(), 0)) else {
                     unreachable!()
                 };
-                *self = Objs::Many(vec![first, o]);
+                *self = Objs::Many(vec![first, o], words);
             }
         }
     }
@@ -73,17 +95,23 @@ impl Objs {
     /// Keeps the objects `keep` accepts; returns how many were removed.
     pub fn retain(&mut self, mut keep: impl FnMut(&OwnedTerm) -> bool) -> usize {
         match self {
-            Objs::One(o) => {
+            Objs::One(o, _) => {
                 if keep(o) {
                     0
                 } else {
-                    *self = Objs::Many(Vec::new());
+                    *self = Objs::Many(Vec::new(), 0);
                     1
                 }
             }
-            Objs::Many(v) => {
+            Objs::Many(v, words) => {
                 let before = v.len();
-                v.retain(keep);
+                v.retain(|obj| {
+                    let kept = keep(obj);
+                    if !kept {
+                        *words -= super::row_words(obj);
+                    }
+                    kept
+                });
                 Self::shrink(v);
                 before - v.len()
             }
@@ -99,8 +127,8 @@ impl Objs {
 
     pub fn into_vec(self) -> Vec<OwnedTerm> {
         match self {
-            Objs::One(o) => vec![o],
-            Objs::Many(v) => v,
+            Objs::One(o, _) => vec![o],
+            Objs::Many(v, _) => v,
         }
     }
 }
@@ -114,6 +142,22 @@ enum State {
 struct Slot {
     hash: u64,
     state: State,
+}
+
+impl Slot {
+    fn drain(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if let State::Live(Objs::Many(items, _)) = &mut self.state {
+            let count = items.len().min(*budget);
+            *budget -= count;
+            items.truncate(items.len() - count);
+            items.is_empty() && release(items, budget, bytes_per_credit)
+        } else if *budget != 0 {
+            *budget -= 1;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// One index cell: the slot, the high half of the key's hash, and — for a key with exactly
@@ -148,6 +192,7 @@ pub struct HashShard {
     shift: u32,
     live: usize,
     dead: usize,
+    pub(super) words: usize,
 }
 
 #[inline]
@@ -159,6 +204,7 @@ fn bucket(hash: u64, shift: u32) -> usize {
 /// is brought up to date when the borrow ends (the objects may have been replaced).
 pub struct ObjsMut<'a> {
     shard: &'a mut HashShard,
+    before: Option<usize>,
     pos: usize,
     slot: usize,
 }
@@ -184,6 +230,9 @@ impl core::ops::DerefMut for ObjsMut<'_> {
 
 impl Drop for ObjsMut<'_> {
     fn drop(&mut self) {
+        if let Some(before) = self.before {
+            self.shard.words = self.shard.words - before + self.words();
+        }
         let root = HashShard::root_of(&self.shard.slots[self.slot]);
         self.shard.index[self.pos].root = root;
     }
@@ -198,6 +247,7 @@ impl HashShard {
             shift: 64,
             live: 0,
             dead: 0,
+            words: 0,
         }
     }
 
@@ -224,8 +274,8 @@ impl HashShard {
     #[inline]
     fn root_of(s: &Slot) -> Term {
         match &s.state {
-            State::Live(Objs::One(o)) => o.term(),
-            State::Live(Objs::Many(v)) if v.len() == 1 => v[0].term(),
+            State::Live(Objs::One(o, _)) => o.term(),
+            State::Live(Objs::Many(v, _)) if v.len() == 1 => v[0].term(),
             _ => 0,
         }
     }
@@ -300,9 +350,18 @@ impl HashShard {
 
     #[inline]
     pub fn get_mut(&mut self, hash: u64, key: Term) -> Option<ObjsMut<'_>> {
+        let mut objects = self.edit_slot(hash, key)?;
+        objects.before = Some(objects.words());
+        Some(objects)
+    }
+
+    // For changes with a known delta. In particular do not recount a
+    // whole bag while moving its backing storage or editing one item.
+    pub(super) fn edit_slot(&mut self, hash: u64, key: Term) -> Option<ObjsMut<'_>> {
         let (pos, slot) = self.find(hash, key)?;
         match self.slots[slot].state {
             State::Live(_) => Some(ObjsMut {
+                before: None,
                 shard: self,
                 pos,
                 slot,
@@ -324,57 +383,48 @@ impl HashShard {
         index[i] = e;
     }
 
-    fn rebuild_index(&mut self, size: usize) {
-        self.index.clear();
-        self.index.resize(size, EMPTY_ENTRY);
+    #[inline]
+    pub(super) fn needs_space(&self, additional: usize) -> bool {
+        self.dead > 16 && self.dead > self.live || (self.slots.len() + additional) * 2 > self.index.len()
+    }
+
+    pub(super) fn defer(&self, additional: usize) -> bool {
+        self.slots.len() + additional > super::batch::SLICE && self.needs_space(additional)
+    }
+
+    pub(super) fn start_rebuild(&mut self) -> Option<Rebuild> {
+        let compact = self.dead > 16 && self.dead > self.live;
+        // Reusing the old capacity after a large purge could make the
+        // next tiny compaction refill a mostly empty, enormous index.
+        let size = if compact {
+            (2 * (self.live + 1)).next_power_of_two().max(MIN_INDEX)
+        } else {
+            (self.index.len() * 2).max(MIN_INDEX)
+        };
+        let bytes = size / 2 * size_of::<Slot>() + size * size_of::<Entry>();
+        if bytes > scope::WIDE_BYTES && !scope::has_room(bytes) {
+            return None;
+        }
+        // Neither Vec grows in place. An allocator's realloc could copy the entire
+        // old buffer on this turn. Only the initialized prefixes are ever dropped.
+        let index = core::mem::replace(&mut self.index, Vec::with_capacity(size));
         self.shift = 64 - size.trailing_zeros();
-        for (i, s) in self.slots.iter().enumerate() {
-            let e = Entry {
-                slot: i as u32,
-                tag: tag(s.hash),
-                root: Self::root_of(s),
-            };
-            Self::index_insert(&mut self.index, self.shift, s.hash, e);
-        }
-    }
-
-    /// Makes room for `size / 2` slots and an index of `size` entries: the only place where either
-    /// takes memory.
-    fn grow(&mut self, size: usize) {
-        self.slots.reserve_exact(size / 2 - self.slots.len());
-        self.index.clear();
-        self.index.reserve_exact(size);
-        self.rebuild_index(size);
-    }
-
-    /// Drops the dead slots once they outnumber the live ones (amortized `O(1)`).
-    fn maybe_compact(&mut self) {
-        if self.dead > 16 && self.dead > self.live {
-            self.slots.retain(|s| matches!(s.state, State::Live(_)));
-            self.dead = 0;
-            let size = self.index.len();
-            self.rebuild_index(size);
-        }
+        let old = core::mem::replace(&mut self.slots, Vec::with_capacity(size / 2));
+        Some(Rebuild { index, old: old.into(), size, compact, probe: None })
     }
 
     #[inline]
     fn append_new_at(&mut self, hash: u64, objs: Objs, empty_pos: usize) -> bool {
         let mut needs_probe = empty_pos == usize::MAX;
-        if self.dead > 16 && self.dead > self.live {
-            self.maybe_compact();
-            needs_probe = true;
-        }
-        if (self.slots.len() + 1) * 2 > self.index.len() {
-            let size = (self.index.len() * 2).max(MIN_INDEX);
-            let bytes = size / 2 * size_of::<Slot>() + size * size_of::<Entry>();
-            if bytes > scope::WIDE_BYTES && !scope::has_room(bytes) {
-                return false;
-            }
-            self.grow(size);
+        if self.needs_space(1) {
+            let Some(mut rebuild) = self.start_rebuild() else { return false };
+            let mut budget = usize::MAX;
+            assert!(rebuild.step(self, &mut budget));
             needs_probe = true;
         }
         let n = u32::try_from(self.slots.len()).expect("ETS shard overflow");
         assert!(n != EMPTY, "ETS shard overflow");
+        self.words += objs.words();
         self.slots.push(Slot {
             hash,
             state: State::Live(objs),
@@ -416,7 +466,9 @@ impl HashShard {
                     let Some((owned, v)) = insert()? else {
                         return Ok(None);
                     };
-                    self.slots[i].state = State::Live(Objs::One(owned));
+                    let value = Objs::one(owned);
+                    self.words += value.words();
+                    self.slots[i].state = State::Live(value);
                     self.index[pos].root = Self::root_of(&self.slots[i]);
                     self.dead -= 1;
                     self.live += 1;
@@ -428,7 +480,7 @@ impl HashShard {
                 let Some((owned, v)) = insert()? else {
                     return Ok(None);
                 };
-                Ok(self.append_new_at(hash, Objs::One(owned), empty_pos).then_some((v, true)))
+                Ok(self.append_new_at(hash, Objs::one(owned), empty_pos).then_some((v, true)))
             }
         }
     }
@@ -440,6 +492,7 @@ impl HashShard {
             Ok((pos, i)) => {
                 let slot = &mut self.slots[i];
                 debug_assert!(matches!(slot.state, State::Dead(_)));
+                self.words += objs.words();
                 slot.state = State::Live(objs);
                 self.index[pos].root = Self::root_of(&self.slots[i]);
                 self.dead -= 1;
@@ -454,54 +507,111 @@ impl HashShard {
     /// appends to a `duplicate_bag` key, appends to a `bag` key unless an equal object is
     /// there. Returns whether the table gained an object.
     pub fn put(&mut self, hash: u64, key: Term, o: Term, bag: bool, dup: bool) -> bool {
-        match self.find_slot(hash, key) {
+        self.put_with(hash, key, o, || OwnedTerm::copy_row(o), bag, dup)
+    }
+
+    #[inline]
+    pub(super) fn put_with(
+        &mut self, hash: u64, key: Term, obj: Term, make: impl FnOnce() -> OwnedTerm, bag: bool, dup: bool,
+    ) -> bool {
+        self.put_at(hash, self.find_slot(hash, key), obj, make, bag, dup)
+    }
+
+    // Use the same probe to check for a conflict, decide whether the
+    // insertion must yield, and place the row. None means a conflict.
+    #[inline]
+    pub(super) fn put_one<const DEFER: bool>(
+        &mut self, hash: u64, key: Term, obj: Term, bag: bool, dup: bool, only_new: bool,
+    ) -> Result<Option<bool>, super::EtsError> {
+        let found = self.find_slot(hash, key);
+        if let Ok((_, slot)) = found {
+            if let State::Live(v) = &self.slots[slot].state {
+                if only_new {
+                    return Ok(None);
+                }
+                if DEFER && bag && v.defer_push(dup, 1) {
+                    return Err(super::EtsError::Rebuild);
+                }
+            }
+        } else if DEFER && self.defer(1) {
+            return Err(super::EtsError::Rebuild);
+        }
+        Ok(Some(self.put_at(hash, found, obj, || OwnedTerm::copy_row(obj), bag, dup)))
+    }
+
+    #[inline]
+    fn put_at(
+        &mut self, hash: u64, found: Result<(usize, usize), usize>, obj: Term,
+        make: impl FnOnce() -> OwnedTerm, bag: bool, dup: bool,
+    ) -> bool {
+        match found {
             Ok((pos, i)) => match &mut self.slots[i].state {
                 State::Live(v) => {
                     if !bag {
-                        *v = Objs::One(OwnedTerm::new(o));
+                        let item = Objs::one(make());
+                        self.words = self.words - v.words() + item.words();
+                        *v = item;
                         self.index[pos].root = Self::root_of(&self.slots[i]);
                         return false;
                     }
                     if !dup {
                         scope::pass_wide(v.len());
                     }
-                    if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
-                        if let Objs::Many(items) = v {
+                    if dup || !v.as_slice().iter().any(|x| super::same_row(x.term(), obj)) {
+                        if let Objs::Many(items, _) = v {
                             if items.len() == items.capacity() && items.len() > scope::WIDE
                                 && !scope::has_room(2 * items.len() * size_of::<OwnedTerm>())
                             {
                                 return false;
                             }
                         }
-                        v.push(OwnedTerm::new(o));
+                        let item = make();
+                        let added = super::row_words(&item);
+                        self.words += added;
+                        v.push_counted(item, added);
                         self.index[pos].root = Self::root_of(&self.slots[i]);
                         return true;
                     }
                     false
                 }
                 State::Dead(_) => {
-                    self.slots[i].state = State::Live(Objs::One(OwnedTerm::new(o)));
+                    let item = Objs::one(make());
+                    self.words += item.words();
+                    self.slots[i].state = State::Live(item);
                     self.index[pos].root = Self::root_of(&self.slots[i]);
                     self.dead -= 1;
                     self.live += 1;
                     true
                 }
             },
-            Err(empty_pos) => self.append_new_at(hash, Objs::One(OwnedTerm::new(o)), empty_pos),
+            Err(empty_pos) => self.append_new_at(hash, Objs::one(make()), empty_pos),
         }
     }
 
     /// Removes and returns the objects under `key`.
+    #[inline]
     pub fn remove(&mut self, hash: u64, key: Term) -> Option<Objs> {
         let (pos, i) = self.find(hash, key)?;
+        self.remove_at(pos, i, key)
+    }
+
+    #[inline(always)]
+    fn remove_at(&mut self, pos: usize, i: usize, key: Term) -> Option<Objs> {
         if !matches!(self.slots[i].state, State::Live(_)) {
             return None;
         }
-        let k = OwnedTerm::new(self.slot_key(&self.slots[i]));
+        // find already established exact equality. An immediate lookup
+        // key needs neither a second visit to the tuple nor a copy.
+        let k = if crate::term::Eterm(key).is_immed() {
+            OwnedTerm::immediate(key)
+        } else {
+            OwnedTerm::new(key)
+        };
         let State::Live(objs) = core::mem::replace(&mut self.slots[i].state, State::Dead(k)) else {
             unreachable!()
         };
         self.index[pos].root = 0;
+        self.words -= objs.words();
         self.live -= 1;
         self.dead += 1;
         Some(objs)
@@ -515,15 +625,17 @@ impl HashShard {
         key: Term,
         mut keep: impl FnMut(&OwnedTerm) -> bool,
     ) -> usize {
-        let Some(mut objs) = self.get_mut(hash, key) else {
-            return 0;
-        };
+        let Some((pos, i)) = self.find(hash, key) else { return 0 };
+        let State::Live(objs) = &mut self.slots[i].state else { return 0 };
         scope::pass_wide(objs.len());
         if objs.as_slice().iter().any(&mut keep) {
-            return objs.retain(keep);
+            let before = objs.words();
+            let removed = objs.retain(keep);
+            self.words = self.words - before + objs.words();
+            self.index[pos].root = Self::root_of(&self.slots[i]);
+            return removed;
         }
-        drop(objs);
-        self.remove(hash, key).map_or(0, |o| o.len())
+        self.remove_at(pos, i, key).map_or(0, |o| o.len())
     }
 
     pub(super) fn slot_for_key(&self, hash: u64, key: Term) -> Option<usize> {
@@ -537,32 +649,26 @@ impl HashShard {
             drop(self.remove(hash, key));
         } else {
             let mut objects = self.get_mut(hash, key).expect("selected live slot");
-            let Objs::Many(values) = &mut *objects else {
-                unreachable!()
-            };
-            values.remove(object);
+            let Objs::Many(values, words) = &mut *objects else { unreachable!() };
+            *words -= super::row_words(&values.remove(object));
             Objs::shrink(values);
         }
     }
 
     /// Drops a bounded number of objects or tombstones from a detached shard.
     /// Once detached, its lookup index is never read again.
-    pub(super) fn drain_detached(&mut self, budget: &mut usize) -> bool {
-        while *budget > 0 {
-            let Some(slot) = self.slots.last_mut() else {
-                return true;
-            };
-            if let State::Live(Objs::Many(objects)) = &mut slot.state {
-                drop(objects.pop());
-                if !objects.is_empty() {
-                    *budget -= 1;
-                    continue;
-                }
-            }
-            drop(self.slots.pop());
-            *budget -= 1;
+    pub(super) fn drain_detached(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        self.index.clear();
+        if !release(&mut self.index, budget, bytes_per_credit) {
+            return false;
         }
-        self.slots.is_empty()
+        while let Some(slot) = self.slots.last_mut() {
+            if !slot.drain(budget, bytes_per_credit) {
+                return false;
+            }
+            self.slots.pop();
+        }
+        release(&mut self.slots, budget, bytes_per_credit)
     }
 
     /// Removes everything (dead slots included).
@@ -572,6 +678,7 @@ impl HashShard {
         self.shift = 64;
         self.live = 0;
         self.dead = 0;
+        self.words = 0;
     }
 
     /// Live objects, per key in insertion order.
@@ -600,7 +707,16 @@ impl HashShard {
         let hash = self.slots[slot].hash;
         let key = self.slot_key(&self.slots[slot]);
         let mut objects = self.get_mut(hash, key).expect("selected live slot");
-        objects.as_mut_slice()[object] = new;
+        match &mut *objects {
+            Objs::One(o, words) => {
+                *words = super::row_words(&new);
+                *o = new;
+            }
+            Objs::Many(values, words) => {
+                *words = *words - super::row_words(&values[object]) + super::row_words(&new);
+                values[object] = new;
+            }
+        }
     }
 
     /// The first live `(key, objects)`.
@@ -652,6 +768,75 @@ impl HashShard {
     }
 }
 
+/// Private while Busy. No pointers to the old slot vector survive publication.
+pub(super) struct Rebuild {
+    index: Vec<Entry>,
+    old: VecDeque<Slot>,
+    size: usize,
+    compact: bool,
+    probe: Option<usize>,
+}
+
+impl Rebuild {
+    pub(super) fn release_index(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        self.index.clear();
+        release(&mut self.index, budget, bytes_per_credit)
+    }
+
+    pub(super) fn release_slots(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        release_queue(&mut self.old, budget, bytes_per_credit)
+    }
+
+    pub(super) fn discard(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if !self.release_index(budget, bytes_per_credit) {
+            return false;
+        }
+        while let Some(slot) = self.old.back_mut() {
+            if !slot.drain(budget, bytes_per_credit) {
+                return false;
+            }
+            self.old.pop_back();
+        }
+        self.release_slots(budget, bytes_per_credit)
+    }
+
+    pub(super) fn step(&mut self, shard: &mut HashShard, budget: &mut usize) -> bool {
+        let fill = (*budget).min(self.size - shard.index.len());
+        shard.index.resize(shard.index.len() + fill, EMPTY_ENTRY);
+        *budget -= fill;
+        while *budget > 0 {
+            let mut pos = if let Some(pos) = self.probe.take() {
+                *budget -= 1;
+                pos
+            } else {
+                let Some(slot) = self.old.pop_front() else { return true };
+                *budget -= 1;
+                if self.compact && matches!(slot.state, State::Dead(_)) {
+                    shard.dead -= 1;
+                    continue;
+                }
+                let pos = bucket(slot.hash, shard.shift);
+                shard.slots.push(slot);
+                pos
+            };
+            while shard.index[pos].slot != EMPTY {
+                pos = (pos + 1) & (self.size - 1);
+                if *budget == 0 {
+                    self.probe = Some(pos);
+                    return false;
+                }
+                *budget -= 1;
+            }
+            let i = shard.slots.len() - 1;
+            let slot = &shard.slots[i];
+            shard.index[pos] = Entry {
+                slot: i as u32, tag: tag(slot.hash), root: HashShard::root_of(slot),
+            };
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,6 +852,30 @@ mod tests {
     }
 
     #[test]
+    fn discarding_a_rebuild_returns_the_index_bag_and_slots_in_steps() {
+        let mut h = Heap::new();
+        let mut shard = HashShard::new(1);
+        shard.index = vec![EMPTY_ENTRY; 65536];
+        shard.slots = Vec::with_capacity(32768);
+        let mut items = Vec::with_capacity(65536);
+        items.push(obj(&mut h, 1, 1));
+        items.push(obj(&mut h, 1, 2));
+        let words = items.iter().map(super::super::row_words).sum();
+        shard.slots.push(Slot { hash: hk(1).0, state: State::Live(Objs::Many(items, words)) });
+        let mut rebuild = shard.start_rebuild().unwrap();
+        for turn in 1..128 {
+            let mut budget = 4;
+            if rebuild.discard(&mut budget, crate::scheduler::EXIT_BYTES_PER_WORK) {
+                assert!(turn > 32);
+                assert_eq!(rebuild.old.capacity() + rebuild.index.capacity(), 0);
+                return;
+            }
+            assert_eq!(budget, 0);
+        }
+        panic!("discard made no progress")
+    }
+
+    #[test]
     fn insert_get_remove_iterate_in_insertion_order() {
         let mut h = Heap::new();
         let mut s = HashShard::new(1);
@@ -674,7 +883,7 @@ mod tests {
         for &k in &order {
             let (hash, key) = hk(k);
             assert!(!s.contains(hash, key));
-            s.insert_new(hash, key, Objs::One(obj(&mut h, k, k * 2)));
+            s.insert_new(hash, key, Objs::one(obj(&mut h, k, k * 2)));
         }
         assert_eq!(s.len(), 1000);
         for &k in &order {
@@ -706,10 +915,10 @@ mod tests {
         assert_eq!(s.first_key(), None);
         // Revive in place, then compaction on insert drops the dead slots.
         let (h5, k5) = hk(5);
-        s.insert_new(h5, k5, Objs::One(obj(&mut h, 5, 1)));
+        s.insert_new(h5, k5, Objs::one(obj(&mut h, 5, 1)));
         assert_eq!(s.len(), 1);
         let (h9, k9) = hk(5000);
-        s.insert_new(h9, k9, Objs::One(obj(&mut h, 5000, 1)));
+        s.insert_new(h9, k9, Objs::one(obj(&mut h, 5000, 1)));
         assert_eq!(s.slots.len(), 2, "dead slots compacted");
         assert_eq!(
             s.next_key(hk(7).0, hk(7).1),
@@ -720,7 +929,7 @@ mod tests {
         assert_eq!(s.next_key(h5, k5), Some(Some(k9)));
         assert_eq!(s.next_key(h9, k9), Some(None));
         // Replacing / growing the objects through `get_mut` refreshes the cached root.
-        *s.get_mut(h5, k5).unwrap() = Objs::One(obj(&mut h, 5, 2));
+        *s.get_mut(h5, k5).unwrap() = Objs::one(obj(&mut h, 5, 2));
         s.check();
         s.get_mut(h5, k5).unwrap().push(obj(&mut h, 5, 3));
         s.check();
@@ -737,7 +946,7 @@ mod tests {
         let mut s = HashShard::new(1);
         // Same (forced) hash for every key: everything probes one cluster.
         for k in 0..100 {
-            s.insert_new(42, small(k), Objs::One(obj(&mut h, k, k)));
+            s.insert_new(42, small(k), Objs::one(obj(&mut h, k, k)));
         }
         for k in 0..100 {
             assert_eq!(
@@ -754,13 +963,13 @@ mod tests {
     #[test]
     fn objs_push_retain() {
         let mut h = Heap::new();
-        let mut o = Objs::One(obj(&mut h, 1, 1));
+        let mut o = Objs::one(obj(&mut h, 1, 1));
         o.push(obj(&mut h, 1, 2));
         o.push(obj(&mut h, 1, 3));
         assert_eq!(o.len(), 3);
         assert_eq!(o.retain(|x| x.tuple_elem(1) != Some(small(2))), 1);
         assert_eq!(o.len(), 2);
-        let mut one = Objs::One(obj(&mut h, 1, 1));
+        let mut one = Objs::one(obj(&mut h, 1, 1));
         assert_eq!(one.retain(|_| false), 1);
         assert!(one.is_empty());
     }

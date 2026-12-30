@@ -956,6 +956,30 @@ unsafe impl Send for OwnedTerm {}
 unsafe impl Sync for OwnedTerm {}
 
 impl OwnedTerm {
+    #[inline]
+    pub(crate) fn immediate(root: Term) -> Self {
+        debug_assert!(Eterm(root).is_immed());
+        Self { root, backing: OwnedBacking::Frag(rt_heap::HeapFrag::new()) }
+    }
+
+    /// A tuple of immediate fields already describes its entire copy.
+    /// Copying the header and fields once also gives literal rows mutable storage.
+    #[inline]
+    pub(crate) fn copy_row(t: Term) -> Self {
+        Self::immediate_row(Eterm(t).tuple_elems()).unwrap_or_else(|| Self::new(t))
+    }
+
+    #[inline]
+    fn immediate_row(fields: &[Eterm]) -> Option<Self> {
+        if fields.len() <= 8 && fields.iter().all(|v| v.is_immed()) {
+            let mut frag = rt_heap::HeapFrag::with_capacity(fields.len() + 1);
+            let root = rt_heap::make_tuple(&mut frag, fields).0;
+            Some(Self { backing: OwnedBacking::Frag(frag), root })
+        } else {
+            None
+        }
+    }
+
     pub fn new(t: Term) -> Self {
         let e = Eterm(t);
         // If `t` is a read-only literal tuple (e.g. inserted into ETS), clone the root tuple
@@ -986,6 +1010,9 @@ impl OwnedTerm {
     /// Copies `elems` directly into a single fresh `HeapFrag` root tuple (one allocation,
     /// one copy per element, never pointing into `.rodata`).
     pub fn from_tuple_elems(elems: &[Term]) -> Self {
+        if let Some(row) = Self::immediate_row(as_eterms(elems)) {
+            return row;
+        }
         let mut size = 1 + elems.len();
         for &e in elems {
             size += size_words(e);

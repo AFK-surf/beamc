@@ -1222,6 +1222,8 @@ pub(crate) const BIF_LEADING_ZEROS: usize = 65;
 pub(crate) const BIF_INFO_ITEMS: usize = 69;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
+pub(crate) const BIF_ETS_INSERT: usize = 74;
+pub(crate) const BIF_ETS_UPDATE: usize = 75;
 pub(crate) const BIF_MAP_LINKS: usize = 76;
 pub(crate) const BIF_LARGE_TERMS: usize = 77;
 pub(crate) const BIF_MAP_KEYS: usize = 78;
@@ -1245,7 +1247,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
-    BIF_IS_7BIT, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS,
+    BIF_IS_7BIT, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS,
 ];
 
 struct SuspendTrap {

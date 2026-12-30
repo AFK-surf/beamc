@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23(), bif_direct_rows24()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -589,6 +589,53 @@ bif_direct_rows23() ->
     true = (Alone =:= [few_reductions(F) || F <- Fs]),
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     {bif_direct_rows23, Alone, bothered(0)}.
+
+%% Each direct entry can now meet a suspended writer, including an
+%% unrelated single-key operation. Each worker keeps trying one entry
+%% until the writer returns. No worker changes the two sentinel keys.
+bif_direct_rows24() ->
+    T = ets_new_tail(id(sf_bd_batch), [ordered_set, public]),
+    true = ets_insert_tail(T, [{-2,ok},{-1,ok}]),
+    Rows = [{I, I} || I <- mk(32768, [])],
+    Parent = self(),
+    Workers = [spawn_monitor(fun() -> batch_reader(T, Op, Parent) end)
+               || Op <- [insert, member, lookup, lookup_element, first, next,
+                         delete, delete_object, take, info]],
+    [receive {ready, P} -> ok end || {P, _} <- Workers],
+    true = ets_insert_tail(T, Rows),
+    [P ! done || {P, _} <- Workers],
+    [receive {'DOWN', Ref, process, P, Why} -> normal = Why end || {P, Ref} <- Workers],
+    32770 = batch_info(T, size),
+    badarg = try ets_insert_tail(T, [{0, 0} | Rows] ++ [bad]) catch error:R -> R end,
+    32770 = batch_info(T, size),
+    ets:delete(T),
+    bif_direct_rows24.
+
+batch_reader(T, Op, Parent) ->
+    Parent ! {ready, self()},
+    batch_loop(T, Op).
+
+batch_loop(T, Op) ->
+    receive done -> ok
+    after 0 ->
+        case Op of
+            insert -> true = ets_insert_tail(T, {-2,ok});
+            member -> true = ets_member_tail(T, -2);
+            lookup -> [{-2,ok}] = ets_lookup_tail(T, -2);
+            lookup_element -> ok = ets_lookup_element_tail(T, -2, 2);
+            first -> -2 = ets_first_tail(T);
+            next -> -1 = ets_next_tail(T, -2);
+            delete -> true = ets_delete_tail(T, -3);
+            delete_object -> true = ets_delete_object_tail(T, {-3,ok});
+            take -> [] = batch_take(T, -3);
+            info -> N = batch_info(T, size), true = (N =:= 2 orelse N =:= 32770)
+        end,
+        erlang:yield(),
+        batch_loop(T, Op)
+    end.
+
+batch_take(T, K) -> ets:take(T, K).
+batch_info(T, I) -> ets:info(T, I).
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

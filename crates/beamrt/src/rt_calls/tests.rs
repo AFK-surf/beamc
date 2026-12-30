@@ -4118,6 +4118,79 @@ const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
     ("ets", "new", |p| vec![Eterm::OK, many(p, "public", Eterm::OK)], Outcome::Raised(abi::EXC_ERROR, Eterm::BADARG), &[]),
 ];
 
+// A table may have work to finish for an earlier caller. Exercise actual
+// publication and contention, including both compiled continuations. The
+// world snapshot for ACTING walks physical rows, which are private while
+// Busy. Check the observations available to a client instead.
+const ETS_ACTING: &[(&str, &str, Arguments)] = &[
+    ("ets", "insert", |p| vec![Eterm::OK, batch_rows(p)]),
+    ("ets", "member", |_| vec![Eterm::OK, Eterm::small(2047)]),
+    ("ets", "lookup", |_| vec![Eterm::OK, Eterm::small(2047)]),
+    ("ets", "lookup_element", |_| vec![Eterm::OK, Eterm::small(2047), Eterm::small(2)]),
+    ("ets", "first", |_| vec![Eterm::OK]),
+    ("ets", "next", |_| vec![Eterm::OK, Eterm::small(0)]),
+    ("ets", "delete", |_| vec![Eterm::OK, Eterm::small(2047)]),
+    ("ets", "delete_object", |p| vec![Eterm::OK, heap::make_tuple(p, &[Eterm::small(2047), Eterm::OK])]),
+    ("ets", "take", |_| vec![Eterm::OK, Eterm::small(2047)]),
+    ("ets", "info", |_| vec![Eterm::OK, crate::atom!("size")]),
+];
+
+fn batch_rows(p: &mut Process) -> Eterm {
+    let mut rows = Eterm::NIL;
+    for i in (0..2048).rev() {
+        let row = heap::make_tuple(p, &[Eterm::small(i), Eterm::OK]);
+        rows = heap::make_cons(p, row, rows);
+    }
+    rows
+}
+
+fn prepare_ets(p: &mut Process, name: &str) -> std::sync::Arc<crate::ets::Table> {
+    let opts = crate::ets::TableOpts {
+        named_table: true, ty: crate::ets::TableType::OrderedSet, ..Default::default()
+    };
+    let tab = crate::ets::new_table(Eterm::OK.0, opts, p.pid().0).unwrap();
+    if name != "insert" {
+        let mut insert = crate::ets::Batch::new(batch_rows(p));
+        let mut budget = 2049;
+        assert_eq!(insert.step(Eterm::OK.0, p.pid().0, false, &mut budget), Ok(None));
+    }
+    tab
+}
+
+#[test]
+fn admitted_table_operations_wait_for_the_whole_batch() {
+    in_a_process_alone("rt_calls::tests::admitted_table_operations_wait_for_the_whole_batch", |p| {
+        bif::link_all_bif_families();
+        for &(module, name, make) in ETS_ACTING {
+            for through in [Through::Direct, Through::Packed] {
+                let args = arguments(p, make, true);
+                let tab = prepare_ets(p, name);
+                out_of_reductions(p);
+                *LOG.lock().unwrap() = Some(Vec::new());
+                let answer = call_through(p, through, (module, name), &args);
+                let events = LOG.lock().unwrap().take().unwrap();
+                let yields = events.iter().filter(|(id, e)| *id == p.id && *e == Event::SwitchedOut(Y_YIELD)).count();
+                assert!(yields >= 2, "{name} {through:?} {events:?}");
+                let deletes = matches!(name, "delete" | "delete_object" | "take");
+                assert_eq!(tab.read_size(), Ok(2048 - usize::from(deletes)));
+                let expected = match name {
+                    "lookup" | "take" => {
+                        let obj = heap::make_tuple(p, &[Eterm::small(2047), Eterm::OK]);
+                        heap::make_list(p, &[obj])
+                    }
+                    "lookup_element" => Eterm::OK,
+                    "first" => Eterm::small(0),
+                    "next" => Eterm::small(1),
+                    "info" => Eterm::small(2048),
+                    _ => Eterm::TRUE,
+                };
+                assert_eq!(answer, show(expected), "{name} {through:?}");
+                crate::ets::delete_table(&tab, p.pid().0).unwrap();
+            }
+        }
+    });
+}
+
 /// The two thunks compiled code calls a builtin through.
 #[derive(Debug, Clone, Copy)]
 enum Through {
@@ -4192,7 +4265,7 @@ fn forget_what_is_above(p: &mut Process, top: *mut u64, off_heap: usize) {
     }
 }
 
-/// Every row that may yield is in [`YIELDING`] or, if it acts on the world after that, in [`ACTING`], and no other: `integer_to_list/1` and `/2` are two, so the arguments are made to count them.
+/// Every row that may yield is in [`YIELDING`] or, if it observes or changes the world, in [`ACTING`] or [`ETS_ACTING`], and no other: `integer_to_list/1` and `/2` are two, so the arguments are made to count them.
 fn yielding_rows_are_covered(p: &mut Process) {
     use beamc_core::mach_verify::linear::table::{ADMITTED, Pauses};
     let mut covered = |pauses: &[Pauses], cases: Vec<(&'static str, &'static str, Arguments)>| {
@@ -4204,7 +4277,7 @@ fn yielding_rows_are_covered(p: &mut Process) {
         assert_eq!(cases, rows);
     };
     covered(&[Pauses::ArgumentsOnly], YIELDING.to_vec());
-    covered(&[Pauses::AfterReading, Pauses::BeforeActing], ACTING.iter().map(|&(module, name, args, ..)| (module, name, args)).collect());
+    covered(&[Pauses::AfterReading, Pauses::OneAction], ACTING.iter().map(|&(module, name, args, ..)| (module, name, args)).chain(ETS_ACTING.iter().copied()).collect());
 }
 
 /// `bifDirect` and `applyMfa` of a builtin that yields part-way, with nothing to interfere: its answer, or its exception, is that of
@@ -4388,10 +4461,13 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
     fn body(p: &mut Process) {
         bif::link_all_bif_families();
         let i = NEXT.fetch_add(1, Ordering::SeqCst);
-        let acting = || ACTING.iter().map(|&(module, name, args, ..)| (module, name, args));
+        let acting = || ACTING.iter().map(|&(module, name, args, ..)| (module, name, args)).chain(ETS_ACTING.iter().copied());
         let (module, name, args) = YIELDING.iter().copied().chain(acting()).nth(i / 4).unwrap();
         let through = [Through::Direct, Through::Packed][i % 2];
         let args = arguments(p, args, true);
+        if module == "ets" && name != "new" {
+            prepare_ets(p, name);
+        }
         let me = scheduler::lookup(p.id).unwrap();
         if i % 4 < 2 {
             scheduler::push_signal(&me, killing(Eterm::from_pid(990_003)), false);
@@ -4403,7 +4479,7 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
         let answer = call_through(p, through, (module, name), &args);
         println!("{module}:{name}, {through:?}: returned {:.80}", answer);
     }
-    let names: Vec<_> = (0..4 * (YIELDING.len() + ACTING.len())).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
+    let names: Vec<_> = (0..4 * (YIELDING.len() + ACTING.len() + ETS_ACTING.len())).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
     let cases: Vec<(&str, Body)> = names.iter().map(|name| (name.as_str(), body as Body)).collect();
     in_processes_that_are_killed("rt_calls::tests::an_exit_that_comes_while_a_builtin_yields_ends_the_process_there", &cases);
 }

@@ -2,7 +2,7 @@
 %% `++`/2, `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2,
 %% list_to_binary/1, iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1, float_to_list/2, float_to_binary/2,
 %% ets:new/2, alias/1, error/3 (which raises, to the same function) and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 options (of error/3 2,048), or
-%% a text of 8,192; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
+%% a text of 8,192. Also one ets:insert/2 of all 2,049 pairs (a turn handles at most 512); maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
 %% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
 %% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
 %% (cutrt.py asks for it, SWITCHED); one list that long would be past what the probe decodes (PROBE_DECODE_LIMIT), and nothing
@@ -16,7 +16,9 @@
 main() -> L = pair(a), long(L).
 long(L) -> M = x2048(L), pairs(M).
 pairs(L) -> B = pair(b), pairs(L, B).
-pairs(L, B) -> M = app(L, B), run(app, M, B).
+pairs(L, B) -> M = app(L, B), table(M, B).
+table(M, B) -> T = ets:new(cutyield, []), fill(T, M, B).
+fill(T, M, B) -> true = ets:insert(T, M), run(app, M, B).
 run(app, L, B) -> x64(app, L, B), run(sub, L, B);
 run(sub, L, B) -> x64(sub, L, B), run(len, L, B);
 run(len, L, B) -> x64(len, L, B), run(mem, L, B);

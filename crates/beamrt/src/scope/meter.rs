@@ -335,7 +335,13 @@ mod tests {
     }
 
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {
-        f(h.process(), args).unwrap_or_else(|_| panic!("refused"))
+        loop {
+            match f(h.process(), args) {
+                Err(e) if e.is_trap() => h.yield_now(),
+                Err(_) => panic!("refused"),
+                Ok(value) => return value,
+            }
+        }
     }
 
     /// What becomes of a scope whose entry function is `f`.

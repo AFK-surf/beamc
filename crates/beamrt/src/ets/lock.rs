@@ -107,6 +107,7 @@ impl<T: Clear> TableLock<T> {
         })
     }
 
+    #[inline]
     pub fn write(&self) -> Result<WriteGuard<'_, T>, Unpoisoned<WriteGuard<'_, T>>> {
         let inner = self.lock.write().unwrap_or_else(|e| e.into_inner());
         if let Some(slots) = &self.readers {

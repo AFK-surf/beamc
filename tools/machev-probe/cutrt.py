@@ -151,12 +151,22 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
     return out + ["%s: C18 %s %d" % (c, k, v) for k, v in zip(("undecided", "truncated", "chain-incomplete"), left) if v] + saved_undecided(check, c)
 
 
-# program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against the rows of `ADMITTED` that pause
+# Only sfrows (run.sh, C11) exercises these nine switches. They have
+# not been observed in a certified program. Their only yield is on Busy.
+# A publisher holds every store write lock when setting Busy. Even after
+# dropping those locks its process cannot start another call until the
+# batch completes and the table is Live again (or the process exits).
+# The certified programs cannot spawn a second process to meet it.
+CONCURRENT = {"ets:member/2", "ets:lookup/2", "ets:lookup_element/3", "ets:first/1", "ets:next/2",
+              "ets:delete/2", "ets:delete_object/2", "ets:take/2", "ets:info/2"}
+
+# Certified programs and the calls in which each must see a switch.
+# test_cutrt.py checks both groups against every pausing ADMITTED row.
 SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1",
                          "erlang:iolist_to_binary/1", "lists:keysearch/3", "maps:from_list/1", "maps:keys/1", "maps:merge/2",
                          "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2", "erlang:list_to_float/1", "erlang:binary_to_float/1",
-                         "erlang:float_to_list/2", "erlang:float_to_binary/2", "ets:new/2", "erlang:alias/1", "erlang:error/3"),
+                         "erlang:float_to_list/2", "erlang:float_to_binary/2", "ets:new/2", "ets:insert/2", "erlang:alias/1", "erlang:error/3"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2", "erts_internal:binary_to_integer/2", "erlang:monotonic_time/1", "os:system_time/1"),
             "cutlate": ("erlang:length/1",)}

@@ -60,7 +60,7 @@ pub struct Admitted {
 }
 
 /// Where an admitted builtin may give up the processor part-way and go on later (a trap: `EXC_TRAP`,
-/// reason `Y_YIELD`). At most one of its turns touches the world, and the call is one step where that turn
+/// reason `Y_YIELD`). At most one turn observes or changes the world on behalf of this call. The call is one step where that turn
 /// is: its answer and what it changes are those of the world as that turn finds it, whatever other
 /// processes do before and after. The signals the scheduler takes meanwhile are the row's own
 /// (`Runtime.Fetches`). An exit among them ends the process in the call. No admitted builtin waits
@@ -74,9 +74,11 @@ pub enum Pauses {
     /// After its first turn, which alone reads the world, and changes nothing: the others have what it
     /// read (beamrt's `native_time_in`).
     AfterReading,
-    /// Before its last turn, which alone reads or changes the world: the others go through its
-    /// arguments (beamrt's `read_then_act`).
-    BeforeActing,
+    /// Before or after a single observable action. Before it the call may inspect its arguments.
+    /// Afterwards it may finish private work, but no observer can see an intermediate result.
+    /// Publishing an ETS batch is that action. A later turn, even of another call, may finish
+    /// installing the rows. Helping does not count as an action of the helper's own call.
+    OneAction,
 }
 
 impl Admitted {
@@ -84,7 +86,7 @@ impl Admitted {
     pub fn suspends(&self) -> bool {
         match self.pauses {
             Pauses::Never => false,
-            Pauses::ArgumentsOnly | Pauses::AfterReading | Pauses::BeforeActing => true,
+            Pauses::ArgumentsOnly | Pauses::AfterReading | Pauses::OneAction => true,
         }
     }
 }
@@ -134,7 +136,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // Records a new alias on the calling process and returns its reference (`b_alias`,
     // `scheduler::alias`).
     Admitted { module: "erlang", function: "alias", arity: 1, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::BeforeActing, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Reads the system clock, converted to the unit asked for (`b_system_time`).
     Admitted { module: "os", function: "system_time", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::AfterReading, may_exit: true, fetch_local: true },
@@ -143,19 +145,19 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // Writes an ETS table (`ets_insert`).
     Admitted { module: "ets", function: "insert", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Reads an ETS table, a boolean (`ets_member`).
     Admitted { module: "ets", function: "member", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Writes the persistent-term table (`pt_put`, `ets::pterm::put_term`).
     Admitted { module: "persistent_term", function: "put", arity: 2, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     // Copies of the objects under a key (`ets_lookup`).
     Admitted { module: "ets", function: "lookup", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // A copy of one element of them (`ets_lookup_element`).
     Admitted { module: "ets", function: "lookup_element", arity: 3, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // The stored value itself, borrowed, not a copy (`pt_get`, `ets::pterm::get_for_process`).
     Admitted { module: "persistent_term", function: "get", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -275,17 +277,17 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // A copy of the first key of an ETS table, and of the one after a key (`ets_first`, `ets_next`).
     Admitted { module: "ets", function: "first", arity: 1, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     Admitted { module: "ets", function: "next", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Take the objects under a key, or the equal ones, out of a table (`ets_delete`, `ets_delete_object`).
     Admitted { module: "ets", function: "delete", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     Admitted { module: "ets", function: "delete_object", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Makes a table of the calling process and returns its name or reference (`ets_new`).
     Admitted { module: "ets", function: "new", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::BeforeActing, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // A new reference (`b_make_ref`).
     Admitted { module: "erlang", function: "make_ref", arity: 0, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -339,14 +341,14 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "split_binary", arity: 2, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "ets", function: "take", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Pure and bounded clock/ETS-read BIFs (fifteenth batch; `setelement`/3 yields on wide tuples):
     Admitted { module: "erlang", function: "abs", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "monotonic_time", arity: 0, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "ets", function: "info", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "tl", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "bit_size", arity: 1, footprint: 0,

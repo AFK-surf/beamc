@@ -5075,13 +5075,15 @@ const EXIT_WORK_PER_SLICE: usize = 256;
 const EXIT_REDS_PER_WORK: u64 = 16;
 /// Memory given back to the system for one work, 4 us of a turn: 1 MiB, which takes Linux up to
 /// 0.2 ms, is what an island's process may do in a turn.
-const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
+pub(crate) const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
 
 /// Releases everything a process owns and notifies links/monitors. Runs on a scheduler
 /// thread after the process switched out for the last time (or was killed while queued).
 pub(crate) struct ExitState {
     pub(crate) reason: OwnedTerm,
     table: Option<crate::ets::TableDrain>,
+    insertion: Option<Box<crate::ets::Batch>>,
+    update: Option<Box<crate::bif_ext::ElementUpdate>>,
     ets_done: bool,
     #[cfg(not(target_os = "wasi"))]
     cancel_monitor: usize,
@@ -5154,11 +5156,13 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
-    let table = crate::bif::take_trap::<crate::bif_ext::EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)
+    let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
         .map(|drain| drain.store);
     p.exit_state = Some(Box::new(ExitState {
         reason,
         table,
+        insertion: p.take_exit_trap(crate::bif::BIF_ETS_INSERT),
+        update: p.take_exit_trap(crate::bif::BIF_ETS_UPDATE),
         ets_done: false,
         #[cfg(not(target_os = "wasi"))]
         cancel_monitor: 0,
@@ -5218,8 +5222,24 @@ impl ExitState {
         }
         // Publish ETS deletion or ownership transfer before links and monitors.
         while *budget != 0 && !self.ets_done {
+            // The initiator owns any private rows. A published insertion must
+            // finish even if nobody else ever tries to use the table again.
+            if let Some(insert) = &mut self.insertion {
+                if !insert.exit(budget) {
+                    return false;
+                }
+                self.insertion = None;
+                continue;
+            }
+            if let Some(update) = &mut self.update {
+                if !update.drain(budget) {
+                    return false;
+                }
+                self.update = None;
+                continue;
+            }
             if let Some(table) = &mut self.table {
-                if !table.step(budget) {
+                if !table.step(budget, EXIT_BYTES_PER_WORK) {
                     return false;
                 }
                 self.table = None;
@@ -5227,6 +5247,7 @@ impl ExitState {
             }
             *budget -= 1;
             match crate::ets::exit_table(me.0) {
+                Some(crate::ets::ExitTable::Pending(table)) => table.help_with(budget, EXIT_BYTES_PER_WORK),
                 Some(crate::ets::ExitTable::Delete(table)) => self.table = Some(table),
                 Some(crate::ets::ExitTable::Transfer(heir, msg)) => {
                     if let Some(msg) = msg {
