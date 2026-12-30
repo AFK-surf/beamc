@@ -1503,7 +1503,7 @@ pub fn nodes(p: &mut Process, x: &[Eterm]) -> BifResult {
             let names = ["visible", "hidden", "connected", "this", "known"].map(a);
             let kinds = if arg.is_atom() { heap::make_list(p, &[arg]) } else { arg };
             let [.., this, known] = option_flags(p, kinds, names)?;
-            this != 0 || known != 0
+            this || known
         }
     };
     let nodes = if this {

@@ -1194,8 +1194,7 @@ pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
 const BIF_SPLICE_TUPLE: usize = 51;
 const BIF_FLOAT_PARSE: usize = 52;
 // Those of a [`Fold`] each.
-const BIF_OPTION_FLAGS: usize = 53;
-const BIF_OPTION_SWITCHES: usize = 54;
+const BIF_OPTION_NAMES: usize = 53;
 pub(crate) const BIF_FLOAT_OPTIONS: usize = 55;
 pub(crate) const BIF_SEARCH_OPTIONS: usize = 56;
 pub(crate) const BIF_PATTERNS: usize = 57;
@@ -1230,7 +1229,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
     BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE,
-    BIF_FLOAT_PARSE, BIF_OPTION_FLAGS, BIF_OPTION_SWITCHES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
+    BIF_FLOAT_PARSE, BIF_OPTION_NAMES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
@@ -1413,51 +1412,53 @@ pub(crate) fn read_then_act<S: Fold>(
     act(p, known).map_err(|BadArg| Exc::badarg())
 }
 
-/// See [`option_flags`]: how many options there were, and the place of the last of each name.
-struct Flags<const N: usize> {
-    options: usize,
-    last: [usize; N],
+/// Which of the names given to [`option_flags`] or [`option_switches`] hold, a bit for each.
+struct Named(u32);
+
+impl Fold for Named {
+    const ID: usize = BIF_OPTION_NAMES;
 }
 
-impl<const N: usize> Fold for Flags<N> {
-    const ID: usize = BIF_OPTION_FLAGS;
-}
-
-/// Where in the list `options` each of `names` stands last, counted from 1; 0 if it does not. `badarg`
-/// for any other option or an improper list.
-#[inline]
-pub(crate) fn option_flags<const N: usize>(p: &mut Process, options: Eterm, names: [Eterm; N]) -> Result<[usize; N], Exc> {
-    if options.is_nil() {
-        return Ok([0; N]);
+impl Named {
+    /// The same for each of the `N`, of which there is room for no more than there are bits.
+    fn each<const N: usize>(&self) -> [bool; N] {
+        const { assert!(N <= u32::BITS as usize) };
+        std::array::from_fn(|i| self.0 >> i & 1 != 0)
     }
-    let flags = fold_options(p, options, Flags { options: 0, last: [0; N] }, |flags, option, _| {
+
+    fn set(&mut self, i: usize, holds: bool) {
+        self.0 = self.0 & !(1 << i) | u32::from(holds) << i;
+    }
+}
+
+/// Whether the list `options` has each of `names`. `badarg` for any other option or an improper list.
+#[inline]
+pub(crate) fn option_flags<const N: usize>(p: &mut Process, options: Eterm, names: [Eterm; N]) -> Result<[bool; N], Exc> {
+    if options.is_nil() {
+        return Ok([false; N]);
+    }
+    let given = fold_options(p, options, Named(0), |given, option, _| {
         let i = names.iter().position(|&name| name == option).ok_or_else(Exc::badarg)?;
-        flags.options += 1;
-        flags.last[i] = flags.options;
+        given.set(i, true);
         Ok(())
     })?;
-    Ok(flags.last)
-}
-
-struct Switches<const N: usize>([bool; N]);
-
-impl<const N: usize> Fold for Switches<N> {
-    const ID: usize = BIF_OPTION_SWITCHES;
+    Ok(given.each())
 }
 
 /// What the list `options` of `{Name, Bool}` says for each of `names`, given with what holds without
 /// it; the last one counts. `badarg` for any other option or an improper list.
 pub(crate) fn option_switches<const N: usize>(p: &mut Process, options: Eterm, names: [(Eterm, bool); N]) -> Result<[bool; N], Exc> {
-    let first = Switches(names.map(|(_, holds)| holds));
-    let set = fold_options(p, options, first, |set, option, _| {
+    let mut first = Named(0);
+    names.iter().enumerate().for_each(|(i, &(_, holds))| first.set(i, holds));
+    let said = fold_options(p, options, first, |said, option, _| {
         let &[key, value] = (if option.is_tuple() { option.tuple_elems() } else { &[] }) else {
             return Err(Exc::badarg());
         };
         let i = names.iter().position(|&(name, _)| name == key).ok_or_else(Exc::badarg)?;
-        set.0[i] = bool_arg(value)?;
+        said.set(i, bool_arg(value)?);
         Ok(())
     })?;
-    Ok(set.0)
+    Ok(said.each())
 }
 
 fn b_length(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -3261,7 +3262,7 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn optional_priority(p: &mut Process, args: &[Eterm], index: usize) -> Result<bool, Exc> {
     let options = args.get(index).copied().unwrap_or(Eterm::NIL);
     let [priority] = option_flags(p, options, [crate::atom!("priority")])?;
-    Ok(priority != 0)
+    Ok(priority)
 }
 fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_pid() && !a[0].is_local_port() {
@@ -3290,7 +3291,7 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     let options = a.get(1).copied().unwrap_or(Eterm::NIL);
     let [flush, info] = option_flags(p, options, [crate::atom!("flush"), crate::atom!("info")])?;
     let outcome = scheduler::demonitor_checked(p, a[0]);
-    if flush != 0 && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
+    if flush && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         let mut passed = 0;
@@ -3309,7 +3310,7 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         p.mbox.reset();
         crate::scope::pass_wide(passed);
     }
-    Ok(Eterm::from_bool(info == 0 || outcome != scheduler::DemonitorOutcome::NotFound))
+    Ok(Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound))
 }
 
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {
@@ -3519,7 +3520,7 @@ fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
         options,
         [crate::atom!("priority"), crate::atom!("nosuspend"), crate::atom!("noconnect")],
     )?;
-    let sent = scheduler::send_with(Some(p), a[0], a[1], prio != 0, nosuspend != 0, noconnect == 0)
+    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend, !noconnect)
         .map_err(|_| Exc::badarg())?;
     Ok(match (a.len(), sent) {
         (3, scheduler::Sent::Yes) => Eterm::OK,

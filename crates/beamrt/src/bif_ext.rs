@@ -1385,10 +1385,10 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
         let [safe, used] = crate::bif::option_flags(p, options, [crate::atom!("safe"), crate::atom!("used")])?;
         // A failed decode drops its detached arena without affecting the process heap.
         EtfDecode {
-            job: etf::DecodeJob::new(safe != 0),
+            job: etf::DecodeJob::new(safe),
             frag: heap::HeapFrag::new(),
             packed: Vec::new(),
-            used: used != 0,
+            used,
         }
     };
     let data = if let Some(bytes) = binary::as_bytes(x[0]) {
