@@ -90,9 +90,13 @@ pub fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
     Ok(d.areas)
 }
 
+pub(super) fn find_pure(out: &CompiledProgram) -> Option<usize> {
+    find(out, PURE_LITERALS_SYMBOL)
+}
+
 /// Decode both literal areas (their relocations unchecked).
 pub(super) fn decode_areas(out: &CompiledProgram) -> Result<Decoded, CompileError> {
-    let pure = match find(out, PURE_LITERALS_SYMBOL) {
+    let pure = match find_pure(out) {
         Some(i) => i,
         None => return Err(verr("missing literal area")),
     };
@@ -167,13 +171,21 @@ fn relro_relocs_ok(out: &CompiledProgram, hb: usize, packed: bool) -> bool {
     let want = if packed { 2 } else { 1 };
     let mut ok = r.len() == want && rd64(&out.relro, hb) == Some(0);
     if ok {
-        ok = reloc_is(&r[0], hb, PURE_LITERALS_SYMBOL);
+        ok = is_pure_reloc(&r[0], hb);
     }
     if ok && packed {
         ok = rd64(&out.relro, hb + STORAGE_BASE) == Some(0)
-            && reloc_is(&r[1], hb + STORAGE_BASE, LITERAL_STORAGE_SYMBOL);
+            && is_storage_reloc(&r[1], hb + STORAGE_BASE);
     }
     ok
+}
+
+pub(super) fn is_pure_reloc(r: &super::super::Relocation, at: usize) -> bool {
+    reloc_is(r, at, PURE_LITERALS_SYMBOL)
+}
+
+pub(super) fn is_storage_reloc(r: &super::super::Relocation, at: usize) -> bool {
+    reloc_is(r, at, LITERAL_STORAGE_SYMBOL)
 }
 
 pub(super) fn reloc_is(r: &super::super::Relocation, at: usize, symbol: &str) -> bool {
@@ -516,7 +528,7 @@ pub(super) fn check(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(),
     c.place.resize(n, NOWHERE);
     let mut seen = Vec::new();
     seen.resize(n, false);
-    let pure = match find(out, PURE_LITERALS_SYMBOL) {
+    let pure = match find_pure(out) {
         Some(pi) => out.symbols[pi].offset,
         None => return Err(verr("missing literal area")),
     };

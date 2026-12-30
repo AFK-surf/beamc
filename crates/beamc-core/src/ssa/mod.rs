@@ -1254,12 +1254,12 @@ pub(crate) const TERM_ARM_CASE0: u32 = 4;
 /// else; Switch cases `0..cases.len()`, default. Callers consume whichever fields they need with
 /// zero intermediate allocation.
 macro_rules! ssa_match_term_succs {
-    ($t:expr, |$target:ident, $args:ident, $arm:ident| $emit:expr) => {
+    ($t:expr, |$target:ident, $args:ident $(, $arm:ident)?| $emit:expr) => {
         match $t {
             $crate::ssa::SsaTerm::Jump { target, args } => {
                 let $target = *target;
                 let $args = args;
-                let $arm: u32 = $crate::ssa::TERM_ARM_JUMP;
+                $(let $arm: u32 = $crate::ssa::TERM_ARM_JUMP;)?
                 $emit;
             }
             $crate::ssa::SsaTerm::Branch {
@@ -1272,13 +1272,13 @@ macro_rules! ssa_match_term_succs {
                 {
                     let $target = *then_bb;
                     let $args = then_args;
-                    let $arm: u32 = $crate::ssa::TERM_ARM_THEN;
+                    $(let $arm: u32 = $crate::ssa::TERM_ARM_THEN;)?
                     $emit;
                 }
                 {
                     let $target = *else_bb;
                     let $args = else_args;
-                    let $arm: u32 = $crate::ssa::TERM_ARM_ELSE;
+                    $(let $arm: u32 = $crate::ssa::TERM_ARM_ELSE;)?
                     $emit;
                 }
             }
@@ -1292,14 +1292,14 @@ macro_rules! ssa_match_term_succs {
                 while k < cases.len() {
                     let $target = cases[k].target;
                     let $args = &cases[k].args;
-                    let $arm: u32 = $crate::ssa::TERM_ARM_CASE0 + k as u32;
+                    $(let $arm: u32 = $crate::ssa::TERM_ARM_CASE0 + k as u32;)?
                     $emit;
                     k += 1;
                 }
                 {
                     let $target = *default;
                     let $args = default_args;
-                    let $arm: u32 = $crate::ssa::TERM_ARM_DEFAULT;
+                    $(let $arm: u32 = $crate::ssa::TERM_ARM_DEFAULT;)?
                     $emit;
                 }
             }
@@ -1371,15 +1371,15 @@ pub(crate) use ssa_check_entry_header_body;
 /// Shared entry-parameter range and type check (caller supplies type equality predicate).
 macro_rules! ssa_check_entry_param_types_body {
     ($f:expr, $type_ok:expr) => {{
-        let params = &$f.blocks[0].params;
         let mut res = $crate::ssa::ENTRY_OK;
         let mut k = 0;
-        while k < params.len() {
+        while k < $f.blocks[0].params.len() {
             if res == $crate::ssa::ENTRY_OK {
-                let v = params[k].0 as usize;
+                let param = $f.blocks[0].params[k];
+                let v = param.0 as usize;
                 if v >= $f.val_types.len() {
                     res = $crate::ssa::ENTRY_PARAM_RANGE;
-                } else if !$type_ok($f, params[k], $f.param_types[k]) {
+                } else if !$type_ok($f, param, $f.param_types[k]) {
                     res = $crate::ssa::ENTRY_PARAM_TYPE;
                 }
             }
@@ -1424,6 +1424,10 @@ fn entry_param_type_ok(f: &SsaFunction, v: ValId, want: ValType) -> bool {
     same_val_type(f.val_types[v.0 as usize], want)
 }
 
+fn check_entry_param_types(f: &SsaFunction) -> u8 {
+    ssa_check_entry_param_types_body!(f, entry_param_type_ok)
+}
+
 /// Shared basic entry-block check: non-empty blocks, entry parameter count matches
 /// `param_types`, and every entry parameter is in `val_types` with the declared type.
 pub(crate) fn check_entry_structure(f: &SsaFunction) -> u8 {
@@ -1431,7 +1435,7 @@ pub(crate) fn check_entry_structure(f: &SsaFunction) -> u8 {
     if header != ENTRY_OK {
         return header;
     }
-    ssa_check_entry_param_types_body!(f, entry_param_type_ok)
+    check_entry_param_types(f)
 }
 
 /// Direct call (`CallDirect`) and closure-target (`MakeFun`) references of one instruction,
@@ -1491,6 +1495,27 @@ pub(crate) fn term_direct_callee(t: &SsaTerm) -> Option<u32> {
     }
 }
 
+fn push_if_some(target: Option<u32>, out: &mut Vec<u32>) {
+    if let Some(id) = target {
+        out.push(id);
+    }
+}
+
+fn append_block_func_refs(
+    blk: &SsaBlock,
+    callees: &mut Vec<u32>,
+    make_funs: &mut Vec<u32>,
+) {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        let (direct, made) = instr_func_refs(&blk.instrs[i]);
+        push_if_some(direct, callees);
+        push_if_some(made, make_funs);
+        i += 1;
+    }
+    push_if_some(term_direct_callee(&blk.term), callees);
+}
+
 /// Direct call targets (`CallDirect` / `TailCallDirect`) and `MakeFun` targets of one function,
 /// in block and instruction order (preserving duplicates and out-of-range ids).
 pub(crate) fn function_func_refs(
@@ -1500,21 +1525,7 @@ pub(crate) fn function_func_refs(
 ) {
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            let (direct, made) = instr_func_refs(&blk.instrs[i]);
-            if let Some(c) = direct {
-                callees.push(c);
-            }
-            if let Some(m) = made {
-                make_funs.push(m);
-            }
-            i += 1;
-        }
-        if let Some(c) = term_direct_callee(&blk.term) {
-            callees.push(c);
-        }
+        append_block_func_refs(&f.blocks[b], callees, make_funs);
         b += 1;
     }
 }

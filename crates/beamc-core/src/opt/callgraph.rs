@@ -4,6 +4,14 @@ use super::util::{BitSet, Stack};
 use crate::ssa::{self, PrimOp, SsaFunction, SsaInstr, SsaProgram};
 use alloc::vec::Vec;
 
+fn push_if_in_range(target: Option<u32>, nf: usize, out: &mut Vec<u32>) {
+    if let Some(id) = target {
+        if (id as usize) < nf {
+            out.push(id);
+        }
+    }
+}
+
 /// Extract in-range `MakeFun` targets and direct call edges (`CallDirect` / `TailCallDirect`)
 /// of one function in a single pass, filtering to `< nf` in place.
 pub fn scan_function_refs(f: &SsaFunction, nf: usize) -> (Vec<u32>, Vec<u32>) {
@@ -15,23 +23,11 @@ pub fn scan_function_refs(f: &SsaFunction, nf: usize) -> (Vec<u32>, Vec<u32>) {
         let mut i = 0;
         while i < blk.instrs.len() {
             let (direct, fun_ref) = ssa::instr_func_refs(&blk.instrs[i]);
-            if let Some(m) = fun_ref {
-                if (m as usize) < nf {
-                    made.push(m);
-                }
-            }
-            if let Some(c) = direct {
-                if (c as usize) < nf {
-                    callees.push(c);
-                }
-            }
+            push_if_in_range(fun_ref, nf, &mut made);
+            push_if_in_range(direct, nf, &mut callees);
             i += 1;
         }
-        if let Some(c) = ssa::term_direct_callee(&blk.term) {
-            if (c as usize) < nf {
-                callees.push(c);
-            }
-        }
+        push_if_in_range(ssa::term_direct_callee(&blk.term), nf, &mut callees);
         b += 1;
     }
     (made, callees)
@@ -116,25 +112,20 @@ fn function_callees(f: &SsaFunction, nf: usize) -> Vec<u32> {
     let mut cs = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            let (direct, _) = ssa::instr_func_refs(&blk.instrs[i]);
-            if let Some(c) = direct {
-                if (c as usize) < nf {
-                    cs.push(c);
-                }
-            }
-            i += 1;
-        }
-        if let Some(c) = ssa::term_direct_callee(&blk.term) {
-            if (c as usize) < nf {
-                cs.push(c);
-            }
-        }
+        append_block_callees(&f.blocks[b], nf, &mut cs);
         b += 1;
     }
     cs
+}
+
+fn append_block_callees(blk: &crate::ssa::SsaBlock, nf: usize, out: &mut Vec<u32>) {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        let (direct, _) = ssa::instr_func_refs(&blk.instrs[i]);
+        push_if_in_range(direct, nf, out);
+        i += 1;
+    }
+    push_if_in_range(ssa::term_direct_callee(&blk.term), nf, out);
 }
 
 /// Read-only view of a dense `0..node_count()` directed call graph for Aeneas-clean
