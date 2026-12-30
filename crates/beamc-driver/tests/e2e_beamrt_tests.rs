@@ -1454,7 +1454,18 @@ fn cli_exe(dir: &TempDir, module: &str) -> (u64, Vec<String>) {
 
 fn cli_exe_env(dir: &TempDir, module: &str, envs: &[(&str, &str)]) -> (u64, Vec<String>) {
     let exe = dir.join(module);
+    cli_link(&exe, module, &[]);
+    let size = std::fs::metadata(&exe).unwrap().len();
+    let lines = lines(&run_exe(&exe, envs))
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    (size, lines)
+}
+
+fn cli_link(exe: &Path, module: &str, flags: &[&str]) {
     let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(flags)
         .args([
             "--emit",
             "exe",
@@ -1464,7 +1475,7 @@ fn cli_exe_env(dir: &TempDir, module: &str, envs: &[(&str, &str)]) -> (u64, Vec<
         ])
         .arg(libbeamrt())
         .arg("-o")
-        .arg(&exe)
+        .arg(exe)
         .arg(e2e_fixture(&format!("{module}.beam")))
         .output()
         .unwrap();
@@ -1473,12 +1484,31 @@ fn cli_exe_env(dir: &TempDir, module: &str, envs: &[(&str, &str)]) -> (u64, Vec<
         "beamc failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let size = std::fs::metadata(&exe).unwrap().len();
-    let lines = lines(&run_exe(&exe, envs))
-        .into_iter()
+}
+
+/// The functions of `beamrt` in the executable of one fixture, by their mangled names.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn linked_runtime_functions(dir: &TempDir, module: &str) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    // `--keep-symbols` would keep all of the runtime as well: this link is as every other, but
+    // for the flags that strip.
+    let cc = dir.join("cc");
+    let script = "#!/bin/sh\nfor arg do\n  shift\n  case $arg in\n    -Wl,--strip-all | -Wl,-S,-x) ;;\n    *) set -- \"$@\" \"$arg\" ;;\n  esac\ndone\nexec cc \"$@\"\n";
+    std::fs::write(&cc, script).unwrap();
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let exe = dir.join(format!("{module}-symbols"));
+    cli_link(&exe, module, &["--linker", cc.to_str().unwrap()]);
+    let output = Command::new("nm").arg(&exe).output().expect("nm");
+    assert!(output.status.success(), "{}: {output:?}", exe.display());
+    let table = String::from_utf8(output.stdout).unwrap();
+    let names: Vec<String> = table
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|name| name.contains("6beamrt"))
         .map(str::to_string)
         .collect();
-    (size, lines)
+    assert!(names.len() > 100, "{} is stripped", exe.display());
+    names
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1519,7 +1549,7 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     let dir = TempDir::new("e2e-bif-families");
     // `re` named statically, as an apply target, or made at run time by an atom source:
     // the family is linked and every call works.
-    let (with_re, out) = cli_exe(&dir, "e2e_family_re_static");
+    let (_, out) = cli_exe(&dir, "e2e_family_re_static");
     assert_eq!(out, ["{match,[[{1,1}],[{4,1}]]}"]);
     let (_, out) = cli_exe(&dir, "e2e_family_re_apply");
     assert_eq!(out, ["{match,[{1,1}]}"]);
@@ -1542,8 +1572,8 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
         &[("E2E_FAMILY_NIF_PATH", nif.to_str().unwrap())],
     );
     assert_eq!(out, ["ok", "re", "{match,[{1,1}]}", "nif_families_ok"]);
-    // A program that can never name `re` leaves the regex engines out of the executable.
-    let (without_re, out) = cli_exe(&dir, "e2e_family_none");
+    // A program that can never name `re` leaves the regex engine out of the executable.
+    let (without_any, out) = cli_exe(&dir, "e2e_family_none");
     assert_eq!(out, ["hello"]);
     assert!(
         !beamrt::bif::registered()
@@ -1551,10 +1581,17 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
             .any(|bif| bif.module == "re"),
         "default E2E runtime must not unify in the all-bif-families feature"
     );
-    assert!(
-        with_re > without_re + 1_000_000,
-        "re family not dropped: {with_re} vs {without_re} bytes"
-    );
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let engine = |module: &str| {
+            let mut names = linked_runtime_functions(&dir, module);
+            // All that compiles or searches goes on in steps. A scope can drop patterns without it.
+            names.retain(|name| name.contains("6beamrt2re") && name.contains("5go_on"));
+            names
+        };
+        assert!(!engine("e2e_family_re_static").is_empty());
+        assert_eq!(engine("e2e_family_none"), [""; 0]);
+    }
     let (with_ets, out) = cli_exe(&dir, "e2e_family_ets_static");
     assert_eq!(out, ["ets_ok"]);
     let (with_file, out) = cli_exe(&dir, "e2e_family_file_apply");
@@ -1580,8 +1617,8 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     assert_eq!(out, ["load_failed"]);
     for (family, with) in [("ets", with_ets), ("prim_file", with_file)] {
         assert!(
-            with > without_re + 64_000,
-            "{family} family not dropped: {with} vs {without_re} bytes"
+            with > without_any + 64_000,
+            "{family} family not dropped: {with} vs {without_any} bytes"
         );
     }
     #[cfg(target_os = "linux")]

@@ -25,7 +25,7 @@ use crate::nif::builtin::MagicRef;
 use crate::nif::heap::{self as nh, Heap as NHeap};
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::scope;
-use crate::process::{vec_bytes, Process};
+use crate::process::Process;
 use crate::term::Eterm;
 use beamc_core::abi;
 use std::borrow::Cow;
@@ -2173,11 +2173,6 @@ pub(crate) struct Chardata {
 }
 
 impl Chardata {
-    /// Bytes it holds besides itself.
-    pub(crate) fn held(&self) -> usize {
-        vec_bytes(&self.tails)
-    }
-
     fn new(input: Eterm, encoding: Enc, rules: Rules) -> Result<Self, Exc> {
         if !(input.is_binary() || input.is_cons() || input.is_nil()) {
             return Err(Exc::badarg());

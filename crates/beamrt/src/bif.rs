@@ -891,15 +891,12 @@ pub(crate) const BIF_BIGNUM_PARSE: usize = 36;
 pub(crate) const BIF_RE_RUN: usize = 37;
 pub(crate) const BIF_RE_REPLACE: usize = 38;
 pub(crate) const BIF_RE_SPLIT: usize = 39;
-pub(crate) const BIF_RE_SINGLE: usize = 40;
-pub(crate) const BIF_RE_FANCY: usize = 41;
 pub(crate) const BIF_RE_COMPILE: usize = 42;
 pub(crate) const BIF_SYSTEM_CHECK: usize = 43;
 pub(crate) const BIF_WALL_TIME: usize = 44;
 pub(crate) const BIF_GROUP_LEADER: usize = 45;
 pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
 pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
-pub(crate) const BIF_RE_STEPS: usize = 48;
 pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
 pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
 
@@ -915,8 +912,8 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_BINARY_COPY, BIF_IOLIST_SIZE, BIF_BITLIST, BIF_COMMON_AFFIX,
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
-    BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
-    BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA, BIF_RE_STEPS,
+    BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
+    BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
     BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT,
 ];
 
@@ -4234,7 +4231,7 @@ macro_rules! bif_family {
     };
 }
 
-// The regex engines are linked into an executable only when its program can call `re`.
+// The regex engine is linked into an executable only when its program can call `re`.
 bif_family!("beamrt_bif_family_re", RE_FAMILY, "re", None;
     "compile"/1 => any crate::re::compile,
     "compile"/2 => any crate::re::compile,

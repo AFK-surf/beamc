@@ -691,17 +691,6 @@ impl Trap {
     }
 }
 
-/// What a BIF keeps between two slices. Its scope is charged for it.
-pub trait Suspended: std::any::Any + Send {
-    /// Bytes the state holds besides itself and what is on the process's heap.
-    fn held(&self) -> usize { 0 }
-}
-
-/// Bytes of a list's items.
-pub(crate) fn vec_bytes<T>(list: &Vec<T>) -> usize {
-    list.capacity() * size_of::<T>()
-}
-
 impl Process {
     /// Saves the continuation of a BIF that traps. At most one BIF continuation is in flight
     /// per process: a pending one here is a runtime defect and stops the instance. Neither

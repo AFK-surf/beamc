@@ -233,7 +233,9 @@ mod tests {
             options.push(capture);
         }
         let options = h.list(&options);
-        let _ = crate::re::run(h.process(), &[subject, pattern, options]);
+        while matches!(crate::re::run(h.process(), &[subject, pattern, options]), Err(e) if e.is_trap()) {
+            h.yield_now();
+        }
     }
 
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {

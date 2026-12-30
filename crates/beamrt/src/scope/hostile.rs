@@ -522,8 +522,8 @@ fn no_scope_makes_what_it_was_not_given() {
             assert_eq!(named(h, "erlang:monitor_node/2", &[atom(node), Eterm::TRUE]), None);
 
             // A pattern whose compilation takes longer than a turn.
-            let long = h.binary(&vec![b'a'; (1 << 13) + 1]);
-            assert_eq!(named(h, "re:compile/1", &[long]).filter(|answer| answer.tuple_elems()[0] == atom("ok")), None);
+            let long = h.binary(&vec![b'a'; 1 << 17]);
+            assert!(named(h, "re:compile/1", &[long]).is_some_and(|answer| answer.tuple_elems()[0] == atom("ok")));
         });
         let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
         assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");

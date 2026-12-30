@@ -510,6 +510,19 @@ even after a second attempt that asks for an address at the bound, the instance 
 memory exhaustion, with the line
 `beamrt: fatal: a process stack was mapped at <address>, below the lowest address compiled code supports (<bound>)`.
 
+## `re`: what a search from an offset sees before it
+
+With `unicode` and an `offset` above zero, PCRE2 checks the subject, and looks at it, from `max_lookbehind` characters before the offset only: what is before that is the start of the subject for `\b`, `\B` and lookbehind (`check_subject` in `pcre2_match.c`). `max_lookbehind` is the longest single lookbehind of the pattern, at least 1 with `\b` or `\B`; one within another does not add to it. So a lookbehind with `\b`, `\B` or another lookbehind in it can see too little.
+
+**Known difference:** beamrt always sees the whole subject, as OTP does without `unicode`:
+
+| Call | OTP 29.1.2 | beamrt |
+|---|---|---|
+| `re:run("aaa", "(?<!\\Ba)", [unicode, {offset, 2}])` | `{match,[{2,0}]}` | `nomatch` |
+| `re:run("Ac11", "(?<=(?>(\\B\|c))?)", [unicode, {offset, 2}])` | `{match,[{2,0},{1,1}]}` | `{match,[{2,0},{2,0}]}` |
+
+In OTP, too, both calls answer as in beamrt without `unicode`, or if `(?:(?<=zzzz)y)?`, which matches nothing here, is added to the pattern.
+
 ## Exit signals of ports
 
 A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`), and so is what a port says when its program ends: `{exit_status, N}`, then `eof` (`e2e_port_eof.erl`).

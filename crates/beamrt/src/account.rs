@@ -440,19 +440,6 @@ pub(crate) fn charge(account: Option<&Account>, delta: i64) {
     }
 }
 
-// The regex cache still uses this weight for eviction.
-pub(crate) struct Held(usize);
-
-impl Held {
-    pub(crate) fn new(bytes: usize) -> Self {
-        Self(bytes)
-    }
-
-    pub(crate) fn bytes(&self) -> usize {
-        self.0
-    }
-}
-
 /// A process was made, with `bytes` outside its heap.
 #[inline]
 pub(crate) fn process_new(bytes: usize) {
