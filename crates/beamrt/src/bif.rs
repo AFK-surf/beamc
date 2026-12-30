@@ -1195,6 +1195,7 @@ const BIF_SPLICE_TUPLE: usize = 51;
 const BIF_FLOAT_PARSE: usize = 52;
 // Those of a [`Fold`] each.
 const BIF_OPTION_NAMES: usize = 53;
+const BIF_FLUSH: usize = 54;
 pub(crate) const BIF_FLOAT_OPTIONS: usize = 55;
 pub(crate) const BIF_SEARCH_OPTIONS: usize = 56;
 pub(crate) const BIF_PATTERNS: usize = 57;
@@ -1229,7 +1230,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
     BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE,
-    BIF_FLOAT_PARSE, BIF_OPTION_NAMES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
+    BIF_FLOAT_PARSE, BIF_OPTION_NAMES, BIF_FLUSH, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
@@ -3283,34 +3284,51 @@ fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(scheduler::monitor(p, a[1]))
 }
-/// `erlang:demonitor/1,2`. With `info` the answer is whether the monitor was still there.
+/// A `demonitor` that has only the messages left to go through; so far there was no `'DOWN'`.
+struct Flushing {
+    answer: Eterm,
+}
+
+/// `erlang:demonitor/1,2`. With `info` the answer is whether the monitor was still there. The monitor
+/// goes in the first turn; with `flush`, the messages are gone through in as many as that takes. How
+/// far that is, the cursors of the mailbox know, which what comes meanwhile does not move.
 fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_ref() || term::node_of(a[0]) != term::local_node() {
+    let monitor = a[0];
+    if !monitor.is_ref() || term::node_of(monitor) != term::local_node() {
         return Err(Exc::badarg());
     }
-    let options = a.get(1).copied().unwrap_or(Eterm::NIL);
-    let [flush, info] = option_flags(p, options, [crate::atom!("flush"), crate::atom!("info")])?;
-    let outcome = scheduler::demonitor_checked(p, a[0]);
-    if flush && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
-        // Drop a pending DOWN for this monitor.
-        let rid = a[0].word(0);
-        let mut passed = 0;
-        while let Some(m) = p.mbox.peek() {
-            if m.is_tuple()
-                && m.tuple_elems().len() == 5
-                && m.tuple_elems()[1].is_local_ref()
-                && m.tuple_elems()[1].word(0) == rid
-            {
-                scheduler::recv_remove(p);
-                break;
+    let flushing = match take_trap::<Flushing>(p, BIF_FLUSH) {
+        Some(flushing) => *flushing,
+        None => {
+            let options = a.get(1).copied().unwrap_or(Eterm::NIL);
+            let [flush, info] = option_flags(p, options, [crate::atom!("flush"), crate::atom!("info")])?;
+            let outcome = scheduler::demonitor_checked(p, monitor);
+            let answer = Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound);
+            if !flush || outcome == scheduler::DemonitorOutcome::RemovedLivePort || !monitor.is_local_ref() {
+                return Ok(answer);
             }
-            p.mbox.advance();
-            passed += 1;
+            Flushing { answer }
         }
-        p.mbox.reset();
-        crate::scope::pass_wide(passed);
+    };
+    // Drop a pending DOWN for this monitor.
+    let rid = monitor.word(0);
+    let mut steps = 0;
+    while let Some(m) = p.mbox.peek() {
+        if m.is_tuple()
+            && m.tuple_elems().len() == 5
+            && m.tuple_elems()[1].is_local_ref()
+            && m.tuple_elems()[1].word(0) == rid
+        {
+            scheduler::recv_remove(p);
+            break;
+        }
+        p.mbox.advance();
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_FLUSH, flushing));
+        }
     }
-    Ok(Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound))
+    p.mbox.reset();
+    Ok(flushing.answer)
 }
 
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {

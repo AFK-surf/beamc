@@ -1328,6 +1328,73 @@ fn texts(h: &mut Proc, parts: &[(&str, usize)]) -> [Eterm; 2] {
     [heap::make_charlist(h.process(), &text), h.binary(text.as_bytes())]
 }
 
+/// `demonitor` with `flush` goes through all messages, of which there may be any number: it gives up the
+/// turn between them, and what it answers is what it found when it began.
+#[test]
+fn a_long_mailbox_is_flushed_in_turns() {
+    let outcome = ends(512 * MB, |h| {
+        let small = Eterm::small;
+        let put = |h: &mut Proc, message: Eterm, priority: bool| h.process().mbox.push(heap::OwnedTerm::copy_of(message), priority);
+        let down = |h: &mut Proc, monitor: Eterm| {
+            let me = h.pid();
+            h.tuple(&[atom("DOWN"), monitor, atom("process"), me, atom("noproc")])
+        };
+        let options = h.list(&[atom("flush"), atom("info")]);
+        let me = h.pid();
+        // A process that is there until the end, monitored: there is no message for it.
+        let other = crate::scheduler::spawn_rust(
+            |by| {
+                by.receive_any(None);
+            },
+            Default::default(),
+            None,
+        );
+        for lane in [false, true] {
+            for i in 0..LARGE as i64 {
+                put(h, small(i), lane);
+            }
+        }
+        let monitored = |h: &mut Proc, target: Eterm| named(h, "erlang:monitor/2", &[atom("process"), target]).expect("a monitor");
+        let monitor = monitored(h, other);
+        let (answer, turns) = in_turns(h, "erlang:demonitor/2", &[monitor, options], 1000);
+        assert!(answer == Ok(Eterm::TRUE) && turns > 6, "{answer:?} in {turns} turns");
+        assert_eq!(h.process().mbox.len(), 2 * LARGE);
+
+        // Of one that is gone, the message is the last but one of either lane.
+        let gone = monitored(h, me);
+        named(h, "erlang:demonitor/1", &[gone]).expect("is gone");
+        for (lane, least) in [(false, 6), (true, 2)] {
+            let message = down(h, gone);
+            put(h, message, lane);
+            put(h, atom("ok"), lane);
+            let (answer, turns) = in_turns(h, "erlang:demonitor/2", &[gone, options], 1000);
+            assert!(answer == Ok(Eterm::FALSE) && turns > least, "{answer:?} in {turns} turns");
+        }
+        assert_eq!(h.process().mbox.len(), 2 * LARGE + 2);
+
+        // What comes between two turns: of a message in each lane, the first that is met is taken.
+        h.process().ctx.reds_left = 1;
+        assert!(bif::call_entry(h.process(), builtin("erlang:demonitor/2"), &[gone, options]).is_err_and(|e| e.is_trap()));
+        let message = down(h, gone);
+        put(h, message, false);
+        put(h, message, true);
+        let (answer, turns) = in_turns(h, "erlang:demonitor/2", &[gone, options], 1000);
+        assert!(answer == Ok(Eterm::FALSE) && turns > 2, "{answer:?} in {turns} turns");
+        assert_eq!((h.process().mbox.prio_len(), h.process().mbox.len()), (LARGE + 1, 2 * LARGE + 3));
+        assert_eq!(in_turns(h, "erlang:demonitor/2", &[gone, options], 1000).0, Ok(Eterm::FALSE));
+
+        // All others are there, in their order.
+        for _ in [true, false] {
+            for i in (0..LARGE as i64).map(small).chain([atom("ok")]) {
+                assert_eq!(h.receive_any(Some(Duration::ZERO)), Some(i));
+            }
+        }
+        assert!(h.process().mbox.is_empty());
+        named(h, "erlang:send/2", &[other, Eterm::OK]).expect("is sent");
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// Options and digits, of which there may be any number, are gone through in turns, and none is lost
 /// between them: neither the first, nor the last.
 #[test]
