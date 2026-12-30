@@ -14,6 +14,7 @@ mod otp29;
 use beamc_core::abi;
 use beamc_core::beam::etf::{decode_etf, EtfNode};
 use beamc_core::beam::inflate::zlib_decompress;
+use beamc_core::encode::verify::inflate::inflate_zlib;
 use beamc_core::beam::opcodes::{self, OPCODES};
 use beamc_core::beam::{decode_module, BeamArg, BeamInstr, BeamModule, BeamProgram};
 use beamc_core::ssa::{
@@ -348,14 +349,75 @@ fn inflate_stored_fixed_dynamic_blocks() {
         let z = std::fs::read(local_fixture(file)).unwrap();
         let out = zlib_decompress(&z, len).unwrap_or_else(|e| panic!("{file}: {e:?}"));
         assert_eq!(out, plain[..len], "{file}");
-        // Wrong declared size, corrupted checksum and truncation are all rejected.
-        assert!(zlib_decompress(&z, len - 1).is_err());
+        // Verify-side bounded interface agrees on exact length and accepts larger max_out.
+        assert_eq!(inflate_zlib(&z, len).as_deref(), Some(&plain[..len]), "{file}");
+        assert_eq!(inflate_zlib(&z, len + 64).as_deref(), Some(&plain[..len]), "{file}");
+        // BEAM LitT interface requires exact length: larger declared size is rejected.
+        let bigger_err = zlib_decompress(&z, len + 1).unwrap_err();
+        assert_eq!(bigger_err.stage, "beam_inflate", "{file}");
+        // Wrong declared size, corrupted checksum, truncation, and trailing bytes are rejected.
+        assert_eq!(zlib_decompress(&z, len - 1).unwrap_err().stage, "beam_inflate");
+        assert_eq!(inflate_zlib(&z, len - 1), None);
         let mut bad = z.clone();
         let n = bad.len();
         bad[n - 1] ^= 1;
-        assert!(zlib_decompress(&bad, len).is_err());
-        assert!(zlib_decompress(&z[..z.len() / 2], len).is_err());
+        assert_eq!(zlib_decompress(&bad, len).unwrap_err().stage, "beam_inflate");
+        assert_eq!(inflate_zlib(&bad, len), None);
+        assert_eq!(zlib_decompress(&z[..z.len() / 2], len).unwrap_err().stage, "beam_inflate");
+        assert_eq!(inflate_zlib(&z[..z.len() / 2], len), None);
+        // Trailing bytes after Adler-32: BEAM keeps accepting them; Verify rejects them.
+        let mut trailing = z.clone();
+        trailing.push(0);
+        assert_eq!(zlib_decompress(&trailing, len).unwrap(), plain[..len], "{file}");
+        assert_eq!(inflate_zlib(&trailing, len), None, "{file}");
     }
+}
+
+#[test]
+fn inflate_protocol_contracts_and_real_litt_fixture() {
+    // Empty zlib stream: fixed empty block + Adler-32(b"") = 1.
+    let empty_z = [0x78u8, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+    assert_eq!(zlib_decompress(&empty_z, 0).unwrap(), b"");
+    assert_eq!(inflate_zlib(&empty_z, 0).as_deref(), Some(&[][..]));
+    assert_eq!(inflate_zlib(&empty_z, 16).as_deref(), Some(&[][..]));
+    assert_eq!(zlib_decompress(&empty_z, 1).unwrap_err().stage, "beam_inflate");
+
+    // RFC 1950 header rejections (short, bad CM, CINFO > 7, bad FCHECK, FDICT preset dict).
+    let bad_headers: [&[u8]; 5] = [
+        &[0x78, 0x9c, 0x03, 0x00, 0x00],
+        &[0x79, 0x9b, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+        &[0x88, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+        &[0x78, 0x9d, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+        &[0x78, 0xbb, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+    ];
+    for bad in bad_headers {
+        assert_eq!(inflate_zlib(bad, 64), None);
+        assert_eq!(zlib_decompress(bad, 0).unwrap_err().stage, "beam_inflate");
+    }
+
+    // Real OTP compressed LitT chunk from features_zlib.beam.
+    let beam = std::fs::read(local_fixture("features_zlib.beam")).unwrap();
+    let pos = beam.windows(4).position(|w| w == b"LitT").unwrap();
+    let chunk_len = u32::from_be_bytes(beam[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    let payload = &beam[pos + 8..pos + 8 + chunk_len];
+    let expected_len = u32::from_be_bytes(payload[0..4].try_into().unwrap()) as usize;
+    let stream = &payload[4..];
+    assert!(expected_len > 0);
+    let via_beam = zlib_decompress(stream, expected_len).unwrap();
+    let via_verify = inflate_zlib(stream, expected_len).unwrap();
+    assert_eq!(via_beam, via_verify);
+    assert_eq!(inflate_zlib(stream, expected_len + 32).as_deref(), Some(via_beam.as_slice()));
+    assert_eq!(zlib_decompress(stream, expected_len + 1).unwrap_err().stage, "beam_inflate");
+    assert_eq!(zlib_decompress(stream, expected_len - 1).unwrap_err().stage, "beam_inflate");
+    assert_eq!(inflate_zlib(stream, expected_len - 1), None);
+    // Trailing byte after Adler-32 in LitT: BEAM remains compatible; Verify rejects it.
+    let mut with_trailing = payload.to_vec();
+    with_trailing.push(0);
+    assert_eq!(zlib_decompress(&with_trailing[4..], expected_len).unwrap(), via_beam);
+    assert_eq!(inflate_zlib(&with_trailing[4..], expected_len), None);
+    let orig = decode_module(&beam).unwrap();
+    let with_pad = decode_module(&replace_chunk(&beam, b"LitT", Some(&with_trailing))).unwrap();
+    assert_eq!(with_pad.literals, orig.literals);
 }
 
 #[test]

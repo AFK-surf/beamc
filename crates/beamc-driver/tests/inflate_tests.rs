@@ -3,9 +3,12 @@
 //! malformed input: truncation, bit flips, a wrong Adler-32, trailing bytes, an output bound
 //! smaller than the data. It must never panic.
 
+use beamc_core::beam::decode_module;
+use beamc_core::beam::inflate::zlib_decompress;
 use beamc_core::encode::verify::inflate::inflate_zlib;
 use flate2::{write::ZlibEncoder, Compression};
 use std::io::Write;
+use std::path::Path;
 
 struct Rng(u64);
 impl Rng {
@@ -55,10 +58,76 @@ fn round_trips_every_level() {
         for level in 0..=9 {
             let z = zlib(&data, level);
             assert_eq!(inflate_zlib(&z, data.len()).as_deref(), Some(&data[..]), "level {level}, {} bytes", data.len());
+            assert_eq!(inflate_zlib(&z, data.len() + 17).as_deref(), Some(&data[..]), "slack bound level {level}");
+            assert_eq!(zlib_decompress(&z, data.len()).as_deref(), Ok(&data[..]), "beam level {level}, {} bytes", data.len());
+            assert_eq!(
+                zlib_decompress(&z, data.len() + 1).unwrap_err().stage,
+                "beam_inflate",
+                "beam exact-len not enforced at level {level}"
+            );
             if !data.is_empty() {
                 assert_eq!(inflate_zlib(&z, data.len() - 1), None, "output bound not enforced");
+                assert_eq!(zlib_decompress(&z, data.len() - 1).unwrap_err().stage, "beam_inflate");
             }
         }
+    }
+}
+
+#[test]
+fn compat_differences_between_verify_and_beam_interfaces() {
+    // 1. CINFO window bound: RLE run of 'a' only needs distance 1, so CINFO=0 (256-byte window)
+    //    is accepted by both interfaces.
+    let mut small_dist = zlib(&vec![b'a'; 300], 6);
+    small_dist[0] = 0x08;
+    small_dist[1] = 0x1d;
+    assert_eq!(inflate_zlib(&small_dist, 300).as_deref(), Some(&vec![b'a'; 300][..]));
+    assert_eq!(zlib_decompress(&small_dist, 300).unwrap(), vec![b'a'; 300]);
+
+    // Repeating a 300-byte pseudo-random block emits a back-reference at distance 300 (> 256,
+    // <= 32768). Rewriting the header to CINFO=0 must fail closed in Verify (`inflate_zlib`),
+    // while BEAM (`zlib_decompress`) preserves the 32 KiB DEFLATE window contract.
+    let mut rng = Rng(0x55aa_1234_9988_7766);
+    let block: Vec<u8> = (0..300).map(|_| rng.next() as u8).collect();
+    let plain = [&block[..], &block[..]].concat();
+    let mut big_dist = zlib(&plain, 6);
+    assert_eq!(inflate_zlib(&big_dist, plain.len()).as_deref(), Some(&plain[..]));
+    assert_eq!(zlib_decompress(&big_dist, plain.len()).unwrap(), plain);
+    big_dist[0] = 0x08;
+    big_dist[1] = 0x1d;
+    assert_eq!(inflate_zlib(&big_dist, plain.len()), None);
+    assert_eq!(zlib_decompress(&big_dist, plain.len()).unwrap(), plain);
+
+    // 2. Trailing bytes after Adler-32: Verify rejects them; BEAM accepts them when output length
+    //    matches `expected_len`.
+    let mut with_trailing = zlib(&plain, 6);
+    with_trailing.extend_from_slice(&[0xde, 0xad]);
+    assert_eq!(inflate_zlib(&with_trailing, plain.len()), None);
+    assert_eq!(zlib_decompress(&with_trailing, plain.len()).unwrap(), plain);
+    assert_eq!(zlib_decompress(&with_trailing, plain.len() + 1).unwrap_err().stage, "beam_inflate");
+}
+
+#[test]
+fn real_beam_compressed_litt_fixtures_agree() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixtures = [
+        manifest.join("tests/e2e_fixtures/e2e_bs_ensure_at_least.beam"),
+        manifest.join("tests/e2e_fixtures/e2e_cmp_thunk.beam"),
+    ];
+    for path in fixtures {
+        let beam = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let pos = beam.windows(4).position(|w| w == b"LitT").expect("LitT chunk");
+        let chunk_len = u32::from_be_bytes(beam[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let payload = &beam[pos + 8..pos + 8 + chunk_len];
+        let expected_len = u32::from_be_bytes(payload[0..4].try_into().unwrap()) as usize;
+        assert!(expected_len > 0, "{}: expected compressed LitT", path.display());
+        let stream = &payload[4..];
+        let a = zlib_decompress(stream, expected_len).unwrap();
+        let b = inflate_zlib(stream, expected_len).unwrap();
+        assert_eq!(a, b, "{}", path.display());
+        assert_eq!(inflate_zlib(stream, expected_len + 128).as_deref(), Some(a.as_slice()));
+        assert_eq!(zlib_decompress(stream, expected_len + 1).unwrap_err().stage, "beam_inflate");
+        let m = decode_module(&beam).unwrap();
+        assert!(!m.literals.is_empty(), "{}", path.display());
     }
 }
 

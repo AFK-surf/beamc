@@ -1,6 +1,7 @@
-//! Bounded zlib (RFC 1950) / DEFLATE (RFC 1951) decoder for `verify_object_tables` (V1.7d):
-//! the driver compresses some object tables (`obj_stackmap`, `obj_pcln`, `obj_literals`,
-//! `obj_startup`), and the checker decodes the final section bytes itself.
+//! Bounded zlib (RFC 1950) / DEFLATE (RFC 1951) decoder for `verify_object_tables` (V1.7d)
+//! and BEAM `LitT` (`beam::inflate`): the driver compresses some object tables (`obj_stackmap`,
+//! `obj_pcln`, `obj_literals`, `obj_startup`), and the checker decodes the final section bytes
+//! itself independently of the driver's compressor.
 //!
 //! Fail-closed and bounded: any malformed input, an output longer than `max_out`, trailing
 //! bytes or a wrong Adler-32 is `None`. Every loop is bounded by the input length, the output
@@ -67,7 +68,7 @@ fn build(lengths: &[u8], kind: u8) -> Option<Huffman> {
     let mut max = 0;
     let mut len = 1;
     while len < 16 && ok {
-        left = left * 2 - i32::from(count[len]);
+        left = left * 2 - count[len] as i32;
         if left < 0 {
             ok = false;
         }
@@ -116,7 +117,7 @@ fn decode(input: &[u8], b: &mut Bits, h: &Huffman) -> Option<u16> {
     let mut found: Option<u16> = None;
     while len < 16 && found.is_none() && b.ok {
         code = code | get_bits(input, b, 1) as i32;
-        let count = i32::from(h.count[len]);
+        let count = h.count[len] as i32;
         if code - count < first {
             let at = (index + (code - first)) as usize;
             if at < h.symbol.len() {
@@ -272,7 +273,9 @@ fn dynamic_tables(input: &[u8], b: &mut Bits) -> Option<(Huffman, Huffman)> {
 }
 
 /// Fill `lengths` with run-length coded code lengths; false on a malformed run.
-fn read_lengths(input: &[u8], b: &mut Bits, lencode: &Huffman, lengths: &mut [u8]) -> bool {
+// `&mut Vec` rather than `&mut [u8]`: Aeneas `-loops-to-rec` (used by the `beam` slice)
+// rejects index-assignment loops on a mutably borrowed slice parameter.
+fn read_lengths(input: &[u8], b: &mut Bits, lencode: &Huffman, lengths: &mut Vec<u8>) -> bool {
     let mut at = 0;
     let mut ok = true;
     while at < lengths.len() && ok {
@@ -382,9 +385,17 @@ pub(super) fn adler32(data: &[u8]) -> u32 {
     (s << 16) | a
 }
 
-/// A complete zlib stream: header (deflate, no preset dictionary), data, Adler-32 trailer, and
-/// nothing after it. The output must be at most `max_out` bytes.
-pub fn inflate_zlib(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
+/// Decode one complete zlib stream (header, DEFLATE body, Adler-32 trailer) with at most
+/// `max_out` output bytes. Returns `(output, consumed_bytes)`.
+///
+/// When `enforce_cinfo_window` is `true`, back-reference distances are bounded by the header's
+/// `CINFO` window (`1 << (CINFO + 8)`); when `false`, they are bounded by the RFC 1951 maximum
+/// DEFLATE window (`32768`).
+pub(crate) fn inflate_zlib_prefix(
+    input: &[u8],
+    max_out: usize,
+    enforce_cinfo_window: bool,
+) -> Option<(Vec<u8>, usize)> {
     if input.len() < 6 {
         return None;
     }
@@ -393,8 +404,13 @@ pub fn inflate_zlib(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
     if cmf & 0x0f != 8 || cmf >> 4 > 7 || (cmf * 256 + flg) % 31 != 0 || flg & 0x20 != 0 {
         return None;
     }
-    let (out, end) = inflate_raw(input, 2, max_out, 1usize << ((cmf >> 4) + 8))?;
-    if end + 4 != input.len() {
+    let window = if enforce_cinfo_window {
+        1usize << ((cmf >> 4) + 8)
+    } else {
+        32_768
+    };
+    let (out, end) = inflate_raw(input, 2, max_out, window)?;
+    if end + 4 > input.len() {
         return None;
     }
     let want = (u32::from(input[end]) << 24)
@@ -402,6 +418,17 @@ pub fn inflate_zlib(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
         | (u32::from(input[end + 2]) << 8)
         | u32::from(input[end + 3]);
     if want == adler32(&out) {
+        Some((out, end + 4))
+    } else {
+        None
+    }
+}
+
+/// A complete zlib stream: header (deflate, no preset dictionary), data, Adler-32 trailer, and
+/// nothing after it. The output must be at most `max_out` bytes.
+pub fn inflate_zlib(input: &[u8], max_out: usize) -> Option<Vec<u8>> {
+    let (out, consumed) = inflate_zlib_prefix(input, max_out, true)?;
+    if consumed == input.len() {
         Some(out)
     } else {
         None
