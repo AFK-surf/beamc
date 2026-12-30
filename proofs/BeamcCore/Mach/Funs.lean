@@ -35258,64 +35258,67 @@ def mach.hot_path.select_map_primitive
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
   Result ((core.result.Result Bool BeamcCore.Opt.CompileError) × mach.Sel)
   := do
-  match op with
-  | ssa.PrimOp.TypeTest _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsRecordAccessible _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Cmp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.HasMapFields =>
-    mach.flatmap.select s ssa.PrimOp.HasMapFields dsts args fail1
-  | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.MapGetElements =>
-    mach.flatmap.select s ssa.PrimOp.MapGetElements dsts args fail1
-  | ssa.PrimOp.MapPutAssoc =>
-    mach.flatmap.select_put s ssa.PrimOp.MapPutAssoc dsts args fail1
-  | ssa.PrimOp.MapPutExact =>
-    mach.flatmap.select_put s ssa.PrimOp.MapPutExact dsts args fail1
-  | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetException => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatBox => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IntBitOp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Bif _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGet _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
+  if s.no_tables
+  then ok (core.result.Result.Ok false, s)
+  else
+    match op with
+    | ssa.PrimOp.TypeTest _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Cmp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.HasMapFields =>
+      mach.flatmap.select s ssa.PrimOp.HasMapFields dsts args fail1
+    | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.MapGetElements =>
+      mach.flatmap.select s ssa.PrimOp.MapGetElements dsts args fail1
+    | ssa.PrimOp.MapPutAssoc =>
+      mach.flatmap.select_put s ssa.PrimOp.MapPutAssoc dsts args fail1
+    | ssa.PrimOp.MapPutExact =>
+      mach.flatmap.select_put s ssa.PrimOp.MapPutExact dsts args fail1
+    | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetException => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatBox => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IntBitOp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Bif _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGet _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
 
 /-- [beamc_core::abi_names::term_layout::LOCAL_FUN_ENTRY]
     Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
@@ -69358,7 +69361,26 @@ def mach.hot_path.sel_prim_branch
     let b1 ←
       ssa.PrimOp.Insts.CoreCmpPartialEqPrimOp.eq op ssa.PrimOp.HasMapFields
     if b1
-    then mach.flatmap.select_branch s args fail1 yes no next
+    then
+      if s.no_tables
+      then
+        let b2 ← mach.hot_path.can_inline_heap_bs_bool op args
+        if b2
+        then mach.hot_path.sel_heap_bs_branch s op args fail1 yes no next
+        else
+          let (r, s1) ← mach.store_xargs s args
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let i := Slice.len args
+            let nargs ← mach.hot_path.prim_nargs s1 op i fail1
+            mach.sel_prim_branch_staged s1 op nargs yes no
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r1, s1)
+      else mach.flatmap.select_branch s args fail1 yes no next
     else
       let b2 ← mach.hot_path.can_inline_heap_bs_bool op args
       if b2

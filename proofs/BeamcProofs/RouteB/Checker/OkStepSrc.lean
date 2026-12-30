@@ -190,7 +190,7 @@ theorem ValSem.grow (g : SrcGrowW a a') {f : BeamcCore.Opt.ssa.SsaFunction}
         exact ⟨b, hb, by rw [BeamcProofs.SsaSym.denoteFails_prefix V g.absPre il']; exact hd⟩
       · rw [same] at e
         rw [BeamcProofs.SsaSym.denote_prefix V g.absPre i il']
-        exact hnf e
+        exact (hnf e).imp_right fun ⟨ht, hw, h⟩ => ⟨ht, hw, by rwa [same]⟩
     · cases hv
   typed := typed
   denoteTyped := dty
@@ -582,12 +582,16 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     -- (`pair_barrier_ok`, P1) and the exception check's decision keep `Ok`.
     (u1 : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
       TakenExc f px ps w ins s3 ar2 ar' ps' w' t →
+      Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF)
+    (u1p : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
+      TakenPrimBo f px ps w ins s3 ar2 ar' ps' w' t →
       Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF) :
     Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
-  rcases tk with tk | tk
-  case inr => exact u1 blk ins s3 ar2 hb hk tk
+  rcases tk with tk | tk | tk
+  case inr.inl => exact u1 blk ins s3 ar2 hb hk tk
+  case inr.inr => exact u1p blk ins s3 ar2 hb hk tk
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, -, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨pre2, wfup⟩ := jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)

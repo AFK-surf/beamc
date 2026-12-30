@@ -189,7 +189,7 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
     (fun p hp => ⟨kept p hp, fun _ _ _ _ => rfl⟩) litsLive
     vw opf rfl rfl rfl hp' Pend
     (fun y w hy hw => ⟨(List.getElem?_eq_some_iff.mp (pendVal y hy).choose_spec).1, pinStart y w hy hw⟩)
-    pendVal (fun _ _ => rfl)
+    (fun y hy => .inl (pendVal y hy)) (fun _ _ => rfl)
 
 /-- At the path start (epoch 0, point 0) the prophecy `memAtOf` passes the start's check, and there
 is no earlier epoch to agree on. -/

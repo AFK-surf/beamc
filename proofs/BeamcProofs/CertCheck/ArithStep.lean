@@ -255,6 +255,11 @@ theorem arith_ins_any {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   case effectExit d' x =>
     obtain ⟨m, fn, xs, hcb⟩ := recipe_effectExit hrc
     rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases hcb
+  case effectExits ds x =>
+    exfalso
+    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases o <;>
+      simp only [recipe, extRecipe, baseRecipe] at hrc <;>
+      (repeat' split at hrc) <;> simp_all
   case effect ds =>
     exfalso
     rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases o <;>
@@ -392,7 +397,9 @@ theorem arith_lands (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.c
       SrcRet X.runtime X.code X.entry (arithIns op d l r) σ σ' ∧ ProcKeep σ σ' ∧
       σ'.frame.regs (slot X.entry d) = some v := by
   refine ⟨_, BeamcProofs.Top.resumeStep_next hs, ⟨rfl, rfl, fun h => ?_, fun d' hd => ?_,
-    safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs), fun _ _ _ h => by cases op <;> cases h⟩,
+    safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs),
+    fun _ _ _ h => (by cases op <;> cases h),
+    fun _ _ _ h => (by cases op <;> cases h)⟩,
     ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_⟩
   · rw [arithIns_dests] at h
     cases h

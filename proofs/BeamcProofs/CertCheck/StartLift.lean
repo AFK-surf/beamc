@@ -109,7 +109,8 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
     (hc : BeamcProofs.CertCheck.CutWalk.CohAtE Zn R lits (ar, st) E ρ φ) (fa : Facts ar)
     (sh : StartShape ar st lits) (pf : PendFree ps lits (ar, st))
     (pendVal : ∀ y, Pend ps y →
-      ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
+      (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
+        ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j))
     (pwAll : ∀ y (k : U32), Pend ps y → ar.nodes.val[y]? = some (.Val k) → ∃ w, pw k.val = some w)
     (hma : ma.Opens 0 R.mem E.view) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
     (vw : E.view.Le hv)
@@ -118,16 +119,23 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
   obtain ⟨ba, bm, rb, lb, hco, opq, cv, lt, ll⟩ := hc
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   have refl : BeamcProofs.CertCheck.AddSound.Grows ar ar := ⟨List.prefix_refl _, id⟩
-  -- a pending result is a `Val` node
-  have pendW : ∀ y, Pend ps y → ∃ k, (wArena ar)[y]? = some (.Val k) := fun y hy => by
-    obtain ⟨k, hk⟩ := pendVal y hy
-    exact ⟨k, BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])⟩
+  -- a pending result is a `Val` or `Fresh` leaf node
+  have pendW : ∀ y, Pend ps y → (∃ k, (wArena ar)[y]? = some (.Val k)) ∨ ∃ j, (wArena ar)[y]? = some (.Fresh j) :=
+    fun y hy => by
+      rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])⟩
+      · exact .inr ⟨j, BeamcProofs.CertCheck.SegStep.wArena_plain hj (by simp [decodeLeaf])⟩
   have fvN : ∀ y, ¬ Pend ps y → startFv ps (pwAt ar pw) ρ y = ρ y := fun y hy => if_neg hy
   have hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → startFv ps (pwAt ar pw) ρ i = ρ i := by
     intro i w hw hv0
-    refine fvN i fun hy => ?_
-    obtain ⟨k, hk⟩ := pendW i hy
-    rw [hk] at hw; cases hw; simp [isValueNode] at hv0
+    by_cases hy : Pend ps i
+    · rcases pendW i hy with ⟨k, hk⟩ | ⟨j, hj⟩
+      · rw [hk] at hw; cases hw; simp [isValueNode] at hv0
+      · rcases pendVal i hy with ⟨k, hk⟩ | ⟨j', hj'⟩
+        · have := BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])
+          rw [hj] at this; cases this
+        · simp [startFv, hy, pwAt, hj']
+    · exact fvN i hy
   have np : ∀ x y w, RL (fun i => ¬ Pend ps i) ar x → Reaches (wArena ar) x y →
       (wArena ar)[y]? = some w → isValueNode w = true → ¬ Pend ps y := fun x y w h hy hw hv1 =>
     h ar refl no sm wf y hy (by rw [hw]; simpa using hv1)
@@ -167,8 +175,9 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
   case hub =>
     intro i w hw hu
     refine fvN i fun hy => ?_
-    obtain ⟨k, hk⟩ := pendW i hy
-    rw [hk] at hw; cases hw; simp [unbVal] at hu
+    rcases pendW i hy with ⟨k, hk⟩ | ⟨j, hj⟩
+    · rw [hk] at hw; cases hw; simp [unbVal] at hu
+    · rw [hj] at hw; cases hw; simp [unbVal] at hu
   case hval =>
     rintro i w hw hv1 ⟨hl, hn⟩
     rw [fvN i hn]
@@ -217,16 +226,21 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
     simp only at hx
     by_cases hpx : Pend ps x
     · rw [ite_eq_left hpx] at hx
-      obtain ⟨k, hk⟩ := pendW x hpx
-      refine ⟨by simpa [wArena] using (List.getElem?_eq_some_iff.mp hk).1, ?_⟩
-      show ρx (wArena ar) 0 (startEnvP E cm ma) ρ φ (startFv ps (pwAt ar pw) ρ) φ x = w
-      rw [ρx_new wf (Nat.zero_le _), hk]
-      show startFv ps (pwAt ar pw) ρ x = w
-      simp [startFv, hpx, hx]
+      rcases pendW x hpx with ⟨k, hk⟩ | ⟨j, hj⟩
+      · refine ⟨by simpa [wArena] using (List.getElem?_eq_some_iff.mp hk).1, ?_⟩
+        show ρx (wArena ar) 0 (startEnvP E cm ma) ρ φ (startFv ps (pwAt ar pw) ρ) φ x = w
+        rw [ρx_new wf (Nat.zero_le _), hk]
+        show startFv ps (pwAt ar pw) ρ x = w
+        simp [startFv, hpx, hx]
+      · rcases pendVal x hpx with ⟨k, hk⟩ | ⟨j', hj'⟩
+        · have := BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])
+          rw [hj] at this; cases this
+        · simp [pwAt, hj'] at hx
     · rw [ite_eq_right hpx] at hx; cases hx
-  · obtain ⟨k, hk⟩ := pendVal y hy
-    obtain ⟨w, hw⟩ := pwAll y k hy hk
-    exact ⟨k.val, w, ⟨k, hk, rfl⟩, hw, by
-      simp only; rw [ite_eq_left hy]; simp only [pwAt, hk]; exact hw⟩
+  · rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
+    · obtain ⟨w, hw⟩ := pwAll y k hy hk
+      exact .inr ⟨k.val, w, ⟨k, hk, rfl⟩, hw, by
+        simp only; rw [ite_eq_left hy]; simp only [pwAt, hk]; exact hw⟩
+    · exact .inl ⟨j, hj⟩
 
 end BeamcProofs.CertCheck.StartLift

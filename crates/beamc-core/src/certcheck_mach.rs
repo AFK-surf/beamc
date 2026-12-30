@@ -5651,10 +5651,10 @@ mod path_check {
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
         }
-        if let SsaInstr::Prim { dsts, op, fail, .. } = ins {
+        if let SsaInstr::Prim { dsts, op, args, fail } = ins {
             // An admitted primitive (`B_PRIM`): it defines its row's results (and may branch to
             // `fail` in `PRIM_BRANCH_ONLY` mode when `cret == 0` and `row.branch_only`).
-            if prim_defs_ok(dsts, op, fail.is_some()) {
+            if prim_defs_ok(dsts, op, args, fail.is_some()) && map_prim_args_ok(f, dsts, op, args) {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: *fail };
             }
         }
@@ -5679,30 +5679,69 @@ mod path_check {
         out
     }
 
-    /// Is `op` an admitted primitive that defines as many values as `dsts` names (and allows a
-    /// failure edge when `has_fail`)?
-    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp, has_fail: bool) -> bool {
+    /// Are all operands of a map primitive typed `ValType::Term` (and `HasMapFields`'s destination `Bool`)?
+    fn map_prim_args_ok(
+        f: &SsaFunction,
+        dsts: &[ValId],
+        op: &crate::ssa::PrimOp,
+        args: &[ValId],
+    ) -> bool {
+        let is_map = matches!(
+            op,
+            crate::ssa::PrimOp::HasMapFields
+                | crate::ssa::PrimOp::MapGetElements
+                | crate::ssa::PrimOp::MapPutAssoc
+                | crate::ssa::PrimOp::MapPutExact
+        );
+        let mut ok = true;
+        if is_map {
+            let mut i = 0;
+            while ok && i < args.len() {
+                let idx = args[i].0 as usize;
+                ok = idx < f.val_types.len() && f.val_types[idx] == crate::ssa::ValType::Term;
+                i += 1;
+            }
+            if ok && matches!(op, crate::ssa::PrimOp::HasMapFields) {
+                if dsts.len() == 1 {
+                    let didx = dsts[0].0 as usize;
+                    ok = didx < f.val_types.len()
+                        && f.val_types[didx] == crate::ssa::ValType::Bool;
+                } else {
+                    ok = false;
+                }
+            }
+        }
+        ok
+    }
+
+    /// Is `op` an admitted primitive that defines as many values as `dsts` names (checking map
+    /// arity and allowing a failure edge when `has_fail` only for `branch_only` rows)?
+    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp, args: &[ValId], has_fail: bool) -> bool {
         let (code, _) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
             Some(r) => {
-                if has_fail {
-                    if r.branch_only {
-                        dsts.len() == prim_result_count(r.result)
-                    } else {
-                        false
+                let fail_ok = if has_fail { r.branch_only } else { true };
+                if !fail_ok {
+                    return false;
+                }
+                match r.result {
+                    crate::mach_verify::linear::table::PrimResult::Query => {
+                        dsts.len() == 1
+                            && (!matches!(op, crate::ssa::PrimOp::HasMapFields) || !args.is_empty())
                     }
-                } else {
-                    dsts.len() == prim_result_count(r.result)
+                    crate::mach_verify::linear::table::PrimResult::XRegs(n) => {
+                        dsts.len() == n as usize
+                            && (!matches!(
+                                op,
+                                crate::ssa::PrimOp::MapPutAssoc | crate::ssa::PrimOp::MapPutExact
+                            ) || args.len() % 2 == 1)
+                    }
+                    crate::mach_verify::linear::table::PrimResult::XRegsTail => {
+                        args.len() >= 2 && dsts.len() == args.len() - 1
+                    }
                 }
             }
             None => false,
-        }
-    }
-
-    fn prim_result_count(r: crate::mach_verify::linear::table::PrimResult) -> usize {
-        match r {
-            crate::mach_verify::linear::table::PrimResult::Query => 1,
-            crate::mach_verify::linear::table::PrimResult::XRegs(n) => n as usize,
         }
     }
 
@@ -5921,7 +5960,7 @@ mod path_check {
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
             SsaInstr::Prim { dsts, op, args, fail } => {
-                if !prim_defs_ok(dsts, op, fail.is_some()) {
+                if !prim_defs_ok(dsts, op, args, fail.is_some()) {
                     return None;
                 }
                 match prim_query_key(op) {
@@ -9114,6 +9153,9 @@ mod path_check {
             return RowOut::Bad(CC_DECIDE);
         }
         if takes {
+            if !all_fresh(ar, &res[1..]) {
+                return RowOut::Bad(CC_SYNC);
+            }
             clear_defs(ps, defs);
             return RowOut::Left(handler, Vec::new());
         }

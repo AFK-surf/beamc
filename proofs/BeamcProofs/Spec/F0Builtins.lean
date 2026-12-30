@@ -689,6 +689,10 @@ per-opcode differential classes, linked from R-RT-ROW-DATA); a primitive outside
 convention is at `ADMITTED_PRIMS`. -/
 def primAdmitted : List Nat := [
   -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
+  8, -- PrimOp::HasMapFields (P3)
+  11, -- PrimOp::MapGetElements (P3)
+  12, -- PrimOp::MapPutAssoc (P3)
+  13, -- PrimOp::MapPutExact (P3)
   18, -- PrimOp::GetException (P2)
   22, -- PrimOp::ReRaise (P2)
 ]

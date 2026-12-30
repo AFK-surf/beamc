@@ -378,16 +378,16 @@ theorem walk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfm
 call, before the target path comes to its end. A row that fails inline (a fallible operation) is not one: its edge is
 taken at the target path's own branch, with no barrier. -/
 def RaiseEnd (f : BeamcCore.Opt.ssa.SsaFunction) (pc : BeamcCore.Opt.opt_verify.cut.PathCert) : Prop :=
-  ∃ (b arm fr : Std.U32) (sb : BeamcCore.Opt.ssa.SsaBlock) (d : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32)
-    (xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : BeamcCore.Opt.ssa.BlockId),
+  ∃ (b arm fr : Std.U32) (sb : BeamcCore.Opt.ssa.SsaBlock) (t : BeamcCore.Opt.ssa.BlockId),
     pc.f_blocks.val[pc.f_blocks.val.length - 1]? = some b ∧
     pc.f_arms.val[pc.f_blocks.val.length - 1]? = some arm ∧ f.blocks.val[b.val]? = some sb ∧
     opt_verify.cut.failure_row sb arm = ok fr ∧ fr ≠ ssa_sym.sym.NONE ∧
-    sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))
+    ((∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) ∨
+      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t))))
 
 theorem RaiseEnd.ne {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     (h : RaiseEnd f pc) : pc.f_blocks.val ≠ [] := by
-  obtain ⟨b, _, _, _, _, _, _, _, _, hb, -⟩ := h
+  obtain ⟨b, _, _, _, _, hb, -⟩ := h
   intro he
   rw [he] at hb
   simp at hb

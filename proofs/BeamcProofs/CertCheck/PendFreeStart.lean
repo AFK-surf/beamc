@@ -33,9 +33,10 @@ theorem resVal_start {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (nov : ar4.overflow = false) : BeamcProofs.CertCheck.ResVal.ResVal ps ar4 := by
   intro e he v hv
   rw [hbr] at he
-  rcases (PairedVal.paired_results_fresh hpr).2 e he v hv with ho | ⟨k, hk, -⟩
+  rcases (PairedVal.paired_results_fresh hpr).2 e he v hv with ho | ⟨k, hk, -⟩ | ⟨j, hj, -⟩
   · rw [nov] at ho; cases ho
-  · exact ⟨k, hk⟩
+  · exact .inl ⟨k, hk⟩
+  · exact .inr ⟨j, hj⟩
 
 /-- **`pendFree_start`** (`inv0`'s `pf0`): no node of the walk's start state nor literal reaches a
 pending paired result. -/
@@ -84,7 +85,8 @@ theorem valsVal_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx 
     (hy : ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (no : y.1.overflow = false)
     {step : Std.U32} {vals : alloc.vec.Vec Std.U32}
     (hv : vals.val = [] ∨ ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2 = vals) :
-    ∀ t ∈ vals.val, ∃ k, y.1.nodes.val[t.val]? = some (.Val k) := by
+    ∀ t ∈ vals.val, (∃ k, y.1.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ j, y.1.nodes.val[t.val]? = some (.Fresh j) := by
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inr hy)

@@ -207,7 +207,7 @@ theorem callFunRow_lands {a f : Nat} (row : CallFunRow X σ b k sb dst fn us vf 
     rw [h0, unwraps]
     simp only [run, invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
     rfl
-  refine ⟨_, _, hs, ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, by intro _ _ _; nofun⟩, ⟨by rw [hb]; rfl, c2, c3⟩, ?_, ?_, rfl, rfl, rfl⟩
+  refine ⟨_, _, hs, ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, by intro _ _ _; nofun, by intro _ _ _; nofun⟩, ⟨by rw [hb]; rfl, c2, c3⟩, ?_, ?_, rfl, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨v, rfl⟩

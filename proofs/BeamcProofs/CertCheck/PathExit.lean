@@ -163,6 +163,7 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
 its block's terminator, the lowered `t`. `arT` is the arena that terminator was read in, `arE` the walk's last. -/
 structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
     (px : BeamcCore.Opt.certfmt.PathExt) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psE : certcheck_mach.path_check.P)
     (fo : certcheck_mach.path_check.SrcOut) (Es : Env) (arT : BeamcCore.Opt.ssa_sym.sym.Arena) (σs σ1 : State World)
     (tr : BeamcProofs.Spec.Trace) (bu : Std.Usize) (sb : BeamcCore.Opt.ssa.SsaBlock) (t : FullSsa.Term) : Prop where
   envT : EnvTyped X.f Es
@@ -170,6 +171,9 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   names : X.SrcNames Es
   link : ValLinkV arE arE vn Es
   vin : VnIn arE vn
+  noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+    BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+    (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = []
   pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1
@@ -219,15 +223,15 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
     (hpx : pi.val < X.cert.paths.val.length)
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) :
-    ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE fo Es arT σs σ1 tr bu sb t := by
+    ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE psE fo Es arT σs σ1 tr bu sb t := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
-    hnames, ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+    hnames, ⟨link, vin⟩, hnd, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
     (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
-  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT⟩, finE, st1, er1, at1, pk1⟩ :=
+  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT, hpsE_env, hpsE_read⟩, finE, st1, er1, at1, pk1, hreadSub⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   obtain ⟨tr, st1, er1, pk1⟩ := sil.1.andThen st1 er1 pk1
@@ -255,8 +259,38 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have frS := src_sync_fr sy hwalk nb
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
+  have hps_eq : psE.env = z.2.1.env ∧ psE.readable = z.2.1.readable := by
+    have hpt : ps' = z.2.1 := by
+      cases fo with
+      | Bad e => exact absurd rfl (nb e)
+      | Edge t a => exact absurd rfl (nedge t a)
+      | Raise c r =>
+        obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+        exact h
+      | Exit ts =>
+        obtain ⟨_, _, -, -, -, -, -, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb nbif
+        exact h
+    exact ⟨hpsE_env.symm.trans (congrArg (·.env) hpt), hpsE_read.symm.trans (congrArg (·.readable) hpt)⟩
+  have hndE : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+      BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+      (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true := by
+    intro i u t v hu hv hd
+    have hi : i < arS.nodes.val.length := vin i _ hv
+    have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
+    have hd0 : BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v := by
+      obtain ⟨ht', hw', ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
+      · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [hpx'] at hu'
+        exact ⟨ht', hw', .inl ⟨u', Option.some.inj hu' ▸ List.getElem?_eq_getElem hi, hnl⟩⟩
+      · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [hpx'] at hk'
+        exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hi, hfn⟩⟩
+    exact absurd (by
+      have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+      rw [hpx'] at hu
+      exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi) ((hnd i t v hd0 hv).2 u)
   exact ⟨Es, arT, σ1, tr, bu, sb, t,
-    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := st1, er := er1, pk := pk1,
+    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := hndE, run := st1, er := er1, pk := pk1,
       fr := frT, fin := finE, block := hsb, nbif := nbif, md := at1.md, low := low,
       row := by rw [at1.md, at1.pc, hk]; exact row
       safe := at1.safe, stat := S, reach := reach1,
@@ -298,6 +332,9 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       (t : FullSsa.Term),
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       ValLinkV arE arE vn Es ∧ VnIn arE vn ∧
+      (∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+        BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true) ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
       Fr arT arE ∧ ArOK X.linked arE ∧
@@ -310,7 +347,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpx hwalk
   obtain ⟨arZ, ps, arm, w, ps', w', hterm, env1, wfZ⟩ := A.term
   have bd : (absArena arT).length < NONE := by have := (arOK_down A.fr A.fin).2.1; omega
-  exact ⟨Es, arT, σ1, tr, t, A.envT, A.lit, A.names, A.link, A.vin, A.run, A.er, A.pk, A.fr, A.fin,
+  exact ⟨Es, arT, σ1, tr, t, A.envT, A.lit, A.names, A.link, A.vin, A.noDead, A.run, A.er, A.pk, A.fr, A.fin,
     BeamcProofs.SsaSym.Ext.step_at A.row, A.safe,
     BeamcProofs.SsaSym.Ext.src_exit_rows X.runtime X.code X.names
       (A.stat.rows _ (List.getElem?_eq_some_iff.mp A.block).1) A.block A.low hterm env1 wfZ bd A.stat.pterm A.reach
@@ -319,10 +356,11 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
 /-- **The source at the raise of an accepted path.** Its terminator throws the class the code `cl` names, with the value
 the walk's reason node denotes and no stacktrace. -/
 theorem src_raise {X : CutCtx World} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
-    {px : BeamcCore.Opt.certfmt.PathExt} {arE arT : BeamcCore.Opt.ssa_sym.sym.Arena} {cl : Std.U64} {r : Std.U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {arE arT : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psE : certcheck_mach.path_check.P} {cl : Std.U64} {r : Std.U32}
     {Es : Env} {σs σ1 : State World} {tr : BeamcProofs.Spec.Trace} {bu : Std.Usize}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {t : FullSsa.Term}
-    (A : SrcAtEnd X vn px arE (.Raise cl r) Es arT σs σ1 tr bu sb t) {sigs : BeamcProofs.SsaSym.Sigs}
+    (A : SrcAtEnd X vn px arE psE (.Raise cl r) Es arT σs σ1 tr bu sb t) {sigs : BeamcProofs.SsaSym.Sigs}
     (wf : BeamcProofs.SsaSym.WfTyped sigs X.f) :
     ∃ (cls : ExcClass) (o : FullSsa.Operand) (x : FullVal),
       BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionClass cl = some cls ∧

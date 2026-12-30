@@ -160,6 +160,37 @@ def concat2 (r₁ r₂ : PrimOutcome World) : PrimOutcome World :=
   | .values .., other => other
   | other, _ => other
 
+private theorem find?_isNone_of_mapM_none {f : FullVal → Option FullVal} :
+    ∀ {xs : List FullVal}, xs.mapM f = none →
+      ∃ k, xs.find? (fun k => (f k).isNone) = some k
+  | [], h => by simp at h
+  | x :: xs, h => by
+    simp only [List.mapM_cons] at h
+    cases hfx : f x with
+    | none => exact ⟨x, by simp [List.find?_cons, hfx]⟩
+    | some v =>
+      rw [hfx] at h
+      cases hxs : xs.mapM f with
+      | some vs => simp [hxs] at h
+      | none =>
+        obtain ⟨k, hk⟩ := find?_isNone_of_mapM_none hxs
+        exact ⟨k, by simp [List.find?_cons, hfx, hk]⟩
+
+private theorem find?_isNone_of_mapM_some {f : FullVal → Option FullVal} :
+    ∀ {xs : List FullVal} {vs : List FullVal}, xs.mapM f = some vs →
+      xs.find? (fun k => (f k).isNone) = none
+  | [], _, _ => rfl
+  | x :: xs, vs, h => by
+    simp only [List.mapM_cons] at h
+    cases hfx : f x with
+    | none => simp [hfx] at h
+    | some v =>
+      rw [hfx] at h
+      cases hxs : xs.mapM f with
+      | none => simp [hxs] at h
+      | some ws =>
+        simp [List.find?_cons, hfx, find?_isNone_of_mapM_some hxs]
+
 theorem getMapElements_split (runtime : Runtime World) (caller : Nat) (process : Process World)
     (m : FullVal) (k₁ k₂ : List FullVal) :
     Prim.eval runtime caller process .getMapElements (m :: (k₁ ++ k₂)) =
@@ -168,7 +199,17 @@ theorem getMapElements_split (runtime : Runtime World) (caller : Nat) (process :
   cases m
   case map entries =>
     simp only [Prim.eval, evalIndependent, mapGetMany, List.mapM_append]
-    cases k₁.mapM (mapGet entries) <;> cases k₂.mapM (mapGet entries) <;> simp [concat2]
+    cases hk1 : k₁.mapM (mapGet entries) with
+    | some v1 =>
+      cases hk2 : k₂.mapM (mapGet entries) with
+      | some v2 => simp [concat2]
+      | none =>
+        simp [concat2, List.find?_append, find?_isNone_of_mapM_some hk1]
+        obtain ⟨k, hk⟩ := find?_isNone_of_mapM_none hk2
+        simp [hk]
+    | none =>
+      obtain ⟨k, hk⟩ := find?_isNone_of_mapM_none hk1
+      cases hk2 : k₂.mapM (mapGet entries) <;> simp [concat2, List.find?_append, hk]
   all_goals simp [Prim.eval, evalIndependent, mapGetMany, concat2]
 
 /-! ### Reading a chained outcome -/
