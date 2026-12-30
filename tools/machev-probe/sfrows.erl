@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -465,6 +465,27 @@ bif_direct_rows16() ->
     FR = erlang:floor(id(3.7)),
     SZ = erlang:size(id({a, b})),
     {bif_direct_rows16, BN, AN, OR, XR, FL, TR, RD, CL, FR, SZ}.
+
+bif_direct_rows17() ->
+    EQ = erlang:'=='(id(1), id(1.0)),
+    NE = erlang:'/='(id(1), id(2)),
+    LT = erlang:'<'(id(1), id(2)),
+    LE = erlang:'=<'(id(1), id(1)),
+    GT = erlang:'>'(id(2), id(1)),
+    IB = erlang:is_binary(id(<<"ab">>)),
+    IBS = erlang:is_bitstring(id(<<1:5>>)),
+    IBL = erlang:is_boolean(id(true)),
+    IFL = erlang:is_float(id(1.5)),
+    IFN = erlang:is_function(id(ok)),
+    IIN = erlang:is_integer(id(42)),
+    ILI = erlang:is_list(id([1, 2])),
+    IMA = erlang:is_map(id(#{a => 1})),
+    INU = erlang:is_number(id(1.5)),
+    IPI = erlang:is_pid(self()),
+    IPO = erlang:is_port(id(ok)),
+    IRE = erlang:is_reference(erlang:make_ref()),
+    ITU = erlang:is_tuple(id({a, b})),
+    {bif_direct_rows17, EQ, NE, LT, LE, GT, IB, IBS, IBL, IFL, IFN, IIN, ILI, IMA, INU, IPI, IPO, IRE, ITU}.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

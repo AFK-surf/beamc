@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 104;
+pub const ADMITTED_COUNT: usize = 122;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -348,6 +348,43 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "floor", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "size", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Pure comparisons and type predicates (seventeenth batch; zero `set_trap`, never raise):
+    Admitted { module: "erlang", function: "==", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "/=", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "<", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "=<", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: ">", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_binary", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_bitstring", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_boolean", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_float", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_function", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_integer", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_list", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_map", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_number", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_pid", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_port", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_reference", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_tuple", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

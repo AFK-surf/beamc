@@ -8128,6 +8128,9 @@ mod tests {
                 ("float", 1) => vec![Eterm::small(3)],
                 ("trunc" | "round" | "ceil" | "floor", 1) => vec![Eterm::small(3)],
                 ("size", 1) => vec![Eterm::OK],
+                ("==" | "/=" | "<" | "=<" | ">", 2) => vec![Eterm::small(1), Eterm::small(2)],
+                ("is_binary" | "is_bitstring" | "is_boolean" | "is_float" | "is_function" | "is_integer"
+                    | "is_list" | "is_map" | "is_number" | "is_pid" | "is_port" | "is_reference" | "is_tuple", 1) => vec![Eterm::OK],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),

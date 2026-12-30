@@ -61,7 +61,14 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("maps", "is_key", 2), ("maps", "update", 3),
     ("erlang", "bnot", 1), ("erlang", "and", 2), ("erlang", "or", 2), ("erlang", "xor", 2),
     ("erlang", "float", 1), ("erlang", "trunc", 1), ("erlang", "round", 1),
-    ("erlang", "ceil", 1), ("erlang", "floor", 1), ("erlang", "size", 1)]
+    ("erlang", "ceil", 1), ("erlang", "floor", 1), ("erlang", "size", 1),
+    ("erlang", "==", 2), ("erlang", "/=", 2), ("erlang", "<", 2),
+    ("erlang", "=<", 2), ("erlang", ">", 2),
+    ("erlang", "is_binary", 1), ("erlang", "is_bitstring", 1), ("erlang", "is_boolean", 1),
+    ("erlang", "is_float", 1), ("erlang", "is_function", 1), ("erlang", "is_integer", 1),
+    ("erlang", "is_list", 1), ("erlang", "is_map", 1), ("erlang", "is_number", 1),
+    ("erlang", "is_pid", 1), ("erlang", "is_port", 1), ("erlang", "is_reference", 1),
+    ("erlang", "is_tuple", 1)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide

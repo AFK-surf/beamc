@@ -1829,7 +1829,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 104] = [
+    const COVERED: [&str; 122] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1934,6 +1934,24 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "erlang:ceil/1",
         "erlang:floor/1",
         "erlang:size/1",
+        "erlang:==/2",
+        "erlang:/=/2",
+        "erlang:</2",
+        "erlang:=</2",
+        "erlang:>/2",
+        "erlang:is_binary/1",
+        "erlang:is_bitstring/1",
+        "erlang:is_boolean/1",
+        "erlang:is_float/1",
+        "erlang:is_function/1",
+        "erlang:is_integer/1",
+        "erlang:is_list/1",
+        "erlang:is_map/1",
+        "erlang:is_number/1",
+        "erlang:is_pid/1",
+        "erlang:is_port/1",
+        "erlang:is_reference/1",
+        "erlang:is_tuple/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2174,6 +2192,24 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{floor_1_bad,true}",
             "{size_1,true}",
             "{size_1_bad,true}",
+            "{eq_2,true}",
+            "{ne_2,true}",
+            "{lt_2,true}",
+            "{le_2,true}",
+            "{gt_2,true}",
+            "{is_binary_1,true}",
+            "{is_bitstring_1,true}",
+            "{is_boolean_1,true}",
+            "{is_float_1,true}",
+            "{is_function_1,true}",
+            "{is_integer_1,true}",
+            "{is_list_1,true}",
+            "{is_map_1,true}",
+            "{is_number_1,true}",
+            "{is_pid_1,true}",
+            "{is_port_1,true}",
+            "{is_reference_1,true}",
+            "{is_tuple_1,true}",
             "{ets_match_2,true}",
             "{ets_match_2_bad,true}",
             "{ets_select_2,true}",

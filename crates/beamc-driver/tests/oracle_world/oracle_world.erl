@@ -164,6 +164,24 @@ s({erlang, round}, [X]) -> R = erlang:round(X), id(R);
 s({erlang, ceil}, [X]) -> R = erlang:ceil(X), id(R);
 s({erlang, floor}, [X]) -> R = erlang:floor(X), id(R);
 s({erlang, size}, [X]) -> R = erlang:size(X), id(R);
+s({erlang, '=='}, [X, Y]) -> R = erlang:'=='(X, Y), id(R);
+s({erlang, '/='}, [X, Y]) -> R = erlang:'/='(X, Y), id(R);
+s({erlang, '<'}, [X, Y]) -> R = erlang:'<'(X, Y), id(R);
+s({erlang, '=<'}, [X, Y]) -> R = erlang:'=<'(X, Y), id(R);
+s({erlang, '>'}, [X, Y]) -> R = erlang:'>'(X, Y), id(R);
+s({erlang, is_binary}, [X]) -> R = erlang:is_binary(X), id(R);
+s({erlang, is_bitstring}, [X]) -> R = erlang:is_bitstring(X), id(R);
+s({erlang, is_boolean}, [X]) -> R = erlang:is_boolean(X), id(R);
+s({erlang, is_float}, [X]) -> R = erlang:is_float(X), id(R);
+s({erlang, is_function}, [X]) -> R = erlang:is_function(X), id(R);
+s({erlang, is_integer}, [X]) -> R = erlang:is_integer(X), id(R);
+s({erlang, is_list}, [X]) -> R = erlang:is_list(X), id(R);
+s({erlang, is_map}, [X]) -> R = erlang:is_map(X), id(R);
+s({erlang, is_number}, [X]) -> R = erlang:is_number(X), id(R);
+s({erlang, is_pid}, [X]) -> R = erlang:is_pid(X), id(R);
+s({erlang, is_port}, [X]) -> R = erlang:is_port(X), id(R);
+s({erlang, is_reference}, [X]) -> R = erlang:is_reference(X), id(R);
+s({erlang, is_tuple}, [X]) -> R = erlang:is_tuple(X), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -270,6 +288,24 @@ t({erlang, round}, [X]) -> erlang:round(X);
 t({erlang, ceil}, [X]) -> erlang:ceil(X);
 t({erlang, floor}, [X]) -> erlang:floor(X);
 t({erlang, size}, [X]) -> erlang:size(X);
+t({erlang, '=='}, [X, Y]) -> erlang:'=='(X, Y);
+t({erlang, '/='}, [X, Y]) -> erlang:'/='(X, Y);
+t({erlang, '<'}, [X, Y]) -> erlang:'<'(X, Y);
+t({erlang, '=<'}, [X, Y]) -> erlang:'=<'(X, Y);
+t({erlang, '>'}, [X, Y]) -> erlang:'>'(X, Y);
+t({erlang, is_binary}, [X]) -> erlang:is_binary(X);
+t({erlang, is_bitstring}, [X]) -> erlang:is_bitstring(X);
+t({erlang, is_boolean}, [X]) -> erlang:is_boolean(X);
+t({erlang, is_float}, [X]) -> erlang:is_float(X);
+t({erlang, is_function}, [X]) -> erlang:is_function(X);
+t({erlang, is_integer}, [X]) -> erlang:is_integer(X);
+t({erlang, is_list}, [X]) -> erlang:is_list(X);
+t({erlang, is_map}, [X]) -> erlang:is_map(X);
+t({erlang, is_number}, [X]) -> erlang:is_number(X);
+t({erlang, is_pid}, [X]) -> erlang:is_pid(X);
+t({erlang, is_port}, [X]) -> erlang:is_port(X);
+t({erlang, is_reference}, [X]) -> erlang:is_reference(X);
+t({erlang, is_tuple}, [X]) -> erlang:is_tuple(X);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1093,7 +1129,25 @@ batch14_cases() ->
     bifs("erlang:round/1", {erlang, round}, [{pos, [3.7]}, {neg, [-3.7]}, {int, [5]}, {bad, [ok]}]),
     bifs("erlang:ceil/1", {erlang, ceil}, [{pos, [3.2]}, {neg, [-3.2]}, {int, [5]}, {bad, [ok]}]),
     bifs("erlang:floor/1", {erlang, floor}, [{pos, [3.7]}, {neg, [-3.7]}, {int, [5]}, {bad, [ok]}]),
-    bifs("erlang:size/1", {erlang, size}, [{tuple, [{a, b}]}, {bin, [<<"abc">>]}, {bad, [ok]}]).
+    bifs("erlang:size/1", {erlang, size}, [{tuple, [{a, b}]}, {bin, [<<"abc">>]}, {bad, [ok]}]),
+    bifs("erlang:==/2", {erlang, '=='}, [{eq, [1, 1.0]}, {ne, [1, 2]}]),
+    bifs("erlang:/=/2", {erlang, '/='}, [{eq, [1, 1.0]}, {ne, [1, 2]}]),
+    bifs("erlang:</2", {erlang, '<'}, [{lt, [1, 2]}, {ge, [2, 1]}]),
+    bifs("erlang:=</2", {erlang, '=<'}, [{eq, [1, 1.0]}, {gt, [2, 1]}]),
+    bifs("erlang:>/2", {erlang, '>'}, [{gt, [2, 1]}, {le, [1, 2]}]),
+    bifs("erlang:is_binary/1", {erlang, is_binary}, [{yes, [<<"ab">>]}, {no, [<<1:5>>]}]),
+    bifs("erlang:is_bitstring/1", {erlang, is_bitstring}, [{yes, [<<1:5>>]}, {no, [ok]}]),
+    bifs("erlang:is_boolean/1", {erlang, is_boolean}, [{yes, [true]}, {no, [ok]}]),
+    bifs("erlang:is_float/1", {erlang, is_float}, [{yes, [1.5]}, {no, [1]}]),
+    bifs("erlang:is_function/1", {erlang, is_function}, [{yes, [fun erlang:node/0]}, {no, [ok]}]),
+    bifs("erlang:is_integer/1", {erlang, is_integer}, [{yes, [42]}, {no, [1.5]}]),
+    bifs("erlang:is_list/1", {erlang, is_list}, [{yes, [[1, 2]]}, {no, [ok]}]),
+    bifs("erlang:is_map/1", {erlang, is_map}, [{yes, [#{a => 1}]}, {no, [ok]}]),
+    bifs("erlang:is_number/1", {erlang, is_number}, [{yes, [1.5]}, {no, [ok]}]),
+    bifs("erlang:is_pid/1", {erlang, is_pid}, [{yes, [self()]}, {no, [ok]}]),
+    bifs("erlang:is_port/1", {erlang, is_port}, [{no, [ok]}]),
+    bifs("erlang:is_reference/1", {erlang, is_reference}, [{yes, [erlang:make_ref()]}, {no, [ok]}]),
+    bifs("erlang:is_tuple/1", {erlang, is_tuple}, [{yes, [{a, b}]}, {no, [ok]}]).
 
 %% ---- send
 

@@ -46,8 +46,8 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 104 entries: the
-two of the fifth batch and those of the sixth to the sixteenth where they are listed below,
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 122 entries: the
+two of the fifth batch and those of the sixth to the seventeenth where they are listed below,
 the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
@@ -485,7 +485,14 @@ def f0Builtins : List (String × String × Nat) :=
     ("maps", "is_key", 2), ("maps", "update", 3),
     ("erlang", "bnot", 1), ("erlang", "and", 2), ("erlang", "or", 2), ("erlang", "xor", 2),
     ("erlang", "float", 1), ("erlang", "trunc", 1), ("erlang", "round", 1),
-    ("erlang", "ceil", 1), ("erlang", "floor", 1), ("erlang", "size", 1)]
+    ("erlang", "ceil", 1), ("erlang", "floor", 1), ("erlang", "size", 1),
+    ("erlang", "==", 2), ("erlang", "/=", 2), ("erlang", "<", 2),
+    ("erlang", "=<", 2), ("erlang", ">", 2),
+    ("erlang", "is_binary", 1), ("erlang", "is_bitstring", 1), ("erlang", "is_boolean", 1),
+    ("erlang", "is_float", 1), ("erlang", "is_function", 1), ("erlang", "is_integer", 1),
+    ("erlang", "is_list", 1), ("erlang", "is_map", 1), ("erlang", "is_number", 1),
+    ("erlang", "is_pid", 1), ("erlang", "is_port", 1), ("erlang", "is_reference", 1),
+    ("erlang", "is_tuple", 1)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
