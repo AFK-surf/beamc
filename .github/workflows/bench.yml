@@ -311,6 +311,13 @@ jobs:
             cp "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a" "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
           fi
 
+      # Here is the archive of both architectures as programs link it.
+      - name: No address of a thread local is kept over a switch
+        if: "steps.pr-state.outputs.skip != 'true' && steps.same-tree-check.outputs.skip != 'true' && (github.event_name != 'pull_request' || needs.plan.outputs[matrix.skip_key] != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs[matrix.skip_key] == 'true' && steps.main-base-bin-cache.outputs.cache-hit == 'true' && steps.bench-cargo-cache.outputs.cache-hit == 'true')"
+        run: |
+          python3 scripts/check-switch-tls.py --self-test
+          python3 scripts/check-switch-tls.py "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
+
       - name: Save main release binaries for PR A/B reuse
         if: github.ref == 'refs/heads/main' && steps.pr-state.outputs.skip != 'true' && steps.main-base-bin-cache.outputs.cache-hit != 'true'
         continue-on-error: true
