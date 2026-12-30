@@ -2334,7 +2334,7 @@ fn collect_inner(
     repack_minor: bool,
 ) -> bool {
     let pass = Pass { need, force_major, retries, repack_minor };
-    let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
+    let mailbox_roots = p.mbox.has_heap_messages();
     if mailbox_roots {
         if p.mbox.len() >> steps::GLANCE != 0 && steps::is_large(p, false) {
             return false;
@@ -2401,14 +2401,10 @@ fn collect_inner(
         p.mbox.reset_old_prefix();
     }
     if mailbox_roots {
-        if major {
-            p.mbox.visit_messages(|msg| c.evacuate(&mut msg.term.0));
-        } else {
-            p.mbox.visit_minor_roots(|term| {
-                c.evacuate(&mut term.0);
-                c.stable_root(*term)
-            });
-        }
+        p.mbox.visit_roots(|term| {
+            c.evacuate(&mut term.0);
+            !major && c.stable_root(*term)
+        });
     }
     p.dict.visit_roots(|term| c.evacuate(&mut term.0));
     // Boxed peers continue to be roots after a retired value has moved
@@ -3265,7 +3261,7 @@ mod mailbox_collection_tests {
         collect(&mut p, 0, false);
         let old: Vec<_> = p.mbox.terms().collect();
         let mut visited = 0;
-        p.mbox.visit_minor_roots(|_| {
+        p.mbox.visit_roots(|_| {
             visited += 1;
             false
         });
@@ -3293,11 +3289,65 @@ mod mailbox_collection_tests {
         collect(&mut p, 0, true);
         assert_eq!(ids(&p), expected);
         let mut visited = 0;
-        p.mbox.visit_minor_roots(|_| {
+        p.mbox.visit_roots(|_| {
             visited += 1;
             false
         });
         assert_eq!(visited, expected.len());
+    }
+
+    /// What `process_flag(message_queue_data, _)` finds in the queue it leaves where it is, whatever
+    /// lane it is in, and a collection keeps it; what comes while the queue is `off_heap` is its own.
+    #[test]
+    fn a_switch_of_the_mailbox_copies_nothing() {
+        let id = |term: Eterm| term.word_term(0).word_term(0).small_value();
+        for collected in [false, true] {
+            let mut p = test_process();
+            for n in 0..64 {
+                p.mbox.push(message(n), n < 8);
+            }
+            if collected {
+                collect(&mut p, 0, false);
+            }
+            let before: Vec<_> = p.mbox.terms().collect();
+            let mut expected: Vec<_> = (0..64).collect();
+            for round in 0..4 {
+                let data = [MessageQueueData::OffHeap, MessageQueueData::OnHeap][round % 2];
+                p.mbox.set_data(data);
+                if round == 0 {
+                    assert_eq!(p.mbox.terms().collect::<Vec<_>>(), before, "the messages did not move");
+                    // The nodes at the ends are no messages.
+                    assert_eq!((p.mbox.len(), p.mbox.prio_len()), (64, 8));
+                }
+                let n = 100 + round as i64;
+                p.mbox.push(message(n), false);
+                expected.push(n);
+                let own = p.mbox.terms().last().unwrap();
+                for major in [false, false, true, false] {
+                    collect(&mut p, 0, major);
+                    assert_eq!(p.mbox.terms().map(id).collect::<Vec<_>>(), expected);
+                }
+                if data == MessageQueueData::OffHeap {
+                    assert_eq!(p.mbox.terms().last(), Some(own), "no collection moves it");
+                }
+                // One from the middle of either lane, by way of the last of the priority lane.
+                for skipped in [7 - round, 20] {
+                    p.mbox.reset();
+                    for _ in 0..skipped {
+                        p.mbox.peek().unwrap();
+                        p.mbox.advance();
+                    }
+                    p.mbox.peek().unwrap();
+                    let got = p.mbox.remove().unwrap();
+                    assert_eq!(id(got.term), expected.remove(skipped));
+                }
+            }
+            p.mbox.reset();
+            while p.mbox.peek().is_some() {
+                assert_eq!(id(p.mbox.remove().unwrap().term), expected.remove(0));
+            }
+            assert!(expected.is_empty());
+        }
     }
 
     #[test]

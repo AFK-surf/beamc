@@ -782,6 +782,9 @@ pub struct MsgQueue {
     markers: Vec<MarkerSlot>,
     next_marker: u64,
     data: MessageQueueData,
+    /// While the queue is `off_heap`, the end of each lane as it was when it became that: the heads,
+    /// or nodes without a message that stay until it is `on_heap` again.
+    bounds: [u32; 2],
     /// Messages came from other scopes.
     foreign: bool,
 }
@@ -831,9 +834,9 @@ pub(crate) mod scan_layout {
 #[derive(Default)]
 pub(crate) struct RootsAt {
     lane: usize,
-    /// Whether `next` and `contiguous` are of that lane.
+    /// Whether `last`, the node visited last, and `contiguous` are of that lane.
     inside: bool,
-    next: u32,
+    last: u32,
     contiguous: bool,
 }
 
@@ -869,6 +872,7 @@ impl MsgQueue {
             markers: Vec::new(),
             next_marker: 1,
             data: MessageQueueData::default(),
+            bounds: [PRIO_HEAD, ORD_HEAD],
             foreign: false,
         }
     }
@@ -894,25 +898,49 @@ impl MsgQueue {
         self.data
     }
 
+    /// What is in the queue stays where it is: those messages are the heap's as before, up to a node
+    /// of its own that is put at the end of each lane, and those that come after it are the queue's.
     pub(crate) fn set_data(&mut self, data: MessageQueueData) -> MessageQueueData {
         let old = std::mem::replace(&mut self.data, data);
-        if old != data {
-            self.reset_old_prefix();
-        }
-        if old != data && data == MessageQueueData::OffHeap {
-            self.attached_prio = PRIO_HEAD;
-            self.attached_ord = ORD_HEAD;
-            self.visit_messages(|msg| {
-                // The collector already took this fragment. Give the queue its
-                // own copy before the process can collect the old term again.
-                if msg.frag.is_empty() {
-                    *msg = OwnedTerm::copy_of(msg.term);
+        match data {
+            _ if data == old => {}
+            MessageQueueData::OffHeap => {
+                self.bounds = [(true, PRIO_HEAD, self.prio_tail), (false, ORD_HEAD, self.ord_tail)].map(|(prio, head, tail)| {
+                    if tail == head {
+                        return head;
+                    }
+                    let bound = self.alloc(OwnedTerm::immediate(Eterm::THE_NON_VALUE));
+                    self.link_after_tail(prio, bound);
+                    bound
+                });
+            }
+            MessageQueueData::OnHeap => {
+                for bound in std::mem::replace(&mut self.bounds, [PRIO_HEAD, ORD_HEAD]) {
+                    if bound != PRIO_HEAD && bound != ORD_HEAD {
+                        self.unlink(bound);
+                    }
                 }
-            });
+            }
         }
         old
     }
 
+    /// The last nodes of the lanes, priority first, up to which the messages are the heap's.
+    #[inline(always)]
+    fn heap_tails(&self) -> [u32; 2] {
+        match self.data {
+            MessageQueueData::OnHeap => [self.prio_tail, self.ord_tail],
+            MessageQueueData::OffHeap => self.bounds,
+        }
+    }
+
+    /// Whether there may be messages that are the heap's.
+    #[inline]
+    pub(crate) fn has_heap_messages(&self) -> bool {
+        self.data == MessageQueueData::OnHeap || self.bounds != [PRIO_HEAD, ORD_HEAD]
+    }
+
+    #[cfg(test)]
     pub(crate) fn visit_messages(&mut self, mut visit: impl FnMut(&mut OwnedTerm)) {
         for head in [PRIO_HEAD, ORD_HEAD] {
             let mut next = self.nodes[head as usize].next;
@@ -938,24 +966,22 @@ impl MsgQueue {
         self.old_ord = ORD_HEAD;
     }
 
-    /// Visit roots whose storage may change during a minor collection. The collector
-    /// must reset the prefix before a major sweep or if an old object acquired a young edge.
-    pub(crate) fn visit_minor_roots(&mut self, mut visit: impl FnMut(&mut Eterm) -> bool) {
-        for (cursor, tail) in [(&mut self.old_prio, self.prio_tail), (&mut self.old_ord, self.ord_tail)] {
-            if *cursor == tail {
-                continue;
-            }
-            let mut next = self.nodes[*cursor as usize].next;
-            let mut contiguous = true;
-            while let Some(node) = self.nodes.get_mut(next as usize) {
+    /// Visit roots whose storage may change during a collection. The collector must reset
+    /// the prefix before a major sweep or if an old object acquired a young edge.
+    pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm) -> bool) {
+        let tails = self.heap_tails();
+        for (cursor, tail) in [&mut self.old_prio, &mut self.old_ord].into_iter().zip(tails) {
+            let (mut at, mut contiguous) = (*cursor, true);
+            while at != tail {
+                at = self.nodes[at as usize].next;
+                let node = &mut self.nodes[at as usize];
                 if !node.term.is_non_value() {
                     let stable = visit(&mut node.term);
                     contiguous &= stable;
                 }
                 if contiguous {
-                    *cursor = next;
+                    *cursor = at;
                 }
-                next = node.next;
             }
         }
     }
@@ -967,15 +993,18 @@ impl MsgQueue {
         self.push(msg, priority);
     }
 
-    /// [`Self::visit_minor_roots`] in turns: `visit` says besides whether to go on; whether all
-    /// have been visited. After [`Self::reset_old_prefix`] these are all messages.
+    /// [`Self::visit_roots`] in turns: `visit` says besides whether to go on; whether all
+    /// have been visited. After [`Self::reset_old_prefix`] these are all messages of the heap.
     pub(crate) fn visit_roots_from(&mut self, at: &mut RootsAt, mut visit: impl FnMut(&mut Eterm) -> (bool, bool)) -> bool {
-        while let Some(cursor) = [&mut self.old_prio, &mut self.old_ord].into_iter().nth(at.lane) {
+        let tails = self.heap_tails();
+        while let Some(&tail) = tails.get(at.lane) {
+            let cursor = if at.lane == 0 { &mut self.old_prio } else { &mut self.old_ord };
             if !at.inside {
-                (at.inside, at.contiguous) = (true, true);
-                at.next = self.nodes[*cursor as usize].next;
+                (at.inside, at.contiguous, at.last) = (true, true, *cursor);
             }
-            while let Some(node) = self.nodes.get_mut(at.next as usize) {
+            while at.last != tail {
+                at.last = self.nodes[at.last as usize].next;
+                let node = &mut self.nodes[at.last as usize];
                 let mut go = true;
                 if !node.term.is_non_value() {
                     let (stable, more) = visit(&mut node.term);
@@ -983,9 +1012,8 @@ impl MsgQueue {
                     go = more;
                 }
                 if at.contiguous {
-                    *cursor = at.next;
+                    *cursor = at.last;
                 }
-                at.next = node.next;
                 if !go {
                     return false;
                 }
@@ -1000,7 +1028,8 @@ impl MsgQueue {
     /// more for now; whether it has seen all.
     #[inline(always)]
     pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(HeapFrag) -> bool) -> bool {
-        for (cursor, tail) in [(&mut self.attached_prio, self.prio_tail), (&mut self.attached_ord, self.ord_tail)] {
+        let tails = self.heap_tails();
+        for (cursor, tail) in [&mut self.attached_prio, &mut self.attached_ord].into_iter().zip(tails) {
             while *cursor != tail {
                 let next = self.nodes[*cursor as usize].next;
                 let Some(node) = self.nodes.get(next as usize) else {
@@ -1411,6 +1440,7 @@ impl MsgQueue {
         self.ord_tail = ORD_HEAD;
         self.attached_prio = PRIO_HEAD;
         self.attached_ord = ORD_HEAD;
+        self.bounds = [PRIO_HEAD, ORD_HEAD];
         self.reset_old_prefix();
         self.reset();
         self.len = 0;
@@ -1618,15 +1648,22 @@ mod tests {
         assert_eq!(heap.len(), 4);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
 
+        // What the heap has not adopted before the switch it still does, but nothing that comes later.
+        queue.push(message(6), false);
         queue.set_data(MessageQueueData::OffHeap);
-        drop(heap);
+        queue.push(message(7), false);
+        queue.push(message(8), true);
+        let mut adopt = |queue: &mut MsgQueue| {
+            queue.take_pending_fragments(|frag| {
+                heap.push(frag);
+                true
+            });
+            heap.len()
+        };
+        assert_eq!(adopt(&mut queue), 5);
+        assert_eq!(adopt(&mut queue), 5);
         queue.set_data(MessageQueueData::OnHeap);
-        let mut heap = Vec::new();
-        queue.take_pending_fragments(|frag| {
-            heap.push(frag);
-            true
-        });
-        assert_eq!(heap.len(), 3);
+        assert_eq!(adopt(&mut queue), 7);
         assert!(heap.iter().all(|frag| !frag.is_empty()));
 
         queue.clear();
@@ -1635,7 +1672,7 @@ mod tests {
             heap.push(frag);
             true
         });
-        assert_eq!(heap.len(), 4);
+        assert_eq!(heap.len(), 8);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

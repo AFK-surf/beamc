@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::heap::{OffheapTaker, FragCursor, FragmentCleanup, Returned};
-use crate::mailbox::{MessageQueueData, RootsAt};
+use crate::mailbox::RootsAt;
 use crate::process::{YoungAside, WORK_COLLECT, WORK_COPY_CLEANUP};
 use std::time::{Duration, Instant};
 
@@ -407,7 +407,7 @@ impl Collection {
     fn advance(&mut self, p: &mut Process, turn: &mut Turn) -> bool {
         match self.phase {
             Phase::Adopt => {
-                if p.mbox.data() == MessageQueueData::OnHeap {
+                if p.mbox.has_heap_messages() {
                     let heap = &mut p.heap;
                     let all = p.mbox.take_pending_fragments(|frag| {
                         heap.attach_frag(frag);
@@ -534,7 +534,7 @@ impl Collection {
         let (done, next) = match self.phase {
             Phase::Roots => (visit_from(c, &mut p.roots, at, turn, |c, root| c.evacuate(&mut root.0)), Phase::Messages),
             Phase::Messages => {
-                let done = p.mbox.data() != MessageQueueData::OnHeap
+                let done = !p.mbox.has_heap_messages()
                     || p.mbox.visit_roots_from(&mut self.messages, |term| {
                         c.evacuate(&mut term.0);
                         (c.stable_root(*term), turn.go_on(c.copied))
