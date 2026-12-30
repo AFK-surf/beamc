@@ -1,7 +1,7 @@
 //! `facts::safe` against code no compiler of Erlang makes, and against an oracle that lies.
 
 use beamc_core::beam::{self, BeamProgram};
-use beamc_core::opt::facts::bifs::Bifs;
+use beamc_core::opt::facts::bifs::{Bifs, Called};
 use beamc_core::opt::facts::fine::{self, Calls, Claims, Shape};
 use beamc_core::opt::facts::safe::{self, Proof, Safety};
 use beamc_core::opt::facts::types::{Types, ANY, NONE};
@@ -194,10 +194,10 @@ fn a_library_summary_does_not_supply_an_absent_runtime_function() {
     let is_builtin = atom("is_builtin");
     let bifs = Bifs::new(&p);
     assert_eq!(bifs.built_in(lists, map, 2), None);
-    assert!(bifs.missing(lists, map, 2));
-    assert!(!bifs.missing(hostile, map, 2));
-    assert!(!bifs.missing(tty, map, 2));
-    assert!(!bifs.missing(erlang, is_builtin, 3));
+    assert_eq!(bifs.called(lists, map, 2), Called::Missing);
+    assert_eq!(bifs.called(hostile, map, 2), Called::Unknown);
+    assert_eq!(bifs.called(tty, map, 2), Called::Unknown);
+    assert_ne!(bifs.called(erlang, is_builtin, 3), Called::Missing);
 }
 
 /// The same of more functions that no compiler makes (`safety_fixtures/audit.S`).
