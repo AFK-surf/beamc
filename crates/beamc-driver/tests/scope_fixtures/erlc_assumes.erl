@@ -1,5 +1,5 @@
 -module(erlc_assumes).
-%% A function for everything erlc assumes of the functions of `lists` and `maps`
+%% A function for everything erlc assumes of functions of OTP
 %% (`erlc_assumes.txt`): each takes an answer apart, and erlc leaves out the tests that it is what
 %% it is.
 -compile([export_all, nowarn_export_all, nowarn_unused_vars]).
@@ -36,7 +36,6 @@ m_fold(X, M) -> {A, _} = maps:fold(fun(K, _, _) -> {K, 1} end, {X, 0}, M), A.
 m_from_keys(X, L) -> case maps:from_keys(L, {X, 1}) of #{X := {A, _}} -> A; _ -> no end.
 m_from_list(X, Y) -> case maps:from_list([{X, {Y, 1}}]) of #{X := {A, _}} -> A; _ -> no end.
 m_get2(X, Y) -> {A, _} = maps:get(X, #{X => {Y, 1}}), A.
-m_get3(X, Y) -> {A, _} = maps:get(X, #{Y => {Y, 1}}, {X, 2}), A.
 m_keys(X, Y) -> [{A, _} | _] = maps:keys(#{{X, 1} => Y}), A.
 m_map(X, Y) -> case maps:map(fun(K, {V, _}) -> {K, V} end, #{X => {Y, 1}}) of #{X := {A, _}} -> A; _ -> no end.
 m_merge(X, Y) -> case maps:merge(#{X => {Y, 1}}, #{Y => {X, 2}}) of #{X := {A, _}} -> A; _ -> no end.
@@ -69,3 +68,23 @@ append1(L) -> case lists:append(L) of [] -> no; [A | _] -> A end.
 flatten(L) -> case lists:flatten(L) of [] -> no; [A | _] -> A end.
 prefix(A, B) -> case lists:prefix(A, B) of true -> yes; false -> no end.
 suffix(A, B) -> case lists:suffix(A, B) of true -> yes; false -> no end.
+
+%% The same of functions of `erlang` that are written in Erlang.
+e_alias() -> case erlang:alias() of R when is_reference(R) -> R end.
+e_atom_to_binary(X) -> <<A, _/binary>> = erlang:atom_to_binary(X), A.
+e_binary_to_integer(X) -> <<0:(erlang:binary_to_integer(X))>>.
+e_convert_time_unit(N, A, B) -> erlang:convert_time_unit(N, A, B) band 1.
+e_list_to_integer(X) -> <<0:(erlang:list_to_integer(X))>>.
+e_list_to_integer(X, B) -> <<0:(erlang:list_to_integer(X, B))>>.
+e_spawn(F) -> case erlang:spawn(F) of P when is_pid(P) -> P end.
+e_spawn(N, F) -> case erlang:spawn(N, F) of P when is_pid(P) -> P end.
+e_spawn_link(F) -> case erlang:spawn_link(F) of P when is_pid(P) -> P end.
+e_spawn_link(N, F) -> case erlang:spawn_link(N, F) of P when is_pid(P) -> P end.
+e_spawn_monitor(F) -> {_, R} = erlang:spawn_monitor(F), R.
+e_spawn_monitor(N, F) -> {_, R} = erlang:spawn_monitor(N, F), R.
+e_spawn_monitor(M, F, A) -> {_, R} = erlang:spawn_monitor(M, F, A), R.
+e_spawn_request(A) -> case erlang:spawn_request(A) of R when is_reference(R) -> R end.
+e_spawn_request(A, B) -> case erlang:spawn_request(A, B) of R when is_reference(R) -> R end.
+e_spawn_request(A, B, C) -> case erlang:spawn_request(A, B, C) of R when is_reference(R) -> R end.
+e_spawn_request(A, B, C, D) -> case erlang:spawn_request(A, B, C, D) of R when is_reference(R) -> R end.
+e_spawn_request(A, B, C, D, E) -> case erlang:spawn_request(A, B, C, D, E) of R when is_reference(R) -> R end.

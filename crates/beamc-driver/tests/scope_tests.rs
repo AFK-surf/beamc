@@ -193,18 +193,20 @@ fn what_erlc_assumes_of_otp_is_proved() {
     let (refused, _) = checked(&[own.clone(), otp_beams()].concat(), "");
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 
-    // There is a case of every function written in Erlang that the compiler has a signature of.
+    // There is a case of every function erlc assumes something of, but for those that it puts code
+    // of its own in place of; and nothing is declared of others.
     let calls: Vec<_> = modules(&own).iter().flat_map(|m| {
         let call = |i: &beam::ImportEntry| format!("{}:{}/{}", m.atoms[i.mod_atom as usize], m.atoms[i.fun_atom as usize], i.arity);
         m.imports.iter().map(call).collect::<Vec<_>>()
     }).collect();
-    let otp = ssa::lift_program(&BeamProgram { modules: modules(&otp_beams()) }).unwrap();
-    let missing: Vec<_> = ROWS.iter().zip(Bifs::new(&otp).functions)
-        .filter(|&(_, function)| function != u32::MAX)
-        .map(|(row, _)| format!("{}:{}/{}", row.module, row.function, row.arity))
-        .filter(|name| !calls.contains(name))
-        .collect();
-    assert!(missing.is_empty(), "{missing:?}");
+    let assumed = std::fs::read_to_string(fixture("erlc_assumes.txt")).unwrap();
+    let mut assumed: Vec<_> = assumed.lines().map(|line| line.split('(').next().unwrap()).collect();
+    assumed.dedup();
+    let missing: Vec<_> = assumed.iter().filter(|name| !calls.iter().any(|call| call == *name)).copied().collect();
+    assert_eq!(missing, ["maps:get/3", "maps:new/0", "math:pi/0"]);
+    let declared = ROWS.iter().filter(|row| !row.runtime).map(|row| format!("{}:{}/{}", row.module, row.function, row.arity));
+    let of_others: Vec<_> = declared.filter(|name| !assumed.contains(&name.as_str())).collect();
+    assert!(of_others.is_empty(), "{of_others:?}");
 }
 
 /// A line that is not in `erlc_assumes.txt` is an assumption `erlc_assumes.erl` may have no case of.

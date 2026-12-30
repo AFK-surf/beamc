@@ -95,8 +95,6 @@ pub enum Ret {
     /// `{Some, Some}`, `{Some, Rest}`.
     Partition(u8),
     Split(u8),
-    /// `{value, Element} | false`.
-    Search(u8),
     /// A proper list of argument 1.
     Repeat,
     Zip,
@@ -904,7 +902,6 @@ bif_entries! {
         ("lists", "mapfoldl", 3) => (Ret::MapFold, [0, 0, LISTP]),
         ("lists", "mapfoldr", 3) => (Ret::MapFold, [0, 0, LISTP]),
         ("lists", "partition", 2) => (Ret::Partition(1), [0, LISTP, 0]),
-        ("lists", "search", 2) => (Ret::Search(1), [0, NIL | CONS, 0]),
         ("lists", "sort", 1) => (Ret::All(0), [LISTP, 0, 0]),
         ("lists", "splitwith", 2) => (Ret::Split(1), [0, NIL | CONS, 0]),
         ("lists", "subtract", 2) => (Ret::Subtract, [LISTP, LISTP, 0]),
