@@ -281,7 +281,23 @@ pub(crate) fn seq_trace_print(p: &mut Process, args: &[Eterm]) -> BifResult {
 }
 
 fn seq_timestamp(fragment: &mut heap::HeapFrag, flags: u8) -> Option<Eterm> {
-    if flags & SEQ_TIMESTAMP != 0 {
+    encode_timestamp(
+        fragment,
+        flags & SEQ_TIMESTAMP != 0,
+        flags & SEQ_MONOTONIC != 0,
+        flags & SEQ_STRICT_MONOTONIC != 0,
+        &TIMESTAMP_SEQUENCE,
+    )
+}
+
+fn encode_timestamp(
+    fragment: &mut heap::HeapFrag,
+    wall: bool,
+    monotonic: bool,
+    strict_monotonic: bool,
+    sequence: &AtomicU64,
+) -> Option<Eterm> {
+    if wall {
         let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
         return Some(heap::make_tuple(
             fragment,
@@ -292,15 +308,15 @@ fn seq_timestamp(fragment: &mut heap::HeapFrag, flags: u8) -> Option<Eterm> {
             ],
         ));
     }
-    if flags & (SEQ_MONOTONIC | SEQ_STRICT_MONOTONIC) == 0 {
+    if !monotonic && !strict_monotonic {
         return None;
     }
     let now = heap::make_int_i128(
         fragment,
         scheduler::runtime().start.elapsed().as_nanos() as i128,
     );
-    if flags & SEQ_STRICT_MONOTONIC != 0 {
-        let unique = heap::make_uint(fragment, TIMESTAMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
+    if strict_monotonic {
+        let unique = heap::make_uint(fragment, sequence.fetch_add(1, Ordering::Relaxed));
         return Some(heap::make_tuple(fragment, &[now, unique]));
     }
     Some(now)
