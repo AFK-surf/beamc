@@ -799,7 +799,7 @@ fn parallel_core_checks_match_sequential() {
                 }
             }
         }
-        for (what, w) in [("oracle", &value_facts), ("tampered", &bad)] {
+        for (what, w) in [("oracle", &value_facts), ("tampered", &bad), ("none", &Vec::new())] {
             let seq = facts::check(&ssa, w);
             let par = beamc_driver::pipeline::facts_check_par(&ssa, w);
             assert!(par == seq, "{name} ({what}): parallel facts check differs");

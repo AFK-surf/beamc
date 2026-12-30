@@ -12,10 +12,8 @@ use beamc_core::opt::facts::{
     safe::{self, Proof},
 };
 use beamc_core::{beam, ssa};
-use beamc_oracle::type_infer::{
-    self,
-    fine::{solve, text},
-};
+use beamc_oracle::infer_values;
+use beamc_oracle::type_infer::fine::{solve, text};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -91,7 +89,8 @@ fn one(modules: Vec<beam::BeamModule>, sums: &mut Sums) {
     if count == 0 {
         return;
     }
-    let program = match ssa::lift_program(&beam::BeamProgram { modules }) {
+    let beam = beam::BeamProgram { modules };
+    let program = match ssa::lift_program(&beam) {
         Ok(p) => p,
         Err(e) => {
             println!("LIFT {}", e.message);
@@ -101,7 +100,7 @@ fn one(modules: Vec<beam::BeamModule>, sums: &mut Sums) {
     };
     sums.modules += count;
     let t = Instant::now();
-    let facts = facts::check(&program, &type_infer::infer(&program, &[]).witnesses(&program));
+    let facts = facts::check(&program, &infer_values(&beam, &program).1);
     sums.facts += t.elapsed();
     let t = Instant::now();
     let bifs = Bifs::new(&program);

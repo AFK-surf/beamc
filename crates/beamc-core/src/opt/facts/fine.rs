@@ -1318,14 +1318,19 @@ impl<'a> Fine<'a> {
                 let ty = self.literal(*lit);
                 self.define(*dst, ty);
             }
-            // The facts say nothing of a function whose certificate was not accepted.
-            SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } => {
+            // The facts have these, unless the certificate of the function was not accepted.
+            SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst }
+                if self.facts[dst.0 as usize] == ValFact::Any =>
+            {
                 let mut says = Vec::new();
                 super::transfer(self.f, &self.p.ssa.literals, ins, &[], &[], &mut says);
                 let ty = self.t.of(says[0]);
                 self.define(*dst, ty);
             }
-            SsaInstr::ConstFloatBits { .. }
+            SsaInstr::ConstSmall { .. }
+            | SsaInstr::ConstAtom { .. }
+            | SsaInstr::ConstNil { .. }
+            | SsaInstr::ConstFloatBits { .. }
             | SsaInstr::RedsCheck { .. }
             | SsaInstr::HeapCheck { .. }
             | SsaInstr::Line { .. }
