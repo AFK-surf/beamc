@@ -2432,16 +2432,52 @@ def AdmittedRow (e : mach_verify.linear.table.Admitted) (t : String × String ×
 
 /-- **The extracted `ADMITTED` is `f0Builtins`, row for row** (A0: one list; adding a builtin is
 adding a row on both sides, `f0_builtins_match_the_lean_spec` keeps them equal). -/
+private theorem f0Builtins_length : f0Builtins.length = 170 := by decide +kernel
+
+private theorem admitted_count_val :
+    mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
+  rw [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins_length]
+  rfl
+
+private def checkAdmitted :
+    List mach_verify.linear.table.Admitted → List (String × String × Nat) → Bool
+  | [], [] => true
+  | e :: es, t :: ts =>
+    decide (e.module.val = beamc_core.utf8Bytes t.1) &&
+    decide (e.function.val = beamc_core.utf8Bytes t.2.1) &&
+    decide (e.arity.val = t.2.2) &&
+    checkAdmitted es ts
+  | _, _ => false
+
+private theorem checkAdmitted_forall2 :
+    ∀ {es ts}, checkAdmitted es ts = true → List.Forall₂ AdmittedRow es ts
+  | [], [], _ => .nil
+  | e :: es, t :: ts, h => by
+    simp only [checkAdmitted, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact .cons ⟨h.1.1.1, h.1.1.2, h.1.2⟩ (checkAdmitted_forall2 h.2)
+  | [], _ :: _, h => by simp [checkAdmitted] at h
+  | _ :: _, [], h => by simp [checkAdmitted] at h
+
+private theorem admitted_forall2 :
+    List.Forall₂ AdmittedRow mach_verify.linear.table.ADMITTED.val f0Builtins :=
+  checkAdmitted_forall2 (by rw [mach_verify.linear.table.ADMITTED]; decide +kernel)
+
+private theorem forall₂_getElem? {α β} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    (h : List.Forall₂ R l₁ l₂) (k : Nat) (hk : k < l₂.length) :
+    ∃ a b, l₁[k]? = some a ∧ l₂[k]? = some b ∧ R a b := by
+  induction h generalizing k with
+  | nil => simp at hk
+  | cons hab htl ih =>
+    cases k with
+    | zero => exact ⟨_, _, rfl, rfl, hab⟩
+    | succ k' => exact ih k' (by simpa using hk)
+
 theorem admitted_index {i : Usize} (hi : i.val < f0Builtins.length) :
     ∃ e, Array.index_usize mach_verify.linear.table.ADMITTED i = .ok e ∧
       ∃ t, f0Builtins[i.val]? = some t ∧ AdmittedRow e t := by
-  simp only [Array.index_usize, Array.getElem?_Usize_eq, mach_verify.linear.table.ADMITTED,
-    Array.make_val]
-  generalize i.val = k at hi ⊢
-  simp only [f0Builtins, List.length_cons, List.length_nil] at hi
-  interval_cases k <;>
-    exact ⟨_, rfl, _, rfl, by
-      refine ⟨?_, ?_, rfl⟩ <;> first | rfl | decide +kernel⟩
+  obtain ⟨e, t, he, ht, hrow⟩ := forall₂_getElem? admitted_forall2 i.val hi
+  refine ⟨e, ?_, t, ht, hrow⟩
+  simp [Array.index_usize, Array.getElem?_Usize_eq, he]
 
 /-- One row: `admitted_row` decides whether row `t` is `sm:sf/n`. -/
 theorem admitted_row_ok {e : mach_verify.linear.table.Admitted} {t : String × String × Nat}
@@ -2512,8 +2548,8 @@ theorem f0_builtin_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
   | zero =>
     intro i b hk h
     unfold mach_verify.linear.table.f0_builtin_loop at h
-    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
-      simp [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins]
+    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length :=
+      admitted_count_val
     rw [if_pos (by
       have : f0Builtins.length ≤ i.val := by omega
       show mach_verify.linear.table.ADMITTED_COUNT ≤ i
@@ -2529,8 +2565,8 @@ theorem f0_builtin_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
     intro i b hk h
     have hi : i.val < f0Builtins.length := by omega
     unfold mach_verify.linear.table.f0_builtin_loop at h
-    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
-      simp [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins]
+    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length :=
+      admitted_count_val
     rw [if_neg (by
       show ¬ mach_verify.linear.table.ADMITTED_COUNT ≤ i
       rw [UScalar.le_equiv, hc]; omega)] at h

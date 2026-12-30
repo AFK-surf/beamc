@@ -92,7 +92,7 @@ impl Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 154;
+pub const ADMITTED_COUNT: usize = 170;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -483,6 +483,39 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erts_internal", function: "time_unit", arity: 0, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "perf_counter_unit", arity: 0, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    // Integer/atom/binary conversions, unsigned codecs, bin_is_7bit, and clock reads (twentieth batch; the text of an integer, a unit and a binary that is looked through may be long):
+    Admitted { module: "erlang", function: "integer_to_binary", arity: 1, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "integer_to_binary", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "atom_to_binary", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "encode_unsigned", arity: 1, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "encode_unsigned", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "decode_unsigned", arity: 1, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "decode_unsigned", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "referenced_byte_size", arity: 1, footprint: 0,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "unicode", function: "bin_is_7bit", arity: 1, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_atom", arity: 2, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_existing_atom", arity: 2, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "list_to_existing_atom", arity: 1, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "system_time", arity: 0, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "system_time", arity: 1, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::AfterReading, may_exit: true, fetch_local: true },
+    Admitted { module: "os", function: "system_time", arity: 0, footprint: FP_WORLD,
+        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "timestamp", arity: 0, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
 ];
 

@@ -168,7 +168,8 @@ SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists
                          "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2", "erlang:list_to_float/1", "erlang:binary_to_float/1",
                          "erlang:float_to_list/2", "erlang:float_to_binary/2", "ets:new/2", "ets:insert/2", "erlang:alias/1", "erlang:error/3"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
-                       "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2", "erts_internal:binary_to_integer/2", "erlang:monotonic_time/1", "os:system_time/1"),
+                       "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2", "erts_internal:binary_to_integer/2", "erlang:monotonic_time/1", "os:system_time/1",
+                       "erlang:integer_to_binary/1", "erlang:integer_to_binary/2", "erlang:system_time/1", "unicode:bin_is_7bit/1"),
             "cutlate": ("erlang:length/1",)}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"

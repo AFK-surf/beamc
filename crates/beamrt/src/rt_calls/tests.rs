@@ -1651,7 +1651,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 251] = [
+        let cases: [Case; 279] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1905,6 +1905,34 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "list_to_float", vec![Eterm::OK], Err((error, "badarg"))),
             ("erts_internal", "time_unit", vec![], Ok("1000000000")),
             ("erts_internal", "perf_counter_unit", vec![], Ok("1000000000")),
+            ("erlang", "integer_to_binary", vec![Eterm::small(42)], Ok("<<\"42\">>")),
+            ("erlang", "integer_to_binary", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "integer_to_binary", vec![Eterm::small(255), Eterm::small(16)], Ok("<<\"FF\">>")),
+            ("erlang", "integer_to_binary", vec![Eterm::small(255), Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "atom_to_binary", vec![Eterm::OK, crate::atom!("utf8")], Ok("<<\"ok\">>")),
+            ("erlang", "atom_to_binary", vec![Eterm::small(1), crate::atom!("utf8")], Err((error, "badarg"))),
+            ("binary", "encode_unsigned", vec![Eterm::small(258)], Ok("<<1,2>>")),
+            ("binary", "encode_unsigned", vec![Eterm::small(-1)], Err((error, "badarg"))),
+            ("binary", "encode_unsigned", vec![Eterm::small(258), crate::atom!("little")], Ok("<<2,1>>")),
+            ("binary", "encode_unsigned", vec![Eterm::small(258), Eterm::OK], Err((error, "badarg"))),
+            ("binary", "decode_unsigned", vec![heap::make_binary(p, &[1, 2])], Ok("258")),
+            ("binary", "decode_unsigned", vec![Eterm::OK], Err((error, "badarg"))),
+            ("binary", "decode_unsigned", vec![heap::make_binary(p, &[2, 1]), crate::atom!("little")], Ok("258")),
+            ("binary", "decode_unsigned", vec![Eterm::OK, crate::atom!("little")], Err((error, "badarg"))),
+            ("binary", "referenced_byte_size", vec![heap::make_binary(p, b"abcd")], Ok("4")),
+            ("binary", "referenced_byte_size", vec![Eterm::OK], Err((error, "badarg"))),
+            ("unicode", "bin_is_7bit", vec![heap::make_binary(p, b"abc")], Ok("true")),
+            ("unicode", "bin_is_7bit", vec![Eterm::OK], Ok("false")),
+            ("erlang", "binary_to_atom", vec![heap::make_binary(p, b"ok"), crate::atom!("utf8")], Ok("ok")),
+            ("erlang", "binary_to_atom", vec![Eterm::OK, crate::atom!("utf8")], Err((error, "badarg"))),
+            ("erlang", "binary_to_existing_atom", vec![heap::make_binary(p, b"ok"), crate::atom!("utf8")], Ok("ok")),
+            ("erlang", "binary_to_existing_atom", vec![Eterm::OK, crate::atom!("utf8")], Err((error, "badarg"))),
+            ("erlang", "list_to_existing_atom", vec![heap::make_charlist(p, "ok")], Ok("ok")),
+            ("erlang", "list_to_existing_atom", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "system_time", vec![], Ok("an integer")),
+            ("erlang", "system_time", vec![crate::atom!("second")], Ok("_")),
+            ("os", "system_time", vec![], Ok("an integer")),
+            ("erlang", "timestamp", vec![], Ok("a tuple")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1958,6 +1986,8 @@ fn builtins_answer_through_the_thunks() {
                     for (answer, exception) in direct.into_iter().chain([applied]) {
                         let as_expected = match expected {
                             "_" => answer.is_small(),
+                            "an integer" => answer.is_integer(),
+                            "a tuple" => answer.is_tuple(),
                             "the caller" => answer == p.pid(),
                             "a reference" => answer.is_local_ref(),
                             _ => show(answer) == expected,
@@ -3384,6 +3414,35 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "list_to_float", |_| vec![Eterm::OK]),
     ("erts_internal", "time_unit", |_| vec![]),
     ("erts_internal", "perf_counter_unit", |_| vec![]),
+    ("erlang", "integer_to_binary", |_| vec![Eterm::small(42)]),
+    ("erlang", "integer_to_binary", |_| vec![Eterm::OK]),
+    ("erlang", "integer_to_binary", |_| vec![Eterm::small(255), Eterm::small(16)]),
+    ("erlang", "integer_to_binary", |_| vec![Eterm::small(255), Eterm::small(1)]),
+    ("erlang", "atom_to_binary", |_| vec![Eterm::OK, crate::atom!("utf8")]),
+    ("erlang", "atom_to_binary", |_| vec![Eterm::small(1), crate::atom!("utf8")]),
+    ("binary", "encode_unsigned", |_| vec![Eterm::small(258)]),
+    ("binary", "encode_unsigned", |_| vec![Eterm::small(-1)]),
+    ("binary", "encode_unsigned", |_| vec![Eterm::small(258), crate::atom!("little")]),
+    ("binary", "encode_unsigned", |_| vec![Eterm::small(258), Eterm::OK]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[1, 2])]),
+    ("binary", "decode_unsigned", |_| vec![Eterm::OK]),
+    ("binary", "decode_unsigned", |p| vec![heap::make_binary(p, &[2, 1]), crate::atom!("little")]),
+    ("binary", "decode_unsigned", |_| vec![Eterm::OK, crate::atom!("little")]),
+    ("binary", "referenced_byte_size", |p| vec![heap::make_binary(p, b"abcd")]),
+    ("binary", "referenced_byte_size", |_| vec![Eterm::OK]),
+    ("unicode", "bin_is_7bit", |p| vec![heap::make_binary(p, b"abc")]),
+    ("unicode", "bin_is_7bit", |_| vec![Eterm::OK]),
+    ("erlang", "binary_to_atom", |p| vec![heap::make_binary(p, b"ok"), crate::atom!("utf8")]),
+    ("erlang", "binary_to_atom", |_| vec![Eterm::OK, crate::atom!("utf8")]),
+    ("erlang", "binary_to_existing_atom", |p| vec![heap::make_binary(p, b"ok"), crate::atom!("utf8")]),
+    ("erlang", "binary_to_existing_atom", |_| vec![Eterm::OK, crate::atom!("utf8")]),
+    ("erlang", "list_to_existing_atom", |p| vec![heap::make_charlist(p, "ok")]),
+    ("erlang", "list_to_existing_atom", |_| vec![Eterm::OK]),
+    ("erlang", "system_time", |_| vec![]),
+    ("erlang", "system_time", |_| vec![crate::atom!("second")]),
+    ("erlang", "system_time", |_| vec![Eterm::OK]),
+    ("os", "system_time", |_| vec![]),
+    ("erlang", "timestamp", |_| vec![]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3409,7 +3468,9 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "is_list", "1"), ("erlang", "is_map", "1"), ("erlang", "is_number", "1"),
       ("erlang", "is_pid", "1"), ("erlang", "is_port", "1"), ("erlang", "is_reference", "1"),
       ("erlang", "is_tuple", "1"), ("erts_internal", "cmp_term", "2"),
-      ("erts_internal", "time_unit", "0"), ("erts_internal", "perf_counter_unit", "0")];
+      ("erts_internal", "time_unit", "0"), ("erts_internal", "perf_counter_unit", "0"),
+      ("unicode", "bin_is_7bit", "1"), ("erlang", "system_time", "0"),
+      ("os", "system_time", "0"), ("erlang", "timestamp", "0")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -3774,6 +3835,8 @@ fn commute_body(p: &mut Process) {
             "raised".to_owned()
         } else if name.ends_with("_time") {
             format!("a number: {}", p.x(0).is_small()) // two runs are two moments
+        } else if name == "timestamp" {
+            format!("a triple: {}", p.x(0).is_tuple()) // two runs are two moments
         } else {
             show(p.x(0))
         };
@@ -4059,6 +4122,8 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "iolist_to_binary", |p| vec![sevens(p, Eterm::NIL)]),
     ("erlang", "iolist_to_binary", |p| vec![sevens(p, Eterm::OK)]),
     ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000]), Eterm::small(7)]),
+    ("erlang", "integer_to_binary", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000])]),
+    ("erlang", "integer_to_binary", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000]), Eterm::small(7)]),
     ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),

@@ -177,7 +177,16 @@ for filename in ("Types.lean", "Funs.lean"):
             raise SystemExit(f"{SLICE_DIR} declaration group mixes canonical and fresh symbols: {names}")
         # Do not qualify the declared names themselves nor the opaque stage calls.
         protected = set(names) | externals
-        def repl(m, protected=protected):
+        # In Lean 4, declaring `pfx.rest` shadows a top-level `rest` in the same namespace
+        # (e.g. `ssa_sym.ssa.type_test_code` calling `ssa.type_test_code` becomes self-recursive).
+        shadowed = {
+            ".".join(parts[i:])
+            for n in names
+            for parts in (n.split("."),)
+            for i in range(1, len(parts))
+            if ".".join(parts[i:]) in fresh
+        } - protected
+        def repl(m, protected=protected, shadowed=shadowed):
             name = m.group(0)
             if name in protected:
                 return name
@@ -189,6 +198,8 @@ for filename in ("Types.lean", "Funs.lean"):
             if owner in canonical and name not in fresh:
                 used.add(home[owner])
                 return canonical[owner][0] + "." + name
+            if name in shadowed:
+                return NAMESPACE + "." + name
             return name
         chunk = qualify_lines(chunk, repl)
         kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))

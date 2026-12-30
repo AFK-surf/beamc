@@ -71,14 +71,17 @@ const MAX_TGT_PATHS: usize = 2_048;
 /// hits 2044 paths and >5 minutes without this cap).
 const ENTRY_MAX_TGT_PATHS: usize = 128;
 const MAX_SRC_PATHS: usize = 64;
-const MAX_TRIES: usize = 512;
+/// Search tries per target path (raised from 512 to 2048: unlocks 4 OTP 29.1.2 functions with no
+/// extra hello88 timeouts; raising further to 4096 adds 0 gains).
+const MAX_TRIES: usize = 2_048;
 /// Reset the shared search arena once it exceeds a quarter of `MAX_NODES` so dead search trials
 /// do not latch `ar.overflow` and reject subsequent candidate paths (`REJECT_SIZE`).
 const ARENA_RESET_NODES: usize = beamc_core::ssa_sym::sym::MAX_NODES / 4;
 /// The target literals a decision is first tried on (`options`).
 const NEAR_LITS: usize = 4;
-/// Epochs a DERIVE decision tries (nearest to the decision first).
-const MAX_DERIVE_EPOCHS: usize = 2;
+/// Epochs a DERIVE decision tries (nearest to the decision first; raised from 2 to 4: unlocks
+/// 6 OTP 29.1.2 functions in <1s each; raising further to 8 adds 0 gains).
+const MAX_DERIVE_EPOCHS: usize = 4;
 
 type R<T> = Result<T, String>;
 const MAX_SRC_DEPTH: usize = 64;
