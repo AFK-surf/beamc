@@ -107,6 +107,43 @@ impl CopyProgress {
     }
 }
 
+/// What a BIF keeps between its turns that copies first, gives up its turn once more so that a
+/// signal that ends the process is seen, and then publishes everything at once.
+pub(super) trait CopyFirst: std::any::Any + Send {
+    const BIF: usize;
+    /// Where the error waits that is raised once the copies are given back.
+    fn failure(&mut self) -> &mut Option<Exc>;
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool;
+}
+
+/// One turn of such a BIF: `advance` goes on with it, and traps until it has published.
+#[inline(always)]
+pub(super) fn advance_copy<S: CopyFirst, T>(
+    p: &mut Process,
+    mut state: Box<S>,
+    initial: usize,
+    advance: impl FnOnce(&mut S, &mut Process, &mut usize) -> Result<T, Exc>,
+) -> Result<T, Exc> {
+    let mut budget = initial;
+    let result = match *state.failure() {
+        Some(error) => Err(error),
+        None => advance(&mut state, p, &mut budget),
+    };
+    let result = match result {
+        Err(error) if !error.is_trap() && p.scope.is_ending() => Err(Exc::trap()),
+        Err(error) if !error.is_trap() && !state.abort_step(&mut budget, COPY_BYTES_PER_WORK) => {
+            *state.failure() = Some(error);
+            Err(Exc::trap())
+        }
+        other => other,
+    };
+    charge_copy(p, initial, budget);
+    if result.as_ref().is_err_and(|e| e.class == crate::bif::EXC_TRAP) {
+        p.put_trap(crate::process::Trap { bif: S::BIF, state, within: None });
+    }
+    result
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SendOptions {
     pub(crate) priority: bool,
@@ -130,13 +167,21 @@ pub(super) struct SendCopy {
     checkpoint: bool,
 }
 
-impl SendCopy {
-    pub(super) fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+impl CopyFirst for SendCopy {
+    const BIF: usize = BIF_SEND_COPY;
+
+    fn failure(&mut self) -> &mut Option<Exc> {
+        &mut self.failure
+    }
+
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
         self.progress.abort_step(budget, bytes_per_work, || {
             self.trace.take().or_else(|| self.msg.take()).map(|term| term.frag)
         })
     }
+}
 
+impl SendCopy {
     fn advance(&mut self, p: &mut Process, dest: Eterm, msg: Eterm, budget: &mut usize) -> Result<Sent, Exc> {
         if p.pending_exit.is_some() || p.scope.is_ending() {
             return Err(Exc::trap());
@@ -377,26 +422,11 @@ fn advance_send(
     p: &mut Process,
     dest: Eterm,
     msg: Eterm,
-    mut state: Box<SendCopy>,
+    state: Box<SendCopy>,
     initial: usize,
 ) -> Result<Sent, Exc> {
-    let mut budget = initial;
-    let result = state.failure.map_or_else(|| state.advance(p, dest, msg, &mut budget), Err);
-    let result = match result {
-        Err(error) if !error.is_trap() && p.scope.is_ending() => Err(Exc::trap()),
-        Err(error) if !error.is_trap() && !state.abort_step(&mut budget, COPY_BYTES_PER_WORK) => {
-            state.failure = Some(error);
-            Err(Exc::trap())
-        }
-        other => other,
-    };
-    charge_copy(p, initial, budget);
-    if result.as_ref().is_err_and(|e| e.class == crate::bif::EXC_TRAP) {
-        p.put_trap(crate::process::Trap { bif: BIF_SEND_COPY, state, within: None });
-    }
-    result
+    advance_copy(p, state, initial, |state, p, budget| state.advance(p, dest, msg, budget))
 }
-
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
