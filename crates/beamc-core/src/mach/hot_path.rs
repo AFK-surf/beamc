@@ -40,7 +40,7 @@ pub(super) fn finish_sub_binary(s: &mut Sel, scratch: u8, dst: ValId) -> Result<
 /// A `Prim` exception edge from label zero may also have a local target. Catch
 /// trampolines read the exception directly, and try trampolines jump to a
 /// `GetException` block. Keep the exception protocol on those paths.
-fn prim_branch_only(f: &SsaFunction, fail: Option<BlockId>) -> bool {
+pub fn prim_branch_only(f: &SsaFunction, fail: Option<BlockId>) -> bool {
     let Some(mut target) = fail else { return false };
     let mut remaining = f.blocks.len();
     while remaining > 0 {
@@ -74,20 +74,31 @@ fn prim_branch_only(f: &SsaFunction, fail: Option<BlockId>) -> bool {
     remaining == 0
 }
 
-pub(super) fn prim_nargs(s: &Sel, op: &PrimOp, nargs: usize, fail: Option<BlockId>) -> u64 {
-    let n = nargs as u64;
-    if matches!(
+/// Primitives whose runtime handler accepts the `PRIM_BRANCH_ONLY` protocol flag to skip
+/// exception materialization when their failure edge is a local branch-only path.
+fn prim_supports_branch_only(op: &PrimOp) -> bool {
+    matches!(
         op,
         PrimOp::MapGetElements
             | PrimOp::BsStartMatch
             | PrimOp::BsGet { .. }
             | PrimOp::BsSkip { .. }
-    ) && prim_branch_only(s.f, fail)
-    {
+    )
+}
+
+/// Encode `nargs` for a generic primitive call, setting `PRIM_BRANCH_ONLY` when `op`
+/// supports the branch-only protocol and `fail` is branch-only.
+pub fn prim_call_nargs(f: &SsaFunction, op: &PrimOp, nargs: usize, fail: Option<BlockId>) -> u64 {
+    let n = nargs as u64;
+    if prim_supports_branch_only(op) && prim_branch_only(f, fail) {
         n | crate::abi_names::PRIM_BRANCH_ONLY
     } else {
         n
     }
+}
+
+pub(super) fn prim_nargs(s: &Sel, op: &PrimOp, nargs: usize, fail: Option<BlockId>) -> u64 {
+    prim_call_nargs(s.f, op, nargs, fail)
 }
 
 pub(super) const fn boxed_word_offset(word: usize) -> i32 {

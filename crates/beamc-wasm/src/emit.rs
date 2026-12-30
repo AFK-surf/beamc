@@ -4,6 +4,7 @@ use core::mem::{offset_of, size_of};
 use beamc_core::{
     abi::*,
     lower_rt::{self, LowFunction, LowProgram, BS_WEB_NONE},
+    mach,
     ssa::{self, BlockId, FuncId, SsaFunction, SsaInstr, SsaTerm, ValId},
     CompileError,
 };
@@ -197,7 +198,7 @@ impl PlannedFunction {
                 ..sp.clone()
             })
             .collect();
-        let elide_reds = ops::elide_entry_reds(f, &constant);
+        let elide_reds = mach::can_elide_entry_reds(f, &constant);
         let leaf = global.leaves.get(&f.id.0).copied();
         let graph = Graph::new(
             f,

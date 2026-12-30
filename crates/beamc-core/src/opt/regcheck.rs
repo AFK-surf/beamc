@@ -26,19 +26,18 @@ use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// x86-64 allocatable GPRs (Track 2 canonical): rax rcx rdx rbx rbp rsi rdi r8 r9 r12.
-/// Pinned r13/r14/r15, rsp; codegen scratch r10/r11.
-pub const X86_64_GPR: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 12];
-/// xmm0-13 (as 32 + n); xmm14/xmm15 are codegen FP scratch (`mach::X86_FALLOC`).
-pub const X86_64_FPR: [u8; 14] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45];
-/// AArch64 allocatable GPRs (Track 2 canonical): x0-x14, x19-x25. Pinned x26/x27/x28,
-/// reserved x18 (Darwin platform register), x29 (fp), x30 (lr), sp; scratch x15/x16/x17.
-pub const AARCH64_GPR: [u8; 22] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 22, 23, 24, 25];
+/// x86-64 allocatable GPRs (Track 2 canonical, forwarded from `mach::X86_ALLOC`):
+/// rax rcx rdx rbx rbp rsi rdi r8 r9 r12. Pinned r13/r14/r15, rsp; codegen scratch r10/r11.
+pub const X86_64_GPR: [u8; 10] = crate::mach::X86_ALLOC;
+/// xmm0-13 (as 32 + n); xmm14/xmm15 are codegen FP scratch (forwarded from `mach::X86_FALLOC`).
+pub const X86_64_FPR: [u8; 14] = crate::mach::X86_FALLOC;
+/// AArch64 allocatable GPRs (Track 2 canonical, forwarded from `mach::A64_ALLOC`):
+/// x0-x14, x19-x25. Pinned x26/x27/x28, reserved x18 (Darwin platform register), x29 (fp),
+/// x30 (lr), sp; scratch x15/x16/x17.
+pub const AARCH64_GPR: [u8; 22] = crate::mach::A64_ALLOC;
 /// d0-d7, d16-d29 (as 32 + n): d8-d15 are callee-saved in AAPCS64 / Darwin, d30/d31 are
-/// codegen FP scratch (`mach::A64_FALLOC`).
-pub const AARCH64_FPR: [u8; 22] = [
-    32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
-];
+/// codegen FP scratch (forwarded from `mach::A64_FALLOC`).
+pub const AARCH64_FPR: [u8; 22] = crate::mach::A64_FALLOC;
 
 /// Register class of a value as consumed by `mach`: unboxed `F64` values are allocated to FP
 /// registers, everything else to GPRs.

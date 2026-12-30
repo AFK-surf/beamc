@@ -11156,29 +11156,12 @@ fn can_elide_zero_frame(
 
 /// Returns `true` if `op` is a strictly O(1) bounded primitive that neither dispatches
 /// dynamically (`ApplyMfa`/`CallInd`) nor performs unbounded structural term traversal.
+/// Floating-point operations can take a cold path (except for negation) while remaining
+/// eligible for entry-check elision.
 fn prim_is_bounded_leaf(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> bool {
     match op {
-        PrimOp::TypeTest(_)
-        | PrimOp::TestArity(_)
-        | PrimOp::IsTaggedTuple { .. }
-        | PrimOp::FloatBox
-        | PrimOp::FloatUnbox
-        | PrimOp::FloatArith(_)
-        | PrimOp::FloatArithUnchecked(_)
-        | PrimOp::FloatFromTerm
-        | PrimOp::FloatCmp(_)
-        | PrimOp::IntBitOp(_) => true,
-        PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact) => {
-            args.len() == 2
-                && (term_immediate(consts, args[0]).is_some()
-                    || term_immediate(consts, args[1]).is_some())
-        }
-        PrimOp::Cmp(CmpOp::Eq | CmpOp::Ne) => {
-            args.len() == 2
-                && (term_non_numeric_immediate(consts, args[0]).is_some()
-                    || term_non_numeric_immediate(consts, args[1]).is_some())
-        }
-        _ => false,
+        PrimOp::FloatUnbox | PrimOp::FloatFromTerm | PrimOp::FloatArith(_) => true,
+        _ => matches!(prim_class(consts, op, args), PrimClass::Pure),
     }
 }
 
@@ -11264,7 +11247,7 @@ fn term_blocks_acyclic_leaf(term: &SsaTerm, block: usize) -> bool {
 /// or call-graph cycle, so its entry reduction check (and the register save area / frame
 /// it would otherwise force) can be safely elided while preserving soft real-time
 /// preemption on every cycle and every coalesced `cost > 1` charge.
-fn can_elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
+pub fn can_elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
     let has_entry_reds = if !f.blocks.is_empty() && !f.blocks[0].instrs.is_empty() {
         matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { cost: 1 })
     } else {
@@ -12044,32 +12027,11 @@ fn has_self_tail_call(f: &SsaFunction) -> bool {
 /// exception-free functions.
 fn instr_nothrow(nf: usize, nt: &[bool], f: &SsaFunction, i: &SsaInstr) -> bool {
     match i {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::ConstLiteral { .. }
-        | SsaInstr::BoxI64 { .. }
-        | SsaInstr::UnboxI64 { .. }
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. }
-        | SsaInstr::MakeTuple { .. }
-        | SsaInstr::MakeCons { .. } => true,
-        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
-            is_i64(&f.val_types[dst.0 as usize])
-        }
-        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => is_i64(&f.val_types[lhs.0 as usize]),
-        SsaInstr::Prim {
-            op: PrimOp::IntBitOp(_),
-            fail: None,
-            ..
-        } => true,
         SsaInstr::CallDirect { callee, .. } => {
             let c = callee.0 as usize;
             c < nf && nt[c]
         }
-        _ => false,
+        _ => instr_nothrow_local(f, i),
     }
 }
 
@@ -12211,7 +12173,7 @@ fn block_summary(f: &SsaFunction, blk: &SsaBlock, callees: &mut Vec<u32>) -> boo
 }
 
 /// `instr_nothrow` of an instruction that is not a `CallDirect` (no `nt` read).
-fn instr_nothrow_local(f: &SsaFunction, i: &SsaInstr) -> bool {
+pub fn instr_nothrow_local(f: &SsaFunction, i: &SsaInstr) -> bool {
     match i {
         SsaInstr::ConstSmall { .. }
         | SsaInstr::ConstAtom { .. }
@@ -12386,6 +12348,20 @@ pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
     }
 }
 
+struct CompactColdGraph<'a>(&'a [CompactColdSummary]);
+
+impl crate::opt::callgraph::CallGraph for CompactColdGraph<'_> {
+    fn node_count(&self) -> usize {
+        self.0.len()
+    }
+    fn edge_count(&self, node: usize) -> usize {
+        self.0[node].callees.len()
+    }
+    fn edge_target(&self, node: usize, edge: usize) -> usize {
+        self.0[node].callees[edge] as usize
+    }
+}
+
 /// Whole-program O(V + E) call-graph coldness analysis from per-function summaries.
 ///
 /// Marks a function as a **hot seed** if it has a natural loop, self-recursion, or lies on a
@@ -12396,82 +12372,13 @@ pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
 /// `ninstr > COMPACT_COLD_MIN_INSTRS` are marked `compact_cold = true`.
 pub fn compute_compact_cold_from_summaries(sums: &[CompactColdSummary]) -> Vec<bool> {
     let n = sums.len();
-    let none = u32::MAX;
-    let mut index: Vec<u32> = Vec::new();
-    index.resize(n, none);
-    let mut low: Vec<u32> = Vec::new();
-    low.resize(n, 0);
-    let mut on_stack = crate::opt::util::BitSet::new(n);
-    let mut scc_stack: crate::opt::util::Stack<u32> = crate::opt::util::Stack::new();
-    let mut hot_seed = crate::opt::util::BitSet::new(n);
-    let mut counter: u32 = 0;
 
-    // 1. Mark natural-loop seeds and run iterative Tarjan SCC for self/mutual recursion.
+    // 1. Run iterative Tarjan SCC for self/mutual recursion and mark natural-loop seeds.
+    let mut hot_seed = crate::opt::callgraph::recursive_nodes(&CompactColdGraph(sums));
     let mut root = 0usize;
     while root < n {
         if sums[root].has_loop {
             hot_seed.insert(root);
-        }
-        if index[root] == none {
-            let mut work: crate::opt::util::Stack<(u32, u32)> = crate::opt::util::Stack::new();
-            work.push((root as u32, 0));
-            index[root] = counter;
-            low[root] = counter;
-            counter += 1;
-            scc_stack.push(root as u32);
-            on_stack.insert(root);
-            while !work.is_empty() {
-                let top = work.top_mut();
-                let (v, k) = *top;
-                let vu = v as usize;
-                let cs = &sums[vu].callees;
-                if (k as usize) < cs.len() {
-                    top.1 = k + 1;
-                    let w = cs[k as usize] as usize;
-                    if w < n {
-                        if w == vu {
-                            hot_seed.insert(vu);
-                        }
-                        if index[w] == none {
-                            index[w] = counter;
-                            low[w] = counter;
-                            counter += 1;
-                            scc_stack.push(w as u32);
-                            on_stack.insert(w);
-                            work.push((w as u32, 0));
-                        } else if on_stack.contains(w) && index[w] < low[vu] {
-                            low[vu] = index[w];
-                        }
-                    }
-                } else {
-                    work.take();
-                    if !work.is_empty() {
-                        let parent = work.top_mut().0 as usize;
-                        if low[vu] < low[parent] {
-                            low[parent] = low[vu];
-                        }
-                    }
-                    if low[vu] == index[vu] {
-                        let mut members: Vec<u32> = Vec::new();
-                        let mut done = false;
-                        while !done {
-                            let x = scc_stack.take();
-                            on_stack.clear_bit(x as usize);
-                            members.push(x);
-                            if x as usize == vu {
-                                done = true;
-                            }
-                        }
-                        if members.len() > 1 {
-                            let mut m = 0usize;
-                            while m < members.len() {
-                                hot_seed.insert(members[m] as usize);
-                                m += 1;
-                            }
-                        }
-                    }
-                }
-            }
         }
         root += 1;
     }
@@ -12638,6 +12545,7 @@ mod byte_scan;
 mod short_binary;
 mod heap_match;
 mod hot_path;
+pub use hot_path::{prim_branch_only, prim_call_nargs};
 mod inline_bif;
 mod match_read;
 pub use match_read::facts::{
@@ -13357,6 +13265,24 @@ mod sls_cold_tests {
         ];
         let cold = compute_compact_cold_from_summaries(&sums);
         assert_eq!(cold, alloc::vec![false, false, false, false, true, false, true]);
+    }
+
+    #[test]
+    fn compute_compact_cold_handles_self_loop_multi_edges_oob_and_chains() {
+        // 0: self-loop with duplicate edges + out-of-bounds callee -> hot seed
+        // 1: 1-hop callee of 0 -> hot
+        // 2: 2-hop callee of 0 -> hot
+        // 3: 3-hop callee of 0 -> compact_cold
+        // 4: acyclic chain calling 0 and out-of-bounds target -> compact_cold (caller of seed, not callee)
+        let sums = alloc::vec![
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![0, 0, 1, 99, u32::MAX], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![2, 2], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![3, 77], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![], make_funs: alloc::vec![] },
+            CompactColdSummary { small: false, has_loop: false, callees: alloc::vec![0, 88], make_funs: alloc::vec![] },
+        ];
+        let cold = compute_compact_cold_from_summaries(&sums);
+        assert_eq!(cold, alloc::vec![false, false, false, true, true]);
     }
 
     #[test]
@@ -14385,6 +14311,200 @@ mod sls_cold_tests {
                         "{target:?} {cmp:?} fused={fused}: ConstLiteral vs ConstAtom must keep LeaSym(Literal(3))"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod backend_predicate_tests {
+    use super::*;
+    use crate::abi_names::PRIM_BRANCH_ONLY;
+    use crate::opt::regcheck;
+    use crate::ssa::{BsKind, CallConv};
+    use crate::witness::{FuncRegAllocWitness, PhysLoc};
+
+    fn test_block(id: u32, params: Vec<ValId>, instrs: Vec<SsaInstr>, term: SsaTerm) -> SsaBlock {
+        SsaBlock { id: BlockId(id), params, instrs, term }
+    }
+
+    fn test_func(val_types: Vec<ValType>, blocks: Vec<SsaBlock>) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: alloc::vec![val_types[0]],
+            ret_types: alloc::vec![val_types[0]],
+            val_types,
+            blocks,
+        }
+    }
+
+    #[test]
+    fn prim_call_nargs_sets_branch_only_for_four_ops_only() {
+        let f = test_func(
+            alloc::vec![ValType::Term; 3],
+            alloc::vec![
+                test_block(
+                    0,
+                    alloc::vec![ValId(0)],
+                    alloc::vec![SsaInstr::RedsCheck { cost: 1 }],
+                    SsaTerm::Jump { target: BlockId(1), args: alloc::vec![] },
+                ),
+                test_block(
+                    1,
+                    alloc::vec![],
+                    alloc::vec![SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(1)],
+                        op: PrimOp::GetException,
+                        args: alloc::vec![],
+                        fail: None,
+                    }],
+                    SsaTerm::Return(alloc::vec![ValId(1)]),
+                ),
+                test_block(
+                    2,
+                    alloc::vec![],
+                    alloc::vec![SsaInstr::ConstNil { dst: ValId(2) }],
+                    SsaTerm::Return(alloc::vec![ValId(2)]),
+                ),
+            ],
+        );
+        assert!(!prim_branch_only(&f, None));
+        assert!(!prim_branch_only(&f, Some(BlockId(0))));
+        assert!(!prim_branch_only(&f, Some(BlockId(1))));
+        assert!(prim_branch_only(&f, Some(BlockId(2))));
+
+        for op in [
+            PrimOp::MapGetElements,
+            PrimOp::BsStartMatch,
+            PrimOp::BsGet { kind: BsKind::Integer, unit: 1, flags: 0 },
+            PrimOp::BsSkip { kind: BsKind::Integer, unit: 1, flags: 0 },
+        ] {
+            assert_eq!(prim_call_nargs(&f, &op, 2, Some(BlockId(2))), 2 | PRIM_BRANCH_ONLY, "{op:?}");
+            assert_eq!(prim_call_nargs(&f, &op, 2, Some(BlockId(0))), 2, "{op:?}");
+            assert_eq!(prim_call_nargs(&f, &op, 2, None), 2, "{op:?}");
+        }
+        for op in [PrimOp::TestArity(1), PrimOp::FloatUnbox, PrimOp::MapPutExact] {
+            assert_eq!(prim_call_nargs(&f, &op, 2, Some(BlockId(2))), 2, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn instr_nothrow_local_matches_non_call_and_direct_call_uses_table() {
+        let f = test_func(
+            alloc::vec![ValType::Term; 3],
+            alloc::vec![test_block(0, alloc::vec![ValId(0)], alloc::vec![], SsaTerm::Return(alloc::vec![ValId(0)]))],
+        );
+        let call = SsaInstr::CallDirect {
+            dsts: alloc::vec![ValId(1)],
+            callee: FuncId(0),
+            args: alloc::vec![ValId(0)],
+            exc: None,
+        };
+        assert!(!instr_nothrow_local(&f, &call));
+        assert!(instr_nothrow(1, &[true], &f, &call));
+        assert!(!instr_nothrow(1, &[false], &f, &call));
+
+        let nil = SsaInstr::ConstNil { dst: ValId(2) };
+        assert!(instr_nothrow_local(&f, &nil));
+        assert_eq!(instr_nothrow(1, &[false], &f, &nil), instr_nothrow_local(&f, &nil));
+    }
+
+    #[test]
+    fn can_elide_entry_reds_accepts_unit_leaf_and_rejects_back_edge_or_multi_cost() {
+        let consts = [None, None];
+        let unit_leaf = test_func(
+            alloc::vec![ValType::Term; 2],
+            alloc::vec![test_block(
+                0,
+                alloc::vec![ValId(0)],
+                alloc::vec![SsaInstr::RedsCheck { cost: 1 }, SsaInstr::ConstNil { dst: ValId(1) }],
+                SsaTerm::Return(alloc::vec![ValId(1)]),
+            )],
+        );
+        assert!(can_elide_entry_reds(&unit_leaf, &consts));
+
+        let self_loop = test_func(
+            alloc::vec![ValType::Term; 2],
+            alloc::vec![test_block(
+                0,
+                alloc::vec![ValId(0)],
+                alloc::vec![SsaInstr::RedsCheck { cost: 1 }],
+                SsaTerm::Jump { target: BlockId(0), args: alloc::vec![ValId(0)] },
+            )],
+        );
+        assert!(!can_elide_entry_reds(&self_loop, &consts));
+
+        let multi_cost = test_func(
+            alloc::vec![ValType::Term; 2],
+            alloc::vec![test_block(
+                0,
+                alloc::vec![ValId(0)],
+                alloc::vec![SsaInstr::RedsCheck { cost: 2 }, SsaInstr::ConstNil { dst: ValId(1) }],
+                SsaTerm::Return(alloc::vec![ValId(1)]),
+            )],
+        );
+        assert!(!can_elide_entry_reds(&multi_cost, &consts));
+
+        let unbounded_prim = test_func(
+            alloc::vec![ValType::Term; 2],
+            alloc::vec![test_block(
+                0,
+                alloc::vec![ValId(0)],
+                alloc::vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(1)],
+                        op: PrimOp::GetException,
+                        args: alloc::vec![],
+                        fail: None,
+                    },
+                ],
+                SsaTerm::Return(alloc::vec![ValId(1)]),
+            )],
+        );
+        assert!(!can_elide_entry_reds(&unbounded_prim, &consts));
+    }
+
+    #[test]
+    fn regcheck_allocatable_matches_reg_info_and_keeps_f64_contracts() {
+        let f_f64 = test_func(
+            alloc::vec![ValType::Term, ValType::F64, ValType::Term],
+            alloc::vec![test_block(
+                0,
+                alloc::vec![ValId(0)],
+                alloc::vec![
+                    SsaInstr::RedsCheck { cost: 1 },
+                    SsaInstr::ConstFloatBits { dst: ValId(1), bits: 0x3ff0000000000000 },
+                    SsaInstr::Prim {
+                        dsts: alloc::vec![ValId(2)],
+                        op: PrimOp::FloatBox,
+                        args: alloc::vec![ValId(1)],
+                        fail: None,
+                    },
+                ],
+                SsaTerm::Return(alloc::vec![ValId(2)]),
+            )],
+        );
+        let lv = crate::lower_rt::compute_liveness(&f_f64);
+        for t in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            assert_eq!(regcheck::allocatable(t, false), reg_info(t).alloc);
+            assert_eq!(regcheck::allocatable(t, true), reg_info(t).falloc);
+            for (r, rc_ok, mach_ok) in [(1u8, false, true), (32u8, true, true)] {
+                let w = FuncRegAllocWitness {
+                    func: FuncId(0),
+                    frame_size: 0,
+                    assignments: alloc::vec![
+                        (ValId(0), PhysLoc::Reg(0)),
+                        (ValId(1), PhysLoc::Reg(r)),
+                        (ValId(2), PhysLoc::Reg(2)),
+                    ],
+                };
+                assert_eq!(regcheck::validate_function(&f_f64, &w, t).is_ok(), rc_ok);
+                assert_eq!(validate_regalloc(&f_f64, &lv, t, &w).is_ok(), mach_ok);
             }
         }
     }

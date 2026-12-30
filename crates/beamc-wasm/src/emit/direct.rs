@@ -480,7 +480,7 @@ pub(super) fn pop_resume_frame(b: &mut Code, object: &mut Object, frame: u32) {
     if frame == 0 {
         return;
     }
-    // ops::elide_entry_reds keeps a frame on every tail caller, so one shrink suffices.
+    // mach::can_elide_entry_reds keeps a frame on every tail caller, so one shrink suffices.
     b.get(SP);
     b.const_i32(frame);
     b.i32_add();
