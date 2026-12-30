@@ -92,7 +92,7 @@ pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
 
 /// Terminator successors with their argument lists.
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<(BlockId, usize)>) {
-    super::ssa_match_term_succs!(t, |target, args, _arm| out.push((target, args.len())));
+    super::ssa_match_term_succs!(t, |target, args| out.push((target, args.len())));
 }
 
 fn remap_term(t: &mut SsaTerm, map: &[u32]) {

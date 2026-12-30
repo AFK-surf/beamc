@@ -129,7 +129,7 @@ pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
 }
 
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
-    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| out.push(target));
+    crate::ssa::ssa_match_term_succs!(t, |target, _args| out.push(target));
 }
 
 /// Does a Term-typed arithmetic / comparison use the generic (runtime BIF) slow path?
