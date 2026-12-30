@@ -338,16 +338,17 @@ bif_direct_rows8() ->
           fun() -> length_tail(L) end, fun() -> length_tail(M) end,
           fun() -> length(integer_to_list_tail(id(1 bsl 20000))) end, fun() -> length(integer_to_list_tail(id(-(1 bsl 20000)))) end],
     Alone = [few_reductions(F) || F <- Fs],
+    [3001, badarg, true, false, badarg, 3000, badarg, {k, 7}, false, badarg, 3000, badarg, 6021, 6022] = Alone,
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
-    Bothered = [few_reductions(F) || F <- Fs],
+    Alone = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     N = bothered(0),
     {V, VMon} = spawn_monitor(fun() -> Me ! {sf_length, self()}, length_loop(L) end),
     receive {sf_length, V} -> ok end,
     exit(V, kill),
     Why = receive {'DOWN', VMon, process, V, E} -> E end,
-    {bif_direct_rows8, Alone, Bothered =:= Alone, N, Why}.
+    {bif_direct_rows8, Alone, N, Why}.
 %% a slice is 4,000 reductions; 100 are about 1,600 elements
 few_reductions(F) ->
     erlang:yield(),
@@ -379,11 +380,12 @@ bif_direct_rows9() ->
           fun() -> length(binary_to_list_tail(Bin)) end, fun() -> binary_to_list_tail(id(a)) end,
           fun() -> byte_size(list_to_binary_tail(Bytes)) end, fun() -> list_to_binary_tail(M) end],
     Alone = [few_reductions(F) || F <- Fs],
+    [2999, badarg, true, badarith, true, badarith, true, badarith, 500, {badmap, []}, true, badarg, 8000, badarg, 6000, badarg] = Alone,
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
-    Bothered = [few_reductions(F) || F <- Fs],
+    Alone = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
-    {bif_direct_rows9, Alone, Bothered =:= Alone, bothered(0)}.
+    {bif_direct_rows9, Alone, bothered(0)}.
 %% rem/2, iolist_to_binary/1, integer_to_list/2, maps:keys/1, maps:from_list/1 and lists:keysearch/3, likewise
 bif_direct_rows12() ->
     L = mk(3000, []), M = mk(3000, id(improper)), R = mk(3000, [{id(k), 7}]),
@@ -395,11 +397,12 @@ bif_direct_rows12() ->
           fun() -> from_list_tail([{I, {I}} || I <- L]) =:= Map end, fun() -> from_list_tail(M) end,
           fun() -> keysearch_tail(id(k), 1, R) end, fun() -> keysearch_tail(id(none), 1, M) end],
     Alone = [few_reductions(F) || F <- Fs],
+    [true, badarith, 6000, badarg, <<1>>, 7125, badarg, 3000, {badmap, []}, true, badarg, {value, {k, 7}}, badarg] = Alone,
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
-    Bothered = [few_reductions(F) || F <- Fs],
+    Alone = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
-    {bif_direct_rows12, Alone, Bothered =:= Alone, bothered(0)}.
+    {bif_direct_rows12, Alone, bothered(0)}.
 
 bif_direct_rows13() ->
     M0 = id(#{a => 1, b => 2}),
@@ -532,11 +535,12 @@ bif_direct_rows20() ->
           fun() -> tuple_to_list(insert_element_tail(id(1), T, id({x}))) =:= [{x} | L] end, fun() -> insert_element_tail(id(3002), T, id(x)) end,
           fun() -> tuple_to_list(delete_element_tail(id(1), T)) =:= Rest end, fun() -> delete_element_tail(id(3001), T) end],
     Alone = [few_reductions(F) || F <- Fs],
+    [true, badarg, true, badarg, true, badarg] = Alone,
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
-    Bothered = [few_reductions(F) || F <- Fs],
+    Alone = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
-    {bif_direct_rows20, Alone, Bothered =:= Alone, bothered(0)}.
+    {bif_direct_rows20, Alone, bothered(0)}.
 setelement_tail(I, T, X) -> setelement(I, T, X).
 insert_element_tail(I, T, X) -> erlang:insert_element(I, T, X).
 delete_element_tail(I, T) -> erlang:delete_element(I, T).
@@ -549,11 +553,12 @@ bif_direct_rows21() ->
           fun() -> float_to_list_tail(F0, Shorts) end, fun() -> float_to_list_tail(F0, BadO) end,
           fun() -> float_to_binary_tail(F0, Shorts) end, fun() -> float_to_binary_tail(F0, BadO) end],
     Alone = [few_reductions(F) || F <- Fs],
+    [1.7777777777777777, badarg, 1.7777777777777777, badarg, "1.5", badarg, <<"1.5">>, badarg] = Alone,
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
-    Bothered = [few_reductions(F) || F <- Fs],
+    Alone = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
-    {bif_direct_rows21, Alone, Bothered =:= Alone, bothered(0)}.
+    {bif_direct_rows21, Alone, bothered(0)}.
 list_to_float_tail(L) -> erlang:list_to_float(L).
 binary_to_float_tail(B) -> erlang:binary_to_float(B).
 float_to_list_tail(F, O) -> erlang:float_to_list(F, O).
