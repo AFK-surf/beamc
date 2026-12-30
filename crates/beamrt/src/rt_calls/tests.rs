@@ -1285,7 +1285,7 @@ const MADE: &[(&str, &str, &str)] = &[
      "`scheduler::make_locks`, as the runtime starts"),
     ("scheduler.rs", "RT", "`start`, with the locks of the schedulers and the dirty pools"),
     ("sys/unix/memory.rs nif/resource.rs nif.rs", "CARRIERS REFS H", "its `get_or_init`, outside of any account (`allocations::shared`)"),
-    ("bif_ext.rs re/mod.rs scope/border.rs", "T TYPE LOANS", "`MagicRef::new`, outside of any account"),
+    ("bif_ext.rs re/patterns.rs scope/border.rs", "T TYPE LOANS", "`MagicRef::new`, outside of any account"),
     ("atom.rs", "WORDS", "its `LazyLock`, outside of any account"),
     ("atom.rs", "TABLE", "the first atom, which the runtime has before a scope"),
     ("atom.rs bif.rs bif_apps.rs dist/etf.rs nif/api.rs ets.rs", "A SEED LOGICAL_CPUS UNITS SALT S", "allocates nothing of its own"),
@@ -3012,6 +3012,8 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("ets", "new", |p| vec![crate::atom!("commute_named"), heap::make_list(p, &[crate::atom!("named_table"), crate::atom!("public")])]),
     ("ets", "new", |p| vec![crate::atom!("commute_table"), heap::make_list(p, &[crate::atom!("named_table")])]),
     ("ets", "new", |_| vec![crate::atom!("commute_unnamed"), Eterm::OK]),
+    // Goes through its options in more turns than one.
+    ("ets", "new", |p| vec![crate::atom!("commute_named"), many(p, "public", crate::atom!("named_table"))]),
     ("erlang", "make_ref", |_| vec![]),
     ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
     ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
@@ -3031,6 +3033,7 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     // A good option before one that is not, and before a tail that is no list.
     ("erlang", "alias", |p| vec![heap::make_list(p, &[crate::atom!("priority"), Eterm::OK])]),
     ("erlang", "alias", |p| vec![heap::make_cons(p, crate::atom!("priority"), Eterm::OK)]),
+    ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))]),
     ("os", "system_time", |_| vec![crate::atom!("second")]),
     ("os", "system_time", |_| vec![Eterm::OK]),
     ("os", "system_time", |_| vec![Eterm::small(0)]),
@@ -3893,6 +3896,13 @@ fn long(p: &mut Process, tail: Eterm) -> Eterm {
     (1..=LONG).rev().fold(tail, |list, i| heap::make_cons(p, Eterm::small(i), list))
 }
 
+/// The option `name` as often as `LONG` says, and `last`.
+fn many(p: &mut Process, name: &'static str, last: Eterm) -> Eterm {
+    let last = heap::make_cons(p, last, Eterm::NIL);
+    let name = crate::atom::atom(name);
+    (0..LONG).fold(last, |list, _| heap::make_cons(p, name, list))
+}
+
 /// `{1, 2, .., LONG}`.
 fn wide(p: &mut Process) -> Eterm {
     let elems: Vec<_> = (1..=LONG).map(Eterm::small).collect();
@@ -3940,6 +3950,14 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "--", |p| vec![long(p, Eterm::NIL), few(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![few(p, Eterm::NIL), long(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![long(p, Eterm::OK), few(p, Eterm::NIL)]),
+    ("erlang", "error", |p| vec![Eterm::OK, long(p, Eterm::NIL)]),
+    ("erlang", "error", |p| vec![Eterm::OK, long(p, Eterm::OK)]),
+    ("erlang", "error", |p| {
+        let nothing = crate::map::from_pairs(p, &[]);
+        let info = heap::make_tuple(p, &[crate::atom!("error_info"), nothing]);
+        let infos = heap::make_list(p, &vec![info; LONG as usize]);
+        vec![Eterm::OK, Eterm::NIL, infos]
+    }),
     ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, &[b'0'; 600_000]), Eterm::small(10)]),
     ("erlang", "bsl", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 60_000]), Eterm::small(5_000 * 64 + 1)]),
     ("erlang", "bsl", |p| vec![heap::make_bignum(p, true, &[7; 65_000]), Eterm::small(-1)]),
@@ -3988,6 +4006,18 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..], b"x"].concat())]),
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::NIL)]),
     ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::OK)]),
+];
+
+/// The admitted builtins that go through their arguments in turns and then act on the world, with what is
+/// different in it when they have done so: of an option that is none, at the end, nothing is. And those
+/// that read a clock before they count.
+const ACTING: &[(&str, &str, Arguments, &[&str])] = &[
+    ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], &[]),
+    ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], &[]),
+    ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))], &["aliases", "scheduler.rs:NEXT_REF"]),
+    ("erlang", "alias", |p| vec![many(p, "reply", Eterm::OK)], &[]),
+    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", crate::atom!("bag"))], &["ets", "scheduler.rs:NEXT_REF"]),
+    ("ets", "new", |p| vec![Eterm::OK, many(p, "public", Eterm::OK)], &[]),
 ];
 
 /// The two thunks compiled code calls a builtin through.
@@ -4056,14 +4086,19 @@ fn forget_what_is_above(p: &mut Process, top: *mut u64, off_heap: usize) {
     }
 }
 
-/// Every row that may yield is in [`YIELDING`], and no other: `integer_to_list/1` and `/2` are two, so the arguments are made to count them.
+/// Every row that may yield is in [`YIELDING`] or, if it acts on the world after that, in [`ACTING`], and no other: `integer_to_list/1` and `/2` are two, so the arguments are made to count them.
 fn yielding_rows_are_covered(p: &mut Process) {
-    let mut rows: Vec<_> = beamc_core::mach_verify::linear::table::ADMITTED.iter().filter(|row| row.suspends).map(|row| (row.module, row.function, row.arity)).collect();
-    let mut cases: Vec<_> = YIELDING.iter().map(|case| (case.0, case.1, arguments(p, case.2, true).len())).collect();
-    rows.sort();
-    cases.sort();
-    cases.dedup();
-    assert_eq!(cases, rows);
+    use beamc_core::mach_verify::linear::table::{ADMITTED, Pauses};
+    let mut covered = |pauses: &[Pauses], cases: Vec<(&'static str, &'static str, Arguments)>| {
+        let mut rows: Vec<_> = ADMITTED.iter().filter(|row| pauses.contains(&row.pauses)).map(|row| (row.module, row.function, row.arity)).collect();
+        let mut cases: Vec<_> = cases.into_iter().map(|case| (case.0, case.1, arguments(p, case.2, true).len())).collect();
+        rows.sort();
+        cases.sort();
+        cases.dedup();
+        assert_eq!(cases, rows);
+    };
+    covered(&[Pauses::ArgumentsOnly], YIELDING.to_vec());
+    covered(&[Pauses::AfterReading, Pauses::BeforeActing], ACTING.iter().map(|&(module, name, args, _)| (module, name, args)).collect());
 }
 
 /// `bifDirect` and `applyMfa` of a builtin that yields part-way, with nothing to interfere: its answer, or its exception, is that of
@@ -4108,6 +4143,45 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
                 assert_eq!(p.heap.young.start(), young, "{what}: a collection ran in the call");
                 assert!(args.iter().map(|arg| show(*arg)).eq(given), "{what}");
                 println!("{what}: {yields} yields, answer {:.40}", answer);
+            }
+        }
+    });
+}
+
+/// Of the builtins in [`ACTING`] every turn but the last leaves the world as it was, and the last does all there is to do. Compiled
+/// code sees one call, as of the others.
+#[test]
+fn a_builtin_that_acts_on_the_world_does_it_in_its_last_turn() {
+    in_a_process_alone("rt_calls::tests::a_builtin_that_acts_on_the_world_does_it_in_its_last_turn", |p| {
+        bif::link_all_bif_families();
+        crate::atom::atom("erl_stdlib_errors"); // named in the error_info of an exception in `ets`
+        furnish(p);
+        yielding_rows_are_covered(p);
+        for (case, (module, name, args, changed)) in ACTING.iter().enumerate() {
+            let args = arguments(p, *args, true);
+            let what = format!("case {case}, {module}:{name}");
+            let fails = changed.is_empty() && !name.contains("time");
+            let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
+            for turn in 1.. {
+                out_of_reductions(p);
+                let (answer, mut seen) = observe_naming(p, |p| bif::call(p, index, &args));
+                // (That it goes on is all there is to see.)
+                seen.changed.retain(|item| *item != "unfinished_call");
+                if !answer.as_ref().is_err_and(bif::Exc::is_trap) {
+                    assert_eq!((seen.changed.as_slice(), answer.is_err()), (*changed, fails), "{what}");
+                    assert!(turn > 2, "{what}: {turn} turns");
+                    break;
+                }
+                assert_eq!(seen.changed, [""; 0], "{what}, turn {turn}");
+            }
+            for through in [Through::Direct, Through::Packed] {
+                out_of_reductions(p);
+                let (answer, seen) = observe_naming(p, |p| call_through(p, through, (module, name), &args));
+                assert_eq!((seen.changed.as_slice(), answer.contains("badarg")), (*changed, fails), "{what}: {answer:.80}");
+                let yields = seen.events.iter().filter(|event| **event == Event::SwitchedOut(Y_YIELD)).count();
+                let own = Event::Builtin(format!("{module}:{name}/{}", args.len()));
+                let runs = seen.events.iter().filter(|event| **event == own).count();
+                assert!(yields >= 2 && runs == yields + 1 && seen.events.len() == yields + runs, "{what}: {:?}", seen.events);
             }
         }
     });
@@ -4206,7 +4280,8 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
     fn body(p: &mut Process) {
         bif::link_all_bif_families();
         let i = NEXT.fetch_add(1, Ordering::SeqCst);
-        let (module, name, args) = YIELDING[i / 4];
+        let acting = || ACTING.iter().map(|&(module, name, args, _)| (module, name, args));
+        let (module, name, args) = YIELDING.iter().copied().chain(acting()).nth(i / 4).unwrap();
         let through = [Through::Direct, Through::Packed][i % 2];
         let args = arguments(p, args, true);
         let me = scheduler::lookup(p.id).unwrap();
@@ -4220,7 +4295,7 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
         let answer = call_through(p, through, (module, name), &args);
         println!("{module}:{name}, {through:?}: returned {:.80}", answer);
     }
-    let names: Vec<_> = (0..4 * YIELDING.len()).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
+    let names: Vec<_> = (0..4 * (YIELDING.len() + ACTING.len())).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
     let cases: Vec<(&str, Body)> = names.iter().map(|name| (name.as_str(), body as Body)).collect();
     in_processes_that_are_killed("rt_calls::tests::an_exit_that_comes_while_a_builtin_yields_ends_the_process_there", &cases);
 }

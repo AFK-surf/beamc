@@ -10,6 +10,7 @@
 
 use crate::atom;
 use crate::bignum::Int;
+use crate::binary::BadArg;
 use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1197,6 +1198,9 @@ pub(crate) const BIF_MONITOR_OPTIONS: usize = 59;
 pub(crate) const BIF_SPAWN_OPTIONS: usize = 60;
 pub(crate) const BIF_COLLECT_OPTIONS: usize = 61;
 const BIF_RECORD_FIELDS: usize = 62;
+const BIF_ERROR_ARGS: usize = 66;
+pub(crate) const BIF_TABLE_OPTIONS: usize = 67;
+const BIF_ALIAS_OPTIONS: usize = 68;
 
 const BIF_RECORD_COPY: usize = 63;
 pub(crate) const BIF_BIGNUM_PARSE_BINARY: usize = 64;
@@ -1220,6 +1224,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_FLOAT_PARSE, BIF_OPTION_FLAGS, BIF_OPTION_SWITCHES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
+    BIF_ERROR_ARGS, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS,
 ];
 
 struct SuspendTrap {
@@ -1381,6 +1386,21 @@ pub(crate) fn fold_options<S: Fold>(
 ) -> Result<S, Exc> {
     let (made, end) = fold_list(p, options, first, step)?;
     if end.is_nil() { Ok(made) } else { Err(Exc::badarg()) }
+}
+
+/// A builtin in two parts. It goes through `options` in as many turns as that takes: `read` is given
+/// each, and what is known so far, and nothing by which it could look at the world or change it. Then
+/// `act` does all it has to do in one turn, once: it has no answer that asks for another.
+#[inline]
+pub(crate) fn read_then_act<S: Fold>(
+    p: &mut Process,
+    options: Eterm,
+    first: S,
+    read: fn(&mut S, Eterm) -> Result<(), BadArg>,
+    act: impl FnOnce(&mut Process, S) -> Result<Eterm, BadArg>,
+) -> BifResult {
+    let known = fold_options(p, options, first, |known, option, _| read(known, option).map_err(|BadArg| Exc::badarg()))?;
+    act(p, known).map_err(|BadArg| Exc::badarg())
 }
 
 /// See [`option_flags`]: how many options there were, and the place of the last of each name.
@@ -3314,10 +3334,45 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     }
     Ok(Eterm::TRUE)
 }
-/// `erlang:error/1,2,3`. Of `Args` and `Options` only the trace tells (`attach_bif_stacktrace`).
-fn b_error(_: &mut Process, a: &[Eterm]) -> BifResult {
+/// `erlang:error/1,2,3`. What `Args` and `Options` say of the trace is found out here, in turns, and
+/// put in it by `attach_bif_stacktrace`.
+fn b_error(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if let Some(&args) = a.get(1) {
+        let options = a.get(2).copied().unwrap_or(Eterm::NIL);
+        let first = ErrorArgs { options: Some(options), args: false, info: None };
+        let (told, end) = fold_list(p, args, first, |told, option, rest| {
+            if told.options.is_none() {
+                // As OTP 29.1.2 reads them (`error_3`, `erts/emulator/beam/bif.c`): the last
+                // `{error_info, Map}`, and none at all if there is any other element.
+                match if option.is_tuple() { option.tuple_elems() } else { &[] } {
+                    &[key, map] if key == crate::atom!("error_info") && map.is_map() => told.info = Some(map),
+                    _ => (told.info, *rest) = (None, Eterm::NIL),
+                }
+            }
+            Ok(())
+        })?;
+        p.error_args = Some((told.args, told.info.filter(|_| end.is_nil())));
+    }
     Err(Exc::error(a[0]))
 }
+
+/// What is known of the arguments of `erlang:error/3`, the options of which are read last.
+struct ErrorArgs {
+    options: Option<Eterm>,
+    /// Whether the arguments are a proper list.
+    args: bool,
+    info: Option<Eterm>,
+}
+
+impl Fold for ErrorArgs {
+    const ID: usize = BIF_ERROR_ARGS;
+
+    fn goes_on(&mut self, end: Eterm) -> Result<Option<Eterm>, Exc> {
+        self.args |= self.options.is_some() && end.is_nil();
+        Ok(self.options.take())
+    }
+}
+
 fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::throw(a[0]))
 }
@@ -3477,28 +3532,31 @@ fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
         _ => a[1],
     })
 }
-/// `erlang:alias/0,1`: of `reply` and `explicit_unalias`, the last one given holds.
+/// What the options of `erlang:alias/1` say: of `reply` and `explicit_unalias`, the last one holds.
+struct AliasOptions {
+    priority: bool,
+    reply: bool,
+}
+
+impl Fold for AliasOptions {
+    const ID: usize = BIF_ALIAS_OPTIONS;
+}
+
+/// `erlang:alias/0,1`.
 fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
     let options = a.first().copied().unwrap_or(Eterm::NIL);
-    let (mut rest, mut gone, mut prio, mut reply) = (options, 0, false, false);
-    // All in one turn, and paid for: the certified table (`ADMITTED`) has no word for a builtin that
-    // gives up its turn, but only before it does anything.
-    while rest.is_cons() {
-        let option = rest.head();
-        if option == crate::atom!("priority") {
-            prio = true;
-        } else if option == crate::atom!("reply") || option == crate::atom!("explicit_unalias") {
-            reply = option == crate::atom!("reply");
-        } else {
-            break;
+    let none = AliasOptions { priority: false, reply: false };
+    // (By its name, which is there: `atom!` would add its own to the table when it is first asked for.)
+    let read = |known: &mut AliasOptions, option: Eterm| {
+        match crate::nif::heap::atom_text(option.0) {
+            Some("priority") => known.priority = true,
+            Some("reply") => known.reply = true,
+            Some("explicit_unalias") => known.reply = false,
+            _ => return Err(BadArg),
         }
-        (rest, gone) = (rest.tail(), gone + 1);
-    }
-    crate::scope::pass_wide(gone);
-    if !rest.is_nil() {
-        return Err(Exc::badarg());
-    }
-    Ok(scheduler::alias(p, prio, reply))
+        Ok(())
+    };
+    read_then_act(p, options, none, read, |p, known| Ok(scheduler::alias(p, known.priority, known.reply)))
 }
 fn b_unalias(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_ref() {
@@ -3558,13 +3616,11 @@ fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
     })
 }
 fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ns = scheduler::runtime().start.elapsed().as_nanos() as i128;
-    crate::bif_apps::native_time_in(p, ns, a.first().copied())
+    crate::bif_apps::native_time_in(p, || scheduler::runtime().start.elapsed().as_nanos() as i64, a.first().copied())
 }
 
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let ns = crate::sys::clock::system_time_ns();
-    crate::bif_apps::native_time_in(p, ns, a.first().copied())
+    crate::bif_apps::native_time_in(p, || crate::sys::clock::system_time_ns() as i64, a.first().copied())
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
     let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
@@ -5727,7 +5783,7 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
         !matches!(&result, Err(e) if e.is_trap())
             || !beamc_core::mach_verify::linear::table::ADMITTED
                 .iter()
-                .any(|row| !row.suspends && (row.module, row.function, row.arity) == (b.module, b.name, b.arity.into())),
+                .any(|row| !row.suspends() && (row.module, row.function, row.arity) == (b.module, b.name, b.arity.into())),
         "{}:{}/{} gave up the turn, and its row in ADMITTED says that it does not",
         b.module,
         b.name,

@@ -2121,21 +2121,31 @@ fn rt_entries_invariants() {
     // is the row that fetches signals, so it says false.
     assert!(!RT_ENTRIES.iter().find(|e| e.key == T::Yield).unwrap().fetch_local);
     // The builtin rows: every admitted builtin is fetch-local and within the certified footprint
-    // (v2.1 §4; Front C's FETCH-LOCAL), one that may suspend depends on its arguments alone, and a
-    // call's collect / suspend is the thunk's or the builtin's. The thunks suspend nothing themselves.
+    // (v2.1 §4; Front C's FETCH-LOCAL), one that suspends touches the world in
+    // one turn at most, and a call's collect / suspend is the thunk's or the builtin's. The thunks suspend
+    // nothing themselves.
     let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
     let direct = RT_ENTRIES.iter().find(|e| e.key == T::CallBifDirect).copied().unwrap();
     for b in ADMITTED.iter() {
-        assert!(!b.suspends || b.footprint == 0, "{}:{}/{} suspends and has a footprint", b.module, b.function, b.arity);
+        match b.pauses {
+            Pauses::Never => {}
+            Pauses::ArgumentsOnly => assert_eq!(b.footprint, 0, "{}:{}/{} suspends and has a footprint", b.module, b.function, b.arity),
+            Pauses::AfterReading | Pauses::BeforeActing => assert_ne!(b.footprint, 0, "{}:{}/{} touches nothing", b.module, b.function, b.arity),
+        }
         assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
         assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
         assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
-        assert_eq!(call_suspends(packed, *b), b.suspends);
+        assert_eq!(call_suspends(packed, *b), b.suspends());
         assert_eq!(call_collects(direct, *b), direct.collects || b.collects);
-        assert_eq!(call_suspends(direct, *b), b.suspends);
+        assert_eq!(call_suspends(direct, *b), b.suspends());
     }
-    let suspending: Vec<_> = ADMITTED.iter().filter(|b| b.suspends).map(|b| (b.module, b.function, b.arity)).collect();
+    let suspending: Vec<_> = ADMITTED.iter().filter(|b| b.suspends()).map(|b| (b.module, b.function, b.arity)).collect();
     let yields = [
+        ("erlang", "monotonic_time", 1),
+        ("erlang", "alias", 1),
+        ("os", "system_time", 1),
+        ("erlang", "error", 2),
+        ("erlang", "error", 3),
         ("erlang", "++", 2),
         ("lists", "member", 2),
         ("lists", "reverse", 2),
@@ -2151,6 +2161,7 @@ fn rt_entries_invariants() {
         ("erlang", "binary_to_list", 1),
         ("erlang", "list_to_binary", 1),
         ("erts_internal", "binary_to_integer", 2),
+        ("ets", "new", 2),
         ("erlang", "rem", 2),
         ("erlang", "iolist_to_binary", 1),
         ("erlang", "integer_to_list", 2),

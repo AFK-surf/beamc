@@ -1,7 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through what they are given, under --cut-switch:
 %% `++`/2, `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2,
-%% list_to_binary/1, iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1, float_to_list/2, float_to_binary/2
-%% and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 options, or
+%% list_to_binary/1, iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1, float_to_list/2, float_to_binary/2,
+%% ets:new/2, alias/1, error/2 and error/3 (which raise, to the same function) and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 options, or
 %% a text of 8,192; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
 %% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
 %% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
@@ -37,7 +37,17 @@ run(list, L, B) -> x64(list, L, B), digits();
 run(float, L, B) -> x64(float, L, B), run(float2, L, B);
 run(float2, L, B) -> x64(float2, L, B), options();
 run(float_list, F, O) -> x64(float_list, F, O), run(float_bin, F, O);
-run(float_bin, F, O) -> x64(float_bin, F, O), erlang:halt(0, []).
+run(float_bin, F, O) -> x64(float_bin, F, O), tables();
+run(new, N, O) -> x64(new, N, O), aliases();
+run(alias, O, X) -> x64(alias, O, X), run(error2, O, X);
+run(error2, L, X) -> x64(error2, L, X), run(error3, L, X);
+run(error3, L, X) -> x64(error3, L, X), erlang:halt(0, []).
+tables() -> L = byte(public), tables(L).
+tables(L) -> M = x4096(L), tables2(M).
+tables2(M) -> L = app(M, M), run(new, cutyield, L).
+aliases() -> L = byte(reply), aliases(L).
+aliases(L) -> M = x4096(L), aliases2(M).
+aliases2(M) -> L = app(M, M), run(alias, L, late).
 digits() -> L = byte($7), digits(L).
 digits(L) -> M = x4096(L), digits2(M).
 digits2(M) -> L = app(M, M), text([$1, $. | L]).
@@ -76,7 +86,11 @@ do(merge, A, B) -> do_merge(A, B);
 do(float, A, B) -> do_float(A, B);
 do(float2, A, B) -> do_float2(A, B);
 do(float_list, A, B) -> do_float_list(A, B);
-do(float_bin, A, B) -> do_float_bin(A, B).
+do(float_bin, A, B) -> do_float_bin(A, B);
+do(new, A, B) -> do_new(A, B);
+do(alias, A, B) -> do_alias(A, B);
+do(error2, A, B) -> do_error2(A, B);
+do(error3, A, B) -> do_error3(A, B).
 do_app(L, B) -> R = L ++ B, front(R).
 do_sub(L, B) -> R = L -- B, front(R).
 do_len(L, _) -> R = length(L), two049(R).
@@ -98,6 +112,10 @@ do_float(L, _) -> R = erlang:list_to_float(L), a_float(R).
 do_float2(_, B) -> R = erlang:binary_to_float(B), a_float(R).
 do_float_list(F, O) -> R = erlang:float_to_list(F, O), begins1(R).
 do_float_bin(F, O) -> R = erlang:float_to_binary(F, O), binary(R).
+do_new(N, O) -> R = ets:new(N, O), ref(R).
+do_alias(O, _) -> R = erlang:alias(O), ref(R).
+do_error2(L, X) -> R = try erlang:error(X, L) catch error:E -> E end, same(R, X).
+do_error3(L, X) -> R = try erlang:error(X, L, []) catch error:E -> E end, same(R, X).
 front([{a, _}, {a, _} | _]) -> ok.
 two049(2049) -> ok.
 yes(true) -> ok.
@@ -105,6 +123,7 @@ back({b, _}) -> ok.
 found({value, {b, _}}) -> ok.
 turned([{b, _}, {a, _} | _]) -> ok.
 binary(B) when is_binary(B) -> ok.
+ref(R) when is_reference(R) -> ok.
 chars([$a, $a | _]) -> ok.
 a_float(F) when is_float(F) -> ok.
 begins1([$1 | _]) -> ok.

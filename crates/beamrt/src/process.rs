@@ -842,6 +842,9 @@ pub struct Process {
     pub(crate) exit_state: Option<Box<crate::scheduler::ExitState>>,
     /// Raw return addresses captured at the last exception (lazy stacktrace).
     pub raw_trace: Vec<usize>,
+    /// What `erlang:error/2,3` found of its arguments for the trace: whether they are a list, and the
+    /// `error_info`. Taken as soon as it has failed.
+    pub(crate) error_args: Option<(bool, Option<Eterm>)>,
     pub reductions: u64,
     pub(crate) call_history: Option<Box<CallHistory>>,
     pub dirty: Option<DirtyCall>,
@@ -1073,6 +1076,7 @@ impl Process {
             exit_state: None,
             raw_trace: Vec::new(),
             bif_error_cause: None,
+            error_args: None,
             reductions: 0,
             call_history: None,
             dirty: None,

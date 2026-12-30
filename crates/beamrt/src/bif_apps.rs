@@ -163,27 +163,29 @@ fn unit_ticks(u: Eterm) -> Option<Int> {
     (n.cmp_int(&Int::zero()) == core::cmp::Ordering::Greater).then_some(n)
 }
 
-/// [`convert`] on machine integers, or `None` when the product does not fit.
-fn convert_small(t: i128, from: i64, to: i64) -> Option<i128> {
+/// [`convert`] on machine integers.
+fn convert_small(t: i64, from: i64, to: i64) -> i128 {
     if from == to {
-        return Some(t);
+        return i128::from(t);
     }
     // `from` is positive, so Euclidean division is the floor.
-    Some(t.checked_mul(i128::from(to))?.div_euclid(i128::from(from)))
+    (i128::from(t) * i128::from(to)).div_euclid(i128::from(from))
 }
 
-/// A native time reading (`erlang:monotonic_time/0,1`, `system_time/0,1`) in `unit`, or in
-/// native units when absent.
-pub(crate) fn native_time_in(p: &mut Process, ns: i128, unit: Option<Eterm>) -> BifResult {
+/// A native time (`erlang:monotonic_time/0,1`, `system_time/0,1`) in `unit`, or in native units when absent.
+/// The clock is read once, by the turn that begins: in a unit so wide that the conversion takes more, they go
+/// on with what that has read. (In nanoseconds, the time is that of a small number until 2262.)
+pub(crate) fn native_time_in(p: &mut Process, read: impl FnOnce() -> i64, unit: Option<Eterm>) -> BifResult {
     let Some(unit) = unit else {
-        return Ok(heap::make_int_i128(p, ns));
+        return Ok(heap::make_int(p, read()));
     };
-    if let Some(v) = unit_ticks_small(unit).and_then(|to| convert_small(ns, NATIVE_TIME_TICKS, to))
-    {
-        return Ok(heap::make_int_i128(p, v));
+    if let Some(to) = unit_ticks_small(unit) {
+        return Ok(heap::make_int_i128(p, convert_small(read(), NATIVE_TIME_TICKS, to)));
     }
-    let t = heap::make_int_i128(p, ns);
-    convert_time_unit(p, &[t, crate::atom!("native"), unit])
+    converted(p, || {
+        let to = unit_ticks(unit)?;
+        Some((Int::from_i64(read()), Int::from_i64(NATIVE_TIME_TICKS), to))
+    })
 }
 
 /// `floor(t * to / from)` as OTP 29 computes it (`erlang:convert_time_unit/3`,
@@ -220,9 +222,7 @@ pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
         if from == to {
             return Ok(x[0]);
         }
-        if let Some(v) = convert_small(i128::from(t), from, to) {
-            return Ok(heap::make_int_i128(p, v));
-        }
+        return Ok(heap::make_int_i128(p, convert_small(t, from, to)));
     }
     // No shortcut for equal units: OTP multiplies first, so `To * Time` past the limit is
     // `badarg` even then.
@@ -250,13 +250,9 @@ fn now_ns() -> i128 {
 
 /// `erlang:time_offset/0,1`: Erlang system time minus Erlang monotonic time.
 pub fn time_offset(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mono = scheduler::runtime().start.elapsed().as_nanos() as i128;
-    let off = now_ns() - mono;
-    let Some(&unit) = x.first() else {
-        return Ok(heap::make_int_i128(p, off));
-    };
+    let offset = || (now_ns() - scheduler::runtime().start.elapsed().as_nanos() as i128) as i64;
     // As OTP, a unit so large that the result is past `BIG_ARITY_MAX` limbs is `badarg`.
-    converted(p, || Some((Int::from_i64(off as i64), Int::from_i64(1_000_000_000), unit_ticks(unit)?)))
+    native_time_in(p, offset, x.first().copied())
 }
 
 /// Proleptic Gregorian civil date of a day count since 1970-01-01.
@@ -1946,6 +1942,37 @@ mod tests {
         assert_eq!(c(7, 3, 2), 4);
         assert_eq!(c(-7, 3, 2), -5);
         assert_eq!(c(1, 1_000_000_000, 1_000_000), 0);
+    }
+
+    /// In however many turns the time is counted in a wide unit, it is that of the first.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_clock_is_read_once() {
+        let run = |h: &mut crate::process::Proc| {
+            let p = h.process();
+            let unit = heap::make_bignum(p, false, &[u64::MAX; 5000]);
+            let ns = 1_234_567_890_123_456_789;
+            let (mut reads, mut turns) = (0, 0);
+            let late = loop {
+                p.ctx.reds_left = 1;
+                turns += 1;
+                let read = || {
+                    reads += 1;
+                    ns
+                };
+                match native_time_in(p, read, Some(unit)) {
+                    Err(e) if e.is_trap() => {}
+                    answer => break answer.unwrap(),
+                }
+            };
+            assert!(turns > 2 && reads == 1, "{turns} turns, {reads} readings");
+            let expected = convert(&Int::from_i64(ns), &Int::from_i64(NATIVE_TIME_TICKS), &Int::from_term(unit).unwrap());
+            assert!(Int::from_term(late).unwrap().cmp_int(&expected.unwrap()).is_eq());
+            // What is no unit is refused without a reading.
+            let wrong = [Eterm::small(0), heap::make_bignum(p, true, &[1, 1]), Eterm::NIL, crate::atom!("no_unit")];
+            assert!(wrong.iter().all(|&unit| native_time_in(p, || unreachable!(), Some(unit)) == Err(Exc::badarg())));
+        };
+        assert_eq!(scheduler::spawn_and_wait(run, Default::default()).term, Eterm::NORMAL);
     }
 
     /// A long conversion takes turns, and comes to the same as at once.

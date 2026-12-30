@@ -190,6 +190,7 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
             let options = crate::map::from_pairs(h.process(), &[(atom("is_exported"), Eterm::TRUE)]);
             vec![atom("m"), atom("badrecord"), Eterm::NIL, options]
         }
+        "re:internal_run/4" => vec![h.binary(b"a"), h.binary(b"a"), Eterm::NIL, Eterm::TRUE],
         "erlang:send/2" | "erlang:!/2" => vec![h.pid(), small(1)],
         "erlang:send/3" => vec![h.pid(), small(1), Eterm::NIL],
         "erlang:make_tuple/3" => vec![small(8), small(0), Eterm::NIL],
@@ -1460,6 +1461,18 @@ fn a_long_argument_is_read_in_turns() {
             }
         }
 
+        // What is said of the caller, for the trace.
+        let nothing = crate::map::from_pairs(h.process(), &[]);
+        let info = option(h, "error_info", nothing);
+        let (arguments, infos) = (list(h, &[], small(1), &[]), list(h, &[], info, &[]));
+        let other = list(h, &[], info, &[small(1)]);
+        let improper = heap::make_cons(h.process(), small(1), small(2));
+        for (arguments, infos, found) in [(arguments, infos, (true, true)), (arguments, other, (true, false)), (improper, infos, (false, true))] {
+            let (answer, turns) = in_turns(h, "erlang:error/3", &[small(1), arguments, infos], 1000);
+            assert!(answer.is_err() && turns > 2, "{turns} turns");
+            assert_eq!(h.process().error_args.take().map(|(args, info)| (args, info.is_some())), Some(found));
+        }
+
         // A record of so many fields, and a map of so many keys.
         const FIELDS: usize = 4096;
         let names: Vec<_> = (0..FIELDS).map(|i| atom(&format!("field_{i}"))).collect();
@@ -1479,6 +1492,89 @@ fn a_long_argument_is_read_in_turns() {
         assert!(turns > 2 && crate::map::size(map.unwrap()) == LARGE as _, "{turns} turns");
     });
     assert_eq!(outcome, "{returned,normal}");
+}
+
+/// A table and an alias are there when all their options have been read, not before: if the last one is
+/// none, nothing is, and a name is free or taken as it is then.
+#[test]
+fn what_is_made_of_many_options_is_made_at_the_end() {
+    let outcome = ends(256 * MB, |h| {
+        let tables = || crate::ets::all_tables().len();
+        let aliases = |h: &mut Proc| (h.process().aliases.len(), h.process().monitor_aliases.len());
+        let table = |h: &mut Proc, name: &str, last: &[Eterm]| {
+            let options = h.list(&[&vec![atom("public"); LARGE], last].concat());
+            (builtin("ets:new/2"), [atom(name), options])
+        };
+        let begin = |h: &mut Proc, entry: &BifEntry, args: &[Eterm]| {
+            h.process().ctx.reds_left = 1;
+            assert!(bif::call_entry(h.process(), entry, args).is_err_and(|e| e.is_trap()));
+        };
+        // Others look at the name, and one takes it, while this one reads.
+        for taken in [false, true] {
+            let (entry, args) = table(h, "ok", &[atom("named_table")]);
+            let there = tables();
+            begin(h, entry, &args);
+            assert!(tables() == there && crate::ets::whereis(args[0].0).is_none());
+            if taken {
+                let opts = crate::ets::TableOpts { named_table: true, ..Default::default() };
+                crate::ets::new_table(args[0].0, opts, h.pid().0).unwrap();
+            }
+            let (answer, turns) = in_turns(h, "ets:new/2", &args, 1000);
+            assert!(turns > 2 && answer.is_err() == taken && tables() == there + 1, "{turns} turns");
+            // The one who came first has it, with the access it asked for.
+            let access = named(h, "ets:info/2", &[args[0], atom("protection")]);
+            assert_eq!(access, Some(atom(if taken { "protected" } else { "public" })));
+            named(h, "ets:delete/1", &[args[0]]).expect("is deleted");
+        }
+        let (_, args) = table(h, "ok", &[atom("named_table"), Eterm::OK]);
+        let there = tables();
+        assert!(in_turns(h, "ets:new/2", &args, 1000).0.is_err());
+        assert!(tables() == there && crate::ets::whereis(args[0].0).is_none());
+        // The last of two heirs, whose data is the caller's until then.
+        let me = h.pid();
+        let data = h.list(&[Eterm::small(1), Eterm::small(2)]);
+        let heirs = [h.tuple(&[atom("heir"), atom("none")]), h.tuple(&[atom("heir"), me, data])];
+        let (_, args) = table(h, "ok", &heirs);
+        let made = in_turns(h, "ets:new/2", &args, 1000).0.unwrap();
+        assert_eq!(named(h, "ets:info/2", &[made, atom("heir")]), Some(me));
+
+        for (last, made) in [("reply", Some(1)), ("explicit_unalias", Some(0)), ("ok", None)] {
+            let options = h.list(&[&vec![atom("reply"); LARGE], &[atom(last)][..]].concat());
+            let before = aliases(h);
+            begin(h, builtin("erlang:alias/1"), &[options]);
+            assert_eq!(aliases(h), before);
+            let (answer, turns) = in_turns(h, "erlang:alias/1", &[options], 1000);
+            assert!(turns > 2 && answer.is_ok() == made.is_some(), "{turns} turns");
+            let expected = made.map_or(before, |reply| (before.0 + 1, before.1 + reply));
+            assert_eq!(aliases(h), expected, "{last}");
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// One that is stopped while it reads its options leaves nothing.
+#[test]
+fn what_is_not_made_yet_goes_with_its_scope() {
+    owner(|h| {
+        let begun = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tell = begun.clone();
+        let entry = body(move |h| {
+            let options = h.list(&vec![atom("named_table"); LARGE]);
+            h.process().ctx.reds_left = 1;
+            assert!(bif::call_entry(h.process(), builtin("ets:new/2"), &[Eterm::OK, options]).is_err_and(|e| e.is_trap()));
+            tell.store(true, Ordering::Release);
+            loop {
+                h.yield_now();
+            }
+        });
+        let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+        while !begun.load(Ordering::Acquire) {
+            h.yield_now();
+        }
+        scope.island().stop();
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}");
+        assert_eq!(scope.account().used(), 0);
+    });
 }
 
 /// Where the replacement takes in what it replaces: at any number of places, in any order, one of them

@@ -1,6 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through a large integer, under --cut-switch: bsl/2, bsr/2,
 %% div/2 and integer_to_list/1, each called 64 times, as cutyield.erl. The integers are powers of two that bsl/2 makes, up to
-%% 1,000,000 bits (the probe reads no larger one). erts_internal:binary_to_integer/2 comes last, on 4,096 zeros: it gives up the
+%% 1,000,000 bits (the probe reads no larger one), the last of them the unit in which erlang:monotonic_time/1 and os:system_time/1
+%% answer. erts_internal:binary_to_integer/2 comes last, on 4,096 zeros: it gives up the
 %% processor among those that come first. A wrong answer matches no clause (Raise).
 -module(cutint).
 -export([main/0]).
@@ -14,7 +15,9 @@ run(quo, A, B, C) -> x64(quo, A, B, C), run(rem_, A, B, C);
 run(rem_, A, B, C) -> x64(rem_, A, B, C), run(mul, A, B, C);
 run(mul, A, B, C) -> x64(mul, A, B, C), run(int, A, B, C);
 run(int, A, B, C) -> x64(int, A, B, C), run(int2, A, B, C);
-run(int2, A, B, C) -> x64(int2, A, B, C), text();
+run(int2, A, B, C) -> x64(int2, A, B, C), run(mono, A, B, C);
+run(mono, A, B, C) -> x64(mono, A, B, C), run(system, A, B, C);
+run(system, A, B, C) -> x64(system, A, B, C), text();
 run(text, A, B, C) -> x64(text, A, B, C), erlang:halt(0, []).
 text() -> L = one($0), text(L).
 text(L) -> M = x64(L), text2(M).
@@ -28,11 +31,16 @@ do(rem_, _, B, C) -> R = B rem C, zero(R);
 do(mul, _, B, C) -> R = try B * C catch error:E -> E end, bits(R, 59990);
 do(int, _, _, C) -> R = erlang:integer_to_list(C), digits(R);
 do(int2, _, _, C) -> R = erlang:integer_to_list(C, 16), digits16(R);
+do(mono, A, _, _) -> do_mono(A);
+do(system, A, _, _) -> do_system(A);
 do(text, T, _, _) -> do_text(T).
+do_mono(A) -> R = erlang:monotonic_time(A), integer(R).
+do_system(A) -> R = os:system_time(A), integer(R).
 do_text(T) -> R = erts_internal:binary_to_integer(T, 10), zero(R).
 bits(A, N) -> R = A bsr N, small(R).
 small(1024) -> ok.
 zero(0) -> ok.
+integer(R) when is_integer(R) -> ok.
 digits(L) -> N = length(L), count(N).
 digits16(L) -> N = length(L), count16(N).
 count(6021) -> ok.

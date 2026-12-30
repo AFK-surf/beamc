@@ -918,15 +918,15 @@ def gcroom_check(e, stats, add_fail):
 
 def admitted_builtins():
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
-    `f0Builtins`): `m:f/a` -> the BIF row's `suspends`."""
+    `f0Builtins`): `m:f/a` -> whether the BIF row says that it suspends (`pauses`)."""
     import re
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
     src = open(p).read() if os.path.exists(p) else ""
-    # `Admitted { module, function, arity[, footprint, collects, suspends, ...] }`: the BIF row's
-    # `suspends` column (rt-row-family v2.1 §1); a row without one says false
+    # `Admitted { module, function, arity[, footprint, collects, pauses, ...] }`: the BIF row's
+    # `pauses` column (rt-row-family v2.1 §1); a row without one says false
     rows = {}
     for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
-        rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"suspends: true", m.group(4)) is not None
+        rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"pauses: Pauses::(?!Never\b)\w", m.group(4)) is not None
     n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
     # fail closed: a list this parse does not read in full would silently turn C11's gate off
     if not rows or not n or len(rows) != int(n.group(1)):

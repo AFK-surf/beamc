@@ -202,14 +202,18 @@ impl core::ops::DerefMut for Scratch {
     }
 }
 
+impl crate::bif::Fold for ets::NewTable {
+    const ID: usize = crate::bif::BIF_TABLE_OPTIONS;
+}
+
 pub fn ets_new(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut h = Scratch::take();
-    let opts = ets::TableOpts::parse(to_nif(x[1], &mut h)).map_err(ets_err)?;
     if !x[0].is_atom() {
         return Err(Exc::badarg());
     }
-    let tab = ets::new_table(x[0].0, opts, caller(p)).map_err(ets_err)?;
-    Ok(ets::tab_id_term(&tab, p))
+    crate::bif::read_then_act(p, x[1], ets::NewTable::default(), ets::NewTable::option, |p, known| {
+        let table = ets::new_table(x[0].0, known.opts(), caller(p)).map_err(|_| binary::BadArg)?;
+        Ok(ets::tab_id_term(&table, p))
+    })
 }
 
 fn with_objects<R>(x: Eterm, use_objects: impl FnOnce(&[nh::Term]) -> R) -> Result<R, Exc> {

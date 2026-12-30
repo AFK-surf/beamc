@@ -19,6 +19,7 @@ pub mod lock;
 pub mod ms;
 pub mod pterm;
 
+use crate::binary::BadArg;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
 use crate::term::Eterm;
@@ -229,80 +230,89 @@ impl Default for TableOpts {
     }
 }
 
-impl TableOpts {
-    /// Parses the `ets:new/2` option list.
-    pub fn parse(opts: Term) -> Result<Self, EtsError> {
-        let mut o = TableOpts::default();
-        let mut decentralized = None;
-        for opt in heap::list_to_vec(opts).ok_or(EtsError::Badarg)? {
-            if let Some(a) = heap::atom_text(opt) {
-                match a {
-                    "set" => o.ty = TableType::Set,
-                    "ordered_set" => o.ty = TableType::OrderedSet,
-                    "bag" => o.ty = TableType::Bag,
-                    "duplicate_bag" => o.ty = TableType::DuplicateBag,
-                    "public" => o.access = Access::Public,
-                    "protected" => o.access = Access::Protected,
-                    "private" => o.access = Access::Private,
-                    "named_table" => o.named_table = true,
-                    "compressed" => o.compressed = true,
-                    _ => return Err(EtsError::Badarg),
-                }
-                continue;
+/// What the options of `ets:new/2` say, one after another: the last of a kind holds.
+#[derive(Debug, Default)]
+pub(crate) struct NewTable {
+    opts: TableOpts,
+    decentralized: Option<bool>,
+}
+
+impl NewTable {
+    /// The next option. An heir and its data stay the caller's terms until there is a table.
+    pub(crate) fn option(&mut self, opt: Eterm) -> Result<(), BadArg> {
+        let (o, opt) = (&mut self.opts, opt.0);
+        if let Some(a) = heap::atom_text(opt) {
+            match a {
+                "set" => o.ty = TableType::Set,
+                "ordered_set" => o.ty = TableType::OrderedSet,
+                "bag" => o.ty = TableType::Bag,
+                "duplicate_bag" => o.ty = TableType::DuplicateBag,
+                "public" => o.access = Access::Public,
+                "protected" => o.access = Access::Protected,
+                "private" => o.access = Access::Private,
+                "named_table" => o.named_table = true,
+                "compressed" => o.compressed = true,
+                _ => return Err(BadArg),
             }
-            match heap::tuple_elems(opt) {
-                Some([k, v]) => {
-                    let flag = |v: Term| match heap::atom_text(v) {
-                        Some("true") => Ok(true),
-                        Some("false") => Ok(false),
-                        Some("auto") => Ok(true),
-                        _ => Err(EtsError::Badarg),
-                    };
-                    match heap::atom_text(*k) {
-                        Some("keypos") => {
-                            o.keypos = heap::int_value(*v)
-                                .and_then(|x| usize::try_from(x).ok())
-                                .filter(|&x| x >= 1)
-                                .ok_or(EtsError::Badarg)?
-                        }
-                        Some("read_concurrency") => o.read_concurrency = flag(*v)?,
-                        Some("write_concurrency") => {
-                            if let Some(a) = heap::atom_text(*v) {
-                                o.write_concurrency = match a {
-                                    "true" => WriteConcurrency::On,
-                                    "false" => WriteConcurrency::Off,
-                                    "auto" => WriteConcurrency::Auto,
-                                    _ => return Err(EtsError::Badarg),
-                                };
-                            } else if let Some([tag, count]) = heap::tuple_elems(*v) {
-                                if heap::atom_text(*tag)
-                                    != Some("debug_hash_fixed_number_of_locks")
-                                {
-                                    return Err(EtsError::Badarg);
-                                }
-                                let n = heap::int_value(*count)
-                                    .and_then(|x| u16::try_from(x).ok())
-                                    .filter(|&x| (1..=32768).contains(&x))
-                                    .ok_or(EtsError::Badarg)?;
-                                o.write_concurrency = WriteConcurrency::FixedLocks(n);
-                            } else {
-                                return Err(EtsError::Badarg);
-                            }
-                        }
-                        Some("decentralized_counters") => decentralized = Some(flag(*v)?),
-                        Some("heir") if heap::atom_text(*v) == Some("none") => o.heir = None,
-                        Some("heir") if heap::is_pid(*v) => o.heir = Some((*v, None)),
-                        _ => return Err(EtsError::Badarg),
-                    }
-                }
-                Some([k, pid, data])
-                    if heap::atom_text(*k) == Some("heir") && heap::is_pid(*pid) =>
-                {
-                    o.heir = Some((*pid, Some(*data)))
-                }
-                _ => return Err(EtsError::Badarg),
-            }
+            return Ok(());
         }
+        match heap::tuple_elems(opt) {
+            Some([k, v]) => {
+                let flag = |v: Term| match heap::atom_text(v) {
+                    Some("true") => Ok(true),
+                    Some("false") => Ok(false),
+                    Some("auto") => Ok(true),
+                    _ => Err(BadArg),
+                };
+                match heap::atom_text(*k) {
+                    Some("keypos") => {
+                        o.keypos = heap::int_value(*v)
+                            .and_then(|x| usize::try_from(x).ok())
+                            .filter(|&x| x >= 1)
+                            .ok_or(BadArg)?
+                    }
+                    Some("read_concurrency") => o.read_concurrency = flag(*v)?,
+                    Some("write_concurrency") => {
+                        if let Some(a) = heap::atom_text(*v) {
+                            o.write_concurrency = match a {
+                                "true" => WriteConcurrency::On,
+                                "false" => WriteConcurrency::Off,
+                                "auto" => WriteConcurrency::Auto,
+                                _ => return Err(BadArg),
+                            };
+                        } else if let Some([tag, count]) = heap::tuple_elems(*v) {
+                            if heap::atom_text(*tag)
+                                != Some("debug_hash_fixed_number_of_locks")
+                            {
+                                return Err(BadArg);
+                            }
+                            let n = heap::int_value(*count)
+                                .and_then(|x| u16::try_from(x).ok())
+                                .filter(|&x| (1..=32768).contains(&x))
+                                .ok_or(BadArg)?;
+                            o.write_concurrency = WriteConcurrency::FixedLocks(n);
+                        } else {
+                            return Err(BadArg);
+                        }
+                    }
+                    Some("decentralized_counters") => self.decentralized = Some(flag(*v)?),
+                    Some("heir") if heap::atom_text(*v) == Some("none") => o.heir = None,
+                    Some("heir") if heap::is_pid(*v) => o.heir = Some((*v, None)),
+                    _ => return Err(BadArg),
+                }
+            }
+            Some([k, pid, data])
+                if heap::atom_text(*k) == Some("heir") && heap::is_pid(*pid) =>
+            {
+                o.heir = Some((*pid, Some(*data)))
+            }
+            _ => return Err(BadArg),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn opts(self) -> TableOpts {
+        let Self { opts: mut o, decentralized } = self;
         if o.access == Access::Private {
             // One process alone uses it: ERTS drops both options.
             o.read_concurrency = false;
@@ -311,7 +321,7 @@ impl TableOpts {
         o.decentralized_counters = o.write_concurrency.is_enabled()
             && decentralized
                 .unwrap_or(o.ty == TableType::OrderedSet || o.write_concurrency == WriteConcurrency::Auto);
-        Ok(o)
+        o
     }
 }
 
@@ -477,7 +487,7 @@ fn is_super_user(pid: Term) -> bool {
 }
 
 /// `ets:new/2`. `owner` is the creating process.
-pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
+pub fn new_table(name: Term, mut opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
     if !heap::is_atom(name) {
         return Err(EtsError::Badarg);
     }
@@ -497,6 +507,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     };
     let heir = opts
         .heir
+        .take()
         .map(|(p, d)| (OwnedTerm::new(p), d.map(OwnedTerm::new)));
     let access = AtomicU8::new(opts.access.as_u8());
     let size = Size::new(decentralized);
@@ -2896,36 +2907,14 @@ mod tests {
         assert_eq!(heap::tuple_elems(got_ord[0]).unwrap()[1], b);
         delete_table(&ord_tab, caller)?;
 
-        // TableOpts::parse accepts {write_concurrency, {debug_hash_fixed_number_of_locks, 1..=32768}}
-        // and rejects 0 or > 32768.
-        let ok_inner = h.tuple(&[
-            crate::atom::atom("debug_hash_fixed_number_of_locks").0,
-            heap::small(2048),
-        ]);
-        let ok_wc = h.tuple(&[crate::atom::atom("write_concurrency").0, ok_inner]);
-        let ok_opts = h.list(&[ok_wc]);
-        let parsed = TableOpts::parse(ok_opts)?;
-        assert_eq!(parsed.write_concurrency, WriteConcurrency::FixedLocks(2048));
-
-        let max_inner = h.tuple(&[
-            crate::atom::atom("debug_hash_fixed_number_of_locks").0,
-            heap::small(32768),
-        ]);
-        let max_wc = h.tuple(&[crate::atom::atom("write_concurrency").0, max_inner]);
-        let max_opts = h.list(&[max_wc]);
-        assert_eq!(
-            TableOpts::parse(max_opts)?.write_concurrency,
-            WriteConcurrency::FixedLocks(32768)
-        );
-
-        for invalid in [0i64, 32769] {
-            let bad_inner = h.tuple(&[
-                crate::atom::atom("debug_hash_fixed_number_of_locks").0,
-                heap::small(invalid),
-            ]);
-            let bad_wc = h.tuple(&[crate::atom::atom("write_concurrency").0, bad_inner]);
-            let bad_opts = h.list(&[bad_wc]);
-            assert_eq!(TableOpts::parse(bad_opts).unwrap_err(), EtsError::Badarg);
+        // {write_concurrency, {debug_hash_fixed_number_of_locks, 1..=32768}}, and not 0 or > 32768.
+        for (locks, taken) in [(2048u16, true), (32768, true), (0, false), (32769, false)] {
+            let locked = h.tuple(&[crate::atom::atom("debug_hash_fixed_number_of_locks").0, heap::small(locks.into())]);
+            let mut table = NewTable::default();
+            let answer = table.option(Eterm(h.tuple(&[crate::atom::atom("write_concurrency").0, locked])));
+            assert_eq!(answer, if taken { Ok(()) } else { Err(BadArg) });
+            let expected = if taken { WriteConcurrency::FixedLocks(locks) } else { WriteConcurrency::Off };
+            assert_eq!(table.opts().write_concurrency, expected);
         }
         Ok(())
     }

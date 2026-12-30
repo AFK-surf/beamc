@@ -1238,21 +1238,6 @@ pub(crate) fn bif_failure_with(
     BLOCK
 }
 
-/// The options of `erlang:error/3`, as OTP 29.1.2 reads them (`error_3`, `erts/emulator/beam/bif.c`):
-/// the last `{error_info, Map}`, and none at all if the list is improper or has any other element.
-fn error_info_from_options(options: Eterm) -> Option<Eterm> {
-    options.proper_list_len()?;
-    let key = crate::atom!("error_info");
-    let mut info = None;
-    for item in options.list_iter() {
-        match item.is_tuple().then(|| item.tuple_elems()) {
-            Some(&[k, map]) if k == key && map.is_map() => info = Some(map),
-            _ => return None,
-        }
-    }
-    info
-}
-
 /// Whether an error raised by `entry` gets the BIF's own frame `{M, F, Args, Info}` on top
 /// of its stack trace, as every failing BIF does in OTP 29 (`save_stacktrace`,
 /// `erts/emulator/beam/beam_common.c`) except `error/1,2,3`, `exit/1` and `throw/1`, whose
@@ -1296,6 +1281,7 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
         && (entry.arity == 2 || entry.arity == 3)
         && argv.len() >= 2
     {
+        let (args_are_list, info) = p.error_args.take().unwrap_or_default();
         let pcs = std::mem::take(&mut p.raw_trace);
         let built = gc::build_stacktrace(p, &pcs);
         if built.is_cons() {
@@ -1303,19 +1289,15 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
             let tail = built.tail();
             if top.is_tuple() {
                 if let &[tm, tf, tarity, tloc] = top.tuple_elems() {
-                    let new_arity = if argv[1].proper_list_len().is_some() {
+                    let new_arity = if args_are_list {
                         argv[1]
                     } else {
                         tarity
                     };
-                    let new_loc = if entry.arity == 3 && argv.len() >= 3 {
-                        if let Some(info_map) = error_info_from_options(argv[2]) {
-                            let mut loc: Vec<_> = tloc.list_iter().collect();
-                            loc.push(heap::make_tuple(p, &[crate::atom!("error_info"), info_map]));
-                            heap::make_list(p, &loc)
-                        } else {
-                            tloc
-                        }
+                    let new_loc = if let Some(info_map) = info {
+                        let mut loc: Vec<_> = tloc.list_iter().collect();
+                        loc.push(heap::make_tuple(p, &[crate::atom!("error_info"), info_map]));
+                        heap::make_list(p, &loc)
                     } else {
                         tloc
                     };

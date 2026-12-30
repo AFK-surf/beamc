@@ -91,7 +91,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
     let Process {
         // Lean's state, which the rows speak of themselves; the last two are compared all the same.
         ctx: _, switch_sp: _, yield_reason: _, ret_val: _, stack_lo: _, stack_hi: _, cs_regs: _, resume_fn: _,
-        resume_args: _, scope: _, heap: _, stack: _, raw_trace: _, mbox, dict,
+        resume_args: _, scope: _, heap: _, stack: _, raw_trace: _, error_args: _, mbox, dict,
         // The same for every process, or caches of what `STATICS` lists.
         nif_modules: _, fast_mfa_cache: _,
         #[cfg(not(target_arch = "wasm32"))]

@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -573,6 +573,21 @@ bif_direct_rows22() ->
     true = (Alone =:= [few_reductions(F) || F <- Fs]),
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     {bif_direct_rows22, Alone, bothered(0)}.
+%% the builtins that act on the world after they have gone through many options (erlang:alias/1, ets:new/2), or read a clock before they
+%% count in a wide unit (erlang:monotonic_time/1, os:system_time/1), and error/2 and error/3 of many arguments
+bif_direct_rows23() ->
+    Many = fun(X, Last) -> [X || _ <- mk(3000, [])] ++ [Last] end, Args = Many(1, 2), Unit = 1 bsl id(200000),
+    Replies = Many(reply, reply), NoAlias = Many(reply, id(ok)), Public = Many(public, bag), NoTable = Many(public, id(ok)),
+    New = fun() -> T = ets_new_tail(id(sf_bd_many), Public), Got = {ets:info(T, protection), ets:info(T, type)}, ets:delete(T), Got end,
+    Fs = [fun() -> is_reference(alias_tail(Replies)) end, fun() -> alias_tail(NoAlias) end, New, fun() -> ets_new_tail(id(sf_bd_many), NoTable) end,
+          fun() -> is_integer(mono_tail(Unit)) end, fun() -> is_integer(os_system_time_tail(Unit)) end,
+          fun() -> error_tail([sf_many, Args]) end, fun() -> error_tail([sf_many, Args, []]) end],
+    Alone = [true, badarg, {public, bag}, badarg, true, true, sf_many, sf_many] = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    true = (Alone =:= [few_reductions(F) || F <- Fs]),
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    {bif_direct_rows23, Alone, bothered(0)}.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
