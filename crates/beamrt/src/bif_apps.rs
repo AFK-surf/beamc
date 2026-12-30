@@ -5,7 +5,7 @@
 //! `dist.c`, `erlang.erl`, `erts_internal.erl`) including its `badarg` cases.
 
 use crate::atom;
-use crate::bif::{BifResult, Exc};
+use crate::bif::{fold_options, option_flags, option_switches, BifResult, Exc, Fold};
 use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
@@ -43,28 +43,36 @@ fn pair(t: Eterm) -> Option<(Eterm, Eterm)> {
 // Floats
 // ------------------------------------------------------------------------------------------
 
+struct FloatOptions {
+    fmt: u8,
+    compact: bool,
+    decimals: i32,
+}
+
+impl Fold for FloatOptions {
+    const ID: usize = crate::bif::BIF_FLOAT_OPTIONS;
+}
+
 /// Parses a `float_to_list/2` option list (`do_float_to_charbuf`: later options win).
 fn float_format(p: &mut Process, opts: Eterm) -> Result<FloatFormat, Exc> {
-    let ((fmt, compact, decimals), end) = crate::bif::fold_list(p, opts, (0u8, false, 0i32), |(fmt, compact, decimals), o| {
+    let first = FloatOptions { fmt: 0, compact: false, decimals: 0 };
+    let FloatOptions { fmt, compact, decimals } = fold_options(p, opts, first, |format, o, _| {
         if o == crate::atom!("compact") {
-            *compact = true;
+            format.compact = true;
         } else if o == crate::atom!("short") {
-            *fmt = 1;
+            format.fmt = 1;
         } else {
             match pair(o) {
                 Some((k, v)) if v.is_small() && (k == crate::atom!("decimals") || k == crate::atom!("scientific")) => {
                     // ERTS keeps the option in a C `int`.
-                    *decimals = v.small_value() as i32;
-                    *fmt = if k == crate::atom!("decimals") { 2 } else { 3 };
+                    format.decimals = v.small_value() as i32;
+                    format.fmt = if k == crate::atom!("decimals") { 2 } else { 3 };
                 }
                 _ => return Err(Exc::badarg()),
             }
         }
         Ok(())
     })?;
-    if !end.is_nil() {
-        return Err(Exc::badarg());
-    }
     Ok(match fmt {
         0 => FloatFormat::Legacy,
         1 => FloatFormat::Short,
@@ -502,44 +510,6 @@ fn ascii_head(list: Eterm) -> Option<u8> {
         .and_then(|value| u8::try_from(value).ok())
 }
 
-fn take_sign(list: &mut Eterm, out: &mut String) {
-    if let Some(sign @ (b'+' | b'-')) = ascii_head(*list) {
-        out.push(char::from(sign));
-        *list = list.tail();
-    }
-}
-
-/// Moves past the bytes `list` begins with that `is` holds for, as long as the scope goes on.
-fn skip_bytes(list: &mut Eterm, mut is: impl FnMut(u8) -> bool) {
-    loop {
-        for _ in 0..DIGITS_ASKED {
-            if !ascii_head(*list).is_some_and(&mut is) {
-                return;
-            }
-            *list = list.tail();
-        }
-        if !crate::scope::pass(DIGITS_ASKED) {
-            return;
-        }
-    }
-}
-
-/// After how many digits the scope is asked whether to go on.
-const DIGITS_ASKED: usize = 1 << 14;
-
-fn take_digits(list: &mut Eterm, radix: u32, out: &mut String) -> bool {
-    let start = out.len();
-    skip_bytes(list, |byte| {
-        let digit = char::from(byte);
-        let is = digit.is_digit(radix);
-        if is {
-            out.push(digit);
-        }
-        is
-    });
-    out.len() != start
-}
-
 // OTP's small-integer parsing bound, indexed by radix. The Erlang wrapper
 // handles inputs beyond this bound with its separate big-integer algorithm.
 const SMALL_DIGITS: [usize; 35] = [
@@ -552,38 +522,81 @@ fn small_integer_radix(term: Eterm) -> Option<(u32, usize)> {
     Some((radix, SMALL_DIGITS[radix as usize - 2]))
 }
 
-pub fn binary_to_integer_small(_: &mut Process, args: &[Eterm]) -> BifResult {
-    let Some((radix, max)) = small_integer_radix(args[1]) else {
+/// How far the zeros that a number begins with were gone by, in a list or a binary.
+struct LeadingZeros {
+    rest: Eterm,
+    at: usize,
+}
+
+/// Goes by the zeros that a number begins with, of which there may be any number, in turns. `next` goes
+/// by one, if there is one.
+fn skip_zeros(p: &mut Process, first: LeadingZeros, next: fn(&mut LeadingZeros) -> bool) -> Result<LeadingZeros, Exc> {
+    use crate::bif::{budget_chunk, set_trap, take_trap, BIF_LEADING_ZEROS};
+    let mut zeros = take_trap::<LeadingZeros>(p, BIF_LEADING_ZEROS).map_or(first, |zeros| *zeros);
+    let mut steps = 0;
+    while next(&mut zeros) {
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_LEADING_ZEROS, zeros));
+        }
+    }
+    Ok(zeros)
+}
+
+/// So many bytes at most of a number are read in one go: a text of no more, or the first zeros of a list.
+const SHORT: usize = 64;
+
+pub fn binary_to_integer_small(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let text = args[0];
+    let Some((radix, max)) = small_integer_radix(args[1]).filter(|_| text.is_binary()) else {
         return Ok(Eterm::BADARG);
     };
-    if !args[0].is_binary() {
+    if let Some(bytes) = crate::binary::as_bytes(text).filter(|bytes| bytes.len() <= SHORT) {
+        return Ok(small_integer(bytes, radix, max));
+    }
+    let sign = crate::binary::read_byte_at(text, 0).filter(|sign| matches!(sign, b'-' | b'+'));
+    let len = crate::binary::byte_size(text) as usize;
+    let begin = usize::from(sign.is_some());
+    if begin == len {
         return Ok(Eterm::BADARG);
     }
-    let bytes = crate::binary::as_bytes(args[0]).map_or_else(
-        || std::borrow::Cow::Owned(crate::binary::to_bytes(args[0])),
-        std::borrow::Cow::Borrowed,
-    );
-    let (negative, digits) = match bytes.as_ref() {
+    let begin = skip_zeros(p, LeadingZeros { rest: text, at: begin }, |zeros| {
+        let is = crate::binary::read_byte_at(zeros.rest, zeros.at) == Some(b'0');
+        zeros.at += usize::from(is);
+        is
+    })?.at;
+    if len - begin > max {
+        return Ok(a("big"));
+    }
+    // The sign, a digit for one of zeros alone, and the others.
+    let mut short = [b'0'; SHORT + 2];
+    short[0] = sign.unwrap_or(b'+');
+    let digits = &mut short[..2 + len - begin];
+    crate::binary::read_bytes_range_into(text, begin, &mut digits[2..]);
+    Ok(small_integer(digits, radix, max))
+}
+
+/// The integer that `text` is, `badarg`, or `big` with more than `max` digits.
+fn small_integer(text: &[u8], radix: u32, max: usize) -> Eterm {
+    let (negative, digits) = match text {
         [b'-', tail @ ..] => (true, tail),
         [b'+', tail @ ..] => (false, tail),
         slice => (false, slice),
     };
     if digits.is_empty() {
-        return Ok(Eterm::BADARG);
+        return Eterm::BADARG;
     }
     let digits = &digits[digits.iter().take_while(|&&byte| byte == b'0').count()..];
-    crate::scope::pass_wide((bytes.len() - digits.len()) / 64);
     if digits.len() > max {
-        return Ok(a("big"));
+        return a("big");
     }
     let mut value = 0;
     for &byte in digits {
         let Some(digit) = char::from(byte).to_digit(radix) else {
-            return Ok(Eterm::BADARG);
+            return Eterm::BADARG;
         };
         value = value * i64::from(radix) + i64::from(digit);
     }
-    Ok(Eterm::small(if negative { -value } else { value }))
+    Eterm::small(if negative { -value } else { value })
 }
 
 pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -602,7 +615,20 @@ pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
         rest = rest.tail();
     }
     let leading_zeroes = ascii_head(rest) == Some(b'0');
-    skip_bytes(&mut rest, |byte| byte == b'0');
+    let mut zeros = 0;
+    while zeros < SHORT && ascii_head(rest) == Some(b'0') {
+        rest = rest.tail();
+        zeros += 1;
+    }
+    if zeros == SHORT {
+        rest = skip_zeros(p, LeadingZeros { rest, at: 0 }, |zeros| {
+            let is = ascii_head(zeros.rest) == Some(b'0');
+            if is {
+                zeros.rest = zeros.rest.tail();
+            }
+            is
+        })?.rest;
+    }
     let mut count = 0;
     let mut value = 0;
     while let Some(digit) = ascii_head(rest).and_then(|b| char::from(b).to_digit(radix)) {
@@ -620,38 +646,12 @@ pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(heap::make_tuple(p, &[value, rest]))
 }
 
-fn float_prefix(mut list: Eterm) -> Option<(f64, Eterm)> {
-    let mut text = String::new();
-    take_sign(&mut list, &mut text);
-    if !take_digits(&mut list, 10, &mut text) || !matches!(ascii_head(list), Some(b'.' | b',')) {
-        return None;
-    }
-    text.push('.');
-    list = list.tail();
-    if !take_digits(&mut list, 10, &mut text) {
-        return None;
-    }
-    if matches!(ascii_head(list), Some(b'e' | b'E')) {
-        let mut rest = list.tail();
-        let len = text.len();
-        text.push('e');
-        take_sign(&mut rest, &mut text);
-        if take_digits(&mut rest, 10, &mut text) {
-            list = rest;
-        } else {
-            text.truncate(len);
-        }
-    }
-    let value: f64 = text.parse().ok()?;
-    value.is_finite().then_some((value, list))
-}
-
 pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
     let list = x[0];
     if !list.is_list() {
         return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("not_a_list")]));
     }
-    Ok(match float_prefix(list) {
+    Ok(match crate::bif::float_prefix(p, list)? {
         Some((value, rest)) => {
             let value = heap::make_float(p, value);
             heap::make_tuple(p, &[value, rest])
@@ -760,9 +760,17 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
     /// As many keys at most are put together in one go.
     const FEW: usize = 1024;
-    if p.trap.is_none() && x[0].proper_list_len().ok_or_else(Exc::badarg)? <= FEW {
-        let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
-        return Ok(map::from_pairs(p, &pairs));
+    if p.trap.is_none() {
+        let mut rest = x[0];
+        let mut len = 0;
+        while rest.is_cons() && len < FEW {
+            rest = rest.tail();
+            len += 1;
+        }
+        if rest.is_nil() {
+            let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
+            return Ok(map::from_pairs(p, &pairs));
+        }
     }
     crate::bif::map_of_keys(p, x[0], x[1])
 }
@@ -1346,7 +1354,7 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !time_offset && !process && !port {
         return Err(Exc::badarg());
     }
-    let (alias, tag, priority) = parse_monitor_options(x[2])?;
+    let MonitorOptions { alias, tag, priority } = fold_options(p, x[2], MonitorOptions::default(), |options, o, _| options.take(o))?;
     let mref = if time_offset {
         scheduler::monitor_time_offset(p, tag, priority)
     } else {
@@ -1358,42 +1366,45 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(mref)
 }
 
-pub(crate) fn parse_monitor_options(
-    options: Eterm,
-) -> Result<(Option<AliasMode>, Option<Eterm>, bool), Exc> {
-    let (mut alias, mut tag, mut priority) = (None, None, false);
-    for o in list(options)? {
+/// The options of `monitor/3`.
+#[derive(Default)]
+pub(crate) struct MonitorOptions {
+    pub alias: Option<AliasMode>,
+    pub tag: Option<Eterm>,
+    pub priority: bool,
+}
+
+impl Fold for MonitorOptions {
+    const ID: usize = crate::bif::BIF_MONITOR_OPTIONS;
+}
+
+impl MonitorOptions {
+    /// All of a list that another node sent, or that is sent to it.
+    pub(crate) fn of(options: Eterm) -> Result<Self, Exc> {
+        let mut all = Self::default();
+        list(options)?.into_iter().try_for_each(|o| all.take(o))?;
+        Ok(all)
+    }
+
+    pub(crate) fn take(&mut self, o: Eterm) -> Result<(), Exc> {
         if o == a("priority") {
-            priority = true;
-            continue;
+            self.priority = true;
+            return Ok(());
         }
         match pair(o) {
             Some((k, v)) if k == a("alias") => {
-                alias = Some(match atom::name(v.atom_id()).filter(|_| v.is_atom()) {
+                self.alias = Some(match atom::name(v.atom_id()).filter(|_| v.is_atom()) {
                     Some("explicit_unalias") => AliasMode::ExplicitUnalias,
                     Some("demonitor") => AliasMode::Demonitor,
                     Some("reply_demonitor") => AliasMode::ReplyDemonitor,
                     _ => return Err(Exc::badarg()),
                 });
             }
-            Some((k, v)) if k == a("tag") => tag = Some(v),
+            Some((k, v)) if k == a("tag") => self.tag = Some(v),
             _ => return Err(Exc::badarg()),
         }
+        Ok(())
     }
-    Ok((alias, tag, priority))
-}
-
-/// `{async, Bool}` / `{info, Bool}` timer options (`cancel_timer/2`, `read_timer/2`).
-fn timer_opts(t: Eterm, allow_info: bool) -> Result<(bool, bool), Exc> {
-    let (mut async_, mut info) = (false, true);
-    for o in list(t)? {
-        match pair(o) {
-            Some((k, v)) if k == a("async") => async_ = bool_arg(v)?,
-            Some((k, v)) if k == a("info") && allow_info => info = bool_arg(v)?,
-            _ => return Err(Exc::badarg()),
-        }
-    }
-    Ok((async_, info))
 }
 
 fn timer_reply(p: &mut Process, tag: &str, tref: Eterm, res: Eterm) {
@@ -1405,7 +1416,7 @@ fn timer_reply(p: &mut Process, tag: &str, tref: Eterm, res: Eterm) {
 /// `erlang:cancel_timer/2`.
 pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
-    let (async_, info) = timer_opts(x[1], true)?;
+    let [async_, info] = option_switches(p, x[1], [(crate::atom!("async"), false), (crate::atom!("info"), true)])?;
     let res = match id.and_then(scheduler::cancel_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
@@ -1423,7 +1434,7 @@ pub fn cancel_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
 /// `erlang:read_timer/2`.
 pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
     let id = crate::bif::timer_id(x[0])?;
-    let (async_, _) = timer_opts(x[1], false)?;
+    let [async_] = option_switches(p, x[1], [(crate::atom!("async"), false)])?;
     let res = match id.and_then(scheduler::read_timer) {
         Some(ms) => Eterm::small(ms as i64),
         None => Eterm::FALSE,
@@ -1436,14 +1447,8 @@ pub fn read_timer2(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 /// `{abs, Bool}` of `send_after/4` / `start_timer/4`: the relative time in ms.
-fn timer_time(t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
-    let mut abs = false;
-    for o in list(opts)? {
-        match pair(o) {
-            Some((k, v)) if k == a("abs") => abs = bool_arg(v)?,
-            _ => return Err(Exc::badarg()),
-        }
-    }
+fn timer_time(p: &mut Process, t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
+    let [abs] = option_switches(p, opts, [(crate::atom!("abs"), false)])?;
     let ms = t.as_small().ok_or_else(Exc::badarg)?;
     if !abs {
         return Ok(t);
@@ -1458,13 +1463,13 @@ fn timer_time(t: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
 
 /// `erlang:send_after/4`.
 pub fn send_after4(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let t = timer_time(x[0], x[3])?;
+    let t = timer_time(p, x[0], x[3])?;
     crate::bif::b_send_after(p, &[t, x[1], x[2]])
 }
 
 /// `erlang:start_timer/4`.
 pub fn start_timer4(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let t = timer_time(x[0], x[3])?;
+    let t = timer_time(p, x[0], x[3])?;
     crate::bif::b_start_timer(p, &[t, x[1], x[2]])
 }
 
@@ -1474,17 +1479,15 @@ pub fn start_timer4(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `erlang:nodes/0,1`.
 pub fn nodes(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut this = false;
-    if let Some(&arg) = x.first() {
-        let kinds = if arg.is_atom() { vec![arg] } else { list(arg)? };
-        for k in kinds {
-            match atom::name(k.atom_id()).filter(|_| k.is_atom()) {
-                Some("visible" | "hidden" | "connected") => {}
-                Some("this" | "known") => this = true,
-                _ => return Err(Exc::badarg()),
-            }
+    let this = match x.first() {
+        None => false,
+        Some(&arg) => {
+            let names = ["visible", "hidden", "connected", "this", "known"].map(a);
+            let kinds = if arg.is_atom() { heap::make_list(p, &[arg]) } else { arg };
+            let [.., this, known] = option_flags(p, kinds, names)?;
+            this != 0 || known != 0
         }
-    }
+    };
     let nodes = if this {
         vec![term::local_node()]
     } else {
@@ -1949,19 +1952,22 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_long_conversion_takes_turns() {
+        let mut n = 1u64;
+        let mut number = |limbs: usize, neg: bool| {
+            let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
+            Int { neg, mag: mag.collect() }
+        };
+        // (Each at once first, here: that takes seconds, which a process may not have a scheduler for.)
+        let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
+        let cases: Vec<_> = sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
+            let (t, from, to) = (number(t, neg), number(from, false), number(to, false));
+            let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
+            (t, from, to, once)
+        }).collect();
         let run = |h: &mut crate::process::Proc| {
-            let mut n = 1u64;
-            let mut number = |limbs: usize, neg: bool| {
-                let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
-                Int { neg, mag: mag.collect() }
-            };
-            let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
-            for (i, (t, from, to)) in sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
-                (number(t, neg), number(from, false), number(to, false))
-            }).enumerate() {
+            for (i, (t, from, to, once)) in cases.into_iter().enumerate() {
                 assert!(Conversion::long(&t, &from, &to), "{i}");
                 let work = t.mag.len() * from.mag.len() + (t.mag.len() + from.mag.len()) * to.mag.len();
-                let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
                 let (mut slices, mut job) = (0, Conversion::new(t, from, to));
                 let answer = loop {
                     slices += 1;
@@ -1971,6 +1977,7 @@ mod tests {
                         Ok(answer) => break answer,
                     }
                     job = *crate::bif::take_trap(h.process(), crate::bif::BIF_CONVERT_TIME_UNIT).unwrap();
+                    h.yield_now();
                 };
                 assert!(slices > 1 || work < 50_000, "{i}");
                 assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");

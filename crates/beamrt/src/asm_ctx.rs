@@ -222,6 +222,12 @@ struct Pool {
 
 static POOLS: Mutex<Vec<Pool>> = Mutex::new(Vec::new());
 
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    make_lock(&POOLS);
+}
+
 /// Number of slab page releases (`madvise`) performed (observability / tests).
 pub static SLAB_RELEASES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

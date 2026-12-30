@@ -32,10 +32,12 @@ impl Registry {
             let (word, mask) = Self::slot(module);
             *blocked[word].get_mut() |= mask;
         }
-        Self {
+        let registry = Self {
             blocked,
             loading: Mutex::new(hooks),
-        }
+        };
+        crate::account::allocations::make_lock(&registry.loading);
+        registry
     }
 
     fn slot(module: u32) -> (usize, u64) {

@@ -7,7 +7,7 @@ use crate::heap::{self, BignumBuilder};
 use crate::process::Process;
 use crate::term::Eterm;
 
-use crate::bif::{BIF_BIGNUM_ARITHMETIC as ARITHMETIC_TRAP, BIF_BIGNUM_PARSE, BIF_BIGNUM_TO_LIST};
+use crate::bif::{BIF_BIGNUM_ARITHMETIC as ARITHMETIC_TRAP, BIF_BIGNUM_PARSE, BIF_BIGNUM_PARSE_BINARY, BIF_BIGNUM_TO_LIST};
 
 // Reuse the contiguous kernels for bounded operations, especially multiplication
 // by one limb and division producing one quotient limb. Bound both operand scans
@@ -777,7 +777,7 @@ pub(crate) fn parse_binary(p: &mut Process, bin: Eterm, radix: u32) -> BifResult
             None => crate::binary::read_bits(base, bit_off + 8 * i as u64, 8) as u8,
         }
     };
-    let mut state = if let Some(state) = take_trap::<ParseBinary>(p, BIF_BIGNUM_PARSE) {
+    let mut state = if let Some(state) = take_trap::<ParseBinary>(p, BIF_BIGNUM_PARSE_BINARY) {
         *state
     } else {
         let len = match aligned {
@@ -879,7 +879,7 @@ pub(crate) fn parse_binary(p: &mut Process, bin: Eterm, radix: u32) -> BifResult
             }
         }
         if budget_chunk(p, &mut work) {
-            return Err(set_trap(p, BIF_BIGNUM_PARSE, state));
+            return Err(set_trap(p, BIF_BIGNUM_PARSE_BINARY, state));
         }
     }
 }

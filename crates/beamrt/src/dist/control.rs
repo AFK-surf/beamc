@@ -1675,10 +1675,10 @@ impl SpawnRequestOptions {
                     _ => return None,
                 };
             } else if key == atom("monitor") {
-                let (alias, tag, priority) = crate::bif_apps::parse_monitor_options(value).ok()?;
+                let options = crate::bif_apps::MonitorOptions::of(value).ok()?;
                 parsed.monitor = true;
-                (parsed.monitor_alias, parsed.monitor_tag) = (alias, tag);
-                parsed.monitor_priority = priority;
+                (parsed.monitor_alias, parsed.monitor_tag) = (options.alias, options.tag);
+                parsed.monitor_priority = options.priority;
             } else if key == atom("link") && value.is_nil() {
                 parsed.link = true;
             } else if key == atom("link") {

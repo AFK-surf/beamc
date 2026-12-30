@@ -56,6 +56,12 @@ unsafe impl Send for SlabPtr {}
 
 static INLINE_DEPOT: [Mutex<Vec<SlabPtr>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
 
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    INLINE_DEPOT.iter().for_each(make_lock);
+}
+
 struct InlineSlabPool([Vec<*mut u8>; 2]);
 
 impl InlineSlabPool {

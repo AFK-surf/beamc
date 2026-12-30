@@ -1080,27 +1080,33 @@ enum Task {
     CheckCode,
 }
 
+struct CollectOptions {
+    mode: Eterm,
+    request_id: Option<Eterm>,
+}
+
+impl crate::bif::Fold for CollectOptions {
+    const ID: usize = crate::bif::BIF_COLLECT_OPTIONS;
+}
+
 pub(crate) fn garbage_collect(process: &mut Process, args: &[Eterm]) -> BifResult {
     let target = args[0];
     if !target.is_local_pid() {
         return Err(Exc::badarg());
     }
-    let options = args.get(1).copied().unwrap_or(Eterm::NIL);
-    if options.proper_list_len().is_none() {
-        return Err(Exc::badarg());
+    if process.trap.as_ref().is_some_and(|trap| trap.bif == crate::bif::BIF_GARBAGE_COLLECT) {
+        return wait_for(process, crate::bif::BIF_GARBAGE_COLLECT, |_| {});
     }
-    let mut mode = atom("major");
-    let mut request_id = None;
-    for option in options.list_iter() {
-        if !option.is_tuple() {
-            return Err(Exc::badarg());
-        }
-        match option.tuple_elems() {
-            [key, value] if *key == atom("type") => mode = *value,
-            [key, value] if *key == atom("async") => request_id = Some(*value),
+    let options = args.get(1).copied().unwrap_or(Eterm::NIL);
+    let first = CollectOptions { mode: atom("major"), request_id: None };
+    let CollectOptions { mode, request_id } = crate::bif::fold_options(process, options, first, |told, option, _| {
+        match if option.is_tuple() { option.tuple_elems() } else { &[] } {
+            [key, value] if *key == atom("type") => told.mode = *value,
+            [key, value] if *key == atom("async") => told.request_id = Some(*value),
             _ => return Err(Exc::badarg()),
         }
-    }
+        Ok(())
+    })?;
     if target == process.pid() && request_id.is_none() {
         return crate::bif::internal_garbage_collect(process, &[mode]);
     }

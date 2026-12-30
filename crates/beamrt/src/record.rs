@@ -177,6 +177,13 @@ pub fn make<A: TermAlloc + ?Sized>(
     Eterm::make_boxed(p)
 }
 
+/// The same for a record of `n` fields: first their names go in, then their values.
+pub(crate) fn begin(a: &mut impl TermAlloc, module: Eterm, name: Eterm, exported: bool, n: usize) -> crate::heap::TupleBuilder {
+    let mut record = crate::heap::TupleBuilder::of(a, header(abi::HDR_NATIVE_RECORD, FIXED + 2 * n), FIXED + 2 * n);
+    record.extend(&[module, name, Eterm::from_bool(exported)]);
+    record
+}
+
 /// Builds a record of a program declaration.
 pub fn make_declared<A: TermAlloc + ?Sized>(a: &mut A, d: &Decl, values: &[Eterm]) -> Eterm {
     make(a, d.module, d.name, d.exported, &d.fields, values)

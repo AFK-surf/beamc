@@ -3,6 +3,7 @@
 use super::env::{EnvKind, ErlNifEnv};
 use super::ffi::*;
 use std::alloc::{alloc as allocate, dealloc, Layout};
+use crate::account::allocations::{make_lock, shared};
 use crate::term::OffHeapHeader;
 use core::ffi::{c_int, c_void};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -198,7 +199,11 @@ pub unsafe fn release(hdr: *mut ResourceHdr) {
 
 fn ref_table() -> &'static Mutex<crate::pad::FastIdMap<u64, usize>> {
     static REFS: OnceLock<Mutex<crate::pad::FastIdMap<u64, usize>>> = OnceLock::new();
-    REFS.get_or_init(|| Mutex::new(crate::pad::FastIdMap::default()))
+    REFS.get_or_init(|| shared(|| {
+        let table = Mutex::default();
+        make_lock(&table);
+        table
+    }))
 }
 
 /// Publishes a magic reference's id when it leaves the opaque term as text or

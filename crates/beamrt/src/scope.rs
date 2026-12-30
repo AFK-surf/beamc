@@ -676,6 +676,28 @@ fn leave(outside: Outside) {
     drop(outside.line);
 }
 
+/// Whether nothing else runs in this process: the test `name` is run again in one like that. For what
+/// is counted for all of a process, and for what waits for schedulers that other tests keep busy.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn alone(name: &str) -> bool {
+    alone_with(name, &[])
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn alone_with(name: &str, settings: &[(&str, &str)]) -> bool {
+    const ALONE: &str = "BEAMRT_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", name, "--nocapture"]).env(ALONE, "1").envs(settings.iter().copied());
+    let out = command.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    println!("{text}");
+    assert!(out.status.success() && text.contains("1 passed"), "{}", String::from_utf8_lossy(&out.stderr));
+    false
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod allocation_tests {
     use super::*;
@@ -716,6 +738,11 @@ mod allocation_tests {
         use crate::heap::OwnedTerm;
         use crate::nif::heap::{local_pid, small, Heap};
 
+        // Timers go to the schedulers in turn, those of other tests too: alone, each has had some
+        // before the account is looked at.
+        if !alone("scope::allocation_tests::tables_timers_and_binaries_leave_only_the_warmed_caches") {
+            return;
+        }
         let scope = Scope::limited(0, 8 << 20);
         let _in = enter(ScopeRef::new(&scope));
         let account = scope.account();

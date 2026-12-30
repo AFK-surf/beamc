@@ -2150,6 +2150,7 @@ fn rt_entries_invariants() {
         ("lists", "keymember", 3),
         ("erlang", "binary_to_list", 1),
         ("erlang", "list_to_binary", 1),
+        ("erts_internal", "binary_to_integer", 2),
         ("erlang", "rem", 2),
         ("erlang", "iolist_to_binary", 1),
         ("erlang", "integer_to_list", 2),

@@ -4,6 +4,8 @@ use crate::binary;
 use crate::heap::{self, ListBuilder};
 use crate::process::Process;
 use crate::term::{Eterm, HEAP_BIN_LIMIT};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 const WINDOW: usize = 1024;
 const ALIGNED_WINDOW: usize = 4096;
@@ -244,11 +246,58 @@ impl Split {
     }
 }
 
+/// Where the replacement takes in what it replaces, read from a list of any length and sorted, a
+/// position at a time.
+struct Positions {
+    rest: Eterm,
+    read: BinaryHeap<Reverse<usize>>,
+    sorted: Vec<usize>,
+}
+
+impl Positions {
+    /// `insert` is one position or a list of them.
+    fn new(insert: Eterm, len: usize) -> Result<Self, Exc> {
+        let mut positions = Self { rest: insert, read: BinaryHeap::new(), sorted: Vec::new() };
+        if !insert.is_list() {
+            positions.rest = Eterm::NIL;
+            positions.read(insert, len)?;
+        }
+        Ok(positions)
+    }
+
+    fn read(&mut self, position: Eterm, len: usize) -> Result<(), Exc> {
+        let at = super::small_usize(position)?;
+        if at > len {
+            return Err(Exc::badarg());
+        }
+        self.read.push(Reverse(at));
+        Ok(())
+    }
+
+    /// One more for a replacement of `len` bytes; all of them when there are no more.
+    fn step(&mut self, len: usize) -> Result<Option<Vec<usize>>, Exc> {
+        if self.rest.is_cons() {
+            self.read(self.rest.head(), len)?;
+            self.rest = self.rest.tail();
+        } else if !self.rest.is_nil() {
+            return Err(Exc::badarg());
+        } else if let Some(Reverse(at)) = self.read.pop() {
+            self.sorted.push(at);
+        } else {
+            return Ok(Some(std::mem::take(&mut self.sorted)));
+        }
+        Ok(None)
+    }
+}
+
 struct Replace {
     bytes: crate::bulk::OutBuf,
     replacement: Bytes,
     pending: Option<(Bytes, usize, usize)>,
     matched: Option<(usize, usize)>,
+    /// What is still to be read of `positions`.
+    reading: Option<Positions>,
+    positions: Vec<usize>,
     insert: usize,
     replaced: usize,
     insert_pending: bool,
@@ -264,7 +313,14 @@ impl Replace {
     }
 
     /// `system_limit` as soon as an output chunk's size is beyond what a `Vec` can hold.
-    fn emit(&mut self, hay: Bytes, positions: &[usize]) -> Result<bool, Exc> {
+    fn emit(&mut self, hay: Bytes) -> Result<bool, Exc> {
+        if let Some(reading) = &mut self.reading {
+            if let Some(positions) = reading.step(self.replacement.len)? {
+                self.positions = positions;
+                self.reading = None;
+            }
+            return Ok(true);
+        }
         if let Some((source, from, to)) = self.pending.take() {
             let end = to.min(from + WINDOW);
             let out = self.bytes.tail(end - from)?;
@@ -279,7 +335,7 @@ impl Replace {
                 self.pending = Some((hay, pos, pos + len));
                 self.insert_pending = false;
                 self.insert += 1;
-            } else if let Some(&next) = positions.get(self.insert) {
+            } else if let Some(&next) = self.positions.get(self.insert) {
                 self.pending = Some((self.replacement, self.replaced, next));
                 self.replaced = next;
                 self.insert_pending = true;
@@ -336,15 +392,13 @@ impl Search {
             }),
             Kind::Replace => {
                 let replacement = Bytes::new(args[2])?;
-                if opts.insert_at.iter().any(|&at| at > replacement.len) {
-                    return Err(Exc::badarg());
-                }
-                opts.insert_at.sort_unstable();
                 Output::Replace(Replace {
                     bytes: crate::bulk::OutBuf::default(),
                     replacement,
                     pending: None,
                     matched: None,
+                    reading: if opts.insert.is_nil() { None } else { Some(Positions::new(opts.insert, replacement.len)?) },
+                    positions: Vec::new(),
                     insert: 0,
                     replaced: 0,
                     insert_pending: false,
@@ -375,7 +429,7 @@ impl Search {
         let hay = self.cursor.hay;
         let emitted = match &mut self.output {
             Output::Split(split) => split.emit(p, hay, self.tail_prepared && !self.opts.trim),
-            Output::Replace(replace) => replace.emit(hay, &self.opts.insert_at)?,
+            Output::Replace(replace) => replace.emit(hay)?,
             _ => false,
         };
         if emitted {
@@ -637,7 +691,7 @@ fn short_split(
         trim: opts.trim,
         trim_all: opts.trim_all,
         scope: opts.scope,
-        insert_at: Vec::new(),
+        insert: Eterm::NIL,
     };
     let mut split = Split {
         list: ListBuilder::new(),

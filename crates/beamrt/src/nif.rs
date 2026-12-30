@@ -95,7 +95,10 @@ impl RuntimeHooks for NoHooks {}
 
 fn hooks_cell() -> &'static RwLock<Arc<dyn RuntimeHooks>> {
     static H: OnceLock<RwLock<Arc<dyn RuntimeHooks>>> = OnceLock::new();
-    H.get_or_init(|| RwLock::new(Arc::new(NoHooks)))
+    H.get_or_init(|| {
+        let none: Arc<dyn RuntimeHooks> = crate::account::allocations::shared(|| Arc::new(NoHooks));
+        RwLock::new(none)
+    })
 }
 
 /// Installs the runtime hooks (scheduler integration point).

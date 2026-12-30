@@ -233,6 +233,12 @@ static NODE_DEPOT: NodeDepot = NodeDepot {
     len: AtomicUsize::new(0),
 };
 
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    make_lock(&NODE_DEPOT.nodes);
+}
+
 impl NodeDepot {
     fn put_batch(&self, batch: impl Iterator<Item = *mut Node>) {
         let mut overflow = Vec::new();

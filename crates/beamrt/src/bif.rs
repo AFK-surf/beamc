@@ -437,6 +437,8 @@ struct FloatScan {
     shrinks: bool,
     /// Whether a digit that is not in `text` is none of `0`.
     more: bool,
+    /// What was left of a list where the exponent begins.
+    before_exponent: Eterm,
     part: FloatPart,
 }
 
@@ -459,7 +461,7 @@ impl FloatScan {
     const FAR: i64 = 1 << 56;
 
     fn new(rest: Eterm) -> Self {
-        Self { at: 0, rest, text: String::new(), digits: 0, scale: 0, exponent: 0, shrinks: false, more: false, part: FloatPart::Begin }
+        Self { at: 0, rest, text: String::new(), digits: 0, scale: 0, exponent: 0, shrinks: false, more: false, before_exponent: rest, part: FloatPart::Begin }
     }
 
     /// Reads one more byte; `None` if no float goes on with it.
@@ -533,6 +535,71 @@ fn parse_long_float(
     }
     let f = scan.finish().ok_or_else(Exc::badarg)?;
     Ok(heap::make_float(p, f))
+}
+
+/// The float that the list `text` begins with, which may have a `,` for the dot, and the rest of it.
+pub(crate) fn float_prefix(p: &mut Process, text: Eterm) -> Result<Option<(f64, Eterm)>, Exc> {
+    if p.trap.is_none() {
+        if let Some(short) = short_float_prefix(text) {
+            return Ok(short);
+        }
+    }
+    let mut scan = take_trap::<FloatScan>(p, BIF_FLOAT_PARSE).map_or_else(|| FloatScan::new(text), |scan| *scan);
+    let mut steps = 0;
+    while let Some(byte) = list_byte(scan.rest) {
+        let before = scan.rest;
+        if scan.step(if byte == b',' { b'.' } else { byte }).is_none() {
+            break;
+        }
+        if scan.part == FloatPart::E {
+            scan.before_exponent = before;
+        }
+        scan.rest = before.tail();
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_FLOAT_PARSE, scan));
+        }
+    }
+    if matches!(scan.part, FloatPart::E | FloatPart::ExponentSign) {
+        // No exponent without a digit.
+        (scan.part, scan.shrinks, scan.rest) = (FloatPart::Fraction, false, scan.before_exponent);
+    }
+    let rest = scan.rest;
+    Ok(scan.finish().map(|value| (value, rest)))
+}
+
+/// [`float_prefix`] of a text that ends, or goes on with something else, within [`SMALL_INT_TEXT`] bytes: no
+/// more are read, whatever comes.
+fn short_float_prefix(mut list: Eterm) -> Option<Option<(f64, Eterm)>> {
+    let mut text = [0; SMALL_INT_TEXT];
+    let mut len = 0;
+    // The first bytes of `list` that `is` holds for are moved to `text`: their number, unless there is no room for one.
+    let mut take = |list: &mut Eterm, most: usize, is: fn(u8) -> bool| {
+        let from = len;
+        while len - from < most {
+            let Some(byte) = list_byte(*list).filter(|&byte| is(byte)) else { break };
+            *text.get_mut(len)? = if byte == b',' { b'.' } else { byte };
+            len += 1;
+            *list = list.tail();
+        }
+        Some(len - from)
+    };
+    let (sign, digit) = (|byte: u8| matches!(byte, b'+' | b'-'), |byte: u8| byte.is_ascii_digit());
+    take(&mut list, 1, sign)?;
+    if take(&mut list, usize::MAX, digit)? == 0
+        || take(&mut list, 1, |byte| matches!(byte, b'.' | b','))? == 0
+        || take(&mut list, usize::MAX, digit)? == 0
+    {
+        return Some(None);
+    }
+    let (mut rest, mut end) = (list, 0);
+    if take(&mut rest, 1, |byte| matches!(byte, b'e' | b'E'))? != 0 {
+        end = 1 + take(&mut rest, 1, sign)?;
+        if take(&mut rest, usize::MAX, digit)? != 0 {
+            (list, end) = (rest, 0);
+        }
+    }
+    let value = std::str::from_utf8(&text[..len - end]).ok()?.parse::<f64>().ok()?;
+    Some(value.is_finite().then_some((value, list)))
 }
 
 fn next_of_list(scan: &mut FloatScan) -> Result<Option<u8>, Exc> {
@@ -1118,8 +1185,22 @@ pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
 pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
 const BIF_SPLICE_TUPLE: usize = 51;
-const BIF_FOLD_LIST: usize = 52;
-const BIF_FLOAT_PARSE: usize = 53;
+const BIF_FLOAT_PARSE: usize = 52;
+// Those of a [`Fold`] each.
+const BIF_OPTION_FLAGS: usize = 53;
+const BIF_OPTION_SWITCHES: usize = 54;
+pub(crate) const BIF_FLOAT_OPTIONS: usize = 55;
+pub(crate) const BIF_SEARCH_OPTIONS: usize = 56;
+pub(crate) const BIF_PATTERNS: usize = 57;
+pub(crate) const BIF_ENCODE_OPTIONS: usize = 58;
+pub(crate) const BIF_MONITOR_OPTIONS: usize = 59;
+pub(crate) const BIF_SPAWN_OPTIONS: usize = 60;
+pub(crate) const BIF_COLLECT_OPTIONS: usize = 61;
+const BIF_RECORD_FIELDS: usize = 62;
+
+const BIF_RECORD_COPY: usize = 63;
+pub(crate) const BIF_BIGNUM_PARSE_BINARY: usize = 64;
+pub(crate) const BIF_LEADING_ZEROS: usize = 65;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1135,8 +1216,10 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
-    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE, BIF_FOLD_LIST,
-    BIF_FLOAT_PARSE,
+    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE,
+    BIF_FLOAT_PARSE, BIF_OPTION_FLAGS, BIF_OPTION_SWITCHES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
+    BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
+    BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
 ];
 
 struct SuspendTrap {
@@ -1211,40 +1294,140 @@ pub(crate) fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
     false
 }
 
-struct ListFold<S> {
+/// What is made of a list, an element at a time ([`fold_list`]).
+pub(crate) trait Fold: std::any::Any + Send + Sized {
+    /// What a walk that goes on is known by: no other type's.
+    const ID: usize;
+
+    /// The list ends with `_end`: where to go on, if that is not the end of all.
+    fn goes_on(&mut self, _end: Eterm) -> Result<Option<Eterm>, Exc> {
+        Ok(None)
+    }
+}
+
+struct Walk<S> {
     rest: Eterm,
     made: S,
 }
 
+impl<S: Fold> Walk<S> {
+    /// Goes by as many elements as a reduction pays for; whether these were the last.
+    #[inline]
+    fn some(&mut self, step: &impl Fn(&mut S, Eterm, &mut Eterm) -> Result<(), Exc>) -> Result<bool, Exc> {
+        for _ in 0..ELEMS_PER_RED {
+            if self.rest.is_cons() {
+                let element = self.rest.head();
+                self.rest = self.rest.tail();
+                step(&mut self.made, element, &mut self.rest)?;
+            } else if let Some(rest) = self.made.goes_on(self.rest)? {
+                self.rest = rest;
+            } else {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// Goes through `list` with `step`, giving up the turn whenever it is over: what `step` has made of
-/// `first`, and how the list ends. For a list there is no bound on, of options for one. The builtin
-/// begins anew after each turn, so it has to come here again without having done anything.
+/// `first`, and how the list ends. `step` may also change what is left of the list. For a list there
+/// is no bound on, of options for one. The builtin begins anew after each turn, so it has to come
+/// here again without having done anything; the first few elements need no state for that.
 #[inline]
-pub(crate) fn fold_list<S: std::any::Any + Send>(
+pub(crate) fn fold_list<S: Fold>(
     p: &mut Process,
     list: Eterm,
     first: S,
-    step: impl Fn(&mut S, Eterm) -> Result<(), Exc>,
+    step: impl Fn(&mut S, Eterm, &mut Eterm) -> Result<(), Exc>,
 ) -> Result<(S, Eterm), Exc> {
-    let ListFold { mut rest, mut made } = if p.trap.is_none() {
-        ListFold { rest: list, made: first }
-    } else {
-        take_trap(p, BIF_FOLD_LIST).map_or(ListFold { rest: list, made: first }, |fold| *fold)
-    };
-    let mut left = ELEMS_PER_RED;
-    while rest.is_cons() {
-        step(&mut made, rest.head())?;
-        rest = rest.tail();
-        left -= 1;
-        if left == 0 {
+    let mut walk = Walk { rest: list, made: first };
+    if p.trap.is_none() && walk.some(&step)? {
+        return Ok((walk.made, walk.rest));
+    }
+    fold_long(p, walk, step)
+}
+
+#[cold]
+#[inline(never)]
+fn fold_long<S: Fold>(
+    p: &mut Process,
+    walk: Walk<S>,
+    step: impl Fn(&mut S, Eterm, &mut Eterm) -> Result<(), Exc>,
+) -> Result<(S, Eterm), Exc> {
+    // Without a state to go on with, [`fold_list`] has been by the first few.
+    let mut gone = p.trap.is_none();
+    let mut walk = take_trap(p, S::ID).map_or(walk, |walk| *walk);
+    loop {
+        if gone {
             charge(p, 1);
-            if p.ctx.reds_left <= 0 && rest.is_cons() {
-                return Err(set_trap(p, BIF_FOLD_LIST, ListFold { rest, made }));
+            if p.ctx.reds_left <= 0 {
+                return Err(set_trap(p, S::ID, walk));
             }
-            left = ELEMS_PER_RED;
+        }
+        gone = true;
+        if walk.some(&step)? {
+            return Ok((walk.made, walk.rest));
         }
     }
-    Ok((made, rest))
+}
+
+/// [`fold_list`] of a proper list, else `badarg`.
+#[inline]
+pub(crate) fn fold_options<S: Fold>(
+    p: &mut Process,
+    options: Eterm,
+    first: S,
+    step: impl Fn(&mut S, Eterm, &mut Eterm) -> Result<(), Exc>,
+) -> Result<S, Exc> {
+    let (made, end) = fold_list(p, options, first, step)?;
+    if end.is_nil() { Ok(made) } else { Err(Exc::badarg()) }
+}
+
+/// See [`option_flags`]: how many options there were, and the place of the last of each name.
+struct Flags {
+    options: usize,
+    last: [usize; 5],
+}
+
+impl Fold for Flags {
+    const ID: usize = BIF_OPTION_FLAGS;
+}
+
+/// Where in the list `options` each of `names` stands last, counted from 1; 0 if it does not. `badarg`
+/// for any other option or an improper list.
+#[inline]
+pub(crate) fn option_flags<const N: usize>(p: &mut Process, options: Eterm, names: [Eterm; N]) -> Result<[usize; N], Exc> {
+    if options.is_nil() {
+        return Ok([0; N]);
+    }
+    let flags = fold_options(p, options, Flags { options: 0, last: [0; 5] }, |flags, option, _| {
+        let i = names.iter().position(|&name| name == option).ok_or_else(Exc::badarg)?;
+        flags.options += 1;
+        flags.last[i] = flags.options;
+        Ok(())
+    })?;
+    Ok(core::array::from_fn(|i| flags.last[i]))
+}
+
+struct Switches([bool; 2]);
+
+impl Fold for Switches {
+    const ID: usize = BIF_OPTION_SWITCHES;
+}
+
+/// What the list `options` of `{Name, Bool}` says for each of `names`, given with what holds without
+/// it; the last one counts. `badarg` for any other option or an improper list.
+pub(crate) fn option_switches<const N: usize>(p: &mut Process, options: Eterm, names: [(Eterm, bool); N]) -> Result<[bool; N], Exc> {
+    let first = Switches(core::array::from_fn(|i| names.get(i).is_some_and(|&(_, holds)| holds)));
+    let set = fold_options(p, options, first, |set, option, _| {
+        let &[key, value] = (if option.is_tuple() { option.tuple_elems() } else { &[] }) else {
+            return Err(Exc::badarg());
+        };
+        let i = names.iter().position(|&(name, _)| name == key).ok_or_else(Exc::badarg)?;
+        set.0[i] = bool_arg(value)?;
+        Ok(())
+    })?;
+    Ok(core::array::from_fn(|i| set.0[i]))
 }
 
 fn b_length(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1763,6 +1946,9 @@ fn parse_unaligned_binary_int(p: &mut Process, bin: Eterm, r: u32) -> BifResult 
     crate::bignum::parse_binary(p, bin, r)
 }
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if p.trap.is_some() {
+        return parse_long_float(p, a[0], next_of_list);
+    }
     let mut buf = [0; SMALL_INT_TEXT];
     let (mut len, mut rest) = (0, a[0]);
     while len < buf.len() && rest.is_cons() {
@@ -2924,30 +3110,86 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
         Some(v) if v == Eterm::FALSE => false,
         _ => return Err(Exc::badarg()),
     };
-    if fs.proper_list_len().is_none() {
-        return Err(Exc::badarg());
+    if let Some(copy) = take_trap::<RecordCopy>(p, BIF_RECORD_COPY) {
+        return copy.finish(p);
     }
-    let mut keys = Vec::new();
-    let mut vals = Vec::new();
-    for pair in fs.list_iter() {
-        let &[k, v] = (if pair.is_tuple() { pair.tuple_elems() } else { &[] }) else {
-            return Err(Exc::badarg());
-        };
-        if !k.is_atom() {
+    let fields = fold_options(p, fs, RecordFields::default(), |fields, pair, _| {
+        // What is wrong first is told, but only once the list is known to be proper.
+        if fields.wrong.is_some() {
+            return Ok(());
+        }
+        match *if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
+            [key, value] if key.is_atom() => {
+                fields.twice |= !fields.seen.insert(key.atom_id());
+                fields.keys.push(key);
+                fields.values.push(value);
+            }
+            [key, _] => fields.wrong = Some(Some(key)),
+            _ => fields.wrong = Some(None),
+        }
+        Ok(())
+    })?;
+    match fields.wrong {
+        None => {}
+        Some(None) => return Err(Exc::badarg()),
+        Some(Some(key)) => {
             let mn = heap::make_tuple(p, &[module, name]);
-            let inner = heap::make_tuple(p, &[mn, k]);
+            let inner = heap::make_tuple(p, &[mn, key]);
             return Err(Exc::error2(p, crate::atom!("badfield"), inner));
         }
-        keys.push(k);
-        vals.push(v);
     }
     // Duplicates are rejected only after every key passed the atom check.
-    let mut ids: Vec<u32> = keys.iter().map(|k| k.atom_id()).collect();
-    ids.sort_unstable();
-    if ids.windows(2).any(|w| w[0] == w[1]) {
+    if fields.twice {
         return Err(Exc::badarg());
     }
-    Ok(record::make(p, module, name, exported, &keys, &vals))
+    if !crate::scope::has_room(16 * fields.keys.len()) {
+        return Err(Exc::system_limit());
+    }
+    let record = record::begin(p, module, name, exported, fields.keys.len());
+    RecordCopy { fields, copied: 0, record }.finish(p)
+}
+
+/// The fields for a record, as they are read from a list.
+#[derive(Default)]
+struct RecordFields {
+    seen: std::collections::BTreeSet<u32>,
+    keys: Vec<Eterm>,
+    values: Vec<Eterm>,
+    twice: bool,
+    /// The first that is none: its key, if it has one.
+    wrong: Option<Option<Eterm>>,
+}
+
+impl Fold for RecordFields {
+    const ID: usize = BIF_RECORD_FIELDS;
+}
+
+struct RecordCopy {
+    fields: RecordFields,
+    copied: usize,
+    record: heap::TupleBuilder,
+}
+
+impl RecordCopy {
+    fn finish(mut self, p: &mut Process) -> BifResult {
+        let RecordFields { keys, values, .. } = &self.fields;
+        while self.record.remaining() != 0 {
+            let (from, at) = match self.copied.checked_sub(keys.len()) {
+                None => (keys, self.copied),
+                Some(at) => (values, at),
+            };
+            let some = &from[at..from.len().min(at + ELEMS_PER_RED)];
+            self.record.extend(some);
+            self.copied += some.len();
+            if some.len() == ELEMS_PER_RED {
+                charge(p, 1);
+                if p.ctx.reds_left <= 0 {
+                    return Err(set_trap(p, BIF_RECORD_COPY, self));
+                }
+            }
+        }
+        Ok(self.record.finish())
+    }
 }
 
 // ---- processes ----
@@ -2988,15 +3230,8 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
 
 fn optional_priority(p: &mut Process, args: &[Eterm], index: usize) -> Result<bool, Exc> {
     let options = args.get(index).copied().unwrap_or(Eterm::NIL);
-    let (priority, end) = fold_list(p, options, false, |priority, option| {
-        *priority = option == crate::atom!("priority");
-        if *priority { Ok(()) } else { Err(Exc::badarg()) }
-    })?;
-    if end.is_nil() {
-        Ok(priority)
-    } else {
-        Err(Exc::badarg())
-    }
+    let [priority] = option_flags(p, options, [crate::atom!("priority")])?;
+    Ok(priority != 0)
 }
 fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_pid() && !a[0].is_local_port() {
@@ -3023,9 +3258,9 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let options = a.get(1).copied().unwrap_or(Eterm::NIL);
-    let [flush, info] = option_flags(options, [crate::atom!("flush"), crate::atom!("info")])?;
+    let [flush, info] = option_flags(p, options, [crate::atom!("flush"), crate::atom!("info")])?;
     let outcome = scheduler::demonitor_checked(p, a[0]);
-    if flush && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
+    if flush != 0 && outcome != scheduler::DemonitorOutcome::RemovedLivePort && a[0].is_local_ref() {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         let mut passed = 0;
@@ -3044,20 +3279,9 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         p.mbox.reset();
         crate::scope::pass_wide(passed);
     }
-    Ok(Eterm::from_bool(!info || outcome != scheduler::DemonitorOutcome::NotFound))
+    Ok(Eterm::from_bool(info == 0 || outcome != scheduler::DemonitorOutcome::NotFound))
 }
 
-/// Which of `names` the option list `options` holds; `badarg` for any other option or an
-/// improper list.
-fn option_flags<const N: usize>(options: Eterm, names: [Eterm; N]) -> Result<[bool; N], Exc> {
-    options.proper_list_len().ok_or_else(Exc::badarg)?;
-    let mut set = [false; N];
-    for option in options.list_iter() {
-        let i = names.iter().position(|&name| name == option).ok_or_else(Exc::badarg)?;
-        set[i] = true;
-    }
-    Ok(set)
-}
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::exit(a[0]))
 }
@@ -3090,6 +3314,7 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     }
     Ok(Eterm::TRUE)
 }
+/// `erlang:error/1,2,3`. Of `Args` and `Options` only the trace tells (`attach_bif_stacktrace`).
 fn b_error(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::error(a[0]))
 }
@@ -3239,11 +3464,11 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
     let options = a.get(2).copied().unwrap_or(Eterm::NIL);
     let [prio, nosuspend, noconnect] = option_flags(
+        p,
         options,
         [crate::atom!("priority"), crate::atom!("nosuspend"), crate::atom!("noconnect")],
     )?;
-    let connect = !noconnect;
-    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend, connect)
+    let sent = scheduler::send_with(Some(p), a[0], a[1], prio != 0, nosuspend != 0, noconnect == 0)
         .map_err(|_| Exc::badarg())?;
     Ok(match (a.len(), sent) {
         (3, scheduler::Sent::Yes) => Eterm::OK,
@@ -3255,10 +3480,25 @@ fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
 /// `erlang:alias/0,1`: of `reply` and `explicit_unalias`, the last one given holds.
 fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
     let options = a.first().copied().unwrap_or(Eterm::NIL);
-    let (reply_opt, explicit) = (crate::atom!("reply"), crate::atom!("explicit_unalias"));
-    let [prio, _, _] = option_flags(options, [crate::atom!("priority"), reply_opt, explicit])?;
-    let mode = options.list_iter().filter(|&o| o == reply_opt || o == explicit).last();
-    Ok(scheduler::alias(p, prio, mode == Some(reply_opt)))
+    let (mut rest, mut gone, mut prio, mut reply) = (options, 0, false, false);
+    // All in one turn, and paid for: the certified table (`ADMITTED`) has no word for a builtin that
+    // gives up its turn, but only before it does anything.
+    while rest.is_cons() {
+        let option = rest.head();
+        if option == crate::atom!("priority") {
+            prio = true;
+        } else if option == crate::atom!("reply") || option == crate::atom!("explicit_unalias") {
+            reply = option == crate::atom!("reply");
+        } else {
+            break;
+        }
+        (rest, gone) = (rest.tail(), gone + 1);
+    }
+    crate::scope::pass_wide(gone);
+    if !rest.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(scheduler::alias(p, prio, reply))
 }
 fn b_unalias(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_ref() {

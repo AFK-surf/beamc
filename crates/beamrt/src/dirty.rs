@@ -117,6 +117,12 @@ impl<T> DirtyQueue<T> {
         }
     }
 
+    /// See [`make_lock`](crate::account::allocations::make_lock). It goes for the condition, too.
+    pub(crate) fn make_locks(&self) {
+        self.ready.notify_one();
+        crate::account::allocations::make_lock(&self.state);
+    }
+
     #[cfg(test)]
     fn spin_entries(&self) -> usize {
         self.spin_entries.load(Ordering::Relaxed)

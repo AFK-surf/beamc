@@ -1276,6 +1276,93 @@ fn statics_in_the_sources() -> Vec<(String, String)> {
     found
 }
 
+/// Who makes the locks, and what else is made on first use, of what is there once for all scopes. A
+/// scope is charged for what its processes allocate, and may be the first to use such a thing: so
+/// that is made before there is a scope, or outside of its account, or no scope comes to it.
+const MADE: &[(&str, &str, &str)] = &[
+    ("binary.rs exports.rs heap.rs mailbox.rs asm_ctx.rs sys/unix/memory.rs scheduler.rs",
+     "INLINE_DEPOT FUN_ENTRIES PLAIN_ARGS SMALL_DEPOT SHARED_BLOCKS LITERAL_WRITER NODE_DEPOT POOLS SLAB_POOL SLAB_CLASSES EXIT_WAITERS USER_EXIT",
+     "`scheduler::make_locks`, as the runtime starts"),
+    ("scheduler.rs", "RT", "`start`, with the locks of the schedulers and the dirty pools"),
+    ("sys/unix/memory.rs nif/resource.rs nif.rs", "CARRIERS REFS H", "its `get_or_init`, outside of any account (`allocations::shared`)"),
+    ("bif_ext.rs re/mod.rs scope/border.rs", "T TYPE LOANS", "`MagicRef::new`, outside of any account"),
+    ("atom.rs", "WORDS", "its `LazyLock`, outside of any account"),
+    ("atom.rs", "TABLE", "the first atom, which the runtime has before a scope"),
+    ("atom.rs bif.rs bif_apps.rs dist/etf.rs nif/api.rs ets.rs", "A SEED LOGICAL_CPUS UNITS SALT S", "allocates nothing of its own"),
+    ("bif.rs", "LINKED_FAMILIES", "the first look for a builtin, before that of the one that starts a scope"),
+    ("fatal.rs", "SCOPES", "`Account::for_scope`, before the account is anybody's"),
+    ("on_load.rs program.rs program/literals.rs code_reg.rs bif_apps.rs scheduler.rs prim.rs", "HOOKS MATERIALIZED RELEASE EMBEDDED_APPS EMBEDDED_FILES BOOT_ARGS EXT_SEND PROGRAM PACKED_PRIM_TABLE",
+     "the program as it is put in, before its first process"),
+    ("stdio.rs", "USER STANDARD_ERROR", "the program as it starts its first process"),
+    ("nif.rs nif/resource.rs nif/sync/native.rs nif/select.rs", "LOADING R CPU IO N EVENTS NIF_EXPORTS_BY_MODULE LAST_RESULT",
+     "for NIF libraries, and a scope has none"),
+    ("nif.rs exports.rs", "EXPORT_CACHE", "a thread's own, without a lock: that of `exports.rs` outside of any account, that of `nif.rs` for NIF libraries"),
+    ("ets.rs", "RECENT_TABLES", "a thread's own, without a lock: another one for every scope"),
+    ("scope.rs account/allocations.rs", "CURRENT ACTIVE", "where a thread notes the scope or the account it is in, which is made by then"),
+    ("scope/confined.rs", "CONFINED", "functions alone"),
+    ("account.rs", "ROOT", "nobody allocates by its register: that is for what a scope with a limit pays for"),
+    ("alloc_info.rs", "MAXIMA", "for `erlang:system_info/1` of allocators, which no scope may ask"),
+    ("trace.rs trace/system.rs", "LEGACY SESSIONS TYPE MONITOR", "for tracing and the system monitor, which no scope may set or ask for"),
+    ("io_poller.rs port.rs port/inet_gethost.rs net/prim_inet.rs net/prim_socket.rs os_signals.rs sys/unix/fd.rs dist/control.rs",
+     "POLLERS SPAWNER T RESOLVER EXITS REGISTRY RELAY ONCE TABLE", "for descriptors, ports, signals and other nodes, which no scope has"),
+    ("net/prim_inet.rs port.rs", "PORT_EXITS QUEUED_PORTS", "for Wasm, whose locks are no blocks"),
+];
+
+/// The types with a lock in them, or with something made on first use.
+fn lazy_types() -> std::collections::BTreeSet<String> {
+    let mut structs: Vec<(String, String)> = Vec::new();
+    let mut open = false;
+    for (_, line) in source_lines() {
+        if let Some((_, def)) = line.split_once("struct ").filter(|_| !open) {
+            let end = def.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(def.len());
+            structs.push((def[..end].to_owned(), String::new()));
+            open = true;
+        }
+        if open {
+            structs.last_mut().unwrap().1 += &line;
+            open = !line.starts_with('}') && !line.trim_end().ends_with([';', '}']);
+        }
+    }
+    let mut lazy: std::collections::BTreeSet<_> = ["Mutex", "Condvar", "OnceLock", "LazyLock", "Once"].map(str::to_owned).into();
+    while let Some((name, _)) = structs.iter().find(|(name, fields)| !lazy.contains(name) && names(fields).skip_while(|word| word != name).skip(1).any(|word| lazy.contains(word))) {
+        lazy.insert(name.clone());
+    }
+    lazy
+}
+
+fn names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+}
+
+/// Another lock, or another thing made on first use, has to be listed, and so be made in time.
+#[test]
+fn what_all_scopes_use_is_made_before_them() {
+    let mut listed = std::collections::BTreeSet::new();
+    for (files, names, _) in MADE {
+        for name in names.split(' ') {
+            listed.extend(files.split(' ').map(|file| (file.to_owned(), name.to_owned())));
+        }
+    }
+    let (all, lazy) = (statics_in_the_sources(), lazy_types());
+    let mut found = std::collections::BTreeSet::new();
+    for (file, line) in source_lines() {
+        for (_, name) in all.iter().filter(|(of, _)| *of == file) {
+            let Some((_, of)) = line.split_once(&format!("static {name}:")) else { continue };
+            let of = of.split_once(" = ").map_or(of, |(of, _)| of);
+            if names(of).any(|of| lazy.contains(of)) {
+                found.insert((file.clone(), name.clone()));
+            }
+        }
+    }
+    let missing: Vec<_> = found.difference(&listed).collect();
+    assert!(missing.is_empty(), "not listed: {missing:?}");
+    for (files, names, _) in MADE {
+        for name in names.split(' ') {
+            assert!(files.split(' ').any(|file| found.contains(&(file.to_owned(), name.to_owned()))), "is no such static any more: {name}");
+        }
+    }
+}
+
 /// Where the runtime describes a local fun (a `FunEntry`) or writes the cell of one, and who calls that. A descriptor
 /// is made in two places, and a certified instance ends in the first for a fun the image has no row for, in the second (the
 /// decoder) for one its program has not written out in this run (`certified::gate_local_fun`); each cell gets the descriptor of one of the two. What is left copies cells.
@@ -3853,6 +3940,7 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "--", |p| vec![long(p, Eterm::NIL), few(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![few(p, Eterm::NIL), long(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![long(p, Eterm::OK), few(p, Eterm::NIL)]),
+    ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, &[b'0'; 600_000]), Eterm::small(10)]),
     ("erlang", "bsl", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 60_000]), Eterm::small(5_000 * 64 + 1)]),
     ("erlang", "bsl", |p| vec![heap::make_bignum(p, true, &[7; 65_000]), Eterm::small(-1)]),
     ("erlang", "bsr", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 65_000]), Eterm::small(1)]),

@@ -1173,16 +1173,7 @@ fn int_out(p: &mut Process, v: i128) -> Eterm {
 
 pub fn atomics_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = small_usize(x[0])?;
-    let mut signed = true;
-    for o in list_vec(x[1])? {
-        let e = if o.is_tuple() { o.tuple_elems() } else { &[] };
-        match e {
-            [k, v] if *k == a("signed") && (*v == Eterm::TRUE || *v == Eterm::FALSE) => {
-                signed = *v == Eterm::TRUE
-            }
-            _ => return Err(Exc::badarg()),
-        }
-    }
+    let [signed] = crate::bif::option_switches(p, x[1], [(crate::atom!("signed"), true)])?;
     make_atomics(p, n, signed)
 }
 
@@ -1318,36 +1309,38 @@ pub fn counters_info(p: &mut Process, x: &[Eterm]) -> BifResult {
 // External term format, errors, bitstrings
 // ------------------------------------------------------------------------------------------
 
-fn etf_options(x: &[Eterm]) -> Result<etf::EncodeOpts, Exc> {
-    let mut opts = etf::EncodeOpts::default();
-    if let Some(&o) = x.get(1) {
-        for opt in list_vec(o)? {
-            if opt == a("compressed") {
-                opts.compressed = true;
-            } else if opt == a("local") {
-                opts.local = true;
-            } else if opt == a("deterministic") {
-            } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
-                let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
-                if k == a("compressed") {
-                    let lvl = v.as_small().filter(|l| (0..=9).contains(l));
-                    opts.compressed = lvl.ok_or_else(Exc::badarg)? > 0;
-                } else if k == a("minor_version") {
-                    // 0, 1 or 2 (the default), as OTP 29.1.2; anything else is `badarg`.
-                    opts.legacy_minor = match v.as_small() {
-                        Some(m @ (0 | 1)) => Some(m as u8),
-                        Some(2) => None,
-                        _ => return Err(Exc::badarg()),
-                    };
-                } else {
-                    return Err(Exc::badarg());
-                }
+impl crate::bif::Fold for etf::EncodeOpts {
+    const ID: usize = crate::bif::BIF_ENCODE_OPTIONS;
+}
+
+fn etf_options(p: &mut Process, x: &[Eterm]) -> Result<etf::EncodeOpts, Exc> {
+    let options = x.get(1).copied().unwrap_or(Eterm::NIL);
+    crate::bif::fold_options(p, options, etf::EncodeOpts::default(), |opts, opt, _| {
+        if opt == a("compressed") {
+            opts.compressed = true;
+        } else if opt == a("local") {
+            opts.local = true;
+        } else if opt == a("deterministic") {
+        } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
+            let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
+            if k == a("compressed") {
+                let lvl = v.as_small().filter(|l| (0..=9).contains(l));
+                opts.compressed = lvl.ok_or_else(Exc::badarg)? > 0;
+            } else if k == a("minor_version") {
+                // 0, 1 or 2 (the default), as OTP 29.1.2; anything else is `badarg`.
+                opts.legacy_minor = match v.as_small() {
+                    Some(m @ (0 | 1)) => Some(m as u8),
+                    Some(2) => None,
+                    _ => return Err(Exc::badarg()),
+                };
             } else {
                 return Err(Exc::badarg());
             }
+        } else {
+            return Err(Exc::badarg());
         }
-    }
-    Ok(opts)
+        Ok(())
+    })
 }
 
 pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1355,7 +1348,7 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut job = if let Some(job) = take_trap::<etf::EncodeJob>(p, BIF_ETF_ENCODE) {
         *job
     } else {
-        etf::EncodeJob::new(x[0].0, etf_options(x)?)
+        etf::EncodeJob::new(x[0].0, etf_options(p, x)?)
     };
     let budget = p.ctx.reds_left.max(1) as usize;
     let (used, done) = job.step(budget).map_err(|e| match e {
@@ -1376,22 +1369,6 @@ struct EtfDecode {
     used: bool,
 }
 
-fn etf_decode_options(options: Option<&Eterm>) -> Result<(bool, bool), Exc> {
-    let (mut safe, mut used) = (false, false);
-    if let Some(&options) = options {
-        for opt in list_vec(options)? {
-            if opt == a("safe") {
-                safe = true;
-            } else if opt == a("used") {
-                used = true;
-            } else {
-                return Err(Exc::badarg());
-            }
-        }
-    }
-    Ok((safe, used))
-}
-
 pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
     use crate::bif::{set_trap, take_trap, BIF_ETF_DECODE};
     let mut state = if let Some(state) = take_trap::<EtfDecode>(p, BIF_ETF_DECODE) {
@@ -1400,13 +1377,14 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
         if !x[0].is_binary() {
             return Err(Exc::badarg());
         }
-        let (safe, used) = etf_decode_options(x.get(1))?;
+        let options = x.get(1).copied().unwrap_or(Eterm::NIL);
+        let [safe, used] = crate::bif::option_flags(p, options, [crate::atom!("safe"), crate::atom!("used")])?;
         // A failed decode drops its detached arena without affecting the process heap.
         EtfDecode {
-            job: etf::DecodeJob::new(safe),
+            job: etf::DecodeJob::new(safe != 0),
             frag: heap::HeapFrag::new(),
             packed: Vec::new(),
-            used,
+            used: used != 0,
         }
     };
     let data = if let Some(bytes) = binary::as_bytes(x[0]) {
@@ -1443,11 +1421,6 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
     } else {
         value
     })
-}
-
-/// `erlang:error/2,3` (`Args` / `Options` only feed the stacktrace in ERTS).
-pub fn error_2(_: &mut Process, x: &[Eterm]) -> BifResult {
-    Err(Exc::error(x[0]))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1493,7 +1466,12 @@ struct SearchOpts {
     trim: bool,
     trim_all: bool,
     scope: (usize, usize),
-    insert_at: Vec<usize>,
+    /// Where the replacement takes in what it replaces: one place, or a list of them.
+    insert: Eterm,
+}
+
+impl crate::bif::Fold for SearchOpts {
+    const ID: usize = crate::bif::BIF_SEARCH_OPTIONS;
 }
 
 /// The options `t`, all of which `takes` holds for, for a binary of `n` bytes; and how the list ends.
@@ -1503,9 +1481,9 @@ fn search_opts(p: &mut Process, t: Eterm, n: usize, takes: impl Fn(Eterm) -> boo
         trim: false,
         trim_all: false,
         scope: (0, n),
-        insert_at: Vec::new(),
+        insert: Eterm::NIL,
     };
-    crate::bif::fold_list(p, t, first, |o, opt| {
+    crate::bif::fold_list(p, t, first, |o, opt, _| {
         if !takes(opt) {
             return Err(Exc::badarg());
         }
@@ -1519,15 +1497,8 @@ fn search_opts(p: &mut Process, t: Eterm, n: usize, takes: impl Fn(Eterm) -> boo
             let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
             if k == crate::atom!("scope") {
                 o.scope = scope_of(v, n)?;
-            } else if k == crate::atom!("insert_replaced") {
-                if v.as_small().is_some() {
-                    o.insert_at = vec![small_usize(v)?];
-                } else {
-                    o.insert_at = list_vec(v)?
-                        .into_iter()
-                        .map(small_usize)
-                        .collect::<Result<_, _>>()?;
-                }
+            } else if k == crate::atom!("insert_replaced") && (v.is_small() || v.is_list()) {
+                o.insert = v;
             } else {
                 return Err(Exc::badarg());
             }
@@ -1581,6 +1552,13 @@ fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
     (e.len() == 2 && (e[0] == crate::atom!("bm") || e[0] == crate::atom!("ac"))).then(|| e[1])
 }
 
+/// How many patterns there were so far.
+struct Patterns(usize);
+
+impl crate::bif::Fold for Patterns {
+    const ID: usize = crate::bif::BIF_PATTERNS;
+}
+
 /// `binary:compile_pattern/1`: validates the pattern and returns `{bm, P}` (one pattern) or
 /// `{ac, P}` (several), accepted by `match`/`matches`/`split`/`replace`. Matching is done on
 /// demand, so the "compiled" form only carries the validated source pattern.
@@ -1594,11 +1572,11 @@ pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = if valid_pattern(src) {
         1
     } else {
-        let (count, end) = crate::bif::fold_list(p, src, 0usize, |count, pattern| {
-            *count += 1;
+        let Patterns(count) = crate::bif::fold_options(p, src, Patterns(0), |count, pattern, _| {
+            count.0 += 1;
             if valid_pattern(pattern) { Ok(()) } else { Err(Exc::badarg()) }
         })?;
-        if count == 0 || !end.is_nil() {
+        if count == 0 {
             return Err(Exc::badarg());
         }
         count

@@ -9,6 +9,10 @@ type Blocks = hashbrown::HashMap<usize, usize, BuildHasherDefault<FastIdHasher>,
 
 pub(super) struct Register {
     blocks: Blocks,
+    /// How many places the table has at most, by the blocks there were at once. When it doubles
+    /// depends on where they lie, for what is taken out leaves marks; but it does only when more than
+    /// half full, and never shrinks. The account is charged for as many.
+    places: usize,
     bytes: i64,
     // Fields drop in declaration order. Release the storage before restoring
     // the idle threshold, including on unwind before the scope is published.
@@ -20,6 +24,7 @@ impl Register {
     pub(super) const fn new() -> Self {
         Self {
             blocks: Blocks::with_hasher_in(BuildHasherDefault::new(), System),
+            places: 0,
             bytes: 0,
             #[cfg(not(target_arch = "wasm32"))]
             scope: None,
@@ -27,15 +32,32 @@ impl Register {
     }
 
     fn used(&self) -> i64 {
-        self.bytes + self.blocks.allocation_size() as i64
+        self.bytes + self.storage() as i64
+    }
+
+    fn storage(&self) -> usize {
+        // Each has a byte beside the table, and the table 16 more.
+        if self.places == 0 { 0 } else { self.places * (size_of::<(usize, usize)>() + 1) + 16 }
+    }
+
+    /// How many blocks the table has room for without another half.
+    fn half(&self) -> usize {
+        if self.places < 8 { self.places / 4 } else { self.places / 16 * 7 }
     }
 
     fn put(&mut self, address: usize, size: usize) {
         // A free elsewhere can leave a charge behind. Reuse proves that block is gone.
-        if self.blocks.len() == self.blocks.capacity() && self.blocks.try_reserve(1).is_err() {
+        if self.blocks.len() == self.blocks.capacity()
+            && !self.blocks.contains_key(&address)
+            && self.blocks.try_reserve(1).is_err()
+        {
             crate::fatal::out_of_memory(self.blocks.allocation_size());
         }
         self.bytes += size as i64 - self.blocks.insert(address, size).unwrap_or(0) as i64;
+        while self.blocks.len() > self.half() {
+            self.places = (2 * self.places).max(4);
+        }
+        debug_assert!(self.blocks.allocation_size() <= self.storage());
     }
 }
 
@@ -62,6 +84,13 @@ pub(super) fn select(account: Option<&Account>) -> Previous {
 pub(crate) fn shared<T>(f: impl FnOnce() -> T) -> T {
     let _outside = select(None);
     f()
+}
+
+/// Takes a lock once. Darwin's mutex may not move, so std allocates it when it is first taken. The
+/// owner of what all scopes use does that as it is made: else it is charged to the scope that comes
+/// first, and to its end.
+pub(crate) fn make_lock<T: ?Sized>(lock: &std::sync::Mutex<T>) {
+    drop(lock.lock().unwrap_or_else(|e| e.into_inner()));
 }
 
 /// Keep the ordinary Vec::push capacity test on the pool hit path. Only a
@@ -135,16 +164,16 @@ impl Account {
     pub(crate) fn transfer(&mut self, lend: impl FnOnce(i64)) {
         let total = self.used();
         let made = self.register.get_mut().unwrap_or_else(|e| e.into_inner());
-        let bytes = total - made.blocks.allocation_size() as i64;
+        let bytes = total - made.storage() as i64;
         self.lines[0].other.shift(-made.used());
         with_active(|receiver| match receiver {
             None => lend(bytes),
             Some(receiver) => receiver.change(|r| {
-                let before = r.blocks.allocation_size();
+                let before = r.storage();
                 for (address, size) in made.blocks.drain() {
                     r.put(address, size);
                 }
-                lend(bytes + (r.blocks.allocation_size() - before) as i64);
+                lend(bytes + (r.storage() - before) as i64);
             }),
         });
         super::line().merge(self.line());
@@ -165,7 +194,7 @@ impl Account {
 
     pub(crate) fn live_allocations(&self) -> (i64, usize, usize) {
         let register = self.register.lock().unwrap();
-        let capacity = register.blocks.allocation_size();
+        let capacity = register.storage();
         (self.used() - capacity as i64, register.blocks.len(), capacity)
     }
 }

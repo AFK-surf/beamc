@@ -60,6 +60,7 @@
 //!    unmapped) by slot, in O(1); nothing walks or shifts the carriers (measured in
 //!    `search_cost_when_only_the_highest_carriers_fit`).
 
+use crate::account::allocations::make_lock;
 use std::sync::Mutex;
 
 /// OTP `binary_alloc`'s single-block carrier threshold (`sbct`, 512 KiB:
@@ -375,6 +376,12 @@ impl<S: PageSource> Carriers<S> {
             shards: (0..shards).map(|_| Mutex::new(Shard::new())).collect(),
             spare: Mutex::new(Spare(Vec::new())),
         }
+    }
+
+    /// See [`make_lock`].
+    pub(crate) fn make_locks(&self) {
+        self.shards.iter().for_each(make_lock);
+        make_lock(&self.spare);
     }
 
     fn pages_per_carrier(&self) -> usize {

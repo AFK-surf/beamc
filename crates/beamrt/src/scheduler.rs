@@ -14,7 +14,7 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::{spawn_boot, step};
 
-use crate::account;
+use crate::account::{self, allocations::make_lock};
 use crate::asm_ctx::{self, BLOCK};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::asm_ctx::{beamrt_ctx_switch_in, beamrt_ctx_switch_out};
@@ -429,6 +429,23 @@ thread_local! {
     static SCHED_ID: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
+/// The locks of what is there before the runtime and all of it uses. (That of the literals of the
+/// program and that of the builtins are taken as a program is put in and looks one up.)
+fn make_locks() {
+    crate::binary::make_locks();
+    crate::exports::make_locks();
+    crate::heap::make_locks();
+    crate::mailbox::make_locks();
+    make_lock(&EXIT_WAITERS);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::asm_ctx::make_locks();
+        crate::sys::memory::make_locks();
+        make_lock(&USER_EXIT.m);
+        USER_EXIT.cv.notify_one();
+    }
+}
+
 /// Starts the runtime with `config` (no-op if already running). Returns the runtime.
 pub fn start(#[cfg_attr(target_arch = "wasm32", allow(unused_variables))] config: Config) -> &'static Runtime {
     crate::port::ignore_sigpipe();
@@ -443,7 +460,8 @@ pub fn start(#[cfg_attr(target_arch = "wasm32", allow(unused_variables))] config
         #[cfg(target_arch = "wasm32")]
         let config = Config::default();
         let n = config.schedulers;
-        Runtime {
+        make_locks();
+        let runtime = Runtime {
             schedulers: (0..n).map(Scheduler::new).collect(),
             #[cfg(not(target_arch = "wasm32"))]
             dirty_cpu: DirtyPool::new(false, config.dirty_cpu),
@@ -464,7 +482,14 @@ pub fn start(#[cfg_attr(target_arch = "wasm32", allow(unused_variables))] config
             urgent_total: AtomicUsize::new(0),
             rr: AtomicUsize::new(0),
             config,
+        };
+        // Before anybody else has it.
+        runtime.schedulers.iter().for_each(Scheduler::make_locks);
+        #[cfg(not(target_arch = "wasm32"))]
+        for pool in [&runtime.dirty_cpu, &runtime.dirty_io] {
+            pool.queue.make_locks();
         }
+        runtime
     });
     #[cfg(not(target_arch = "wasm32"))]
     if fresh {
@@ -1411,6 +1436,13 @@ impl Scheduler {
             controls: Mutex::new(Vec::new()),
             controls_pending: AtomicBool::new(false),
         }
+    }
+
+    /// See [`make_lock`].
+    fn make_locks(&self) {
+        make_lock(&self.rq);
+        make_lock(&self.timers);
+        make_lock(&self.controls);
     }
 
     pub(crate) fn submit_control(&self, control: crate::scheduler_diag::Control) {
@@ -8433,6 +8465,9 @@ mod tests {
 
     #[test]
     fn start_timer_10k_fire_and_cancel_leaves_timer_refs_empty() {
+        if !crate::scope::alone("scheduler::tests::start_timer_10k_fire_and_cancel_leaves_timer_refs_empty") {
+            return;
+        }
         let rt = start(Config {
             schedulers: 2,
             ..Config::default()
@@ -8495,6 +8530,9 @@ mod tests {
 
     #[test]
     fn mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency() {
+        if !crate::scope::alone("scheduler::tests::mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency") {
+            return;
+        }
         use std::io::{Read, Write};
         use std::os::fd::AsRawFd;
         use std::os::unix::net::UnixStream;

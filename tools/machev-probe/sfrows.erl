@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -563,6 +563,16 @@ list_to_float_tail(L) -> erlang:list_to_float(L).
 binary_to_float_tail(B) -> erlang:binary_to_float(B).
 float_to_list_tail(F, O) -> erlang:float_to_list(F, O).
 float_to_binary_tail(F, O) -> erlang:float_to_binary(F, O).
+%% erts_internal:binary_to_integer/2 among the zeros that come first, of which there may be any number: an integer, `badarg` and `big`
+bif_direct_rows22() ->
+    Zeros = binary:copy(<<"0">>, id(3000)), Nines = binary:copy(<<"9">>, id(40)),
+    Fs = [fun() -> binary_to_integer_tail(B, 10) end || B <- [<<"-", Zeros/binary, "12">>, <<Zeros/binary, "x">>, <<Zeros/binary, Nines/binary>>]],
+    Alone = [-12, badarg, big] = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    true = (Alone =:= [few_reductions(F) || F <- Fs]),
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    {bif_direct_rows22, Alone, bothered(0)}.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

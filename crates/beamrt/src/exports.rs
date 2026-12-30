@@ -1894,6 +1894,13 @@ crate::blocking_thunk!(
 type FunKey = (usize, u32, u32);
 pub(crate) static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
 
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    make_lock(&FUN_ENTRIES);
+    make_lock(&PLAIN_ARGS);
+}
+
 const FUN_CACHE_SIZE: usize = 512;
 thread_local! {
     static FUN_CACHE: [Cell<Option<&'static FunEntry>>; FUN_CACHE_SIZE] =
@@ -2544,6 +2551,13 @@ pub fn b_spawn_monitor(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
         &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
     ))
 }
+fn set_monitor(opts: &mut SpawnOpts, options: crate::bif_apps::MonitorOptions) {
+    opts.monitor = true;
+    opts.monitor_alias = options.alias;
+    opts.monitor_tag = options.tag;
+    opts.monitor_priority = options.priority;
+}
+
 pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
     let atom = crate::atom::atom;
     if term == atom("link") {
@@ -2565,11 +2579,7 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
     };
     match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
         Some("monitor") => {
-            let (alias, tag, priority) = crate::bif_apps::parse_monitor_options(value)?;
-            opts.monitor = true;
-            opts.monitor_alias = alias;
-            opts.monitor_tag = tag;
-            opts.monitor_priority = priority;
+            set_monitor(opts, crate::bif_apps::MonitorOptions::of(value)?);
         }
         Some("message_queue_data") => {
             opts.message_queue_data =
@@ -2616,18 +2626,9 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
 
 pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let (target, options) = args.split_at(args.len() - 1);
-    options[0].proper_list_len().ok_or_else(Exc::badarg)?;
-    let mut opts = SpawnOpts::default();
-    for option in options[0].list_iter() {
-        if !spawn_option(&mut opts, option)? {
-            return Err(Exc::badarg());
-        }
-    }
-    if let Some(max_heap_raw) = opts.max_heap_raw {
-        let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
-        if max_heap.size() != 0 && max_heap.size() < opts.min_heap {
-            return Err(Exc::badarg());
-        }
+    let (SpawnOptions { opts, .. }, end) = spawn_options(p, options[0], false)?;
+    if !end.is_nil() || !heaps_fit(&opts) {
+        return Err(Exc::badarg());
     }
     let spawned = spawn_common(p, target, opts)?;
     Ok(match spawned.monitor {
@@ -2636,56 +2637,111 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     })
 }
 
-fn parse_spawn_request_opts(
-    opts_term: Eterm,
-    opts: &mut SpawnOpts,
-) -> Option<(Eterm, bool, bool, bool)> {
-    opts_term.proper_list_len()?;
-    let mut tag = crate::atom!("spawn_reply");
-    let (mut on_success, mut on_error) = (true, true);
-    let mut badopt = false;
-    let atom = crate::atom::atom;
-    for option in opts_term.list_iter() {
-        if option.is_tuple() {
-            if let &[key, value] = option.tuple_elems() {
-                if key == atom("reply_tag") {
-                    tag = value;
-                    continue;
-                }
-                if key == atom("reply") {
-                    match crate::atom::name(value.atom_id()).filter(|_| value.is_atom()) {
-                        Some("yes") => (on_success, on_error) = (true, true),
-                        Some("no") => (on_success, on_error) = (false, false),
-                        Some("error_only") => (on_success, on_error) = (false, true),
-                        Some("success_only") => (on_success, on_error) = (true, false),
-                        _ => badopt = true,
-                    }
-                    continue;
-                }
+/// The options of a spawn, or of a request for one, which also has those of the reply.
+struct SpawnOptions {
+    opts: SpawnOpts,
+    request: bool,
+    tag: Eterm,
+    on_success: bool,
+    on_error: bool,
+    /// Whether one of a request is bad. It is told by the reply, so all are read.
+    badopt: bool,
+    /// The options of the monitor that are being read, and what comes after them.
+    monitor: crate::bif_apps::MonitorOptions,
+    outer: Option<Eterm>,
+}
+
+impl bif::Fold for SpawnOptions {
+    const ID: usize = bif::BIF_SPAWN_OPTIONS;
+
+    fn goes_on(&mut self, end: Eterm) -> Result<Option<Eterm>, Exc> {
+        let outer = self.outer.take();
+        if outer.is_some() {
+            if end.is_nil() {
+                set_monitor(&mut self.opts, std::mem::take(&mut self.monitor));
+            } else if self.request {
+                self.badopt = true;
+            } else {
+                return Err(Exc::badarg());
             }
         }
-        badopt |= !matches!(spawn_option(opts, option), Ok(true));
+        Ok(outer)
     }
-    if let Some(max_heap_raw) = opts.max_heap_raw {
-        let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
-        if max_heap.size() != 0 && max_heap.size() < opts.min_heap {
-            badopt = true;
+}
+
+impl SpawnOptions {
+    /// Takes one more; whether there is such an option.
+    fn take(&mut self, option: Eterm, rest: &mut Eterm) -> Result<bool, Exc> {
+        if self.outer.is_some() {
+            return self.monitor.take(option).map(|()| true);
         }
+        match *if option.is_tuple() { option.tuple_elems() } else { &[] } {
+            [key, value] if key == crate::atom!("monitor") => {
+                self.monitor = Default::default();
+                self.outer = Some(std::mem::replace(rest, value));
+            }
+            [key, value] if self.request && key == crate::atom!("reply_tag") => self.tag = value,
+            [key, value] if self.request && key == crate::atom!("reply") => {
+                (self.on_success, self.on_error) = match crate::atom::name(value.atom_id()).filter(|_| value.is_atom()) {
+                    Some("yes") => (true, true),
+                    Some("no") => (false, false),
+                    Some("error_only") => (false, true),
+                    Some("success_only") => (true, false),
+                    _ => return Ok(false),
+                }
+            }
+            _ => return spawn_option(&mut self.opts, option),
+        }
+        Ok(true)
     }
-    Some((tag, on_success, on_error, badopt))
+}
+
+/// Reads the options of a spawn; and how the list ends.
+fn spawn_options(p: &mut Process, options: Eterm, request: bool) -> Result<(SpawnOptions, Eterm), Exc> {
+    let first = SpawnOptions {
+        opts: SpawnOpts::default(),
+        request,
+        tag: crate::atom!("spawn_reply"),
+        on_success: true,
+        on_error: true,
+        badopt: false,
+        monitor: Default::default(),
+        outer: None,
+    };
+    let (mut made, end) = bif::fold_list(p, options, first, |made, option, rest| match made.take(option, rest) {
+        Ok(true) => Ok(()),
+        _ if made.request => {
+            made.badopt = true;
+            if let Some(outer) = made.outer.take() {
+                *rest = outer;
+            }
+            Ok(())
+        }
+        Ok(false) => Err(Exc::badarg()),
+        Err(error) => Err(error),
+    })?;
+    made.badopt |= !heaps_fit(&made.opts);
+    Ok((made, end))
+}
+
+/// Whether what a process has at first is no more than it may have.
+fn heaps_fit(opts: &SpawnOpts) -> bool {
+    opts.max_heap_raw.is_none_or(|raw| {
+        let most = crate::max_heap::MaxHeap::from_raw(raw).size();
+        most == 0 || most >= opts.min_heap
+    })
 }
 
 pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
-    let mut opts = SpawnOpts::default();
+    let (SpawnOptions { mut opts, tag, on_success, on_error, badopt, .. }, end) = spawn_options(p, args[3], true)?;
     let target = match spawn_target(p, &args[..3], &mut opts) {
         Ok(target) => target,
         Err(error) => return Ok(error.reason),
     };
     let atom = crate::atom::atom;
-    let Some((tag, on_success, on_error, badopt)) = parse_spawn_request_opts(args[3], &mut opts)
-    else {
+    if !end.is_nil() {
         return Ok(atom("badopt"));
-    };
+    }
     if badopt {
         let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
         if on_error {
@@ -2735,12 +2791,11 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
     if !node.is_atom() {
         return Err(Exc::badarg());
     }
-    let mut opts = SpawnOpts::default();
+    let (SpawnOptions { mut opts, tag, on_success, on_error, badopt, .. }, end) = spawn_options(p, opts_term, true)?;
     let target = spawn_target(p, target_args, &mut opts)?;
-    let Some((tag, on_success, on_error, badopt)) = parse_spawn_request_opts(opts_term, &mut opts)
-    else {
+    if !end.is_nil() {
         return Err(Exc::badarg());
-    };
+    }
     if badopt {
         let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
         if on_error {
@@ -3323,12 +3378,11 @@ mod resolve_call_tests {
             50_000
         );
 
-        // `parse_spawn_request_opts` rejects `max_heap_size < min_heap_size`.
+        // A spawn request rejects `max_heap_size < min_heap_size`.
         let t1 = heap::make_tuple(&mut p, &[crate::atom::atom("min_heap_size"), Eterm::small(10_000)]);
         let t2 = heap::make_tuple(&mut p, &[crate::atom::atom("max_heap_size"), Eterm::small(5_000)]);
         let bad_list = heap::make_list(&mut p, &[t1, t2]);
-        let mut bad_opts = SpawnOpts::default();
-        let (_, _, _, badopt) = parse_spawn_request_opts(bad_list, &mut bad_opts).unwrap();
+        let (SpawnOptions { badopt, .. }, _) = spawn_options(&mut p, bad_list, true).unwrap();
         assert!(badopt, "max_heap_size < min_heap_size must be rejected");
     }
 

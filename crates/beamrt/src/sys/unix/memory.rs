@@ -266,7 +266,9 @@ pub(crate) fn binary_carriers() -> &'static crate::carrier::Carriers<MmapSource>
         std::sync::OnceLock::new();
     CARRIERS.get_or_init(|| crate::account::allocations::shared(|| {
         let schedulers = crate::scheduler::Config::default().schedulers;
-        crate::carrier::Carriers::new(MmapSource::system(), schedulers + 1)
+        let carriers = crate::carrier::Carriers::new(MmapSource::system(), schedulers + 1);
+        carriers.make_locks();
+        carriers
     }))
 }
 
@@ -505,6 +507,12 @@ impl SlabCarrierPool {
 }
 
 static SLAB_POOL: Mutex<SlabCarrierPool> = Mutex::new(SlabCarrierPool::new());
+
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    make_lock(&SLAB_POOL);
+}
 
 fn alloc_small_slab_in(pool_lock: &Mutex<SlabCarrierPool>) -> Option<*mut u8> {
     if let Some(ptr) = pool_lock

@@ -836,6 +836,16 @@ static SHARED_BLOCKS: Mutex<SharedBlockPool> = Mutex::new(SharedBlockPool {
 });
 static SHARED_BLOCKS_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+/// The locks of what is here for the whole runtime ([`make_lock`]).
+pub(crate) fn make_locks() {
+    use crate::account::allocations::make_lock;
+    SMALL_DEPOT.classes.iter().for_each(|class| make_lock(&class.blocks));
+    make_lock(&SHARED_BLOCKS);
+    make_lock(&LITERAL_WRITER);
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    SLAB_CLASSES.as_flattened().iter().for_each(|class| make_lock(&class.0));
+}
+
 fn cache_shared_block(block: BlockAllocation) {
     if block.words > SHARED_MAX_WORDS {
         return;
@@ -2567,8 +2577,13 @@ pub(crate) struct TupleBuilder {
 impl TupleBuilder {
     /// The caller keeps the process heap live and non-moving until `finish`.
     pub(crate) fn new(p: &mut impl TermAlloc, arity: usize) -> Self {
+        Self::of(p, header(abi::HDR_TUPLE, arity), arity)
+    }
+
+    /// The same for what is laid out as a tuple, but for its `header`.
+    pub(crate) fn of(p: &mut impl TermAlloc, header: u64, arity: usize) -> Self {
         let ptr = p.alloc_words(arity + 1);
-        unsafe { ptr.write(header(abi::HDR_TUPLE, arity)) };
+        unsafe { ptr.write(header) };
         Self {
             tuple: Eterm::make_boxed(ptr),
             arity,

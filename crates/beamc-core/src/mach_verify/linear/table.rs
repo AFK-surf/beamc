@@ -238,12 +238,13 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "-", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
-    // The digits of a float (`float_to_list`), and a small integer out of its digits, or `badarg` or `big` as an
-    // answer (`binary_to_integer_small`).
+    // The digits of a float (`float_to_list`).
     Admitted { module: "erlang", function: "float_to_list", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
-    Admitted { module: "erts_internal", function: "binary_to_integer", arity: 2, footprint: FP_WORLD,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // A small integer out of its digits, or `badarg` or `big` as an answer (`binary_to_integer_small`):
+    // any number of zeros may come first. The text and the radix alone decide.
+    Admitted { module: "erts_internal", function: "binary_to_integer", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     // A copy of the first key of an ETS table, and of the one after a key (`ets_first`, `ets_next`).
     Admitted { module: "ets", function: "first", arity: 1, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },

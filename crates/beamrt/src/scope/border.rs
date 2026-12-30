@@ -257,7 +257,7 @@ impl std::ops::Deref for Visit {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::super::runner::tests::{body, outcome, owner, started, MB};
-    use super::super::Scope;
+    use super::super::{alone, Scope};
     use super::*;
     use crate::heap;
     use crate::process::Proc;
@@ -553,6 +553,11 @@ mod tests {
         const ROUNDS: usize = WARM + 128;
         fn length(i: usize) -> usize {
             if i < WARM { 80 } else { 257 + (i - WARM) * 431 }
+        }
+        // The reasons past `WARM` are the first in the process that come from the larger pool of
+        // inline binaries, whose lock the scope must not be charged for.
+        if !alone("scope::border::tests::exit_reports_leave_no_encoding_in_a_live_scope") {
+            return;
         }
         owner(|h| {
             let entry = body(|h| {

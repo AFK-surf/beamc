@@ -1,6 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through a large integer, under --cut-switch: bsl/2, bsr/2,
 %% div/2 and integer_to_list/1, each called 64 times, as cutyield.erl. The integers are powers of two that bsl/2 makes, up to
-%% 1,000,000 bits (the probe reads no larger one). A wrong answer matches no clause (Raise).
+%% 1,000,000 bits (the probe reads no larger one). erts_internal:binary_to_integer/2 comes last, on 4,096 zeros: it gives up the
+%% processor among those that come first. A wrong answer matches no clause (Raise).
 -module(cutint).
 -export([main/0]).
 -compile(no_type_opt).
@@ -13,14 +14,22 @@ run(quo, A, B, C) -> x64(quo, A, B, C), run(rem_, A, B, C);
 run(rem_, A, B, C) -> x64(rem_, A, B, C), run(mul, A, B, C);
 run(mul, A, B, C) -> x64(mul, A, B, C), run(int, A, B, C);
 run(int, A, B, C) -> x64(int, A, B, C), run(int2, A, B, C);
-run(int2, A, B, C) -> x64(int2, A, B, C), erlang:halt(0, []).
+run(int2, A, B, C) -> x64(int2, A, B, C), text();
+run(text, A, B, C) -> x64(text, A, B, C), erlang:halt(0, []).
+text() -> L = one($0), text(L).
+text(L) -> M = x64(L), text2(M).
+text2(L) -> M = x64(L), text3(M).
+text3(L) -> T = erlang:list_to_binary(L), run(text, T, T, T).
+one(X) -> [X].
 do(shl, _, _, _) -> R = shl(1, 1000000), bits(R, 999990);
 do(shr, A, _, _) -> R = A bsr 65, bits(R, 999925);
 do(quo, _, B, C) -> R = B div C, bits(R, 19990);
 do(rem_, _, B, C) -> R = B rem C, zero(R);
 do(mul, _, B, C) -> R = try B * C catch error:E -> E end, bits(R, 59990);
 do(int, _, _, C) -> R = erlang:integer_to_list(C), digits(R);
-do(int2, _, _, C) -> R = erlang:integer_to_list(C, 16), digits16(R).
+do(int2, _, _, C) -> R = erlang:integer_to_list(C, 16), digits16(R);
+do(text, T, _, _) -> do_text(T).
+do_text(T) -> R = erts_internal:binary_to_integer(T, 10), zero(R).
 bits(A, N) -> R = A bsr N, small(R).
 small(1024) -> ok.
 zero(0) -> ok.
@@ -35,3 +44,7 @@ x8(F, A, B, C) -> x4(F, A, B, C), x4(F, A, B, C).
 x4(F, A, B, C) -> x2(F, A, B, C), x2(F, A, B, C).
 x2(F, A, B, C) -> do(F, A, B, C), do(F, A, B, C).
 shl(A, N) -> A bsl N.
+x64(L) -> M = x8(L), x8(M).
+x8(L) -> M = app(L, L), x4(M).
+x4(L) -> M = app(L, L), app(M, M).
+app(A, B) -> A ++ B.
