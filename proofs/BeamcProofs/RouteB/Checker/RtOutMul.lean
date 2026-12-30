@@ -357,7 +357,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   rw [hseen] at coh0
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1s, h2s, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
     ⟨link, vin⟩, pend, fin⟩ :=
-    pair_at R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte coh0 zi0 mvi0 al0 srcP fa nnv
+    pair_at R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte coh0 zi0 mvi0.1 al0 srcP fa nnv
       F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hres nn words hsS
   have S1 := F.call.stat Es envT hlit hnames
   have ns := safeFrom_now at1.safe
@@ -761,7 +761,7 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           (.inr (.inr ⟨_, _, _, _, rfl⟩)) src0
         rw [seenA'] at coh0
         exact arith_resTy R0 CutStepGlue.gcGrows hRun.2.1 ht' hpc hsg (F.fwd ci' hsg) hRun.2.2.1 hi' hte'
-          isA coh0 zi0 mvi0 al0 srcP H'.facts fa2' H'.noNew
+          isA coh0 zi0 mvi0.1 al0 srcP H'.facts fa2' H'.noNew
           F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) hresR
           (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
           wordsR

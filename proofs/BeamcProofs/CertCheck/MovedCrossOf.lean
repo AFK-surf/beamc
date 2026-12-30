@@ -545,7 +545,7 @@ private theorem curPin_of_rec {psT q : certcheck_mach.path_check.P} {stB sy : ce
       (qy.room > 0#i64 → qy.heap0 ≠ ssa_sym.sym.NONE → ∃ b, npin' qy.heap0.val = some b ∧ npin qy.heap0.val = some b) := by
   intro qy alv hqy hay
   rw [← hep] at hqy hay
-  obtain ⟨_, alv0, -, ha0, -, hqa, -, -, hcase⟩ := BeamcProofs.CertCheck.MovedWords.epoch_view_spec hqy
+  obtain ⟨_, alv0, -, ha0, -, hqa, -, -, -, -, hcase⟩ := BeamcProofs.CertCheck.MovedWords.epoch_view_spec hqy
   have hal_eq : alv0 = alv :=
     (BeamcProofs.CertCheck.AliveStep.alive_at_push (l := []) (by rw [hqa]; simp) hay).symm
   subst hal_eq
@@ -741,7 +741,8 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
         dsimp only at hbe; omega
       · dsimp only at hbe hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
-        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) c1.1.1 hep1 nxt
+        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) c1.1.1 hep1
+          ch.1.2.2.2.2.2.1 ch.1.2.2.2.2.2.2.1 nxt
           (fun p hp => by
             have hp' : p ∈ st2.past.val := hp
             rw [e2, epa, rec1.2] at hp'
@@ -833,7 +834,7 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
         dsimp only at hbe; omega
       · dsimp only at hbe hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
-        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl nxt
+        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl rfl rfl nxt
           (fun p hp => .inl (by have hp' : p ∈ st2.past.val := hp; rw [e2, same.2] at hp'; exact hp'))
           (fun arS0 psS0 wS0 hs q hq => by
             obtain ⟨h1, -, h3⟩ := (gc_epochs (Reads.ofState σt.m) ht hr hs hpc hsg hi hte).2.2 q hq
@@ -1129,7 +1130,8 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
           exact Bool.noConfusion (Result.ok_injective hbf)
       · dsimp only at hbe hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
-        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) cB.1.1 hepB nxt
+        let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) cB.1.1 hepB
+          s0.2.2.2.2.2.1 s0.2.2.2.2.2.2.1 nxt
           (fun p hp => by
             have hp' : p ∈ st2.past.val := hp
             rw [epa, rec1.2] at hp'
@@ -1234,7 +1236,7 @@ theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
         refine ⟨by omega, _, by rw [hbars]; exact List.mem_append_right _ (List.mem_singleton_self _), ?_, hnc'⟩
         dsimp only; omega
     exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inr hncBar) m m' hm hm'
-      let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl nxt
+      let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl rfl rfl nxt
         (fun p hp => .inl (by have hp' : p ∈ st2.past.val := hp; rw [same.2, rec1.2] at hp'; exact hp'))
         (fun arS0 psS0 wS0 hs q hq => by
           obtain ⟨-, -, -, -, -, h⟩ := barrier_epochs (Reads.ofState σt.m) gcG ht hr hs hpc hsg hi hte

@@ -22,7 +22,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 open BeamcProofs.RouteB.Cut.Wexpand (Grows memo_get_mem RowSound wexpand_from_of alive_leaf_mem
   wArena_get not_overflow_of_grows intern_grows add_grows imm_grows' shift_grows eq_lit_grows row_grows
-  is_small_grows no_ovf_grows)
+  is_small_grows no_ovf_grows no_ovf_mul_grows)
 open BeamcProofs.RouteB.Checker.AllocWord (Found awl0_found awl1_found)
 open BeamcProofs.RouteB.Checker.AllocAt (base_off_prefix addrVal_of_sumVal alloc_at_reads)
 open BeamcProofs.CertCheck.AddSound (SumVal imm_node imm_grow add_sound alu_sound intern_node)
@@ -93,8 +93,8 @@ private theorem alloc_word_tail_eq {a ar2 arW : Arena} {ps : P} {ws : alloc.vec.
       let (ar3, work2, found) ←
         certcheck_mach.path_check.alloc_word_loop0 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep
           ps.bars ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0
-          ps.room ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
-          work1 ws size ssa_sym.sym.NONE 0#usize
+          ps.room ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive
+          ps.moved ps.past ps.seed work1 ws size ssa_sym.sym.NONE 0#usize
       if found = ssa_sym.sym.NONE
       then ok (ssa_sym.sym.NONE, ar3, work2)
       else do
@@ -526,6 +526,55 @@ theorem wexpand_from_eval_eq {a ar arW : Arena} {lits : certcheck_word.Lits} {al
     unfold ssa_sym.sym.Arena.imm_of at ho
     obtain ⟨nd, hnd, -⟩ := (bind_eq_ok _ _ _).mp ho
     exact get_ne_none hlen hnd
+  have mul_same_of : ∀ {arX arY a' : Arena} {E1' E2' : WEnv} {x y r0 : U32},
+      arY.nodes.val <+: a'.nodes.val → arY.overflow = false →
+      a'.nodes.val.length ≤ 4294967295 →
+      BeamcProofs.SsaSym.W.Arena.WF (wArena a') →
+      PathVal (wArena a') E1' ρ1 → PathVal (wArena a') E2' ρ2 →
+      ssa_sym.sym.Arena.alu arX beamc_core.mach.AluOp.Mul x y = ok (r0, arY) →
+      (x ≠ ssa_sym.sym.NONE → ρ1 x.val = ρ2 x.val) →
+      (y ≠ ssa_sym.sym.NONE → ρ1 y.val = ρ2 y.val) →
+      ρ1 r0.val = ρ2 r0.val := by
+    intro arX arY a' E1' E2' x y r0 p1a nov1' sm' wf'' pv1' pv2' hmul hxeq hyeq
+    have hmul0 := hmul
+    unfold ssa_sym.sym.Arena.alu at hmul
+    obtain ⟨ca, -, hmul⟩ := (bind_eq_ok _ _ _).mp hmul
+    obtain ⟨cb, -, hmul⟩ := (bind_eq_ok _ _ _).mp hmul
+    dsimp only at hmul
+    cases ca with
+    | none =>
+      obtain ⟨⟨u1, v1⟩, huv, hmul⟩ := (bind_eq_ok _ _ _).mp hmul
+      obtain ⟨hn, -, -⟩ := intern_node hmul p1a nov1'
+      have hw : (wArena a')[r0.val]? = some (.Mul u1 v1) := by rw [w_of hn]; rfl
+      have h1 : r0.val < a'.nodes.val.length := by
+        have := (List.getElem?_eq_some_iff.mp hw).1; simpa [wArena] using this
+      have hlt := wf'' r0.val _ hw; simp only [u] at hlt
+      have hne_u : u1 ≠ ssa_sym.sym.NONE := fun h => by rw [h, none_val] at hlt; omega
+      have hne_v : v1 ≠ ssa_sym.sym.NONE := fun h => by rw [h, none_val] at hlt; omega
+      have hna_nb : x ≠ ssa_sym.sym.NONE ∧ y ≠ ssa_sym.sym.NONE := by
+        split at huv <;> cases Result.ok_injective huv
+        · exact ⟨hne_u, hne_v⟩
+        · exact ⟨hne_v, hne_u⟩
+      exact alu_same hmul0 p1a nov1' sm' pv1' pv2' (hxeq hna_nb.1) (hyeq hna_nb.2)
+    | some _ =>
+      cases cb with
+      | none =>
+        obtain ⟨⟨u1, v1⟩, huv, hmul⟩ := (bind_eq_ok _ _ _).mp hmul
+        obtain ⟨hn, -, -⟩ := intern_node hmul p1a nov1'
+        have hw : (wArena a')[r0.val]? = some (.Mul u1 v1) := by rw [w_of hn]; rfl
+        have h1 : r0.val < a'.nodes.val.length := by
+          have := (List.getElem?_eq_some_iff.mp hw).1; simpa [wArena] using this
+        have hlt := wf'' r0.val _ hw; simp only [u] at hlt
+        have hne_u : u1 ≠ ssa_sym.sym.NONE := fun h => by rw [h, none_val] at hlt; omega
+        have hne_v : v1 ≠ ssa_sym.sym.NONE := fun h => by rw [h, none_val] at hlt; omega
+        have hna_nb : x ≠ ssa_sym.sym.NONE ∧ y ≠ ssa_sym.sym.NONE := by
+          split at huv <;> cases Result.ok_injective huv
+          · exact ⟨hne_u, hne_v⟩
+          · exact ⟨hne_v, hne_u⟩
+        exact alu_same hmul0 p1a nov1' sm' pv1' pv2' (hxeq hna_nb.1) (hyeq hna_nb.2)
+      | some _ =>
+        obtain ⟨_, -, hmul⟩ := (bind_eq_ok _ _ _).mp hmul
+        exact imm_same hmul p1a nov1' sm' pv1' pv2'
   let G : Arena → U32 → U32 → Prop := fun ar0 _x r =>
     ∀ (a' : Arena) (E1' E2' : WEnv),
       ar0.nodes.val <+: a'.nodes.val → ar0.overflow = false →
@@ -704,6 +753,14 @@ theorem wexpand_from_eval_eq {a ar arW : Arena} {lits : certcheck_word.Lits} {al
         obtain ⟨hna, hnb⟩ := add_ne_none hlen0 sm pre' nov1 wf' hr
         exact add_same hr pre' nov1 sm pv1' pv2' (hameq hna) (hbmeq hnb)
       rw [if_neg h2b] at hr
+      by_cases h2c : op = ssa_sym.ssa.OP_MUL_I64
+      · rw [if_pos h2c] at hr
+        exact mul_same_of pre' nov1 sm wf' pv1' pv2' hr hameq hbmeq
+      rw [if_neg h2c] at hr
+      by_cases h2d : op = ssa_sym.ssa.OP_MUL_I64_WRAP
+      · rw [if_pos h2d] at hr
+        exact mul_same_of pre' nov1 sm wf' pv1' pv2' hr hameq hbmeq
+      rw [if_neg h2d] at hr
       by_cases h3 : op = ssa_sym.ssa.OP_ADD_TERM
       · rw [if_pos h3] at hr
         obtain ⟨⟨f, arF⟩, hf, hr⟩ := (bind_eq_ok _ _ _).mp hr
@@ -716,29 +773,28 @@ theorem wexpand_from_eval_eq {a ar arW : Arena} {lits : certcheck_word.Lits} {al
           cases s2 with
           | false => cases Result.ok_injective hr; exact absurd rfl hne
           | true =>
-            split at hr
-            all_goals
-              obtain ⟨⟨s3, arS3⟩, hs3, hr⟩ := (bind_eq_ok _ _ _).mp hr
-              cases s3 with
-              | false => cases Result.ok_injective hr; exact absurd rfl hne
-              | true =>
-                have hnovS3 : arS3.overflow = false := not_overflow_of_grows (add_grows hr) nov1
-                have hnovS2 : arS2.overflow = false := not_overflow_of_grows (no_ovf_grows hs3) hnovS3
-                have hnovS1 : arS1.overflow = false := not_overflow_of_grows (is_small_grows hs2) hnovS2
-                have hnovB : arB.overflow = false := not_overflow_of_grows (is_small_grows hs1) hnovS1
-                have hnovF : arF.overflow = false := not_overflow_of_grows (add_grows hb15) hnovB
-                have pBa : arB.nodes.val <+: a'.nodes.val :=
-                  ((is_small_grows hs1).1.trans
-                    ((is_small_grows hs2).1.trans
-                      ((no_ovf_grows hs3).1.trans (add_grows hr).1))).trans pre'
-                have pFa : arF.nodes.val <+: a'.nodes.val := (add_grows hb15).1.trans pBa
-                have hfeq := imm_same hf pFa hnovF sm pv1' pv2'
-                have pS1a : arS1.nodes.val <+: a'.nodes.val :=
-                  ((is_small_grows hs2).1.trans ((no_ovf_grows hs3).1.trans (add_grows hr).1)).trans pre'
-                have hna := is_small_ne_none (le_trans pBa.length_le sm) hs1
-                have hnb := is_small_ne_none (le_trans pS1a.length_le sm) hs2
-                have hb15eq := add_same hb15 pBa hnovB sm pv1' pv2' (hbmeq hnb) hfeq
-                exact add_same hr pre' nov1 sm pv1' pv2' (hameq hna) hb15eq
+            try simp only [h3, ↓reduceIte] at hr
+            obtain ⟨⟨s3, arS3⟩, hs3, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            cases s3 with
+            | false => cases Result.ok_injective hr; exact absurd rfl hne
+            | true =>
+              have hnovS3 : arS3.overflow = false := not_overflow_of_grows (add_grows hr) nov1
+              have hnovS2 : arS2.overflow = false := not_overflow_of_grows (no_ovf_grows hs3) hnovS3
+              have hnovS1 : arS1.overflow = false := not_overflow_of_grows (is_small_grows hs2) hnovS2
+              have hnovB : arB.overflow = false := not_overflow_of_grows (is_small_grows hs1) hnovS1
+              have hnovF : arF.overflow = false := not_overflow_of_grows (add_grows hb15) hnovB
+              have pBa : arB.nodes.val <+: a'.nodes.val :=
+                ((is_small_grows hs1).1.trans
+                  ((is_small_grows hs2).1.trans
+                    ((no_ovf_grows hs3).1.trans (add_grows hr).1))).trans pre'
+              have pFa : arF.nodes.val <+: a'.nodes.val := (add_grows hb15).1.trans pBa
+              have hfeq := imm_same hf pFa hnovF sm pv1' pv2'
+              have pS1a : arS1.nodes.val <+: a'.nodes.val :=
+                ((is_small_grows hs2).1.trans ((no_ovf_grows hs3).1.trans (add_grows hr).1)).trans pre'
+              have hna := is_small_ne_none (le_trans pBa.length_le sm) hs1
+              have hnb := is_small_ne_none (le_trans pS1a.length_le sm) hs2
+              have hb15eq := add_same hb15 pBa hnovB sm pv1' pv2' (hbmeq hnb) hfeq
+              exact add_same hr pre' nov1 sm pv1' pv2' (hameq hna) hb15eq
       rw [if_neg h3] at hr
       by_cases h3b : op = ssa_sym.ssa.OP_SUB_TERM
       · rw [if_pos h3b] at hr
@@ -752,30 +808,78 @@ theorem wexpand_from_eval_eq {a ar arW : Arena} {lits : certcheck_word.Lits} {al
           cases s2 with
           | false => cases Result.ok_injective hr; exact absurd rfl hne
           | true =>
-            split at hr
-            all_goals
-              obtain ⟨⟨s3, arS3⟩, hs3, hr⟩ := (bind_eq_ok _ _ _).mp hr
-              cases s3 with
-              | false => cases Result.ok_injective hr; exact absurd rfl hne
-              | true =>
-                have hnovS3 : arS3.overflow = false := not_overflow_of_grows (add_grows hr) nov1
-                have hnovS2 : arS2.overflow = false := not_overflow_of_grows (no_ovf_grows hs3) hnovS3
-                have hnovS1 : arS1.overflow = false := not_overflow_of_grows (is_small_grows hs2) hnovS2
-                have hnovB : arB.overflow = false := not_overflow_of_grows (is_small_grows hs1) hnovS1
-                have hnovF : arF.overflow = false := not_overflow_of_grows (add_grows hb15) hnovB
-                have pBa : arB.nodes.val <+: a'.nodes.val :=
-                  ((is_small_grows hs1).1.trans
-                    ((is_small_grows hs2).1.trans
-                      ((no_ovf_grows hs3).1.trans (add_grows hr).1))).trans pre'
-                have pFa : arF.nodes.val <+: a'.nodes.val := (add_grows hb15).1.trans pBa
-                have hfeq := imm_same hf pFa hnovF sm pv1' pv2'
-                have pS1a : arS1.nodes.val <+: a'.nodes.val :=
-                  ((is_small_grows hs2).1.trans ((no_ovf_grows hs3).1.trans (add_grows hr).1)).trans pre'
-                have hna := is_small_ne_none (le_trans pBa.length_le sm) hs1
-                have hnb := is_small_ne_none (le_trans pS1a.length_le sm) hs2
-                have hb15eq := add_same hb15 pBa hnovB sm pv1' pv2' (hbmeq hnb) hfeq
-                exact add_same hr pre' nov1 sm pv1' pv2' (hameq hna) hb15eq
+            try simp only [if_neg h3, if_pos h3b, ↓reduceIte] at hr
+            obtain ⟨⟨s3, arS3⟩, hs3, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            cases s3 with
+            | false => cases Result.ok_injective hr; exact absurd rfl hne
+            | true =>
+              have hnovS3 : arS3.overflow = false := not_overflow_of_grows (add_grows hr) nov1
+              have hnovS2 : arS2.overflow = false := not_overflow_of_grows (no_ovf_grows hs3) hnovS3
+              have hnovS1 : arS1.overflow = false := not_overflow_of_grows (is_small_grows hs2) hnovS2
+              have hnovB : arB.overflow = false := not_overflow_of_grows (is_small_grows hs1) hnovS1
+              have hnovF : arF.overflow = false := not_overflow_of_grows (add_grows hb15) hnovB
+              have pBa : arB.nodes.val <+: a'.nodes.val :=
+                ((is_small_grows hs1).1.trans
+                  ((is_small_grows hs2).1.trans
+                    ((no_ovf_grows hs3).1.trans (add_grows hr).1))).trans pre'
+              have pFa : arF.nodes.val <+: a'.nodes.val := (add_grows hb15).1.trans pBa
+              have hfeq := imm_same hf pFa hnovF sm pv1' pv2'
+              have pS1a : arS1.nodes.val <+: a'.nodes.val :=
+                ((is_small_grows hs2).1.trans ((no_ovf_grows hs3).1.trans (add_grows hr).1)).trans pre'
+              have hna := is_small_ne_none (le_trans pBa.length_le sm) hs1
+              have hnb := is_small_ne_none (le_trans pS1a.length_le sm) hs2
+              have hb15eq := add_same hb15 pBa hnovB sm pv1' pv2' (hbmeq hnb) hfeq
+              exact add_same hr pre' nov1 sm pv1' pv2' (hameq hna) hb15eq
       rw [if_neg h3b] at hr
+      by_cases h3c : op = ssa_sym.ssa.OP_MUL_TERM
+      · rw [if_pos h3c] at hr
+        obtain ⟨⟨f, arF⟩, hf, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨⟨b15, arB⟩, hb15, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨⟨s1, arS1⟩, hs1, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        cases s1 with
+        | false => cases Result.ok_injective hr; exact absurd rfl hne
+        | true =>
+          obtain ⟨⟨s2, arS2⟩, hs2, hr⟩ := (bind_eq_ok _ _ _).mp hr
+          cases s2 with
+          | false => cases Result.ok_injective hr; exact absurd rfl hne
+          | true =>
+            try simp only [h3, h3b, ↓reduceIte] at hr
+            obtain ⟨⟨a4, arA4⟩, ha4, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            obtain ⟨⟨s3, arS3⟩, hs3, hr⟩ := (bind_eq_ok _ _ _).mp hr
+            cases s3 with
+            | false => cases Result.ok_injective hr; exact absurd rfl hne
+            | true =>
+              obtain ⟨⟨p, arP⟩, hp, hr⟩ := (bind_eq_ok _ _ _).mp hr
+              change ssa_sym.sym.Arena.alu arP beamc_core.mach.AluOp.Or p f = ok (r, ar1) at hr
+              have hgru := (alu_sound (ρ := ρ1) hr).1
+              have hgrp := (alu_sound (ρ := ρ1) hp).1
+              have hgrs3 := no_ovf_mul_grows hs3
+              have hgra4 := shift_grows ha4
+              have hgrs2 := is_small_grows hs2
+              have hgrs1 := is_small_grows hs1
+              have hgrb := add_grows hb15
+              have hnovP : arP.overflow = false := not_overflow_of_grows hgru nov1
+              have hnovS3 : arS3.overflow = false := not_overflow_of_grows hgrp hnovP
+              have hnovA4 : arA4.overflow = false := not_overflow_of_grows hgrs3 hnovS3
+              have hnovS2 : arS2.overflow = false := not_overflow_of_grows hgra4 hnovA4
+              have hnovS1 : arS1.overflow = false := not_overflow_of_grows hgrs2 hnovS2
+              have hnovB : arB.overflow = false := not_overflow_of_grows hgrs1 hnovS1
+              have hnovF : arF.overflow = false := not_overflow_of_grows hgrb hnovB
+              have pPa : arP.nodes.val <+: a'.nodes.val := hgru.1.trans pre'
+              have pS3a : arS3.nodes.val <+: a'.nodes.val := hgrp.1.trans pPa
+              have pA4a : arA4.nodes.val <+: a'.nodes.val := hgrs3.1.trans pS3a
+              have pS2a : arS2.nodes.val <+: a'.nodes.val := hgra4.1.trans pA4a
+              have pS1a : arS1.nodes.val <+: a'.nodes.val := hgrs2.1.trans pS2a
+              have pBa : arB.nodes.val <+: a'.nodes.val := hgrs1.1.trans pS1a
+              have pFa : arF.nodes.val <+: a'.nodes.val := hgrb.1.trans pBa
+              have hfeq := imm_same hf pFa hnovF sm pv1' pv2'
+              have hna := is_small_ne_none (le_trans pBa.length_le sm) hs1
+              have hnb := is_small_ne_none (le_trans pS1a.length_le sm) hs2
+              have hb15eq := add_same hb15 pBa hnovB sm pv1' pv2' (hbmeq hnb) hfeq
+              have ha4eq := shift_same ha4 pA4a hnovA4 sm pv1' pv2' (hameq hna)
+              have hpeq := mul_same_of pPa hnovP sm wf' pv1' pv2' hp (fun _ => ha4eq) (fun _ => hb15eq)
+              exact alu_same hr pre' nov1 sm pv1' pv2' hpeq hfeq
+      rw [if_neg h3c] at hr
       by_cases h4 : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos h4] at hr
         obtain ⟨c, hc, hr⟩ := (bind_eq_ok _ _ _).mp hr
