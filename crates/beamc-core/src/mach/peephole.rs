@@ -1885,9 +1885,23 @@ fn is_whole_tail_block(ops: &[MachOp], is_dispatch: &[bool], start: usize) -> bo
     p < start && !has_dispatch && (p == 0 || is_unconditional_transfer(&ops[p - 1]))
 }
 
+fn mark_call_exc_targets(ops: &[MachOp], protected: &mut [bool]) {
+    let mut i = 0;
+    while i + 2 < ops.len() {
+        if splits_call_check(ops, i + 1) {
+            if let MachOp::Jcc { label, .. } = ops[i + 2] {
+                if (label as usize) < protected.len() {
+                    protected[label as usize] = true;
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 fn shared_tail_label(
     ops: &[MachOp],
-    is_dispatch: &[bool],
+    no_reuse: &[bool],
     label_at_pos: &mut [u32],
     next_label: &mut u32,
     pos: usize,
@@ -1898,8 +1912,11 @@ fn shared_tail_label(
     }
     let preceding = if pos > 0 { label_of(&ops[pos - 1]) } else { None };
     match preceding {
-        Some(existing) if (existing as usize) >= is_dispatch.len() || !is_dispatch[existing as usize] => existing,
+        Some(existing) if (existing as usize) >= no_reuse.len() || !no_reuse[existing as usize] => existing,
         _ => {
+            // Allocate a fresh label instead of reusing a dispatch label or a call
+            // exception-handler target, so a merged non-exception jump never creates
+            // a spurious edge into that cut block.
             let label = *next_label;
             *next_label += 1;
             label_at_pos[pos] = label;
@@ -1922,6 +1939,8 @@ fn merge_tails(
     target: Target,
 ) -> (Vec<MachOp>, bool) {
     let is_dispatch = is_dispatch_table(jump_tables, *next_label);
+    let mut no_reuse = is_dispatch.clone();
+    mark_call_exc_targets(ops, &mut no_reuse);
     let tails = eligible_tails(ops, &is_dispatch);
     if tails.len() < 2 {
         return (ops.to_vec(), false);
@@ -1974,7 +1993,7 @@ fn merge_tails(
                 min_saved_hot
             };
             if whole_block || suffix_net_saved(ops, canon_pos, canon.1, target) >= min_saved {
-                let lbl = shared_tail_label(ops, &is_dispatch, &mut label_at_pos, next_label, canon_pos);
+                let lbl = shared_tail_label(ops, &no_reuse, &mut label_at_pos, next_label, canon_pos);
                 rep_end[rep_start] = t.1;
                 rep_lbl[rep_start] = lbl;
                 changed = true;
@@ -2909,5 +2928,38 @@ mod tests {
             }
         }
         let _ = &mut tables;
+    }
+
+    #[test]
+    fn merge_tails_allocates_fresh_label_past_call_exc_target() {
+        let ri = reg_info(Target::LinuxX86_64);
+        // Label(1) is targeted by a call exception check (CallFunc; CmpRI; Jcc Eq 1).
+        // Merging a duplicate Ret tail with it must jump to a fresh label (>= 3), not Label(1).
+        let ops = vec![
+            MachOp::CallFunc { func: 0, safepoint: 0 },
+            MachOp::CmpRI { a: ri.rets[0], imm: 19 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let tables = Vec::new();
+        let mut nl = 3;
+        let (out, changed) = merge_tails(&ops, &tables, &mut nl, Target::LinuxX86_64);
+        assert!(changed, "expected tail merge");
+        assert!(nl > 3, "expected a fresh label to be allocated, got next_label={nl}");
+        assert!(
+            out.iter().any(|o| matches!(o, MachOp::Jmp { label } if *label >= 3)),
+            "expected merged duplicate to jump to fresh label >= 3: {out:?}"
+        );
+        assert!(
+            !out.iter().any(|o| matches!(o, MachOp::Jmp { label: 1 })),
+            "merged tail must not alias call exc target label 1: {out:?}"
+        );
     }
 }
