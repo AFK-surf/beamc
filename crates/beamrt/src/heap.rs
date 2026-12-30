@@ -2105,8 +2105,14 @@ impl HeapFrag {
     /// Moves `other`, a message, into `self`, what a process received, and says what is in it. The
     /// off-heap references stay with its chunks until a collection takes them ([`Self::take_mso_into`]).
     ///
-    /// Each chunk of a fragment is at least twice as large as the one before it, and few parts are
-    /// put together to one message: there are no more than some dozens.
+    /// This looks at each chunk, at once, which is little work:
+    /// - What is written into one fragment comes to no more than 32 chunks: each has room for at
+    ///   least twice as much as the one before it ([`Self::alloc_words_slow`]), counted in a `u32`.
+    /// - Fragments are put together ([`Self::absorb`]) in twos: a trace message and what it tells
+    ///   of, the answer to a spawn and its tag. Only `ets` joins more, one for each row: those its
+    ///   caller has paid for in this turn (`prepend_rows`), or 128 at most (the reply of a `Batch`).
+    /// - What a NIF or `dist` puts together (`nif::heap::HeapArena`) is no fragment: each
+    ///   `enif_send` copies the term into a new one.
     #[inline]
     pub(crate) fn receive(&mut self, mut other: HeapFrag) -> Received {
         let tail = core::mem::replace(&mut other.tail, core::ptr::null_mut());
@@ -2322,6 +2328,7 @@ impl HeapFrag {
         } else {
             unsafe { MbufHeader::payload_cap(self.tail) }
         };
+        // At least doubled, which [`Self::receive`] relies on: so few chunks are looked at in one go.
         let size = words.max(prev.saturating_mul(2)).max(16);
         let used_u32 = u32::try_from(words).expect("MbufHeader used_words exceeds u32::MAX");
         let hdr = MbufHeader::alloc(size);
@@ -5291,6 +5298,44 @@ mod tests {
             RcBinary::dec(rc_b);
             RcBinary::dec(rc_c);
         }
+    }
+
+    /// [`HeapFrag::receive`] looks at every chunk in one go.
+    #[test]
+    fn a_fragment_has_few_chunks_however_it_is_written() {
+        use super::{copy_term, make_cons, HeapFrag, MbufHeader, TermAlloc};
+        use crate::nif::heap::{Heap, OwnedTerm};
+        use crate::term::Eterm;
+
+        let caps = |frag: &HeapFrag| frag.chunks().map(|chunk| unsafe { MbufHeader::payload_cap(chunk) }).collect::<Vec<_>>();
+        let steps: [fn(usize) -> usize; 3] = [|_| 1, |i| i % 7 + 1, |i| if i % 100 == 99 { 5000 } else { 2 }];
+        for first in [0, 1, 2, 16, 1000] {
+            for step in steps {
+                let mut frag = HeapFrag::with_capacity(first);
+                for i in 0..20_000usize {
+                    let words = step(i);
+                    // SAFETY: that many words were just given out.
+                    unsafe { frag.alloc_words(words).write_bytes(0, words) };
+                }
+                let caps = caps(&frag);
+                assert!(caps.len() > 1);
+                assert!(caps.windows(2).all(|pair| pair[1] >= 2 * pair[0]), "{caps:?}");
+                assert!(caps.len() <= u32::BITS as usize);
+            }
+        }
+
+        // What a NIF puts together of many environments stays apart until it is copied.
+        let mut heap = Heap::new();
+        let mut list = Eterm::NIL;
+        for i in 0..1000 {
+            let mut other = Heap::new();
+            list = make_cons(&mut other, Eterm::small(i), list);
+            heap.absorb(other);
+        }
+        let Err((_heap, root)) = OwnedTerm::from_heap(heap, list.0).into_frag() else { panic!("a fragment of many parts") };
+        let mut message = HeapFrag::new();
+        assert_eq!(copy_term(Eterm(root), &mut message).list_iter().count(), 1000);
+        assert!(caps(&message).len() <= u32::BITS as usize);
     }
 
     #[test]
