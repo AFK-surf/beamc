@@ -875,15 +875,6 @@ impl MsgQueue {
     pub fn len(&self) -> usize {
         self.len
     }
-    pub(crate) fn allocated_bytes(&self) -> usize {
-        let message_bytes = self
-            .frags
-            .iter()
-            .map(HeapFrag::allocated_bytes)
-            .sum::<usize>();
-        message_bytes + self.index_bytes()
-    }
-
     /// Bytes of the queue itself, without the messages.
     pub(crate) fn index_bytes(&self) -> usize {
         self.nodes.capacity() * core::mem::size_of::<ScanNode>()

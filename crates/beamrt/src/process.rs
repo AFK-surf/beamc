@@ -1330,12 +1330,8 @@ impl Process {
         0
     }
 
-    /// Storage owned by this process. Shared off-heap payloads are accounted separately.
-    pub(crate) fn memory_bytes(&self) -> usize {
-        self.memory_bytes_but_messages() + self.mbox.allocated_bytes() - self.mbox.index_bytes()
-    }
-
-    /// The same without the messages, of which there may be any number (`MsgQueue::message_bytes`).
+    /// Storage owned by this process, but for its messages, of which there may be any number
+    /// (`MsgQueue::message_bytes`). Shared off-heap payloads are accounted separately.
     pub(crate) fn memory_bytes_but_messages(&self) -> usize {
         let heap = &self.heap;
         let block_bytes = (heap.young.words() + heap.aside_words() + heap.old.as_ref().map_or(0, Block::words)) * 8;

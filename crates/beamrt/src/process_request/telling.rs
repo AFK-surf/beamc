@@ -268,6 +268,32 @@ impl Answer {
                 let messages = std::mem::take(&mut self.sum);
                 Some(heap::make_uint(&mut self.copies.out, (p.memory_bytes_but_messages() + messages) as u64))
             }
+            // Whether an alias, link or monitor of the process takes priority messages.
+            Item::PriorityMessages => {
+                let (aliases, links) = (p.aliases.len(), p.links.len());
+                let takes = loop {
+                    let i = self.at as usize;
+                    let takes = if i < aliases {
+                        p.aliases[i].1
+                    } else if i < aliases + links {
+                        p.links[i - aliases].priority
+                    } else if let Some(entry) = p.monitors.get(i - aliases - links) {
+                        matches!(entry, MonEntry::Out { priority: true, .. })
+                    } else {
+                        break false;
+                    };
+                    if takes {
+                        break true;
+                    }
+                    if *budget == 0 {
+                        return None;
+                    }
+                    *budget -= 1;
+                    self.at += 1;
+                };
+                self.at = 0;
+                Some(Eterm::from_bool(takes))
+            }
             // (Each is a few words, or a trace of a depth with a bound.)
             _ => Some(info_value(p, &mut self.copies.out, item, self_asks)),
         }
@@ -446,9 +472,9 @@ mod tests {
         items.iter().fold(0, |bits, item| bits | item.bit())
     }
 
-    const ITEMS: [Item; 11] = [
+    const ITEMS: [Item; 12] = [
         Item::Messages, Item::MessageQueueLen, Item::Binary, Item::Links, Item::Dictionary, Item::Label, Item::Monitors,
-        Item::MonitoredBy, Item::Memory, Item::Suspending, Item::Status,
+        Item::MonitoredBy, Item::Memory, Item::Suspending, Item::Status, Item::PriorityMessages,
     ];
 
     /// Gives `p` so many of each thing that it may have any number of, some of them long.
@@ -469,6 +495,12 @@ mod tests {
         for _ in 0..many / 10 {
             scheduler::monitor(p, me);
         }
+        // Only the last thing there is takes priority messages.
+        let last = p.monitors.iter_mut().rev().find_map(|entry| match entry {
+            MonEntry::Out { priority, .. } => Some(priority),
+            MonEntry::In { .. } => None,
+        });
+        *last.expect("a monitor") = true;
     }
 
     /// What was asked for is of one moment, whatever comes while it is told; each turn does the work it is given and
@@ -516,7 +548,9 @@ mod tests {
             assert!(value(Item::Suspending).list_iter().map(|told| told.tuple_elems()[1]).eq((0..5000).map(Eterm::small)));
             assert_eq!(value(Item::Binary).list_iter().count(), 5000);
             assert_eq!(value(Item::Monitors).list_iter().count(), 500);
-            assert_eq!(value(Item::Memory).as_small(), Some(p.memory_bytes() as i64));
+            assert_eq!(value(Item::PriorityMessages), Eterm::TRUE);
+            let bytes: usize = (0..).map_while(|i| p.mbox.message_bytes(i)).sum();
+            assert_eq!(value(Item::Memory).as_small(), Some((p.memory_bytes_but_messages() + bytes) as i64));
             let looked: Vec<_> = entries_of(first).list_iter().collect();
             assert!(looked[0].list_iter().count() == 10_000 && looked[1..] == [Eterm::small(3), Eterm::UNDEFINED]);
             // What the test has made up.

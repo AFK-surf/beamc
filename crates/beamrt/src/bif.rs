@@ -4390,7 +4390,8 @@ impl MemorySnapshot {
         // Process heaps and message fragments: the blocks in use, and their allocations
         // (blocks parked in the block pools included). Not the `ProcCell`s or stacks.
         let (eheap_used, eheap_allocated) = crate::alloc_info::eheap_bytes();
-        let self_heap = p.memory_bytes() as u64;
+        // (The caller's messages are among the blocks in use already.)
+        let self_heap = p.memory_bytes_but_messages() as u64;
         let processes_used = eheap_used.max(self_heap);
         let processes = eheap_allocated.max(processes_used);
         let system = atom

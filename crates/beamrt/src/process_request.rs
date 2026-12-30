@@ -528,14 +528,6 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         Item::MessageQueueData => process.mbox.data().atom(),
         Item::Parent if process.spawned_by.is_pid() && current().may_name(process.spawned_by) => heap::copy_term(process.spawned_by, out),
         Item::Parent => Eterm::UNDEFINED,
-        // Whether an alias, monitor or link of the process takes priority messages.
-        Item::PriorityMessages => Eterm::from_bool(
-            process.aliases.iter().any(|&(_, priority)| priority)
-                || process.links.iter().any(|link| link.priority)
-                || process.monitors.iter().any(|entry| {
-                    matches!(entry, crate::process::MonEntry::Out { priority: true, .. })
-                }),
-        ),
         Item::AsyncDist => Eterm::from_bool(process.async_dist),
         Item::TrapExit => Eterm::from_bool(process.trap_exit),
         Item::ErrorHandler => process.error_handler,
@@ -568,7 +560,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         Item::MinHeapSize => heap::make_uint(out, process.heap.min_heap as u64),
         Item::FullsweepAfter => heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
         Item::Messages | Item::Dictionary | Item::Links | Item::Monitors | Item::MonitoredBy | Item::Suspending
-        | Item::Binary | Item::Label | Item::SequentialTraceToken | Item::Memory => unreachable!("told in turns"),
+        | Item::Binary | Item::Label | Item::SequentialTraceToken | Item::Memory | Item::PriorityMessages => unreachable!("told in turns"),
     }
 }
 
