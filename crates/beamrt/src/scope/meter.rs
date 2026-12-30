@@ -398,7 +398,9 @@ mod tests {
                 scheduler::send_after(1 << 30, Eterm::NIL, OwnedTerm::copy_of(t));
             },
             |h, t| {
-                call(h, crate::bif_apps::term_to_string, &[t, Eterm::UNDEFINED]);
+                while matches!(crate::bif_apps::term_to_string(h.process(), &[t, Eterm::UNDEFINED]), Err(e) if e.is_trap()) {
+                    h.yield_now();
+                }
             },
             |h, _| {
                 let (text, folded) = (h.binary(b"a"), folded_text(h));

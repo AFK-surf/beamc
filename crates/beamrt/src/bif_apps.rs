@@ -12,7 +12,7 @@ use crate::heap;
 use crate::map;
 use crate::process::{AliasMode, Process};
 use crate::scheduler;
-use crate::term::{self, Eterm, Glance};
+use crate::term::{self, Eterm, Glance, Printer, Style};
 use beamc_core::abi;
 use std::sync::OnceLock;
 
@@ -682,7 +682,13 @@ pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
 // Terms
 // ------------------------------------------------------------------------------------------
 
+struct TermText {
+    printer: Printer,
+    list: heap::ListBuilder,
+}
+
 pub fn term_to_string(p: &mut Process, args: &[Eterm]) -> BifResult {
+    use crate::bif::{set_trap, take_trap, BIF_TERM_TEXT};
     let limit = if args[1] == Eterm::UNDEFINED {
         i32::MAX as usize
     } else {
@@ -691,8 +697,16 @@ pub fn term_to_string(p: &mut Process, args: &[Eterm]) -> BifResult {
             .filter(|&limit| (2..i64::from(i32::MAX)).contains(&limit))
             .ok_or_else(Exc::badarg)? as usize
     };
-    let text = crate::term::diagnostic_format(args[0], limit);
-    Ok(heap::make_bytelist(p, text.as_bytes()))
+    let mut text = take_trap::<TermText>(p, BIF_TERM_TEXT).map_or_else(
+        || TermText { printer: Printer::new(args[0], Style::Limited, Some(limit)), list: heap::ListBuilder::new() },
+        |text| *text,
+    );
+    let TermText { printer, list } = &mut text;
+    let done = printer.turn(p, |p, text| {
+        list.extend_bytes(p, text);
+        text.clear();
+    });
+    if done { Ok(text.list.finish(Eterm::NIL)) } else { Err(set_trap(p, BIF_TERM_TEXT, text)) }
 }
 
 pub fn term_type(_: &mut Process, args: &[Eterm]) -> BifResult {
@@ -1272,8 +1286,8 @@ fn printed(p: &mut Process, t: Eterm, ok: bool) -> BifResult {
     if !ok {
         return Err(Exc::badarg());
     }
-    let s = format!("{t}");
-    Ok(heap::make_charlist(p, &s))
+    let text = Printer::new(t, Style::Plain, None).whole();
+    Ok(heap::make_charlist(p, std::str::from_utf8(&text).map_err(|_| Exc::badarg())?))
 }
 
 pub fn pid_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {

@@ -77,7 +77,7 @@ pub(crate) fn show(t: Eterm) -> String {
     if let Some(int) = t.is_bignum().then(|| crate::bignum::Int::from_term(t)).flatten().filter(|int| int.mag.len() > 2_000) {
         return format!("{}{:x?}", if int.neg { "-" } else { "" }, int.mag);
     }
-    String::from_utf8_lossy(&bif::display_bytes(t)).into_owned()
+    String::from_utf8_lossy(&crate::term::displayed(t)).into_owned()
 }
 
 // ---------------------------------------------------------------------------------------------------

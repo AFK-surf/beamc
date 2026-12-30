@@ -1142,30 +1142,6 @@ unsafe fn bytes_at<'a>(base: *const u8, off: u64, bits: u64) -> &'a [u8] {
     unsafe { core::slice::from_raw_parts(base.add((off / 8) as usize), (bits / 8) as usize) }
 }
 
-/// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
-pub fn printable_charlist(t: Eterm) -> Option<String> {
-    let mut s = String::new();
-    let mut cur = t;
-    while cur.is_cons() {
-        let c = cur.head().as_small()?;
-        let ch = char::from_u32(u32::try_from(c).ok()?)?;
-        if !(ch == '\n'
-            || ch == '\t'
-            || (' '..='~').contains(&ch)
-            || (ch as u32 >= 0xA0 && ch != '\u{FFFD}'))
-        {
-            return None;
-        }
-        s.push(ch);
-        cur = cur.tail();
-    }
-    if cur.is_nil() && !s.is_empty() {
-        Some(s)
-    } else {
-        None
-    }
-}
-
 // ------------------------------------------------------------------------------------------
 // iolists
 // ------------------------------------------------------------------------------------------

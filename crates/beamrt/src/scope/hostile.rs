@@ -2326,6 +2326,86 @@ fn a_large_dictionary_is_replaced_in_turns() {
     }
 }
 
+/// The text of a term of any size is made in turns, is the same in any number of them, and goes with its scope.
+#[test]
+fn a_large_term_is_shown_in_turns() {
+    const MANY: i64 = 5_000;
+    fn made(h: &mut Proc, shape: usize) -> Eterm {
+        let small = Eterm::small;
+        let numbers: Vec<_> = (0..MANY).map(small).collect();
+        match shape {
+            0 => h.list(&numbers),
+            1 => h.tuple(&numbers),
+            2 => h.binary(&vec![7; MANY as usize]),
+            3 => h.binary(&vec![b'x'; 4 * MANY as usize]),
+            4 => heap::make_charlist(h.process(), &"x\n".repeat(MANY as usize)),
+            5 => {
+                let pairs: Vec<_> = (0..MANY / 4).map(|i| (small(i), small(-i))).collect();
+                crate::map::from_pairs(h.process(), &pairs)
+            }
+            6 => (0..MANY).fold(Eterm::NIL, |deep, _| h.list(&[deep])),
+            7 => (0..14).fold(Eterm::OK, |shared, _| h.tuple(&[shared, shared])),
+            _ => heap::make_bignum(h.process(), true, &[u64::MAX; 200]),
+        }
+    }
+    let check = |h: &mut Proc| {
+        for shape in 0..9 {
+            let term = made(h, shape);
+            for limit in [Eterm::UNDEFINED, Eterm::small(1000)] {
+                let args = [term, limit];
+                // (What a scope goes through is charged by the 256 reductions, to whatever comes then.)
+                let [(whole, once), (text, turns)] = [i64::MAX / 2, 1].map(|reds| {
+                    let mut turns = 0;
+                    loop {
+                        turns += 1;
+                        h.process().ctx.reds_left = reds;
+                        match bif::call_entry(h.process(), builtin("erts_internal:term_to_string/2"), &args) {
+                            Err(e) if e.is_trap() => {}
+                            answer => break (answer.expect("a text"), turns),
+                        }
+                    }
+                });
+                assert!(crate::term::eq_exact(whole, text), "shape {shape}");
+                assert!(once == 1 && turns > 10, "shape {shape}: {turns} turns");
+            }
+        }
+    };
+    owner(check);
+    assert_eq!(ends(512 * MB, check), "{returned,normal}");
+    // (Of a deep term no more than 200 levels are shown, which are soon done.)
+    for shape in (0..9).filter(|shape| *shape != 6) {
+        owner(move |h| {
+            let begun = Arc::new(AtomicBool::new(false));
+            let tell = begun.clone();
+            let entry = body(move |h| {
+                let args = [made(h, shape), Eterm::UNDEFINED];
+                for _ in 0..10 {
+                    h.process().ctx.reds_left = 1;
+                    let answer = bif::call_entry(h.process(), builtin("erts_internal:term_to_string/2"), &args);
+                    assert!(answer.is_err_and(|e| e.is_trap()), "shape {shape}");
+                }
+                tell.store(true, Ordering::Release);
+                loop {
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 256 * MB, entry, Eterm::NIL);
+            while !begun.load(Ordering::Acquire) {
+                h.yield_now();
+            }
+            scope.island().stop();
+            assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}", "shape {shape}");
+            assert_eq!(scope.account().used(), 0, "shape {shape}");
+        });
+    }
+    // What is shown is charged as it is made.
+    let end = ends(16 * MB, |h| {
+        let shared = (0..60).fold(Eterm::OK, |shared, _| h.tuple(&[shared, shared]));
+        let _ = named(h, "erts_internal:term_to_string/2", &[shared, Eterm::UNDEFINED]);
+    });
+    assert_eq!(end, "memory_exceeded");
+}
+
 /// A scope that is stopped while one of its processes tells another of itself leaves nothing.
 #[test]
 fn what_is_being_told_goes_with_its_scope() {

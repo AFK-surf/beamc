@@ -321,14 +321,9 @@ impl Int {
             r
         }
     }
-    pub fn to_string_radix(&self, radix: u32) -> String {
-        if self.is_zero() {
-            return "0".into();
-        }
-        if !may_take(4 * self.mag.len() * self.mag.len()) {
-            return "0".into();
-        }
-        let mut text = RadixText::new(self, radix);
+    #[cfg(test)]
+    pub(crate) fn to_string_radix(&self, radix: u32) -> String {
+        let mut text = RadixText::new(self.clone(), radix);
         while text.row() {}
         String::from_utf8(text.finish()).expect("ASCII digits")
     }
@@ -484,12 +479,16 @@ pub(crate) struct RadixText {
     per: usize,
     /// The digits so far in words of `per`, the last ones first.
     parts: Vec<u64>,
+    /// Whether some were written.
+    begun: bool,
 }
 
 impl RadixText {
-    pub(crate) fn new(int: &Int, radix: u32) -> Self {
+    pub(crate) fn new(int: Int, radix: u32) -> Self {
         let (chunk, per) = radix_chunk(u64::from(radix));
-        Self { neg: int.neg, mag: int.mag.clone(), radix: u64::from(radix), chunk, per, parts: Vec::new() }
+        // (As many words as base 10 takes, whose digits do not quite fill one.)
+        let parts = Vec::with_capacity(int.mag.len() + int.mag.len() / 64 + 1);
+        Self { neg: int.neg, mag: int.mag, radix: u64::from(radix), chunk, per, parts, begun: false }
     }
 
     /// Limbs the next [`RadixText::row`] goes through.
@@ -513,26 +512,31 @@ impl RadixText {
         true
     }
 
-    /// The text, once there are no digits left.
-    pub(crate) fn finish(self) -> Vec<u8> {
-        if self.parts.is_empty() {
-            return b"0".to_vec();
-        }
+    /// Once there are no digits left on the integer: `write`s a word of them, the first ones first. Whether there
+    /// are more.
+    pub(crate) fn write_some(&mut self, mut write: impl FnMut(&[u8])) -> bool {
         let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let mut text = Vec::with_capacity(self.parts.len() * self.per + 1);
-        if self.neg {
-            text.push(b'-');
+        if self.neg && !self.begun {
+            write(b"-");
         }
+        let mut value = self.parts.pop().unwrap_or(0);
+        let least = if self.begun { self.per } else { 1 };
         let mut buf = [0; 64];
-        for (i, &part) in self.parts.iter().rev().enumerate() {
-            let (mut v, mut start) = (part, buf.len());
-            while v > 0 || i > 0 && buf.len() - start < self.per {
-                start -= 1;
-                buf[start] = digits[(v % self.radix) as usize];
-                v /= self.radix;
-            }
-            text.extend_from_slice(&buf[start..]);
+        let mut start = buf.len();
+        while value > 0 || buf.len() - start < least {
+            start -= 1;
+            buf[start] = digits[(value % self.radix) as usize];
+            value /= self.radix;
         }
+        write(&buf[start..]);
+        self.begun = true;
+        !self.parts.is_empty()
+    }
+
+    /// The text, once there are no digits left.
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        let mut text = Vec::with_capacity(self.parts.len() * self.per + 1);
+        while self.write_some(|digits| text.extend_from_slice(digits)) {}
         text
     }
 }
@@ -1411,12 +1415,6 @@ pub fn to_f64(t: Eterm) -> Option<f64> {
         return Some(v as f64);
     }
     Int::from_term(t)?.to_f64()
-}
-
-pub fn to_string_radix(t: Eterm, radix: u32) -> String {
-    Int::from_term(t)
-        .map(|i| i.to_string_radix(radix))
-        .unwrap_or_default()
 }
 
 /// Little-endian two's-complement bytes of integer `t`, `n` bytes long.

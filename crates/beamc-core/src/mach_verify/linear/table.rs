@@ -105,9 +105,9 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "get_module_info", arity: 2, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    // Writes stdout (`b_display`).
+    // Writes stdout, once the text of the whole term is made (`b_display`).
     Admitted { module: "erlang", function: "display", arity: 1, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // Ends the instance (`b_halt`, `std::process::exit`).
     Admitted { module: "erlang", function: "halt", arity: 2, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },

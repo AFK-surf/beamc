@@ -613,7 +613,7 @@ pub(crate) fn to_binary(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
     let mut text = if let Some(text) = take_trap::<super::RadixText>(p, BIF_BIGNUM_TO_LIST) {
         *text
     } else {
-        super::RadixText::new(&super::Int::from_term(term).ok_or_else(Exc::badarg)?, radix)
+        super::RadixText::new(super::Int::from_term(term).ok_or_else(Exc::badarg)?, radix)
     };
     loop {
         let limbs = text.limbs();

@@ -2151,6 +2151,7 @@ fn rt_entries_invariants() {
     }
     let suspending: Vec<_> = ADMITTED.iter().filter(|b| b.suspends()).map(|b| (b.module, b.function, b.arity)).collect();
     let yields = [
+        ("erlang", "display", 1),
         ("erlang", "monotonic_time", 1),
         ("erlang", "alias", 1),
         ("os", "system_time", 1),

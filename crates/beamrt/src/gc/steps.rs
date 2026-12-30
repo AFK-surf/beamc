@@ -833,7 +833,7 @@ mod tests {
     }
 
     fn show(term: Eterm) -> String {
-        String::from_utf8_lossy(&crate::bif::display_bytes(term)).into_owned()
+        String::from_utf8_lossy(&crate::term::displayed(term)).into_owned()
     }
 
     /// Everything the collector takes for a root.

@@ -3170,13 +3170,22 @@ impl ListBuilder {
             return;
         }
         let first = make_list(a, elems);
+        self.append(first, elems.len());
+    }
+    pub(crate) fn extend_bytes<A: TermAlloc + ?Sized>(&mut self, a: &mut A, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            let first = make_bytelist(a, bytes);
+            self.append(first, bytes.len());
+        }
+    }
+    /// `first` is a new list of `len` elements, whose cells are in one allocation in their order.
+    fn append(&mut self, first: Eterm, len: usize) {
         if self.last.is_nil() {
             self.head = first;
         } else {
             unsafe { *self.last.cons_ptr().add(1) = first.0 };
         }
-        // make_list puts every cons in the same allocation.
-        self.last = Eterm::make_cons(unsafe { first.cons_ptr().add(2 * (elems.len() - 1)) });
+        self.last = Eterm::make_cons(unsafe { first.cons_ptr().add(2 * (len - 1)) });
     }
     /// The list built so far, ending in `tail`.
     pub fn finish(self, tail: Eterm) -> Eterm {

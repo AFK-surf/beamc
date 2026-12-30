@@ -4175,6 +4175,8 @@ impl Outcome {
 /// they come to and what is different in the world when they have done so: of an option that is none, at
 /// the end, nothing is. And those that read a clock before they count.
 const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
+    // (Much work and little text: no one reads what is written here before the call is over.)
+    ("erlang", "display", |p| vec![heap::make_bignum(p, false, &[7; 600])], Outcome::Answer(|answer| answer == Eterm::TRUE), &["output"]),
     ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("erlang", "alias", |p| vec![many(p, "reply", crate::atom!("priority"))], Outcome::Answer(Eterm::is_ref), &["aliases", "scheduler.rs:NEXT_REF"]),
@@ -4421,7 +4423,9 @@ fn a_builtin_that_acts_on_the_world_does_it_in_its_last_turn() {
                 }
                 assert_eq!(seen.changed, [""; 0], "{what}, turn {turn}");
             }
-            for through in [Through::Direct, Through::Packed] {
+            // (Compiled code reaches some by name alone.)
+            let direct = direct_key(module, name, args.len()).map(|_| Through::Direct);
+            for through in direct.into_iter().chain([Through::Packed]) {
                 out_of_reductions(p);
                 let (answer, seen) = observe_naming(p, |p| outcome_through(p, through, (module, name), &args));
                 assert_eq!(seen.changed, *changed, "{what}");
@@ -4530,11 +4534,13 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
         let i = NEXT.fetch_add(1, Ordering::SeqCst);
         let acting = || ACTING.iter().map(|&(module, name, args, ..)| (module, name, args)).chain(ETS_ACTING.iter().copied());
         let (module, name, args) = YIELDING.iter().copied().chain(acting()).nth(i / 4).unwrap();
-        let through = [Through::Direct, Through::Packed][i % 2];
         let args = arguments(p, args, true);
         if module == "ets" && name != "new" {
             prepare_ets(p, name);
         }
+        // (Compiled code reaches some by name alone.)
+        let direct = direct_key(module, name, args.len()).filter(|_| i % 2 == 0);
+        let through = direct.map_or(Through::Packed, |_| Through::Direct);
         let me = scheduler::lookup(p.id).unwrap();
         if i % 4 < 2 {
             scheduler::push_signal(&me, killing(Eterm::from_pid(990_003)), false);
