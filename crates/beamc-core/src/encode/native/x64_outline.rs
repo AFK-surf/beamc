@@ -19,6 +19,11 @@ use crate::encode::{enc_err, patch_u32, FuncCode, FuncLayout, OutlinePatch};
 use crate::mach::X86_REGS;
 use crate::CompileError;
 
+use super::outline::{
+    sites_ranges, sort_cands_deterministic, CandIndex, CandInfo, Site, SliceCounter,
+    MAX_CALL_INSNS, MAX_CANDIDATES, MAX_TAIL_INSNS,
+};
+
 pub(in crate::encode) use super::{
     OUTLINE_FLAG_COLD as FLAG_COLD, OUTLINE_FLAG_IN_LOOP as FLAG_IN_LOOP,
     OUTLINE_FLAG_NO_CALL_OUTLINE as FLAG_NO_CALL_OUTLINE, OUTLINE_FLAG_TAIL as FLAG_TAIL,
@@ -30,9 +35,6 @@ const TAIL_STUB_OVERHEAD: usize = 2; // `ud2` (2B) after `ret`
 const MIN_TAIL_BYTES: usize = 6;
 const MIN_CALL_COLD_BYTES: usize = 7;
 const MIN_CALL_HOT_BYTES: usize = 7;
-const MAX_TAIL_INSNS: usize = 24;
-const MAX_CALL_INSNS: usize = 16;
-const MAX_CANDIDATES: usize = 250_000;
 
 const _: () = assert!(X86_REGS.stack_slack as usize >= 8);
 
@@ -58,178 +60,6 @@ pub(in crate::encode) struct OutlinedPool {
 impl OutlinedPool {
     pub(in crate::encode) fn has_call_stub(&self) -> bool {
         self.stubs.iter().any(|s| !s.is_tail)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Site {
-    start: u32,
-    end: u32,
-    stub: usize,
-    is_tail: bool,
-}
-
-#[inline]
-fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut i = 0;
-    while i < bytes.len() {
-        h ^= u64::from(bytes[i]);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        i += 1;
-    }
-    // Mix length and final avalanche.
-    h ^= bytes.len() as u64;
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    h ^= h >> 33;
-    h
-}
-
-/// Compact open-addressed table mapping exact byte slices (stored by `(fi, start, end)` into
-/// `codes`) to `(count, first_fi, first_start, first_end)`.
-struct SliceCounter {
-    /// Slot stores `entry_idx + 1`, or `0` for empty.
-    slots: Vec<u32>,
-    mask: usize,
-    entries: Vec<CounterEntry>,
-}
-
-#[derive(Clone, Copy)]
-struct CounterEntry {
-    hash: u64,
-    fi: u32,
-    ri: u32,
-    start: u32,
-    end: u32,
-    count: u32,
-}
-
-impl SliceCounter {
-    fn with_capacity(cap: usize) -> Self {
-        let mut size = 1024usize;
-        while size < cap * 2 {
-            size <<= 1;
-        }
-        Self {
-            slots: vec![0; size],
-            mask: size - 1,
-            entries: Vec::with_capacity(cap),
-        }
-    }
-
-    fn grow(&mut self) {
-        let new_size = self.slots.len() * 2;
-        let new_mask = new_size - 1;
-        let mut new_slots = vec![0u32; new_size];
-        let mut idx = 0usize;
-        while idx < self.entries.len() {
-            let mut pos = (self.entries[idx].hash as usize) & new_mask;
-            while new_slots[pos] != 0 {
-                pos = (pos + 1) & new_mask;
-            }
-            new_slots[pos] = (idx + 1) as u32;
-            idx += 1;
-        }
-        self.slots = new_slots;
-        self.mask = new_mask;
-    }
-
-    #[inline]
-    fn insert(&mut self, codes: &[FuncCode], fi: u32, ri: u32, start: u32, end: u32) {
-        let bytes = &codes[fi as usize].text[start as usize..end as usize];
-        let hash = hash_bytes(bytes);
-        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
-            self.grow();
-        }
-        let mut pos = (hash as usize) & self.mask;
-        loop {
-            let slot = self.slots[pos];
-            if slot == 0 {
-                let id = self.entries.len();
-                self.entries.push(CounterEntry {
-                    hash,
-                    fi,
-                    ri,
-                    start,
-                    end,
-                    count: 1,
-                });
-                self.slots[pos] = (id + 1) as u32;
-                return;
-            }
-            let e = &mut self.entries[(slot - 1) as usize];
-            if e.hash == hash && (e.end - e.start) == (end - start) {
-                let existing = &codes[e.fi as usize].text[e.start as usize..e.end as usize];
-                if existing == bytes {
-                    e.count = e.count.saturating_add(1);
-                    return;
-                }
-            }
-            pos = (pos + 1) & self.mask;
-        }
-    }
-}
-
-/// Compact open-addressed lookup table from exact byte slice -> candidate index.
-struct CandIndex {
-    slots: Vec<u32>,
-    mask: usize,
-    cands: Vec<CandInfo>,
-}
-
-#[derive(Clone, Copy)]
-struct CandInfo {
-    hash: u64,
-    fi: u32,
-    ri: u32,
-    start: u32,
-    end: u32,
-    net: i64,
-}
-
-impl CandIndex {
-    fn build(cands: Vec<CandInfo>) -> Self {
-        let mut size = 64usize;
-        while size < cands.len() * 2 {
-            size <<= 1;
-        }
-        let mask = size - 1;
-        let mut slots = vec![0u32; size];
-        let mut i = 0;
-        while i < cands.len() {
-            let mut pos = (cands[i].hash as usize) & mask;
-            while slots[pos] != 0 {
-                pos = (pos + 1) & mask;
-            }
-            slots[pos] = (i + 1) as u32;
-            i += 1;
-        }
-        Self { slots, mask, cands }
-    }
-
-    #[inline]
-    fn get(&self, codes: &[FuncCode], bytes: &[u8]) -> Option<usize> {
-        if self.cands.is_empty() {
-            return None;
-        }
-        let hash = hash_bytes(bytes);
-        let mut pos = (hash as usize) & self.mask;
-        loop {
-            let slot = self.slots[pos];
-            if slot == 0 {
-                return None;
-            }
-            let ci = (slot - 1) as usize;
-            let c = &self.cands[ci];
-            if c.hash == hash && (c.end - c.start) as usize == bytes.len() {
-                let target = &codes[c.fi as usize].text[c.start as usize..c.end as usize];
-                if target == bytes {
-                    return Some(ci);
-                }
-            }
-            pos = (pos + 1) & self.mask;
-        }
     }
 }
 
@@ -321,7 +151,7 @@ fn outline_tails(
     per_func_sites: &mut [Vec<Site>],
     pool: &mut OutlinedPool,
 ) {
-    let mut counter = SliceCounter::with_capacity(4096);
+    let mut counter = SliceCounter::with_capacity(4096, usize::MAX);
     let mut fi = 0;
     while fi < codes.len() {
         let runs = &codes[fi].outline.runs;
@@ -350,7 +180,7 @@ fn outline_tails(
         fi += 1;
     }
 
-    let mut cands: Vec<CandInfo> = Vec::new();
+    let mut cands: Vec<CandInfo<u32>> = Vec::new();
     let mut ei = 0;
     while ei < counter.entries.len() {
         let e = counter.entries[ei];
@@ -362,7 +192,7 @@ fn outline_tails(
                 cands.push(CandInfo {
                     hash: e.hash,
                     fi: e.fi,
-                    ri: e.ri,
+                    metadata: e.metadata,
                     start: e.start,
                     end: e.end,
                     net,
@@ -485,7 +315,7 @@ fn outline_subseqs(
     per_func_sites: &mut [Vec<Site>],
     pool: &mut OutlinedPool,
 ) {
-    let mut counter = SliceCounter::with_capacity(32_768);
+    let mut counter = SliceCounter::with_capacity(32_768, usize::MAX);
     let mut fi = 0;
     while fi < codes.len() {
         let runs = &codes[fi].outline.runs;
@@ -521,7 +351,7 @@ fn outline_subseqs(
         fi += 1;
     }
 
-    let mut cands: Vec<CandInfo> = Vec::new();
+    let mut cands: Vec<CandInfo<u32>> = Vec::new();
     let mut ei = 0;
     while ei < counter.entries.len() {
         let e = counter.entries[ei];
@@ -533,7 +363,7 @@ fn outline_subseqs(
                 cands.push(CandInfo {
                     hash: e.hash,
                     fi: e.fi,
-                    ri: e.ri,
+                    metadata: e.metadata,
                     start: e.start,
                     end: e.end,
                     net,
@@ -651,7 +481,7 @@ fn outline_subseqs(
             }
             oi += 1;
         }
-        let run = &codes[cand.fi as usize].outline.runs[cand.ri as usize];
+        let run = &codes[cand.fi as usize].outline.runs[cand.metadata as usize];
         let mut extra_disp0 = 0usize;
         let mut di = 0;
         while di < run.rsp_disps.len() {
@@ -728,29 +558,6 @@ fn outline_subseqs(
         }
         ci += 1;
     }
-}
-
-fn sort_cands_deterministic(codes: &[FuncCode], cands: &mut [CandInfo]) {
-    // Longest-first avoids fragmenting long high-benefit sequences with tiny sub-sequences,
-    // then breaks ties by total net savings and canonical byte order for determinism.
-    cands.sort_unstable_by(|a, b| {
-        (b.end - b.start)
-            .cmp(&(a.end - a.start))
-            .then_with(|| b.net.cmp(&a.net))
-            .then_with(|| {
-                let sa = &codes[a.fi as usize].text[a.start as usize..a.end as usize];
-                let sb = &codes[b.fi as usize].text[b.start as usize..b.end as usize];
-                sa.cmp(sb)
-            })
-    });
-}
-
-fn sites_ranges(sites: &[Site]) -> Vec<(u32, u32, bool)> {
-    let mut out = Vec::with_capacity(sites.len());
-    for s in sites {
-        out.push((s.start, s.end, s.is_tail));
-    }
-    out
 }
 
 fn rewrite_function(
@@ -912,51 +719,8 @@ pub(in crate::encode) fn emit_pool(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abi::{PclnEntry, StackMapEntry};
-    use crate::encode::{empty_meta, FuncLayout, OutlineInfo, OutlinePatch, OutlineRun};
-
-    fn make_func(text: Vec<u8>, outline: OutlineInfo, sp_pc: u32) -> FuncCode {
-        let mut meta = empty_meta();
-        if sp_pc != u32::MAX {
-            meta.stack_maps.push(StackMapEntry {
-                pc_offset: sp_pc,
-                frame_size: 32,
-                roots: Vec::new(),
-            });
-            meta.pcln.push(PclnEntry {
-                pc_offset: 0,
-                mod_atom: 1,
-                fun_atom: 2,
-                arity: 1,
-                line: 10,
-                inline_parent: -1,
-            });
-            meta.pcln.push(PclnEntry {
-                pc_offset: sp_pc,
-                mod_atom: 1,
-                fun_atom: 2,
-                arity: 1,
-                line: 25,
-                inline_parent: -1,
-            });
-        }
-        FuncCode {
-            layout: FuncLayout {
-                start: 0,
-                len: text.len() as u32,
-                safepoint_pcs: if sp_pc != u32::MAX { vec![sp_pc] } else { Vec::new() },
-            },
-            text,
-            relocs: Vec::new(),
-            func_fixups: Vec::new(),
-            prim_fixups: Vec::new(),
-            sym_fixups: Vec::new(),
-            meta,
-            align: 16,
-            outline,
-            steps: Vec::new(),
-        }
-    }
+    use super::super::outline::make_func;
+    use crate::encode::{OutlineInfo, OutlineRun};
 
     #[test]
     fn remaps_forward_backward_branches_jump_tables_stackmaps_and_pcln() {
