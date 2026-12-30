@@ -511,19 +511,51 @@ fn e2e_clauseless_receive_sleep_ignores_messages() {
 #[test]
 fn e2e_a_wait_without_a_scan_is_woken_by_new_messages_alone() {
     let expected = std::fs::read_to_string(e2e_fixture("e2e_recv_wake.expected")).unwrap();
-    for oracle in [false, true] {
-        let exe = build_exe(
-            &format!("recv_wake_{oracle}"),
-            &[e2e_fixture("e2e_recv_wake.beam"), e2e_fixture("e2e_recv_wake_loop.beam")],
-            "e2e_recv_wake",
-            oracle,
-        );
-        // (With one scheduler a sender runs each time the process that waits is suspended.)
-        for schedulers in ["1", "4"] {
-            let out = run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)]);
-            assert_eq!(lines(&out), lines(&expected), "BEAMRT_SCHEDULERS={schedulers}");
+    let expected_lines = lines(&expected);
+    let beams = [
+        e2e_fixture("e2e_recv_wake.beam"),
+        e2e_fixture("e2e_recv_wake_loop.beam"),
+    ];
+    std::thread::scope(|s| {
+        let handles: Vec<_> = [false, true]
+            .into_iter()
+            .map(|oracle| {
+                let beams = &beams;
+                let expected_lines = &expected_lines;
+                s.spawn(move || {
+                    let exe = build_exe(
+                        &format!("recv_wake_{oracle}"),
+                        beams,
+                        "e2e_recv_wake",
+                        oracle,
+                    );
+                    // (With one scheduler a sender runs each time the process that waits is suspended.)
+                    std::thread::scope(|inner| {
+                        let runs: Vec<_> = ["1", "4"]
+                            .into_iter()
+                            .map(|schedulers| {
+                                let exe = exe.path();
+                                inner.spawn(move || {
+                                    let out = run_exe(exe, &[("BEAMRT_SCHEDULERS", schedulers)]);
+                                    assert_eq!(
+                                        lines(&out),
+                                        *expected_lines,
+                                        "oracle={oracle} BEAMRT_SCHEDULERS={schedulers}"
+                                    );
+                                })
+                            })
+                            .collect();
+                        for h in runs {
+                            h.join().expect("recv_wake run panicked");
+                        }
+                    });
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("recv_wake build panicked");
         }
-    }
+    });
 }
 
 /// A process that waits is `waiting` to `process_info/2` also when messages no clause takes are in its
