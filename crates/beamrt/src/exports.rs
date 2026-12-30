@@ -1287,6 +1287,7 @@ fn bif_error_module(module: &str) -> Option<Eterm> {
 }
 
 fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm], e: Exc) {
+    let cause = p.bif_error_cause.take();
     // `erlang:error/2` and `erlang:error/3` annotate the caller's top frame with
     // the explicit `Args` list (only when it is a proper list) and optional
     // `{error_info, Map}` location entry.
@@ -1336,10 +1337,6 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
         p.ctx.exc_trace = Eterm::NIL.0;
         return;
     }
-    let cause = match entry.module {
-        "re" => crate::re::error_cause(entry.name, argv),
-        _ => None,
-    };
     let pcs = std::mem::take(&mut p.raw_trace);
     let m = crate::atom::atom(entry.module);
     let f = crate::atom::atom(entry.name);
@@ -4060,6 +4057,25 @@ mod record_exception_tests {
             assert_eq!(fail(&mut p, Exc { class, reason }), NON_VALUE);
             assert_eq!((p.ctx.exc_class, p.ctx.exc_reason), (class, reason.0));
             assert!(Eterm(p.ctx.exc_trace).is_nil());
+        }
+    }
+
+    /// The reason a BIF gives for its failure is in its own frame, and in no other's after it.
+    #[test]
+    fn the_cause_of_a_failure_is_that_of_the_call_that_failed() {
+        bif::link_all_bif_families();
+        let mut p = test_proc();
+        let bad = Eterm::small(1);
+        let failing = [("re", "run", vec![bad, bad, bad]), ("re", "run", vec![bad, bad]), ("re", "run", vec![bad, bad, bad]), ("binary", "copy", vec![bad])];
+        for (i, (module, name, args)) in failing.into_iter().enumerate() {
+            let entry = |own: &bif::BifEntry| own.module == module && own.name == name && own.arity as usize == args.len();
+            let index = bif::registered().iter().position(entry).expect("a builtin");
+            let words: Vec<u64> = args.iter().map(|arg| arg.0).collect();
+            assert_eq!(call_bif_impl(&mut p.ctx, index as u64, words.as_ptr()), NON_VALUE);
+            assert_eq!(p.bif_error_cause, None);
+            let trace = Eterm(p.ctx.exc_trace).to_string();
+            assert!(trace.contains("erl_stdlib_errors"), "{trace}");
+            assert_eq!(trace.contains("badopt"), i % 2 == 0, "{trace}");
         }
     }
 

@@ -104,7 +104,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
         monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
         initial_call, seq_trace, long_message_queue, literal_sweep_requested, apply_resume, trap, dirty,
-        pending_bif, nif_call,
+        pending_bif, nif_call, bif_error_cause,
     } = p;
     let unfinished = [apply_resume.is_some(), trap.is_some(), dirty.is_some(), nif_call.is_some()];
     let links: Vec<_> = links.iter().map(|l| (show(l.peer), l.priority)).collect();
@@ -134,7 +134,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         ("recv_timer", format!("{recv_timer:?} {paused_recv_ms:?} {}", recv_timer.map_or(0, |_| *recv_timer_deadline))),
         ("mailbox", format!("{messages:?}")),
         ("mailbox_scan", mbox.scan_position()),
-        ("unfinished_call", format!("{unfinished:?} {pending_bif:?}")),
+        ("unfinished_call", format!("{unfinished:?} {pending_bif:?} {bif_error_cause:?}")),
         ("dictionary", format!("{dictionary:?}")),
     ]
 }

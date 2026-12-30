@@ -523,6 +523,19 @@ With `unicode` and an `offset` above zero, PCRE2 checks the subject, and looks a
 
 In OTP, too, both calls answer as in beamrt without `unicode`, or if `(?:(?<=zzzz)y)?`, which matches nothing here, is added to the pattern.
 
+## `re`: where OTP's own answer is a mistake
+
+OTP 29.1.2 answers these calls by accident of how `re.erl` and `erl_bif_re.c` work. beamrt gives what the documentation says, or what the same call gives in another form:
+
+| Call | OTP 29.1.2 | beamrt |
+|---|---|---|
+| `re:run("b", "(?J)(?<n>a)\|(?<n>b)", [{capture, [n], list}])`: groups that share a name by `(?J)`, without `dupnames` | `{match,[[]]}` | `{match,["b"]}`, as with `dupnames` |
+| `re:run("ab", "(a)(b)", [global, {capture, first, list}, {capture, all}])`: the type of an earlier `capture` stays, only with `global` | `{match,[["ab","a","b"]]}` | `{match,[[{0,2},{0,1},{1,1}]]}`, the last one counts |
+| `re:split("aab", "\|aa\\K")`, `re:replace("ab", "\|.b?\\K.?", "x", [global])`: a match that begins before the one before it ended | `badmatch` in `re:do_split/6`, `function_clause` in `re:do_mlist/5` | what is between them is taken as empty |
+| `re:replace("ab", "a", "\\g{1")`: a template that ends within `\g{` | `{badmatch,...}` in `re:precomp_repl/1` | `badarg` |
+
+A program that beamrt compiles a pattern to has room for 131072 instructions. Whatever OTP compiles fits (`what_otp_has_room_for_there_is_room_for`), and so do some patterns that OTP refuses as too large.
+
 ## Exit signals of ports
 
 A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`), and so is what a port says when its program ends: `{exit_status, N}`, then `eof` (`e2e_port_eof.erl`).

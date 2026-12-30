@@ -1,7 +1,8 @@
 //! What a match begins with, or has in it, so a search can pass over text without a look at each
 //! character.
 
-use super::pcre::{Id, Node, Parsed};
+use super::chars::Low;
+use super::pcre::{Node, Parsed, END};
 use super::program::{Marked, One, Op, Program, NONE};
 use memchr::memmem::Finder;
 use regex_automata::util::prefilter::Prefilter;
@@ -60,48 +61,129 @@ const AT_ONCE: usize = 1 << 15;
 /// Literals looked for, and their bytes.
 const MANY: usize = 64;
 const LONG: usize = 24;
+/// Ops looked at for each literal there may be.
+const AT_MOST: usize = 40;
+
+/// A [`Lead`] that is being made, for a program written from the tree of a pattern.
+#[derive(Default)]
+pub(super) struct Making {
+    phase: Phase,
+    lead: Lead,
+}
+
+#[derive(Default)]
+enum Phase {
+    /// Looks for literals of the kind at this place of [`KINDS`]: each looks at so many ops at most.
+    #[default]
+    Start,
+    Literals(usize),
+    Within,
+    /// Looks at the ops from this on for what comes before the last of a text.
+    Before(usize, Before),
+    First,
+}
+
+/// How long literals are and how many. The longer they are the fewer places they are found at; but the
+/// more they are, the more.
+const KINDS: [(usize, usize); 6] = [(LONG, MANY), (6, 16), (4, 16), (3, 16), (2, 32), (1, 32)];
+
+/// The bytes that a program takes before the last op that takes `last`.
+struct Before {
+    text: Vec<u8>,
+    so_far: Low,
+    before: Option<Low>,
+}
+
+impl Making {
+    /// Goes on for `steps`, which it counts down; `None` when they are not enough.
+    pub(super) fn go_on(&mut self, program: &Program, parsed: &Parsed, steps: &mut usize) -> Option<Lead> {
+        let unicode = parsed.opts.unicode;
+        let lead = &mut self.lead;
+        loop {
+            if *steps == 0 {
+                return None;
+            }
+            *steps -= 1;
+            self.phase = match &mut self.phase {
+                Phase::Start if program.at_start => return Some(core::mem::take(lead)),
+                Phase::Start => Phase::Literals(0),
+                Phase::Literals(kind) => {
+                    let (longest, most) = KINDS[*kind];
+                    let mut left = AT_MOST * most;
+                    let found = Literals::of(program, unicode, longest, most, &mut left);
+                    *steps = steps.saturating_sub(AT_MOST * most - left);
+                    match found {
+                        Some(found) if longest != LONG || found.len() <= 16 || found.iter().all(|own| own.1) => {
+                            if found.iter().all(|own| !own.0.is_empty()) {
+                                let exact = found.iter().all(|own| own.1);
+                                let found: Vec<_> = found.into_iter().map(|own| own.0).collect();
+                                lead.starts = Starts::new(&found);
+                                lead.exact = exact && lead.starts.is_some();
+                            }
+                            Phase::Within
+                        }
+                        _ if *kind + 1 < KINDS.len() => Phase::Literals(*kind + 1),
+                        _ => Phase::Within,
+                    }
+                }
+                Phase::Within => {
+                    let sure = lead.starts.as_ref().is_some_and(|own| !matches!(own, Starts::Bytes(_)) || lead.exact);
+                    let text = if sure { None } else { within(parsed) };
+                    *steps = steps.saturating_sub(16);
+                    match text {
+                        None => Phase::First,
+                        Some(text) => {
+                            // What backtracks goes to other places than the next op.
+                            let from = if parsed.backtracks { program.ops.len() } else { 0 };
+                            Phase::Before(from, Before { text, so_far: [0; 4], before: None })
+                        }
+                    }
+                }
+                Phase::Before(from, own) => {
+                    let upto = program.ops.len().min(*from + 64);
+                    let last = u32::from(own.text[own.text.len() - 1]);
+                    for op in &program.ops[*from..upto] {
+                        if let Op::One(one) | Op::Run { one, .. } = *op {
+                            if *op == Op::One(One::Char(last)) {
+                                own.before = Some(own.so_far);
+                            }
+                            add_first(program, one, unicode, &mut own.so_far);
+                        }
+                    }
+                    *steps = steps.saturating_sub(8);
+                    if upto < program.ops.len() {
+                        *from = upto;
+                        continue;
+                    }
+                    lead.within = Some(Finder::new(&own.text).into_owned());
+                    // They tell nothing if they are most.
+                    let before = own.before.filter(|own| own[0] >> b' ' & 1 == 0);
+                    if let Some(before) = before {
+                        lead.before = Some(bytes(before));
+                        // One text is found at fewer places than one of many bytes.
+                        lead.starts = None;
+                    }
+                    Phase::First
+                }
+                Phase::First => {
+                    if lead.starts.is_none() && parsed.backtracks {
+                        let (found, looked) = first(program, unicode);
+                        *steps = steps.saturating_sub(looked);
+                        lead.first = found;
+                    }
+                    return Some(core::mem::take(lead));
+                }
+            };
+        }
+    }
+}
+
+/// The bytes in a table, which is looked up faster.
+fn bytes(low: Low) -> Box<[bool; 256]> {
+    Box::new(core::array::from_fn(|byte| low[byte / 64] >> (byte % 64) & 1 != 0))
+}
 
 impl Lead {
-    /// Of a program, written from `parsed`.
-    pub(super) fn new(program: &Program, parsed: &Parsed) -> Self {
-        let unicode = parsed.opts.unicode;
-        let mut lead = Self::default();
-        if program.at_start {
-            return lead;
-        }
-        // The longer they are the fewer places they are found at; but the more they are, the more.
-        for (longest, most) in [(LONG, MANY), (6, 16), (4, 16), (3, 16), (2, 32), (1, 32)] {
-            let Some(found) = Literals::of(program, unicode, longest, most) else {
-                continue;
-            };
-            let exact = found.iter().all(|own| own.1);
-            if longest == LONG && !exact && found.len() > 16 {
-                continue;
-            }
-            let found: Vec<_> = found.into_iter().map(|own| own.0).collect();
-            if found.iter().any(Vec::is_empty) {
-                break;
-            }
-            lead.starts = Starts::new(&found);
-            lead.exact = exact && lead.starts.is_some();
-            break;
-        }
-        if lead.starts.as_ref().is_none_or(|own| matches!(own, Starts::Bytes(_)) && !lead.exact) {
-            lead.within = within(parsed).map(|own| {
-                lead.before = if parsed.backtracks { None } else { before(program, unicode, own[own.len() - 1]) };
-                Finder::new(&own).into_owned()
-            });
-            // One text is found at fewer places than one of many bytes.
-            if lead.before.is_some() {
-                lead.starts = None;
-            }
-        }
-        if lead.starts.is_none() && parsed.backtracks {
-            lead.first = first(program, unicode);
-        }
-        lead
-    }
-
     pub(super) fn size(&self) -> usize {
         self.starts.as_ref().map_or(0, Starts::size)
             + self.within.as_ref().map_or(0, |own| own.needle().len())
@@ -170,7 +252,7 @@ fn in_parts(
 }
 
 /// The literals a program's matches begin with, in the order it tries them.
-struct Literals<'a> {
+struct Literals<'a, 'b> {
     program: &'a Program,
     unicode: bool,
     longest: usize,
@@ -178,12 +260,12 @@ struct Literals<'a> {
     /// Each, and whether it is a whole match.
     found: Vec<(Vec<u8>, bool)>,
     /// Ops to look at yet.
-    left: usize,
+    left: &'b mut usize,
 }
 
-impl Literals<'_> {
-    fn of(program: &Program, unicode: bool, longest: usize, most: usize) -> Option<Vec<(Vec<u8>, bool)>> {
-        let mut own = Literals { program, unicode, longest, most, found: Vec::new(), left: 40 * most };
+impl Literals<'_, '_> {
+    fn of(program: &Program, unicode: bool, longest: usize, most: usize, left: &mut usize) -> Option<Vec<(Vec<u8>, bool)>> {
+        let mut own = Literals { program, unicode, longest, most, found: Vec::new(), left };
         own.look()?;
         Some(own.found)
     }
@@ -192,7 +274,7 @@ impl Literals<'_> {
         // What to go on with: the op, what came before it, and whether that is all there was.
         let mut next = vec![(0, Vec::new(), true)];
         while let Some((pc, so_far, exact)) = next.pop() {
-            self.left = self.left.checked_sub(1)?;
+            *self.left = self.left.checked_sub(1)?;
             if self.found.len() + next.len() > self.most {
                 return None;
             }
@@ -234,7 +316,7 @@ impl Literals<'_> {
     fn chars(&self, one: One, pc: u32, so_far: &[u8], exact: bool, next: &mut Vec<(u32, Vec<u8>, bool)>) -> bool {
         let single;
         let ranges = match one {
-            One::Any => return false,
+            One::Any | One::Dot => return false,
             One::Char(c) => {
                 single = [(c, c)];
                 &single[..]
@@ -260,9 +342,10 @@ impl Literals<'_> {
     }
 }
 
-/// The bytes matches begin with; `None` if one may match nothing, or most do.
-fn first(program: &Program, unicode: bool) -> Option<Box<[bool; 256]>> {
-    let mut first = Box::new([false; 256]);
+/// The bytes matches begin with, if none matches nothing and they are not most; and how many ops were
+/// looked at, which are a thousand at most.
+fn first(program: &Program, unicode: bool) -> (Option<Box<[bool; 256]>>, usize) {
+    let mut first = [0; 4];
     let mut seen = std::collections::HashSet::new();
     let mut next = vec![0];
     while let Some(pc) = next.pop() {
@@ -270,7 +353,7 @@ fn first(program: &Program, unicode: bool) -> Option<Box<[bool; 256]>> {
             continue;
         }
         if seen.len() > 1000 {
-            return None;
+            return (None, seen.len());
         }
         match program.ops[pc as usize] {
             Op::One(one) => add_first(program, one, unicode, &mut first),
@@ -280,6 +363,13 @@ fn first(program: &Program, unicode: bool) -> Option<Box<[bool; 256]>> {
                     next.push(pc + 1);
                 }
             }
+            Op::LineBreak => {
+                for &(from, to) in program.breaks {
+                    for c in from..=to {
+                        add_first(program, One::Char(c), unicode, &mut first);
+                    }
+                }
+            }
             Op::Fail => {}
             Op::Cut(_) if program.ops[pc as usize + 1] == Op::Fail => {}
             Op::Cut(_) if !matches!(program.ops[pc as usize + 1], Op::GoTo(_)) => next.push(pc + 1),
@@ -287,46 +377,36 @@ fn first(program: &Program, unicode: bool) -> Option<Box<[bool; 256]>> {
             Op::Mark(_, Marked::Behind(after)) if after != NONE => next.push(after),
             Op::Jump(to) => next.push(to),
             Op::Split(a, b) => next.extend([a, b]),
-            _ => return None,
+            _ => return (None, seen.len()),
         }
     }
-    first.iter().any(|own| !own).then_some(first)
+    (first.iter().any(|&own| own != u64::MAX).then(|| bytes(first)), seen.len())
 }
 
-fn add_first(program: &Program, one: One, unicode: bool, first: &mut [bool; 256]) {
-    let bytes = if unicode { 0x80 } else { 0x100 };
-    for c in 0..bytes {
-        first[c as usize] |= program.matches(one, c);
-    }
-    let longer = match one {
-        One::Any => true,
-        One::Char(c) => c >= bytes,
-        One::Set(set) => program.sets[set as usize].ranges.last().is_some_and(|own| own.1 >= bytes),
-    };
-    if longer {
-        first[0x80..].fill(true);
-    }
-}
-
-/// The bytes that `program` takes before the last op that takes `text`, and so before the one that
-/// each match has to come by; `None` if they are most.
-fn before(program: &Program, unicode: bool, text: u8) -> Option<Box<[bool; 256]>> {
-    let last = program.ops.iter().rposition(|op| matches!(*op, Op::One(One::Char(c)) if c == u32::from(text)))?;
-    let mut before = Box::new([false; 256]);
-    for op in &program.ops[..last] {
-        if let Op::One(one) | Op::Run { one, .. } = *op {
-            if one == One::Any {
-                return None;
+fn add_first(program: &Program, one: One, unicode: bool, first: &mut Low) {
+    let last = if unicode { 0x80 } else { 0x100 };
+    let (low, longer) = match one {
+        One::Any | One::Dot => ([u64::MAX; 4], true),
+        One::Char(c) => {
+            let mut low = [0; 4];
+            if let Some(own) = low.get_mut(c as usize / 64) {
+                *own = 1 << (c % 64);
             }
-            add_first(program, one, unicode, &mut before);
+            (low, c >= last)
         }
+        One::Set(set) => {
+            let set = &program.sets[set as usize];
+            (set.low, set.ranges.last().is_some_and(|own| own.1 >= last))
+        }
+    };
+    first.iter_mut().zip(low).take(last as usize / 64).for_each(|(first, own)| *first |= own);
+    if longer {
+        (first[2], first[3]) = (u64::MAX, u64::MAX);
     }
-    (!before[usize::from(b' ')]).then_some(before)
 }
 
 /// The longest text that is in all that `parsed` matches; of one character, a rare one.
 fn within(parsed: &Parsed) -> Option<Vec<u8>> {
-    let node = |id: Id| &parsed.nodes[id as usize];
     let mut best: Vec<u8> = Vec::new();
     let mut so_far = Vec::new();
     let mut take = |so_far: &mut Vec<u8>| {
@@ -340,16 +420,18 @@ fn within(parsed: &Parsed) -> Option<Vec<u8>> {
     // As deep as groups nest at most, but there may be many side by side.
     let mut left = 1000;
     while let Some(id) = next.pop() {
-        let items = match node(id) {
-            Node::Seq(items) => &items[..],
-            _ => std::slice::from_ref(&id),
+        let (mut item, last) = match parsed.nodes[id as usize] {
+            Node::Seq(first, last) => (first, last),
+            _ => (id, id),
         };
-        for &item in items {
+        while item != END {
+            let own = item;
+            item = if own == last { END } else { parsed.next[own as usize] };
             left -= 1;
             if left == 0 {
                 return None;
             }
-            match *node(item) {
+            match parsed.nodes[own as usize] {
                 Node::Char(c) if so_far.len() < 64 => {
                     if parsed.opts.unicode && c >= 0x80 {
                         so_far.extend(char::from_u32(c)?.encode_utf8(&mut [0; 4]).bytes());

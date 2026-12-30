@@ -1,3 +1,5 @@
+use super::patterns::{begin, CompileError};
+use super::search::{Engine, Pattern};
 use super::*;
 
 type Match = Vec<Option<(usize, usize)>>;
@@ -13,26 +15,22 @@ fn made(src: &[u8], flags: Flags, steps: usize) -> Result<(Engine, Pattern), Com
 }
 
 fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileError> {
-    match cached_pattern(src, flags) {
-        Some(c) => Ok(c),
-        None => made(src, flags, 7).map(|(engine, pattern)| keep_pattern(src, flags, Compiled::new(src, flags, engine, pattern))),
-    }
+    made(src, flags, 7).map(|(engine, pattern)| Compiled::new(flags, engine, pattern))
 }
 
 /// Every match there is of what is `asked` for, found in turns of `steps`.
 fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Match> {
-    let subject = Subject { own: Some(subj.to_vec()), checked: usize::MAX };
-    let mut finder = Finder::over(Arc::clone(c), subject, asked);
+    let mut finder = Finder::new(Arc::clone(c), asked);
     for _ in 0..1_000_000 {
         if finder.done {
             break;
         }
-        finder.step(Eterm::NIL, &mut { steps });
+        finder.steps(subj, &mut { steps });
     }
     assert!(finder.done, "{:?} gets on with {steps}", String::from_utf8_lossy(&c.src));
     assert!(!finder.gave_up, "not that many choices");
-    let group = |&own| if own == UNSET { None } else { Some(own) };
-    (0..finder.count).map(|i| finder.found(i).iter().map(group).collect()).collect()
+    let group = |own| if own == UNSET { None } else { Some(own) };
+    (0..finder.count).map(|i| (0..finder.width()).map(|own| group(finder.found(i, own))).collect()).collect()
 }
 
 fn asked(offset: usize, most: usize) -> Asked {
@@ -56,11 +54,11 @@ struct Ways {
 
 fn ways(src: &[u8], flags: Flags) -> Option<Ways> {
     let (engine, pattern) = made(src, flags, usize::MAX).ok()?;
-    let own = Compiled::new(src, flags, engine, pattern);
+    let own = Compiled::new(flags, engine, pattern);
     let (engine, pattern) = made(src, flags, 1).expect("as at once");
     assert_eq!(engine.is_regular(), own.engine.is_regular());
     let engine = if engine.is_regular() { engine.backtracking() } else { engine };
-    let other = Compiled::new(src, flags, engine, pattern);
+    let other = Compiled::new(flags, engine, pattern);
     assert!(!Arc::ptr_eq(&own, &other) && !other.engine.is_regular());
     Some(Ways { own, other })
 }
@@ -86,9 +84,9 @@ fn assert_one_answer(Ways { own, other }: &Ways, subj: &[u8]) {
                 assert_eq!(whole(&less), whole(&found), "{}", told());
                 // Where it begins has to be known for this option.
                 let any = Asked { want: if flags.firstline { Want::Whole } else { Want::Whether }, ..asked };
-                let mut finder = Finder::over(Arc::clone(own), Subject { own: Some(subj.to_vec()), checked: usize::MAX }, any);
+                let mut finder = Finder::new(Arc::clone(own), any);
                 while !finder.done {
-                    finder.step(Eterm::NIL, &mut 2);
+                    finder.steps(subj, &mut 2);
                 }
                 assert_eq!(finder.count != 0, !found.is_empty(), "{}", told());
             }
@@ -230,19 +228,21 @@ fn every_way_to_search_finds_the_same_with_any_pattern() {
 }
 
 #[test]
-fn pattern_cache_reuses_byte_keys_within_each_flag_set() {
-    let source = b"^beamrt_cache_test$";
-    let exact = compile_src(source, Flags::default()).expect("valid pattern");
-    let flags = Flags {
-        caseless: true,
-        ..Flags::default()
-    };
-    let insensitive = compile_src(source, flags).expect("valid pattern");
-    let owned_source = source.to_vec();
-    let cached = compile_src(&owned_source, flags).expect("cached pattern");
-    assert!(Arc::ptr_eq(&insensitive, &cached));
-    assert!(next_match(&exact, b"BEAMRT_CACHE_TEST", 0).is_none());
-    assert!(next_match(&insensitive, b"BEAMRT_CACHE_TEST", 0).is_some());
+#[cfg(not(target_arch = "wasm32"))]
+fn a_pattern_is_found_again_by_its_source_and_its_options() {
+    crate::scope::testing::owner(|h| {
+        let source = b"^beamrt_cache_test$";
+        let mut fetch = |flags: Flags| {
+            let source = h.binary(source);
+            let made = Fetch::text(source, flags).unwrap().go_on(h.process()).ok().flatten();
+            made.expect("in a turn").expect("valid pattern")
+        };
+        let caseless = Flags { caseless: true, ..Flags::default() };
+        let (exact, insensitive) = (fetch(Flags::default()), fetch(caseless));
+        assert!(Arc::ptr_eq(&insensitive, &fetch(caseless)));
+        assert!(next_match(&exact, b"BEAMRT_CACHE_TEST", 0).is_none());
+        assert!(next_match(&insensitive, b"BEAMRT_CACHE_TEST", 0).is_some());
+    });
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn perl_quoted_named_groups_and_k_backreferences_compile_like_pcre() {
     };
     let src = br" (?<!^)(?'ial'{: \s* [^}]+ \s* }) \s* \z ";
     let c = compile_src(src, flags).expect("(?'name'...) is valid PCRE");
-    assert_eq!(c.names, vec![(b"ial".to_vec(), 1)]);
+    assert_eq!(c.names.find(b"ial"), Some(Named::Group(1)));
     let subj = b"# A classy headline{:.classy}";
     let m = next_match(&c, subj, 0).expect("trailing IAL match");
     assert_eq!(m[1].map(|(s, e)| &subj[s..e]), Some(&b"{:.classy}"[..]));
@@ -486,53 +486,529 @@ fn pcre_front_end_matches_otp() {
 }
 
 /// Whatever the pattern and the subject are, what a turn takes is what the process has: it is all in
-/// the steps, and there is an end to them.
+/// the steps, there is an end to them, and what comes of them is what it is.
 #[test]
 fn compiling_and_searching_take_turns() {
     const TURN: usize = 4000 * ELEMS_PER_RED;
-    const MOST: usize = 30;
-    let text = "a".repeat(20_000);
-    for (src, turns) in [
-        // Every place starts a match that goes on to the end.
-        ("(a+)+[bc]", 1),
-        ("(?:a|a)*[bc]", 1),
-        ("a*a*a*a*a*[bc]", 1),
-        // Many states.
-        ("(?:a|b)*a(?:a|b){12}[cd]", 1),
-        ("[ab]{0,900}[cd]", 10),
-        // One that is large.
-        ("(?:(?:a?){200}){200}[bc]", MOST),
-        (r"(?:(?:(?:(?:a?){50}){50})*)*[bc]", 5),
-        // These backtrack from each place to every other.
-        (r"(a*)\1[bc]", MOST),
-        ("(a+)+(?!a)[bc]", MOST),
-    ] {
+    /// Turns until the match is found that ends with the text, or that there is none.
+    fn turns(src: &str, length: usize, end: &str, found: bool) -> usize {
         let c = compile_src(src.as_bytes(), Flags::default()).unwrap();
-        let subject = Subject { own: Some(text.as_bytes().to_vec()), checked: usize::MAX };
-        let mut finder = Finder::over(c, subject, asked(0, usize::MAX));
+        let text = "a".repeat(length) + end;
+        let mut finder = Finder::new(c, asked(0, 1));
         let mut took = 0;
-        while !finder.done && took < MOST {
+        while !finder.done {
             let mut left = TURN;
-            finder.step(Eterm::NIL, &mut left);
+            finder.steps(text.as_bytes(), &mut left);
             // Not one that did nothing.
             assert!(left < TURN, "{src}");
             took += 1;
+            assert!(took < 10_000, "{src}");
         }
-        assert!(took >= turns, "{took} turns for {src}");
-        assert_eq!(finder.count, 0, "{src}");
+        assert!(!finder.gave_up, "{src}");
+        assert_eq!(finder.count, usize::from(found), "{src}");
+        if found {
+            assert_eq!(finder.found(0, 0).1, text.len(), "{src}");
+        }
+        took
     }
-    for (src, turns) in [
-        ("a|".repeat(100_000), 5),
-        ("[^a]".repeat(50_000), 5),
-        (r"\p{L}".repeat(200), 1),
-        ("(".repeat(200) + &"a?".repeat(20_000) + &")*".repeat(200), 2),
+    for (src, length, least) in [
+        // Every place starts a match that goes on to the end.
+        ("(a+)+[bc]", 600_000, 2),
+        ("(?:a|a)*[bc]", 600_000, 2),
+        ("a*a*a*a*a*[bc]", 600_000, 2),
+        // Many states.
+        ("(?:a|b)*a(?:a|b){12}[cb]", 600_000, 2),
+        ("[ab]{0,900}[cb]", 20_000, 10),
+        // One that is large.
+        ("(?:(?:a?){200}){200}[bc]", 40, 2),
+        (r"(?:(?:(?:(?:a?){50}){50})*)*[bc]", 2_000, 5),
+        // These backtrack from each place to every other.
+        (r"(a*)\1[bc]", 200, 2),
+        ("(a+)+(?!a)[bc]", 15, 2),
+    ] {
+        let took = [("", false), ("b", true), (" b", !src.contains("(a+)+") && !src.contains("{12}"))].map(|(end, found)| turns(src, length, end, found));
+        assert!(took.into_iter().max() >= Some(least), "{took:?} turns for {src}");
+    }
+    for (src, subject, least) in [
+        ("a|".repeat(40_000), "A".to_string(), 5),
+        ("^".to_string() + &"[^a]".repeat(50_000), "b".repeat(50_000), 5),
+        (r"\p{L}".repeat(200), "é".repeat(200), 1),
+        ("(".repeat(200) + &"a?".repeat(20_000) + &")*".repeat(200), "a".repeat(9), 2),
     ] {
         let flags = Flags { unicode: true, ucp: true, caseless: true, ..Flags::default() };
         let mut compiling = begin(src.as_bytes(), flags).unwrap();
         let mut took = 1;
-        while compiling.go_on(&mut { TURN }).is_none() {
+        let made = loop {
+            if let Some(made) = compiling.go_on(&mut { TURN }) {
+                break made;
+            }
             took += 1;
-        }
-        assert!(took >= turns, "{took} turns for {src:.10}");
+        };
+        assert!(took >= least, "{took} turns for {src:.10}");
+        let (engine, pattern) = made.expect("it can be compiled");
+        let found = next_match(&Compiled::new(flags, engine, pattern), subject.as_bytes(), 0).expect("it matches");
+        assert_eq!(found[0], Some((0, subject.len())), "{src:.10}");
     }
+}
+
+/// Calls `f` until it is done; how many turns that took, and what came of it.
+#[cfg(not(target_arch = "wasm32"))]
+fn turns_of(h: &mut crate::process::Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> (usize, Option<Eterm>) {
+    let mut turns = 1;
+    loop {
+        let answer = f(h.process(), args);
+        // What a turn does and is only charged for afterwards is little.
+        assert!(h.process().ctx.reds_left > -600, "{} left", h.process().ctx.reds_left);
+        match answer {
+            Err(e) if e.is_trap() => h.yield_now(),
+            answer => return (turns, answer.ok()),
+        }
+        turns += 1;
+    }
+}
+
+/// Calls made at random and what OTP 29.1.2 answers: `tests/otp_diff/re_calls.escript` makes them.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn calls_are_answered_as_in_otp() {
+    crate::scope::testing::owner(|h| {
+        let calls = h.binary(include_bytes!("../../tests/otp_diff/re_calls.etf"));
+        let calls = turns_of(h, crate::bif_ext::binary_to_term, &[calls]).1.expect("a term");
+        let mut told = std::collections::BTreeMap::<_, usize>::new();
+        let mut bad = Vec::new();
+        for call in calls.list_iter() {
+            let &[function, args, expected] = call.tuple_elems() else { unreachable!() };
+            let f = match atom_name(function) {
+                "run" => run,
+                "split" => split,
+                _ => replace,
+            };
+            let args: Vec<_> = args.list_iter().collect();
+            let answer = turns_of(h, f, &args).1.unwrap_or(a("error"));
+            let kind = if expected.is_atom() { atom_name(expected) } else { "match" };
+            *told.entry((atom_name(function), kind)).or_default() += 1;
+            if !crate::term::eq_exact(answer, expected) {
+                bad.push(format!("{function}{}\n  is {answer}\n not {expected}", h.list(&args)));
+            }
+        }
+        assert!(bad.is_empty(), "{} of {told:?}:\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"));
+        for kind in [("run", "match"), ("run", "nomatch"), ("run", "error"), ("split", "match"), ("replace", "match")] {
+            assert!(told[&kind] > 50, "{told:?}");
+        }
+    });
+}
+
+/// A call that takes its scope past the limit gives up its turn, and what it is at is all that it does then.
+/// One the scope of which is stopped goes on to the next border, and is not seen again.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_call_goes_no_further_than_its_scope() {
+    use crate::scope::{self, testing::*};
+    /// What it has told: lists, what is in the last, pieces of text, characters by the 64.
+    fn progress(h: &mut crate::process::Proc) -> usize {
+        let Some(job) = h.process().trap.as_ref().and_then(|trap| trap.saved::<Job>()) else { return 0 };
+        let letters = if let Stage::Letters(_, letters) = &job.stage { letters.at } else { 0 };
+        job.telling.progress() + job.replacing.as_ref().map_or(0, |own| own.pour.progress()) + letters / 64
+    }
+    type Call = (&'static str, fn(&mut Process, &[Eterm]) -> BifResult, fn(&mut crate::process::Proc) -> Vec<Eterm>);
+    let calls: [Call; 4] = [
+        ("run", run, |h| {
+            let options = [a("global"), h.tuple(&[a("capture"), a("all"), a("list")])];
+            vec![h.binary(&b"abcdef".repeat(100_000)), h.binary(b"(ab)(cd)e"), h.list(&options)]
+        }),
+        ("split", split, |h| {
+            let options = [h.tuple(&[a("return"), a("list")])];
+            vec![h.binary(&b"abcdef,".repeat(200_000)), h.binary(b","), h.list(&options)]
+        }),
+        ("replace", replace, |h| {
+            let options = [a("global")];
+            vec![h.binary(&b"a".repeat(100_000)), h.binary(b"a"), h.binary(&[b'x'; 1_000]), h.list(&options)]
+        }),
+        ("replace, as a list", replace, |h| {
+            let options = [a("global"), h.tuple(&[a("return"), a("list")])];
+            vec![h.binary(&b"a".repeat(2_000_000)), h.binary(b"b"), h.binary(b"c"), h.list(&options)]
+        }),
+    ];
+    owner(move |h| {
+        for (name, f, args) in calls {
+            let entry = body(move |h| {
+                let args = args(h);
+                loop {
+                    match f(h.process(), &args) {
+                        Err(e) if e.is_trap() => {}
+                        // There is no room for what comes next, and nothing was taken.
+                        Err(e) => assert_eq!(e.reason, Eterm::SYSTEM_LIMIT, "{name}"),
+                        Ok(_) => panic!("{name}: there is no room for that"),
+                    }
+                    if scope::current().is_ending() {
+                        // The turn was over with that, and there is nothing in the rest of it.
+                        assert!(h.process().ctx.reds_left <= 0, "{name}");
+                        let begun = progress(h);
+                        let _ = f(h.process(), &args);
+                        assert!(progress(h) <= begun + 1, "{name}");
+                        h.yield_now();
+                        unreachable!("the scope has ended");
+                    }
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 24 << 20, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "memory_exceeded", "{name}");
+        }
+        // One that is stopped while it tells what was found ends at the next border.
+        let entry = body(|h| {
+            let args = [h.binary(&vec![b'a'; 200_000]), h.binary(b"a"), h.list(&[a("global")])];
+            loop {
+                assert!(run(h.process(), &args).is_err_and(|e| e.is_trap()));
+                let job = h.process().trap.as_ref().and_then(|trap| trap.saved::<Job>()).expect("it goes on");
+                if matches!(job.stage, Stage::Tell) {
+                    scope::current().island().stop();
+                    // What it goes on with then is no more than what it was at.
+                    h.process().ctx.reds_left = 1;
+                    assert!(run(h.process(), &args).is_err_and(|e| e.is_trap()));
+                    h.yield_now();
+                    unreachable!("the scope was stopped");
+                }
+                h.yield_now();
+            }
+        });
+        let (s, scope) = started(h, 1 << 30, entry, Eterm::NIL);
+        assert_ne!(outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
+/// However large what a call is given or makes is, it is gone through in as many turns as that takes: a
+/// process has 4000 reductions for one, and each stands for 1024 bytes that are copied, or for 16 of what
+/// is looked at one after the other.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn all_that_a_call_goes_through_takes_turns() {
+    crate::scope::testing::owner(|h| {
+        fn is_long(name: &str, took: usize, least: usize) {
+            assert!(took >= least, "{name}: {took} turns, not {least}");
+        }
+        let (word, none) = (h.binary(b"b"), Eterm::NIL);
+        let unicode = h.list(&[a("unicode")]);
+        // The subject: bytes that are only looked at, chardata, and a list of small binaries.
+        let long = h.binary(&vec![b'a'; 40 << 20]);
+        let (took, told) = turns_of(h, run, &[long, word, unicode]);
+        assert_eq!(told, Some(a("nomatch")));
+        is_long("text", took, 10);
+        let letters = h.list(&vec![Eterm::small(0xE9); 400_000]);
+        let (took, told) = turns_of(h, run, &[letters, word, unicode]);
+        assert_eq!(told, Some(a("nomatch")));
+        is_long("characters", took, 400_000 / 64_000);
+        let binaries = h.list(&vec![word; 400_000]);
+        let (took, told) = turns_of(h, run, &[binaries, word, none]);
+        assert_eq!(told.unwrap().to_string(), "{match,[{0,1}]}");
+        is_long("binaries", took, 400_000 / 64_000);
+        // The pattern: one that is read and skipped, and one that becomes a program.
+        let comments = h.binary(&[&b"(?#)".repeat(60_000)[..], b"b"].concat());
+        let ways = h.binary(&[&b"a|".repeat(100_000)[..], b"b"].concat());
+        for pattern in [comments, ways] {
+            let (took, told) = turns_of(h, run, &[word, pattern, none]);
+            assert_eq!(told.unwrap().to_string(), "{match,[{0,1}]}");
+            is_long("pattern", took, 3);
+        }
+        // The options, and the groups that are asked for: the last ones count, in their order.
+        let options = h.list(&[&vec![a("global"); 400_000][..], &[a("notempty")]].concat());
+        let (took, told) = turns_of(h, run, &[word, word, options]);
+        assert_eq!(told.unwrap().to_string(), "{match,[[{0,1}]]}");
+        is_long("options", took, 400_000 / 64_000);
+        let name = h.binary(b"n");
+        let groups = [Eterm::small(0), name, Eterm::small(9)].repeat(100_000);
+        let groups = h.list(&groups);
+        let capture = h.tuple(&[a("capture"), groups, a("binary")]);
+        let options = h.list(&[capture]);
+        let named = h.binary(b"(?<n>)b");
+        let (took, told) = turns_of(h, run, &[word, named, options]);
+        let told = told.unwrap().tuple_elems()[1];
+        assert_eq!(told.list_iter().count(), 300_000);
+        assert!(told.list_iter().enumerate().all(|(i, own)| own.to_string() == if i % 3 == 0 { "<<\"b\">>" } else { "<<>>" }));
+        is_long("groups", took, 3 * 300_000 / 64_000);
+        // The template: one that is long, and one that is used often.
+        let template = h.binary(&b"\\1x".repeat(200_000));
+        let list = h.tuple(&[a("return"), a("list")]);
+        let options = h.list(&[list]);
+        let (took, told) = turns_of(h, replace, &[word, named, template, options]);
+        let told = told.unwrap();
+        assert_eq!(told.list_iter().count(), 200_000);
+        assert!(told.list_iter().all(|own| own == Eterm::small(i64::from(b'x'))));
+        is_long("template", took, 1_000_000 / 64_000);
+        let template = h.binary(&vec![b'y'; 1 << 20]);
+        let (subject, options) = (h.binary(&[b'b'; 40]), h.list(&[a("global")]));
+        let (took, told) = turns_of(h, replace, &[subject, word, template, options]);
+        assert_eq!(crate::binary::byte_size(told.unwrap()), 40 << 20);
+        is_long("output", took, 10);
+        // What is empty at the end is looked at, and left out.
+        let subject = h.binary(&vec![b'b'; 300_000]);
+        let options = h.list(&[a("trim")]);
+        let (took, told) = turns_of(h, split, &[subject, word, options]);
+        assert_eq!(told, Some(Eterm::NIL));
+        is_long("parts", took, 300_000 / 16_000);
+        // A sum over what was exported, wherever it begins.
+        let options = h.list(&[a("export")]);
+        let exported = turns_of(h, compile, &[word, options]).1.unwrap().tuple_elems()[1];
+        let own = exported.tuple_elems();
+        let encoded = h.binary(&vec![7; 20 << 20]);
+        let mut header = crate::binary::to_bytes(own[1]);
+        header[8..12].copy_from_slice(&crate::bif_apps::crc32_update(0, bytes_of(&encoded)).to_be_bytes());
+        let header = h.binary(&header);
+        let exported = h.tuple(&[own[0], header, own[2], own[3], encoded]);
+        let (took, told) = turns_of(h, import, &[exported]);
+        is_long("sum", took, 5);
+        let told = turns_of(h, run, &[word, told.unwrap()]).1;
+        assert_eq!(told.unwrap().to_string(), "{match,[{0,1}]}");
+    });
+}
+
+/// Options can be repeated without end: each is counted, in every builtin that takes them, and so is what
+/// a `capture` asks for.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn long_lists_of_options_take_turns() {
+    const MANY: usize = 400_000;
+    crate::scope::testing::owner(|h| {
+        let (b, x) = (h.binary(b"b"), h.binary(b"x"));
+        let options = h.list(&vec![a("caseless"); MANY]);
+        let same = h.tuple(&[a("newline"), a("lf")]);
+        let tuples = h.list(&vec![same; MANY]);
+        let groups = h.list(&vec![Eterm::small(0); MANY]);
+        let capture = h.tuple(&[a("capture"), groups, a("index")]);
+        let captures = h.list(&[capture]);
+        type Call<'a> = (&'a str, fn(&mut Process, &[Eterm]) -> BifResult, Vec<Eterm>);
+        let calls: [Call; 6] = [
+            ("compile", compile, vec![b, options]),
+            ("run", run, vec![b, b, options]),
+            ("split", split, vec![b, b, options]),
+            ("replace", replace, vec![b, b, x, options]),
+            ("tuples", run, vec![b, b, tuples]),
+            ("capture", run, vec![b, b, captures]),
+        ];
+        for (name, f, args) in calls {
+            let (took, told) = turns_of(h, f, &args);
+            assert!(took >= MANY / 64_000, "{name}: {took} turns");
+            let told = told.unwrap_or_else(|| panic!("{name} fails"));
+            match name {
+                "compile" => assert_eq!(told.tuple_elems()[0], a("ok")),
+                "split" => assert_eq!(told.to_string(), "[<<>>,<<>>]"),
+                "replace" => assert_eq!(told.to_string(), "<<\"x\">>"),
+                "capture" => assert_eq!(told.tuple_elems()[1].list_iter().count(), MANY),
+                _ => assert_eq!(told.to_string(), "{match,[{0,1}]}"),
+            }
+        }
+    });
+}
+
+/// Reads a subject in turns of `reds`: how many they are, what they are charged, and the text there is.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_in_turns(h: &mut crate::process::Proc, subject: Eterm, unicode: bool, reds: i64) -> (i64, i64, Option<Vec<u8>>) {
+    let mut input = Input::new(subject, unicode).expect("a list or a binary");
+    let (mut turns, mut charged) = (0, 0);
+    loop {
+        turns += 1;
+        h.process().ctx.reds_left = reds;
+        let answer = input.go_on(h.process());
+        let took = reds - h.process().ctx.reds_left;
+        assert!(took <= reds + 65, "{took} of {reds} in a turn");
+        charged += took;
+        match answer {
+            Ok(false) => assert!(took >= reds, "{took} of {reds} in a turn that ends early"),
+            Ok(true) => return (turns, charged, Some(crate::binary::to_bytes(input.text()))),
+            Err(_) => return (turns, charged, None),
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn every_element_of_a_subject_that_is_a_list_is_counted() {
+    const MANY: usize = 64_000;
+    crate::scope::testing::owner(|h| {
+        let (x, letter, empty) = (h.binary(b"x"), Eterm::small(120), h.binary(b""));
+        let one = h.list(&[letter]);
+        for (element, length) in [(letter, 1), (x, 1), (one, 1), (Eterm::NIL, 0), (empty, 0)] {
+            let subject = h.list(&vec![element; MANY]);
+            for unicode in [false, true] {
+                let (turns, charged, text) = read_in_turns(h, subject, unicode, 100);
+                assert_eq!(text, Some(vec![b'x'; length * MANY]), "{element}");
+                let least = (MANY / ELEMS_PER_RED) as i64;
+                assert!(charged >= least && turns >= least / 165, "{element}: {charged} in {turns} turns");
+            }
+        }
+        // Lists in lists, each the first element of the one around it.
+        let deep = (0..MANY).fold(Eterm::NIL, |inner, _| h.list(&[inner, letter]));
+        let (turns, charged, text) = read_in_turns(h, deep, true, 100);
+        assert_eq!(text, Some(vec![b'x'; MANY]));
+        assert!(charged >= 2 * (MANY / ELEMS_PER_RED) as i64 && turns > 40, "{charged} in {turns} turns");
+    });
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_large_binary_in_a_subject_that_is_a_list_takes_turns() {
+    crate::scope::testing::owner(|h| {
+        // Characters of three bytes: a part can end inside one.
+        let text = "\u{4e2d}".repeat(3 << 20);
+        let whole = h.binary(text.as_bytes());
+        // One that does not begin at a byte.
+        let shifted: Vec<u8> = (0..=text.len())
+            .map(|i| (if i == 0 { 0 } else { text.as_bytes()[i - 1] << 7 }) | text.as_bytes().get(i).map_or(0, |b| b >> 1))
+            .collect();
+        let shifted = h.binary(&shifted);
+        let shifted = heap::make_sub_binary(h.process(), shifted, 1, text.len() as u64 * 8);
+        for (element, unicode) in [(whole, false), (whole, true), (shifted, true)] {
+            let subject = h.list(&[element]);
+            let (turns, charged, told) = read_in_turns(h, subject, unicode, 100);
+            assert!(told.as_deref() == Some(text.as_bytes()));
+            let least = (text.len() / bulk::COPY_BYTES_PER_RED) as i64;
+            assert!(charged >= least && turns >= least / 165, "{charged} in {turns} turns");
+        }
+    });
+}
+
+/// A character can go on in the next binary, wherever that is, and in nothing else.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn a_character_goes_on_in_the_next_binary() {
+    crate::scope::testing::owner(|h| {
+        let text = "a\u{e9}\u{4e2d}\u{1f600}z".as_bytes();
+        for (i, j) in (0..=text.len()).flat_map(|i| (i..=text.len()).map(move |j| (i, j))) {
+            let [first, second, third] = [&text[..i], &text[i..j], &text[j..]].map(|part| h.binary(part));
+            let inner = h.list(&[second]);
+            let outer = h.cons(inner, third);
+            let subject = h.list(&[first, Eterm::NIL, outer]);
+            assert_eq!(read_in_turns(h, subject, true, 1).2.as_deref(), Some(text), "{i} {j}");
+            let subject = h.list(&[first, Eterm::small(120), second, third]);
+            let whole = std::str::from_utf8(&text[..i]).is_ok();
+            assert_eq!(read_in_turns(h, subject, true, 1).2.is_some(), whole, "{i} {j}");
+        }
+        for (element, unicode) in [(0x100, false), (-1, false), (0xD800, true), (0x11_0000, true)] {
+            let subject = h.list(&[Eterm::small(97), Eterm::small(element)]);
+            assert_eq!(read_in_turns(h, subject, unicode, 1).2, None, "{element}");
+        }
+    });
+}
+
+/// What OTP 29.1.2 can compile can be compiled here, at the most of it that it can; more can, too.
+#[test]
+fn what_otp_has_room_for_there_is_room_for() {
+    let names = |n: usize| "(?<n>)".repeat(n);
+    for (src, flags, subject) in [
+        ("a".repeat(32_764), Flags::default(), "a".repeat(32_764)),
+        ("[^a]".repeat(32_764), Flags::default(), "b".repeat(32_764)),
+        ("[ab]".repeat(1_985), Flags::default(), "ab".repeat(993)[..1_985].to_string()),
+        ("a?".repeat(32_764), Flags::default(), "aa".to_string()),
+        ("a|".repeat(13_105), Flags::default(), "a".to_string()),
+        ("(a)".repeat(6_552), Flags::default(), "a".repeat(6_552)),
+        ("()".repeat(8_191), Flags::default(), String::new()),
+        (names(8_191), Flags { dupnames: true, ..Flags::default() }, String::new()),
+        ("(?:a|b)".repeat(5_040), Flags::default(), "b".repeat(5_040)),
+        (r"\w".repeat(65_529), Flags::default(), "a".repeat(65_529)),
+        (r"\b".repeat(65_529) + "a", Flags::default(), "a".to_string()),
+        (r"\R".repeat(65_529), Flags::default(), "\n".repeat(65_529)),
+        (r"\pL".repeat(21_843), Flags { unicode: true, ..Flags::default() }, "é".repeat(21_843)),
+        ("a{1000}?".repeat(16) + "a", Flags::default(), "a".repeat(16_001)),
+        (r"\R{1000}".repeat(16) + "a", Flags::default(), "\n".repeat(16_000) + "a"),
+        ("a{65535}".to_string(), Flags::default(), "a".repeat(65_535)),
+        (r"(a)\1{1000}".repeat(3), Flags::default(), "a".repeat(3_003)),
+        (r"(a)".to_string() + &r"(?<=\1)".repeat(10_000), Flags::default(), "a".to_string()),
+    ] {
+        // From one place: from each, a test takes too long.
+        let flags = Flags { anchored: true, ..flags };
+        let c = compile_src(src.as_bytes(), flags).unwrap_or_else(|e| panic!("{src:.10}: {e:?}"));
+        let whole = next_match(&c, subject.as_bytes(), 0).unwrap_or_else(|| panic!("{src:.10} does not match"))[0];
+        assert_eq!(whole, Some((0, subject.len())), "{src:.10}");
+    }
+    for src in ["a{1000}".repeat(16_382), r"\R{1000}".repeat(16_382), r"(a)".to_string() + &r"\1{1000}".repeat(1_000)] {
+        assert!(compile_src(src.as_bytes(), Flags::default()).is_ok(), "{src:.10}");
+    }
+    // How often OTP has these repeated, exactly and at most.
+    for (body, exactly, at_most) in [
+        ("a", 8_191, 4_369),
+        ("ab", 6_552, 3_855),
+        (r"\w", 9_361, 4_681),
+        (r"\w\w", 8_191, 4_369),
+        (r"\w?", 8_191, 4_369),
+        (r"\w?\w?\w?\w?\w?\w?\w?\w?", 2_978, 2_259),
+        (r"(?:\w?\w?\w?\w?\w?\w?\w?\w?){100}", 29, 29),
+        (r"(?:\w\w\w\w\w\w\w\w){10}", 448, 428),
+        (r"\w+", 8_191, 4_369),
+        (r"\w+\w+\w+\w+", 4_680, 3_120),
+        ("|", 7_281, 4_095),
+        ("|||||||", 2_427, 1_927),
+        ("a{1000}", 6_552, 3_855),
+        (r"\w{0,1000}", 6_552, 3_855),
+        (r"\w{0,1000}\w{0,1000}\w{0,1000}", 3_640, 2_621),
+        ("(a)", 4_095, 2_849),
+        (r"\b\b\b\b\b\b\b\b", 4_680, 3_120),
+    ] {
+        for src in [format!("(?:{body}){{{exactly}}}"), format!("(?:{body}){{0,{at_most}}}")] {
+            let made = compile_src(src.as_bytes(), Flags::default());
+            assert!(made.is_ok(), "{src}: {:?}", made.err());
+        }
+    }
+    for (src, offset) in [("()".repeat(8_192), None), ("(?<".to_string() + &"n".repeat(129) + ">)", Some(132))] {
+        let error = compile_src(src.as_bytes(), Flags::default()).err().expect("OTP refuses it");
+        assert!(offset.is_none_or(|offset| offset == error.1), "{src:.10}: {error:?}");
+    }
+}
+
+/// Groups of one name, as OTP 29.1.2 tells them, and what else the options say of them.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn groups_are_told_by_their_names() {
+    crate::scope::testing::owner(|h| {
+        let mut told = |f: fn(&mut Process, &[Eterm]) -> BifResult, subject: &str, pattern: &str, options: &str| {
+            // The options as a term: `[...]` of what stands here for one.
+            let capture = |h: &mut crate::process::Proc, of: &str, ty: &str| {
+                let items: Vec<_> = of.split(',').filter(|own| !own.is_empty()).map(|own| own.parse().map_or_else(|_| h.binary(own.as_bytes()), Eterm::small)).collect();
+                let items = h.list(&items);
+                h.tuple(&[a("capture"), items, a(ty)])
+            };
+            let options: Vec<_> = options.split_whitespace().map(|own| match own.split_once(':') {
+                Some((name @ ("newline" | "return"), kind)) => h.tuple(&[a(name), a(kind)]),
+                Some((ty, of)) => capture(h, of, ty),
+                None => a(own),
+            }).collect();
+            let args = [h.binary(subject.as_bytes()), h.binary(pattern.as_bytes()), h.list(&options)];
+            turns_of(h, f, &args).1.map_or("error".to_string(), |told| told.to_string())
+        };
+        // One number for the groups in several branches, and what is after them.
+        assert_eq!(told(run, "bcd", "(?|(a)|(?<n>b)(c))(d)", "index:n,1,2,3"), "{match,[{0,1},{0,1},{1,1},{2,1}]}");
+        assert_eq!(told(run, "axz", "(?|(a)(x)|(b))(z)", "index:1,2,3"), "{match,[{0,1},{1,1},{2,1}]}");
+        // The first that is set of those with a name, wherever that is.
+        assert_eq!(told(run, "b", "(?:(?<n>a)|(?<n>b)|(?<n>c))", "dupnames binary:n"), "{match,[<<\"b\">>]}");
+        assert_eq!(told(run, "ab", "(?<n>a)(?<n>b)", "dupnames binary:n"), "{match,[<<\"a\">>]}");
+        assert_eq!(told(run, "c", "(?:(?<n>a)|(?<n>b))?c", "dupnames index:n"), "{match,[{-1,0}]}");
+        assert_eq!(told(run, "abcb", "(?:(?<n>a)|(?<n>b)|(?<m>c))", "dupnames global index:n,m"), "{match,[[{0,1},{-1,0}],[{1,1},{-1,0}],[{-1,0},{2,1}],[{3,1},{-1,0}]]}");
+        // As often as it is asked for, in that order.
+        assert_eq!(told(run, "xab", "(?<n>a)|(?<m>x)|(?<n>b)", "dupnames global binary:n,m,n,0,n"), "{match,[[<<>>,<<\"x\">>,<<>>,<<\"x\">>,<<>>],[<<\"a\">>,<<>>,<<\"a\">>,<<\"a\">>,<<\"a\">>],[<<\"b\">>,<<>>,<<\"b\">>,<<\"b\">>,<<\"b\">>]]}");
+        // Of several options the last counts, with all that is in it.
+        assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:a binary:b"), "{match,[<<\"b\">>]}");
+        assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:b binary:a"), "{match,[<<\"a\">>]}");
+        assert_eq!(told(run, "ab", "(?<a>a)(?<b>b)", "binary:a,b index:"), "match");
+        // Where OTP is mistaken: docs/OTP29_CONFORMANCE.md.
+        assert_eq!(told(run, "b", "(?J)(?<n>a)|(?<n>b)", "list:n"), "{match,[\"b\"]}");
+        assert_eq!(told(run, "ab", "(a)(b)", "global list:0 index:0,1,2"), "{match,[[{0,2},{0,1},{1,1}]]}");
+        assert_eq!(told(split, "aab", r"|aa\K", "return:list"), "[\"aa\",\"b\",[]]");
+        // `firstline`: up to the first newline, of the kind that is one, and only where a match begins.
+        for (newline, subject, expected) in [
+            ("lf", "a\nb", "nomatch"),
+            ("lf", "a\rb", "{match,[{2,1}]}"),
+            ("cr", "a\rb", "nomatch"),
+            ("cr", "a\nb", "{match,[{2,1}]}"),
+            ("crlf", "a\r\nb", "nomatch"),
+            ("crlf", "a\nb", "{match,[{2,1}]}"),
+            ("crlf", "a\rb", "{match,[{2,1}]}"),
+            ("anycrlf", "a\rb", "nomatch"),
+            ("anycrlf", "a\nb", "nomatch"),
+            ("any", "a\x0bb", "nomatch"),
+            ("anycrlf", "a\x0bb", "{match,[{2,1}]}"),
+        ] {
+            assert_eq!(told(run, subject, "b", &format!("firstline newline:{newline}")), expected, "{newline} {subject:?}");
+        }
+        assert_eq!(told(run, "a\nb", r"\nb", "firstline"), "{match,[{1,2}]}");
+        assert_eq!(told(run, "a\nb", r"a\n\Kb", "firstline"), "{match,[{2,1}]}");
+    });
 }

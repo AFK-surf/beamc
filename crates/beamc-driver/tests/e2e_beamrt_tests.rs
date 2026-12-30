@@ -1504,7 +1504,8 @@ fn cli_link(exe: &Path, module: &str, flags: &[&str]) {
     );
 }
 
-/// The functions of `beamrt` in the executable of one fixture, by their mangled names.
+/// What there is of `beamrt` in the executable of one fixture: its functions by their mangled names, and the
+/// families of builtins by those they are exported with.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn linked_runtime_functions(dir: &TempDir, module: &str) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt;
@@ -1522,7 +1523,8 @@ fn linked_runtime_functions(dir: &TempDir, module: &str) -> Vec<String> {
     let names: Vec<String> = table
         .lines()
         .filter_map(|line| line.split_whitespace().last())
-        .filter(|name| name.contains("6beamrt"))
+        .map(|name| if name.contains("beamrt_bif_family_") { name.trim_start_matches('_') } else { name })
+        .filter(|name| name.contains("6beamrt") || name.starts_with("beamrt_bif_family_"))
         .map(str::to_string)
         .collect();
     assert!(names.len() > 100, "{} is stripped", exe.display());
@@ -1601,14 +1603,18 @@ fn e2e_bif_families_link_only_when_the_program_can_reach_them() {
     );
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let engine = |module: &str| {
-            let mut names = linked_runtime_functions(&dir, module);
-            // All that compiles or searches goes on in steps. A scope can drop patterns without it.
-            names.retain(|name| name.contains("6beamrt2re") && name.contains("5go_on"));
-            names
-        };
-        assert!(!engine("e2e_family_re_static").is_empty());
-        assert_eq!(engine("e2e_family_none"), [""; 0]);
+        let with_re = linked_runtime_functions(&dir, "e2e_family_re_static");
+        let without = linked_runtime_functions(&dir, "e2e_family_none");
+        // Whether the builtins are linked is whether their table is, under the name the driver links it by.
+        let family = |names: &[String]| names.iter().any(|name| name == "beamrt_bif_family_re");
+        assert!(family(&with_re) && !family(&without));
+        // Nor is the engine by any other way: all of it that compiles or searches goes on in steps. (A scope
+        // can drop patterns without it.) This goes by Rust's mangled names, so it is for the platforms the
+        // executables of which are read here, Linux and macOS; elsewhere only their size and what they
+        // answer is looked at.
+        let engine = |name: &&String| name.contains("6beamrt2re") && name.contains("5go_on");
+        assert!(with_re.iter().any(|name| engine(&name)));
+        assert_eq!(without.iter().filter(engine).collect::<Vec<_>>(), [""; 0]);
     }
     let (with_ets, out) = cli_exe(&dir, "e2e_family_ets_static");
     assert_eq!(out, ["ets_ok"]);

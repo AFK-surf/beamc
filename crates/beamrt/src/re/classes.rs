@@ -235,7 +235,7 @@ impl Making {
             match one {
                 One::Char(c) => Of::Char(c),
                 One::Set(set) => Of::Set(set),
-                One::Any => unreachable!("returned"),
+                One::Any | One::Dot => unreachable!("is in no class"),
             },
             program,
         );

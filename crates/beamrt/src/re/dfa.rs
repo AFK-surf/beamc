@@ -9,7 +9,7 @@
 use super::classes::{Classes, FEED, FINAL, NEWLINE, NONE, RETURN, WORD};
 use super::pcre::Zero;
 use super::program::{How, Op, Program, Regular, Text};
-use super::search::{Groups, Rules, Want, UNSET};
+use super::search::{clear, Groups, Rules, Want, UNSET};
 use super::{arc_size, vec_size};
 use std::collections::hash_map::RandomState;
 use std::sync::Arc;
@@ -175,6 +175,8 @@ pub(super) struct Cache {
     /// Ops that the next state has.
     taken: Seen,
     key: Vec<u32>,
+    /// The ops in `key`, a bit each, to have them in order.
+    order: Vec<u64>,
     /// Ops to look at, and at which level.
     work: Vec<(u32, u32)>,
     /// How far it was when the steps were not enough: at which op of the state before, and whether
@@ -205,13 +207,16 @@ impl Place {
             Zero::Word => before(WORD) != after(WORD),
             Zero::NotWord => before(WORD) == after(WORD),
             Zero::Attempt => self.origin || !(before(RETURN) && after(FEED)),
-            Zero::Origin | Zero::NotCrLf => unreachable!("needs to backtrack"),
+            Zero::Origin => unreachable!("needs to backtrack"),
         }
     }
 }
 
 /// Takes the character after all that comes first ([`How::Lazy`]).
 const STAY: u32 = 1 << 31;
+
+/// Of the work on the way back: not an op, but where the ones that go on at one are ([`Regular::source`]).
+const SOURCE: u32 = 1;
 
 impl Cache {
     pub(super) fn new(program: &Program, regular: &Regular) -> Self {
@@ -222,6 +227,7 @@ impl Cache {
             seen: Seen::new(program.ops.len(), program.regs),
             taken: Seen::new(program.ops.len(), 0),
             key: Vec::new(),
+            order: Vec::new(),
             work: Vec::new(),
             looking: None,
             walk: Walk::default(),
@@ -235,6 +241,7 @@ impl Cache {
             + vec_size(&self.seen.marks)
             + vec_size(&self.taken.marks)
             + vec_size(&self.key)
+            + vec_size(&self.order)
             + vec_size(&self.work)
             + self.walk.size()
     }
@@ -281,7 +288,7 @@ impl Cache {
                 next |= NONEMPTY | NEVER_EMPTY;
             }
         }
-        *steps = steps.saturating_sub(1 + classes.columns() / 16);
+        *steps = steps.saturating_sub(1 + classes.columns() / 16 + self.key.len() / 8);
         if c.is_none() || self.key.len() == 1 && next & SEED == 0 {
             to |= DEAD;
         } else {
@@ -376,13 +383,20 @@ impl Cache {
             self.work.extend(from[1..].iter().map(|&pc| (pc, 0)));
             (0, false)
         });
-        while let Some((pc, _)) = self.work.pop() {
+        while let Some((mut pc, what)) = self.work.pop() {
             if *steps == 0 {
-                self.work.push((pc, 0));
+                self.work.push((pc, what));
                 self.looking = Some((0, hit));
                 return None;
             }
             *steps -= 1;
+            if what == SOURCE {
+                let (source, next) = regular.source(pc);
+                if next != 0 {
+                    self.work.push((next, SOURCE));
+                }
+                pc = source;
+            }
             if !self.seen.first(pc, 0) {
                 continue;
             }
@@ -392,7 +406,10 @@ impl Cache {
                     self.take(pc);
                 }
             }
-            self.work.extend(regular.sources(pc).iter().map(|&pc| (pc, 0)));
+            let sources = regular.sources(pc);
+            if sources != 0 {
+                self.work.push((sources, SOURCE));
+            }
             let Some(before) = pc.checked_sub(1) else { continue };
             let leads = match program.ops[before as usize] {
                 Op::One(one) => {
@@ -409,8 +426,30 @@ impl Cache {
                 self.work.push((before, 0));
             }
         }
-        self.key[1..].sort_unstable();
+        self.sort(program.ops.len());
         Some(hit)
+    }
+
+    /// Puts the ops in `key` in order. That takes no more than a look at each and, if they are many,
+    /// at the bits of all ops.
+    fn sort(&mut self, ops: usize) {
+        let own = &mut self.key[1..];
+        if own.len() <= 64 {
+            own.sort_unstable();
+            return;
+        }
+        self.order.resize(ops.div_ceil(64), 0);
+        for pc in own {
+            self.order[*pc as usize / 64] |= 1 << (*pc % 64);
+        }
+        self.key.truncate(1);
+        for (i, bits) in self.order.iter_mut().enumerate() {
+            let mut left = core::mem::take(bits);
+            while left != 0 {
+                self.key.push(i as u32 * 64 + left.trailing_zeros());
+                left &= left - 1;
+            }
+        }
     }
 
     /// As [`Cache::go_ahead`], back.
@@ -418,7 +457,7 @@ impl Cache {
     #[inline(never)]
     fn go_back(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, steps: &mut usize) -> Option<To> {
         let mut to = if self.look_back(program, regular, row, column, false, steps)? { HIT } else { 0 };
-        *steps = steps.saturating_sub(1 + regular.classes.columns() / 16);
+        *steps = steps.saturating_sub(1 + regular.classes.columns() / 16 + self.key.len() / 4);
         if self.key.len() == 1 {
             to |= DEAD;
         } else {
@@ -622,7 +661,7 @@ impl Search {
                     self.back(program, regular, text, self.origin, steps)?;
                     debug_assert_ne!(self.begin, NEVER);
                     if self.want == Want::Groups {
-                        groups.clear();
+                        clear(groups, program.groups);
                         groups.resize(program.groups, UNSET);
                         self.at = self.begin;
                         let walk = &mut self.cache.walk;
@@ -653,7 +692,7 @@ impl Search {
             }
             // Where the match ends is known, and where it begins, or that comes next.
             if self.begin != NEVER && self.want == Want::Whole {
-                groups.clear();
+                clear(groups, 1);
                 groups.push((self.begin, self.end));
                 return Some(true);
             }
@@ -900,7 +939,15 @@ impl Search {
             }
             // Without a choice that may have to be taken back this is the way.
             let from = self.at;
+            // An op here takes a part of a step.
+            let most = steps.saturating_mul(4).saturating_add(4);
+            let mut parts = most;
             while !walk.midway {
+                if parts == 0 {
+                    *steps = 0;
+                    return None;
+                }
+                parts -= 1;
                 walk.pc = match program.ops[walk.pc as usize] {
                     Op::One(_) if self.at < walk.top => {
                         self.at = text.after(self.at);
@@ -936,11 +983,9 @@ impl Search {
                     _ => break,
                 };
             }
-            if self.at != from {
-                *steps = steps.saturating_sub((self.at - from) / 4);
-                if self.at == walk.top {
-                    continue;
-                }
+            *steps = steps.saturating_sub((most - parts) / 4);
+            if self.at != from && self.at == walk.top {
+                continue;
             }
             let row = walk.rows[walk.top - self.at];
             let leads = |pc: u32| leads(back.key(row), pc);

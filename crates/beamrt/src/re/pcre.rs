@@ -7,10 +7,11 @@
 //! What is not implemented (`\X`, callouts, `(*THEN)`, `(*MARK)`, recursion conditions, ...) is
 //! rejected with a compile error: a pattern either matches like PCRE or does not compile.
 //!
-//! [`Parser::go_on`] stops wherever it is asked to between two items of the pattern.
+//! [`Parser::go_on`] stops wherever it is asked to between two characters of the pattern, or parts of
+//! a set.
 
-use super::chars::{self, Ranges, SharedRanges, LAST, LAST_BYTE};
-use std::collections::{HashMap, HashSet};
+use super::chars::{self, Gathered, Ranges, Set, SharedRanges, LAST, LAST_BYTE};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Compile-time options that change how the pattern is parsed or emitted.
@@ -91,8 +92,6 @@ pub enum Zero {
     NotWord,
     /// The search began here.
     Origin,
-    /// No newline of two characters begins here.
-    NotCrLf,
     /// A search that goes on from place to place tries here: not within a newline.
     Attempt,
 }
@@ -100,30 +99,43 @@ pub enum Zero {
 /// The place of a node among [`Parsed::nodes`].
 pub type Id = u32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// No node, or no group: what comes after the last.
+pub const END: u32 = u32::MAX;
+
+/// What a pattern names: a group, or all those with a name, by the place in [`Names::groups`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Group(u32),
+    Groups(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cond {
-    /// One of the groups has been set.
-    Group(Vec<usize>),
+    /// It, or one of them, has been set.
+    Group(Named),
     /// A look-around assertion.
     Assert(Look, Id),
     /// `(?(DEFINE)...)`.
     Define,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Node {
     Empty,
     /// One character: this, one of a set, or any.
     Char(u32),
     Set(u32),
     Any,
+    /// Any, but where a newline of two characters begins.
+    Dot,
     Assert(Zero),
     /// `\K`.
     Keep,
     /// `\R`.
     LineBreak,
-    Seq(Vec<Id>),
-    Alt(Vec<Id>),
+    /// Its first and last: each has the next in [`Parsed::next`].
+    Seq(Id, Id),
+    Alt(Id),
     /// Capturing group with its number.
     Capture(usize, Id),
     Atomic(Id),
@@ -135,9 +147,9 @@ pub enum Node {
         kind: RepeatKind,
     },
     /// The first of the groups that is set.
-    Backref { groups: Vec<usize>, caseless: bool },
+    Backref { to: Named, caseless: bool },
     /// Subroutine call / recursion (`(?R)` is group 0).
-    Call(usize),
+    Call(Named),
     Conditional { cond: Cond, yes: Id, no: Id },
     /// Never matches.
     Fail,
@@ -151,28 +163,68 @@ pub struct Extent {
     pub max: u32,
     /// Whether there are groups in it.
     pub captures: bool,
+    /// Whether something in it depends on what a group is, or has matched.
+    pub refers: bool,
 }
 
 pub const UNLIMITED: u32 = u32::MAX;
 
+/// The names of groups. There is one of each list, which all that names the groups refers to.
+#[derive(Default)]
+pub struct Names {
+    /// Where the groups of each are among `groups`.
+    pub by_name: BTreeMap<Vec<u8>, u32>,
+    /// In the order they were given the name: the first that is set is the one that is meant.
+    pub groups: Vec<Vec<u32>>,
+}
+
+impl Names {
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+
+    pub fn find(&self, name: &[u8]) -> Option<Named> {
+        self.by_name.get(name).map(|&at| self.named(at))
+    }
+
+    /// Bytes they take.
+    pub fn size(&self) -> usize {
+        let names: usize = self.by_name.keys().map(|name| name.capacity() + size_of::<(Vec<u8>, u32)>()).sum();
+        let groups: usize = self.groups.iter().map(super::vec_size).sum();
+        names + groups + super::vec_size(&self.groups)
+    }
+
+    /// Those with the name at `at`.
+    pub fn named(&self, at: u32) -> Named {
+        match self.groups[at as usize][..] {
+            [one] => Named::Group(one),
+            _ => Named::Groups(at),
+        }
+    }
+}
+
 /// The tree and the group numbers.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Parsed {
     pub nodes: Vec<Node>,
+    /// The one after each in what it is part of, or [`END`].
+    pub next: Vec<Id>,
     pub extents: Vec<Extent>,
-    pub sets: Vec<SharedRanges>,
+    pub sets: Vec<Set>,
     pub root: Id,
     /// Highest group number.
     pub groups: usize,
-    /// `(name, number)` in definition order (duplicates allowed with `dupnames`).
-    pub names: Vec<(String, usize)>,
+    /// The first group with each number, or [`END`].
+    pub captures: Vec<Id>,
+    pub names: Arc<Names>,
+    pub src: Vec<u8>,
     pub opts: Options,
     /// A search has to backtrack: there is look-around, a back reference or the like.
     pub backtracks: bool,
     /// Groups are called.
     pub calls: bool,
-    /// There are conditions, or back references.
-    pub refers: bool,
+    /// Groups in several branches have the same numbers, whether or not there are any: `(?|...)`.
+    pub resets: bool,
     /// A newline character is written in it.
     pub newline: bool,
     /// Characters that [`Zero::Word`] tells from others.
@@ -190,6 +242,16 @@ const MAX_DEPTH: usize = 250;
 pub const MAX_SOURCE: usize = 1 << 18;
 /// Ranges the sets of a pattern may have: a few letters can stand for many.
 const MAX_RANGES: usize = 1 << 17;
+/// Ranges of one set. PCRE2 has no room for as many that are written.
+const MAX_SET: usize = 1 << 15;
+/// Groups: PCRE2 needs eight bytes for one, and has 65535.
+const MAX_GROUPS: usize = 8191;
+/// Characters of a name.
+const LONGEST_NAME: usize = 128;
+/// Digits of a number, or letters of what might be the name of a class: they are looked through at once.
+const LONGEST: usize = 1024;
+/// Characters, or ranges, that are looked at in a step.
+const PART: usize = 64;
 pub const TOO_LARGE: &str = "regular expression is too large";
 
 #[derive(Clone, Copy)]
@@ -204,14 +266,41 @@ struct Scope {
     dupnames: bool,
 }
 
+/// Nodes one after the other.
+#[derive(Clone, Copy)]
+struct List {
+    first: Id,
+    last: Id,
+}
+
+impl List {
+    const NONE: Self = Self { first: END, last: END };
+}
+
+/// Nothing, which every sequence begins with.
+const NOTHING: Extent = Extent { min: 0, max: 0, captures: false, refers: false };
+
 /// A group that is open, or the whole pattern.
 struct Level {
     kind: Opened,
     start: usize,
     /// The options that hold again after it.
     saved: Scope,
-    alternatives: Vec<Id>,
-    items: Vec<Id>,
+    alternatives: List,
+    /// What one or the other of them matches.
+    either: Extent,
+    /// Each of them is one character.
+    single: bool,
+    /// Of the one that is being read, and what they match.
+    items: List,
+    all: Extent,
+}
+
+impl Level {
+    fn new(kind: Opened, start: usize, saved: Scope) -> Self {
+        let either = Extent { min: UNLIMITED, ..NOTHING };
+        Self { kind, start, saved, alternatives: List::NONE, either, single: true, items: List::NONE, all: NOTHING }
+    }
 }
 
 enum Opened {
@@ -226,32 +315,75 @@ enum Opened {
     Branches(Cond),
 }
 
-/// Groups by name or number, looked up when all are known.
-enum Target {
-    Num(usize),
-    Name(String),
+impl Opened {
+    fn is_behind(&self) -> bool {
+        matches!(self, Self::Look(Look::Behind | Look::NegBehind) | Self::Condition(Look::Behind | Look::NegBehind))
+    }
+}
+
+/// What was begun and is gone on with before anything else.
+enum Doing {
+    /// The next item.
+    Item,
+    /// What comes after an item: how often it is there,
+    Repeat(Id),
+    /// ... and that is said once.
+    Repeated(Id),
+    Class(Box<Class>),
+    /// Alternatives of one character each are one: this and those after it, from a range on.
+    Merge { next: Id, from: usize, all: Gathered },
+    /// The pattern has been read, and the references to groups up to this one are resolved.
+    Ended(usize),
+}
+
+/// A comment: to the end of the line, or `(?#` and where that is.
+enum Comment {
+    Line,
+    Closed(usize),
+}
+
+/// A class that is being read.
+struct Class {
+    start: usize,
+    negated: bool,
+    first: bool,
+    quoted: bool,
+    /// The characters whose case may not matter.
+    letters: Gathered,
+    /// Sets that were added, and where those are.
+    sets: Gathered,
+    added: HashSet<usize>,
 }
 
 pub struct Parser {
-    src: Vec<u32>,
-    /// Byte offset in the original source of each code point (for error offsets).
-    offsets: Vec<usize>,
+    /// How much of `src` is known to be UTF-8, where it has to be.
+    checked: usize,
+    src: Vec<u8>,
     pos: usize,
     opts: Options,
     scope: Scope,
     next_group: usize,
     max_group: usize,
-    /// The groups of each name, in the order of `parsed.names`.
-    named: HashMap<String, Vec<usize>>,
+    /// The groups of each name. A name that was only referred to so far has none.
+    names: Names,
+    /// For each name, how many had been given when it was first; for each group, that and its first
+    /// name, or [`END`].
+    first_given: Vec<u32>,
+    name_of: Vec<(u32, u32)>,
+    /// What other names groups have, and how many names were given.
+    also: HashSet<(u32, u32)>,
+    given: u32,
     /// Groups opened so far, for relative references.
     opened: usize,
     levels: Vec<Level>,
+    doing: Doing,
+    comment: Option<Comment>,
     /// Within `\Q...\E`.
     quoted: bool,
     /// Relative references forward, and where they are.
     pending_forward: Vec<(usize, usize)>,
     /// The nodes that refer to groups.
-    references: Vec<(Id, Target)>,
+    references: Vec<Id>,
     parsed: Parsed,
     /// Sets that were made before.
     known_sets: HashMap<SharedRanges, u32>,
@@ -268,12 +400,6 @@ pub struct Parser {
 enum Escaped {
     Char(u32),
     Chars(SharedRanges),
-}
-
-fn starts(src: &[u32], pos: usize, lit: &str) -> bool {
-    (pos..)
-        .zip(lit.chars())
-        .all(|(i, c)| src.get(i) == Some(&(c as u32)))
 }
 
 fn is_word(c: u32) -> bool {
@@ -315,38 +441,30 @@ impl Options {
 
 impl Parser {
     /// Of `src`, UTF-8 with `unicode`, else latin-1 bytes.
-    pub fn new(src: &[u8], mut opts: Options) -> Result<Self, Error> {
+    pub fn new(src: Vec<u8>, mut opts: Options) -> Result<Self, Error> {
         if src.len() > MAX_SOURCE {
             return err(TOO_LARGE, MAX_SOURCE);
         }
-        let (mut cps, mut offsets) = decode(src, opts.unicode)?;
         // Leading option-setting verbs: (*UTF), (*CR), (*LIMIT_MATCH=n), ...
         let mut pos = 0;
-        while starts(&cps, pos, "(*") {
+        while src[pos..].starts_with(b"(*") {
             // The longest has a number of ten digits.
-            let Some(len) = cps[pos..].iter().take(40).position(|&c| c == ')' as u32) else {
+            let Some(len) = src[pos..].iter().take(40).position(|&c| c == b')') else {
                 break;
             };
-            let name: String = cps[pos + 2..pos + len].iter().filter_map(|&c| char::from_u32(c)).collect();
-            match name.as_str() {
-                "UTF" | "UTF8" => {
-                    if !opts.unicode {
-                        // All before are ASCII.
-                        opts.unicode = true;
-                        (cps, offsets) = decode(src, true)?;
-                    }
-                }
-                "UCP" => opts.ucp = true,
-                "CR" => opts.newline = Newline::Cr,
-                "LF" => opts.newline = Newline::Lf,
-                "CRLF" => opts.newline = Newline::CrLf,
-                "ANYCRLF" => opts.newline = Newline::AnyCrLf,
-                "ANY" => opts.newline = Newline::Any,
-                "NUL" => opts.newline = Newline::Nul,
-                "BSR_ANYCRLF" => opts.bsr_anycrlf = true,
-                "BSR_UNICODE" => opts.bsr_anycrlf = false,
-                "NO_START_OPT" | "NO_AUTO_POSSESS" | "NO_DOTSTAR_ANCHOR" | "NO_JIT" | "NOTEMPTY" | "NOTEMPTY_ATSTART" => {}
-                n if ["LIMIT_MATCH=", "LIMIT_RECURSION=", "LIMIT_DEPTH=", "LIMIT_HEAP="].iter().any(|limit| n.starts_with(limit)) => {}
+            match &src[pos + 2..pos + len] {
+                b"UTF" | b"UTF8" => opts.unicode = true,
+                b"UCP" => opts.ucp = true,
+                b"CR" => opts.newline = Newline::Cr,
+                b"LF" => opts.newline = Newline::Lf,
+                b"CRLF" => opts.newline = Newline::CrLf,
+                b"ANYCRLF" => opts.newline = Newline::AnyCrLf,
+                b"ANY" => opts.newline = Newline::Any,
+                b"NUL" => opts.newline = Newline::Nul,
+                b"BSR_ANYCRLF" => opts.bsr_anycrlf = true,
+                b"BSR_UNICODE" => opts.bsr_anycrlf = false,
+                b"NO_START_OPT" | b"NO_AUTO_POSSESS" | b"NO_DOTSTAR_ANCHOR" | b"NO_JIT" | b"NOTEMPTY" | b"NOTEMPTY_ATSTART" => {}
+                n if [&b"LIMIT_MATCH="[..], b"LIMIT_RECURSION=", b"LIMIT_DEPTH=", b"LIMIT_HEAP="].iter().any(|limit| n.starts_with(limit)) => {}
                 _ => break,
             }
             pos += len + 1;
@@ -362,16 +480,22 @@ impl Parser {
             dupnames: opts.dupnames,
         };
         Ok(Self {
-            src: cps,
-            offsets,
+            checked: if opts.unicode { 0 } else { src.len() },
+            src,
             pos,
             opts,
             scope,
             next_group: 1,
             max_group: 0,
-            named: HashMap::new(),
+            names: Names::default(),
+            first_given: Vec::new(),
+            name_of: vec![(0, END)],
+            also: HashSet::new(),
+            given: 0,
             opened: 0,
-            levels: vec![Level { kind: Opened::Plain, start: pos, saved: scope, alternatives: Vec::new(), items: Vec::new() }],
+            levels: vec![Level::new(Opened::Plain, pos, scope)],
+            doing: Doing::Item,
+            comment: None,
             quoted: false,
             pending_forward: Vec::new(),
             references: Vec::new(),
@@ -391,65 +515,105 @@ impl Parser {
                 return None;
             }
             let (before, work) = (self.pos, self.work);
-            let done = self.step();
+            let done = if self.checked < self.src.len() { self.check() } else { self.step() };
             *steps = steps.saturating_sub(1 + (self.pos - before) + (self.work - work));
             match done {
                 Ok(false) => {}
-                Ok(true) => return Some(self.finish()),
+                Ok(true) => return Some(Ok(self.finish())),
                 Err(e) => return Some(Err(e)),
             }
         }
     }
 
-    fn finish(&mut self) -> Result<Parsed, Error> {
-        if let Some(&(_, at)) = self.pending_forward.iter().find(|(num, _)| *num > self.max_group) {
-            return err("reference to non-existent subpattern", at);
-        }
-        let missing = || err("reference to non-existent subpattern", 0);
-        for (id, target) in core::mem::take(&mut self.references) {
-            let found = match target {
-                Target::Num(n) if n <= self.max_group => vec![n],
-                Target::Num(_) => return missing(),
-                Target::Name(name) => match self.named.get(&name) {
-                    Some(groups) => groups.clone(),
-                    None => return missing(),
-                },
-            };
-            match &mut self.parsed.nodes[id as usize] {
-                Node::Call(group) => *group = found[0],
-                Node::Backref { groups, .. } | Node::Conditional { cond: Cond::Group(groups), .. } => *groups = found,
-                _ => unreachable!("refers to no group"),
-            }
-        }
-        let mut parsed = core::mem::take(&mut self.parsed);
-        parsed.groups = self.max_group;
-        Ok(parsed)
+    /// Whether the source is UTF-8, a part at a time.
+    fn check(&mut self) -> Result<bool, Error> {
+        let rest = &self.src[self.checked..];
+        let part = &rest[..rest.len().min(16 * PART)];
+        self.checked += match std::str::from_utf8(part) {
+            Ok(_) => part.len(),
+            // A character that goes on after the part.
+            Err(e) if e.error_len().is_none() && part.len() < rest.len() => e.valid_up_to(),
+            Err(e) => return err("UTF-8 error: illegal byte sequence", self.checked + e.valid_up_to()),
+        };
+        self.work += PART;
+        Ok(false)
     }
 
-    fn off(&self, i: usize) -> usize {
-        self.offsets
-            .get(i)
-            .copied()
-            .unwrap_or_else(|| self.offsets.last().map_or(0, |o| o + 1))
+    /// Resolves a reference; whether that was all.
+    fn resolve(&mut self, at: usize) -> Result<bool, Error> {
+        if let Some(&(num, offset)) = self.pending_forward.get(at) {
+            if num > self.max_group {
+                return err("reference to non-existent subpattern", offset);
+            }
+            return Ok(false);
+        }
+        let Some(&id) = self.references.get(at - self.pending_forward.len()) else {
+            return Ok(true);
+        };
+        let (names, max) = (&self.names, self.max_group);
+        let (Node::Call(to) | Node::Backref { to, .. } | Node::Conditional { cond: Cond::Group(to), .. }) = &mut self.parsed.nodes[id as usize] else {
+            unreachable!("refers to no group");
+        };
+        match *to {
+            Named::Group(group) if group as usize <= max => {}
+            Named::Groups(name) if !names.groups[name as usize].is_empty() => *to = names.named(name),
+            _ => return err("reference to non-existent subpattern", 0),
+        }
+        Ok(false)
     }
+
+    fn finish(&mut self) -> Parsed {
+        let mut parsed = core::mem::take(&mut self.parsed);
+        parsed.groups = self.max_group;
+        parsed.names = Arc::new(core::mem::take(&mut self.names));
+        parsed.src = core::mem::take(&mut self.src);
+        parsed
+    }
+
     fn peek(&self) -> Option<u32> {
-        self.src.get(self.pos).copied()
+        self.at(self.pos)
     }
+    /// The character at `i`, where one begins.
     fn at(&self, i: usize) -> Option<u32> {
-        self.src.get(i).copied()
+        let &first = self.src.get(i)?;
+        Some(if first < 0x80 || !self.opts.unicode { u32::from(first) } else { chars::wide(&self.src, i).0 })
+    }
+    /// Goes over a character, which it returns.
+    fn bump(&mut self) -> Option<u32> {
+        let &first = self.src.get(self.pos)?;
+        if first < 0x80 || !self.opts.unicode {
+            self.pos += 1;
+            return Some(u32::from(first));
+        }
+        let (c, length) = chars::wide(&self.src, self.pos);
+        self.pos += length;
+        Some(c)
     }
     fn is(&self, c: char) -> bool {
-        self.peek() == Some(c as u32)
+        self.src.get(self.pos).is_some_and(|&own| u32::from(own) == c as u32)
     }
     fn starts(&self, lit: &str) -> bool {
-        starts(&self.src, self.pos, lit)
+        self.src[self.pos..].starts_with(lit.as_bytes())
     }
     fn eat(&mut self, lit: &str) -> bool {
         let there = self.starts(lit);
         if there {
-            self.pos += lit.chars().count();
+            self.pos += lit.len();
         }
         there
+    }
+
+    /// The number that `radix` digits from `i` on are, and where they end; `None` where there are none.
+    fn number(&self, mut i: usize, radix: u32) -> Result<Option<(u32, usize)>, Error> {
+        let (start, mut v) = (i, 0u64);
+        while let Some(d) = self.src.get(i).and_then(|&c| char::from(c).to_digit(radix)) {
+            v = (v * u64::from(radix) + u64::from(d)).min(u64::from(u32::MAX));
+            i += 1;
+            if i - start > LONGEST {
+                return err(TOO_LARGE, start);
+            }
+        }
+        Ok((i > start).then_some((v as u32, i)))
     }
 
     // ---- nodes ----
@@ -459,62 +623,72 @@ impl Parser {
     }
 
     fn add(&mut self, node: Node) -> Id {
-        let exactly = |n| Extent { min: n, max: n, captures: false };
-        let any = Extent { min: 0, max: UNLIMITED, captures: false };
-        let extent = match &node {
-            Node::Empty | Node::Assert(_) | Node::Keep | Node::Fail => exactly(0),
-            Node::Char(_) | Node::Set(_) | Node::Any => exactly(1),
+        let exactly = |n| Extent { min: n, max: n, ..NOTHING };
+        let any = Extent { max: UNLIMITED, refers: true, ..NOTHING };
+        let extent = match node {
+            Node::Empty | Node::Assert(_) | Node::Keep | Node::Fail => NOTHING,
+            Node::Char(_) | Node::Set(_) | Node::Any | Node::Dot => exactly(1),
             Node::LineBreak => Extent { max: 2, ..exactly(1) },
-            Node::Seq(items) => items.iter().fold(exactly(0), |sum, &id| {
-                let own = self.extent(id);
-                Extent { min: sum.min.saturating_add(own.min), max: sum.max.saturating_add(own.max), captures: sum.captures | own.captures }
-            }),
-            Node::Alt(items) => self.either(items),
-            &Node::Capture(_, body) => Extent { captures: true, ..self.extent(body) },
-            &Node::Atomic(body) => self.extent(body),
-            &Node::Look(_, body) => Extent { captures: self.extent(body).captures, ..exactly(0) },
-            &Node::Repeat { body, min, max, .. } => {
+            Node::Seq(..) | Node::Alt(_) => unreachable!("comes with its extent"),
+            Node::Capture(_, body) => Extent { captures: true, ..self.extent(body) },
+            Node::Atomic(body) => self.extent(body),
+            Node::Look(_, body) => Extent { min: 0, max: 0, ..self.extent(body) },
+            Node::Repeat { body, min, max, .. } => {
                 let own = self.extent(body);
                 let most = max.map_or(UNLIMITED, |max| own.max.saturating_mul(max));
-                Extent { min: own.min.saturating_mul(min), max: most, captures: own.captures }
+                Extent { min: own.min.saturating_mul(min), max: most, ..own }
             }
             Node::Backref { .. } | Node::Call(_) => any,
-            &Node::Conditional { ref cond, yes, no } => {
-                let mut own = self.either(&[yes, no]);
+            Node::Conditional { cond, yes, no } => {
+                let mut own = Extent { refers: true, ..either(self.extent(yes), self.extent(no)) };
                 match cond {
                     // Its groups are there to be called.
-                    Cond::Define => own = Extent { captures: own.captures, ..exactly(0) },
-                    &Cond::Assert(_, body) => own.captures |= self.extent(body).captures,
+                    Cond::Define => (own.min, own.max) = (0, 0),
+                    Cond::Assert(_, body) => own.captures |= self.extent(body).captures,
                     Cond::Group(_) => {}
                 }
                 own
             }
         };
-        self.parsed.backtracks |= matches!(
+        self.add_with(node, extent)
+    }
+
+    fn add_with(&mut self, node: Node, extent: Extent) -> Id {
+        let parsed = &mut self.parsed;
+        parsed.backtracks |= matches!(
             node,
-            Node::Keep | Node::LineBreak | Node::Atomic(_) | Node::Look(..) | Node::Backref { .. } | Node::Call(_)
+            Node::Dot | Node::Keep | Node::LineBreak | Node::Atomic(_) | Node::Look(..) | Node::Backref { .. } | Node::Call(_)
                 | Node::Conditional { .. } | Node::Repeat { kind: RepeatKind::Possessive, .. }
-                | Node::Assert(Zero::Origin | Zero::NotCrLf)
+                | Node::Assert(Zero::Origin)
         ) || self.opts.newline == Newline::CrLf && matches!(node, Node::Assert(Zero::LineStart { .. } | Zero::LineEnd { .. }));
-        self.parsed.calls |= matches!(node, Node::Call(_));
-        self.parsed.refers |= matches!(node, Node::Conditional { .. } | Node::Backref { .. });
-        self.parsed.nodes.push(node);
-        self.parsed.extents.push(extent);
-        self.parsed.nodes.len() as Id - 1
-    }
-
-    fn either(&self, items: &[Id]) -> Extent {
-        let mut own = Extent { min: UNLIMITED, max: 0, captures: false };
-        for &id in items {
-            let item = self.extent(id);
-            own = Extent { min: own.min.min(item.min), max: own.max.max(item.max), captures: own.captures | item.captures };
+        parsed.calls |= matches!(node, Node::Call(_));
+        let id = parsed.nodes.len() as Id;
+        if let Node::Capture(group, _) = node {
+            if parsed.captures.len() <= group {
+                parsed.captures.resize(group + 1, END);
+            }
+            let first = &mut parsed.captures[group];
+            *first = id.min(*first);
         }
-        own
+        parsed.nodes.push(node);
+        parsed.next.push(END);
+        parsed.extents.push(extent);
+        id
     }
 
-    fn refer(&mut self, node: Node, target: Target) -> Id {
+    /// Puts `more` after those of `list`.
+    fn append(&mut self, list: List, more: List) -> List {
+        if list.first == END {
+            return more;
+        }
+        self.parsed.next[list.last as usize] = more.first;
+        List { first: list.first, last: more.last }
+    }
+
+    /// One that has to be resolved when all groups are known.
+    fn refer(&mut self, node: Node) -> Id {
         let id = self.add(node);
-        self.references.push((id, target));
+        self.references.push(id);
         id
     }
 
@@ -538,7 +712,7 @@ impl Parser {
         }
         self.count(ranges.len())?;
         let set = self.parsed.sets.len() as u32;
-        self.parsed.sets.push(Arc::clone(&ranges));
+        self.parsed.sets.push(Set::new(Arc::clone(&ranges)));
         self.known_sets.insert(ranges, set);
         Ok(set)
     }
@@ -546,7 +720,7 @@ impl Parser {
     /// The node of a set that has a name, looked at once.
     fn whole(&mut self, ranges: &SharedRanges) -> Result<Id, Error> {
         if let Some(&id) = self.numbered.get(&ranges.as_ptr().addr()) {
-            return Ok(self.add(self.parsed.nodes[id as usize].clone()));
+            return Ok(self.add(self.parsed.nodes[id as usize]));
         }
         let id = self.set(ranges.to_vec())?;
         self.numbered.insert(ranges.as_ptr().addr(), id);
@@ -556,7 +730,7 @@ impl Parser {
     fn count(&mut self, ranges: usize) -> Result<(), Error> {
         self.work += ranges;
         self.ranges += ranges;
-        if self.ranges > MAX_RANGES {
+        if self.ranges > MAX_RANGES || ranges > MAX_SET {
             return err(TOO_LARGE, 0);
         }
         Ok(())
@@ -593,79 +767,77 @@ impl Parser {
         self.opts.unicode || self.opts.ucp
     }
 
-    /// Those that come after another.
-    fn sequence(&mut self, mut items: Vec<Id>) -> Id {
-        match items.len() {
-            0 => self.add(Node::Empty),
-            1 => items.pop().expect("one"),
-            _ => self.add(Node::Seq(items)),
-        }
-    }
-
-    /// One or the other.
-    fn alternation(&mut self, mut items: Vec<Id>) -> Result<Id, Error> {
-        if items.len() == 1 {
-            return Ok(items.pop().expect("one"));
-        }
-        // One character each: it does not matter which is tried first.
-        let single = |id: &Id| matches!(self.parsed.nodes[*id as usize], Node::Char(_) | Node::Set(_));
-        if items.iter().all(single) {
-            let mut ranges = Ranges::new();
-            for &id in &items {
-                match self.parsed.nodes[id as usize] {
-                    Node::Char(c) => ranges.push((c, c)),
-                    Node::Set(set) => ranges.extend(&*self.parsed.sets[set as usize]),
-                    _ => unreachable!("one character"),
-                }
-                if ranges.len() > MAX_RANGES {
-                    return err(TOO_LARGE, 0);
-                }
-            }
-            self.work += ranges.len();
-            chars::tidy(&mut ranges);
-            return self.set(ranges);
-        }
-        Ok(self.add(Node::Alt(items)))
-    }
-
     // ---- groups ----
 
-    /// Reads an item, or opens or closes a group; whether that was the end.
+    /// Goes on with what it is doing; whether that was the end.
     fn step(&mut self) -> Result<bool, Error> {
-        if self.quoted {
-            self.quoted_char()?;
-            return Ok(false);
-        }
-        self.skip_trivia()?;
-        match self.peek() {
-            Some(c) if c == '|' as u32 => {
-                self.pos += 1;
-                self.next_alternative()?;
-            }
-            None => return self.close(),
-            Some(c) if c == ')' as u32 => return self.close(),
-            Some(_) => {
-                if let Some(atom) = self.atom()? {
-                    let item = self.quantifier(atom)?;
-                    self.push(item);
+        match core::mem::replace(&mut self.doing, Doing::Item) {
+            Doing::Item if self.quoted => self.quoted_char()?,
+            Doing::Item => {
+                if !self.skip_trivia()? {
+                    return Ok(false);
                 }
+                match self.src.get(self.pos) {
+                    Some(b'|') => {
+                        self.pos += 1;
+                        self.next_alternative()?;
+                    }
+                    None | Some(b')') => self.close()?,
+                    Some(_) => {
+                        if let Some(atom) = self.atom()? {
+                            self.doing = Doing::Repeat(atom);
+                        }
+                    }
+                }
+            }
+            Doing::Repeat(atom) => {
+                self.doing = if !self.skip_trivia()? {
+                    Doing::Repeat(atom)
+                } else if let Some(item) = self.quantifier(atom)? {
+                    Doing::Repeated(item)
+                } else {
+                    self.push(atom);
+                    Doing::Item
+                };
+            }
+            // A quantifier cannot itself be quantified (`a**`).
+            Doing::Repeated(item) => {
+                if !self.skip_trivia()? {
+                    self.doing = Doing::Repeated(item);
+                    return Ok(false);
+                }
+                if self.quantified()? {
+                    return err("quantifier does not follow a repeatable item", self.pos);
+                }
+                self.push(item);
+            }
+            Doing::Class(class) => {
+                self.doing = match self.class(class)? {
+                    Ok(set) => Doing::Repeat(set),
+                    Err(class) => Doing::Class(class),
+                }
+            }
+            Doing::Merge { next, from, all } => self.merge(next, from, all)?,
+            Doing::Ended(at) => {
+                self.doing = Doing::Ended(at + 1);
+                return self.resolve(at);
             }
         }
         Ok(false)
     }
 
     fn quoted_char(&mut self) -> Result<(), Error> {
-        let Some(c) = self.peek() else {
+        let Some(c) = self.bump() else {
             self.quoted = false;
             return Ok(());
         };
-        self.pos += 1;
-        let mut item = self.char(c)?;
+        let item = self.char(c)?;
         if self.eat("\\E") {
             self.quoted = false;
-            item = self.quantifier(item)?;
+            self.doing = Doing::Repeat(item);
+        } else {
+            self.push(item);
         }
-        self.push(item);
         Ok(())
     }
 
@@ -674,36 +846,51 @@ impl Parser {
     }
 
     fn push(&mut self, item: Id) {
-        match &mut self.parsed.nodes[item as usize] {
-            Node::Empty => {}
-            Node::Seq(own) => {
-                let mut own = core::mem::take(own);
-                let items = &mut self.level().items;
-                if items.is_empty() {
-                    *items = own;
-                } else {
-                    items.append(&mut own);
-                }
-            }
-            _ => self.level().items.push(item),
-        }
+        let own = match self.parsed.nodes[item as usize] {
+            Node::Empty => return,
+            Node::Seq(first, last) => List { first, last },
+            _ => List { first: item, last: item },
+        };
+        let extent = self.extent(item);
+        let items = self.level().items;
+        let items = self.append(items, own);
+        let level = self.level();
+        level.items = items;
+        level.all = Extent {
+            min: level.all.min.saturating_add(extent.min),
+            max: level.all.max.saturating_add(extent.max),
+            captures: level.all.captures | extent.captures,
+            refers: level.all.refers | extent.refers,
+        };
     }
 
     /// Opens a group; `scope` are the options within it.
     fn open(&mut self, kind: Opened, start: usize, scope: Scope) -> Result<Option<Id>, Error> {
         if self.levels.len() > MAX_DEPTH {
-            return err("parentheses are too deeply nested (stack check)", self.off(self.pos));
+            return err("parentheses are too deeply nested (stack check)", self.pos);
         }
-        self.levels.push(Level { kind, start, saved: self.scope, alternatives: Vec::new(), items: Vec::new() });
+        self.levels.push(Level::new(kind, start, self.scope));
         self.scope = scope;
         Ok(None)
     }
 
     /// Ends the alternative that is being read.
     fn end_alternative(&mut self) {
-        let items = core::mem::take(&mut self.level().items);
-        let whole = self.sequence(items);
-        self.level().alternatives.push(whole);
+        let level = self.level();
+        let (items, extent) = (level.items, level.all);
+        (level.items, level.all) = (List::NONE, NOTHING);
+        let own = match items {
+            List { first: END, .. } => self.add(Node::Empty),
+            List { first, last } if first == last => first,
+            List { first, last } => self.add_with(Node::Seq(first, last), extent),
+        };
+        let single = matches!(self.parsed.nodes[own as usize], Node::Char(_) | Node::Set(_));
+        let alternatives = self.level().alternatives;
+        let alternatives = self.append(alternatives, List { first: own, last: own });
+        let level = self.level();
+        level.alternatives = alternatives;
+        level.either = either(level.either, extent);
+        level.single &= single;
     }
 
     fn next_alternative(&mut self) -> Result<(), Error> {
@@ -717,100 +904,147 @@ impl Parser {
             }
             Opened::Branches(Cond::Define) => {
                 let start = level.start;
-                return err("DEFINE subpattern contains more than one branch", self.off(start));
+                return err("DEFINE subpattern contains more than one branch", start);
             }
-            Opened::Branches(_) if level.alternatives.len() == 2 => {
-                return err("conditional subpattern contains more than two branches", self.off(pos - 1));
+            Opened::Branches(_) if level.alternatives.first != level.alternatives.last => {
+                return err("conditional subpattern contains more than two branches", pos - 1);
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// Closes the group that is open; whether that was the whole pattern.
-    fn close(&mut self) -> Result<bool, Error> {
+    /// Ends the group that is open, or the whole pattern.
+    fn close(&mut self) -> Result<(), Error> {
         let whole = self.levels.len() == 1;
         if whole && self.pos < self.src.len() {
-            return err("unmatched closing parenthesis", self.off(self.pos));
+            return err("unmatched closing parenthesis", self.pos);
         }
         if !whole && !self.eat(")") {
-            return err("missing closing parenthesis", self.off(self.src.len()));
+            return err("missing closing parenthesis", self.src.len());
         }
         self.end_alternative();
-        let Level { kind, start, saved, mut alternatives, .. } = self.levels.pop().expect("the whole pattern");
-        if whole {
-            self.parsed.root = self.alternation(alternatives)?;
-            return Ok(true);
+        let level = self.level();
+        let List { first, last } = level.alternatives;
+        let (either, single) = (level.either, level.single);
+        let (behind, one) = (level.kind.is_behind(), first == last);
+        if one && behind && matches!(self.parsed.nodes[first as usize], Node::Alt(_)) {
+            // The alternatives of a group in it are not its own, which are of a length each.
+            let body = self.add_with(Node::Seq(first, last), either);
+            return self.leave(body);
+        }
+        if one || matches!(self.level().kind, Opened::Branches(_)) {
+            return self.leave(first);
+        }
+        if single {
+            // It does not matter which is tried first.
+            self.doing = Doing::Merge { next: first, from: 0, all: Gathered::default() };
+            return Ok(());
+        }
+        let body = self.add_with(Node::Alt(first), either);
+        self.leave(body)
+    }
+
+    /// Takes in the ranges of an alternative, a few in a step.
+    fn merge(&mut self, next: Id, from: usize, mut all: Gathered) -> Result<(), Error> {
+        if next == END {
+            let ranges = all.finish();
+            self.work += ranges.len();
+            let body = self.set(ranges)?;
+            return self.leave(body);
+        }
+        let one;
+        let ranges = match self.parsed.nodes[next as usize] {
+            Node::Char(c) => {
+                one = [(c, c)];
+                &one[..]
+            }
+            Node::Set(set) => &self.parsed.sets[set as usize].ranges,
+            _ => unreachable!("one character"),
+        };
+        let upto = ranges.len().min(from + PART);
+        ranges[from..upto].iter().for_each(|&range| all.add(range));
+        self.work += upto - from;
+        let done = upto == ranges.len();
+        if all.len() > MAX_SET {
+            return err(TOO_LARGE, 0);
+        }
+        let (next, from) = if done { (self.parsed.next[next as usize], 0) } else { (next, upto) };
+        self.doing = Doing::Merge { next, from, all };
+        Ok(())
+    }
+
+    /// Goes on after the group that is open, which has `body` in it: its first branch, for a condition.
+    fn leave(&mut self, body: Id) -> Result<(), Error> {
+        let Level { kind, start, saved, .. } = self.levels.pop().expect("the whole pattern");
+        if self.levels.is_empty() {
+            self.parsed.root = body;
+            self.doing = Doing::Ended(0);
+            return Ok(());
         }
         self.scope = saved;
         let node = match kind {
             Opened::Branches(cond) => {
-                let no = if alternatives.len() == 2 { alternatives.pop().expect("two") } else { self.add(Node::Empty) };
-                let yes = alternatives.pop().expect("one");
-                match cond {
-                    Cond::Group(_) => {
-                        let id = self.add(Node::Conditional { cond, yes, no });
-                        let (condition, _) = self.references.iter_mut().rfind(|(id, _)| *id == Id::MAX).expect("what the condition refers to");
-                        *condition = id;
-                        id
-                    }
-                    cond => self.add(Node::Conditional { cond, yes, no }),
-                }
+                let no = match self.parsed.next[body as usize] {
+                    END => self.add(Node::Empty),
+                    no => no,
+                };
+                let node = Node::Conditional { cond, yes: body, no };
+                if matches!(cond, Cond::Group(_)) { self.refer(node) } else { self.add(node) }
             }
-            kind => {
-                let body = self.alternation(alternatives)?;
-                match kind {
-                    Opened::Capture(num) => self.add(Node::Capture(num, body)),
-                    Opened::Atomic => self.add(Node::Atomic(body)),
-                    Opened::Look(look) => self.add(Node::Look(look, body)),
-                    Opened::Condition(look) => {
-                        self.open(Opened::Branches(Cond::Assert(look, body)), start, self.scope)?;
-                        return Ok(false);
-                    }
-                    Opened::Reset { high, .. } => {
-                        self.next_group = self.next_group.max(high);
-                        body
-                    }
-                    Opened::Plain | Opened::Branches(_) => body,
-                }
+            Opened::Capture(num) => self.add(Node::Capture(num, body)),
+            Opened::Atomic => self.add(Node::Atomic(body)),
+            // What is always there cannot be missing.
+            Opened::Look(Look::NegAhead) if self.parsed.nodes[body as usize] == Node::Empty => self.add(Node::Fail),
+            Opened::Look(look) => self.add(Node::Look(look, body)),
+            Opened::Condition(look) => {
+                self.open(Opened::Branches(Cond::Assert(look, body)), start, self.scope)?;
+                return Ok(());
             }
+            Opened::Reset { high, .. } => {
+                self.next_group = self.next_group.max(high);
+                body
+            }
+            Opened::Plain => body,
         };
-        let item = self.quantifier(node)?;
-        self.push(item);
-        Ok(false)
+        self.doing = Doing::Repeat(node);
+        Ok(())
     }
 
-    /// Skips whitespace and `#` comments in extended mode, `(?#...)` comments, and quotes with nothing in them.
-    fn skip_trivia(&mut self) -> Result<(), Error> {
+    /// Skips whitespace and `#` comments in extended mode, `(?#...)` comments, and quotes with nothing in
+    /// them; false when there may be more.
+    fn skip_trivia(&mut self) -> Result<bool, Error> {
+        let upto = self.pos + PART;
         loop {
-            if self.eat("\\E") || self.eat("\\Q\\E") {
-                continue;
-            }
-            if self.scope.extended {
-                while let Some(c) = self.peek() {
-                    if is_pcre_space(c) {
-                        self.pos += 1;
-                    } else if c == '#' as u32 {
-                        while let Some(c) = self.peek() {
-                            self.pos += 1;
-                            if self.is_newline_char(c) {
-                                break;
-                            }
-                        }
+            match self.comment {
+                None => {
+                    if self.eat("\\E") || self.eat("\\Q\\E") {
+                    } else if self.scope.extended && self.peek().is_some_and(is_pcre_space) {
+                        self.bump();
+                    } else if self.scope.extended && self.eat("#") {
+                        self.comment = Some(Comment::Line);
+                    } else if self.starts("(?#") {
+                        self.comment = Some(Comment::Closed(self.pos));
                     } else {
-                        break;
+                        return Ok(true);
                     }
                 }
+                Some(Comment::Line) => match self.bump() {
+                    Some(c) if !self.is_newline_char(c) => {}
+                    _ => self.comment = None,
+                },
+                Some(Comment::Closed(start)) => match self.src[self.pos..].iter().take(PART).position(|&c| c == b')') {
+                    Some(length) => {
+                        self.pos += length + 1;
+                        self.comment = None;
+                    }
+                    None if self.src.len() - self.pos <= PART => return err("missing ) at end of (?# comment", start),
+                    None => self.pos += PART,
+                },
             }
-            if self.starts("(?#") {
-                let start = self.pos;
-                match self.src[self.pos..].iter().position(|&c| c == ')' as u32) {
-                    Some(len) => self.pos += len + 1,
-                    None => return err("missing ) at end of (?# comment", self.off(start)),
-                }
-                continue;
+            if self.pos >= upto {
+                return Ok(false);
             }
-            return Ok(());
         }
     }
 
@@ -824,38 +1058,30 @@ impl Parser {
         }
     }
 
-    fn quantifier(&mut self, atom: Id) -> Result<Id, Error> {
-        self.skip_trivia()?;
+    /// Repeats `atom` as often as what follows says, if it does.
+    fn quantifier(&mut self, atom: Id) -> Result<Option<Id>, Error> {
         let at = self.pos;
-        let (min, max) = match self.peek() {
-            Some(c) if c == '*' as u32 => {
-                self.pos += 1;
-                (0, None)
-            }
-            Some(c) if c == '+' as u32 => {
-                self.pos += 1;
-                (1, None)
-            }
-            Some(c) if c == '?' as u32 => {
-                self.pos += 1;
-                (0, Some(1))
-            }
-            Some(c) if c == '{' as u32 => match self.braces(at) {
-                Some((min, max, len)) => {
-                    self.pos += len;
+        let (min, max) = match self.src.get(at) {
+            Some(b'*') => (0, None),
+            Some(b'+') => (1, None),
+            Some(b'?') => (0, Some(1)),
+            Some(b'{') => match self.braces(at)? {
+                Some((min, max, end)) => {
+                    self.pos = end - 1;
                     (min, max)
                 }
-                None => return Ok(atom),
+                None => return Ok(None),
             },
-            _ => return Ok(atom),
+            _ => return Ok(None),
         };
+        self.pos += 1;
         if let Some(max) = max {
             if min > max {
-                return err("numbers out of order in {} quantifier", self.off(at));
+                return err("numbers out of order in {} quantifier", at);
             }
         }
         if min > 65535 || max.is_some_and(|m| m > 65535) {
-            return err("number too big in {} quantifier", self.off(at));
+            return err("number too big in {} quantifier", at);
         }
         let mut kind = if self.scope.ungreedy { RepeatKind::Lazy } else { RepeatKind::Greedy };
         if self.is('?') {
@@ -865,60 +1091,62 @@ impl Parser {
             self.pos += 1;
             kind = RepeatKind::Possessive;
         }
-        // A quantifier cannot itself be quantified (`a**`).
-        self.skip_trivia()?;
-        let again = match self.peek() {
-            Some(c) if c == '*' as u32 || c == '+' as u32 || c == '?' as u32 => true,
-            Some(c) if c == '{' as u32 => self.braces(self.pos).is_some(),
-            _ => false,
-        };
-        if again {
-            return err("quantifier does not follow a repeatable item", self.off(self.pos));
-        }
         if (min, max) == (1, Some(1)) {
-            return Ok(if kind == RepeatKind::Possessive { self.add(Node::Atomic(atom)) } else { atom });
+            return Ok(Some(if kind == RepeatKind::Possessive { self.add(Node::Atomic(atom)) } else { atom }));
         }
-        Ok(self.add(Node::Repeat { body: atom, min, max, kind }))
+        Ok(Some(self.add(Node::Repeat { body: atom, min, max, kind })))
     }
 
-    /// `{n}`, `{n,}`, `{n,m}` (and PCRE2 10.43's `{,m}`) at `at`; `None` if not a quantifier
-    /// (then `{` is a literal).
-    fn braces(&self, at: usize) -> Option<(u32, Option<u32>, usize)> {
+    /// Whether a quantifier comes next.
+    fn quantified(&self) -> Result<bool, Error> {
+        Ok(match self.src.get(self.pos) {
+            Some(b'*' | b'+' | b'?') => true,
+            Some(b'{') => self.braces(self.pos)?.is_some(),
+            _ => false,
+        })
+    }
+
+    /// `{n}`, `{n,}`, `{n,m}` (and PCRE2 10.43's `{,m}`) at `at`, and where it ends; `None` if not a
+    /// quantifier (then `{` is a literal).
+    fn braces(&self, at: usize) -> Result<Option<(u32, Option<u32>, usize)>, Error> {
         let mut i = at + 1;
-        let num = |i: &mut usize| -> Option<u32> {
-            let s = *i;
-            let mut v: u64 = 0;
-            while let Some(d) = self.at(*i).and_then(|c| char::from_u32(c)?.to_digit(10)) {
-                v = (v * 10 + u64::from(d)).min(u64::from(u32::MAX));
-                *i += 1;
-            }
-            (*i > s).then_some(v as u32)
+        let num = |i: &mut usize| -> Result<Option<u32>, Error> {
+            let found = self.number(*i, 10)?;
+            Ok(found.map(|(own, end)| {
+                *i = end;
+                own
+            }))
         };
-        let min = num(&mut i);
-        if self.at(i) == Some('}' as u32) {
-            return min.map(|m| (m, Some(m), i + 1 - at));
+        let min = num(&mut i)?;
+        if self.src.get(i) == Some(&b'}') {
+            return Ok(min.map(|m| (m, Some(m), i + 1)));
         }
-        if self.at(i) != Some(',' as u32) {
-            return None;
+        if self.src.get(i) != Some(&b',') {
+            return Ok(None);
         }
         i += 1;
-        let max = num(&mut i);
-        if self.at(i) != Some('}' as u32) || (min.is_none() && max.is_none()) {
-            return None;
+        let max = num(&mut i)?;
+        if self.src.get(i) != Some(&b'}') || (min.is_none() && max.is_none()) {
+            return Ok(None);
         }
-        Some((min.unwrap_or(0), max, i + 1 - at))
+        Ok(Some((min.unwrap_or(0), max, i + 1)))
     }
 
     /// Reads what a quantifier can follow; `None` where a group opens, or options change.
     fn atom(&mut self) -> Result<Option<Id>, Error> {
         let start = self.pos;
-        let c = self.peek().expect("a character");
-        self.pos += 1;
+        let c = self.bump().expect("a character");
         let ch = char::from_u32(c).unwrap_or('\u{fffd}');
         Ok(Some(match ch {
             '(' => return self.group(start),
             '\\' => return self.escape(start),
-            '[' => self.class(start)?,
+            '[' => {
+                let negated = self.eat("^");
+                let (letters, sets) = Default::default();
+                let class = Class { start, negated, first: true, quoted: false, letters, sets, added: HashSet::new() };
+                self.doing = Doing::Class(Box::new(class));
+                return Ok(None);
+            }
             '.' if self.scope.dotall => self.add(Node::Any),
             '.' => self.not_newline()?,
             '^' => self.add(match (self.scope.multiline, self.opts.notbol) {
@@ -933,10 +1161,10 @@ impl Parser {
                 _ => Node::Assert(Zero::FinalEnd),
             }),
             '*' | '+' | '?' => {
-                return err("quantifier does not follow a repeatable item", self.off(start))
+                return err("quantifier does not follow a repeatable item", start)
             }
-            '{' if self.braces(start).is_some() => {
-                return err("quantifier does not follow a repeatable item", self.off(start))
+            '{' if self.braces(start)?.is_some() => {
+                return err("quantifier does not follow a repeatable item", start)
             }
             _ => self.char(c)?,
         }))
@@ -944,79 +1172,91 @@ impl Parser {
 
     fn not_newline(&mut self) -> Result<Id, Error> {
         if self.opts.newline == Newline::CrLf {
-            let here = self.add(Node::Assert(Zero::NotCrLf));
-            let one = self.add(Node::Any);
-            return Ok(self.add(Node::Seq(vec![here, one])));
+            return Ok(self.add(Node::Dot));
         }
         self.set(chars::others(self.opts.newlines(), self.opts.last()))
     }
 
-    fn new_group(&mut self, name: Option<String>, at: usize) -> Result<usize, Error> {
+    fn new_group(&mut self, name: Option<Vec<u8>>) -> Result<usize, Error> {
         let num = self.next_group;
-        if num > 65535 {
-            return err("too many capturing groups (maximum 65535)", self.off(at));
+        if self.opened == MAX_GROUPS {
+            return err(TOO_LARGE, self.pos);
         }
         self.next_group += 1;
         self.max_group = self.max_group.max(num);
         self.opened += 1;
-        if let Some(name) = name {
-            if name.len() > 32 {
-                return err(
-                    "subpattern name is too long (maximum 32 code units)",
-                    self.off(at),
-                );
-            }
-            let dupnames = self.scope.dupnames;
-            let groups = self.named.entry(name.clone()).or_default();
-            if !groups.is_empty() && !groups.contains(&num) && !dupnames {
-                return err(
-                    "two named subpatterns have the same name (PCRE2_DUPNAMES not set)",
-                    self.off(at),
-                );
-            }
-            if groups.last() != Some(&num) {
-                groups.push(num);
-                self.parsed.names.push((name, num));
-            }
+        self.name_of.resize(self.max_group + 1, (0, END));
+        let Some(name) = name else { return Ok(num) };
+        let name = self.name_at(name);
+        let groups = &mut self.names.groups[name as usize];
+        let (named, own) = self.name_of[num];
+        if own == name {
+            // It has it from another alternative.
+            return Ok(num);
         }
+        // As PCRE2 looks through the names given so far: one of these ends the search.
+        if own != END && (groups.is_empty() || named < self.first_given[name as usize]) {
+            return err("different names for subpatterns of the same number are not allowed", self.pos);
+        }
+        if !groups.is_empty() && !self.scope.dupnames {
+            return err("two named subpatterns have the same name (PCRE2_DUPNAMES not set)", self.pos);
+        }
+        if own == END {
+            self.name_of[num] = (self.given, name);
+        } else if !self.also.insert((num as u32, name)) {
+            return Ok(num);
+        }
+        if groups.is_empty() {
+            self.first_given[name as usize] = self.given;
+        }
+        groups.push(num as u32);
+        self.given += 1;
         Ok(num)
     }
 
-    fn name(&mut self, close: char) -> Result<String, Error> {
+    /// Where the groups of a name are, or will be.
+    fn name_at(&mut self, name: Vec<u8>) -> u32 {
+        let next = self.names.groups.len() as u32;
+        let at = *self.names.by_name.entry(name).or_insert(next);
+        if at == next {
+            self.names.groups.push(Vec::new());
+            self.first_given.push(END);
+        }
+        at
+    }
+
+    fn name(&mut self, close: char) -> Result<Vec<u8>, Error> {
         let start = self.pos;
-        let mut s = String::new();
+        let mut length = 0;
         while let Some(c) = self.peek() {
             if c == close as u32 {
                 break;
             }
-            if !is_word(c)
-                && !(self.opts.unicode && char::from_u32(c).is_some_and(char::is_alphanumeric))
-            {
-                return err(
-                    "syntax error in subpattern name (missing terminator?)",
-                    self.off(self.pos),
-                );
+            if !is_word(c) && !(self.opts.unicode && char::from_u32(c).is_some_and(char::is_alphanumeric)) {
+                return err("syntax error in subpattern name (missing terminator?)", self.pos);
             }
-            s.push(char::from_u32(c).unwrap_or('_'));
-            self.pos += 1;
+            self.bump();
+            length += 1;
+            if length > LONGEST_NAME {
+                return err("subpattern name is too long (maximum 128 code units)", self.pos);
+            }
         }
+        let name = self.src[start..self.pos].to_vec();
         if !self.is(close) {
-            return err(
-                "syntax error in subpattern name (missing terminator?)",
-                self.off(self.pos),
-            );
+            return err("syntax error in subpattern name (missing terminator?)", self.pos);
         }
         self.pos += 1;
-        if s.is_empty() {
-            return err("subpattern name expected", self.off(start));
+        match name.first() {
+            None => err("subpattern name expected", start),
+            Some(c) if c.is_ascii_digit() => err("subpattern name must start with a non-digit", start),
+            _ => Ok(name),
         }
-        if s.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-            return err(
-                "subpattern name must start with a non-digit",
-                self.off(start),
-            );
-        }
-        Ok(s)
+    }
+
+    /// The groups of the name that ends with `close`.
+    fn named(&mut self, close: char) -> Result<Named, Error> {
+        let name = self.name(close)?;
+        Ok(Named::Groups(self.name_at(name)))
     }
 
     fn group(&mut self, start: usize) -> Result<Option<Id>, Error> {
@@ -1025,17 +1265,20 @@ impl Parser {
             return self.star_group(start);
         }
         if !self.is('?') {
-            let kind = if self.scope.no_auto_capture { Opened::Plain } else { Opened::Capture(self.new_group(None, start)?) };
+            let kind = if self.scope.no_auto_capture { Opened::Plain } else { Opened::Capture(self.new_group(None)?) };
             return self.open(kind, start, self.scope);
         }
         self.pos += 1; // '?'
         let Some(c) = self.peek() else {
-            return err("missing closing parenthesis", self.off(start));
+            return err("missing closing parenthesis", start);
         };
         let ch = char::from_u32(c).unwrap_or('\0');
         let kind = match ch {
             ':' => Opened::Plain,
-            '|' => Opened::Reset { base: self.next_group, high: self.next_group },
+            '|' => {
+                self.parsed.resets = true;
+                Opened::Reset { base: self.next_group, high: self.next_group }
+            }
             '>' => Opened::Atomic,
             '=' => Opened::Look(Look::Ahead),
             '!' => Opened::Look(Look::NegAhead),
@@ -1049,38 +1292,36 @@ impl Parser {
             }
             '<' | '\'' => {
                 self.pos += 1;
-                let name = self.name(if ch == '<' { '>' } else { '\'' })?;
-                return self.named_capture(name, start);
+                return self.named_capture(if ch == '<' { '>' } else { '\'' }, start);
             }
             'P' => {
                 self.pos += 1;
                 return if self.eat("<") {
-                    let name = self.name('>')?;
-                    self.named_capture(name, start)
+                    self.named_capture('>', start)
                 } else if self.eat("=") {
-                    let name = self.name(')')?;
-                    Ok(Some(self.backref(Target::Name(name))))
+                    let to = self.named(')')?;
+                    Ok(Some(self.backref(to)))
                 } else if self.eat(">") {
-                    let name = self.name(')')?;
-                    Ok(Some(self.refer(Node::Call(0), Target::Name(name))))
+                    let to = self.named(')')?;
+                    Ok(Some(self.refer(Node::Call(to))))
                 } else {
-                    err("unrecognized character after (?P", self.off(self.pos))
+                    err("unrecognized character after (?P", self.pos)
                 };
             }
             '&' => {
                 self.pos += 1;
-                let name = self.name(')')?;
-                return Ok(Some(self.refer(Node::Call(0), Target::Name(name))));
+                let to = self.named(')')?;
+                return Ok(Some(self.refer(Node::Call(to))));
             }
             'R' if self.at(self.pos + 1) == Some(')' as u32) => {
                 self.pos += 2;
-                return Ok(Some(self.add(Node::Call(0))));
+                return Ok(Some(self.add(Node::Call(Named::Group(0)))));
             }
-            '0'..='9' | '+' | '-' if self.is_numeric_call() => {
+            '0'..='9' | '+' | '-' if self.is_numeric_call()? => {
                 let at = self.pos;
                 let n = self.relative_number(at)?;
                 self.pos += 1;
-                return Ok(Some(self.refer(Node::Call(0), Target::Num(n))));
+                return Ok(Some(self.refer(Node::Call(Named::Group(n)))));
             }
             '(' => {
                 self.pos += 1;
@@ -1089,7 +1330,7 @@ impl Parser {
             'C' => {
                 return err(
                     "callouts are not supported by this regular expression engine",
-                    self.off(start),
+                    start,
                 )
             }
             _ => return self.option_group(start),
@@ -1098,28 +1339,18 @@ impl Parser {
         self.open(kind, start, self.scope)
     }
 
-    fn backref(&mut self, target: Target) -> Id {
+    fn backref(&mut self, to: Named) -> Id {
         let caseless = self.scope.caseless;
-        self.refer(Node::Backref { groups: Vec::new(), caseless }, target)
+        self.refer(Node::Backref { to, caseless })
     }
 
-    fn is_numeric_call(&self) -> bool {
-        let mut i = self.pos;
-        if matches!(self.at(i), Some(c) if c == '+' as u32 || c == '-' as u32) {
-            i += 1;
-        }
-        let s = i;
-        while self
-            .at(i)
-            .is_some_and(|c| (('0' as u32)..=('9' as u32)).contains(&c))
-        {
-            i += 1;
-        }
-        i > s && self.at(i) == Some(')' as u32)
+    fn is_numeric_call(&self) -> Result<bool, Error> {
+        let from = self.pos + usize::from(self.is('+') || self.is('-'));
+        Ok(self.number(from, 10)?.is_some_and(|(_, end)| self.src.get(end) == Some(&b')')))
     }
 
     /// `N`, `+N` or `-N` at the cursor, resolved to an absolute group number.
-    fn relative_number(&mut self, at: usize) -> Result<usize, Error> {
+    fn relative_number(&mut self, at: usize) -> Result<u32, Error> {
         let sign = match self.peek() {
             Some(c) if c == '+' as u32 => {
                 self.pos += 1;
@@ -1131,36 +1362,33 @@ impl Parser {
             }
             _ => 0,
         };
-        let s = self.pos;
-        let mut v: usize = 0;
-        while let Some(d) = self.peek().and_then(|c| char::from_u32(c)?.to_digit(10)) {
-            v = v.saturating_mul(10).saturating_add(d as usize);
-            self.pos += 1;
-        }
-        if self.pos == s {
-            return err("a numbered reference must not be zero", self.off(at));
-        }
+        let Some((v, end)) = self.number(self.pos, 10)? else {
+            return err("a numbered reference must not be zero", at);
+        };
+        self.pos = end;
+        let group = |n: usize| u32::try_from(n).unwrap_or(END - 1);
         match sign {
             0 => Ok(v),
             1 => {
                 if v == 0 {
-                    return err("a numbered reference must not be zero", self.off(at));
+                    return err("a numbered reference must not be zero", at);
                 }
-                let n = self.next_group + v - 1;
-                self.pending_forward.push((n, self.off(at)));
-                Ok(n)
+                let n = self.next_group.saturating_add(v as usize - 1);
+                self.pending_forward.push((n, at));
+                Ok(group(n))
             }
             _ => {
-                if v == 0 || v > self.opened {
-                    return err("reference to non-existent subpattern", self.off(at));
+                if v == 0 || v as usize > self.opened {
+                    return err("reference to non-existent subpattern", at);
                 }
-                Ok(self.next_group - v)
+                Ok(group(self.next_group - v as usize))
             }
         }
     }
 
-    fn named_capture(&mut self, name: String, start: usize) -> Result<Option<Id>, Error> {
-        let num = self.new_group(Some(name), start)?;
+    fn named_capture(&mut self, close: char, start: usize) -> Result<Option<Id>, Error> {
+        let name = self.name(close)?;
+        let num = self.new_group(Some(name))?;
         self.open(Opened::Capture(num), start, self.scope)
     }
 
@@ -1168,11 +1396,12 @@ impl Parser {
         self.pos += 1; // '*'
         let mut name = String::new();
         while let Some(c) = self.peek() {
-            if c == ')' as u32 || c == ':' as u32 {
+            // None has more letters.
+            if c == ')' as u32 || c == ':' as u32 || name.len() > 20 {
                 break;
             }
             name.push(char::from_u32(c).unwrap_or('?'));
-            self.pos += 1;
+            self.bump();
         }
         if self.is(')') {
             self.pos += 1;
@@ -1184,17 +1413,17 @@ impl Parser {
                 }
                 "ACCEPT" | "COMMIT" | "SKIP" | "PRUNE" | "THEN" => err(
                     "backtracking control verbs other than (*FAIL) are not supported by this regular expression engine",
-                    self.off(start),
+                    start,
                 ),
-                "" => err("quantifier does not follow a repeatable item", self.off(start + 1)),
+                "" => err("quantifier does not follow a repeatable item", start + 1),
                 _ => err(
                     "(*VERB) not recognized or malformed (not supported by this regular expression engine)",
-                    self.off(start),
+                    start,
                 ),
             };
         }
         if !self.eat(":") {
-            return err("(*VERB) not recognized or malformed", self.off(start));
+            return err("(*VERB) not recognized or malformed", start);
         }
         let kind = match name.as_str() {
             "pla" | "positive_lookahead" => Opened::Look(Look::Ahead),
@@ -1205,7 +1434,7 @@ impl Parser {
             _ => {
                 return err(
                     "(*VERB) not recognized or malformed (not supported by this regular expression engine)",
-                    self.off(start),
+                    start,
                 )
             }
         };
@@ -1223,33 +1452,31 @@ impl Parser {
         } else if self.starts("R") {
             return err(
                 "recursion conditions (?(R...) are not supported by this regular expression engine",
-                self.off(start),
+                start,
             );
         } else if self.is('<') || self.is('\'') {
             let close = if self.is('<') { '>' } else { '\'' };
             self.pos += 1;
-            let name = self.name(close)?;
+            let to = self.named(close)?;
             if !self.eat(")") {
-                return err("malformed number or name after (?(", self.off(self.pos));
+                return err("malformed number or name after (?(", self.pos);
             }
-            Target::Name(name)
+            to
         } else if self.peek().is_some_and(|c| c == '+' as u32 || c == '-' as u32 || is_digit(c)) {
             let at = self.pos;
             let n = self.relative_number(at)?;
             if !self.eat(")") {
-                return err("malformed number or name after (?(", self.off(self.pos));
+                return err("malformed number or name after (?(", self.pos);
             }
             if n == 0 {
-                return err("a numbered reference must not be zero", self.off(at));
+                return err("a numbered reference must not be zero", at);
             }
-            Target::Num(n)
+            Named::Group(n)
         } else {
             // Bare name: (?(name)...)
-            Target::Name(self.name(')')?)
+            self.named(')')?
         };
-        // The node is there when the group closes.
-        self.references.push((Id::MAX, target));
-        self.open(Opened::Branches(Cond::Group(Vec::new())), start, self.scope)
+        self.open(Opened::Branches(Cond::Group(target)), start, self.scope)
     }
 
     /// `(?flags)` and `(?flags:...)`.
@@ -1266,11 +1493,11 @@ impl Parser {
             s.ungreedy = false;
             s.no_auto_capture = false;
         }
-        loop {
-            let Some(c) = self.peek() else {
-                return err("missing closing parenthesis", self.off(start));
+        // Each may be there as often as it likes.
+        for _ in 0..LONGEST {
+            let Some(c) = self.bump() else {
+                return err("missing closing parenthesis", start);
             };
-            self.pos += 1;
             match char::from_u32(c).unwrap_or('\0') {
                 '-' if on => on = false,
                 'i' => s.caseless = on,
@@ -1298,18 +1525,18 @@ impl Parser {
                 _ => {
                     return err(
                         "unrecognized character after (? or (?-",
-                        self.off(self.pos - 1),
+                        self.pos - 1,
                     );
                 }
             }
         }
+        err(TOO_LARGE, start)
     }
 
     fn escape(&mut self, start: usize) -> Result<Option<Id>, Error> {
-        let Some(c) = self.peek() else {
-            return err("\\ at end of pattern", self.off(start));
+        let Some(c) = self.bump() else {
+            return err("\\ at end of pattern", start);
         };
-        self.pos += 1;
         let ch = char::from_u32(c).unwrap_or('\0');
         match self.class_escape(ch, start, false)? {
             Some(Escaped::Char(c)) => return self.char(c).map(Some),
@@ -1332,24 +1559,24 @@ impl Parser {
             'K' => {
                 let looks = |level: &Level| matches!(level.kind, Opened::Look(_) | Opened::Condition(_));
                 if self.levels.iter().any(looks) {
-                    return err("\\K is not allowed in lookaround assertions", self.off(self.pos));
+                    return err("\\K is not allowed in lookaround assertions", self.pos);
                 }
                 Node::Keep
             }
             'R' => Node::LineBreak,
             'N' if self.is('{') => {
-                return err("\\N{U+dddd} is supported only in Unicode (UTF) mode", self.off(start))
+                return err("\\N{U+dddd} is supported only in Unicode (UTF) mode", start)
             }
             'N' => return self.not_newline().map(Some),
             'X' => {
                 return err(
                     "\\X (extended grapheme cluster) is not supported by this regular expression engine",
-                    self.off(start),
+                    start,
                 )
             }
             'C' => {
                 if self.opts.unicode {
-                    return err("\\C is not allowed in a lookbehind assertion in UTF-8 mode", self.off(start));
+                    return err("\\C is not allowed in a lookbehind assertion in UTF-8 mode", start);
                 }
                 Node::Any
             }
@@ -1363,32 +1590,27 @@ impl Parser {
                     Some('<') => '>',
                     Some('\'') => '\'',
                     Some('{') => '}',
-                    _ => return err("\\k is not followed by a braced, angle-bracketed, or quoted name", self.off(start)),
+                    _ => return err("\\k is not followed by a braced, angle-bracketed, or quoted name", start),
                 };
                 self.pos += 1;
-                let name = self.name(close)?;
-                return Ok(Some(self.backref(Target::Name(name))));
+                let to = self.named(close)?;
+                return Ok(Some(self.backref(to)));
             }
             '1'..='9' => {
                 // Back-reference, or octal for 10+ when that many groups do not exist yet
                 // (and the digits are octal).
                 let s = self.pos - 1;
-                let mut v: usize = 0;
-                let mut i = s;
-                while let Some(d) = self.at(i).and_then(|c| char::from_u32(c)?.to_digit(10)) {
-                    v = v.saturating_mul(10).saturating_add(d as usize);
-                    i += 1;
-                }
-                if v < 10 || v <= self.max_group.max(self.next_group - 1) {
-                    self.pos = i;
-                    return Ok(Some(self.backref(Target::Num(v))));
+                let (v, end) = self.number(s, 10)?.expect("a digit");
+                if v < 10 || v as usize <= self.max_group.max(self.next_group - 1) {
+                    self.pos = end;
+                    return Ok(Some(self.backref(Named::Group(v))));
                 }
                 self.pos = s;
                 let c = self.octal(3, start)?;
                 return self.char(c).map(Some);
             }
             _ if ch.is_ascii_alphanumeric() => {
-                return err("unrecognized character follows \\", self.off(start + 1))
+                return err("unrecognized character follows \\", start + 1)
             }
             _ => return self.char(c).map(Some),
         };
@@ -1405,35 +1627,35 @@ impl Parser {
             let target = if numeric(self) {
                 let n = self.relative_number(self.pos)?;
                 if !self.is(close) {
-                    return err(MALFORMED, self.off(start));
+                    return err(MALFORMED, start);
                 }
                 self.pos += 1;
-                Target::Num(n)
+                Named::Group(n)
             } else {
-                Target::Name(self.name(close)?)
+                self.named(close)?
             };
-            return Ok(self.refer(Node::Call(0), target));
+            return Ok(self.refer(Node::Call(target)));
         }
         let braced = self.eat("{");
         let at = self.pos;
         if numeric(self) {
             if self.is('+') {
-                return err(MALFORMED, self.off(start));
+                return err(MALFORMED, start);
             }
             let n = self.relative_number(at)?;
             if n == 0 {
-                return err("a numbered reference must not be zero", self.off(at));
+                return err("a numbered reference must not be zero", at);
             }
             if braced && !self.eat("}") {
-                return err(MALFORMED, self.off(start));
+                return err(MALFORMED, start);
             }
-            return Ok(self.backref(Target::Num(n)));
+            return Ok(self.backref(Named::Group(n)));
         }
         if braced {
-            let name = self.name('}')?;
-            return Ok(self.backref(Target::Name(name)));
+            let to = self.named('}')?;
+            return Ok(self.backref(to));
         }
-        err(MALFORMED, self.off(start))
+        err(MALFORMED, start)
     }
 
     /// Octal escape value from up to `max` digits at the cursor.
@@ -1458,13 +1680,13 @@ impl Parser {
         if v > limit {
             return err(
                 "character code point value in \\x{} or \\o{} is too large",
-                self.off(start),
+                start,
             );
         }
         if self.opts.unicode && (0xd800..=0xdfff).contains(&v) {
             return err(
                 "disallowed Unicode code point (>= 0xd800 && <= 0xdfff)",
-                self.off(start),
+                start,
             );
         }
         Ok(v)
@@ -1488,37 +1710,24 @@ impl Parser {
             '0' => self.octal(2, start)?,
             'o' => {
                 if !self.eat("{") {
-                    return err("missing opening brace after \\o", self.off(start));
+                    return err("missing opening brace after \\o", start);
                 }
-                let s = self.pos;
-                let mut v: u64 = 0;
-                while let Some(d) = self.peek().and_then(|c| char::from_u32(c)?.to_digit(8)) {
-                    v = (v * 8 + u64::from(d)).min(u64::from(u32::MAX));
-                    self.pos += 1;
+                let digits = self.number(self.pos, 8)?;
+                self.pos = digits.map_or(self.pos, |own| own.1);
+                if digits.is_none() || !self.eat("}") {
+                    return err("non-octal character in \\o{} (closing brace missing?)", start);
                 }
-                if self.pos == s || !self.eat("}") {
-                    return err(
-                        "non-octal character in \\o{} (closing brace missing?)",
-                        self.off(start),
-                    );
-                }
-                self.check_cp(v as u32, start)?
+                let v = digits.expect("there are some").0;
+                self.check_cp(v, start)?
             }
             'x' => {
                 let v = if self.eat("{") {
-                    let s = self.pos;
-                    let mut v: u64 = 0;
-                    while let Some(d) = self.peek().and_then(|c| char::from_u32(c)?.to_digit(16)) {
-                        v = (v * 16 + u64::from(d)).min(u64::from(u32::MAX));
-                        self.pos += 1;
+                    let digits = self.number(self.pos, 16)?;
+                    self.pos = digits.map_or(self.pos, |own| own.1);
+                    if digits.is_none() || !self.eat("}") {
+                        return err("non-hex character in \\x{} (closing brace missing?)", start);
                     }
-                    if self.pos == s || !self.eat("}") {
-                        return err(
-                            "non-hex character in \\x{} (closing brace missing?)",
-                            self.off(start),
-                        );
-                    }
-                    v as u32
+                    digits.expect("there are some").0
                 } else {
                     let mut v = 0;
                     for _ in 0..2 {
@@ -1536,12 +1745,12 @@ impl Parser {
             }
             'c' => {
                 let Some(c) = self.peek() else {
-                    return err("\\c at end of pattern", self.off(start));
+                    return err("\\c at end of pattern", start);
                 };
                 if !(0x20..0x7f).contains(&c) {
                     return err(
                         "\\c must be followed by a printable ASCII character",
-                        self.off(start),
+                        start,
                     );
                 }
                 self.pos += 1;
@@ -1571,10 +1780,14 @@ impl Parser {
         if self.eat("{") {
             while let Some(c) = self.peek().filter(|&c| c != '}' as u32) {
                 name.extend(char::from_u32(c));
-                self.pos += 1;
+                self.bump();
+                // PCRE2 reads no more.
+                if name.len() > 49 {
+                    return err("malformed \\P or \\p sequence", self.pos);
+                }
             }
             if !self.eat("}") {
-                return err("malformed \\P or \\p sequence", self.off(start));
+                return err("malformed \\P or \\p sequence", start);
             }
         } else {
             match self.peek().and_then(char::from_u32) {
@@ -1582,7 +1795,7 @@ impl Parser {
                     self.pos += 1;
                     name.push(c);
                 }
-                _ => return err("malformed \\P or \\p sequence", self.off(start)),
+                _ => return err("malformed \\P or \\p sequence", start),
             }
         }
         let (negated, name) = match name.strip_prefix('^') {
@@ -1590,7 +1803,7 @@ impl Parser {
             None => (negated, name.as_str()),
         };
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '&') {
-            return err("unknown property after \\P or \\p", self.off(self.pos));
+            return err("unknown property after \\P or \\p", self.pos);
         }
         // Letters of one case are those of any where case does not matter.
         let name = if self.scope.caseless && ["Lu", "Ll", "Lt"].contains(&name) { "L&" } else { name };
@@ -1599,104 +1812,100 @@ impl Parser {
             let ranges = chars::pcre_property(name)?;
             Some(if negated { chars::others(&ranges, LAST) } else { ranges })
         })?;
-        ranges.map_or_else(|| err("unknown property after \\P or \\p", self.off(self.pos)), Ok)
+        ranges.map_or_else(|| err("unknown property after \\P or \\p", self.pos), Ok)
     }
 
-    fn class(&mut self, start: usize) -> Result<Id, Error> {
-        let mut negated = false;
-        if self.is('^') {
-            negated = true;
-            self.pos += 1;
-        }
-        // The characters whose case may not matter, and sets that were added.
-        let mut ranges = Ranges::new();
-        let mut added: HashSet<*const (u32, u32)> = HashSet::new();
-        let mut sets = Ranges::new();
-        let mut work = 0;
-        let mut add = |ranges: &[(u32, u32)], work: &mut usize| {
-            if added.insert(ranges.as_ptr()) {
-                sets.extend(ranges);
-                *work += ranges.len();
-            }
-        };
-        let (mut first, mut quoted) = (true, false);
-        loop {
-            if self.scope.extended_more && !quoted {
-                while self
-                    .peek()
-                    .is_some_and(|c| c == ' ' as u32 || c == '\t' as u32)
-                {
-                    self.pos += 1;
-                }
+    /// Reads on in a class; the set when it ends.
+    fn class(&mut self, mut own: Box<Class>) -> Result<Result<Id, Box<Class>>, Error> {
+        let upto = self.pos + PART;
+        while self.pos < upto {
+            if self.scope.extended_more && !own.quoted && (self.is(' ') || self.is('\t')) {
+                self.pos += 1;
+                continue;
             }
             if self.eat("\\E") {
-                quoted = false;
+                own.quoted = false;
                 continue;
             }
             let Some(c) = self.peek() else {
-                return err("missing terminating ] for character class", self.off(self.src.len()));
+                return err("missing terminating ] for character class", self.src.len());
             };
-            if !quoted && self.eat("\\Q") {
-                quoted = true;
+            if !own.quoted && self.eat("\\Q") {
+                own.quoted = true;
                 continue;
             }
-            if c == ']' as u32 && !first && !quoted {
+            if c == ']' as u32 && !own.first && !own.quoted {
                 self.pos += 1;
-                break;
+                return self.classed(*own).map(Ok);
             }
-            first = false;
-            if c == '[' as u32 && !quoted {
-                if let Some(chars) = self.posix_class(start)? {
-                    add(&chars, &mut work);
+            own.first = false;
+            if c == '[' as u32 && !own.quoted {
+                if let Some(chars) = self.posix_class(own.start)? {
+                    self.include(&mut own, &chars);
                     continue;
                 }
             }
             let at = self.pos;
-            let lo = match self.class_atom(start, &mut quoted)? {
+            let lo = match self.class_atom(own.start, &mut own.quoted)? {
                 Escaped::Char(lo) => lo,
                 Escaped::Chars(chars) => {
-                    add(&chars, &mut work);
+                    self.include(&mut own, &chars);
                     continue;
                 }
             };
             // Range?
-            while self.eat("\\E") {
-                quoted = false;
-            }
-            let range = !quoted && self.is('-') && self.at(self.pos + 1).is_some_and(|c| c != ']' as u32);
-            if !range || self.posix_at(self.pos + 1) {
-                ranges.push((lo, lo));
-                continue;
-            }
-            self.pos += 1;
-            if self.eat("\\Q") {
-                quoted = true;
-            }
-            match self.class_atom(start, &mut quoted)? {
-                Escaped::Char(hi) if lo > hi => {
-                    return err("range out of order in character class", self.off(at));
+            for _ in 0..LONGEST {
+                if !self.eat("\\E") {
+                    break;
                 }
-                Escaped::Char(hi) => ranges.push((lo, hi)),
-                Escaped::Chars(_) => return err("invalid range in character class", self.off(at)),
+                own.quoted = false;
+            }
+            let range = !own.quoted && self.is('-') && self.src.get(self.pos + 1).is_some_and(|&c| c != b']');
+            let mut hi = lo;
+            if range && !self.posix_at(self.pos + 1) {
+                self.pos += 1;
+                if self.eat("\\Q") {
+                    own.quoted = true;
+                }
+                hi = match self.class_atom(own.start, &mut own.quoted)? {
+                    Escaped::Char(hi) if lo > hi => return err("range out of order in character class", at),
+                    Escaped::Char(hi) => hi,
+                    Escaped::Chars(_) => return err("invalid range in character class", at),
+                };
+            }
+            own.letters.add((lo, hi));
+            if own.letters.len() > MAX_SET {
+                return err(TOO_LARGE, 0);
             }
         }
-        self.work += work;
-        chars::tidy(&mut ranges);
+        Ok(Err(own))
+    }
+
+    /// Adds what an escape or a name stands for to a class.
+    fn include(&mut self, own: &mut Class, chars: &SharedRanges) {
+        if own.added.insert(chars.as_ptr().addr()) {
+            chars.iter().for_each(|&range| own.sets.add(range));
+            self.work += chars.len();
+        }
+    }
+
+    /// The set of a class.
+    fn classed(&mut self, own: Class) -> Result<Id, Error> {
+        let (mut ranges, sets) = (own.letters.finish(), own.sets.finish());
         if self.scope.caseless {
             chars::fold(&mut ranges, self.unicode_case());
         }
         // As PCRE has it, `[^\n]` is not one.
-        let other = negated && sets.is_empty() && matches!(ranges[..], [(a, b)] if a == b);
+        let other = own.negated && sets.is_empty() && matches!(ranges[..], [(a, b)] if a == b);
         self.parsed.newline |= !other && ranges.iter().any(|&(a, b)| [a, b].iter().any(|&c| c == 0x0A || c == 0x0D));
-        ranges.append(&mut sets);
-        chars::tidy(&mut ranges);
+        chars::add(&mut ranges, sets);
         let last = self.opts.last();
-        let ranges = if negated { chars::others(&ranges, last) } else { chars::common(&ranges, &[(0, last)]) };
+        let ranges = if own.negated { chars::others(&ranges, last) } else { chars::common(&ranges, &[(0, last)]) };
         self.set(ranges)
     }
 
     fn posix_at(&self, i: usize) -> bool {
-        ["[:", "[.", "[="].iter().any(|open| starts(&self.src, i, open))
+        matches!(self.src.get(i..i + 2), Some(b"[:" | b"[." | b"[="))
     }
 
     fn posix_class(&mut self, start: usize) -> Result<Option<SharedRanges>, Error> {
@@ -1705,27 +1914,24 @@ impl Parser {
         }
         let kind = self.src[self.pos + 1];
         let mut i = self.pos + 2;
-        let neg = self.at(i) == Some('^' as u32);
+        let neg = self.src.get(i) == Some(&b'^');
         if neg {
             i += 1;
         }
         let s = i;
-        while self
-            .at(i)
-            .is_some_and(|c| c >= 'a' as u32 && c <= 'z' as u32)
-        {
+        while self.src.get(i).is_some_and(u8::is_ascii_lowercase) {
             i += 1;
+            if i - s > LONGEST {
+                return err(TOO_LARGE, s);
+            }
         }
-        if self.at(i) != Some(kind) || self.at(i + 1) != Some(']' as u32) {
+        if self.src.get(i) != Some(&kind) || self.src.get(i + 1) != Some(&b']') {
             return Ok(None);
         }
-        if kind != ':' as u32 {
-            return err(
-                "POSIX collating elements are not supported",
-                self.off(start),
-            );
+        if kind != b':' {
+            return err("POSIX collating elements are not supported", start);
         }
-        let name: String = self.src[s..i].iter().filter_map(|&c| char::from_u32(c)).collect();
+        let name: String = self.src[s..i].iter().copied().map(char::from).collect();
         let ucp = self.opts.ucp;
         // Letters of one case are those of any where case does not matter, but not those of Unicode.
         let name = if self.scope.caseless && !ucp && ["lower", "upper"].contains(&name.as_str()) { "alpha".into() } else { name };
@@ -1734,25 +1940,23 @@ impl Parser {
             Some(if neg { chars::others(&ranges, LAST) } else { ranges })
         })?;
         if ranges.is_none() {
-            return err("unknown POSIX class name", self.off(self.pos));
+            return err("unknown POSIX class name", self.pos);
         }
         self.pos = i + 2;
         Ok(ranges)
     }
 
     fn class_atom(&mut self, start: usize, quoted: &mut bool) -> Result<Escaped, Error> {
-        let Some(c) = self.peek() else {
-            return err("missing terminating ] for character class", self.off(start));
+        let Some(c) = self.bump() else {
+            return err("missing terminating ] for character class", start);
         };
-        self.pos += 1;
         if c != '\\' as u32 || *quoted {
             return Ok(Escaped::Char(c));
         }
         let at = self.pos - 1;
-        let Some(e) = self.peek() else {
-            return err("\\ at end of pattern", self.off(at));
+        let Some(e) = self.bump() else {
+            return err("\\ at end of pattern", at);
         };
-        self.pos += 1;
         let ch = char::from_u32(e).unwrap_or('\0');
         if let Some(item) = self.class_escape(ch, at, true)? {
             return Ok(item);
@@ -1766,24 +1970,17 @@ impl Parser {
             '8' | '9' => Ok(Escaped::Char(e)),
             'R' | 'X' | 'B' | 'N' => err(
                 "escape sequence is invalid in character class",
-                self.off(at),
+                at,
             ),
             _ if ch.is_ascii_alphanumeric() => {
-                err("unrecognized character follows \\", self.off(at + 1))
+                err("unrecognized character follows \\", at + 1)
             }
             _ => Ok(Escaped::Char(e)),
         }
     }
 }
 
-/// The characters of `src`, and where each begins.
-fn decode(src: &[u8], unicode: bool) -> Result<(Vec<u32>, Vec<usize>), Error> {
-    if !unicode {
-        return Ok(src.iter().enumerate().map(|(i, &b)| (u32::from(b), i)).unzip());
-    }
-    let s = std::str::from_utf8(src).map_err(|e| Error {
-        msg: "UTF-8 error: illegal byte sequence".to_string(),
-        offset: e.valid_up_to(),
-    })?;
-    Ok(s.char_indices().map(|(i, c)| (c as u32, i)).unzip())
+/// What one or the other matches.
+fn either(a: Extent, b: Extent) -> Extent {
+    Extent { min: a.min.min(b.min), max: a.max.max(b.max), captures: a.captures | b.captures, refers: a.refers | b.refers }
 }

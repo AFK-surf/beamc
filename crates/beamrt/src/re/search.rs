@@ -4,10 +4,19 @@
 use super::pcre::{self, Error, Parser};
 use super::program::{Making, Program, Text};
 use super::{backtrack, dfa};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Where each group begins and ends, the whole match first.
 pub(super) type Groups = Vec<(usize, usize)>;
+
+/// Empties `groups`, with room for `count`: there is none before the first match.
+#[inline]
+pub(super) fn clear(groups: &mut Groups, count: usize) {
+    if groups.capacity() == 0 {
+        *groups = Groups::with_capacity(count);
+    }
+    groups.clear();
+}
 
 /// Of a group that is not set.
 pub(super) const UNSET: (usize, usize) = (usize::MAX, usize::MAX);
@@ -48,12 +57,13 @@ pub(super) enum Compiling {
 pub(super) struct Pattern {
     /// Highest group number.
     pub groups: usize,
-    pub names: Vec<(String, usize)>,
+    pub names: Arc<pcre::Names>,
     pub opts: pcre::Options,
+    pub src: Vec<u8>,
 }
 
 impl Compiling {
-    pub(super) fn new(src: &[u8], opts: pcre::Options) -> Result<Self, Error> {
+    pub(super) fn new(src: Vec<u8>, opts: pcre::Options) -> Result<Self, Error> {
         Parser::new(src, opts).map(|own| Self::Parse(Box::new(own)))
     }
 
@@ -64,8 +74,8 @@ impl Compiling {
                 Self::Parse(parser) => match parser.go_on(steps)? {
                     Err(e) => return Some(Err(e)),
                     Ok(mut parsed) => {
-                        let names = core::mem::take(&mut parsed.names);
-                        let pattern = Pattern { groups: parsed.groups, names, opts: parsed.opts };
+                        let (names, src) = (Arc::clone(&parsed.names), core::mem::take(&mut parsed.src));
+                        let pattern = Pattern { groups: parsed.groups, names, opts: parsed.opts, src };
                         *self = Self::Make(Box::new(Making::new(parsed)), pattern);
                     }
                 },
@@ -172,6 +182,16 @@ impl Engine {
         }
     }
 
+    /// It takes no going back: whether there is a match somewhere depends on nothing but what is there.
+    pub(super) fn is_regular(&self) -> bool {
+        self.program.regular.is_some()
+    }
+
+    /// How many groups it tells of a match.
+    pub(super) fn told(&self, want: Want) -> usize {
+        if want == Want::Groups || !self.is_regular() { self.program.groups } else { 1 }
+    }
+
     /// Bytes the program takes besides itself.
     pub(super) fn size(&self) -> usize {
         self.program.size()
@@ -204,6 +224,16 @@ pub(super) struct Search {
     origin: usize,
 }
 
+impl Search {
+    /// Where the match was come upon, which it can begin after; `None` where it begins there.
+    pub(super) fn began(&self) -> Option<usize> {
+        match &self.walker {
+            Walker::Trail(own) => Some(own.from),
+            _ => None,
+        }
+    }
+}
+
 enum Walker {
     States(dfa::Search),
     Trail(backtrack::Search),
@@ -213,10 +243,6 @@ enum Walker {
 
 #[cfg(test)]
 impl Engine {
-    pub(super) fn is_regular(&self) -> bool {
-        self.program.regular.is_some()
-    }
-
     /// The same without what lets it do without backtracking.
     pub(super) fn backtracking(mut self) -> Self {
         self.program.regular = None;

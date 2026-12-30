@@ -2238,17 +2238,90 @@ impl Chardata {
         Ok(n)
     }
 
-    /// Append one decoded character in the same text encoding.
-    pub(crate) fn copy_text_step(&mut self, out: &mut Vec<u8>) -> Result<bool, Exc> {
-        match self.step()? {
-            CharStep::Codepoint(cp) => {
-                encode_cp(out, cp, self.encoding);
-                Ok(false)
+    /// Appends what is next of the text, in its encoding, until its end or until `max` steps are done: an
+    /// element of a list is one, and so are 64 bytes of a binary. How many steps, and whether it was the end.
+    pub(crate) fn copy_text(&mut self, out: &mut crate::bulk::OutBuf, max: usize) -> Result<(usize, bool), Exc> {
+        let enc = self.encoding;
+        // Characters below this are a byte of the same value.
+        let bytes = if enc == Enc::Latin1 { 0x100 } else { 0x80 };
+        let mut steps = 0;
+        while steps < max {
+            let mut at = self.current;
+            if self.partial.len > 0 {
+                // The rest of a character comes next: `step` puts it together.
+            } else if at.is_cons() {
+                let text = out.tail(64 * (max - steps))?;
+                while steps < max && at.is_cons() {
+                    steps += 1;
+                    let (head, tail) = (at.head(), at.tail());
+                    if let Some(cp) = head.as_small() {
+                        if (cp as u64) < bytes {
+                            text.push(cp as u8);
+                        } else {
+                            encode_cp(text, self.integer(cp).ok_or_else(Exc::badarg)?, enc);
+                        }
+                        at = tail;
+                    } else if head.is_nil() {
+                        at = tail;
+                    } else if head.is_cons() || head.is_binary() {
+                        let whole = if head.is_binary() { binary::as_bytes(head) } else { None };
+                        match whole {
+                            Some(own) if own.len() <= 64 && (enc == Enc::Latin1 || own.is_ascii()) => {
+                                text.extend_from_slice(own);
+                                at = tail;
+                            }
+                            _ => {
+                                if !tail.is_nil() {
+                                    self.tails.push(tail);
+                                }
+                                at = head;
+                            }
+                        }
+                    } else {
+                        return Err(Exc::badarg());
+                    }
+                }
+                self.current = at;
+                continue;
+            } else if at.is_nil() {
+                let Some(tail) = self.tails.pop() else { return Ok((steps, true)) };
+                self.current = tail;
+                continue;
+            } else if at.is_binary() {
+                let size = binary::byte_size(at) as usize;
+                let mut own = [0; 64];
+                let part = match binary::as_bytes(at) {
+                    Some(all) => &all[self.offset..size.min(self.offset + 64 * (max - steps))],
+                    None => {
+                        let n = own.len().min(size - self.offset);
+                        crate::bulk::bytes_at(at, self.offset, &mut own[..n])
+                    }
+                };
+                let good = if enc == Enc::Latin1 {
+                    part.len()
+                } else {
+                    core::str::from_utf8(part).map_or_else(|e| e.valid_up_to(), str::len)
+                };
+                out.tail(good)?.extend_from_slice(&part[..good]);
+                steps += 1 + good / 64;
+                self.offset += good;
+                if self.offset == size {
+                    self.next_tail();
+                    continue;
+                }
+                if good > 0 {
+                    continue;
+                }
             }
-            CharStep::Pending => Ok(false),
-            CharStep::Done => Ok(true),
-            CharStep::End { .. } | CharStep::Invalid => Err(Exc::badarg()),
+            steps += 1;
+            match self.step()? {
+                CharStep::Codepoint(cp) => encode_cp(out.tail(4)?, cp, enc),
+                CharStep::Pending => {}
+                CharStep::Done => return Ok((steps, true)),
+                CharStep::End { .. } | CharStep::Invalid => return Err(Exc::badarg()),
+            }
         }
+        Ok((steps, false))
     }
 
     /// Leaves `current`, a binary or the end of a list, for what comes after it. That can be the

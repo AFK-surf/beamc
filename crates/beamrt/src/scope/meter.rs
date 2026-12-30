@@ -218,9 +218,9 @@ mod tests {
         t
     }
 
-    /// The same as text that is no Latin-1.
+    /// The same as text that is no Latin-1, some at once: it is really put together up to the limit.
     fn folded_text(h: &mut Proc) -> Eterm {
-        let mut t = h.list(&[Eterm::small(0x4e2d)]);
+        let mut t = h.binary("\u{4e2d}".repeat(1000).as_bytes());
         for _ in 0..60 {
             t = h.list(&[t, t]);
         }
@@ -293,7 +293,11 @@ mod tests {
             },
             |h, _| {
                 let (text, folded) = (h.binary(b"a"), folded_text(h));
-                run_re(h, text, folded, Eterm::NIL);
+                // Not as the pattern: that is read no further than one can be long.
+                let options = h.list(&[crate::atom!("unicode")]);
+                while matches!(crate::re::replace(h.process(), &[text, text, folded, options]), Err(e) if e.is_trap()) {
+                    h.yield_now();
+                }
             },
             |h, _| {
                 let (text, folded) = (h.binary(b"a"), folded_text(h));
@@ -306,13 +310,11 @@ mod tests {
                 run_re(h, text, text, capture);
             },
             |h, _| {
-                // Every name is that of many groups.
-                let pattern = format!("(?J){}", ["(?<a>b)"; 400].join("|"));
-                let (text, pattern) = (h.binary(b"a"), h.binary(pattern.as_bytes()));
-                let name = h.binary(b"a");
-                let names = h.list(&vec![name; 8000]);
-                let capture = h.tuple(&[crate::atom!("capture"), names]);
-                run_re(h, text, pattern, capture);
+                // What is found is told as often as it is asked for.
+                let text = h.binary(b"a");
+                let groups = h.list(&vec![Eterm::small(0); 300_000]);
+                let capture = h.tuple(&[crate::atom!("capture"), groups]);
+                run_re(h, text, text, capture);
             },
         ];
         for (i, way) in ways.into_iter().enumerate() {

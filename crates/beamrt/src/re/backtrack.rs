@@ -3,8 +3,8 @@
 //! that its caller can measure, and [`Search::go_on`] stops wherever it is asked to.
 
 use super::chars;
-use super::program::{How, Op, Program, Text, MANY};
-use super::search::{Groups, Limit, Rules, UNSET};
+use super::program::{How, One, Op, Program, Text, FOUND, MANY, NONE as NO_OP};
+use super::search::{clear, Groups, Limit, Rules, UNSET};
 use super::vec_size;
 
 /// What to undo, or where to go on, when what was tried fails.
@@ -21,6 +21,34 @@ enum Entry {
     Begin(usize),
     Reg(u32, usize),
     Frame(usize),
+}
+
+/// The characters an [`Op::Run`] has taken, up to `at`, and where it may end at the earliest.
+struct Taken {
+    at: usize,
+    count: u16,
+    least: usize,
+}
+
+impl Taken {
+    /// Takes those that `takes` allows, `most` in all and `left` now, which it counts down.
+    #[inline(always)]
+    fn more(&mut self, text: Text, lo: u16, most: u16, left: &mut usize, takes: impl Fn(u32, usize) -> bool) {
+        // Without a limit it does not matter how many there are when there are enough.
+        while self.count < most || most == MANY {
+            match text.next(self.at) {
+                Some((c, length)) if *left > 0 && takes(c, self.at) => self.at += length,
+                _ => break,
+            }
+            *left -= 1;
+            if self.count < MANY {
+                self.count += 1;
+            }
+            if self.count <= lo {
+                self.least = self.at;
+            }
+        }
+    }
 }
 
 /// A call of a group.
@@ -75,7 +103,7 @@ pub(super) struct Search {
     pc: u32,
     at: usize,
     /// Where this attempt began, and where the match does.
-    from: usize,
+    pub from: usize,
     begin: usize,
     origin: usize,
     rules: Rules,
@@ -85,9 +113,13 @@ pub(super) struct Search {
     frame: usize,
     /// How far the op at `pc` got that takes more than one step. The first was paid when it was begun.
     /// - [`Op::Run`]: the characters it has taken, and where it may end at the earliest;
+    /// - [`Op::Back`]: how many characters it has gone back;
+    /// - [`Op::Find`]: how many groups are not set;
     /// - [`Op::Same`]: where it is in the group, and in the text;
     /// - [`Op::Cut`]: where in the trail the next to keep goes, and the next to look at is.
     midway: Option<(usize, usize)>,
+    /// The group that [`Op::Find`] found, for the op after it.
+    found: u32,
     /// What was tried failed, and not all that is to be undone is.
     undoing: bool,
     failures: usize,
@@ -97,7 +129,7 @@ impl Search {
     pub(super) fn new(mut store: Box<Store>, program: &Program, origin: usize, rules: Rules) -> Self {
         store.groups.clear();
         store.groups.resize(program.groups, UNSET);
-        store.regs.clear();
+        // What is in one is not looked at before something is put there.
         store.regs.resize(program.groups + program.regs, 0);
         store.cut_frames(0);
         store.trail.clear();
@@ -112,6 +144,7 @@ impl Search {
             seeking: !rules.anchored,
             frame: NONE,
             midway: None,
+            found: 0,
             undoing: false,
             failures: 0,
         }
@@ -135,7 +168,8 @@ impl Search {
             }
             match self.attempt(program, text, steps)? {
                 Ok(true) => {
-                    groups.clone_from(&self.store.groups);
+                    clear(groups, program.groups);
+                    groups.extend_from_slice(&self.store.groups);
                     groups[0] = (self.begin, self.at);
                     return Some(Ok(true));
                 }
@@ -202,8 +236,8 @@ impl Search {
                 *steps -= 1;
                 // Whether what is tried fails here, or goes on at `pc` and `at`.
                 let fails = match program.ops[pc as usize] {
-                    Op::One(one) => match text.next(at) {
-                        Some((c, length)) if program.matches(one, c) => {
+                    Op::One(one) => match program.takes(one, text, at) {
+                        Some(length) => {
                             at += length;
                             pc += 1;
                             false
@@ -212,22 +246,19 @@ impl Search {
                     },
                     Op::Run { one, lo, hi, how } => {
                         let mut left = *steps + usize::from(self.midway.is_some());
-                        let (mut count, mut least) = self.midway.take().map_or((0, at), |own| (own.0 as u16, own.1));
+                        let (count, least) = self.midway.take().map_or((0, at), |own| (own.0 as u16, own.1));
+                        let mut taken = Taken { at, count, least };
                         let most = if how == How::Lazy { lo } else { hi };
-                        // Without a limit it does not matter how many there are when there are enough.
-                        while count < most || most == MANY {
-                            match text.next(at) {
-                                Some((c, length)) if left > 0 && program.matches(one, c) => at += length,
-                                _ => break,
+                        match one {
+                            One::Set(set) => {
+                                let set = program.set(set);
+                                taken.more(text, lo, most, &mut left, |c, _| set.has(c));
                             }
-                            left -= 1;
-                            if count < MANY {
-                                count += 1;
-                            }
-                            if count <= lo {
-                                least = at;
-                            }
+                            One::Char(own) => taken.more(text, lo, most, &mut left, |c, _| c == own),
+                            One::Any | One::Dot => taken.more(text, lo, most, &mut left, |_, at| program.takes(one, text, at).is_some()),
                         }
+                        let Taken { count, least, .. } = taken;
+                        at = taken.at;
                         *steps = left;
                         if left == 0 {
                             self.midway = Some((usize::from(count), least));
@@ -333,39 +364,86 @@ impl Search {
                         at != regs[reg(own)]
                     }
                     Op::Back { min, max } => {
-                        pc += 1;
-                        let mut count = 0;
-                        while count < max {
+                        let from = self.midway.take().map_or(0, |own| own.0 as u32);
+                        // Four for a step, and for the one that was paid.
+                        let upto = max.min(from.saturating_add((*steps as u32).saturating_add(1).saturating_mul(4)));
+                        let mut count = from;
+                        while count < upto {
                             let Some((_, length)) = text.last(at) else { break };
                             at -= length;
                             count += 1;
                         }
-                        *steps = steps.saturating_sub(count as usize / 4);
+                        *steps = steps.saturating_sub((count - from) as usize / 4);
+                        if count == upto && upto < max {
+                            *steps = 0;
+                            self.midway = Some((count as usize, 0));
+                            continue;
+                        }
+                        pc += 1;
                         if count > min {
                             trail.push(Entry::Nearer { pc, frames: frames.len() as u32, left: count - min, at });
                         }
                         count < min
                     }
+                    Op::Find { name, no } => {
+                        let named = &program.names.groups[name as usize];
+                        let left = *steps + usize::from(self.midway.is_some());
+                        let from = self.midway.take().map_or(0, |own| own.0);
+                        let part = &named[from..named.len().min(from.saturating_add(left.saturating_mul(4)))];
+                        let set = part.iter().position(|&group| groups[group as usize] != UNSET);
+                        *steps = left.saturating_sub(part.len().div_ceil(4));
+                        match set {
+                            Some(own) => {
+                                self.found = part[own];
+                                pc += 1;
+                                false
+                            }
+                            None if from + part.len() < named.len() => {
+                                // The next turn begins with the rest, whatever is left of this one.
+                                *steps = 0;
+                                self.midway = Some((from + part.len(), 0));
+                                continue;
+                            }
+                            None => {
+                                pc = no;
+                                no == NO_OP
+                            }
+                        }
+                    }
                     Op::Same { group, caseless } => {
-                        let (from, to) = groups[group as usize];
+                        let (from, to) = groups[if group == FOUND { self.found } else { group } as usize];
                         let mut fails = (from, to) == UNSET;
                         if !fails {
                             let mut left = *steps + usize::from(self.midway.is_some());
-                            let (mut own, mut other) = self.midway.take().unwrap_or_else(|| {
-                                left = left.saturating_sub((to - from) / 64);
-                                let end = at + (to - from);
-                                if text.bytes.get(at..end) == Some(&text.bytes[from..to]) { (to, end) } else { (from, at) }
-                            });
-                            fails = own < to && !caseless;
+                            let (mut own, mut other) = self.midway.take().unwrap_or((from, at));
                             while own < to && !fails && left > 0 {
-                                let (Some((a, length)), Some((b, longer))) = (text.next(own), text.next(other)) else {
+                                // A part at once, if it is the very same.
+                                let mut upto = to.min(own + 64);
+                                while !text.is_boundary(upto) {
+                                    upto -= 1;
+                                }
+                                let end = other + (upto - own);
+                                if text.bytes.get(other..end) == Some(&text.bytes[own..upto]) {
+                                    (own, other) = (upto, end);
+                                    left -= 1;
+                                    continue;
+                                }
+                                if !caseless {
                                     fails = true;
                                     break;
-                                };
-                                // Looking the cases of a character up takes longer.
-                                left = left.saturating_sub(if a == b || a.max(b) < 0x80 { 1 } else { 16 });
-                                fails = !alike(program, a, b);
-                                (own, other) = (own + length, other + longer);
+                                }
+                                let mut looked = 0;
+                                while own < upto && !fails {
+                                    let (Some((a, length)), Some((b, longer))) = (text.next(own), text.next(other)) else {
+                                        fails = true;
+                                        break;
+                                    };
+                                    // Looking the cases of a character up takes longer.
+                                    looked += if a == b || a.max(b) < 0x80 { 1 } else { 16 };
+                                    fails = !alike(program, a, b);
+                                    (own, other) = (own + length, other + longer);
+                                }
+                                left = left.saturating_sub(looked);
                             }
                             *steps = left;
                             if own < to && !fails {
@@ -376,6 +454,46 @@ impl Search {
                         }
                         pc += 1;
                         fails
+                    }
+                    Op::LineBreak => {
+                        pc += 1;
+                        match text.next(at) {
+                            Some((0x0D, _)) if text.bytes.get(at + 1) == Some(&0x0A) => {
+                                at += 2;
+                                false
+                            }
+                            Some((c, length)) if chars::contains(program.breaks, c) => {
+                                at += length;
+                                false
+                            }
+                            _ => true,
+                        }
+                    }
+                    Op::Zero(own) => {
+                        trail.push(Entry::Reg(own, regs[reg(own)]));
+                        regs[reg(own)] = 0;
+                        pc += 1;
+                        false
+                    }
+                    Op::Times { reg: own, out, lo, hi, greedy } => {
+                        let count = regs[reg(own)];
+                        let on = pc + 1;
+                        pc = if count < usize::from(lo) {
+                            on
+                        } else if count >= usize::from(hi) {
+                            out
+                        } else {
+                            let (first, second) = if greedy { (on, out) } else { (out, on) };
+                            trail.push(Entry::Choice { pc: second, frames: frames.len() as u32, at });
+                            first
+                        };
+                        false
+                    }
+                    Op::Count(own) => {
+                        trail.push(Entry::Reg(own, regs[reg(own)]));
+                        regs[reg(own)] += 1;
+                        pc += 1;
+                        false
                     }
                     Op::IfSet { group, no } => {
                         pc = if groups[group as usize] == UNSET { no } else { pc + 1 };
@@ -475,7 +593,7 @@ impl Search {
                     }
                     Entry::More { pc: run, frames, left, at: place } => {
                         let Op::Run { one, .. } = program.ops[run as usize] else { unreachable!("a run") };
-                        let Some((_, length)) = text.next(place).filter(|own| program.matches(one, own.0)) else { continue };
+                        let Some(length) = program.takes(one, text, place) else { continue };
                         (pc, at) = (run + 1, place + length);
                         if left > 1 {
                             trail.push(Entry::More { pc: run, frames, left: if left == MANY { MANY } else { left - 1 }, at });

@@ -1,6 +1,7 @@
 //! Sets of characters: what the classes, properties and case rules of PCRE stand for. A character is
 //! a code point, or a byte where the text is not UTF-8.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, HirKind};
 
@@ -29,6 +30,100 @@ const CASED: &[(u32, u32)] = &[
     (0x10400, 0x104FB), (0x10570, 0x105BC), (0x10C80, 0x10CFF), (0x10D50, 0x10D85), (0x118A0, 0x118DF), (0x16E40, 0x16ED3), (0x1E900, 0x1E943),
 ];
 
+/// The character at `at`, where one of more bytes than one begins, and the bytes it takes.
+#[inline(always)]
+pub(super) fn wide(bytes: &[u8], at: usize) -> (u32, usize) {
+    // UTF-8, and `at` is where a character begins: what it says follows is there.
+    let byte = |i: usize| u32::from(bytes[at + i]) & 0x3F;
+    match bytes[at] {
+        first @ ..0xE0 => ((u32::from(first) & 0x1F) << 6 | byte(1), 2),
+        first @ ..0xF0 => ((u32::from(first) & 0xF) << 12 | byte(1) << 6 | byte(2), 3),
+        first => ((u32::from(first) & 7) << 18 | byte(1) << 12 | byte(2) << 6 | byte(3), 4),
+    }
+}
+
+/// The first 256 characters, a bit each.
+pub(super) type Low = [u64; 4];
+
+pub(super) struct Set {
+    pub ranges: SharedRanges,
+    /// Those of the first 256 characters that are in it.
+    pub low: Low,
+}
+
+impl Set {
+    pub(super) fn new(ranges: SharedRanges) -> Self {
+        let mut low = [0; 4];
+        for &(from, to) in ranges.iter().take_while(|range| range.0 < 256) {
+            for c in from..=to.min(255) {
+                low[c as usize / 64] |= 1 << (c % 64);
+            }
+        }
+        Self { ranges, low }
+    }
+
+    #[inline(always)]
+    pub(super) fn has(&self, c: u32) -> bool {
+        match self.low.get(c as usize / 64) {
+            Some(bits) => bits >> (c % 64) & 1 != 0,
+            None => contains(&self.ranges, c),
+        }
+    }
+}
+
+/// Ranges that come one after the other. However many there are, putting them in order is no work
+/// that is left to the end.
+#[derive(Default)]
+pub(super) struct Gathered {
+    few: Ranges,
+    /// Where each begins, and ends: they are tidy.
+    many: BTreeMap<u32, u32>,
+}
+
+/// Ranges that are put in order at once.
+const FEW: usize = 256;
+
+impl Gathered {
+    pub(super) fn add(&mut self, range: (u32, u32)) {
+        self.few.push(range);
+        if self.few.len() >= FEW {
+            tidy(&mut self.few);
+            // It pays only where they stay many.
+            if self.few.len() >= FEW / 2 {
+                self.join();
+            }
+        }
+    }
+
+    fn join(&mut self) {
+        for (mut from, mut to) in self.few.drain(..) {
+            while let Some((&a, &b)) = self.many.range(..=to.saturating_add(1)).next_back() {
+                if b.saturating_add(1) < from {
+                    break;
+                }
+                (from, to) = (from.min(a), to.max(b));
+                self.many.remove(&a);
+            }
+            self.many.insert(from, to);
+        }
+    }
+
+    /// How many there are, or a few more.
+    pub(super) fn len(&self) -> usize {
+        self.many.len() + self.few.len()
+    }
+
+    /// All of them, tidy.
+    pub(super) fn finish(mut self) -> Ranges {
+        if self.many.is_empty() {
+            tidy(&mut self.few);
+            return self.few;
+        }
+        self.join();
+        self.many.into_iter().collect()
+    }
+}
+
 /// Puts ranges in order and joins those that touch.
 pub(super) fn tidy(ranges: &mut Ranges) {
     if ranges.array_windows().all(|[a, b]| a.1.saturating_add(1) < b.0) {
@@ -46,6 +141,26 @@ pub(super) fn tidy(ranges: &mut Ranges) {
         }
     }
     ranges.truncate(kept + 1);
+}
+
+/// Adds tidy ranges to others.
+pub(super) fn add(ranges: &mut Ranges, more: Ranges) {
+    if ranges.is_empty() {
+        *ranges = more;
+        return;
+    }
+    let mut own = core::mem::take(ranges).into_iter().peekable();
+    let mut more = more.into_iter().peekable();
+    while let Some(next) = match (own.peek(), more.peek()) {
+        (Some(a), Some(b)) if a <= b => own.next(),
+        (Some(_), None) => own.next(),
+        _ => more.next(),
+    } {
+        match ranges.last_mut() {
+            Some(last) if next.0 <= last.1.saturating_add(1) => last.1 = last.1.max(next.1),
+            _ => ranges.push(next),
+        }
+    }
 }
 
 /// The other characters up to `last`.
@@ -234,6 +349,15 @@ mod tests {
         assert_eq!(others(&others(&ranges, 20), 20), ranges);
         assert_eq!(others(&ranges, 10), [(0, 0), (4, 4), (7, 8)]);
         assert_eq!(common(&ranges, &[(2, 5), (12, 30)]), [(2, 3), (5, 5), (12, 12)]);
+        // However many, and in any order.
+        for step in [1, 7, 389] {
+            let mut gathered = Gathered::default();
+            let mut all: Ranges = (0..3000).map(|i| i * step % 3000 * 5).map(|c| (c, c + c % 7)).collect();
+            all.iter().for_each(|&range| gathered.add(range));
+            tidy(&mut all);
+            assert!(all.len() > FEW && gathered.len() < all.len() + FEW);
+            assert_eq!(gathered.finish(), all);
+        }
         let mut letters = vec![(0x4B, 0x4B)];
         fold(&mut letters, false);
         assert_eq!(letters, [(0x4B, 0x4B), (0x6B, 0x6B)]);

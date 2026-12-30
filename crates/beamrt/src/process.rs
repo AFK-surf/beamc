@@ -861,6 +861,8 @@ pub struct Process {
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
     pub(crate) inet_cache: [(u64, Option<Arc<crate::net::prim_inet::Driver>>); 2],
+    /// What a BIF that is about to fail adds to its frame's `error_info` as the `cause`: `attach_bif_stacktrace` takes it.
+    pub(crate) bif_error_cause: Option<&'static str>,
 }
 
 unsafe impl Send for Process {}
@@ -1070,6 +1072,7 @@ impl Process {
             trap: None,
             exit_state: None,
             raw_trace: Vec::new(),
+            bif_error_cause: None,
             reductions: 0,
             call_history: None,
             dirty: None,

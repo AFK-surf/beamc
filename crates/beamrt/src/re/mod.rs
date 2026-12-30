@@ -13,31 +13,42 @@
 //!
 //! Soft real time: [`pcre`] reads a pattern, [`program`] and [`classes`] make a program of it, and
 //! [`dfa`] or [`backtrack`] searches with that. Each of them counts what it does in steps and stops
-//! when there are no more: then the BIF traps (yields and is re-entered with the same arguments), and
-//! what was made so far is what the process, and so its scope, is charged for. It is the same
-//! whatever the scope is, and however large the pattern and the subject are.
+//! when there are no more. What is around them goes on in the same way: [`input`] and [`options`] read
+//! the arguments, [`patterns`] finds or makes the program, [`finder`] looks for one match after the
+//! other, and [`output`] tells them. A [`Job`] is all of that for one call: when the process is out of
+//! reductions the BIF traps with it (yields and is re-entered with the same arguments) and goes on from
+//! there, so nothing is done twice. What was made so far is what the process, and so its scope, is
+//! charged for. It is the same whatever the scope is, and however large the arguments are.
 
 mod backtrack;
 mod chars;
 mod classes;
 mod dfa;
+mod finder;
+mod input;
 mod literals;
+mod options;
+mod output;
+mod patterns;
 mod pcre;
 mod program;
 mod search;
 
-use crate::bif::{BifResult, Exc, BIF_RE_COMPILE, BIF_RE_REPLACE, BIF_RE_RUN, BIF_RE_SPLIT, ELEMS_PER_RED};
-use crate::heap;
-use crate::nif::builtin::MagicRef;
+use crate::bif::{charge, BifResult, Exc, BIF_RE_COMPILE, BIF_RE_REPLACE, BIF_RE_RUN, BIF_RE_SPLIT, ELEMS_PER_RED};
 use crate::process::Process;
-use crate::scope;
 use crate::term::Eterm;
+use crate::{binary, bulk, heap};
+use finder::{Asked, Chosen, Finder};
+use input::{bytes_of, charge_bytes, is_spent, Input, Long, Sum};
+use options::{CapSpec, CapType, Flags, Item, Options, Ret};
+use output::{Letters, Parts, Pour, Telling, Template};
+use patterns::{from_mp, make_mp, rest_of, Compiled, Fetch, Given};
+pub(crate) use patterns::Patterns;
+use pcre::Named;
 use program::Text;
-use search::{Compiling, Engine, Groups, Limit, Pattern, Rules, Search, Want, UNSET};
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use search::{Want, UNSET};
+use std::ops::Bound;
+use std::sync::Arc;
 
 fn a(s: &str) -> Eterm {
     crate::atom::atom(s)
@@ -59,169 +70,7 @@ fn steps_left(p: &Process) -> usize {
 
 /// Charges for the steps of [`steps_left`] that were taken.
 fn charge_steps(p: &mut Process, had: usize, left: usize) {
-    crate::bif::charge(p, 1 + ((had - left) / ELEMS_PER_RED) as i64);
-}
-
-// ------------------------------------------------------------------------------------------
-// Compile options and the pattern cache
-// ------------------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-struct Flags {
-    caseless: bool,
-    multiline: bool,
-    dotall: bool,
-    extended: bool,
-    ungreedy: bool,
-    unicode: bool,
-    anchored: bool,
-    no_auto_capture: bool,
-    dupnames: bool,
-    dollar_endonly: bool,
-    ucp: bool,
-    firstline: bool,
-    never_utf: bool,
-    bsr_anycrlf: bool,
-    newline: pcre::Newline,
-    /// Run options that change what `^` / `$` may match (a pattern variant is compiled).
-    notbol: bool,
-    noteol: bool,
-}
-
-impl Flags {
-    fn bits(&self) -> u8 {
-        (self.caseless as u8)
-            | (self.multiline as u8) << 1
-            | (self.dotall as u8) << 2
-            | (self.extended as u8) << 3
-            | (self.ungreedy as u8) << 4
-            | (self.unicode as u8) << 5
-            | (self.anchored as u8) << 6
-            | (self.no_auto_capture as u8) << 7
-    }
-    /// Flags of a pattern term written by an earlier beamrt (first eight options only).
-    fn from_bits(b: u8) -> Flags {
-        Flags {
-            caseless: b & 1 != 0,
-            multiline: b & 2 != 0,
-            dotall: b & 4 != 0,
-            extended: b & 8 != 0,
-            ungreedy: b & 16 != 0,
-            unicode: b & 32 != 0,
-            anchored: b & 64 != 0,
-            no_auto_capture: b & 128 != 0,
-            ..Flags::default()
-        }
-    }
-    /// Applies one compile option; `Ok(false)` if `o` is not a compile option.
-    fn apply(&mut self, o: Eterm) -> Result<bool, Exc> {
-        if o.is_atom() {
-            match atom_name(o) {
-                "caseless" => self.caseless = true,
-                "multiline" => self.multiline = true,
-                "dotall" => self.dotall = true,
-                "extended" => self.extended = true,
-                "ungreedy" => self.ungreedy = true,
-                "unicode" => self.unicode = true,
-                "anchored" => self.anchored = true,
-                "no_auto_capture" => self.no_auto_capture = true,
-                "dupnames" => self.dupnames = true,
-                "dollar_endonly" => self.dollar_endonly = true,
-                "ucp" => self.ucp = true,
-                "firstline" => self.firstline = true,
-                "never_utf" => self.never_utf = true,
-                "bsr_anycrlf" => self.bsr_anycrlf = true,
-                "bsr_unicode" => self.bsr_anycrlf = false,
-                // Optimisation hints with no effect on the result.
-                "no_start_optimize" | "optimize" => {}
-                _ => return Ok(false),
-            }
-            return Ok(true);
-        }
-        if o.is_tuple() && o.tuple_elems().len() == 2 && o.tuple_elems()[0] == a("newline") {
-            self.newline = match atom_name(o.tuple_elems()[1]) {
-                "lf" => pcre::Newline::Lf,
-                "cr" => pcre::Newline::Cr,
-                "crlf" => pcre::Newline::CrLf,
-                "anycrlf" => pcre::Newline::AnyCrLf,
-                "any" => pcre::Newline::Any,
-                "nul" => pcre::Newline::Nul,
-                _ => return Err(Exc::badarg()),
-            };
-            return Ok(true);
-        }
-        Ok(false)
-    }
-    fn pcre_options(&self) -> pcre::Options {
-        pcre::Options {
-            caseless: self.caseless,
-            multiline: self.multiline,
-            dotall: self.dotall,
-            extended: self.extended,
-            ungreedy: self.ungreedy,
-            unicode: self.unicode,
-            no_auto_capture: self.no_auto_capture,
-            dupnames: self.dupnames,
-            dollar_endonly: self.dollar_endonly,
-            ucp: self.ucp,
-            newline: self.newline,
-            bsr_anycrlf: self.bsr_anycrlf,
-            notbol: self.notbol,
-            noteol: self.noteol,
-        }
-    }
-}
-
-struct Compiled {
-    engine: Engine,
-    flags: Flags,
-    /// The newline convention, which the pattern may say itself.
-    newline: pcre::Newline,
-    /// Capture groups (without group 0).
-    groups: usize,
-    /// `(name, group)` sorted by name (a name repeats with `dupnames`).
-    names: Vec<(Vec<u8>, usize)>,
-    /// Pattern source (to compile `anchored` / `notbol` / `noteol` run-time variants).
-    src: Vec<u8>,
-}
-
-impl Compiled {
-    /// Bytes it takes, but for what searches leave.
-    fn size(&self) -> usize {
-        let names: usize = self.names.iter().map(|own| own.0.capacity()).sum();
-        size_of::<Self>() + self.engine.size() + vec_size(&self.names) + names + vec_size(&self.src)
-    }
-
-    /// The groups of a name, in order.
-    fn groups_named(&self, name: &[u8]) -> &[(Vec<u8>, usize)] {
-        let from = self.names.partition_point(|(n, _)| n.as_slice() < name);
-        let same = &self.names[from..];
-        &same[..same.partition_point(|(n, _)| n == name)]
-    }
-
-    /// Group names in sorted order, each once (names repeat under `dupnames`).
-    fn distinct_names(&self) -> impl Iterator<Item = &[u8]> {
-        self.names
-            .iter()
-            .enumerate()
-            .filter(|(i, (n, _))| *i == 0 || self.names[i - 1].0 != *n)
-            .map(|(_, (n, _))| n.as_slice())
-    }
-}
-
-/// Compiled patterns by source; one source may be compiled under several flag sets.
-type PatternBucket = HashMap<Vec<u8>, Vec<(Flags, Arc<Compiled>)>>;
-
-struct PatternCache {
-    buckets: [Option<PatternBucket>; 256],
-    len: usize,
-}
-
-impl PatternCache {
-    fn clear(&mut self) {
-        self.buckets.fill_with(|| None);
-        self.len = 0;
-    }
+    charge(p, 1 + ((had - left) / ELEMS_PER_RED) as i64);
 }
 
 /// Bytes of a list's items.
@@ -234,1034 +83,632 @@ fn arc_size<T: ?Sized>(own: &Arc<T>) -> usize {
     size_of_val(&**own) + 2 * size_of::<usize>()
 }
 
-/// The compiled patterns of a scope.
-#[derive(Default)]
-pub(crate) struct Patterns {
-    cache: OnceLock<Box<Mutex<PatternCache>>>,
-    /// Bytes they and what searches leave with them take: when to forget them.
-    weight: AtomicUsize,
-}
-
-impl Patterns {
-    fn lock(&self) -> std::sync::MutexGuard<'_, PatternCache> {
-        let cache = self.cache.get_or_init(|| {
-            Box::new(Mutex::new(PatternCache {
-                buckets: std::array::from_fn(|_| None),
-                len: 0,
-            }))
-        });
-        cache.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Forgets them all.
-    pub(crate) fn clear(&self) {
-        if self.cache.get().is_some() {
-            self.lock().clear();
-            self.weight.store(0, Ordering::Relaxed);
-        }
-    }
-}
-
-type CompileError = (String, usize);
-
-fn cached_pattern(src: &[u8], flags: Flags) -> Option<Arc<Compiled>> {
-    scope::current().patterns.lock().buckets[usize::from(flags.bits())]
-        .as_ref()
-        .and_then(|patterns| patterns.get(src))
-        .and_then(|v| v.iter().find(|(f, _)| *f == flags))
-        .map(|(_, compiled)| Arc::clone(compiled))
-}
-
-/// Reads the options of pattern text, for as long as nothing has been compiled.
-fn begin(src: &[u8], flags: Flags) -> Result<Compiling, CompileError> {
-    if flags.never_utf
-        && (flags.unicode || src.starts_with(b"(*UTF)") || src.starts_with(b"(*UTF8)"))
-    {
-        return Err(("using UTF is disabled by the application".to_string(), 0));
-    }
-    Compiling::new(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))
-}
-
-impl Compiled {
-    fn new(src: &[u8], mut flags: Flags, engine: Engine, pattern: Pattern) -> Arc<Self> {
-        // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
-        flags.unicode = pattern.opts.unicode;
-        let mut names: Vec<_> = pattern.names.into_iter().map(|(name, group)| (name.into_bytes(), group)).collect();
-        names.sort();
-        Arc::new(Self {
-            engine,
-            flags,
-            newline: pattern.opts.newline,
-            groups: pattern.groups,
-            names,
-            src: src.to_vec(),
-        })
-    }
-}
-
-/// Has `c`, which was compiled from `src` with `flags`, found again; the one that is, if there was one.
-fn keep_pattern(src: &[u8], flags: Flags, c: Arc<Compiled>) -> Arc<Compiled> {
-    let bucket = usize::from(flags.bits());
-    let scope = scope::current();
-    let mut g = scope.patterns.lock();
-    // Another scheduler may have compiled the same pattern while we built it.
-    if let Some(existing) = g.buckets[bucket]
-        .as_ref()
-        .and_then(|patterns| patterns.get(src))
-        .and_then(|v| v.iter().find(|(f, _)| *f == flags))
-    {
-        return Arc::clone(&existing.1);
-    }
-    // What is only there to be found again takes little of what a scope may hold.
-    if g.len > 4096 || scope.patterns.weight.load(Ordering::Relaxed) > scope.limit() / 8 {
-        g.clear();
-        scope.patterns.weight.store(0, Ordering::Relaxed);
-    }
-    g.buckets[bucket]
-        .get_or_insert_with(HashMap::new)
-        .entry(src.to_vec())
-        .or_default()
-        .push((flags, Arc::clone(&c)));
-    g.len += 1;
-    scope.patterns.weight.fetch_add(c.size() + src.len(), Ordering::Relaxed);
-    c
-}
-
-const MAGIC: &[u8; 8] = b"beamrtRE";
-
-fn pattern_type() -> &'static MagicRef<Arc<Compiled>> {
-    static TYPE: OnceLock<MagicRef<Arc<Compiled>>> = OnceLock::new();
-    TYPE.get_or_init(|| MagicRef::new("re_pattern"))
-}
-
-/// What a pattern term stands for.
-enum Given {
-    Compiled(Arc<Compiled>),
-    /// Of an earlier beamrt release, which stored the source in a binary.
-    Source(Vec<u8>, Flags),
-}
-
-/// `{re_pattern, NumGroups, Unicode, UseCRLF, Ref}` -> the pattern.
-fn from_mp(t: Eterm) -> Option<Given> {
-    if !t.is_tuple() {
-        return None;
-    }
-    let e = t.tuple_elems();
-    if e.len() != 5 || e[0] != a("re_pattern") || !e[1..4].iter().all(|t| t.is_small()) {
-        return None;
-    }
-    if let Some(pattern) = pattern_type().get(&e[4]) {
-        return Some(Given::Compiled(Arc::clone(pattern)));
-    }
-    if !e[4].is_binary() {
-        return None;
-    }
-    let b = crate::binary::as_bytes(e[4])?;
-    if b.len() < 9 || &b[..8] != MAGIC || b.len() - 9 > pcre::MAX_SOURCE {
-        return None;
-    }
-    Some(Given::Source(b[9..].to_vec(), Flags::from_bits(b[8])))
-}
-
-fn make_mp(p: &mut Process, c: Arc<Compiled>) -> BifResult {
-    let groups = Eterm::small(c.groups as i64);
-    let unicode = Eterm::small(c.flags.unicode as i64);
-    let pairs = matches!(c.newline, pcre::Newline::CrLf | pcre::Newline::AnyCrLf | pcre::Newline::Any);
-    let reference = pattern_type().make(p, c)?;
-    Ok(heap::make_tuple(
-        p,
-        &[a("re_pattern"), groups, unicode, Eterm::small(pairs as i64), reference],
-    ))
-}
-
-/// Pattern / subject text: a binary, or chardata (UTF-8 encoded with `unicode`, else
-/// latin-1 bytes).
-fn text_bytes(t: Eterm, unicode: bool) -> Result<Cow<'static, [u8]>, Exc> {
-    if let Some(b) = t.is_binary().then(|| crate::binary::as_bytes(t)).flatten() {
-        // Like PCRE's UTF check in OTP: invalid UTF-8 with `unicode` is badarg.
-        if unicode && std::str::from_utf8(b).is_err() {
-            return Err(Exc::badarg());
-        }
-        return Ok(Cow::Borrowed(b));
-    }
-    let mut v = Vec::new();
-    if crate::binary::flatten_iolist(t, &mut v).is_ok() && (!unicode || v.is_ascii()) {
-        return Ok(Cow::Owned(v));
-    }
-    if !unicode {
-        return Err(Exc::badarg());
-    }
-    let mut out = Vec::new();
-    chardata_utf8(t, &mut out)?;
-    Ok(Cow::Owned(out))
-}
-
 pub(crate) fn chardata_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
     crate::bif_ext::chardata_to_utf8(t, out)
 }
 
-/// The compiled pattern of `re` (a compiled pattern or pattern text) with extra compile
-/// options from `opts` (`run`/`replace`/`split` accept compile options too). Compiling it may take
-/// several turns, as in `re:compile`. The inner error is that of pattern text.
-fn pattern(p: &mut Process, re: Eterm, ro: &RunOpts) -> Result<Result<Arc<Compiled>, CompileError>, Exc> {
-    let extra = ro.flags;
-    // `^` and `$` may match elsewhere than they do in the compiled pattern.
-    let own_flags = |own: Flags| Flags { anchored: own.anchored || extra.anchored, notbol: extra.notbol, noteol: extra.noteol, ..own };
-    let run = match crate::bif::take_trap::<CompileRun>(p, BIF_RE_COMPILE) {
-        Some(run) => Err(*run),
-        None => match from_mp(re) {
-            Some(Given::Compiled(c)) => {
-                let flags = own_flags(c.flags);
-                if flags == c.flags { Ok(c) } else { find_or_compile(&c.src, flags) }
-            }
-            Some(Given::Source(src, flags)) => find_or_compile(&src, own_flags(flags)),
-            None => find_or_compile(&text_bytes(re, extra.unicode)?, extra),
-        },
-    };
-    let c = match run {
-        Ok(c) => c,
-        Err(run) => match run.resume(p)? {
-            Ok(c) => c,
-            Err(_) if from_mp(re).is_some() => return Err(Exc::badarg()),
-            Err(e) => return Ok(Err(e)),
-        },
-    };
-    // A precompiled pattern's mode cannot be switched to Unicode at run time, nor can its newline
-    // convention and \R meaning be changed.
-    if extra.unicode && !c.flags.unicode
-        || ro.newline.is_some_and(|nl| nl != c.flags.newline)
-        || ro.bsr_anycrlf.is_some_and(|b| b != c.flags.bsr_anycrlf)
-    {
-        return Err(Exc::badarg());
-    }
-    Ok(Ok(c))
+/// The builtins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum What {
+    Compile,
+    Import,
+    Inspect,
+    Run,
+    Replace,
+    Split,
 }
 
-fn find_or_compile(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileRun> {
-    cached_pattern(src, flags).ok_or_else(|| CompileRun { src: src.to_vec(), flags, phase: CompilePhase::Begin })
+impl What {
+    fn trap(self) -> usize {
+        match self {
+            Self::Compile | Self::Import | Self::Inspect => BIF_RE_COMPILE,
+            Self::Run => BIF_RE_RUN,
+            Self::Replace => BIF_RE_REPLACE,
+            Self::Split => BIF_RE_SPLIT,
+        }
+    }
+}
+
+/// What a call does next.
+enum Stage {
+    Options,
+    /// `import`: whether the encoded section, whose sum this is, is the one that was exported.
+    Check(Sum),
+    /// Looks at the pattern.
+    Pattern,
+    Fetch(Box<Fetch>),
+    /// The pattern is compiled.
+    Compiled,
+    /// `inspect`: its names, from the last to the one that was told last.
+    NameList(Eterm, Option<Vec<u8>>),
+    /// `compile` with `export`: the source, and the encoded section, whose sum this is.
+    Export(Eterm, Eterm, Sum),
+    /// The groups that are asked for, up to this one, the name of which may be being read.
+    Groups(Long<Option<Named>>, Option<Input>),
+    Template(Input),
+    Pieces,
+    Subject(Input),
+    Search,
+    Tell,
+    Trim,
+    Parts,
+    Pour,
+    /// The output is told as a list.
+    Letters(Eterm, Letters),
+}
+
+/// How far it got.
+enum Turn {
+    /// To the next stage.
+    Next,
+    /// It takes another turn.
+    Over,
+    Done(Eterm),
+}
+
+/// One call, for as many turns as it takes.
+struct Job {
+    what: What,
+    stage: Stage,
+    options: Options,
+    compiled: Option<Arc<Compiled>>,
+    chosen: Chosen,
+    want: Want,
+    /// For each name of several groups the one that is told of a match, and of which it is, plus one.
+    picks: Vec<(usize, (usize, usize))>,
+    /// Only there for `replace`.
+    replacing: Option<Box<Replacing>>,
+    /// A binary, once it has been read.
+    subject: Eterm,
+    finder: Option<Finder>,
+    telling: Telling,
+    parts: Parts,
+    /// It fails for an option: `erl_stdlib_errors` explains that only when told, as ERTS does.
+    bad_option: bool,
+}
+
+struct Replacing {
+    /// The template, a binary, and what is in it.
+    text: Eterm,
+    template: Template,
+    pour: Pour,
+}
+
+fn call(p: &mut Process, x: &[Eterm], what: What) -> BifResult {
+    let mut job = match crate::bif::take_trap::<Job>(p, what.trap()) {
+        Some(job) => *job,
+        None => Job::new(what, x)?,
+    };
+    loop {
+        match job.go_on(p, x) {
+            Ok(Turn::Next) if !is_spent(p) => {}
+            Ok(Turn::Done(told)) => return Ok(told),
+            Ok(_) => return Err(crate::bif::set_trap(p, what.trap(), job)),
+            Err(e) => {
+                p.bif_error_cause = job.bad_option.then_some("badopt");
+                return Err(e);
+            }
+        }
+    }
+}
+
+impl Job {
+    fn new(what: What, x: &[Eterm]) -> Result<Self, Exc> {
+        let (mut stage, mut options) = (Stage::Options, Eterm::NIL);
+        match what {
+            What::Compile => options = x.get(1).copied().unwrap_or(options),
+            What::Run | What::Split => options = x.get(2).copied().unwrap_or(options),
+            What::Replace => options = x.get(3).copied().unwrap_or(options),
+            What::Import => options = exported(x[0])?[3],
+            What::Inspect if x[1] == a("namelist") => stage = Stage::Pattern,
+            What::Inspect => return Err(Exc::badarg()),
+        }
+        Ok(Self {
+            what,
+            stage,
+            options: Options::new(options),
+            compiled: None,
+            chosen: Chosen::From(0),
+            want: Want::Groups,
+            picks: Vec::new(),
+            replacing: None,
+            subject: Eterm::NIL,
+            finder: None,
+            telling: Telling::new(),
+            parts: Parts { count: 0, last: 0 },
+            bad_option: false,
+        })
+    }
+
+    fn compiled(&self) -> &Arc<Compiled> {
+        self.compiled.as_ref().expect("fetched")
+    }
+
+    /// Goes on with the stage it is at.
+    fn go_on(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let what = self.what;
+        self.stage = match &mut self.stage {
+            Stage::Options => {
+                self.bad_option = matches!(what, What::Compile | What::Run);
+                if !self.options.go_on(p, what)? {
+                    return Ok(Turn::Over);
+                }
+                self.bad_option = false;
+                match what {
+                    What::Import => match sum_of_encoded(x[0])? {
+                        Some(sum) => Stage::Check(sum),
+                        None => Stage::Fetch(Box::new(Fetch::text(exported(x[0])?[2], self.options.flags)?)),
+                    },
+                    What::Compile => Stage::Fetch(Box::new(Fetch::text(x[0], self.options.flags)?)),
+                    _ => return self.pattern(p, x),
+                }
+            }
+            Stage::Check(sum) => {
+                if !sum.go_on(p) {
+                    return Ok(Turn::Over);
+                }
+                let source = imported_source(p, x[0], sum.crc)?;
+                Stage::Fetch(Box::new(Fetch::text(source, self.options.flags)?))
+            }
+            Stage::Pattern => return self.pattern(p, x),
+            Stage::Fetch(fetch) => match fetch.go_on(p)? {
+                None => return Ok(Turn::Over),
+                Some(Ok(c)) => {
+                    self.compiled = Some(c);
+                    Stage::Compiled
+                }
+                Some(Err((msg, offset))) => {
+                    let report = what == What::Run && self.options.report_errors && from_mp(p, x[1]).is_none();
+                    if what != What::Compile && !report {
+                        return Err(Exc::badarg());
+                    }
+                    let msg = heap::make_charlist(p, &msg);
+                    let mut error = heap::make_tuple(p, &[msg, Eterm::small(offset as i64)]);
+                    if report {
+                        error = heap::make_tuple(p, &[a("compile"), error]);
+                    }
+                    return Ok(Turn::Done(heap::make_tuple(p, &[a("error"), error])));
+                }
+            },
+            Stage::Compiled => return self.begin(p, x),
+            Stage::NameList(list, last) => {
+                let c = self.compiled.as_ref().expect("fetched");
+                let names = &c.names;
+                let upto = last.as_deref().map_or(Bound::Unbounded, Bound::Excluded);
+                let Some((name, &groups)) = names.by_name.range::<[u8], _>((Bound::Unbounded, upto)).next_back() else {
+                    return Ok(Turn::Done(heap::make_tuple(p, &[x[1], *list])));
+                };
+                // OTP tells one once for each group if it was not told that they may be the same.
+                let count = if c.flags.dupnames { 1 } else { names.groups[groups as usize].len() };
+                let term = heap::make_binary(p, name);
+                *list = heap::make_list_with_tail(p, &vec![term; count], *list);
+                *last = Some(name.clone());
+                charge(p, 1 + (count / ELEMS_PER_RED) as i64);
+                return Ok(Turn::Next);
+            }
+            Stage::Export(source, encoded, sum) => {
+                if !sum.go_on(p) {
+                    return Ok(Turn::Over);
+                }
+                let mut header = [0; HEADER];
+                header[..8].copy_from_slice(EXPORT_HEADER);
+                header[8..12].copy_from_slice(&sum.crc.to_be_bytes());
+                header[12] = BEAMRT_EXPORT_VERSION;
+                header[13] = u8::from(self.options.flags.unicode);
+                let header = heap::make_binary(p, &header);
+                let exported = heap::make_tuple(p, &[a("re_exported_pattern"), header, *source, x[1], *encoded]);
+                return Ok(Turn::Done(heap::make_tuple(p, &[a("ok"), exported])));
+            }
+            Stage::Groups(groups, name) => {
+                let c = self.compiled.as_ref().expect("fetched");
+                let CapSpec::List(items) = &self.options.spec else { unreachable!("there are items") };
+                self.bad_option = true;
+                let mut steps = 0;
+                while let Some(item) = items.get(groups.len()) {
+                    groups.push(match item {
+                        Item::Group(group) => u32::try_from(*group).ok().filter(|_| *group <= c.groups).map(Named::Group),
+                        Item::Name(t) if t.is_atom() => c.names.find(atom_name(*t).as_bytes()),
+                        // What is no text names none.
+                        Item::Name(t) if t.is_binary() && binary::as_bytes(*t).is_some() => c.names.find(bytes_of(t)),
+                        Item::Name(t) => {
+                            if name.is_none() {
+                                *name = Some(Input::new(*t, c.flags.unicode)?);
+                            }
+                            let input = name.as_mut().expect("just now");
+                            if !input.go_on(p)? {
+                                return Ok(Turn::Over);
+                            }
+                            let own = c.names.find(bytes_of(&input.text()));
+                            *name = None;
+                            own
+                        }
+                    });
+                    match groups.get(groups.len() - 1) {
+                        Some(Some(Named::Group(0))) => {}
+                        Some(Some(Named::Groups(_))) if self.picks.is_empty() => {
+                            self.picks = vec![(0, UNSET); c.names.groups.len()];
+                            self.want = Want::Groups;
+                        }
+                        _ => self.want = Want::Groups,
+                    }
+                    if crate::bif::budget_chunk(p, &mut steps) {
+                        return Ok(Turn::Over);
+                    }
+                }
+                self.bad_option = false;
+                self.chosen = Chosen::List(std::mem::take(groups));
+                return self.read(p, x);
+            }
+            Stage::Template(input) => {
+                if !input.go_on(p)? {
+                    return Ok(Turn::Over);
+                }
+                let own = Replacing { text: input.text(), template: Template::default(), pour: Pour::default() };
+                self.replacing = Some(Box::new(own));
+                Stage::Pieces
+            }
+            Stage::Pieces => {
+                let own = self.replacing.as_mut().expect("a template");
+                if !own.template.go_on(p, bytes_of(&own.text)) {
+                    return Ok(Turn::Over);
+                }
+                self.want = if own.template.groups { Want::Groups } else { Want::Whole };
+                return self.read(p, x);
+            }
+            Stage::Subject(input) => {
+                if !input.go_on(p)? {
+                    return Ok(Turn::Over);
+                }
+                self.subject = input.text();
+                return self.search(p, x);
+            }
+            Stage::Search => return self.look(p, x),
+            Stage::Tell => return Ok(self.tell(p)),
+            Stage::Trim => {
+                let finder = self.finder.as_ref().expect("searched with");
+                if !self.parts.trim(p, finder, bytes_of(&self.subject).len(), self.options.group) {
+                    return Ok(Turn::Over);
+                }
+                Stage::Parts
+            }
+            Stage::Parts => {
+                let finder = self.finder.as_ref().expect("searched with");
+                let c = &finder.compiled;
+                let text = (bytes_of(&self.subject), c.flags.unicode);
+                let ty = if self.options.ret == Ret::List { CapType::List } else { CapType::Binary };
+                let parts = self.parts;
+                let items = |p: &mut Process, i| {
+                    charge(p, 1);
+                    parts.items(finder, i)
+                };
+                let span = |_: &mut Process, i, item| Parts::span(finder, text.0.len(), i, item);
+                let told = self.telling.go_on(p, (self.subject, text, ty), self.options.group, parts.count, items, span);
+                return Ok(told.map_or(Turn::Over, Turn::Done));
+            }
+            Stage::Pour => {
+                let finder = self.finder.as_ref().expect("searched with");
+                let own = self.replacing.as_mut().expect("a template");
+                if !own.pour.go_on(p, finder, bytes_of(&self.subject), (&own.template, bytes_of(&own.text)))? || !own.pour.out.flatten(p)? {
+                    return Ok(Turn::Over);
+                }
+                let out = std::mem::take(&mut own.pour.out).into_vec();
+                let out = heap::make_binary_from_vec(p, out);
+                return Ok(self.replaced(out));
+            }
+            Stage::Letters(whole, letters) => {
+                let c = self.compiled.as_ref().expect("fetched");
+                let told = letters.go_on(p, (bytes_of(whole), c.flags.unicode));
+                return Ok(told.map_or(Turn::Over, Turn::Done));
+            }
+        };
+        Ok(Turn::Next)
+    }
+
+    // A short call goes from one of these to the next, each a little work, without coming back to `go_on`.
+
+    fn pattern(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let pattern = x[usize::from(self.what != What::Inspect)];
+        let extra = self.options.flags;
+        // `^` and `$` may match elsewhere than they do in the compiled pattern.
+        let own_flags = |own: Flags| Flags { anchored: own.anchored || extra.anchored, notbol: extra.notbol, noteol: extra.noteol, ..own };
+        self.stage = Stage::Fetch(Box::new(match from_mp(p, pattern) {
+            Some(Given::Compiled(c)) => {
+                let flags = own_flags(c.flags);
+                if flags == c.flags {
+                    self.compiled = Some(c);
+                    return self.begin(p, x);
+                }
+                Fetch::like(c, flags)
+            }
+            Some(Given::Source(source, flags)) => Fetch::text(source, own_flags(flags))?,
+            None if self.what == What::Inspect => return Err(Exc::badarg()),
+            None => Fetch::text(pattern, extra)?,
+        }));
+        Ok(Turn::Next)
+    }
+
+    /// What is done with the compiled pattern.
+    fn begin(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let c = self.compiled.as_ref().expect("fetched");
+        self.stage = match self.what {
+            What::Compile if self.options.export => {
+                // No longer than any source is.
+                let encoded = [&ENCODED[..], &c.src].concat();
+                charge_bytes(p, 2 * encoded.len());
+                let source = heap::make_binary(p, &c.src);
+                let encoded = heap::make_binary_from_vec(p, encoded);
+                Stage::Export(source, encoded, Sum::new(encoded))
+            }
+            What::Compile => {
+                let own = make_mp(p, Arc::clone(c))?;
+                return Ok(Turn::Done(heap::make_tuple(p, &[a("ok"), own])));
+            }
+            What::Import => return make_mp(p, Arc::clone(c)).map(Turn::Done),
+            What::Inspect => Stage::NameList(Eterm::NIL, None),
+            What::Run | What::Replace | What::Split => {
+                let options = &self.options;
+                // A precompiled pattern's mode cannot be switched to Unicode at run time, nor can its newline
+                // convention and \R meaning be changed.
+                if options.flags.unicode && !c.flags.unicode
+                    || options.newline.is_some_and(|nl| nl != c.flags.newline)
+                    || options.bsr_anycrlf.is_some_and(|b| b != c.flags.bsr_anycrlf)
+                {
+                    return Err(Exc::badarg());
+                }
+                charge(p, 10);
+                match (self.what, &options.spec) {
+                    (What::Replace, _) => Stage::Template(Input::new(x[2], c.flags.unicode)?),
+                    (_, CapSpec::List(items)) if items.len() > 0 => {
+                        self.want = Want::Whole;
+                        Stage::Groups(Long::default(), None)
+                    }
+                    (_, spec) => {
+                        self.chosen = match spec {
+                            CapSpec::All => Chosen::From(0),
+                            CapSpec::AllButFirst => Chosen::From(1),
+                            CapSpec::First => Chosen::List(Long::of([Some(Named::Group(0))])),
+                            // Without named groups `all_names` captures nothing.
+                            CapSpec::AllNames if !c.names.is_empty() => {
+                                charge(p, (c.names.groups.len() / ELEMS_PER_RED) as i64);
+                                self.picks = vec![(0, UNSET); c.names.groups.len()];
+                                Chosen::List(Long::of(c.names.by_name.values().map(|&at| Some(c.names.named(at)))))
+                            }
+                            CapSpec::AllNames | CapSpec::None | CapSpec::List(_) => Chosen::None,
+                        };
+                        self.want = match (&self.chosen, spec) {
+                            // Where the match begins has to be known.
+                            (Chosen::None, _) if c.flags.firstline => Want::Whole,
+                            (Chosen::None, _) => Want::Whether,
+                            (_, CapSpec::First) => Want::Whole,
+                            _ => Want::Groups,
+                        };
+                        return self.read(p, x);
+                    }
+                }
+            }
+        };
+        Ok(Turn::Next)
+    }
+
+    /// Begins to read the subject.
+    fn read(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let mut input = Input::new(x[0], self.compiled().flags.unicode)?;
+        if input.go_on(p)? {
+            self.subject = input.text();
+            return self.search(p, x);
+        }
+        self.stage = Stage::Subject(input);
+        Ok(Turn::Over)
+    }
+
+    /// The subject has been read.
+    fn search(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let options = &self.options;
+        let splits = self.what == What::Split;
+        // As in OTP: where more matches than one are looked for, there are none after the end.
+        if options.offset > 0 {
+            let (c, bytes) = (self.compiled(), bytes_of(&self.subject));
+            let text = Text::new(bytes, c.flags.unicode, c.newline);
+            if options.offset > bytes.len() && !splits && !options.global || !text.is_boundary(options.offset) {
+                return Err(Exc::badarg());
+            }
+        }
+        let most = match options.parts {
+            Some(parts) => parts - 1,
+            None if splits || options.global => usize::MAX,
+            None => 1,
+        };
+        let asked = Asked {
+            offset: options.offset,
+            notempty: options.notempty,
+            notempty_atstart: options.notempty_atstart,
+            want: self.want,
+            most,
+            splits,
+        };
+        self.finder = Some(Finder::new(Arc::clone(self.compiled()), asked));
+        self.look(p, x)
+    }
+
+    fn look(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let finder = self.finder.as_mut().expect("searched with");
+        if !finder.go_on(p, bytes_of(&self.subject)) {
+            self.stage = Stage::Search;
+            return Ok(Turn::Over);
+        }
+        self.found(p, x)
+    }
+
+    /// All matches have been found.
+    fn found(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
+        let finder = self.finder.as_ref().expect("searched with");
+        self.stage = match self.what {
+            What::Split if bytes_of(&self.subject).is_empty() => return Ok(Turn::Done(Eterm::NIL)),
+            What::Split => {
+                self.parts = Parts::new(finder);
+                if self.options.trim { Stage::Trim } else { Stage::Parts }
+            }
+            What::Replace if finder.count == 0 => {
+                if self.options.ret == Ret::Iodata {
+                    return Ok(Turn::Done(x[0]));
+                }
+                return Ok(self.replaced(self.subject));
+            }
+            What::Replace if self.replacing.as_ref().is_some_and(|own| own.template.bad) => return Err(Exc::badarg()),
+            What::Replace => {
+                self.replacing.as_mut().expect("a template").pour.out = bulk::OutBuf::new(bulk::exact_vec(bytes_of(&self.subject).len())?);
+                Stage::Pour
+            }
+            _ if finder.count == 0 && finder.gave_up && self.options.report_errors => {
+                return Ok(Turn::Done(heap::make_tuple(p, &[a("error"), a("match_limit")])));
+            }
+            _ if finder.count == 0 => return Ok(Turn::Done(crate::atom!("nomatch"))),
+            _ if matches!(self.chosen, Chosen::None) => return Ok(Turn::Done(crate::atom!("match"))),
+            _ => return Ok(self.tell(p)),
+        };
+        Ok(Turn::Next)
+    }
+
+    /// Tells the groups of the matches.
+    fn tell(&mut self, p: &mut Process) -> Turn {
+        let finder = self.finder.as_ref().expect("searched with");
+        let c = &finder.compiled;
+        let text = (bytes_of(&self.subject), c.flags.unicode);
+        let (chosen, picks) = (&self.chosen, &mut self.picks);
+        let whole = (self.subject, text, self.options.ty);
+        let all = match chosen {
+            Chosen::From(first) => {
+                let items = |p: &mut Process, i| {
+                    let row = finder.row(i);
+                    let last = row.iter().rposition(|&span| span != UNSET).unwrap_or(0);
+                    charge(p, 1 + ((row.len() - last) / ELEMS_PER_RED) as i64);
+                    (last + 1).saturating_sub(*first)
+                };
+                self.telling.go_on(p, whole, true, finder.count, items, |_: &mut Process, i, item| finder.row(i)[first + item])
+            }
+            Chosen::List(groups) => {
+                let span = |p: &mut Process, i, item| match groups.get(item).copied().flatten() {
+                    Some(Named::Group(group)) => finder.found(i, group as usize),
+                    Some(Named::Groups(name)) => {
+                        let pick = &mut picks[name as usize];
+                        if pick.0 != i + 1 {
+                            let own = &c.names.groups[name as usize];
+                            charge(p, (own.len() / ELEMS_PER_RED) as i64);
+                            let set = own.iter().map(|&group| finder.found(i, group as usize)).find(|&span| span != UNSET);
+                            *pick = (i + 1, set.unwrap_or(UNSET));
+                        }
+                        pick.1
+                    }
+                    None => UNSET,
+                };
+                let items = |p: &mut Process, _| {
+                    charge(p, 1);
+                    groups.len()
+                };
+                self.telling.go_on(p, whole, true, finder.count, items, span)
+            }
+            Chosen::None => unreachable!("a match is all that is told"),
+        };
+        match all {
+            None => {
+                self.stage = Stage::Tell;
+                Turn::Over
+            }
+            Some(all) => {
+                let told = if self.options.global { all } else { all.head() };
+                Turn::Done(heap::make_tuple(p, &[crate::atom!("match"), told]))
+            }
+        }
+    }
+
+    /// `out`, a binary, is what `replace` made.
+    fn replaced(&mut self, out: Eterm) -> Turn {
+        if self.options.ret != Ret::List {
+            return Turn::Done(out);
+        }
+        self.stage = Stage::Letters(out, Letters::new((0, bytes_of(&out).len())));
+        Turn::Next
+    }
 }
 
 // ------------------------------------------------------------------------------------------
-// re:compile/1,2
+// re:compile/1,2 and re:import/1
 // ------------------------------------------------------------------------------------------
 
 const EXPORT_HEADER: &[u8; 8] = b"re-PCRE2";
+/// [`EXPORT_HEADER`], the CRC-32 of the encoded section, its version and whether it is Unicode.
+const HEADER: usize = 14;
 const PCRE2_EXPORT_VERSION: u8 = 1;
 /// Encoding version of beamrt's own encoded section (OTP falls back to the source for any
 /// version it does not know, and so does beamrt).
 const BEAMRT_EXPORT_VERSION: u8 = 0xBE;
-/// Encoded section: magic (big-endian), major (big-endian), minor (little-endian), a
-/// reserved byte, then the pattern source. The layout of the first 8 bytes follows the
-/// PCRE2 serialization header, so tools that patch those fields work on both.
-const ENC_MAGIC: u32 = 0x4245_5245; // "BERE"
-const ENC_MAJOR: u16 = 1;
-const ENC_MINOR: u16 = 0;
+/// What beamrt's own encoded section begins with, before the pattern source: magic
+/// ("BERE", big-endian), major (big-endian), minor (little-endian), a reserved byte. The layout of
+/// the first 8 bytes follows the PCRE2 serialization header, so tools that patch those fields work on
+/// both.
+const ENCODED: &[u8; 9] = b"BERE\0\x01\0\0\0";
 
-fn encode_section(src: &[u8]) -> Vec<u8> {
-    let mut v = Vec::with_capacity(9 + src.len());
-    v.extend_from_slice(&ENC_MAGIC.to_be_bytes());
-    v.extend_from_slice(&ENC_MAJOR.to_be_bytes());
-    v.extend_from_slice(&ENC_MINOR.to_le_bytes());
-    v.push(0);
-    v.extend_from_slice(src);
-    v
+/// `{re_exported_pattern, Header, Source, Options, Encoded}`.
+fn exported(t: Eterm) -> Result<&'static [Eterm], Exc> {
+    let own = if t.is_tuple() { t.tuple_elems() } else { &[] };
+    match own {
+        [tag, header, source, _, _] if *tag == a("re_exported_pattern") && header.is_binary() && source.is_binary() => Ok(own),
+        _ => Err(Exc::badarg()),
+    }
 }
 
-/// The source in a section [`encode_section`] wrote with this build's versions.
-fn decode_section(enc: &[u8]) -> Option<&[u8]> {
-    let mut want = Vec::with_capacity(9);
-    want.extend_from_slice(&ENC_MAGIC.to_be_bytes());
-    want.extend_from_slice(&ENC_MAJOR.to_be_bytes());
-    want.extend_from_slice(&ENC_MINOR.to_le_bytes());
-    want.push(0);
-    enc.strip_prefix(want.as_slice())
-}
-
-/// `cause` of a failed `re` BIF call's `error_info` (`erl_stdlib_errors` explains bad
-/// options only when told `badopt`, as ERTS does).
-pub fn error_cause(name: &str, argv: &[Eterm]) -> Option<&'static str> {
-    let bad = match (name, argv) {
-        ("compile", [_, opts]) => compile_flags(*opts).is_err(),
-        ("run", [_, _, opts]) => {
-            let bad = parse_run_opts(*opts, false).is_err();
-            NAMED.with(|c| c.borrow_mut().clear());
-            bad
-        }
-        _ => false,
-    };
-    bad.then_some("badopt")
-}
-
-fn compile_flags(opts: Eterm) -> Result<(Flags, bool), Exc> {
-    let mut flags = Flags::default();
-    let mut export = false;
-    if opts.proper_list_len().is_none() {
+fn export_header(t: Eterm) -> Result<[u8; HEADER], Exc> {
+    let mut header = [0; HEADER];
+    if binary::byte_size(t) < HEADER as u64 {
         return Err(Exc::badarg());
     }
-    for option in opts.list_iter() {
-        if option == a("export") {
-            export = true;
-        } else if !flags.apply(option)? {
-            return Err(Exc::badarg());
-        }
-    }
-    Ok((flags, export))
+    bulk::copy_into(t, 0, &mut header);
+    if header.starts_with(EXPORT_HEADER) { Ok(header) } else { Err(Exc::badarg()) }
 }
 
-fn export_pattern(p: &mut Process, src: &[u8], opts: Eterm, flags: Flags) -> Eterm {
-    // The encoded section is beamrt's own (an encoding version OTP does not know, so OTP
-    // compiles the source fallback); beamrt uses it when the versions match.
-    let enc = encode_section(src);
-    let mut header = [0; 14];
-    header[..8].copy_from_slice(EXPORT_HEADER);
-    header[8..12].copy_from_slice(&crate::bif_apps::crc32_update(0, &enc).to_be_bytes());
-    header[12] = BEAMRT_EXPORT_VERSION;
-    header[13] = u8::from(flags.unicode);
-    let header = heap::make_binary(p, &header);
-    let source = heap::make_binary(p, src);
-    let encoded = heap::make_binary_from_vec(p, enc);
-    heap::make_tuple(
-        p,
-        &[a("re_exported_pattern"), header, source, opts, encoded],
-    )
+/// The encoded section of an exported pattern, if it is of a version that is known, to be summed up.
+fn sum_of_encoded(t: Eterm) -> Result<Option<Sum>, Exc> {
+    let own = exported(t)?;
+    match export_header(own[1])?[12] {
+        PCRE2_EXPORT_VERSION | BEAMRT_EXPORT_VERSION if own[4].is_binary() => Ok(Some(Sum::new(own[4]))),
+        PCRE2_EXPORT_VERSION | BEAMRT_EXPORT_VERSION => Err(Exc::badarg()),
+        _ => Ok(None),
+    }
+}
+
+/// The source of an exported pattern, the encoded section of which has the sum `crc`: what is in that, if
+/// it is this build's, else OTP's portable source fallback.
+fn imported_source(p: &mut Process, t: Eterm, crc: u32) -> Result<Eterm, Exc> {
+    let own = exported(t)?;
+    let header = export_header(own[1])?;
+    if header[8..12] != crc.to_be_bytes() {
+        return Err(Exc::badarg());
+    }
+    let mut first = [0; ENCODED.len()];
+    if header[12] == BEAMRT_EXPORT_VERSION && binary::byte_size(own[4]) >= first.len() as u64 {
+        bulk::copy_into(own[4], 0, &mut first);
+        if first == *ENCODED {
+            return Ok(rest_of(p, own[4], first.len()));
+        }
+    }
+    Ok(own[2])
+}
+
+pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
+    call(p, x, What::Compile)
 }
 
 /// Imports OTP's portable regex representation through its source fallback.
 pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let state = match crate::bif::take_trap::<CompileRun>(p, BIF_RE_COMPILE) {
-        Some(state) => *state,
-        None => {
-            let (src, flags) = imported_source(x)?;
-            CompileRun { src, flags, phase: CompilePhase::Begin }
-        }
-    };
-    let compiled = state.resume(p)?.map_err(|_| Exc::badarg())?;
-    make_mp(p, compiled)
-}
-
-fn imported_source(x: &[Eterm]) -> Result<(Vec<u8>, Flags), Exc> {
-    if !x[0].is_tuple() {
-        return Err(Exc::badarg());
-    }
-    let [tag, header, source, opts, encoded] = x[0].tuple_elems() else {
-        return Err(Exc::badarg());
-    };
-    // No pattern that compiles has a longer source: it is not worth a copy.
-    let too_long = |bytes: usize| bytes > pcre::MAX_SOURCE;
-    if *tag != a("re_exported_pattern")
-        || !header.is_binary()
-        || !source.is_binary()
-        || too_long(crate::binary::byte_size(*source) as usize)
-    {
-        return Err(Exc::badarg());
-    }
-    let header = crate::binary::borrow_or_pack(*header);
-    if header.len() < 14 || !header.starts_with(EXPORT_HEADER) {
-        return Err(Exc::badarg());
-    }
-    let (flags, _) = compile_flags(*opts)?;
-    if header[12] == PCRE2_EXPORT_VERSION || header[12] == BEAMRT_EXPORT_VERSION {
-        if !encoded.is_binary() {
-            return Err(Exc::badarg());
-        }
-        let encoded = crate::binary::borrow_or_pack(*encoded);
-        let checksum = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
-        let mut crc = 0;
-        for part in encoded.chunks(1 << 16) {
-            if !crate::scope::pass_bytes(part.len()) {
-                return Err(Exc::badarg());
-            }
-            crc = crate::bif_apps::crc32_update(crc, part);
-        }
-        if crc != checksum {
-            return Err(Exc::badarg());
-        }
-        if header[12] == BEAMRT_EXPORT_VERSION {
-            if let Some(src) = decode_section(&encoded) {
-                if too_long(src.len()) {
-                    return Err(Exc::badarg());
-                }
-                return Ok((src.to_vec(), flags));
-            }
-        }
-    }
-    Ok((text_bytes(*source, flags.unicode)?.into_owned(), flags))
-}
-
-enum CompilePhase {
-    Read(crate::bif_ext::Chardata),
-    /// All of the source has been read.
-    Begin,
-    Compile(Compiling),
-}
-
-struct CompileRun {
-    src: Vec<u8>,
-    flags: Flags,
-    phase: CompilePhase,
-}
-
-impl CompileRun {
-    fn resume(mut self, p: &mut Process) -> Result<Result<Arc<Compiled>, CompileError>, Exc> {
-        loop {
-            match &mut self.phase {
-                CompilePhase::Read(input) => {
-                    let mut steps = 0;
-                    while !input.copy_text_step(&mut self.src)? {
-                        if self.src.len() > pcre::MAX_SOURCE {
-                            return Ok(Err((pcre::TOO_LARGE.to_string(), pcre::MAX_SOURCE)));
-                        }
-                        if crate::bif::budget_chunk(p, &mut steps) {
-                            return Err(crate::bif::set_trap(p, BIF_RE_COMPILE, self));
-                        }
-                    }
-                    if let Some(compiled) = cached_pattern(&self.src, self.flags) {
-                        return Ok(Ok(compiled));
-                    }
-                    self.phase = CompilePhase::Begin;
-                }
-                CompilePhase::Begin => {
-                    crate::bif::charge(p, (self.src.len() / ELEMS_PER_RED) as i64);
-                    match begin(&self.src, self.flags) {
-                        Ok(compiling) => self.phase = CompilePhase::Compile(compiling),
-                        Err(e) => return Ok(Err(e)),
-                    }
-                }
-                CompilePhase::Compile(compiling) => {
-                    let had = steps_left(p);
-                    let mut left = had;
-                    let made = compiling.go_on(&mut left);
-                    charge_steps(p, had, left);
-                    match made {
-                        Some(Ok((engine, pattern))) => {
-                            let made = Compiled::new(&self.src, self.flags, engine, pattern);
-                            return Ok(Ok(keep_pattern(&self.src, self.flags, made)));
-                        }
-                        Some(Err(e)) => return Ok(Err((e.msg, e.offset))),
-                        None => {}
-                    }
-                }
-            }
-            if p.ctx.reds_left <= 0 {
-                return Err(crate::bif::set_trap(p, BIF_RE_COMPILE, self));
-            }
-        }
-    }
-}
-
-pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let opts = x.get(1).copied().unwrap_or(Eterm::NIL);
-    let (flags, export) = compile_flags(opts)?;
-    let state = if let Some(state) = crate::bif::take_trap::<CompileRun>(p, BIF_RE_COMPILE) {
-        *state
-    } else {
-        CompileRun {
-            src: Vec::new(),
-            flags,
-            phase: CompilePhase::Read(crate::bif_ext::Chardata::text(x[0], flags.unicode)?),
-        }
-    };
-    match state.resume(p)? {
-        Ok(c) => {
-            let mp = if export {
-                export_pattern(p, &c.src, opts, flags)
-            } else {
-                make_mp(p, c)?
-            };
-            Ok(heap::make_tuple(p, &[a("ok"), mp]))
-        }
-        Err((msg, offset)) => {
-            let m = heap::make_charlist(p, &msg);
-            let err = heap::make_tuple(p, &[m, Eterm::small(offset as i64)]);
-            Ok(heap::make_tuple(p, &[a("error"), err]))
-        }
-    }
+    call(p, x, What::Import)
 }
 
 pub fn inspect(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if x[1] != a("namelist") {
-        return Err(Exc::badarg());
-    }
-    let run = match crate::bif::take_trap::<CompileRun>(p, BIF_RE_COMPILE) {
-        Some(run) => Err(*run),
-        None => match from_mp(x[0]).ok_or_else(Exc::badarg)? {
-            Given::Compiled(compiled) => Ok(compiled),
-            Given::Source(src, flags) => find_or_compile(&src, flags),
-        },
-    };
-    let compiled = match run {
-        Ok(compiled) => compiled,
-        Err(run) => run.resume(p)?.map_err(|_| Exc::badarg())?,
-    };
-    let distinct: Vec<Vec<u8>> = compiled.distinct_names().map(<[u8]>::to_vec).collect();
-    let names: Vec<_> = distinct
-        .iter()
-        .map(|name| heap::make_binary(p, name))
-        .collect();
-    let list = heap::make_list(p, &names);
-    Ok(heap::make_tuple(p, &[x[1], list]))
-}
-
-// ------------------------------------------------------------------------------------------
-// re:run/2,3
-// ------------------------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq)]
-enum CapType {
-    Index,
-    List,
-    Binary,
-}
-
-#[derive(Clone, PartialEq)]
-enum CapSpec {
-    All,
-    AllButFirst,
-    First,
-    None,
-    AllNames,
-    /// Group numbers (`None` = a name that does not exist: always unset).
-    List(Vec<Option<usize>>),
-}
-
-struct RunOpts {
-    flags: Flags,
-    global: bool,
-    offset: usize,
-    notempty: bool,
-    notempty_atstart: bool,
-    spec: CapSpec,
-    ty: CapType,
-    /// `{newline, NL}` / `bsr_*` given to run: must match the compiled pattern.
-    newline: Option<pcre::Newline>,
-    bsr_anycrlf: Option<bool>,
-    /// `report_errors`: a compile error is returned as `{error, {compile, Err}}`.
-    report_errors: bool,
-}
-
-fn parse_run_opts(opts: Eterm, allow_replace: bool) -> Result<(RunOpts, Vec<Eterm>), Exc> {
-    let mut r = RunOpts {
-        flags: Flags::default(),
-        global: false,
-        offset: 0,
-        notempty: false,
-        notempty_atstart: false,
-        spec: CapSpec::All,
-        ty: CapType::Index,
-        newline: None,
-        bsr_anycrlf: None,
-        report_errors: false,
-    };
-    let mut rest = Vec::new();
-    if opts.proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    for o in opts.list_iter() {
-        if r.flags.apply(o)? {
-            if o.is_tuple() {
-                r.newline = Some(r.flags.newline);
-            } else if matches!(atom_name(o), "bsr_anycrlf" | "bsr_unicode") {
-                r.bsr_anycrlf = Some(r.flags.bsr_anycrlf);
-            }
-            continue;
-        }
-        if o.is_atom() {
-            match atom_name(o) {
-                "global" => r.global = true,
-                "notempty" => r.notempty = true,
-                "notempty_atstart" => r.notempty_atstart = true,
-                "notbol" => r.flags.notbol = true,
-                "noteol" => r.flags.noteol = true,
-                "report_errors" => r.report_errors = true,
-                _ => return Err(Exc::badarg()),
-            }
-            continue;
-        }
-        if !o.is_tuple() {
-            return Err(Exc::badarg());
-        }
-        let e = o.tuple_elems();
-        match (e.len(), e[0]) {
-            (2, k) if k == a("offset") => {
-                r.offset = e[1]
-                    .as_small()
-                    .filter(|n| *n >= 0)
-                    .ok_or_else(Exc::badarg)? as usize
-            }
-            (2 | 3, k) if k == a("capture") => {
-                r.spec = cap_spec(e[1])?;
-                if e.len() == 3 {
-                    r.ty = match atom_name(e[2]) {
-                        "index" => CapType::Index,
-                        "list" => CapType::List,
-                        "binary" => CapType::Binary,
-                        _ => return Err(Exc::badarg()),
-                    };
-                }
-            }
-            (2, k) if k == a("match_limit") || k == a("match_limit_recursion") => {}
-            (2, k) if allow_replace && (k == a("return") || k == a("parts")) => rest.push(o),
-            _ => return Err(Exc::badarg()),
-        }
-    }
-    if !allow_replace && !rest.is_empty() {
-        return Err(Exc::badarg());
-    }
-    Ok((r, rest))
-}
-
-fn cap_spec(t: Eterm) -> Result<CapSpec, Exc> {
-    if t.is_atom() {
-        return Ok(match atom_name(t) {
-            "all" => CapSpec::All,
-            "all_but_first" => CapSpec::AllButFirst,
-            "first" => CapSpec::First,
-            "none" => CapSpec::None,
-            "all_names" => CapSpec::AllNames,
-            _ => return Err(Exc::badarg()),
-        });
-    }
-    if t.proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    // Names are resolved against the pattern later; keep them as text for now.
-    let mut v = Vec::new();
-    for x in t.list_iter() {
-        if let Some(n) = x.as_small() {
-            v.push(Some(usize::try_from(n).map_err(|_| Exc::badarg())?));
-        } else {
-            v.push(None);
-            NAMED.with(|c| crate::account::allocations::cache_push(&mut c.borrow_mut(), x));
-        }
-    }
-    Ok(CapSpec::List(v))
-}
-
-thread_local! {
-    /// Names of a `{capture, [Name...]}` spec in order (resolved by [`groups_of`]).
-    static NAMED: std::cell::RefCell<Vec<Eterm>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// The groups that are told.
-enum Chosen {
-    /// These, but for those after the last that is set, as OTP does with `all` and `all_but_first`.
-    From(usize),
-    /// For each item the candidate group numbers (several for a name shared by groups under
-    /// `dupnames`: the first one that is set is reported, as PCRE does; empty = never set).
-    List(Vec<Vec<usize>>),
-    None,
-}
-
-impl Chosen {
-    fn want(&self, c: &Compiled) -> Want {
-        match self {
-            // Where the match begins has to be known.
-            Self::None if c.flags.firstline => Want::Whole,
-            Self::None => Want::Whether,
-            Self::List(groups) if groups.iter().flatten().all(|&group| group == 0) => Want::Whole,
-            _ => Want::Groups,
-        }
-    }
-}
-
-fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Result<Chosen, Exc> {
-    let v = match spec {
-        CapSpec::All => return Ok(Chosen::From(0)),
-        CapSpec::AllButFirst => return Ok(Chosen::From(1)),
-        CapSpec::First => return Ok(Chosen::List(vec![vec![0]])),
-        // Without named groups `all_names` captures nothing.
-        CapSpec::None => return Ok(Chosen::None),
-        CapSpec::AllNames if c.names.is_empty() => return Ok(Chosen::None),
-        CapSpec::AllNames => {
-            let names = c.names.chunk_by(|a, b| a.0 == b.0);
-            return Ok(Chosen::List(names.map(|same| same.iter().map(|&(_, i)| i).collect()).collect()));
-        }
-        CapSpec::List(v) => v,
-    };
-    let mut names = named.iter();
-    let mut groups = Vec::with_capacity(v.len());
-    let mut total = 0;
-    for item in v {
-        let candidates = match item {
-            Some(i) if *i <= c.groups => vec![*i],
-            Some(_) => Vec::new(),
-            None => {
-                let name = names.next().expect("one for each that is no number");
-                let same = if name.is_atom() {
-                    c.groups_named(atom_name(*name).as_bytes())
-                } else {
-                    // What is no text names none.
-                    c.groups_named(&text_bytes(*name, true).unwrap_or_default())
-                };
-                // The groups of one name may be asked for as often as there is room for the names.
-                total += same.len();
-                if total > scope::WIDE && !scope::has_room(total * size_of::<usize>()) {
-                    return Err(Exc::system_limit());
-                }
-                same.iter().map(|&(_, i)| i).collect()
-            }
-        };
-        groups.push(candidates);
-    }
-    Ok(Chosen::List(groups))
-}
-
-fn next_char(s: &[u8], i: usize, unicode: bool) -> usize {
-    let mut j = i + 1;
-    if unicode {
-        while j < s.len() && (s[j] & 0xC0) == 0x80 {
-            j += 1;
-        }
-    }
-    j
-}
-
-/// What is searched.
-struct Subject {
-    /// The text, unless it is that of the binary that was given: then that is there in every turn.
-    own: Option<Vec<u8>>,
-    /// What comes before this is UTF-8, if it has to be.
-    checked: usize,
-}
-
-impl Subject {
-    fn new(t: Eterm, unicode: bool) -> Result<Self, Exc> {
-        if t.is_binary() && crate::binary::as_bytes(t).is_some() {
-            return Ok(Self { own: None, checked: if unicode { 0 } else { usize::MAX } });
-        }
-        Ok(Self { own: Some(text_bytes(t, unicode)?.into_owned()), checked: usize::MAX })
-    }
-
-    fn bytes(&self, t: Eterm) -> &[u8] {
-        match &self.own {
-            Some(own) => own,
-            None => crate::binary::as_bytes(t).expect("as in the first turn"),
-        }
-    }
-
-    /// Like PCRE's UTF check in OTP, invalid UTF-8 is a badarg. False when it takes another turn.
-    fn check(&mut self, p: &mut Process, t: Eterm) -> Result<bool, Exc> {
-        const PART: usize = 1 << 16;
-        while self.checked != usize::MAX {
-            let rest = &self.bytes(t)[self.checked..];
-            let part = &rest[..rest.len().min(PART)];
-            let good = match std::str::from_utf8(part) {
-                Ok(_) => part.len(),
-                // A character that goes on after the part.
-                Err(e) if e.error_len().is_none() && part.len() < rest.len() => e.valid_up_to(),
-                Err(_) => return Err(Exc::badarg()),
-            };
-            crate::bif::charge(p, (good / 1024) as i64);
-            self.checked = if good == rest.len() { usize::MAX } else { self.checked + good };
-            if p.ctx.reds_left <= 0 && self.checked != usize::MAX {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
-
-/// Which matches are looked for.
-#[derive(Clone, Copy)]
-struct Asked {
-    offset: usize,
-    notempty: bool,
-    notempty_atstart: bool,
-    want: Want,
-    /// So many at most.
-    most: usize,
-    /// None that is empty where the subject begins or ends.
-    splits: bool,
-}
-
-impl Asked {
-    fn new(ro: &RunOpts, want: Want) -> Self {
-        let most = if ro.global { usize::MAX } else { 1 };
-        Self { offset: ro.offset, notempty: ro.notempty, notempty_atstart: ro.notempty_atstart, want, most, splits: false }
-    }
-}
-
-/// Looks for one match after the other, PCRE-style around empty matches.
-struct Finder {
-    compiled: Arc<Compiled>,
-    subject: Subject,
-    asked: Asked,
-    pos: usize,
-    /// The match before was empty and at `pos`: the next is a longer one there, or begins further on.
-    after_empty: bool,
-    search: Option<Search>,
-    /// See [`Engine::go_on`].
-    within: usize,
-    /// The match that was found last.
-    groups: Groups,
-    /// The groups of all of them, one after the other, and how many of each.
-    found: Groups,
-    width: usize,
-    count: usize,
-    done: bool,
-    gave_up: bool,
-}
-
-impl Finder {
-    fn new(compiled: Arc<Compiled>, t: Eterm, asked: Asked) -> Result<Self, Exc> {
-        let subject = Subject::new(t, compiled.flags.unicode)?;
-        if asked.offset > subject.bytes(t).len() {
-            return Err(Exc::badarg());
-        }
-        Ok(Self::over(compiled, subject, asked))
-    }
-
-    fn over(compiled: Arc<Compiled>, subject: Subject, asked: Asked) -> Self {
-        Self {
-            compiled,
-            subject,
-            pos: asked.offset,
-            asked,
-            after_empty: false,
-            search: None,
-            within: 0,
-            groups: Groups::new(),
-            found: Groups::new(),
-            width: 1,
-            count: 0,
-            done: false,
-            gave_up: false,
-        }
-    }
-
-    fn found(&self, i: usize) -> &[(usize, usize)] {
-        &self.found[i * self.width..][..self.width]
-    }
-
-    /// Goes on until all matches are found, or the process is out of reductions: false then.
-    fn go_on(&mut self, p: &mut Process, t: Eterm) -> Result<bool, Exc> {
-        if !self.subject.check(p, t)? {
-            return Ok(false);
-        }
-        let had = steps_left(p);
-        let mut left = had;
-        while !self.done && left > 0 {
-            self.step(t, &mut left);
-        }
-        charge_steps(p, had, left);
-        Ok(self.done)
-    }
-
-    /// Looks for the next match for `steps`, which it counts down.
-    fn step(&mut self, t: Eterm, steps: &mut usize) {
-        let c = &*self.compiled;
-        let bytes = self.subject.bytes(t);
-        let text = Text::new(bytes, c.flags.unicode, c.newline);
-        let retry = self.after_empty;
-        let mut search = self.search.take().unwrap_or_else(|| {
-            let rules = Rules {
-                anchored: retry || c.flags.anchored,
-                nonempty: retry || self.asked.notempty_atstart,
-                never_empty: self.asked.notempty,
-            };
-            c.engine.search(text, self.pos, rules, self.asked.want)
-        });
-        let Some(found) = c.engine.go_on(&mut search, text, &mut self.within, &mut self.groups, steps) else {
-            self.search = Some(search);
-            return;
-        };
-        let more = c.engine.done(search);
-        if more > 0 {
-            scope::current().patterns.weight.fetch_add(more, Ordering::Relaxed);
-        }
-        *steps = steps.saturating_sub(4 + self.groups.len() / 4);
-        // PCRE2_FIRSTLINE: the match must start at or before the first newline at or after the
-        // start offset.
-        let in_line = |begin: usize| !c.flags.firstline || !bytes[self.pos..begin].contains(&b'\n');
-        match found {
-            Ok(true) if self.asked.want == Want::Whether => {
-                self.count += 1;
-                self.done = true;
-            }
-            Ok(true) if in_line(self.groups[0].0) => {
-                let (begin, end) = self.groups[0];
-                self.after_empty = begin == end;
-                self.pos = end;
-                if !(self.asked.splits && begin == end && (begin == 0 || begin == bytes.len())) {
-                    self.width = self.groups.len();
-                    self.found.extend_from_slice(&self.groups);
-                    self.count += 1;
-                    self.done = self.count == self.asked.most;
-                }
-            }
-            Ok(false) if retry && self.pos < bytes.len() => {
-                // Not into the midst of a newline.
-                let pairs = matches!(c.newline, pcre::Newline::CrLf | pcre::Newline::AnyCrLf | pcre::Newline::Any);
-                let pair = pairs && bytes[self.pos..].starts_with(b"\r\n");
-                self.pos = if pair { self.pos + 2 } else { next_char(bytes, self.pos, c.flags.unicode) };
-                self.after_empty = false;
-            }
-            Ok(_) => self.done = true,
-            Err(Limit) => (self.done, self.gave_up) = (true, true),
-        }
-    }
-}
-
-/// Captured bytes `subj[s..e]` as a binary: a sub-binary of `whole` when the subject was a
-/// binary and the part is not small (OTP returns sub-binaries; the GC may still copy tiny
-/// ones to heap binaries, so those are copied here).
-fn capture_binary(p: &mut Process, whole: Eterm, subj: &[u8], s: usize, e: usize) -> Eterm {
-    const ONHEAP_LIMIT: usize = 64;
-    if e - s > ONHEAP_LIMIT
-        && whole.is_binary()
-        && crate::binary::byte_size(whole) as usize == subj.len()
-    {
-        let (orig, off) = crate::binary::unwrap_root(whole);
-        return heap::make_sub_binary(p, orig, off + s as u64 * 8, (e - s) as u64 * 8);
-    }
-    heap::make_binary(p, &subj[s..e])
-}
-
-fn capture_term(p: &mut Process, whole: Eterm, subj: &[u8], found: &[(usize, usize)], groups: &Chosen, ty: CapType, unicode: bool) -> Eterm {
-    let term = |p: &mut Process, span: (usize, usize)| {
-        let part = if span == UNSET { (0, 0) } else { span };
-        match ty {
-            CapType::Index if span == UNSET => heap::make_tuple(p, &[Eterm::small(-1), Eterm::small(0)]),
-            CapType::Index => heap::make_tuple(p, &[Eterm::small(part.0 as i64), Eterm::small((part.1 - part.0) as i64)]),
-            CapType::Binary => capture_binary(p, whole, subj, part.0, part.1),
-            CapType::List => list_of(p, &subj[part.0..part.1], unicode),
-        }
-    };
-    let mut list = Eterm::NIL;
-    match groups {
-        Chosen::None => {}
-        Chosen::From(first) => {
-            let last = found.iter().rposition(|&span| span != UNSET).unwrap_or(0);
-            if !scope::pass_wide(last) {
-                return list;
-            }
-            for &span in found[*first..].iter().take(last + 1 - first.min(&(last + 1))).rev() {
-                let item = term(p, span);
-                list = heap::make_cons(p, item, list);
-            }
-        }
-        Chosen::List(groups) => {
-            if !scope::pass_wide(groups.len()) {
-                return list;
-            }
-            for same in groups.iter().rev() {
-                let span = same.iter().map(|&group| found[group]).find(|&span| span != UNSET);
-                let item = term(p, span.unwrap_or(UNSET));
-                list = heap::make_cons(p, item, list);
-            }
-        }
-    }
-    list
-}
-
-fn list_of(p: &mut Process, b: &[u8], unicode: bool) -> Eterm {
-    if b.len() > scope::WIDE && !scope::has_room(16 * b.len()) {
-        return Eterm::NIL;
-    }
-    if unicode {
-        match std::str::from_utf8(b) {
-            Ok(s) => heap::make_charlist(p, s),
-            Err(_) => heap::make_bytelist(p, b),
-        }
-    } else {
-        heap::make_bytelist(p, b)
-    }
-}
-
-/// What becomes of the matches: a list made from its end on, some items in a turn.
-struct Items {
-    list: Eterm,
-    left: usize,
-}
-
-impl Items {
-    /// Goes on with `item`, which has the number of the item; false when it takes another turn.
-    fn go_on(&mut self, p: &mut Process, mut item: impl FnMut(&mut Process, usize) -> Eterm) -> bool {
-        while self.left > 0 && !scope::current().is_ending() {
-            if p.ctx.reds_left <= 0 {
-                return false;
-            }
-            crate::bif::charge(p, 1);
-            // As many as a reduction is for.
-            for _ in 0..self.left.min(4) {
-                self.left -= 1;
-                let own = item(p, self.left);
-                self.list = heap::make_cons(p, own, self.list);
-            }
-        }
-        true
-    }
-}
-
-struct RunState {
-    finder: Finder,
-    groups: Chosen,
-    global: bool,
-    ty: CapType,
-    report_errors: bool,
-    items: Option<Items>,
-}
-
-impl RunState {
-    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
-        if !self.finder.done && !self.finder.go_on(p, whole)? {
-            return Err(crate::bif::set_trap(p, BIF_RE_RUN, self));
-        }
-        let finder = &self.finder;
-        if finder.count == 0 {
-            if finder.gave_up && self.report_errors {
-                return Ok(heap::make_tuple(p, &[a("error"), a("match_limit")]));
-            }
-            return Ok(a("nomatch"));
-        }
-        if matches!(self.groups, Chosen::None) {
-            return Ok(a("match"));
-        }
-        let (bytes, unicode) = (finder.subject.bytes(whole), finder.compiled.flags.unicode);
-        let term = |p: &mut Process, i| capture_term(p, whole, bytes, finder.found(i), &self.groups, self.ty, unicode);
-        let told = if self.global {
-            let items = self.items.get_or_insert(Items { list: Eterm::NIL, left: finder.count });
-            if !items.go_on(p, term) {
-                return Err(crate::bif::set_trap(p, BIF_RE_RUN, self));
-            }
-            items.list
-        } else {
-            term(p, 0)
-        };
-        Ok(heap::make_tuple(p, &[a("match"), told]))
-    }
+    call(p, x, What::Inspect)
 }
 
 pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if let Some(state) = crate::bif::take_trap::<RunState>(p, BIF_RE_RUN) {
-        return state.resume(p, x[0]);
-    }
-    let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
-    NAMED.with(|c| c.borrow_mut().clear());
-    let (ro, _) = parse_run_opts(opts, false)?;
-    let named: Vec<Eterm> = NAMED.with(|c| std::mem::take(&mut *c.borrow_mut()));
-    let c = match pattern(p, x[1], &ro)? {
-        Ok(c) => c,
-        Err(_) if !ro.report_errors => return Err(Exc::badarg()),
-        Err((msg, offset)) => {
-            let m = heap::make_charlist(p, &msg);
-            let e = heap::make_tuple(p, &[m, Eterm::small(offset as i64)]);
-            let e = heap::make_tuple(p, &[a("compile"), e]);
-            return Ok(heap::make_tuple(p, &[a("error"), e]));
-        }
-    };
-    let groups = groups_of(&ro.spec, &c, &named)?;
-    crate::bif::charge(p, 10);
-    let asked = Asked::new(&ro, groups.want(&c));
-    RunState {
-        finder: Finder::new(c, x[0], asked)?,
-        groups,
-        global: ro.global,
-        ty: ro.ty,
-        report_errors: ro.report_errors,
-        items: None,
-    }
-    .resume(p, x[0])
+    call(p, x, What::Run)
 }
 
 pub fn internal_run(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1273,256 +720,12 @@ pub fn internal_run(p: &mut Process, x: &[Eterm]) -> BifResult {
     run(p, &x[..3])
 }
 
-// ------------------------------------------------------------------------------------------
-// re:replace/3,4 and re:split/2,3
-// ------------------------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq)]
-enum Ret {
-    Iodata,
-    List,
-    Binary,
-}
-
-fn ret_of(rest: &[Eterm]) -> Result<Ret, Exc> {
-    let mut r = Ret::Iodata;
-    for o in rest {
-        let e = o.tuple_elems();
-        if e[0] == a("return") {
-            r = match atom_name(e[1]) {
-                "iodata" => Ret::Iodata,
-                "list" => Ret::List,
-                "binary" => Ret::Binary,
-                _ => return Err(Exc::badarg()),
-            };
-        }
-    }
-    Ok(r)
-}
-
-/// Replacement template: `&` = whole match, `\N` / `\gN` / `\g{N}` = group N, `\\` and
-/// `\&` = literal characters.
-enum Piece {
-    Lit(Vec<u8>),
-    Group(usize),
-}
-
-fn parse_template(r: &[u8]) -> Vec<Piece> {
-    let mut out: Vec<Piece> = Vec::new();
-    let mut lit = Vec::new();
-    let mut i = 0;
-    let digits = |s: &[u8], i: usize| {
-        let n = s[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-        (
-            n,
-            std::str::from_utf8(&s[i..i + n])
-                .ok()
-                .and_then(|d| d.parse().ok()),
-        )
-    };
-    while i < r.len() {
-        match r[i] {
-            b'&' => {
-                out.push(Piece::Lit(std::mem::take(&mut lit)));
-                out.push(Piece::Group(0));
-                i += 1;
-            }
-            b'\\' if i + 1 < r.len() => {
-                let n = r[i + 1];
-                if n.is_ascii_digit() {
-                    let (len, g) = digits(r, i + 1);
-                    out.push(Piece::Lit(std::mem::take(&mut lit)));
-                    out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                    i += 1 + len;
-                } else if n == b'g' && i + 2 < r.len() && r[i + 2] == b'{' {
-                    let (len, g) = digits(r, i + 3);
-                    if g.is_some() && r.get(i + 3 + len) == Some(&b'}') {
-                        out.push(Piece::Lit(std::mem::take(&mut lit)));
-                        out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                        i += 4 + len;
-                    } else {
-                        lit.push(b'g');
-                        i += 2;
-                    }
-                } else if n == b'g' && i + 2 < r.len() && r[i + 2].is_ascii_digit() {
-                    let (len, g) = digits(r, i + 2);
-                    out.push(Piece::Lit(std::mem::take(&mut lit)));
-                    out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                    i += 2 + len;
-                } else {
-                    lit.push(n);
-                    i += 2;
-                }
-            }
-            c => {
-                lit.push(c);
-                i += 1;
-            }
-        }
-    }
-    out.push(Piece::Lit(lit));
-    out
-}
-
-struct ReplaceState {
-    finder: Finder,
-    template: Vec<Piece>,
-    ret: Ret,
-    out: Vec<u8>,
-    /// Matches that were replaced, and where the last of them ends.
-    replaced: usize,
-    last: usize,
-}
-
-impl ReplaceState {
-    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
-        if !self.finder.done && !self.finder.go_on(p, whole)? {
-            return Err(crate::bif::set_trap(p, BIF_RE_REPLACE, self));
-        }
-        let finder = &self.finder;
-        let subj = finder.subject.bytes(whole);
-        while self.replaced < finder.count {
-            if p.ctx.reds_left <= 0 {
-                return Err(crate::bif::set_trap(p, BIF_RE_REPLACE, self));
-            }
-            let found = finder.found(self.replaced);
-            let (begin, end) = found[0];
-            let group = |group: usize| match found.get(group) {
-                Some(&(from, to)) if (from, to) != UNSET => &subj[from..to],
-                _ => &[],
-            };
-            let bytes = |piece: &Piece| match piece {
-                Piece::Lit(own) => own.len(),
-                Piece::Group(own) => group(*own).len(),
-            };
-            // A template repeats what it names as often as it likes, for every match.
-            let added = begin - self.last + self.template.iter().map(bytes).sum::<usize>();
-            if !scope::pass_wide(self.template.len()) || added > scope::WIDE_BYTES && !scope::has_room(self.out.len() + added) {
-                break;
-            }
-            crate::bif::charge(p, 1 + (added / 1024 + self.template.len() / ELEMS_PER_RED) as i64);
-            self.out.extend_from_slice(&subj[self.last..begin]);
-            for piece in &self.template {
-                match piece {
-                    Piece::Lit(own) => self.out.extend_from_slice(own),
-                    Piece::Group(own) => self.out.extend_from_slice(group(*own)),
-                }
-            }
-            self.last = end;
-            self.replaced += 1;
-        }
-        self.out.extend_from_slice(&subj[self.last..]);
-        if self.ret == Ret::List {
-            return Ok(list_of(p, &self.out, finder.compiled.flags.unicode));
-        }
-        Ok(heap::make_binary_from_vec(p, self.out))
-    }
-}
-
 pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if let Some(state) = crate::bif::take_trap::<ReplaceState>(p, BIF_RE_REPLACE) {
-        return state.resume(p, x[0]);
-    }
-    let opts = x.get(3).copied().unwrap_or(Eterm::NIL);
-    let (ro, rest) = parse_run_opts(opts, true)?;
-    if !matches!(ro.spec, CapSpec::All) {
-        return Err(Exc::badarg());
-    }
-    let ret = ret_of(&rest)?;
-    let c = pattern(p, x[1], &ro)?.map_err(|_| Exc::badarg())?;
-    let template = parse_template(&text_bytes(x[2], c.flags.unicode)?);
-    crate::bif::charge(p, 10);
-    let whole = template.iter().all(|piece| matches!(piece, Piece::Lit(_) | Piece::Group(0)));
-    let asked = Asked::new(&ro, if whole { Want::Whole } else { Want::Groups });
-    let finder = Finder::new(c, x[0], asked)?;
-    let out = Vec::with_capacity(finder.subject.bytes(x[0]).len());
-    ReplaceState { finder, template, ret, out, replaced: 0, last: 0 }.resume(p, x[0])
-}
-
-struct SplitState {
-    finder: Finder,
-    ret: Ret,
-    /// Leaves out what is empty at the end.
-    trim: bool,
-    items: Option<Items>,
-}
-
-impl SplitState {
-    fn resume(mut self, p: &mut Process, whole: Eterm) -> BifResult {
-        if !self.finder.done && !self.finder.go_on(p, whole)? {
-            return Err(crate::bif::set_trap(p, BIF_RE_SPLIT, self));
-        }
-        let finder = &self.finder;
-        let subj = finder.subject.bytes(whole);
-        // What is between two matches, before the first and after the last.
-        let piece = |i: usize| {
-            let from = if i == 0 { 0 } else { finder.found(i - 1)[0].1 };
-            (from, if i == finder.count { subj.len() } else { finder.found(i)[0].0 })
-        };
-        let (ret, unicode) = (self.ret, finder.compiled.flags.unicode);
-        let items = self.items.get_or_insert(Items { list: Eterm::NIL, left: finder.count + 1 });
-        while self.trim && items.left > 0 && piece(items.left - 1).0 == piece(items.left - 1).1 {
-            items.left -= 1;
-        }
-        self.trim = false;
-        let split = items.go_on(p, |p, i| {
-            let (from, to) = piece(i);
-            match ret {
-                Ret::List => list_of(p, &subj[from..to], unicode),
-                Ret::Iodata | Ret::Binary => heap::make_binary(p, &subj[from..to]),
-            }
-        });
-        if !split {
-            return Err(crate::bif::set_trap(p, BIF_RE_SPLIT, self));
-        }
-        Ok(items.list)
-    }
+    call(p, x, What::Replace)
 }
 
 pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if let Some(state) = crate::bif::take_trap::<SplitState>(p, BIF_RE_SPLIT) {
-        return state.resume(p, x[0]);
-    }
-    let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
-    // `trim` and `group` are split-only options.
-    let mut trim = false;
-    let mut parts: Option<usize> = None;
-    let mut keep: Vec<Eterm> = Vec::new();
-    if opts.proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    for o in opts.list_iter() {
-        if o == a("trim") {
-            trim = true;
-        } else if o.is_tuple() && o.tuple_elems().len() == 2 && o.tuple_elems()[0] == a("parts") {
-            let v = o.tuple_elems()[1];
-            if v == a("infinity") {
-                parts = None;
-            } else {
-                let n = v.as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
-                if n == 0 {
-                    trim = true;
-                    parts = None;
-                } else {
-                    parts = Some(n as usize);
-                }
-            }
-        } else {
-            keep.push(o);
-        }
-    }
-    let mut kept = Eterm::NIL;
-    for o in keep.iter().rev() {
-        kept = heap::make_cons(p, *o, kept);
-    }
-    let (ro, rest) = parse_run_opts(kept, true)?;
-    let ret = ret_of(&rest)?;
-    let c = pattern(p, x[1], &ro)?.map_err(|_| Exc::badarg())?;
-    let most = parts.map_or(usize::MAX, |parts| parts - 1);
-    let asked = Asked { most, splits: true, ..Asked::new(&ro, Want::Whole) };
-    let mut finder = Finder::new(c, x[0], asked)?;
-    finder.done = most == 0;
-    SplitState { finder, ret, trim, items: None }.resume(p, x[0])
+    call(p, x, What::Split)
 }
 
 /// `re:version/0`.
