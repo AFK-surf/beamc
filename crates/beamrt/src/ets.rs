@@ -518,8 +518,16 @@ pub(crate) type Tables = RwLock<Registry>;
 #[derive(Default)]
 pub(crate) struct Registry {
     by_tid: crate::pad::FastIdMap<u64, Arc<Table>>,
+    /// The same numbers, for who goes through them all a few at a time.
+    in_order: BTreeSet<u64>,
     by_name: HashMap<u32, Arc<Table>>,
-    by_owner: HashMap<Term, BTreeSet<u64>>,
+    by_owner: crate::pad::FastIdMap<Term, Owned>,
+}
+
+/// The numbers of the tables of one process; most have one if any.
+enum Owned {
+    One(u64),
+    More(BTreeSet<u64>),
 }
 
 impl Registry {
@@ -544,10 +552,24 @@ impl Registry {
         Ok(self.remove_table(tab))
     }
 
+    fn add_owner(&mut self, owner: Term, tid: u64) {
+        use std::collections::hash_map::Entry;
+        match self.by_owner.entry(owner) {
+            Entry::Vacant(place) => _ = place.insert(Owned::One(tid)),
+            Entry::Occupied(place) => match place.into_mut() {
+                Owned::More(tids) => _ = tids.insert(tid),
+                owned @ &mut Owned::One(first) => *owned = Owned::More(BTreeSet::from([first, tid])),
+            },
+        }
+    }
+
     fn remove_owner(&mut self, owner: Term, tid: u64) {
         if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_owner.entry(owner) {
-            entry.get_mut().remove(&tid);
-            if entry.get().is_empty() {
+            let is_last = match entry.get_mut() {
+                Owned::One(one) => *one == tid,
+                Owned::More(tids) => tids.remove(&tid) && tids.is_empty(),
+            };
+            if is_last {
                 entry.remove();
             }
         }
@@ -555,7 +577,7 @@ impl Registry {
 
     fn transfer(&mut self, table: &Table, owner: Term) {
         self.remove_owner(table.owner(), table.tid);
-        self.by_owner.entry(owner).or_default().insert(table.tid);
+        self.add_owner(owner, table.tid);
         table.owner.store(owner, AO::Release);
     }
 
@@ -565,6 +587,7 @@ impl Registry {
         }
         self.remove_owner(tab.owner(), tab.tid);
         self.by_tid.remove(&tab.tid);
+        self.in_order.remove(&tab.tid);
         if tab.opts.named_table {
             self.by_name.remove(&heap::atom_id(tab.name()));
         }
@@ -651,7 +674,8 @@ pub fn new_table(name: Term, mut opts: TableOpts, owner: Term) -> Result<Arc<Tab
         r.by_name.insert(id, Arc::clone(&tab));
     }
     r.by_tid.insert(tab.tid, Arc::clone(&tab));
-    r.by_owner.entry(owner).or_default().insert(tab.tid);
+    r.in_order.insert(tab.tid);
+    r.add_owner(owner, tab.tid);
     Ok(tab)
 }
 
@@ -764,6 +788,27 @@ pub fn all_tables() -> Vec<Arc<Table>> {
     crate::scope::pass_wide(v.len());
     v.sort_by_key(|t| t.tid);
     v
+}
+
+/// The greatest number a live table has.
+pub(crate) fn last_table() -> Option<u64> {
+    let scope = crate::scope::current();
+    let tables = scope.tables.read().unwrap_or_else(|e| e.into_inner());
+    tables.in_order.last().copied()
+}
+
+/// The first of the numbers in this range that a live table has, and the [`Table::memory_words`] of that.
+pub(crate) fn memory_words_of_next(numbers: core::ops::RangeInclusive<u64>) -> Option<(u64, usize)> {
+    if numbers.is_empty() {
+        return None;
+    }
+    let scope = crate::scope::current();
+    let (tid, table) = {
+        let tables = scope.tables.read().unwrap_or_else(|e| e.into_inner());
+        let &tid = tables.in_order.range(numbers).next()?;
+        (tid, Arc::clone(&tables.by_tid[&tid]))
+    };
+    Some((tid, table.memory_words()))
 }
 
 /// The table identifier: the name of a named table, else a reference.
@@ -917,7 +962,10 @@ pub(crate) fn exit_table(pid: Term) -> Option<ExitTable> {
 fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Option<ExitTable> {
     let scope = crate::scope::current();
     let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
-    let tid = *r.by_owner.get(&pid)?.first()?;
+    let tid = match r.by_owner.get(&pid)? {
+        Owned::One(tid) => *tid,
+        Owned::More(tids) => *tids.first()?,
+    };
     let tab = Arc::clone(&r.by_tid[&tid]);
     let heir = tab.heir.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((heir, data)) = heir {

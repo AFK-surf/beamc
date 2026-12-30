@@ -1241,6 +1241,7 @@ const BIF_KEYS: usize = 82;
 const BIF_ROOM: usize = 83;
 const BIF_DISPLAY: usize = 84;
 pub(crate) const BIF_TERM_TEXT: usize = 85;
+const BIF_ETS_BYTES: usize = 86;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1263,7 +1264,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE,
-    BIF_ENTRIES, BIF_KEYS, BIF_ROOM, BIF_DISPLAY, BIF_TERM_TEXT,
+    BIF_ENTRIES, BIF_KEYS, BIF_ROOM, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
 ];
 
 struct SuspendTrap {
@@ -4208,13 +4209,44 @@ struct MemorySnapshot {
     ets: u64,
 }
 
+/// What the tables take, in as many turns as that takes: a builtin begins anew after each, so it calls this before it
+/// does anything. A table that is deleted before its turn comes counts for nothing, and one that is made meanwhile may
+/// count or not.
+pub(crate) fn ets_bytes(p: &mut Process) -> Result<u64, Exc> {
+    // A table adds up what its shards have, of which there are 64 at most.
+    const REDS_EACH: i64 = 4;
+    struct Tables {
+        /// The numbers that are left. None is given twice, so there is an end to them.
+        left: core::ops::RangeInclusive<u64>,
+        words: u64,
+    }
+    let mut tables = match take_trap::<Tables>(p, BIF_ETS_BYTES) {
+        Some(tables) => *tables,
+        None => match crate::ets::last_table() {
+            Some(last) => Tables { left: 0..=last, words: 0 },
+            None => return Ok(0),
+        },
+    };
+    while let Some((number, words)) = crate::ets::memory_words_of_next(tables.left.clone()) {
+        tables.words = tables.words.saturating_add(words as u64);
+        tables.left = number + 1..=*tables.left.end();
+        charge(p, REDS_EACH);
+        if p.ctx.reds_left <= 0 && !tables.left.is_empty() {
+            return Err(set_trap(p, BIF_ETS_BYTES, tables));
+        }
+    }
+    Ok(tables.words.saturating_mul(8))
+}
+
 impl MemorySnapshot {
-    fn collect(p: &Process) -> Self {
-        let ets = crate::ets::all_tables()
-            .iter()
-            .fold(0u64, |acc, table| {
-                acc.saturating_add((table.memory_words() as u64).saturating_mul(8))
-            });
+    /// `processes_used` is the blocks in use for heaps and messages, or what the caller alone has if that is more: of
+    /// all others it leaves out the process itself, its stack and the index of its message queue.
+    fn collect(p: &mut Process) -> Result<Self, Exc> {
+        let ets = ets_bytes(p)?;
+        Ok(Self::with_ets(p, ets))
+    }
+
+    fn with_ets(p: &Process, ets: u64) -> Self {
         let atom_used = (crate::atom::count() as u64).saturating_mul(32);
         let atom = atom_used;
         let binary = crate::alloc_info::binary_bytes();
@@ -4224,7 +4256,6 @@ impl MemorySnapshot {
         // Process heaps and message fragments: the blocks in use, and their allocations
         // (blocks parked in the block pools included). Not the `ProcCell`s or stacks.
         let (eheap_used, eheap_allocated) = crate::alloc_info::eheap_bytes();
-        // (The caller's messages are among the blocks in use already.)
         let self_heap = p.memory_bytes_but_messages() as u64;
         let processes_used = eheap_used.max(self_heap);
         let processes = eheap_allocated.max(processes_used);
@@ -4287,7 +4318,7 @@ impl MemorySnapshot {
 use crate::alloc_info::ALLOC_UTIL_ALLOCATORS;
 
 fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let snap = MemorySnapshot::collect(p);
+    let snap = MemorySnapshot::collect(p)?;
     let pairs = [
         ("total", snap.total),
         ("processes", snap.processes),
@@ -4309,7 +4340,7 @@ fn b_memory0(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 fn b_memory1(p: &mut Process, a: &[Eterm]) -> BifResult {
     let arg = a[0];
-    let snap = MemorySnapshot::collect(p);
+    let snap = MemorySnapshot::collect(p)?;
     if arg.is_atom() {
         let bytes = snap.get(arg).ok_or_else(Exc::badarg)?;
         return Ok(heap::make_int_i128(p, bytes as i128));
@@ -4371,7 +4402,7 @@ fn b_system_info(p, a), SYSTEM_INFO: a[0];
     },
     "allocated_areas" => root {
         // The areas erlang:memory/0 reads beside the allocators: atoms and code.
-        let snap = MemorySnapshot::collect(p);
+        let snap = MemorySnapshot::collect(p)?;
         let atom_used = heap::make_int_i128(p, i128::from(snap.atom_used));
         let atom_all = heap::make_int_i128(p, i128::from(snap.atom));
         let code = heap::make_int_i128(p, i128::from(snap.code));
@@ -4480,7 +4511,7 @@ fn system_info_of(p, a), SYSTEM_INFO_OF: a[0];
     },
     "allocator" => root {
         let [_, alloc] = *a else { return Err(Exc::badarg()) };
-        let snap = MemorySnapshot::collect(p);
+        let snap = MemorySnapshot::collect(p)?;
         let other = (snap.ets, snap.sl_bytes(), snap.literal);
         crate::alloc_info::info(p, alloc, other).ok_or_else(Exc::badarg)
     },
@@ -4518,7 +4549,7 @@ fn system_info_of(p, a), SYSTEM_INFO_OF: a[0];
         // erlang:memory/0,1 (stock erlang.erl) folds the replies of every aux
         // work thread: the first carries beamrt's memory snapshot as alloc_util
         // block sizes, the others nothing (`no_aux_work_threads() - 1` replies).
-        let snap = MemorySnapshot::collect(p);
+        let snap = MemorySnapshot::collect(p)?;
         let replies = scheduler::runtime().schedulers.len();
         for id in 1..=replies {
             let msg = OwnedTerm::build(|f| {
@@ -6808,7 +6839,7 @@ mod tests {
         let areas = b_system_info(&mut p, &[crate::atom!("allocated_areas")]).expect("areas");
         let keys: Vec<Eterm> = areas.list_iter().map(|t| t.tuple_elems()[0]).collect();
         assert_eq!(keys, [crate::atom!("atom_space"), crate::atom!("loaded_code")]);
-        let snap = MemorySnapshot::collect(&p);
+        let snap = MemorySnapshot::collect(&mut p).unwrap();
         assert_eq!(snap.alloc_bytes("eheap_alloc"), snap.processes);
         assert_eq!(
             snap.alloc_bytes("eheap_alloc")

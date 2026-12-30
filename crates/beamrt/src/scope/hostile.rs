@@ -2462,6 +2462,63 @@ fn what_is_not_made_yet_goes_with_its_scope() {
     });
 }
 
+/// `erlang:memory` adds up what the tables take in turns, however many there are.
+#[test]
+fn the_memory_of_many_tables_is_added_up_in_turns() {
+    owner(|h| {
+        let row = h.tuple(&[Eterm::OK, Eterm::OK]);
+        for _ in 0..2000 {
+            let table = named(h, "ets:new/2", &[Eterm::OK, Eterm::NIL]).expect("a table");
+            named(h, "ets:insert/2", &[table, row]).expect("a row");
+        }
+        // (Other tests have tables, too.)
+        let (answer, turns) = in_turns(h, "erlang:memory/1", &[atom("ets")], 100);
+        let bytes = answer.expect("a number").small_value();
+        assert!(turns >= 80 && bytes >= 2000 * 8 * 7, "{bytes} bytes in {turns} turns");
+    });
+}
+
+/// Of the tables that are deleted or made between its turns `erlang:memory` counts none twice, and all others once.
+#[test]
+fn the_memory_of_tables_that_come_and_go_is_added_up() {
+    let entry = body(|h| {
+        let row = h.tuple(&[Eterm::OK, Eterm::OK]);
+        let made = |h: &mut Proc| {
+            let table = named(h, "ets:new/2", &[Eterm::OK, Eterm::NIL]).expect("a table");
+            named(h, "ets:insert/2", &[table, row]).expect("a row");
+            table
+        };
+        let tables: Vec<_> = (0..200).map(|_| made(h)).collect();
+        let of = |h: &mut Proc| (crate::bif::ets_bytes(h.process()), h.process().ctx.reds_left);
+        h.process().ctx.reds_left = i64::MAX / 2;
+        let one = of(h).0.expect("a number") / 200;
+        let mut turn = 0;
+        let bytes = loop {
+            h.process().ctx.reds_left = 1;
+            match of(h).0 {
+                Ok(bytes) => break bytes,
+                Err(e) => assert!(e.is_trap()),
+            }
+            // One that was counted goes, and one that was not; and there is another.
+            if turn < 50 {
+                h.process().ctx.reds_left = i64::MAX / 2;
+                let trap = h.process().trap.take();
+                for gone in [tables[turn], tables[199 - turn]] {
+                    named(h, "ets:delete/1", &[gone]).expect("it was there");
+                }
+                made(h);
+                h.process().trap = trap;
+            }
+            turn += 1;
+        };
+        assert!((150 * one..=200 * one).contains(&bytes), "{bytes} bytes, {one} each");
+    });
+    owner(move |h| {
+        let (s, scope) = started(h, 256 * MB, entry, Eterm::NIL);
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
 /// Of an option that is there twice `binary:replace` looks at the last one only, but that a scope is a pair;
 /// the other searches look at each. All of this is what OTP 29.1.2 says.
 #[test]

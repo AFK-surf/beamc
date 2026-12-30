@@ -263,11 +263,7 @@ fn alloc_blocks_size_bytes(p: &mut Process, kind: Eterm) -> BifResult {
     }
     match atom_name(kind) {
         "ets_alloc" => {
-            let bytes = crate::ets::all_tables()
-                .iter()
-                .fold(0u64, |acc, table| {
-                    acc.saturating_add((table.memory_words() as u64).saturating_mul(8))
-                });
+            let bytes = crate::bif::ets_bytes(p)?;
             Ok(make_uint(p, bytes))
         }
         "literal_alloc" => {
