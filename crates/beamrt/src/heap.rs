@@ -2534,6 +2534,18 @@ pub fn copy_tuple_with<A: TermAlloc + ?Sized>(
     Eterm::make_boxed(p)
 }
 
+/// Split a signed or unsigned 64-bit microsecond count into the Erlang timestamp fields.
+pub(crate) fn timestamp_parts(micros: i128) -> [i64; 3] {
+    const MICROS_PER_SECOND: i128 = 1_000_000;
+    const SECONDS_PER_MEGASECOND: i128 = 1_000_000;
+    let seconds = micros / MICROS_PER_SECOND;
+    [
+        (seconds / SECONDS_PER_MEGASECOND) as i64,
+        (seconds % SECONDS_PER_MEGASECOND) as i64,
+        (micros % MICROS_PER_SECOND) as i64,
+    ]
+}
+
 pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     let p = a.alloc_words(1 + elems.len());
     unsafe {
@@ -4101,6 +4113,19 @@ pub fn binary_bytes(t: Eterm) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timestamp_parts_at_carry_boundaries() {
+        use super::timestamp_parts;
+
+        assert_eq!(timestamp_parts(999_999), [0, 0, 999_999]);
+        assert_eq!(timestamp_parts(1_000_000), [0, 1, 0]);
+        assert_eq!(timestamp_parts(999_999_999_999), [0, 999_999, 999_999]);
+        assert_eq!(timestamp_parts(1_000_000_000_000), [1, 0, 0]);
+        assert_eq!(timestamp_parts(-1_000_001), [0, -1, -1]);
+        assert_eq!(timestamp_parts(-1_000_000_000_001), [-1, 0, -1]);
+        assert_eq!(timestamp_parts(i128::from(u64::MAX)), [18_446_744, 73_709, 551_615]);
+    }
+
     fn in_fresh_block_pool(test: impl FnOnce() + Send + 'static) {
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(test).join().unwrap();

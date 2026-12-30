@@ -301,11 +301,7 @@ fn encode_timestamp(
         let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
         return Some(heap::make_tuple(
             fragment,
-            &[
-                Eterm::small(us / 1_000_000_000_000),
-                Eterm::small(us / 1_000_000 % 1_000_000),
-                Eterm::small(us % 1_000_000),
-            ],
+            &heap::timestamp_parts(i128::from(us)).map(Eterm::small),
         ));
     }
     if !monotonic && !strict_monotonic {
