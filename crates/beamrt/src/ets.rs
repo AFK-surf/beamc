@@ -14,7 +14,7 @@
 //! * [`ms`] evaluates match specs with a bounded step budget.
 
 mod batch;
-pub(crate) use batch::{Batch, BYTES_PER_RED, SLICE};
+pub(crate) use batch::{Batch, GroupOp, BYTES_PER_RED, SLICE};
 use batch::{BUSY, DELETED, LIVE};
 pub mod counters;
 pub mod hashed;
@@ -340,7 +340,7 @@ pub enum EtsError {
     NameTaken,
     /// Helped a pending operation. Retry the entire call on the next turn.
     Busy,
-    /// A new key would need a multi-turn rebuild. No rows changed.
+    /// Work needs several turns. No rows changed.
     Rebuild,
 }
 
@@ -776,6 +776,28 @@ pub fn tid_term(t: &Table, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
     crate::heap::make_ref(a, t.tid, 0)
 }
 
+/// Transfer exclusively owned rows to the process, in reverse insertion
+/// order so that the list is in insertion order. The fragments are attached
+/// before the process can yield. The continuation holds just the list head.
+#[inline]
+pub(crate) fn prepend_rows(
+    p: &mut crate::process::Process, rows: impl Iterator<Item = OwnedTerm>, mut list: Eterm,
+) -> Eterm {
+    let mut fragments = rt_heap::HeapFrag::new();
+    for owned in rows {
+        let item = match owned.into_frag() {
+            Ok((frag, term)) => {
+                fragments.absorb(frag);
+                Eterm(term)
+            }
+            Err((_heap, term)) => rt_heap::copy_term(Eterm(term), p),
+        };
+        list = rt_heap::make_cons(p, item, list);
+    }
+    p.attach_frag(fragments);
+    list
+}
+
 /// Object storage detached atomically from its table. It can be destroyed in
 /// slices without holding the locks or keeping the deleted table visible.
 pub(crate) struct TableDrain(DetachedStore, Option<Box<batch::Work>>);
@@ -783,9 +805,26 @@ pub(crate) struct TableDrain(DetachedStore, Option<Box<batch::Work>>);
 enum DetachedStore {
     Hashed(Vec<HashShard>),
     Ordered(BTreeSet<OrderedEntry>),
+    Rows(Vec<OwnedTerm>),
 }
 
 impl TableDrain {
+    pub(crate) fn rows(rows: Vec<OwnedTerm>) -> Self {
+        Self(DetachedStore::Rows(rows), None)
+    }
+
+    // Attach the fragments *of this slice*. Accumulating a single chain
+    // until the last turn would leave that turn to walk all its MSO lists.
+    pub(crate) fn take_step(&mut self, p: &mut crate::process::Process, list: &mut Eterm, budget: &mut usize) -> bool {
+        let DetachedStore::Rows(rows) = &mut self.0 else { unreachable!() };
+        let n = rows.len().min(*budget);
+        *budget -= n;
+        if n != 0 {
+            *list = prepend_rows(p, rows.drain(rows.len() - n..).rev(), *list);
+        }
+        rows.is_empty() && batch::release(rows, budget, BYTES_PER_RED)
+    }
+
     pub(crate) fn step(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
         if let Some(work) = &mut self.1 {
             if !work.discard(budget, bytes_per_credit) {
@@ -794,6 +833,7 @@ impl TableDrain {
             self.1 = None;
         }
         match &mut self.0 {
+            DetachedStore::Rows(rows) => hashed::drain_rows(rows, budget, bytes_per_credit),
             DetachedStore::Hashed(shards) => {
                 while let Some(shard) = shards.last_mut() {
                     if !shard.drain_detached(budget, bytes_per_credit) {
@@ -1302,46 +1342,8 @@ impl Table {
             }))
     }
 
-    /// Remove the objects and attach their exclusively-owned `HeapFrag`s directly to `p`
-    /// with zero deep copy (allocating only one cons cell per object on `p`).
-    pub(crate) fn take_list_into_process(
-        &self,
-        caller: Term,
-        key: Term,
-        p: &mut crate::process::Process,
-    ) -> Result<Eterm, EtsError> {
-        let Some(removed) = self.remove_objects(caller, key)? else {
-            return Ok(Eterm::NIL);
-        };
-        // Transfer the chain as a unit. The process need only check
-        // its GC thresholds after all the rows have been attached.
-        let mut fragments = rt_heap::HeapFrag::new();
-        let mut list = Eterm::NIL;
-        let mut prepend = |owned: OwnedTerm| {
-            let item = match owned.into_frag() {
-                Ok((frag, term)) => {
-                    fragments.absorb(frag);
-                    Eterm(term)
-                }
-                Err((_heap, term)) => rt_heap::copy_term(Eterm(term), p),
-            };
-            list = rt_heap::make_cons(p, item, list);
-        };
-        match removed {
-            Objs::One(owned, _) => prepend(owned),
-            Objs::Many(vec, _) => {
-                crate::scope::pass_wide(vec.len());
-                for owned in vec.into_iter().rev() {
-                    prepend(owned);
-                }
-            }
-        }
-        p.attach_frag(fragments);
-        Ok(list)
-    }
-
     #[inline(always)]
-    fn remove_objects(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
+    pub(crate) fn remove_objects(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
         self.check(caller, true)?;
         let count = |removed: Option<Objs>| {
             if let Some(objects) = &removed {
@@ -1365,13 +1367,19 @@ impl Table {
     /// `ets:delete_object/2`.
     #[inline]
     pub fn delete_object(&self, caller: Term, obj: Term) -> Result<(), EtsError> {
+        self.delete_matching::<false>(caller, obj)
+    }
+
+    #[inline]
+    pub(crate) fn delete_matching<const DEFER: bool>(&self, caller: Term, obj: Term) -> Result<(), EtsError> {
         self.check(caller, true)?;
         let key = self.key_of(obj)?;
         match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
                 let mut m = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
-                let removed = m.retain_objs(h, key, |x| !heap::eq_exact(x.term(), obj));
+                let removed = m.retain_short::<DEFER>(h, key, |x| !heap::eq_exact(x.term(), obj))
+                    .ok_or(EtsError::Rebuild)?;
                 self.size.add(-(removed as isize));
             }
             Store::Ordered(m) => {
@@ -1698,7 +1706,7 @@ impl Table {
 
     /// Use the borrowed objects, all of them ([`crate::scope::pass_wide`]), while their owning shard or tree is read-locked.
     #[inline]
-    fn with_objects<R>(
+    fn with_objects<const DEFER: bool, R>(
         &self,
         caller: Term,
         key: Term,
@@ -1710,6 +1718,9 @@ impl Table {
                 let h = key_hash(key);
                 let shard = self.live(shards[shard_of(h, shards.len())].read().unwrap_or_else(|e| e.into_inner()))?;
                 let objs = shard.get(h, key).map_or(&[][..], Objs::as_slice);
+                if DEFER && objs.len() > SLICE {
+                    return Err(EtsError::Rebuild);
+                }
                 crate::scope::pass_wide(objs.len());
                 Ok(read(objs))
             }
@@ -1725,7 +1736,7 @@ impl Table {
 
     /// `ets:lookup/2`, objects copied into `out`.
     pub fn lookup(&self, caller: Term, key: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
-        self.with_objects(caller, key, |objs| {
+        self.with_objects::<false, _>(caller, key, |objs| {
             objs.iter()
                 .map(|o| heap::copy_term(o.term(), out))
                 .collect()
@@ -1739,7 +1750,7 @@ impl Table {
         key: Term,
         out: &mut impl TermAlloc,
     ) -> Result<Eterm, EtsError> {
-        self.with_objects(caller, key, |objs| copy_objects(objs, out))
+        self.with_objects::<true, _>(caller, key, |objs| copy_objects(objs, out))
     }
 
     /// `ets:lookup_element/3` (`Err(Badarg)` when missing, like ERTS).
@@ -1750,11 +1761,11 @@ impl Table {
         pos: usize,
         out: &mut Heap,
     ) -> Result<Term, EtsError> {
-        self.lookup_element_or(caller, key, pos, None, out)
+        self.lookup_element_or::<false>(caller, key, pos, None, out)
             .map(|term| term.0)
     }
 
-    pub(crate) fn lookup_element_or(
+    pub(crate) fn lookup_element_or<const DEFER: bool>(
         &self,
         caller: Term,
         key: Term,
@@ -1763,7 +1774,7 @@ impl Table {
         out: &mut impl TermAlloc,
     ) -> Result<Eterm, EtsError> {
         let index = pos.checked_sub(1).ok_or(EtsError::Badarg)?;
-        self.with_objects(caller, key, |objs| {
+        self.with_objects::<DEFER, _>(caller, key, |objs| {
             let Some(first) = objs.first() else {
                 return default.ok_or(EtsError::Badarg);
             };
@@ -1802,67 +1813,63 @@ impl Table {
         Ok(v)
     }
 
-    /// `ets:first/1`.
-    pub fn first(&self, caller: Term, out: &mut impl TermAlloc) -> Result<Option<Term>, EtsError> {
+    // The key and any returned objects are read under the same guard.
+    // The synchronous Rust API has no reduction budget.
+    #[inline]
+    fn neighbor<R>(
+        &self, caller: Term, after: Option<Term>, reverse: bool, mut budget: usize,
+        read: impl FnOnce(Term, &[OwnedTerm]) -> R,
+    ) -> Result<Option<R>, EtsError> {
         self.check(caller, false)?;
-        Ok(match &self.store {
+        match &self.store {
             Store::Hashed { shards, .. } => {
-                for s in shards.iter() {
-                    let guard = self.live(s.read().unwrap_or_else(|e| e.into_inner()))?;
-                    if let Some(k) = guard.first_key() {
-                        return Ok(Some(heap::copy_term(k, out)));
+                let first = after.map(|key| (key_hash(key), key));
+                let start = first.map_or(0, |(hash, _)| shard_of(hash, shards.len()));
+                for (i, shard) in shards[start..].iter().enumerate() {
+                    let guard = self.live(shard.read().unwrap_or_else(|e| e.into_inner()))?;
+                    let mut slot = match first {
+                        Some((hash, key)) if i == 0 => guard.slot_for_key(hash, key).ok_or(EtsError::Badarg)? + 1,
+                        _ => 0,
+                    };
+                    if let Some(rows) = guard.seek(&mut slot, &mut budget)? {
+                        return Ok(Some(read(self.key_of(rows[0].term())?, rows)));
                     }
                 }
-                None
+                Ok(None)
             }
-            Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .first()
-                .map(|e| heap::copy_term(e.key(), out)),
-        })
-    }
-
-    /// `ets:last/1` (ordered_set; other types behave like `first/1`).
-    pub fn last(&self, caller: Term, out: &mut impl TermAlloc) -> Result<Option<Term>, EtsError> {
-        match &self.store {
             Store::Ordered(m) => {
-                self.check(caller, false)?;
-                Ok(self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                    .last()
-                    .map(|e| heap::copy_term(e.key(), out)))
+                let tree = self.live(m.read().unwrap_or_else(|e| e.into_inner()))?;
+                let entry = match (after, reverse) {
+                    (None, false) => tree.first(),
+                    (None, true) => tree.last(),
+                    (Some(key), false) => tree.range::<KeyRef<Equal>, _>(
+                        (Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded)
+                    ).next(),
+                    (Some(key), true) => tree.range::<KeyRef<Equal>, _>(
+                        (Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?))
+                    ).next_back(),
+                };
+                Ok(entry.map(|entry| read(entry.key(), core::slice::from_ref(entry.obj()))))
             }
-            Store::Hashed { .. } => self.first(caller, out),
         }
     }
 
-    /// `ets:next/2` (`Ok(None)` = `'$end_of_table'`).
-    pub fn next(&self, caller: Term, key: Term, out: &mut impl TermAlloc) -> Result<Option<Term>, EtsError> {
-        self.check(caller, false)?;
-        Ok(match &self.store {
-            Store::Hashed { shards, .. } => {
-                let h = key_hash(key);
-                let start = shard_of(h, shards.len());
-                let after = self.live(shards[start].read().unwrap_or_else(|e| e.into_inner()))?
-                    .next_key(h, key)
-                    // A key that is not (or no longer) in the table: `badarg`, as in ERTS
-                    // for a table that is not fixed.
-                    .ok_or(EtsError::Badarg)?
-                    .map(|k| heap::copy_term(k, out));
-                if after.is_some() {
-                    return Ok(after);
-                }
-                for s in &shards[start + 1..] {
-                    let guard = self.live(s.read().unwrap_or_else(|e| e.into_inner()))?;
-                    if let Some(k) = guard.first_key() {
-                        return Ok(Some(heap::copy_term(k, out)));
-                    }
-                }
-                None
+    #[inline]
+    pub(crate) fn neighbor_term(
+        &self, caller: Term, after: Option<Term>, reverse: bool, lookup: bool, out: &mut impl TermAlloc,
+    ) -> Result<Option<Eterm>, EtsError> {
+        self.neighbor(caller, after, reverse, SLICE, |key, rows| {
+            if lookup && rows.len() > SLICE {
+                return Err(EtsError::Rebuild);
             }
-            Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .range::<KeyRef<Equal>, _>((Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded))
-                .next()
-                .map(|e| heap::copy_term(e.key(), out)),
-        })
+            let key = rt_heap::copy_term(Eterm(key), out);
+            Ok(if lookup {
+                let list = copy_objects(rows, out);
+                rt_heap::make_tuple(out, &[key, list])
+            } else {
+                key
+            })
+        })?.transpose()
     }
 
     /// An `ordered_set` steps from any key, there or not, but not from the end.
@@ -1873,21 +1880,71 @@ impl Table {
         Ok(KeyRef::new(key))
     }
 
-    /// `ets:prev/2` (ordered_set).
-    pub fn prev(&self, caller: Term, key: Term, out: &mut impl TermAlloc) -> Result<Option<Term>, EtsError> {
-        self.check(caller, false)?;
-        match &self.store {
-            Store::Ordered(m) => Ok(self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
-                .next_back()
-                .map(|e| heap::copy_term(e.key(), out))),
-            Store::Hashed { .. } => self.next(caller, key, out),
-        }
+    pub fn first(
+        &self, caller: Term, out: &mut impl TermAlloc,
+    ) -> Result<Option<Term>, EtsError> {
+        self.neighbor(caller, None, false, usize::MAX, |key, _| heap::copy_term(key, out))
+    }
+
+    pub fn last(
+        &self, caller: Term, out: &mut impl TermAlloc,
+    ) -> Result<Option<Term>, EtsError> {
+        self.neighbor(caller, None, true, usize::MAX, |key, _| heap::copy_term(key, out))
+    }
+
+    pub fn next(
+        &self, caller: Term, key: Term, out: &mut impl TermAlloc,
+    ) -> Result<Option<Term>, EtsError> {
+        self.neighbor(caller, Some(key), false, usize::MAX, |key, _| heap::copy_term(key, out))
+    }
+
+    pub fn prev(
+        &self, caller: Term, key: Term, out: &mut impl TermAlloc,
+    ) -> Result<Option<Term>, EtsError> {
+        self.neighbor(caller, Some(key), true, usize::MAX, |key, _| heap::copy_term(key, out))
+    }
+
+    pub fn first_lookup(
+        &self, caller: Term, out: &mut Heap,
+    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+        self.neighbor(caller, None, false, usize::MAX, |key, rows| {
+            (heap::copy_term(key, out), rows.iter().map(|o| heap::copy_term(o.term(), out)).collect())
+        })
+    }
+
+    pub fn last_lookup(
+        &self, caller: Term, out: &mut Heap,
+    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+        self.neighbor(caller, None, true, usize::MAX, |key, rows| {
+            (heap::copy_term(key, out), rows.iter().map(|o| heap::copy_term(o.term(), out)).collect())
+        })
+    }
+
+    pub fn next_lookup(
+        &self, caller: Term, key: Term, out: &mut Heap,
+    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+        self.neighbor(caller, Some(key), false, usize::MAX, |key, rows| {
+            (heap::copy_term(key, out), rows.iter().map(|o| heap::copy_term(o.term(), out)).collect())
+        })
+    }
+
+    pub fn prev_lookup(
+        &self, caller: Term, key: Term, out: &mut Heap,
+    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
+        self.neighbor(caller, Some(key), true, usize::MAX, |key, rows| {
+            (heap::copy_term(key, out), rows.iter().map(|o| heap::copy_term(o.term(), out)).collect())
+        })
     }
 
     /// `ets:slot/2`: returns `Ok(Some(objs))` for a valid slot index, `Ok(None)` at the end
     /// (`'$end_of_table'`), or `Err(Badarg)` when `index` is past the end.
     pub fn slot(&self, caller: Term, index: usize, out: &mut Heap) -> Result<Option<Vec<Term>>, EtsError> {
+        self.slot_impl::<false>(caller, index, out)
+    }
+
+    pub(crate) fn slot_impl<const DEFER: bool>(
+        &self, caller: Term, index: usize, out: &mut Heap,
+    ) -> Result<Option<Vec<Term>>, EtsError> {
         self.check(caller, false)?;
         match &self.store {
             Store::Hashed { shards, .. } => {
@@ -1898,6 +1955,9 @@ impl Table {
                     return Err(EtsError::Badarg);
                 }
                 let s = self.live(shards[index].read().unwrap_or_else(|e| e.into_inner()))?;
+                if DEFER && (s.slot_count() > SLICE || s.values().map(Objs::len).sum::<usize>() > SLICE) {
+                    return Err(EtsError::Rebuild);
+                }
                 crate::scope::pass_wide(s.slot_count());
                 let mut res = Vec::new();
                 for objs in s.values() {
@@ -1915,138 +1975,15 @@ impl Table {
                 if index > m.len() {
                     return Err(EtsError::Badarg);
                 }
+                if DEFER && index >= SLICE {
+                    return Err(EtsError::Rebuild);
+                }
                 crate::scope::pass_wide(index);
                 let Some(e) = m.iter().nth(index) else {
                     return Ok(None);
                 };
                 Ok(Some(vec![heap::copy_term(e.obj().term(), out)]))
             }
-        }
-    }
-
-    /// `ets:first_lookup/1`.
-    pub fn first_lookup(
-        &self,
-        caller: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
-        self.check(caller, false)?;
-        Ok(match &self.store {
-            Store::Hashed { shards, .. } => {
-                for s in shards.iter() {
-                    let guard = self.live(s.read().unwrap_or_else(|e| e.into_inner()))?;
-                    if let Some(found) = guard.first_entry().map(|(k, objs)| {
-                    let kc = heap::copy_term(k, out);
-                    let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                    (kc, oc)
-                }) {
-                        return Ok(Some(found));
-                    }
-                }
-                None
-            }
-            Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .first()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                }),
-        })
-    }
-
-    /// `ets:last_lookup/1` (ordered_set; other types behave like `first_lookup/1`).
-    pub fn last_lookup(
-        &self,
-        caller: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
-        match &self.store {
-            Store::Ordered(m) => {
-                self.check(caller, false)?;
-                Ok(self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                    .last()
-                    .map(|e| {
-                        (
-                            heap::copy_term(e.key(), out),
-                            vec![heap::copy_term(e.obj().term(), out)],
-                        )
-                    }))
-            }
-            Store::Hashed { .. } => self.first_lookup(caller, out),
-        }
-    }
-
-    /// `ets:next_lookup/2`.
-    pub fn next_lookup(
-        &self,
-        caller: Term,
-        key: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
-        self.check(caller, false)?;
-        Ok(match &self.store {
-            Store::Hashed { shards, .. } => {
-                let h = key_hash(key);
-                let start = shard_of(h, shards.len());
-                let after = {
-                    let guard = self.live(shards[start].read().unwrap_or_else(|e| e.into_inner()))?;
-                    guard
-                        .next_entry(h, key)
-                        .ok_or(EtsError::Badarg)?
-                        .map(|(k, objs)| {
-                            let kc = heap::copy_term(k, out);
-                            let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                            (kc, oc)
-                        })
-                };
-                if after.is_some() {
-                    return Ok(after);
-                }
-                for s in &shards[start + 1..] {
-                    let guard = self.live(s.read().unwrap_or_else(|e| e.into_inner()))?;
-                    if let Some(found) = guard.first_entry().map(|(k, objs)| {
-                            let kc = heap::copy_term(k, out);
-                            let oc = objs.iter().map(|o| heap::copy_term(o.term(), out)).collect();
-                            (kc, oc)
-                        }) {
-                        return Ok(Some(found));
-                    }
-                }
-                None
-            }
-            Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .range::<KeyRef<Equal>, _>((Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded))
-                .next()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                }),
-        })
-    }
-
-    /// `ets:prev_lookup/2` (ordered_set; other types behave like `next_lookup/2`).
-    pub fn prev_lookup(
-        &self,
-        caller: Term,
-        key: Term,
-        out: &mut Heap,
-    ) -> Result<Option<(Term, Vec<Term>)>, EtsError> {
-        self.check(caller, false)?;
-        match &self.store {
-            Store::Ordered(m) => Ok(self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .range::<KeyRef<Equal>, _>((Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?)))
-                .next_back()
-                .map(|e| {
-                    (
-                        heap::copy_term(e.key(), out),
-                        vec![heap::copy_term(e.obj().term(), out)],
-                    )
-                })),
-            Store::Hashed { .. } => self.next_lookup(caller, key, out),
         }
     }
 
@@ -2827,22 +2764,22 @@ mod tests {
         let second = rt_heap::make_tuple(&mut source, &[Eterm::small(2), key]);
         tab.insert(caller, &[first.0, second.0])?;
         let mut out = rt_heap::HeapFrag::new();
-        let list = tab.lookup_element_or(caller, key.0, 1, None, &mut out)?;
+        let list = tab.lookup_element_or::<false>(caller, key.0, 1, None, &mut out)?;
         assert_eq!(
             list.list_iter().collect::<Vec<_>>(),
             [Eterm::small(1), Eterm::small(2)]
         );
         assert_eq!(out.used_words(), 4);
         assert_eq!(
-            tab.lookup_element_or(caller, key.0, 3, Some(binary), &mut out),
+            tab.lookup_element_or::<false>(caller, key.0, 3, Some(binary), &mut out),
             Err(EtsError::Badarg)
         );
         assert_eq!(
-            tab.lookup_element_or(caller, Eterm::NIL.0, 3, Some(binary), &mut out)?,
+            tab.lookup_element_or::<false>(caller, Eterm::NIL.0, 3, Some(binary), &mut out)?,
             binary
         );
         assert!(crate::term::eq_exact(
-            tab.lookup_element_or(
+            tab.lookup_element_or::<false>(
                 Eterm::from_pid(TEST_READER_PID).0,
                 key.0,
                 1,
@@ -2883,11 +2820,11 @@ mod tests {
         let mut out = rt_heap::HeapFrag::new();
         tab.insert(caller, &[row.0])?;
         assert_eq!(
-            tab.lookup_element_or(stranger, probe, 3, Some(field), &mut out),
+            tab.lookup_element_or::<false>(stranger, probe, 3, Some(field), &mut out),
             Err(EtsError::Access)
         );
         assert_eq!(
-            tab.lookup_element_or(caller, probe, 2, None, &mut out)?,
+            tab.lookup_element_or::<false>(caller, probe, 2, None, &mut out)?,
             field
         );
         assert_eq!(out.used_words(), 0);
@@ -3179,8 +3116,9 @@ mod tests {
         unsafe { RcBinary::inc(rc_ptr) };
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
 
+        let mut ids = rt_heap::HeapFrag::new();
         // Zero-copy take: refcount stays 2 (no inc/dec), frag and MSO attach directly to `p`.
-        let list = tab.take_list_into_process(caller, Eterm::small(1).0, &mut p)?;
+        let list = crate::bif_ext::ets_take(&mut p, &[tid_term(&tab, &mut ids), Eterm::small(1)]).unwrap();
         assert_eq!(tab.size(), 0);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 2);
         assert!(p.heap.frag_words > 0);
@@ -3221,7 +3159,8 @@ mod tests {
         let r1 = rt_heap::make_tuple(&mut src2, &[Eterm::small(9), Eterm::small(10)]);
         let r2 = rt_heap::make_tuple(&mut src2, &[Eterm::small(9), Eterm::small(20)]);
         bag.insert(caller, &[r1.0, r2.0])?;
-        let bag_list = bag.take_list_into_process(caller, Eterm::small(9).0, &mut p)?;
+        p.ctx.reds_left = SLICE as i64;
+        let bag_list = crate::bif_ext::ets_take(&mut p, &[tid_term(&bag, &mut ids), Eterm::small(9)]).unwrap();
         assert_eq!(bag.size(), 0);
         assert_eq!(bag_list.head().tuple_elems()[1], Eterm::small(10));
         assert_eq!(bag_list.tail().head().tuple_elems()[1], Eterm::small(20));
@@ -3229,7 +3168,7 @@ mod tests {
 
         // Empty take returns NIL.
         assert_eq!(
-            bag.take_list_into_process(caller, Eterm::small(9).0, &mut p)?,
+            crate::bif_ext::ets_take(&mut p, &[tid_term(&bag, &mut ids), Eterm::small(9)]).unwrap(),
             Eterm::NIL
         );
 

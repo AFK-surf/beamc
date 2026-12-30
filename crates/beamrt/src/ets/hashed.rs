@@ -47,7 +47,7 @@ impl Objs {
     }
 
     #[inline]
-    fn words(&self) -> usize {
+    pub(super) fn words(&self) -> usize {
         match self {
             Self::One(_, words) | Self::Many(_, words) => *words,
         }
@@ -151,13 +151,17 @@ struct Slot {
     state: State,
 }
 
+pub(super) fn drain_rows(items: &mut Vec<OwnedTerm>, budget: &mut usize, bytes_per_credit: usize) -> bool {
+    let count = items.len().min(*budget);
+    *budget -= count;
+    items.truncate(items.len() - count);
+    items.is_empty() && release(items, budget, bytes_per_credit)
+}
+
 impl Slot {
     fn drain(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
         if let State::Live(Objs::Many(items, _)) = &mut self.state {
-            let count = items.len().min(*budget);
-            *budget -= count;
-            items.truncate(items.len() - count);
-            items.is_empty() && release(items, budget, bytes_per_credit)
+            drain_rows(items, budget, bytes_per_credit)
         } else if *budget != 0 {
             *budget -= 1;
             true
@@ -631,22 +635,52 @@ impl HashShard {
     /// Keeps the objects under `key` that `keep` accepts (removing the key when none is
     /// left); returns how many objects were removed.
     pub fn retain_objs(
+        &mut self, hash: u64, key: Term, keep: impl FnMut(&OwnedTerm) -> bool,
+    ) -> usize {
+        self.retain_short::<false>(hash, key, keep).unwrap()
+    }
+
+    #[inline]
+    pub(super) fn retain_short<const DEFER: bool>(
         &mut self,
         hash: u64,
         key: Term,
         mut keep: impl FnMut(&OwnedTerm) -> bool,
-    ) -> usize {
-        let Some((pos, i)) = self.find(hash, key) else { return 0 };
-        let State::Live(objs) = &mut self.slots[i].state else { return 0 };
+    ) -> Option<usize> {
+        let Some((pos, i)) = self.find(hash, key) else { return Some(0) };
+        let State::Live(objs) = &mut self.slots[i].state else { return Some(0) };
+        if DEFER && objs.len() > super::SLICE {
+            return None;
+        }
         scope::pass_wide(objs.len());
         if objs.as_slice().iter().any(&mut keep) {
             let before = objs.words();
             let removed = objs.retain(keep);
             self.words = self.words - before + objs.words();
             self.index[pos].root = Self::root_of(&self.slots[i]);
-            return removed;
+            return Some(removed);
         }
-        self.remove_at(pos, i, key).map_or(0, |o| o.len())
+        Some(self.remove_at(pos, i, key).map_or(0, |o| o.len()))
+    }
+
+    // Only the published operation can access this slot until it puts
+    // the rows back. Teardown can drain the empty placeholder as usual.
+    pub(super) fn detach_group(&mut self, hash: u64, key: Term) -> Option<((usize, usize), Objs)> {
+        let at @ (pos, i) = self.find(hash, key)?;
+        let State::Live(rows) = &mut self.slots[i].state else { return None };
+        self.index[pos].root = 0;
+        self.words -= rows.words();
+        Some((at, core::mem::replace(rows, Objs::Many(Vec::new(), 0))))
+    }
+
+    pub(super) fn restore_group(&mut self, (pos, i): (usize, usize), rows: Objs, key: Term) {
+        if rows.is_empty() {
+            self.remove_at(pos, i, key);
+        } else {
+            self.words += rows.words();
+            self.slots[i].state = State::Live(rows);
+            self.index[pos].root = Self::root_of(&self.slots[i]);
+        }
     }
 
     pub(super) fn slot_for_key(&self, hash: u64, key: Term) -> Option<usize> {
@@ -734,14 +768,28 @@ impl HashShard {
         self.first_entry_from(0)
     }
 
-    fn first_entry_from(&self, from: usize) -> Option<(Term, &[OwnedTerm])> {
-        let rest = &self.slots[from.min(self.slots.len())..];
-        let dead = rest.iter().take_while(|s| matches!(s.state, State::Dead(_))).count();
+    pub(super) fn seek(
+        &self, slot: &mut usize, budget: &mut usize,
+    ) -> Result<Option<&[OwnedTerm]>, super::EtsError> {
+        let rest = &self.slots[(*slot).min(self.slots.len())..];
+        let dead = rest.iter().take(*budget).take_while(|s| matches!(s.state, State::Dead(_))).count();
         scope::pass_wide(dead);
-        rest.get(dead).map(|s| match &s.state {
-            State::Live(o) => (self.slot_key(s), o.as_slice()),
-            State::Dead(_) => unreachable!("the first that is not dead"),
-        })
+        *slot += dead;
+        *budget -= dead;
+        if dead == rest.len() {
+            return Ok(None);
+        }
+        if *budget == 0 {
+            return Err(super::EtsError::Rebuild);
+        }
+        Ok(Some(self.live_at(*slot).unwrap().as_slice()))
+    }
+
+    fn first_entry_from(&self, from: usize) -> Option<(Term, &[OwnedTerm])> {
+        let mut slot = from;
+        let mut budget = usize::MAX;
+        let rows = self.seek(&mut slot, &mut budget).unwrap()?;
+        Some((self.slot_key(&self.slots[slot]), rows))
     }
 
     /// The live `(key, objects)` after `key` (`Some(None)` = none): `None` when `key` is not in

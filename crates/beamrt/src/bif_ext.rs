@@ -308,16 +308,50 @@ fn insert_slice(p: &mut Process, x: &[Eterm], only_new: bool) -> BifResult {
 }
 
 pub fn ets_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?
-        .lookup_list(caller(p), x[1].0, p)
-        .map_err(|e| ets_err(p, x[0], e))
+    if p.trap.is_some() {
+        return group_call(p, x, None);
+    }
+    let tab = table(x[0])?;
+    match tab.lookup_list(caller(p), x[1].0, p) {
+        Err(EtsError::Rebuild) => group_call(p, x, Some((tab.tid, ets::GroupOp::Lookup))),
+        result => result.map_err(|e| ets_err(p, x[0], e)),
+    }
 }
 
 pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if p.trap.is_some() {
+        return group_call(p, x, None);
+    }
     let tab = table(x[0])?;
     let pos = small_usize(x[2])?;
-    tab.lookup_element_or(caller(p), x[1].0, pos, x.get(3).copied(), p)
-        .map_err(|e| ets_err(p, x[0], e))
+    match tab.lookup_element_or::<true>(caller(p), x[1].0, pos, x.get(3).copied(), p) {
+        Err(EtsError::Rebuild) => group_call(p, x, Some((tab.tid, ets::GroupOp::Field(pos - 1)))),
+        result => result.map_err(|e| ets_err(p, x[0], e)),
+    }
+}
+
+#[cold]
+fn group_call(p: &mut Process, x: &[Eterm], start: Option<(u64, ets::GroupOp)>) -> BifResult {
+    use crate::bif::{set_trap, BIF_ETS_INSERT};
+    let mut state = match start {
+        Some((tid, op)) => ets::Batch::group(tid, x.get(1).copied().unwrap_or(Eterm::NIL), op),
+        None => *resume_ets::<ets::Batch>(p, BIF_ETS_INSERT)?.ok_or_else(Exc::badarg)?,
+    };
+    let credits = ets_credits(p);
+    let mut budget = credits;
+    let result = match state.step(x[0].0, caller(p), false, &mut budget) {
+        Ok(Some(true)) => match state.deliver(p, &mut budget) {
+            Some(value) => value.or_else(|| x.get(3).copied()).ok_or_else(Exc::badarg),
+            None => Err(set_trap(p, BIF_ETS_INSERT, state)),
+        },
+        Ok(None) => Err(set_trap(p, BIF_ETS_INSERT, state)),
+        // Publication already helped the previous operation. Start
+        // over without keeping a continuation bound to the old name.
+        Err(EtsError::Busy) => Err(Exc::trap()),
+        Ok(Some(false)) | Err(_) => Err(Exc::badarg()),
+    };
+    crate::bif::charge(p, (credits - budget) as i64);
+    result
 }
 
 pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -328,72 +362,95 @@ pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `ets:delete/1` waits for published work before detaching and draining the table.
 pub fn ets_delete_table(p: &mut Process, x: &[Eterm]) -> BifResult {
-    drain_ets(p, false, |p| {
+    drain_ets(p, |p| {
         let store = ets::delete_by_id(x[0].0, caller(p)).map_err(|e| ets_err(p, x[0], e))?;
-        Ok((0, Some(store)))
+        Ok(EtsDrain { store, result: Eterm::TRUE })
     })
 }
 
 pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?.delete(caller(p), x[1].0).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(Eterm::TRUE)
+    remove_key::<false>(p, x)
+}
+
+pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
+    remove_key::<true>(p, x)
+}
+
+// The only table access is the removal itself. A retry after Busy has
+// changed nothing. Once detached, even deleting and reusing the table
+// name cannot affect either the result or which rows are disposed of.
+#[inline]
+fn remove_key<const TAKE: bool>(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use ets::hashed::Objs;
+    if let Some(state) = resume_ets::<EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)? {
+        return finish_drain::<TAKE>(p, *state);
+    }
+    let result = if TAKE { Eterm::NIL } else { Eterm::TRUE };
+    let removed = table(x[0])?.remove_objects(caller(p), x[1].0).map_err(|e| ets_err(p, x[0], e))?;
+    match removed {
+        None => Ok(result),
+        Some(Objs::One(row, _)) => Ok(if TAKE {
+            ets::prepend_rows(p, core::iter::once(row), result)
+        } else {
+            result
+        }),
+        Some(Objs::Many(rows, _)) => {
+            let store = ets::TableDrain::rows(rows);
+            finish_drain::<TAKE>(p, EtsDrain { store, result })
+        }
+    }
 }
 
 pub fn ets_delete_object(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if p.trap.is_some() {
+        return group_call(p, x, None);
+    }
     let tab = table(x[0])?;
-    tab.delete_object(caller(p), x[1].0).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(Eterm::TRUE)
+    match tab.delete_matching::<true>(caller(p), x[1].0) {
+        Err(EtsError::Rebuild) => group_call(p, x, Some((tab.tid, ets::GroupOp::Delete))),
+        result => result.map(|()| Eterm::TRUE).map_err(|e| ets_err(p, x[0], e)),
+    }
 }
 
 pub fn ets_delete_all_objects(p: &mut Process, x: &[Eterm]) -> BifResult {
-    drain_ets(p, false, |p| {
-        let (count, store) = table(x[0])?
-            .detach_all_objects(caller(p))
-            .map_err(|e| ets_err(p, x[0], e))?;
-        Ok((count, Some(store)))
+    clear_table(p, x[0], false)
+}
+
+fn clear_table(p: &mut Process, id: Eterm, count: bool) -> BifResult {
+    drain_ets(p, |p| {
+        let (n, store) = table(id)?.detach_all_objects(caller(p)).map_err(|e| ets_err(p, id, e))?;
+        Ok(EtsDrain { store, result: if count { Eterm::small(n as i64) } else { Eterm::TRUE } })
     })
 }
 
 pub(crate) struct EtsDrain {
     pub(crate) store: ets::TableDrain,
-    count: usize,
+    // For take this points into the process heap. As for EtsScan, GC
+    // defers while a trap is pending. Exit drains only the unconsumed rows.
+    result: Eterm,
 }
 
-// The tables' terms are counted as what they are in: blocks. A match specification counts itself.
-
-fn drain_ets(
-    p: &mut Process,
-    return_count: bool,
-    begin: impl FnOnce(&mut Process) -> Result<(usize, Option<ets::TableDrain>), Exc>,
-) -> BifResult {
-    use crate::bif::{set_trap, BIF_ETS_DRAIN};
-    let mut state = if let Some(state) = resume_ets::<EtsDrain>(p, BIF_ETS_DRAIN)? {
-        *state
-    } else {
-        let (count, store) = begin(p)?;
-        let Some(store) = store else {
-            return Ok(Eterm::TRUE);
-        };
-        EtsDrain { store, count }
+fn drain_ets(p: &mut Process, begin: impl FnOnce(&mut Process) -> Result<EtsDrain, Exc>) -> BifResult {
+    let state = match resume_ets::<EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)? {
+        Some(state) => *state,
+        None => begin(p)?,
     };
+    finish_drain::<false>(p, state)
+}
+
+fn finish_drain<const TAKE: bool>(p: &mut Process, mut state: EtsDrain) -> BifResult {
     let credits = ets_credits(p);
     let mut remaining = credits;
-    let done = state.store.step(&mut remaining, ets::BYTES_PER_RED);
+    let done = if TAKE {
+        state.store.take_step(p, &mut state.result, &mut remaining)
+    } else {
+        state.store.step(&mut remaining, ets::BYTES_PER_RED)
+    };
     crate::bif::charge(p, (credits - remaining) as i64);
     if !done {
-        return Err(set_trap(p, BIF_ETS_DRAIN, state));
+        return Err(crate::bif::set_trap(p, crate::bif::BIF_ETS_DRAIN, state));
     }
-    Ok(if return_count {
-        Eterm::small(state.count as i64)
-    } else {
-        Eterm::TRUE
-    })
-}
-
-pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?
-        .take_list_into_process(caller(p), x[1].0, p)
-        .map_err(|e| ets_err(p, x[0], e))
+    Ok(state.result)
 }
 
 // A short list needs no continuation. Bound the lookahead just as in
@@ -551,24 +608,52 @@ pub fn ets_tab2list(p: &mut Process, x: &[Eterm]) -> BifResult {
     })
 }
 
-fn key_or_end(k: Option<nh::Term>) -> Eterm {
-    k.map(Eterm).unwrap_or_else(|| a("$end_of_table"))
+#[inline]
+fn neighbor(p: &mut Process, x: &[Eterm], reverse: bool, lookup: bool) -> BifResult {
+    if p.trap.is_some() {
+        return group_call(p, x, None);
+    }
+    let tab = table(x[0])?;
+    let after = x.get(1).map(|t| t.0);
+    match tab.neighbor_term(caller(p), after, reverse, lookup, p) {
+        Err(EtsError::Rebuild) => {
+            let op = ets::GroupOp::Neighbor { after: after.is_some(), lookup };
+            group_call(p, x, Some((tab.tid, op)))
+        }
+        result => Ok(result.map_err(|e| ets_err(p, x[0], e))?.unwrap_or_else(|| a("$end_of_table"))),
+    }
 }
 
 pub fn ets_first(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?.first(caller(p), p).map(key_or_end).map_err(|e| ets_err(p, x[0], e))
+    neighbor(p, x, false, false)
 }
 
 pub fn ets_last(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?.last(caller(p), p).map(key_or_end).map_err(|e| ets_err(p, x[0], e))
+    neighbor(p, x, true, false)
 }
 
 pub fn ets_next(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?.next(caller(p), x[1].0, p).map(key_or_end).map_err(|e| ets_err(p, x[0], e))
+    neighbor(p, x, false, false)
 }
 
 pub fn ets_prev(p: &mut Process, x: &[Eterm]) -> BifResult {
-    table(x[0])?.prev(caller(p), x[1].0, p).map(key_or_end).map_err(|e| ets_err(p, x[0], e))
+    neighbor(p, x, true, false)
+}
+
+pub fn ets_first_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    neighbor(p, x, false, true)
+}
+
+pub fn ets_last_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    neighbor(p, x, true, true)
+}
+
+pub fn ets_next_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    neighbor(p, x, false, true)
+}
+
+pub fn ets_prev_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    neighbor(p, x, true, true)
 }
 
 fn compiled_ms_type() -> &'static MagicRef<Arc<MatchSpec>> {
@@ -583,47 +668,6 @@ fn select_cont_type() -> &'static MagicRef<SelectCont> {
 
 fn match_spec(ms: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
     MatchSpec::compile(to_nif(ms, h)).map_err(|_| Exc::badarg())
-}
-
-fn lookup_pair_or_end(p: &mut Process, entry: Option<(nh::Term, Vec<nh::Term>)>) -> Eterm {
-    match entry {
-        Some((k, objs)) => {
-            let kt = from_nif(k, p);
-            let list = nif_list_out(p, &objs);
-            heap::make_tuple(p, &[kt, list])
-        }
-        None => a("$end_of_table"),
-    }
-}
-
-pub fn ets_first_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let entry = tab.first_lookup(caller(p), &mut h).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(lookup_pair_or_end(p, entry))
-}
-
-pub fn ets_last_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let entry = tab.last_lookup(caller(p), &mut h).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(lookup_pair_or_end(p, entry))
-}
-
-pub fn ets_next_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let entry = tab.next_lookup(caller(p), key, &mut h).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(lookup_pair_or_end(p, entry))
-}
-
-pub fn ets_prev_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let entry = tab.prev_lookup(caller(p), key, &mut h).map_err(|e| ets_err(p, x[0], e))?;
-    Ok(lookup_pair_or_end(p, entry))
 }
 
 pub fn ets_match_spec_compile(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -964,12 +1008,7 @@ pub fn ets_internal_delete_all(p: &mut Process, x: &[Eterm]) -> BifResult {
         table(x[0])?;
         return Ok(x[1]);
     }
-    drain_ets(p, true, |p| {
-        let (count, store) = table(x[0])?
-            .detach_all_objects(caller(p))
-            .map_err(|e| ets_err(p, x[0], e))?;
-        Ok((count, Some(store)))
-    })
+    clear_table(p, x[0], true)
 }
 
 /// `ets:internal_request_all/0`: sends one `{Ref, Tabs}` message per normal scheduler
@@ -1009,12 +1048,17 @@ pub fn ets_setopts(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_slot(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if p.trap.is_some() {
+        return group_call(p, x, None);
+    }
     let tab = table(x[0])?;
     let idx = small_usize(x[1])?;
     let mut h = Scratch::take();
-    match tab.slot(caller(p), idx, &mut h).map_err(|e| ets_err(p, x[0], e))? {
-        Some(objs) => Ok(nif_list_out(p, &objs)),
-        None => Ok(a("$end_of_table")),
+    match tab.slot_impl::<true>(caller(p), idx, &mut h) {
+        Err(EtsError::Rebuild) => group_call(p, x, Some((tab.tid, ets::GroupOp::Slot(idx)))),
+        Err(e) => Err(ets_err(p, x[0], e)),
+        Ok(Some(objs)) => Ok(nif_list_out(p, &objs)),
+        Ok(None) => Ok(a("$end_of_table")),
     }
 }
 
