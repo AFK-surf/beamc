@@ -1478,6 +1478,21 @@ impl FragMso {
     }
 }
 
+/// A place in a [`HeapFrag`] that is still growing; see [`HeapFrag::take_new`].
+pub(crate) struct FragCursor {
+    /// Null before the first chunk.
+    chunk: *mut MbufHeader,
+    /// Payload words of `chunk` that are behind this place.
+    words: usize,
+}
+
+impl FragCursor {
+    pub(crate) const START: Self = FragCursor {
+        chunk: core::ptr::null_mut(),
+        words: 0,
+    };
+}
+
 struct FragRanges<'a> {
     cur: *const MbufHeader,
     tail: *const MbufHeader,
@@ -1616,6 +1631,44 @@ impl HeapFrag {
         out
     }
 
+    /// The words allocated since `at` was last moved, in FIFO order, and moves `at` past them;
+    /// `None` when there are none. One call returns words of one chunk only.
+    ///
+    /// The collector asks after every object it finds, so the place is a pointer to the chunk:
+    /// looking a chunk up by its number would walk the list from its head each time.
+    ///
+    /// # Safety
+    ///
+    /// `at` must be [`FragCursor::START`] or have been used with this fragment only, and the
+    /// fragment must have done nothing but allocate since then.
+    #[inline]
+    pub(crate) unsafe fn take_new(&self, at: &mut FragCursor) -> Option<(*mut u64, *mut u64)> {
+        if self.tail.is_null() {
+            return None;
+        }
+        unsafe {
+            if at.chunk.is_null() {
+                at.chunk = (*self.tail).next;
+            }
+            loop {
+                let used = (*at.chunk).used_words as usize;
+                if at.words < used {
+                    let start = MbufHeader::data_start(at.chunk);
+                    let from = start.add(at.words);
+                    at.words = used;
+                    return Some((from, start.add(used)));
+                }
+                // Only the last chunk can grow.
+                if at.chunk == self.tail {
+                    return None;
+                }
+                at.chunk = (*at.chunk).next;
+                at.words = 0;
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn chunk(&self, index: usize) -> Option<(*mut u64, usize)> {
         if self.tail.is_null() {
             return None;
@@ -4900,6 +4953,29 @@ mod tests {
         drop(imp_frag);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn a_frag_cursor_gives_every_word_once_as_the_fragment_grows() {
+        use super::{FragCursor, HeapFrag, TermAlloc};
+        let mut frag = HeapFrag::new();
+        let mut at = FragCursor::START;
+        assert_eq!(unsafe { frag.take_new(&mut at) }, None);
+        let (mut put, mut got) = (Vec::new(), Vec::new());
+        for round in 0..40 {
+            // From nothing new to several chunks between two calls.
+            for i in 0..round % 7 {
+                let words = 1 + (round * 131 + i * 977) % 3000;
+                let start = frag.alloc_words(words) as usize;
+                put.extend((0..words).map(|w| start + w * 8));
+            }
+            while let Some((from, to)) = unsafe { frag.take_new(&mut at) } {
+                assert!(from < to);
+                got.extend((from as usize..to as usize).step_by(8));
+            }
+            assert_eq!(got, put);
+        }
+        assert!(frag.chunk_count() > 3);
     }
 
     #[test]
