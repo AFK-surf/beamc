@@ -17,7 +17,7 @@ impl Atomics {
         if arity == 0 || arity > (1 << 28) {
             return Err(Badarg);
         }
-        if !crate::scope::has_room(arity * size_of::<AtomicI64>()) {
+        if !arity.checked_mul(size_of::<AtomicI64>()).is_some_and(crate::scope::has_room) {
             return Err(Badarg);
         }
         Ok(Atomics {
@@ -162,7 +162,7 @@ impl Counters {
             return Err(Badarg);
         }
         let stripes = if write_concurrency { STRIPES } else { 1 };
-        if !crate::scope::has_room(size * stripes * size_of::<Stripe>()) {
+        if !size.checked_mul(stripes * size_of::<Stripe>()).is_some_and(crate::scope::has_room) {
             return Err(Badarg);
         }
         Ok(Counters {

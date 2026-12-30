@@ -2562,13 +2562,41 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
     }
 }
 
+/// The text of a term as a builtin makes it: it ends where the scope has no room for more, or ends.
+struct Text {
+    text: String,
+    /// Bytes since the scope was last asked.
+    unasked: usize,
+}
+
+impl Text {
+    const ASK_BYTES: usize = 1 << 12;
+    /// Bytes a byte takes, here and in the list that is made of the text.
+    const BYTES_EACH: usize = 1 + 2 * size_of::<Eterm>();
+}
+
+impl fmt::Write for Text {
+    fn write_str(&mut self, part: &str) -> fmt::Result {
+        self.unasked += part.len();
+        if self.unasked >= Self::ASK_BYTES {
+            let bytes = self.text.len() + part.len();
+            if !scope::has_room(bytes.saturating_mul(Self::BYTES_EACH)) || !scope::pass(self.unasked) {
+                return Err(fmt::Error);
+            }
+            self.unasked = 0;
+        }
+        self.text.push_str(part);
+        Ok(())
+    }
+}
+
 pub(crate) fn diagnostic_format(term: Eterm, limit: usize) -> String {
-    let mut output = String::new();
+    let mut output = Text { text: String::new(), unasked: 0 };
     let mut limit = PrintLimit(Some(limit));
     if fmt_term(term, &mut output, 0, &mut limit).is_err() || limit.0 == Some(0) {
-        output.push_str("... ");
+        output.text.push_str("... ");
     }
-    output
+    output.text
 }
 
 impl fmt::Display for Eterm {

@@ -848,6 +848,7 @@ pub(crate) const BIF_GROUP_LEADER: usize = 45;
 pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
 pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 pub(crate) const BIF_RE_STEPS: usize = 48;
+pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -863,6 +864,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA, BIF_RE_STEPS,
+    BIF_MATCH_SPEC_RUN,
 ];
 
 struct SuspendTrap {
@@ -3501,7 +3503,7 @@ fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     let id = module.atom_id();
     let data = crate::program::module_reflection(id);
-    if data.is_none() && !crate::program::has_module(id) {
+    if !crate::program::is_callable(id) || data.is_none() && !crate::program::has_module(id) {
         return Err(Exc::badarg());
     }
     let value = |p: &mut Process, item: Eterm| {

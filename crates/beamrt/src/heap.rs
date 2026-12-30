@@ -4469,7 +4469,8 @@ mod tests {
         let before = p.heap.binary_words();
         let resource = RESOURCE.make_owning(&mut p, 7, OWNED).unwrap();
         let words = unsafe { offheap_binary_words(resource.boxed_ptr()) };
-        assert_eq!(words, (8 + OWNED) / 8);
+        // The payload with what the scope is charged by, and what it owns.
+        assert_eq!(words, (8 + size_of::<crate::account::Held>() + OWNED) / 8);
         assert_eq!(p.heap.binary_words(), before + words);
         // The charge exceeds the default binary heap, so the dropped term is collected.
         assert!(p.heap.binary_gc_due());

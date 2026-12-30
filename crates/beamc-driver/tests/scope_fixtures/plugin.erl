@@ -1,10 +1,12 @@
 %% The module of the Island `plugins' that the scopes of `scope_main' run.
 -module(plugin).
 -export([answer/1, sorts/1, crash/1, grow/1, spin/1, others/1, names/1, files/1, pids/1, prints/1,
-         calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1]).
+         forges/1, calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1]).
 -compile(nowarn_deprecated_catch).
 -behaviour(gen_server).
 -export([init/1, handle_call/3, handle_cast/2]).
+
+-record #own{a = 1}.
 
 answer(X) -> plugin_util:double(X) + 2.
 
@@ -47,6 +49,30 @@ prints(X) ->
     io:format("hello ~ts~n", [X]),
     spawn_monitor(fun() -> io:put_chars(["and ", <<"more">>]) end),
     receive {'DOWN', _, process, _, Reason} -> Reason end.
+
+%% Finds the process that prints for the scope and has it print what is no text, and answer someone
+%% who is not of the scope.
+forges(Parent) ->
+    spawn(fun Print() -> io:put_chars("x"), Print() end),
+    Printer = printer(group_leader()),
+    {_, Forger} = spawn_monitor(fun() ->
+        Printer ! {print, self(), <<255>>},
+        Printer ! {print, self(), <<"forged">>},
+        receive {printed, Printer} -> ok end
+    end),
+    receive {'DOWN', Forger, process, _, normal} -> ok end,
+    Printer ! {print, Parent, <<"last">>},
+    ok.
+
+printer(Leader) ->
+    case process_info(Leader, monitors) of
+        {monitors, [{process, Asks}]} ->
+            case process_info(Asks, monitors) of
+                {monitors, [{process, Printer}]} -> Printer;
+                _ -> printer(Leader)
+            end;
+        _ -> printer(Leader)
+    end.
 
 calls({M, F, A}) -> why(catch apply(M, F, A)).
 

@@ -775,13 +775,13 @@ enum TimerKind {
     /// A maintenance timer, which never delivers a user message.
     #[cfg(not(target_arch = "wasm32"))]
     IdleHeap { pid: u64 },
-    /// `send_after` / `start_timer`; dropped when the ref was cancelled. A timer taken off its
-    /// wheel may outlive the scope it was set in, so it holds that scope ([`Scope::handle`]).
+    /// `send_after` / `start_timer`; dropped when the ref was cancelled. `msg` is a term of the
+    /// scope the timer was set in, which has to stay for as long: it is dropped after it.
     Send {
-        scope: Option<scope::Handle>,
+        msg: OwnedTerm,
+        scope: Option<scope::Stay>,
         tref: u64,
         dest: Eterm,
-        msg: OwnedTerm,
     },
 }
 
@@ -1738,7 +1738,7 @@ impl Scheduler {
         let mut wheel = self.lock_timers();
         let node = wheel.insert(Timer {
             deadline,
-            kind: TimerKind::Send { scope: scope.handle(), tref, dest, msg },
+            kind: TimerKind::Send { msg, scope: scope.stay(), tref, dest },
         });
         // Publish the ref before releasing the wheel to the expiry path.
         scope
@@ -1815,7 +1815,7 @@ impl Scheduler {
                         self.collect_waiting_heap(pr, now);
                     }
                 }
-                TimerKind::Send { scope: set_in, tref, dest, msg } => {
+                TimerKind::Send { msg, scope: set_in, tref, dest } => {
                     let scope = set_in.as_deref().copied().unwrap_or(rt.root());
                     // The message is freed in its scope, whether it is delivered or not.
                     let _in = scope::enter(scope);
@@ -5437,7 +5437,7 @@ enum UserState {
 #[cfg(not(target_arch = "wasm32"))]
 fn live_timer_pending(rt: &Runtime) -> bool {
     let mut recv: Vec<(u64, u64)> = Vec::new();
-    let mut send: Vec<(Option<scope::Handle>, u64)> = Vec::new();
+    let mut send: Vec<(Option<scope::Stay>, u64)> = Vec::new();
     for s in &rt.schedulers {
         if s.next_timer().is_none() {
             continue;
@@ -7643,6 +7643,34 @@ mod tests {
                 "expired deadline must exit immediately without a fresh spin window (took {elapsed:?})"
             );
         }
+    }
+
+    /// A timer has a term of the scope it was set in until the thread that took it off its wheel is
+    /// done with it. No process of the scope, and nothing in `timer_refs`, tells of it by then.
+    #[test]
+    fn a_scope_is_not_dissolved_while_a_timer_has_its_message() {
+        use crate::scope::testing::{body, outcome, owner, started, MB};
+        owner(|h| {
+            let sched: &'static Scheduler = Box::leak(Box::new(Scheduler::new(97)));
+            let entry = body(move |h| {
+                let own = Eterm::from_atom(crate::atom::try_intern("an atom only a timer has").unwrap());
+                let msg = OwnedTerm::build(|f| heap::make_tuple(f, &[own]));
+                let (scope, tref) = (scope::current(), new_ref_id());
+                sched.add_send_timer(scope, runtime().now_ms(), tref, h.pid(), msg);
+                // What `run_timers` and a cancellation do first.
+                assert!(scope.timer_refs.lock().unwrap().remove(&tref).is_some());
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            while scope.process_count() != 0 {
+                h.yield_now();
+            }
+            assert!(h.receive_any(Some(Duration::from_millis(100))).is_none(), "the scope is gone, and the timer is not");
+            while sched.run_timers(runtime(), 1) == 0 {
+                h.yield_now();
+            }
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert_eq!(scope.account().used(), 0);
+        });
     }
 
     #[test]

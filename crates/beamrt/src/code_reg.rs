@@ -501,7 +501,7 @@ pub(crate) fn pre_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
 
 pub(crate) fn module_loaded(_: &mut Process, args: &[Eterm]) -> BifResult {
     name(args[0])?;
-    Ok(Eterm::from_bool(is_available(args[0])))
+    Ok(Eterm::from_bool(is_available(args[0]) && program::is_callable(args[0].atom_id())))
 }
 
 pub(crate) fn get_path(p: &mut Process, _: &[Eterm]) -> BifResult {

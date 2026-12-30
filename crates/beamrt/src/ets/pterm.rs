@@ -2,6 +2,7 @@
 //! of the table. A process that borrows a value keeps its retired fragment
 //! alive until a full collection moves every remaining reference off it.
 
+use crate::account::Held;
 use crate::heap::{self, HeapFrag, TermAlloc};
 use crate::nif::heap::{Heap, Term};
 use crate::process::Process;
@@ -16,7 +17,12 @@ pub struct PersistentSlab {
     value: Eterm,
     range: (usize, usize),
     storage: HeapFrag,
+    /// The slab without its storage, and what is noted of it when it is retired.
+    _held: Held,
 }
+
+/// Bytes of an [`Arc`]'s counts.
+const COUNTS: usize = 2 * size_of::<usize>();
 
 // SAFETY: publication freezes the fragment. Each reader either holds a slab
 // owner or participates in the scheduler's retirement protocol. The MSO
@@ -53,6 +59,7 @@ impl PersistentSlab {
             value,
             range,
             storage,
+            _held: Held::new(COUNTS + size_of::<Self>() + 2 * size_of::<RetiredSlab>()),
         }
     }
 
@@ -103,6 +110,7 @@ struct Snapshot {
     len: usize,
     /// Power-of-two table with load factor <= 0.5 (never contains tombstones).
     slots: Vec<Option<SnapshotEntry>>,
+    _held: Held,
 }
 
 impl Snapshot {
@@ -114,11 +122,13 @@ impl Snapshot {
                 seed,
                 len: 0,
                 slots: Vec::new(),
+                _held: Held::uncharged(),
             };
         }
         let cap = (len.saturating_mul(2)).next_power_of_two().max(8);
         debug_assert!(cap > len && cap.is_power_of_two());
         let mask = cap - 1;
+        let held = Held::new(cap * size_of::<Option<SnapshotEntry>>());
         let mut slots: Vec<Option<SnapshotEntry>> = vec![None; cap];
         for entry in entries {
             let first = (entry.hash as usize) & mask;
@@ -129,7 +139,7 @@ impl Snapshot {
             crate::scope::crowd(idx.wrapping_sub(first) & mask);
             slots[idx] = Some(entry);
         }
-        Self { seed, len, slots }
+        Self { seed, len, slots, _held: held }
     }
 
     #[inline]
@@ -166,6 +176,7 @@ fn empty_snapshot() -> Snapshot {
         seed: RandomState::new().hash_one(0u64),
         len: 0,
         slots: Vec::new(),
+        _held: Held::uncharged(),
     }
 }
 
@@ -213,6 +224,11 @@ impl Terms {
     #[inline]
     fn store(&self) -> &Store {
         self.store.get_or_init(|| Box::new(Store::new()))
+    }
+
+    /// Bytes of the store, which is there once the scope has looked for a term.
+    pub(crate) fn footprint(&self) -> usize {
+        self.store.get().map_or(0, |_| size_of::<Store>())
     }
 
     pub(crate) fn generation(&self) -> u64 {

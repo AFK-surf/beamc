@@ -264,12 +264,12 @@ impl Account {
 
     /// Bytes it may hold.
     pub(crate) fn limit(&self) -> usize {
-        self.line().limit as usize
+        bytes_of(self.line().limit)
     }
 
     /// Bytes it may still take.
     pub(crate) fn room(&self) -> usize {
-        (self.line().limit - self.used()).max(0) as usize
+        bytes_of(self.line().limit - self.used())
     }
 
     /// Whether the account passed its limit at any time.
@@ -327,6 +327,11 @@ fn own_line() -> &'static Line {
 
 /// Counts in `account` from here on, in the root scope's when `None`. Returns what to give
 /// [`restore`].
+/// `n` bytes, none if it is negative. A limit may be more than an address space has.
+fn bytes_of(n: i64) -> usize {
+    usize::try_from(n.max(0)).unwrap_or(usize::MAX)
+}
+
 pub(crate) fn switch(account: Option<&Account>) -> Option<NonNull<Line>> {
     let line = account.map(|account| NonNull::from(account.line()));
     LINE.with(|l| l.replace(line))
@@ -417,6 +422,23 @@ impl Held {
         held
     }
 
+    /// Charged to nobody, whichever scope it is made in.
+    pub(crate) fn uncharged() -> Self {
+        Self(None, 0)
+    }
+
+    /// Charges what `bytes` says, too, which only a scope with a limit asks. Whether that scope
+    /// goes on: it does not if it had no room for this.
+    pub(crate) fn grow(&mut self, bytes: impl FnOnce() -> usize) -> bool {
+        let Self(Some(account), held) = self else {
+            return true;
+        };
+        let bytes = bytes() as i64;
+        *held += bytes;
+        account.line().add_other(bytes);
+        !crate::scope::current().is_ending()
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         self.1 as usize
     }
@@ -425,6 +447,12 @@ impl Held {
         if let Self(Some(account), bytes) = self {
             account.line().add_other(sign * bytes);
         }
+    }
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Held({})", self.1)
     }
 }
 

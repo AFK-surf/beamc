@@ -106,6 +106,9 @@ pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opt
             Ok(input) => input,
             Err(_) => {
                 asm_ctx::free_stack(stack);
+                while !scope.close() {
+                    std::thread::yield_now();
+                }
                 scope.dissolve();
                 return Err(Exc::system_limit());
             }
@@ -458,19 +461,19 @@ pub(crate) mod tests {
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
-    pub(in crate::scope) const MB: u64 = 1 << 20;
+    pub(crate) const MB: u64 = 1 << 20;
 
-    pub(in crate::scope) fn body(f: impl FnOnce(&mut Proc) + Send + 'static) -> Entry {
+    pub(crate) fn body(f: impl FnOnce(&mut Proc) + Send + 'static) -> Entry {
         Entry::Rust(Some(Box::new(f)))
     }
 
     /// Runs `f` as a process of the root scope, whose failure is the test's.
-    pub(in crate::scope) fn owner(f: impl FnOnce(&mut Proc) + Send + 'static) {
+    pub(crate) fn owner(f: impl FnOnce(&mut Proc) + Send + 'static) {
         assert_eq!(spawn_and_wait(f, SpawnOpts::default()).term, Eterm::NORMAL);
     }
 
     /// Starts a scope and keeps a hold of it past its end.
-    pub(in crate::scope) fn started(h: &mut Proc, limit: u64, entry: Entry, input: Eterm) -> (Started, Arc<Scope>) {
+    pub(crate) fn started(h: &mut Proc, limit: u64, entry: Entry, input: Eterm) -> (Started, Arc<Scope>) {
         let started = open_plain(h.process(), limit, entry, input);
         let scope = started.scope.clone();
         (started, scope)
@@ -481,7 +484,7 @@ pub(crate) mod tests {
     }
 
     /// The reason in the owner's `DOWN` for the runner, as text. By then the scope is gone.
-    pub(in crate::scope) fn outcome(h: &mut Proc, started: &Started, scope: &Scope) -> String {
+    pub(crate) fn outcome(h: &mut Proc, started: &Started, scope: &Scope) -> String {
         let Some(down) = h.receive_any(Some(Duration::from_secs(60))) else {
             let queue = scope.island().queue.lock().unwrap();
             let runner = runtime().root.with(started.runner.pid_id(), |pr| pr.sh.state.load(Ordering::SeqCst));
@@ -526,6 +529,19 @@ pub(crate) mod tests {
             assert!(crate::atom::lookup("an atom of the scope's own").is_none());
             assert!(scheduler::whereis(crate::atom!("name")).is_none());
             assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    /// A scope that has no room for its input is as gone as one that has ended.
+    #[test]
+    fn a_scope_that_does_not_start_leaves_nothing() {
+        const LIMIT: u64 = 12_345;
+        owner(|h| {
+            let input = h.tuple(&[Eterm::NIL; 5000]);
+            let opened = open(h.process(), 0, LIMIT, body(|_| {}), SpawnOpts::default(), input);
+            assert!(opened.is_err());
+            let scopes = runtime().scopes.segments.read().unwrap();
+            assert!(!scopes.values().any(|scope| scope.limit() == LIMIT as usize), "it can still be found");
         });
     }
 

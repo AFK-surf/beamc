@@ -894,10 +894,13 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32) -> Option<Vec<Ty>> {
             args[0] = t.any_list_of(e);
             args[1] = t.any_list_of(e2);
         }
-        Ret::Mapped if k <= 1 => {
+        Ret::Mapped if k <= 2 => {
             args[0] = t.fun(e, ANY_ARITY);
             if k == 1 {
                 args[1] = t.kinds(CONS);
+            }
+            if k == 2 {
+                args[1] = t.kinds(ANY_BITS & !CONS);
             }
         }
         Ret::Fold if k == 0 || k == 1 && r.args[2] == LISTP => {
