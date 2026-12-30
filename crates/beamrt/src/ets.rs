@@ -15,7 +15,7 @@
 
 mod batch;
 pub(crate) use batch::{Batch, GroupOp, BYTES_PER_RED, SLICE};
-use batch::{BUSY, DELETED, LIVE};
+use batch::{Cleanup, BUSY, DELETED, LIVE};
 pub mod counters;
 pub mod hashed;
 pub mod lock;
@@ -27,10 +27,8 @@ use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
 use crate::term::Eterm;
 use core::cmp::Ordering;
-use core::marker::PhantomData;
 use std::rc::Rc;
-use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering as AO};
 use lock::TableLock;
@@ -44,55 +42,45 @@ pub use ms::{BadMatchSpec, MatchOutcome, MatchSpec, MatchSpecMode};
 // Keys
 // ---------------------------------------------------------------------------
 
-/// Key ordering policy.
-pub trait KeyOrder: 'static {
-    fn cmp(a: Term, b: Term) -> Ordering;
-}
-/// `=:=` keys (set, bag, duplicate_bag).
-pub struct Exact;
-/// `==` keys (ordered_set).
-pub struct Equal;
-impl KeyOrder for Exact {
-    fn cmp(a: Term, b: Term) -> Ordering {
-        heap::compare_exact(a, b)
-    }
-}
-impl KeyOrder for Equal {
+/// A borrowed word for searches. In the tree the corresponding value
+/// owns the word. The write guard serializes updates, and only an
+/// order-equivalent key may take the place of a stored one.
+struct OrderedKey(AtomicU64);
+
+impl OrderedKey {
     #[inline]
-    fn cmp(a: Term, b: Term) -> Ordering {
-        heap::compare(a, b)
+    fn new(term: Term) -> Self {
+        Self(AtomicU64::new(term))
+    }
+
+    #[inline]
+    fn term(&self) -> Term {
+        self.0.load(AO::Relaxed)
     }
 }
 
-/// Borrowed key view used for lookups.
-#[repr(transparent)]
-pub struct KeyRef<O: KeyOrder>(Term, PhantomData<O>);
-impl<O: KeyOrder> KeyRef<O> {
-    fn new(t: &Term) -> &Self {
-        // SAFETY: `#[repr(transparent)]` over `Term`.
-        unsafe { &*(t as *const Term as *const Self) }
+impl PartialEq for OrderedKey {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
     }
 }
-impl<O: KeyOrder> PartialEq for KeyRef<O> {
-    fn eq(&self, o: &Self) -> bool {
-        O::cmp(self.0, o.0) == Ordering::Equal
+impl Eq for OrderedKey {}
+impl PartialOrd for OrderedKey {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
-impl<O: KeyOrder> Eq for KeyRef<O> {}
-impl<O: KeyOrder> PartialOrd for KeyRef<O> {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl<O: KeyOrder> Ord for KeyRef<O> {
-    fn cmp(&self, o: &Self) -> Ordering {
-        O::cmp(self.0, o.0)
+impl Ord for OrderedKey {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        heap::compare(self.term(), other.term())
     }
 }
 
-/// Single-allocation `ordered_set` entry: owns the copied tuple in `obj` and caches
-/// its `keypos` key word pointing directly into `obj`'s stable heap fragment (or immediate).
-/// Eliminates the duplicate `Key` `HeapFrag` copy on every `ordered_set` `ets:insert`.
+/// The incoming object owns the key used to search for its position.
+/// No second copy of a key is needed on insertion.
 struct OrderedEntry {
     obj: OwnedTerm,
     key: Term,
@@ -109,44 +97,9 @@ impl OrderedEntry {
             .expect("ordered_set object validated as tuple with keypos");
         Self { obj, key }
     }
-    #[inline]
-    fn key(&self) -> Term {
-        self.key
-    }
-    #[inline]
-    fn obj(&self) -> &OwnedTerm {
-        &self.obj
-    }
-    #[inline]
-    fn into_obj(self) -> OwnedTerm {
-        self.obj
-    }
 }
-impl Borrow<KeyRef<Equal>> for OrderedEntry {
-    #[inline]
-    fn borrow(&self) -> &KeyRef<Equal> {
-        KeyRef::new(&self.key)
-    }
-}
-impl PartialEq for OrderedEntry {
-    #[inline]
-    fn eq(&self, o: &Self) -> bool {
-        Equal::cmp(self.key, o.key) == Ordering::Equal
-    }
-}
-impl Eq for OrderedEntry {}
-impl PartialOrd for OrderedEntry {
-    #[inline]
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for OrderedEntry {
-    #[inline]
-    fn cmp(&self, o: &Self) -> Ordering {
-        Equal::cmp(self.key, o.key)
-    }
-}
+
+type Entries = BTreeMap<OrderedKey, OwnedTerm>;
 
 // ---------------------------------------------------------------------------
 // Tables
@@ -342,6 +295,8 @@ pub enum EtsError {
     Busy,
     /// Work needs several turns. No rows changed.
     Rebuild,
+    /// The copied term would exceed the representable block size.
+    SystemLimit,
 }
 
 const SHARDS_WRITE_CONCURRENT: usize = 64;
@@ -365,6 +320,15 @@ fn same_row(a: Term, b: Term) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| heap::eq_exact(x.0, y.0))
 }
 
+// A short list may replace its own earlier rows. Bound what can be
+// copied and then discarded before the guard is released. Match the
+// immediate tuple fast path of OwnedTerm::copy_row.
+#[inline]
+fn immediate_row(obj: Term) -> bool {
+    let fields = Eterm(obj).tuple_elems();
+    fields.len() <= 8 && fields.iter().all(|v| v.is_immed())
+}
+
 // Keep the same estimate as the old full walk. The live index owns
 // the sum, so detaching or replacing an index also detaches its count.
 #[inline]
@@ -374,44 +338,84 @@ fn row_words(obj: &OwnedTerm) -> usize {
 
 #[derive(Default)]
 struct OrderedStore {
-    entries: BTreeSet<OrderedEntry>,
+    entries: Entries,
     words: usize,
 }
 
 // Only immutable access is exposed. All changes go through OrderedStore.
 impl core::ops::Deref for OrderedStore {
-    type Target = BTreeSet<OrderedEntry>;
+    type Target = Entries;
     fn deref(&self) -> &Self::Target {
         &self.entries
     }
 }
 
 impl OrderedStore {
-    fn replace(&mut self, entry: OrderedEntry) -> Option<OrderedEntry> {
-        self.words += row_words(entry.obj());
-        let old = self.entries.replace(entry);
-        if let Some(old) = &old {
-            self.words -= row_words(old.obj());
-        }
-        old
+    #[inline]
+    fn neighbor(&self, after: Option<Term>, reverse: bool) -> Result<Option<(&OrderedKey, &OwnedTerm)>, EtsError> {
+        let entry = match (after, reverse) {
+            (None, false) => self.first_key_value(),
+            (None, true) => self.last_key_value(),
+            (Some(key), false) => self.range(
+                (Bound::Excluded(Table::step_from(&key)?), Bound::Unbounded)
+            ).next(),
+            (Some(key), true) => self.range(
+                (Bound::Unbounded, Bound::Excluded(Table::step_from(&key)?))
+            ).next_back(),
+        };
+        Ok(entry)
     }
 
-    // Inspect the stored object once, while it is still in the tree.
-    // Unlike take, deleting an exact match need not move out the entry.
+    // Search with a key already owned by the incoming row. BTreeMap
+    // retains an occupied key object even when replacing the value.
+    // Once the entry is known, no comparison can observe the brief
+    // interval between moving the new row in and redirecting its key.
     #[inline]
-    fn delete_object(&mut self, key: &KeyRef<Equal>, obj: Term) {
-        let Some(entry) = self.entries.get(key) else { return };
-        if heap::eq_exact(entry.obj().term(), obj) {
-            self.words -= row_words(entry.obj());
-            self.entries.remove(key);
+    fn put<const DEFER: bool>(&mut self, row: OrderedEntry) -> Result<Option<OwnedTerm>, EtsError> {
+        let OrderedEntry { obj, key } = row;
+        match self.entries.entry(OrderedKey::new(key)) {
+            Entry::Occupied(mut at) => {
+                if DEFER && !at.get().small_drop() {
+                    return Err(EtsError::Rebuild);
+                }
+                let words = row_words(&obj);
+                let old = at.insert(obj);
+                at.key().0.store(key, AO::Relaxed);
+                self.words = self.words - row_words(&old) + words;
+                Ok(Some(old))
+            }
+            Entry::Vacant(at) => {
+                self.words += row_words(&obj);
+                at.insert(obj);
+                Ok(None)
+            }
         }
+    }
+
+    #[inline]
+    fn replace(&mut self, entry: OrderedEntry) -> Option<OwnedTerm> {
+        self.put::<false>(entry).expect("unconditional replacement")
+    }
+
+    #[inline]
+    fn delete_object<const DEFER: bool>(&mut self, key: Term, obj: Term) -> Result<(), EtsError> {
+        let Entry::Occupied(at) = self.entries.entry(OrderedKey::new(key)) else { return Ok(()) };
+        if DEFER && !at.get().small_drop() {
+            return Err(EtsError::Rebuild);
+        }
+        if heap::eq_exact(at.get().term(), obj) {
+            self.words -= row_words(at.get());
+            at.remove();
+        }
+        Ok(())
     }
 
     #[inline(always)]
-    fn take(&mut self, key: &KeyRef<Equal>) -> Option<OrderedEntry> {
-        let entry = self.entries.take(key)?;
-        self.words -= row_words(entry.obj());
-        Some(entry)
+    fn take(&mut self, key: Term) -> Option<Objs> {
+        let Entry::Occupied(at) = self.entries.entry(OrderedKey::new(key)) else { return None };
+        let removed = Objs::one(at.remove());
+        self.words -= removed.words();
+        Some(removed)
     }
 }
 
@@ -664,12 +668,12 @@ thread_local! {
     /// touching the table's shared reference count. A deleted table's objects are freed by
     /// [`drop_table`] itself, so a cached entry only keeps the empty table alive until the
     /// next miss on this thread prunes it.
-    static RECENT_TABLES: core::cell::RefCell<Vec<(TableKey, TableRef)>> =
+    static RECENT_TABLES: core::cell::RefCell<Vec<TableRef>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
 /// The tables a thread used last in the scope it is in.
-pub(crate) type RecentTables = Vec<(TableKey, TableRef)>;
+pub(crate) type RecentTables = Vec<TableRef>;
 
 /// Replaces this thread's cache: it enters another scope, or comes back from one.
 pub(crate) fn swap_recent_tables(tables: RecentTables) -> RecentTables {
@@ -698,7 +702,7 @@ impl core::ops::Deref for TableRef {
 
 /// What a table is looked up by.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableKey {
+enum TableKey {
     Name(Term),
     /// The unique id of the reference that identifies it.
     Id(u64),
@@ -717,16 +721,16 @@ pub(crate) fn whereis_ref(tab: Term) -> Option<TableRef> {
     } else {
         TableKey::Id(Eterm(tab).local_ref_id()?)
     };
-    let valid = |t: &Table| t.state.load(AO::Acquire) != DELETED && (key == TableKey::Id(t.tid) || t.name() == tab);
-    let hit = RECENT_TABLES
-        .try_with(|c| {
-            c.borrow()
-                .iter()
-                .find(|(k, a)| *k == key && valid(a))
-                .map(|(_, a)| a.clone())
-        })
-        .ok()
-        .flatten();
+    // A table may be addressed by either name or reference. Cache
+    // it just once, and check the current name even after a rename.
+    let hit = RECENT_TABLES.try_with(|c| {
+        let tables = c.borrow();
+        let candidate = match key {
+            TableKey::Name(name) => tables.iter().rfind(|t| t.opts.named_table && t.name() == name),
+            TableKey::Id(id) => tables.iter().rfind(|t| t.tid == id),
+        }?;
+        (candidate.state.load(AO::Acquire) != DELETED).then(|| candidate.clone())
+    }).ok().flatten();
     hit.or_else(|| cache_table(key))
 }
 
@@ -743,11 +747,11 @@ fn cache_table(key: TableKey) -> Option<TableRef> {
     let found = TableRef(Rc::new(found));
     let _ = RECENT_TABLES.try_with(|c| {
         let mut c = c.borrow_mut();
-        c.retain(|(k, a)| *k != key && a.state.load(AO::Acquire) != DELETED);
+        c.retain(|a| a.tid != found.tid && a.state.load(AO::Acquire) != DELETED);
         if c.len() >= WHEREIS_CACHE {
             c.remove(0);
         }
-        c.push((key, found.clone()));
+        c.push(found.clone());
     });
     Some(found)
 }
@@ -800,17 +804,23 @@ pub(crate) fn prepend_rows(
 
 /// Object storage detached atomically from its table. It can be destroyed in
 /// slices without holding the locks or keeping the deleted table visible.
-pub(crate) struct TableDrain(DetachedStore, Option<Box<batch::Work>>);
+pub(crate) struct TableDrain(DetachedStore, Option<Box<batch::Work>>, Cleanup);
 
 enum DetachedStore {
     Hashed(Vec<HashShard>),
-    Ordered(BTreeSet<OrderedEntry>),
+    Ordered(Entries),
     Rows(Vec<OwnedTerm>),
 }
 
 impl TableDrain {
     pub(crate) fn rows(rows: Vec<OwnedTerm>) -> Self {
-        Self(DetachedStore::Rows(rows), None)
+        Self(DetachedStore::Rows(rows), None, Cleanup::default())
+    }
+
+    pub(crate) fn row(row: OwnedTerm) -> Self {
+        let mut drain = Self::rows(Vec::new());
+        drain.2.row(row);
+        drain
     }
 
     // Attach the fragments *of this slice*. Accumulating a single chain
@@ -832,11 +842,14 @@ impl TableDrain {
             }
             self.1 = None;
         }
+        if !self.2.finish(budget, bytes_per_credit) {
+            return false;
+        }
         match &mut self.0 {
-            DetachedStore::Rows(rows) => hashed::drain_rows(rows, budget, bytes_per_credit),
+            DetachedStore::Rows(rows) => hashed::drain_rows(rows, &mut self.2, budget, bytes_per_credit),
             DetachedStore::Hashed(shards) => {
                 while let Some(shard) = shards.last_mut() {
-                    if !shard.drain_detached(budget, bytes_per_credit) {
+                    if !shard.drain_detached(&mut self.2, budget, bytes_per_credit) {
                         return false;
                     }
                     shards.pop();
@@ -844,10 +857,7 @@ impl TableDrain {
                 true
             }
             DetachedStore::Ordered(entries) => {
-                while *budget != 0 && entries.pop_first().is_some() {
-                    *budget -= 1;
-                }
-                entries.is_empty()
+                self.2.rows(budget, bytes_per_credit, || entries.pop_first().map(|(_, row)| row))
             }
         }
     }
@@ -888,7 +898,7 @@ fn detach_deleted(tab: &Table) -> TableDrain {
                 .collect(),
         ),
         Store::Ordered(set) => DetachedStore::Ordered(set.close_take(OrderedStore::default()).entries),
-    }, work)
+    }, work, Cleanup::default())
 }
 
 pub(crate) enum ExitTable {
@@ -960,6 +970,14 @@ pub(crate) fn key_hash(key: Term) -> u64 {
 #[inline]
 fn shard_of(hash: u64, n: usize) -> usize {
     (hash as usize) & (n - 1)
+}
+
+// A small fragment owns one bounded chunk without off-heap references.
+// Its only external term pointers can point to shared literals, which
+// copy_term preserves. Check the entire result before writing to a process.
+#[inline]
+fn short_read(rows: &[OwnedTerm]) -> bool {
+    rows.len() <= SLICE && rows.iter().all(OwnedTerm::small_drop)
 }
 
 #[inline]
@@ -1177,8 +1195,8 @@ impl Table {
                 }
             }
             Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .iter()
-                .for_each(|e| f(e.obj())),
+                .values()
+                .for_each(f),
         }
         Ok(())
     }
@@ -1209,6 +1227,9 @@ impl Table {
     pub(crate) fn insert_one<const DEFER: bool>(&self, caller: Term, obj: Term, only_new: bool) -> Result<bool, EtsError> {
         self.check(caller, true)?;
         let key = self.key_of(obj)?;
+        if DEFER && !Eterm(key).is_immed() {
+            return Err(EtsError::Rebuild);
+        }
         match &self.store {
             Store::Hashed { shards, bag, dup } => {
                 let h = key_hash(key);
@@ -1221,15 +1242,14 @@ impl Table {
                 }
             }
             Store::Ordered(m) => {
-                // An ordinary replacement needs no prior probe. Copy it
-                // before taking the lock to keep the critical section short.
-                let entry = (!only_new).then(|| OrderedEntry::new(obj, self.opts.keypos));
                 let mut set = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                if only_new && set.contains(KeyRef::<Equal>::new(&key)) {
+                if only_new && set.contains_key(&OrderedKey::new(key)) {
                     return Ok(false);
                 }
-                let entry = entry.unwrap_or_else(|| OrderedEntry::new(obj, self.opts.keypos));
-                set.replace(entry);
+                if DEFER && !immediate_row(obj) {
+                    return Err(EtsError::Rebuild);
+                }
+                set.put::<DEFER>(OrderedEntry::new(obj, self.opts.keypos))?;
             }
         }
         Ok(true)
@@ -1242,6 +1262,10 @@ impl Table {
         self.check(caller, true)?;
         if objs.is_empty() {
             return self.live(true);
+        }
+        // A later item might replace one inserted by this very list.
+        if DEFER && objs.iter().any(|&o| !Eterm(o).is_tuple() || !immediate_row(o)) {
+            return Err(EtsError::Rebuild);
         }
         let keys = objs.iter().map(|&o| self.key_of(o)).collect::<Result<Vec<_>, _>>()?;
         match &self.store {
@@ -1258,6 +1282,12 @@ impl Table {
                 let mut shard_slot = [0usize; SHARDS_WRITE_CONCURRENT];
                 for (gi, (shard_idx, _)) in guards.iter().enumerate() {
                     shard_slot[*shard_idx] = gi;
+                }
+                if DEFER && keys.iter().zip(&hashes).any(|(&k, &h)| {
+                    let gi = shard_slot[shard_of(h, n)];
+                    guards[gi].1.defer_replace(h, k, *bag || only_new)
+                }) {
+                    return Err(EtsError::Rebuild);
                 }
                 if only_new {
                     for (&k, &h) in keys.iter().zip(&hashes) {
@@ -1285,8 +1315,13 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let mut set = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                if only_new && keys.iter().any(|k| set.contains(KeyRef::<Equal>::new(k))) {
+                if only_new && keys.iter().any(|k| set.contains_key(&OrderedKey::new(*k))) {
                     return Ok(false);
+                }
+                if DEFER && !only_new && keys.iter().any(|k|
+                    set.get(&OrderedKey::new(*k)).is_some_and(|e| !e.small_drop()))
+                {
+                    return Err(EtsError::Rebuild);
                 }
                 for &o in objs {
                     set.replace(OrderedEntry::new(o, self.opts.keypos));
@@ -1359,7 +1394,7 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let mut set = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                Ok(set.take(KeyRef::<Equal>::new(&key)).map(|e| Objs::one(e.into_obj())))
+                Ok(set.take(key))
             }
         }
     }
@@ -1384,7 +1419,7 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let mut m = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                m.delete_object(KeyRef::new(&key), obj);
+                m.delete_object::<DEFER>(key, obj)?;
             }
         }
         Ok(())
@@ -1427,7 +1462,7 @@ impl Table {
                 (count, DetachedStore::Ordered(core::mem::take(&mut *set).entries))
             }
         };
-        Ok((count, TableDrain(store, None)))
+        Ok((count, TableDrain(store, None, Cleanup::default())))
     }
 
     /// Atomically replaces the single object under `key` with `f(old)`.
@@ -1448,6 +1483,9 @@ impl Table {
             match default {
                 None => Ok(None),
                 Some(d) => {
+                    if DEFER && (!Eterm(key).is_immed() || !immediate_row(d)) {
+                        return Err(EtsError::Rebuild);
+                    }
                     let mut e = heap::tuple_elems(d).ok_or(EtsError::Badarg)?.to_vec();
                     let slot = e.get_mut(self.opts.keypos - 1).ok_or(EtsError::Badarg)?;
                     *slot = key;
@@ -1463,6 +1501,9 @@ impl Table {
                 let h = key_hash(key);
                 let mut m = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
                 let updated = m.get_mut(h, key).map(|mut v| -> Result<(), EtsError> {
+                    if DEFER && !v.as_slice()[0].small_drop() {
+                        return Err(EtsError::Rebuild);
+                    }
                     let new = f(v.as_slice()[0].term(), &mut scratch)?;
                     *v = Objs::one(OwnedTerm::copy_row(new));
                     Ok(())
@@ -1473,7 +1514,9 @@ impl Table {
                         let Some(d) = default_obj(&mut scratch)? else {
                             return Ok(false);
                         };
-                        if DEFER && m.defer(1) && m.slot_for_key(h, key).is_none() {
+                        if DEFER && (m.defer(1) && m.slot_for_key(h, key).is_none()
+                            || !Eterm(key).is_immed() && m.defer_replace(h, key, true))
+                        {
                             return Err(EtsError::Rebuild);
                         }
                         let new = f(d, &mut scratch)?;
@@ -1487,9 +1530,12 @@ impl Table {
             Store::Ordered(m) => {
                 let keypos = self.opts.keypos;
                 let mut m = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                match m.get(KeyRef::<Equal>::new(&key)) {
+                match m.get(&OrderedKey::new(key)) {
                     Some(e) => {
-                        let new = f(e.obj().term(), &mut scratch)?;
+                        if DEFER && !e.small_drop() {
+                            return Err(EtsError::Rebuild);
+                        }
+                        let new = f(e.term(), &mut scratch)?;
                         m.replace(OrderedEntry::new(new, keypos));
                     }
                     None => {
@@ -1607,7 +1653,9 @@ impl Table {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
                 let mut m = self.live(shards[shard_of(h, shards.len())].write().unwrap_or_else(|e| e.into_inner()))?;
-                if DEFER && default.is_some() && m.defer(1) && m.slot_for_key(h, key).is_none() {
+                if DEFER && default.is_some() && (m.defer(1) && m.slot_for_key(h, key).is_none()
+                    || !Eterm(key).is_immed() && m.defer_replace(h, key, true))
+                {
                     return Err(EtsError::Rebuild);
                 }
                 let make_default = || -> Result<Option<(OwnedTerm, i64)>, EtsError> {
@@ -1618,6 +1666,9 @@ impl Table {
                         return Err(EtsError::Badarg);
                     }
                     let def_elems = heap::tuple_elems(def).ok_or(EtsError::Badarg)?;
+                    if DEFER && (!Eterm(key).is_immed() || !immediate_row(def)) {
+                        return Err(EtsError::Rebuild);
+                    }
                     let cur = def_elems.get(pos - 1).copied().ok_or(EtsError::Badarg)?;
                     if !heap::is_small(cur) {
                         return match heap::int_value(cur) {
@@ -1657,7 +1708,7 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let m = self.live(m.write().unwrap_or_else(|e| e.into_inner()))?;
-                match m.get(KeyRef::<Equal>::new(&key)).map(|e| e.obj().term()) {
+                match m.get(&OrderedKey::new(key)).map(OwnedTerm::term) {
                     Some(root) => bump_live(root),
                     None if default.is_some() => Ok(None),
                     None => Err(EtsError::Badarg),
@@ -1695,6 +1746,9 @@ impl Table {
             }
             let mut row = old.to_vec();
             for (&pos, &value) in fields {
+                if DEFER && !Eterm(value).is_immed() {
+                    return Err(EtsError::Rebuild);
+                }
                 row[pos - 1] = value;
             }
             Ok(scratch.tuple(&row))
@@ -1718,7 +1772,7 @@ impl Table {
                 let h = key_hash(key);
                 let shard = self.live(shards[shard_of(h, shards.len())].read().unwrap_or_else(|e| e.into_inner()))?;
                 let objs = shard.get(h, key).map_or(&[][..], Objs::as_slice);
-                if DEFER && objs.len() > SLICE {
+                if DEFER && !short_read(objs) {
                     return Err(EtsError::Rebuild);
                 }
                 crate::scope::pass_wide(objs.len());
@@ -1726,10 +1780,11 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let tree = self.live(m.read().unwrap_or_else(|e| e.into_inner()))?;
-                Ok(read(
-                    tree.get(KeyRef::<Equal>::new(&key))
-                        .map_or(&[], |e| core::slice::from_ref(e.obj())),
-                ))
+                let rows = tree.get(&OrderedKey::new(key)).map_or(&[][..], core::slice::from_ref);
+                if DEFER && !short_read(rows) {
+                    return Err(EtsError::Rebuild);
+                }
+                Ok(read(rows))
             }
         }
     }
@@ -1801,7 +1856,7 @@ impl Table {
                     .contains(h, key)
             }
             Store::Ordered(m) => self.live(m.read().unwrap_or_else(|e| e.into_inner()))?
-                .contains(KeyRef::<Equal>::new(&key)),
+                .contains_key(&OrderedKey::new(key)),
         })
     }
 
@@ -1839,17 +1894,8 @@ impl Table {
             }
             Store::Ordered(m) => {
                 let tree = self.live(m.read().unwrap_or_else(|e| e.into_inner()))?;
-                let entry = match (after, reverse) {
-                    (None, false) => tree.first(),
-                    (None, true) => tree.last(),
-                    (Some(key), false) => tree.range::<KeyRef<Equal>, _>(
-                        (Bound::Excluded(Self::step_from(&key)?), Bound::Unbounded)
-                    ).next(),
-                    (Some(key), true) => tree.range::<KeyRef<Equal>, _>(
-                        (Bound::Unbounded, Bound::Excluded(Self::step_from(&key)?))
-                    ).next_back(),
-                };
-                Ok(entry.map(|entry| read(entry.key(), core::slice::from_ref(entry.obj()))))
+                let entry = tree.neighbor(after, reverse)?;
+                Ok(entry.map(|(key, row)| read(key.term(), core::slice::from_ref(row))))
             }
         }
     }
@@ -1859,7 +1905,7 @@ impl Table {
         &self, caller: Term, after: Option<Term>, reverse: bool, lookup: bool, out: &mut impl TermAlloc,
     ) -> Result<Option<Eterm>, EtsError> {
         self.neighbor(caller, after, reverse, SLICE, |key, rows| {
-            if lookup && rows.len() > SLICE {
+            if (lookup || !Eterm(key).is_immed()) && !short_read(rows) {
                 return Err(EtsError::Rebuild);
             }
             let key = rt_heap::copy_term(Eterm(key), out);
@@ -1873,11 +1919,11 @@ impl Table {
     }
 
     /// An `ordered_set` steps from any key, there or not, but not from the end.
-    fn step_from(key: &Term) -> Result<&KeyRef<Equal>, EtsError> {
+    fn step_from(key: &Term) -> Result<OrderedKey, EtsError> {
         if heap::atom_text(*key) == Some("$end_of_table") {
             return Err(EtsError::Badarg);
         }
-        Ok(KeyRef::new(key))
+        Ok(OrderedKey::new(*key))
     }
 
     pub fn first(
@@ -1955,7 +2001,8 @@ impl Table {
                     return Err(EtsError::Badarg);
                 }
                 let s = self.live(shards[index].read().unwrap_or_else(|e| e.into_inner()))?;
-                if DEFER && (s.slot_count() > SLICE || s.values().map(Objs::len).sum::<usize>() > SLICE) {
+                if DEFER && (s.slot_count() > SLICE || s.values().map(Objs::len).sum::<usize>() > SLICE
+                    || s.values().any(|v| !short_read(v.as_slice()))) {
                     return Err(EtsError::Rebuild);
                 }
                 crate::scope::pass_wide(s.slot_count());
@@ -1979,10 +2026,13 @@ impl Table {
                     return Err(EtsError::Rebuild);
                 }
                 crate::scope::pass_wide(index);
-                let Some(e) = m.iter().nth(index) else {
+                let Some(e) = m.values().nth(index) else {
                     return Ok(None);
                 };
-                Ok(Some(vec![heap::copy_term(e.obj().term(), out)]))
+                if DEFER && !e.small_drop() {
+                    return Err(EtsError::Rebuild);
+                }
+                Ok(Some(vec![heap::copy_term(e.term(), out)]))
             }
         }
     }
@@ -2009,8 +2059,8 @@ impl Table {
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     let m = self.live(m.read().unwrap_or_else(|e| e.into_inner()))?;
                     for k in keys {
-                        if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
-                            f(e.obj());
+                        if let Some(e) = m.get(&OrderedKey::new(k)) {
+                            f(e);
                         }
                     }
                 }
@@ -2056,15 +2106,15 @@ impl Table {
                     }
                     keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     for k in keys {
-                        if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
-                            if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
+                        if let Some(e) = m.get(&OrderedKey::new(k)) {
+                            if let Some(r) = spec.run_with_pid(e.term(), out, caller) {
                                 res.push(heap::copy_term(r, out));
                             }
                         }
                     }
                 } else {
-                    for e in m.iter().rev() {
-                        if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
+                    for e in m.values().rev() {
+                        if let Some(r) = spec.run_with_pid(e.term(), out, caller) {
                             res.push(heap::copy_term(r, out));
                         }
                     }
@@ -2328,12 +2378,12 @@ impl Table {
                         Store::Ordered(set) => {
                             let mut set = scan_guard!(self.live(set.write().unwrap_or_else(|e| e.into_inner())), (removed, false));
                             *budget -= 1;
-                            let key_ref = KeyRef::<Equal>::new(&term);
+                            let key_ref = &OrderedKey::new(term);
                             if set
                                 .get(key_ref)
-                                .is_some_and(|entry| matches(entry.obj().term()))
+                                .is_some_and(|entry| matches(entry.term()))
                             {
-                                set.take(key_ref);
+                                set.take(term);
                                 removed += 1;
                             }
                         }
@@ -2351,18 +2401,18 @@ impl Table {
                 while *budget != 0 {
                     let low = last_key.as_ref().map(OwnedTerm::term);
                     let lower = low.as_ref().map_or(Bound::Unbounded, |term| {
-                        Bound::Excluded(KeyRef::<Equal>::new(term))
+                        Bound::Excluded(OrderedKey::new(*term))
                     });
-                    let Some(entry) = set
-                        .range::<KeyRef<Equal>, _>((lower, Bound::Unbounded))
+                    let Some((found, entry)) = set
+                        .range((lower, Bound::Unbounded))
                         .next()
                     else {
                         return Ok((removed, true));
                     };
-                    let delete = matches(entry.obj().term());
-                    let key = OwnedTerm::new(entry.key());
+                    let delete = matches(entry.term());
+                    let key = OwnedTerm::new(found.term());
                     if delete {
-                        set.take(KeyRef::<Equal>::new(&key.term()));
+                        set.take(key.term());
                         removed += 1;
                     }
                     *last_key = Some(key);
@@ -2442,8 +2492,8 @@ impl Table {
                         Store::Ordered(set) => {
                             let mut set = scan_guard!(self.live(set.write().unwrap_or_else(|e| e.into_inner())), (replaced, false));
                             *budget -= 1;
-                            let new = match set.get(KeyRef::<Equal>::new(&term)) {
-                                Some(entry) => replacement(entry.obj().term())?,
+                            let new = match set.get(&OrderedKey::new(term)) {
+                                Some(entry) => replacement(entry.term())?,
                                 None => None,
                             };
                             if let Some(new) = new {
@@ -2464,17 +2514,17 @@ impl Table {
                 let mut set = scan_guard!(self.live(set.write().unwrap_or_else(|e| e.into_inner())), (replaced, false));
                 let last = last_key.as_ref().map(OwnedTerm::term);
                 let lower = last.as_ref().map_or(Bound::Unbounded, |key| {
-                    Bound::Excluded(KeyRef::<Equal>::new(key))
+                    Bound::Excluded(OrderedKey::new(*key))
                 });
                 let mut pending = Vec::new();
                 let mut reached = None;
-                for entry in set.range::<KeyRef<Equal>, _>((lower, Bound::Unbounded)) {
-                    if let Some(new) = replacement(entry.obj().term())? {
+                for (found, entry) in set.range((lower, Bound::Unbounded)) {
+                    if let Some(new) = replacement(entry.term())? {
                         pending.push(OrderedEntry::from_owned(new, self.opts.keypos));
                     }
                     *budget -= 1;
                     if *budget == 0 {
-                        reached = Some(OwnedTerm::new(entry.key()));
+                        reached = Some(OwnedTerm::new(found.term()));
                         break;
                     }
                 }
@@ -2606,8 +2656,8 @@ impl Table {
                             let guard = scan_guard!(self.live(set.read().unwrap_or_else(|e| e.into_inner())), false);
                             *budget -= 1;
                             *key += 1;
-                            if let Some(item) = guard.get(KeyRef::<Equal>::new(&term)) {
-                                if !visit(item.obj()) {
+                            if let Some(item) = guard.get(&OrderedKey::new(term)) {
+                                if !visit(item) {
                                     return Ok(false);
                                 }
                             }
@@ -2626,22 +2676,22 @@ impl Table {
                 let set = scan_guard!(self.live(set.read().unwrap_or_else(|e| e.into_inner())), false);
                 let last = last_key.as_ref().map(OwnedTerm::term);
                 let bound = last.as_ref().map_or(Bound::Unbounded, |key| {
-                    Bound::Excluded(KeyRef::<Equal>::new(key))
+                    Bound::Excluded(OrderedKey::new(*key))
                 });
-                let mut scan = |entry: &OrderedEntry| {
+                let mut scan = |(found, entry): (&OrderedKey, &OwnedTerm)| {
                     *budget -= 1;
-                    if !visit(entry.obj()) || *budget == 0 {
-                        *last_key = Some(OwnedTerm::new(entry.key()));
+                    if !visit(entry) || *budget == 0 {
+                        *last_key = Some(OwnedTerm::new(found.term()));
                         return false;
                     }
                     true
                 };
                 Ok(if reverse {
-                    set.range::<KeyRef<Equal>, _>((Bound::Unbounded, bound))
+                    set.range((Bound::Unbounded, bound))
                         .rev()
                         .all(&mut scan)
                 } else {
-                    set.range::<KeyRef<Equal>, _>((bound, Bound::Unbounded))
+                    set.range((bound, Bound::Unbounded))
                         .all(&mut scan)
                 })
             }
@@ -2961,6 +3011,27 @@ mod tests {
         assert_eq!(got[9], heap::small(103));
         delete_table(&tab, owner)?;
         Ok(())
+    }
+
+    #[test]
+    fn cached_references_follow_renames_but_never_name_an_unnamed_table() -> Result<(), EtsError> {
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
+        let old = crate::atom::atom("ets_cached_old").0;
+        let new = crate::atom::atom("ets_cached_new").0;
+        let mut ids = Heap::new();
+        let hidden = new_table(old, TableOpts::default(), caller)?;
+        let _ = whereis_ref(tid_term(&hidden, &mut ids).0).unwrap();
+        assert!(whereis_ref(old).is_none());
+        let named = new_table(old, TableOpts { named_table: true, ..TableOpts::default() }, caller)?;
+        let id = tid_term(&named, &mut ids).0;
+        assert_eq!(whereis_ref(id).unwrap().tid, named.tid);
+        assert_eq!(whereis_ref(old).unwrap().tid, named.tid);
+        named.rename(caller, new)?;
+        assert!(whereis_ref(old).is_none());
+        assert_eq!(whereis_ref(new).unwrap().tid, named.tid);
+        delete_table(&named, caller)?;
+        assert!(whereis_ref(id).is_none() && whereis_ref(new).is_none());
+        delete_table(&hidden, caller)
     }
 
     #[test]

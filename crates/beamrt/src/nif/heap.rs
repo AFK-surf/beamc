@@ -1031,6 +1031,11 @@ impl OwnedTerm {
         }
     }
 
+    /// The completed tuple and every nonliteral it points to belong to this fragment.
+    pub(crate) fn from_fragment(frag: rt_heap::HeapFrag, root: Eterm) -> Self {
+        Self { backing: OwnedBacking::Frag(frag), root: root.0 }
+    }
+
     /// Wraps an existing heap whose terms include `root` (no copy).
     pub fn from_heap(heap: Heap, root: Term) -> Self {
         OwnedTerm {
@@ -1042,6 +1047,22 @@ impl OwnedTerm {
     #[inline]
     pub fn term(&self) -> Term {
         self.root
+    }
+
+    #[inline]
+    pub(crate) fn small_drop(&self) -> bool {
+        matches!(&self.backing, OwnedBacking::Frag(frag) if frag.small_drop())
+    }
+
+    #[inline]
+    pub(crate) fn clear_small(&mut self) -> bool {
+        if let OwnedBacking::Frag(frag) = &mut self.backing {
+            if frag.clear_small() {
+                self.root = Eterm::NIL.0;
+                return true;
+            }
+        }
+        false
     }
 
     /// Extracts the underlying `HeapFrag` for zero-copy handoff into `Process::attach_frag`.

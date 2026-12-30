@@ -47,6 +47,51 @@ pub(super) fn release_queue<T>(
     done
 }
 
+// One owner can be partway through returning at most one fragment. Keep
+// this off the stack of ordinary ETS calls, including the common case of
+// removing a single small row. No borrowed row survives the hand-off.
+#[derive(Default)]
+pub(super) struct Cleanup(Option<Box<rt_heap::FragmentCleanup>>);
+
+impl Cleanup {
+    pub(super) fn row(&mut self, row: OwnedTerm) {
+        let Ok((fragment, _)) = row.into_frag() else {
+            unreachable!("ETS owns fragments, never NIF arenas")
+        };
+        self.fragment(fragment);
+    }
+
+    fn fragment(&mut self, fragment: rt_heap::HeapFrag) {
+        debug_assert!(self.0.is_none());
+        if !fragment.small_drop() {
+            self.0 = Some(Box::new(rt_heap::FragmentCleanup::new(fragment)));
+        }
+    }
+
+    // A reference or a chunk may have been returned even when bytes is
+    // zero. In particular, never traverse a whole MSO list for one credit.
+    pub(super) fn finish(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if let Some(cleanup) = &mut self.0 {
+            if !cleanup.run(budget, bytes_per_credit) {
+                return false;
+            }
+            self.0 = None;
+        }
+        true
+    }
+
+    pub(super) fn rows(
+        &mut self, budget: &mut usize, bytes_per_credit: usize, mut next: impl FnMut() -> Option<OwnedTerm>,
+    ) -> bool {
+        while self.finish(budget, bytes_per_credit) && *budget != 0 {
+            let Some(row) = next() else { return true };
+            *budget -= 1;
+            self.row(row);
+        }
+        false
+    }
+}
+
 // A growing Vec may move every earlier element in a single turn.
 struct Blocks<T>(LinkedList<VecDeque<T>>);
 type Rows = Blocks<OwnedTerm>;
@@ -95,15 +140,63 @@ impl<T> Blocks<T> {
     }
 }
 
+// The process owns the input until publication. A published update or
+// read instead borrows the data frozen by that very work item. In both
+// cases drop the cursor before giving up ownership of the source.
+#[derive(Default)]
+struct Copying(Option<Box<rt_heap::copy::TermCopy>>);
+
+impl Copying {
+    // One ordinary reduction pays for sixteen visits or copied words,
+    // the same unit as a scheduler copy. Always finish or exhaust the
+    // budget before accepting another source.
+    fn step(&mut self, source: Eterm, mutable_tuple: bool, budget: &mut usize) -> Result<Option<rt_heap::OwnedTerm>, EtsError> {
+        if *budget == 0 {
+            return Ok(None);
+        }
+        if source.is_immed() {
+            *budget -= 1;
+            return Ok(Some(rt_heap::OwnedTerm::immediate(source)));
+        }
+        let cursor = self.0.get_or_insert_with(|| {
+            // SAFETY: process arguments are rooted and GC is suppressed
+            // while the BIF is trapped. A work item keeps table storage
+            // fixed and owns every other fragment used as a source.
+            Box::new(unsafe { rt_heap::copy::TermCopy::new(source, mutable_tuple) })
+        });
+        let initial = *budget * 16;
+        let mut left = initial;
+        let result = cursor.step(&mut left);
+        *budget -= (initial - left).div_ceil(16).max(1);
+        match result {
+            rt_heap::copy::CopyStep::Ready => Ok(Some(self.0.take().unwrap().finish())),
+            rt_heap::copy::CopyStep::Pending => Ok(None),
+            rt_heap::copy::CopyStep::Refused => Err(EtsError::SystemLimit),
+        }
+    }
+
+    fn abort(&mut self, budget: &mut usize, unit: usize) -> bool {
+        if let Some(cursor) = &mut self.0 {
+            if !cursor.abort_step(budget, unit) {
+                return false;
+            }
+            self.0 = None;
+        }
+        true
+    }
+}
+
 pub(crate) struct Batch {
+    copying: Copying,
+    args: [Option<Eterm>; 2],
     tail: Eterm,
     minimum: usize,
     rows: Rows,
-    invalid: bool,
+    error: Option<EtsError>,
     ticket: Option<Ticket>,
-    counter: Option<Box<Counter>>,
-    reserve: Option<u64>,
+    update: Option<Box<Update>>,
     group: Option<Box<Group>>,
+    cleanup: Cleanup,
 }
 
 struct Ticket {
@@ -113,19 +206,18 @@ struct Ticket {
 
 #[derive(Default)]
 struct Completion {
-    done: OnceLock<bool>,
-    values: Mutex<Option<(Eterm, rt_heap::HeapFrag)>>,
+    done: OnceLock<Result<bool, EtsError>>,
     reply: Mutex<Option<Box<Reply>>>,
 }
 
 impl Batch {
     pub(crate) fn new(tail: Eterm) -> Self {
-        Self { tail, minimum: usize::MAX, rows: Rows::default(), invalid: false, ticket: None, counter: None, reserve: None, group: None }
+        Self { copying: Copying::default(), args: [None; 2], tail, minimum: usize::MAX, rows: Rows::default(), error: None, ticket: None, update: None, group: None, cleanup: Cleanup::default() }
     }
 
     pub(crate) fn group(tid: u64, arg: Eterm, op: GroupOp) -> Self {
-        let group = Group { tid, arg: OwnedTerm::new(arg.0), op, reply: Reply::default(), frozen: None, walk: None };
-        Self { group: Some(Box::new(group)), ..Self::new(Eterm::NIL) }
+        let group = Group { tid, arg: None, op, reply: Reply::default(), frozen: None, walk: None, selected: None };
+        Self { group: Some(Box::new(group)), args: [Some(arg), None], ..Self::new(Eterm::NIL) }
     }
 
     pub(crate) fn deliver(&self, p: &mut crate::process::Process, budget: &mut usize) -> Option<Option<Eterm>> {
@@ -136,20 +228,102 @@ impl Batch {
     }
 
     pub(crate) fn counters(tail: Eterm, key: Eterm, default: Option<Eterm>) -> Self {
-        Self { counter: Some(Box::new(Counter::new(key, default))), ..Self::new(tail) }
+        let single = !tail.is_cons() && !tail.is_nil();
+        let mut update = Update::new(UpdateKind::Counter { single });
+        let mut batch = Self::new(if single { Eterm::NIL } else { tail });
+        if single {
+            if let Some(incr) = heap::int_value(tail.0) {
+                update.ops.push(Change::Increment(incr));
+            } else {
+                batch.error = (!update.push(tail)).then_some(EtsError::Badarg);
+            }
+        }
+        batch.args = [Some(key), default];
+        batch.update = Some(Box::new(update));
+        batch
     }
 
-    pub(crate) fn reserve(key: Eterm) -> Self {
-        Self { reserve: Some(key_hash(key.0)), ..Self::new(Eterm::NIL) }
+    pub(crate) fn elements(key: Eterm, default: Option<Eterm>, valid: bool) -> Self {
+        let update = Update::new(UpdateKind::Fields { valid });
+        Self { update: Some(Box::new(update)), args: [Some(key), default], ..Self::new(Eterm::NIL) }
     }
 
-    pub(crate) fn values(self) -> (Eterm, rt_heap::HeapFrag) {
-        let answer = self.ticket.unwrap().answer;
-        let mut values = answer.values.lock().unwrap_or_else(|e| e.into_inner());
-        values.take().expect("completed counter list")
+    pub(crate) fn field(&mut self, pos: usize, value: Term, budget: &mut usize) -> Result<bool, EtsError> {
+        let Some(item) = self.copying.step(Eterm(value), false, budget)? else { return Ok(false) };
+        let update = self.update.as_mut().unwrap();
+        update.input.absorb(item.frag);
+        update.ops.push(Change::Set(pos, item.term.0));
+        Ok(true)
     }
 
-    fn finish(&mut self, budget: &mut usize, bytes_per_credit: usize) -> Option<bool> {
+    fn prepare(&mut self, budget: &mut usize) -> Result<bool, EtsError> {
+        for (i, slot) in self.args.iter_mut().enumerate() {
+            let Some(arg) = *slot else { continue };
+            // The two fixed arguments are part of admission. Immediate
+            // words need neither a copy cursor nor their own turn.
+            let item = if arg.is_immed() {
+                rt_heap::OwnedTerm::immediate(arg)
+            } else {
+                let Some(item) = self.copying.step(arg, false, budget)? else { return Ok(false) };
+                item
+            };
+            *slot = None;
+            let owned = OwnedTerm::from_fragment(item.frag, item.term);
+            if let Some(group) = &mut self.group {
+                group.arg = Some(owned);
+            } else {
+                let update = self.update.as_mut().unwrap();
+                if i == 0 {
+                    update.key = Some(owned);
+                } else {
+                    update.default = Some(owned);
+                }
+            }
+        }
+        while *budget > 0 && !self.tail.is_nil() {
+            if let Some(update) = &mut self.update {
+                if !self.tail.is_cons() || !update.push(self.tail.head()) {
+                    return Err(EtsError::Badarg);
+                }
+                self.tail = self.tail.tail();
+                *budget -= 1;
+                continue;
+            }
+            let row = if self.tail.is_cons() {
+                self.tail.head()
+            } else if self.rows.first().is_none() && self.tail.is_tuple() {
+                // One tuple whose insertion would grow a large shard.
+                self.tail
+            } else {
+                return Err(EtsError::Badarg);
+            };
+            if !row.is_tuple() {
+                return Err(EtsError::Badarg);
+            }
+            self.minimum = self.minimum.min(row.tuple_elems().len());
+            let owned = if immediate_row(row.0) {
+                *budget -= 1;
+                OwnedTerm::copy_row(row.0)
+            } else {
+                let Some(item) = self.copying.step(row, true, budget)? else { return Ok(false) };
+                OwnedTerm::from_fragment(item.frag, item.term)
+            };
+            self.rows.push(owned);
+            self.tail = if self.tail.is_cons() { self.tail.tail() } else { Eterm::NIL };
+            if crate::scope::current().is_ending() {
+                return Ok(false);
+            }
+        }
+        Ok(*budget != 0 && !crate::scope::current().is_ending())
+    }
+
+    pub(crate) fn updated(&self) -> bool {
+        let answer = &self.ticket.as_ref().unwrap().answer;
+        let reply = answer.reply.lock().unwrap_or_else(|e| e.into_inner());
+        reply.as_ref().unwrap().result == Some(Eterm::TRUE)
+    }
+
+    fn finish(&mut self, budget: &mut usize, bytes_per_credit: usize) -> Option<Result<bool, EtsError>> {
         let ticket = self.ticket.as_ref()?;
         if ticket.answer.done.get().is_none() {
             ticket.table.help_with(budget, bytes_per_credit);
@@ -161,78 +335,50 @@ impl Batch {
     // any slice: the table itself owns the updated cursor and all rows.
     pub(crate) fn exit(&mut self, budget: &mut usize) -> bool {
         if self.ticket.is_some() {
-            if crate::scope::current().is_ending() {
-                return true;
+            let unit = crate::scheduler::EXIT_BYTES_PER_WORK;
+            if !crate::scope::current().is_ending() && self.finish(budget, unit).is_none() {
+                return false;
             }
-            if self.finish(budget, crate::scheduler::EXIT_BYTES_PER_WORK).is_none() {
+            if !self.cleanup.finish(budget, unit) {
                 return false;
             }
             let answer = &self.ticket.as_ref().unwrap().answer;
             let mut reply = answer.reply.lock().unwrap_or_else(|e| e.into_inner());
-            reply.as_mut().is_none_or(|r| r.consume(budget, drop))
+            reply.as_mut().is_none_or(|r| r.discard(&mut self.cleanup, budget, unit))
         } else {
-            self.discard(budget)
+            self.discard(budget, crate::scheduler::EXIT_BYTES_PER_WORK)
         }
     }
 
-    fn discard(&mut self, budget: &mut usize) -> bool {
-        self.rows.drain(budget) && self.counter.as_mut().is_none_or(|c| c.ops.drain(budget))
+    fn discard(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        self.copying.abort(budget, bytes_per_credit)
+            && self.cleanup.rows(budget, bytes_per_credit, || self.rows.pop())
+            && self.group.as_mut().is_none_or(|g| g.discard(&mut self.cleanup, budget, bytes_per_credit))
+            && self.update.as_mut().is_none_or(|c| c.discard(&mut self.cleanup, budget, bytes_per_credit))
     }
 
     pub(crate) fn step(
         &mut self, id: Term, caller: Term, only_new: bool, budget: &mut usize,
     ) -> Result<Option<bool>, EtsError> {
         if self.ticket.is_some() {
-            return Ok(self.finish(budget, BYTES_PER_RED));
+            return self.finish(budget, BYTES_PER_RED).transpose();
         }
-        while !self.invalid && *budget > 0 && !self.tail.is_nil() {
-            if let Some(counter) = &mut self.counter {
-                if !self.tail.is_cons() || !counter.push(self.tail.head()) {
-                    self.invalid = true;
-                    break;
-                }
-                self.tail = self.tail.tail();
-                *budget -= 1;
-                continue;
-            }
-            let row = if self.tail.is_cons() {
-                let row = self.tail.head();
-                self.tail = self.tail.tail();
-                row
-            } else if self.rows.first().is_none() && self.tail.is_tuple() {
-                // One tuple whose insertion would grow a large shard.
-                core::mem::replace(&mut self.tail, Eterm::NIL)
-            } else {
-                self.invalid = true;
-                break;
-            };
-            if !row.is_tuple() {
-                self.invalid = true;
-                break;
-            }
-            self.minimum = self.minimum.min(row.tuple_elems().len());
-            let owned = OwnedTerm::copy_row(row.0);
-            *budget = budget.saturating_sub(1 + owned.heap_words() / 16);
-            if crate::scope::current().is_ending() {
-                return Ok(None);
-            }
-            self.rows.push(owned);
-        }
-        if *budget == 0 || crate::scope::current().is_ending() {
-            return Ok(None);
-        }
-        if !self.invalid {
-            match self.publish(id, caller, only_new, budget) {
-                Ok(()) => return Ok(self.finish(budget, BYTES_PER_RED)),
-                // Do not carry a group chosen on an old table across
-                // name reuse. Retry at the BIF gate after helping.
-                Err(EtsError::Busy) if self.group.is_some() => return Err(EtsError::Busy),
-                Err(EtsError::Busy) => return Ok(None),
-                Err(_) => self.invalid = true,
+        if self.error.is_none() {
+            match self.prepare(budget) {
+                Ok(false) => return Ok(None),
+                Err(error) => self.error = Some(error),
+                Ok(true) => match self.publish(id, caller, only_new, budget) {
+                    Ok(()) => return self.finish(budget, BYTES_PER_RED).transpose(),
+                    // A group chosen before name reuse must be selected
+                    // again by the BIF after the private copy is gone.
+                    Err(EtsError::Busy) if self.group.is_none() => return Ok(None),
+                    Err(EtsError::Busy) => self.error = Some(EtsError::Busy),
+                    Err(_) => self.error = Some(EtsError::Badarg),
+                },
             }
         }
-        if self.discard(budget) {
-            Err(EtsError::Badarg)
+        if self.discard(budget, BYTES_PER_RED) {
+            Err(self.error.unwrap())
         } else {
             Ok(None)
         }
@@ -250,9 +396,9 @@ impl Batch {
                 return Err(EtsError::Busy);
             }
             table.check(caller, self.group.as_ref().is_none_or(|g| matches!(g.op, GroupOp::Delete)))?;
-            if self.minimum < table.opts.keypos || self.counter.as_ref().is_some_and(|counter|
+            if self.minimum < table.opts.keypos || self.update.as_ref().is_some_and(|update|
                 !matches!(table.opts.ty, TableType::Set | TableType::OrderedSet)
-                    || counter.default.as_ref().is_some_and(|d| !is_object(d.term(), table.opts.keypos))
+                    || update.default.as_ref().is_some_and(|d| !is_object(d.term(), table.opts.keypos))
             ) {
                 return Err(EtsError::Badarg);
             }
@@ -262,11 +408,11 @@ impl Batch {
             *table.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(Work {
                 answer,
                 rows: core::mem::take(&mut self.rows),
-                reserve: self.reserve,
-                counter: self.counter.take(),
+                update: self.update.take(),
                 group: self.group.take(),
+                cleanup: Cleanup::default(),
                 checking: only_new.then(Checking::default),
-                conflict: false,
+                result: Ok(true),
                 rebuild: None,
                 moving: None,
                 bag: (table.opts.ty == TableType::Bag).then(|| Bag { single, ..Bag::default() }),
@@ -353,7 +499,7 @@ impl Table {
             let complete = work.step(self, &mut left, bytes_per_credit);
             *budget -= slice - left;
             if complete {
-                let _ = work.answer.done.set(!work.conflict);
+                let _ = work.answer.done.set(work.result);
                 *pending = None;
                 // Scope teardown can already have removed the table.
                 let _ = self.state.compare_exchange(BUSY, LIVE, AO::Release, AO::Relaxed);
@@ -385,44 +531,50 @@ pub(super) struct Work {
     answer: Arc<Completion>,
     rows: Rows,
     checking: Option<Checking>,
-    reserve: Option<u64>,
-    counter: Option<Box<Counter>>,
-    conflict: bool,
+    update: Option<Box<Update>>,
+    result: Result<bool, EtsError>,
     rebuild: Option<(usize, hashed::Rebuild)>,
     moving: Option<VecDeque<OwnedTerm>>,
     bag: Option<Bag>,
     group: Option<Box<Group>>,
+    cleanup: Cleanup,
 }
 
 impl Work {
     pub(super) fn discard(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
-        if !drain_moving(&mut self.moving, budget, bytes_per_credit)
-            || self.group.as_mut().is_some_and(|g| !g.discard(budget, bytes_per_credit))
+        if !self.cleanup.finish(budget, bytes_per_credit)
+            || !drain_moving(&mut self.moving, &mut self.cleanup, budget, bytes_per_credit)
+            || self.group.as_mut().is_some_and(|g| !g.discard(&mut self.cleanup, budget, bytes_per_credit))
         {
             return false;
         }
-        self.rows.drain(budget)
-            && self.counter.as_mut().is_none_or(|c| c.ops.drain(budget))
-            && self.checking.as_mut().is_none_or(|check| check.done.drain(budget))
+        self.cleanup.rows(budget, bytes_per_credit, || self.rows.pop())
+            && self.update.as_mut().is_none_or(|c| c.discard(&mut self.cleanup, budget, bytes_per_credit))
+            && self.checking.as_mut().is_none_or(|check| self.cleanup.rows(budget, bytes_per_credit, || check.done.pop()))
             && self.bag.as_mut().is_none_or(|bag| bag.drain(budget))
-            && self.rebuild.as_mut().is_none_or(|(_, rebuild)| rebuild.discard(budget, bytes_per_credit))
+            && self.rebuild.as_mut().is_none_or(|(_, rebuild)| rebuild.discard(&mut self.cleanup, budget, bytes_per_credit))
     }
 
     fn step(&mut self, table: &Table, budget: &mut usize, bytes_per_credit: usize) -> bool {
         let keypos = table.opts.keypos;
         while *budget != 0 {
-            if self.conflict {
+            if !self.cleanup.finish(budget, bytes_per_credit) || *budget == 0 {
+                return false;
+            }
+            if self.result != Ok(true) {
                 return self.discard(budget, bytes_per_credit);
             }
             if let Some(group) = &mut self.group {
-                match group.step(table, budget, bytes_per_credit) {
+                match group.step(table, &mut self.cleanup, budget, bytes_per_credit) {
                     Ok(true) => {
                         let reply = Box::new(core::mem::take(&mut group.reply));
                         *self.answer.reply.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply);
-                        return true;
+                        let group = self.group.take().unwrap();
+                        self.cleanup.row(group.arg.unwrap());
+                        return self.cleanup.finish(budget, bytes_per_credit);
                     }
                     Ok(false) => return false,
-                    Err(_) => self.conflict = true,
+                    Err(e) => self.result = Err(e),
                 }
                 continue;
             }
@@ -441,7 +593,7 @@ impl Work {
                     return false;
                 }
                 let mut shard = shards[*index].write().unwrap_or_else(|e| e.into_inner());
-                if !rebuild.step(&mut shard, budget) {
+                if !rebuild.step(&mut shard, budget, Some(&mut self.cleanup)) {
                     return false;
                 }
                 drop(shard);
@@ -451,29 +603,26 @@ impl Work {
                 self.rebuild = None;
                 continue;
             }
-            if let Some(hash) = self.reserve.take() {
-                // A default row in an update can need room too. Finish
-                // maintenance first, then retry the update from the gate.
-                if let Store::Hashed { shards, .. } = &table.store {
-                    let index = shard_of(hash, shards.len());
-                    let mut shard = shards[index].write().unwrap_or_else(|e| e.into_inner());
-                    if shard.defer(1) {
-                        let Some(rebuild) = shard.start_rebuild() else { return false };
-                        self.rebuild = Some((index, rebuild));
+            if let Some(update) = &mut self.update {
+                if update.complete {
+                    if !update.discard(&mut self.cleanup, budget, bytes_per_credit) {
+                        return false;
                     }
+                    self.update = None;
+                    continue;
                 }
-                continue;
-            }
-            if let Some(counter) = &mut self.counter {
-                match counter.step(table, budget) {
-                    Ok(Some(obj)) => {
-                        self.rows.push(obj);
-                        let c = self.counter.take().unwrap();
-                        let list = c.results.finish(Eterm::NIL);
-                        *self.answer.values.lock().unwrap_or_else(|e| e.into_inner()) = Some((list, c.heap));
+                match update.step(table, budget) {
+                    Ok(Some((row, result))) => {
+                        if let Some(row) = row {
+                            self.rows.push(row);
+                        }
+                        update.reply.result = Some(result);
+                        let reply = Box::new(core::mem::take(&mut update.reply));
+                        *self.answer.reply.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply);
+                        update.complete = true;
                     }
                     Ok(None) => return false,
-                    Err(_) => self.conflict = true,
+                    Err(e) => self.result = Err(e),
                 }
                 continue;
             }
@@ -492,14 +641,16 @@ impl Work {
                 Store::Ordered(tree) => {
                     let mut tree = tree.write().unwrap_or_else(|e| e.into_inner());
                     if self.checking.is_some() {
-                        let exists = tree.contains(KeyRef::<Equal>::new(&key));
+                        let exists = tree.contains_key(&OrderedKey::new(key));
                         drop(tree);
                         self.checked(exists);
                         continue;
                     }
                     let old = tree.replace(OrderedEntry::from_owned(self.rows.take_front().unwrap(), keypos));
                     drop(tree);
-                    drop(old);
+                    if let Some(old) = old {
+                        self.cleanup.row(old);
+                    }
                 }
                 Store::Hashed { shards, bag, .. } => {
                     let hash = key_hash(key);
@@ -522,7 +673,7 @@ impl Work {
                                 None => return false,
                                 Some(false) => {
                                     drop(shard);
-                                    self.rows.take_front();
+                                    self.cleanup.row(self.rows.take_front().unwrap());
                                     continue;
                                 }
                                 Some(true) => {}
@@ -533,7 +684,11 @@ impl Work {
                         return false;
                     }
                     let word = obj.term();
-                    let added = shard.put_with(hash, key, word, || self.rows.take_front().unwrap(), *bag, true);
+                    let (added, old) = shard.put_prepared(hash, key, word, || self.rows.take_front().unwrap(), *bag);
+                    drop(shard);
+                    if let Some(old) = old {
+                        self.cleanup.row(old);
+                    }
                     // A bag append can be refused only when the entire
                     // scope is ending. Never compare a discarded object.
                     if *bag && !added {
@@ -550,7 +705,7 @@ impl Work {
 
     fn checked(&mut self, exists: bool) {
         if exists {
-            self.conflict = true;
+            self.result = Ok(false);
             return;
         }
         // Move one linked-list node, preserving its buffer, only when
@@ -598,20 +753,33 @@ pub(crate) enum GroupOp {
     Field(usize),
     Delete,
     Slot(usize),
-    Neighbor { after: bool, lookup: bool },
+    Neighbor { after: bool, reverse: bool, lookup: bool },
 }
 
-// Only the initiating process attaches these fragments. Build from the
-// tail and hand them over in that same order so every cross-fragment
-// reference points at storage which the process already owns.
+// Only the initiating process attaches these fragments. Queue them from
+// tail to head so every cross-fragment reference points at storage
+// which the process already owns.
 #[derive(Default)]
 struct Reply {
+    copying: Copying,
     result: Option<Eterm>,
     fragments: LinkedList<rt_heap::HeapFrag>,
     filled: usize,
 }
 
 impl Reply {
+    fn discard(&mut self, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if !self.copying.abort(budget, bytes_per_credit) {
+            return false;
+        }
+        while cleanup.finish(budget, bytes_per_credit) && *budget > 0 {
+            let Some(fragment) = self.fragments.pop_front() else { return true };
+            *budget -= 1;
+            cleanup.fragment(fragment);
+        }
+        self.fragments.is_empty() && cleanup.finish(budget, bytes_per_credit)
+    }
+
     fn consume(&mut self, budget: &mut usize, mut consume: impl FnMut(rt_heap::HeapFrag)) -> bool {
         while *budget != 0 {
             let Some(fragment) = self.fragments.pop_front() else { break };
@@ -624,11 +792,28 @@ impl Reply {
 
 struct Group {
     tid: u64,
-    arg: OwnedTerm,
+    arg: Option<OwnedTerm>,
     op: GroupOp,
     reply: Reply,
     frozen: Option<Frozen>,
-    walk: Option<ScanCursor>,
+    walk: Option<Walk>,
+    selected: Option<Selected>,
+}
+
+// Only Busy readers have these cursors. Their work mutex protects the
+// storage even after a table has been detached for scope teardown.
+enum Walk {
+    Hashed { shard: usize, slot: usize, object: usize },
+    Ordered { last_key: Option<Term> },
+}
+
+// A scalar, a single row or the key to combine with an assembled list.
+// No comparison or reselection is needed while the term is in flight.
+enum Selected {
+    Scalar(Eterm),
+    Row(Eterm),
+    Key(Eterm),
+    Pair(Eterm, usize),
 }
 
 // The placeholder stays in the index. Neither this shard nor its slots
@@ -644,6 +829,50 @@ struct Frozen {
 }
 
 impl Group {
+    fn selected(&mut self, budget: &mut usize) -> Result<bool, EtsError> {
+        let source = match *self.selected.as_ref().unwrap() {
+            Selected::Scalar(v) | Selected::Row(v) | Selected::Key(v) | Selected::Pair(v, _) => v,
+        };
+        let Some(mut item) = self.reply.copying.step(source, false, budget)? else { return Ok(false) };
+        self.reply.result = Some(match self.selected.take().unwrap() {
+            Selected::Pair(_, pos) => {
+                let key = item.term.tuple_elems()[pos];
+                let list = rt_heap::make_cons(&mut item.frag, item.term, Eterm::NIL);
+                rt_heap::make_tuple(&mut item.frag, &[key, list])
+            }
+            Selected::Scalar(_) => item.term,
+            Selected::Row(_) => rt_heap::make_cons(&mut item.frag, item.term, Eterm::NIL),
+            Selected::Key(_) => rt_heap::make_tuple(&mut item.frag, &[item.term, self.reply.result.unwrap()]),
+        });
+        self.reply.fragments.push_back(item.frag);
+        Ok(true)
+    }
+
+    fn single(&mut self, table: &Table, key: Term, budget: &mut usize) -> Result<bool, EtsError> {
+        let row = match &table.store {
+            Store::Hashed { shards, .. } => {
+                let h = key_hash(key);
+                let guard = shards[shard_of(h, shards.len())].read().unwrap_or_else(|e| e.into_inner());
+                guard.get(h, key).map(|objs| objs.as_slice()[0].term())
+            }
+            Store::Ordered(tree) => tree.read().unwrap_or_else(|e| e.into_inner())
+                .get(&OrderedKey::new(key)).map(OwnedTerm::term),
+        };
+        let Some(row) = row else {
+            *budget -= 1;
+            if matches!(self.op, GroupOp::Lookup) {
+                self.reply.result = Some(Eterm::NIL);
+            }
+            return Ok(true);
+        };
+        self.selected = Some(match self.op {
+            GroupOp::Lookup => Selected::Row(Eterm(row)),
+            GroupOp::Field(i) => Selected::Scalar(*Eterm(row).tuple_elems().get(i).ok_or(EtsError::Badarg)?),
+            _ => unreachable!(),
+        });
+        self.selected(budget)
+    }
+
     fn walk(&mut self, table: &Table, budget: &mut usize) -> Result<bool, EtsError> {
         let end = || crate::atom::atom("$end_of_table");
         if self.walk.is_none() {
@@ -651,12 +880,12 @@ impl Group {
             self.walk = Some(match (&table.store, self.op) {
                 (Store::Hashed { shards, .. }, GroupOp::Slot(shard)) => {
                     let s = shards[shard].read().unwrap_or_else(|e| e.into_inner());
-                    ScanCursor::Hashed { shard, slot: s.slot_count(), object: 0 }
+                    Walk::Hashed { shard, slot: s.slot_count(), object: 0 }
                 }
-                (Store::Ordered(_), GroupOp::Slot(_)) => ScanCursor::Ordered { last_key: None },
+                (Store::Ordered(_), GroupOp::Slot(_) | GroupOp::Neighbor { .. }) => Walk::Ordered { last_key: None },
                 (Store::Hashed { shards, .. }, GroupOp::Neighbor { after, .. }) => {
                     let (shard, slot) = if after {
-                        let key = self.arg.term();
+                        let key = self.arg.as_ref().unwrap().term();
                         let hash = key_hash(key);
                         let i = shard_of(hash, shards.len());
                         let s = shards[i].read().unwrap_or_else(|e| e.into_inner());
@@ -664,13 +893,13 @@ impl Group {
                     } else {
                         (0, 0)
                     };
-                    ScanCursor::Hashed { shard, slot, object: 0 }
+                    Walk::Hashed { shard, slot, object: 0 }
                 }
                 _ => unreachable!(),
             });
         }
         match (&table.store, self.walk.as_mut().unwrap(), &mut self.op) {
-            (Store::Hashed { shards, .. }, ScanCursor::Hashed { shard, slot, object }, GroupOp::Slot(_)) => {
+            (Store::Hashed { shards, .. }, Walk::Hashed { shard, slot, object }, GroupOp::Slot(_)) => {
                 // Walk backwards so prepending preserves both slot order
                 // and insertion order within a bag. Charge dead slots too.
                 let s = shards[*shard].read().unwrap_or_else(|e| e.into_inner());
@@ -686,7 +915,7 @@ impl Group {
                 }
                 Ok(*slot == 0 && *object == 0)
             }
-            (Store::Hashed { shards, .. }, ScanCursor::Hashed { shard, slot, object }, GroupOp::Neighbor { lookup, .. }) => {
+            (Store::Hashed { shards, .. }, Walk::Hashed { shard, slot, object }, GroupOp::Neighbor { lookup, .. }) => {
                 while *shard < shards.len() {
                     let s = shards[*shard].read().unwrap_or_else(|e| e.into_inner());
                     let rows = match s.seek(slot, budget) {
@@ -706,23 +935,16 @@ impl Group {
                         if !self.reply.read(rows, object, None, budget)? {
                             return Ok(false);
                         }
-                    } else {
-                        *budget -= 1;
                     }
-                    let mut heap = rt_heap::HeapFrag::new();
-                    let key = rt_heap::copy_term(Eterm(table.key_of(rows[0].term())?), &mut heap);
-                    self.reply.result = Some(if *lookup {
-                        rt_heap::make_tuple(&mut heap, &[key, self.reply.result.unwrap()])
-                    } else {
-                        key
-                    });
-                    self.reply.fragments.push_back(heap);
-                    return Ok(true);
+                    let key = Eterm(table.key_of(rows[0].term())?);
+                    self.selected = Some(if *lookup { Selected::Key(key) } else { Selected::Scalar(key) });
+                    drop(s);
+                    return self.selected(budget);
                 }
                 self.reply.result = Some(end());
                 Ok(true)
             }
-            (Store::Ordered(tree), ScanCursor::Ordered { last_key }, GroupOp::Slot(left)) => {
+            (Store::Ordered(tree), Walk::Ordered { last_key }, GroupOp::Slot(left)) => {
                 let tree = tree.read().unwrap_or_else(|e| e.into_inner());
                 if last_key.is_none() && *left >= tree.len() {
                     if *left > tree.len() {
@@ -731,35 +953,93 @@ impl Group {
                     self.reply.result = Some(end());
                     return Ok(true);
                 }
-                let from = last_key.as_ref().map(OwnedTerm::term);
-                let bound = from.as_ref().map_or(Bound::Unbounded, |key| Bound::Excluded(KeyRef::new(key)));
-                let mut entries = tree.range::<KeyRef<Equal>, _>((bound, Bound::Unbounded));
+                let bound = last_key.as_ref().map_or(Bound::Unbounded, |key| Bound::Excluded(OrderedKey::new(*key)));
+                let mut entries = tree.range((bound, Bound::Unbounded));
                 let count = (*left + 1).min(*budget);
                 *budget -= count;
                 crate::scope::pass_wide(count);
-                let entry = entries.nth(count - 1).unwrap();
+                let (found, entry) = entries.nth(count - 1).unwrap();
                 if *left >= count {
                     *left -= count;
-                    *last_key = Some(OwnedTerm::new(entry.key()));
+                    *last_key = Some(found.term());
                     return Ok(false);
                 }
-                let mut heap = rt_heap::HeapFrag::new();
-                self.reply.result = Some(copy_objects(core::slice::from_ref(entry.obj()), &mut heap));
-                self.reply.fragments.push_back(heap);
-                Ok(true)
+                self.selected = Some(Selected::Row(Eterm(entry.term())));
+                drop(tree);
+                self.selected(budget)
+            }
+            (Store::Ordered(tree), Walk::Ordered { .. }, GroupOp::Neighbor { after, reverse, lookup }) => {
+                let tree = tree.read().unwrap_or_else(|e| e.into_inner());
+                let key = self.arg.as_ref().unwrap().term();
+                let found = tree.neighbor(after.then_some(key), *reverse)?;
+                let Some((key, row)) = found else {
+                    self.reply.result = Some(end());
+                    return Ok(true);
+                };
+                // Both results come from the same row. There is no
+                // second copy of the key, even for first_lookup.
+                self.selected = Some(if *lookup {
+                    Selected::Pair(Eterm(row.term()), table.opts.keypos - 1)
+                } else {
+                    Selected::Scalar(Eterm(key.term()))
+                });
+                drop(tree);
+                self.selected(budget)
             }
             _ => unreachable!(),
         }
     }
 
-    fn step(&mut self, table: &Table, budget: &mut usize, bytes_per_credit: usize) -> Result<bool, EtsError> {
+    fn step(&mut self, table: &Table, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> Result<bool, EtsError> {
+        if self.selected.is_some() {
+            return self.selected(budget);
+        }
         if matches!(self.op, GroupOp::Neighbor { .. } | GroupOp::Slot(_)) {
             return self.walk(table, budget);
         }
-        let Store::Hashed { shards, bag: true, .. } = &table.store else { unreachable!() };
         let key = match self.op {
-            GroupOp::Delete => table.key_of(self.arg.term())?,
-            _ => self.arg.term(),
+            GroupOp::Delete => table.key_of(self.arg.as_ref().unwrap().term())?,
+            _ => self.arg.as_ref().unwrap().term(),
+        };
+        if matches!(self.op, GroupOp::Delete) && !matches!(table.store, Store::Hashed { bag: true, .. }) {
+            // The only effect happens before retiring the detached row.
+            // Keep the answer even if returning its pages takes more turns.
+            if self.reply.result.is_none() {
+                *budget -= 1;
+                self.reply.result = Some(Eterm::TRUE);
+                let row = match &table.store {
+                    Store::Ordered(tree) => {
+                        let mut tree = tree.write().unwrap_or_else(|e| e.into_inner());
+                        let at = &OrderedKey::new(key);
+                        if tree.get(at).is_some_and(|e| heap::eq_exact(e.term(), self.arg.as_ref().unwrap().term())) {
+                            tree.take(key).map(|obj| {
+                                let Objs::One(row, _) = obj else { unreachable!() };
+                                row
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    Store::Hashed { shards, .. } => {
+                        let hash = key_hash(key);
+                        let mut shard = shards[shard_of(hash, shards.len())].write().unwrap_or_else(|e| e.into_inner());
+                        if shard.get(hash, key).is_some_and(|v| heap::eq_exact(v.as_slice()[0].term(), self.arg.as_ref().unwrap().term())) {
+                            let Some(Objs::One(row, _)) = shard.remove(hash, key) else { unreachable!() };
+                            table.size.add(-1);
+                            Some(row)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(row) = row {
+                    cleanup.row(row);
+                }
+            }
+            return Ok(cleanup.finish(budget, bytes_per_credit));
+        }
+        let Store::Hashed { shards, bag: true, .. } = &table.store else {
+            return self.single(table, key, budget);
         };
         if self.frozen.is_none() {
             let hash = key_hash(key);
@@ -785,7 +1065,7 @@ impl Group {
         }
         let group = self.frozen.as_mut().unwrap();
         let result = match self.op {
-            GroupOp::Delete => Ok(group.filter(self.arg.term(), table, budget, bytes_per_credit)),
+            GroupOp::Delete => Ok(group.filter(self.arg.as_ref().unwrap().term(), table, cleanup, budget, bytes_per_credit)),
             GroupOp::Lookup => self.reply.read(&group.rows, &mut group.cursor, None, budget),
             GroupOp::Field(i) => self.reply.read(&group.rows, &mut group.cursor, Some(i), budget),
             _ => unreachable!(),
@@ -799,15 +1079,21 @@ impl Group {
         result
     }
 
-    fn discard(&mut self, budget: &mut usize, bytes_per_credit: usize) -> bool {
+    fn discard(&mut self, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if !self.reply.copying.abort(budget, bytes_per_credit) {
+            return false;
+        }
         if let Some(group) = &mut self.frozen {
-            if !hashed::drain_rows(&mut group.rows, budget, bytes_per_credit)
-                || !drain_moving(&mut group.old, budget, bytes_per_credit)
+            if !hashed::drain_rows(&mut group.rows, cleanup, budget, bytes_per_credit)
+                || !drain_moving(&mut group.old, cleanup, budget, bytes_per_credit)
             {
                 return false;
             }
         }
-        self.reply.consume(budget, drop)
+        if let Some(arg) = self.arg.take() {
+            cleanup.row(arg);
+        }
+        self.reply.discard(cleanup, budget, bytes_per_credit)
     }
 }
 
@@ -816,25 +1102,31 @@ impl Reply {
         &mut self, rows: &[OwnedTerm], cursor: &mut usize, field: Option<usize>, budget: &mut usize,
     ) -> Result<bool, EtsError> {
         while *cursor != 0 && *budget != 0 {
+            let row = &rows[*cursor - 1];
+            let source = match field {
+                None => row.term(),
+                Some(index) => row.tuple_elem(index).ok_or(EtsError::Badarg)?,
+            };
+            let copied = if row.small_drop() {
+                *budget -= 1;
+                None
+            } else {
+                let Some(item) = self.copying.step(Eterm(source), false, budget)? else { return Ok(false) };
+                Some(item)
+            };
             if self.filled == 0 {
                 self.fragments.push_back(rt_heap::HeapFrag::new());
             }
             let fragment = self.fragments.back_mut().unwrap();
-            let mut list = self.result.unwrap();
-            let count = (*cursor).min(BLOCK - self.filled).min(*budget);
-            for _ in 0..count {
-                *cursor -= 1;
-                *budget -= 1;
-                let row = &rows[*cursor];
-                let item = match field {
-                    None => row.term(),
-                    Some(index) => row.tuple_elem(index).ok_or(EtsError::Badarg)?,
-                };
-                let value = rt_heap::copy_term(Eterm(item), fragment);
-                list = rt_heap::make_cons(fragment, value, list);
-            }
-            self.filled = (self.filled + count) % BLOCK;
-            self.result = Some(list);
+            let value = if let Some(item) = copied {
+                fragment.absorb(item.frag);
+                item.term
+            } else {
+                rt_heap::copy_term(Eterm(source), fragment)
+            };
+            self.result = Some(rt_heap::make_cons(fragment, value, self.result.unwrap()));
+            self.filled = (self.filled + 1) % BLOCK;
+            *cursor -= 1;
         }
         Ok(*cursor == 0)
     }
@@ -844,7 +1136,7 @@ impl Frozen {
     // A stable partition, with the rejects in the suffix. No memmove
     // of the remaining rows on each match. Compact a sparse buffer in
     // slices just as for a growing bag, and return the old pages separately.
-    fn filter(&mut self, obj: Term, table: &Table, budget: &mut usize, bytes_per_credit: usize) -> bool {
+    fn filter(&mut self, obj: Term, table: &Table, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> bool {
         while self.cursor < self.rows.len() && *budget != 0 {
             *budget -= 1;
             if !heap::eq_exact(self.rows[self.cursor].term(), obj) {
@@ -860,7 +1152,12 @@ impl Frozen {
         }
         while self.rows.len() > self.kept && *budget != 0 {
             *budget -= 1;
-            self.words -= row_words(&self.rows.pop().unwrap());
+            let row = self.rows.pop().unwrap();
+            self.words -= row_words(&row);
+            cleanup.row(row);
+            if !cleanup.finish(budget, bytes_per_credit) {
+                return false;
+            }
         }
         if self.rows.len() > self.kept {
             return false;
@@ -882,86 +1179,203 @@ impl Frozen {
     }
 }
 
-fn drain_moving(old: &mut Option<VecDeque<OwnedTerm>>, budget: &mut usize, bytes_per_credit: usize) -> bool {
+fn drain_moving(old: &mut Option<VecDeque<OwnedTerm>>, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> bool {
     let Some(old) = old else { return true };
-    let n = (*budget).min(old.len());
-    *budget -= n;
-    drop(old.drain(..n));
-    old.is_empty() && release_queue(old, budget, bytes_per_credit)
+    cleanup.rows(budget, bytes_per_credit, || old.pop_front()) && release_queue(old, budget, bytes_per_credit)
 }
 
-struct Counter {
-    key: OwnedTerm,
+// Inputs of a published update must outlive the initiating process.
+// Element values belong to the private fragment. Counter operands have
+// been decoded to integers before publication.
+enum Change {
+    Set(usize, Term),
+    Count(CounterOp),
+    Increment(i128),
+}
+
+#[derive(Clone, Copy)]
+enum UpdateKind {
+    Fields { valid: bool },
+    Counter { single: bool },
+}
+
+struct Update {
+    kind: UpdateKind,
+    key: Option<OwnedTerm>,
     default: Option<OwnedTerm>,
-    ops: Blocks<CounterOp>,
+    ops: Blocks<Change>,
     fields: Vec<Term>,
-    heap: rt_heap::HeapFrag,
+    arity: usize,
+    input: rt_heap::HeapFrag,
+    output: rt_heap::HeapFrag,
+    builder: Option<rt_heap::TupleBuilder>,
+    nested: bool,
+    source: Option<Eterm>,
+    copying: Copying,
+    reply: Reply,
     results: rt_heap::ListBuilder,
+    complete: bool,
 }
 
-impl Counter {
-    fn new(key: Eterm, default: Option<Eterm>) -> Self {
+impl Update {
+    fn new(kind: UpdateKind) -> Self {
         Self {
-            key: OwnedTerm::new(key.0),
-            default: default.map(|d| OwnedTerm::new(d.0)),
-            ops: Blocks::default(),
-            fields: Vec::new(),
-            heap: rt_heap::HeapFrag::new(),
-            results: rt_heap::ListBuilder::new(),
+            kind, key: None, default: None,
+            ops: Blocks::default(), fields: Vec::new(), arity: 0,
+            input: rt_heap::HeapFrag::new(), output: rt_heap::HeapFrag::new(), builder: None,
+            nested: false, source: None, copying: Copying::default(),
+            reply: Reply::default(), results: rt_heap::ListBuilder::new(), complete: false,
         }
+    }
+
+    fn discard(&mut self, cleanup: &mut Cleanup, budget: &mut usize, bytes_per_credit: usize) -> bool {
+        if !self.copying.abort(budget, bytes_per_credit) {
+            return false;
+        }
+        self.fields.clear();
+        if !self.ops.drain(budget) || !release(&mut self.fields, budget, bytes_per_credit)
+            || !cleanup.rows(budget, bytes_per_credit, || self.key.take().or_else(|| self.default.take()))
+        {
+            return false;
+        }
+        for heap in [&mut self.input, &mut self.output] {
+            cleanup.fragment(core::mem::take(heap));
+            if !cleanup.finish(budget, bytes_per_credit) {
+                return false;
+            }
+        }
+        self.reply.discard(cleanup, budget, bytes_per_credit)
     }
 
     fn push(&mut self, term: Eterm) -> bool {
         let Ok(op) = counter_tuple(term.0) else { return false };
-        self.ops.push(op);
+        self.ops.push(Change::Count(op));
         true
     }
 
-    // The table is frozen. Untouched fields refer to that row or to
-    // our own default. Only the private vector and integer list change;
-    // a bad instruction even at the very end leaves the row untouched.
-    fn start(&mut self, table: &Table) -> Result<(), EtsError> {
-        let key = self.key.term();
-        let fields = |row: &OwnedTerm| Eterm(row.term()).tuple_elems().iter().map(|t| t.0).collect();
+    // Resolve only a word under the read guard. The work mutex excludes
+    // other helpers and table teardown. BUSY excludes writes until this
+    // operation has consumed all borrowed fields and installed a new row.
+    fn read(&mut self, table: &Table, budget: &mut usize) -> Result<bool, EtsError> {
+        let key = self.key.as_ref().unwrap().term();
         let current = match &table.store {
             Store::Hashed { shards, .. } => {
                 let hash = key_hash(key);
                 let shard = shards[shard_of(hash, shards.len())].read().unwrap_or_else(|e| e.into_inner());
-                shard.get(hash, key).map(|o| fields(&o.as_slice()[0]))
+                shard.get(hash, key).map(|o| o.as_slice()[0].term())
             }
             Store::Ordered(set) => set.read().unwrap_or_else(|e| e.into_inner())
-                .get(KeyRef::<Equal>::new(&key)).map(|e| fields(e.obj())),
+                .get(&OrderedKey::new(key)).map(OwnedTerm::term),
         };
-        self.fields = if let Some(current) = current {
-            current
-        } else {
-            let mut values: Vec<_> = fields(self.default.as_ref().ok_or(EtsError::Badarg)?);
-            values[table.opts.keypos - 1] = key;
-            values
+        let Some(source) = current.or_else(|| self.default.as_ref().map(OwnedTerm::term)) else {
+            return match self.kind {
+                UpdateKind::Fields { .. } => Ok(false),
+                UpdateKind::Counter { .. } => Err(EtsError::Badarg),
+            };
         };
+        if matches!(self.kind, UpdateKind::Fields { valid: false }) {
+            return Err(EtsError::Badarg);
+        }
+        let row = heap::tuple_elems(source).ok_or(EtsError::Badarg)?;
+        if self.arity == 0 {
+            self.arity = row.len();
+            self.fields.reserve_exact(self.arity);
+        }
+        let start = self.fields.len();
+        let n = (self.arity - start).min(*budget);
+        self.fields.extend_from_slice(&row[start..start + n]);
+        *budget -= n;
+        if self.fields.len() == self.arity && current.is_none() {
+            self.fields[table.opts.keypos - 1] = key;
+        }
+        Ok(true)
+    }
+
+    fn change(&mut self, change: Change, keypos: usize) -> Result<(), EtsError> {
+        let (pos, incr, limit) = match change {
+            Change::Set(pos, value) => {
+                if pos == keypos || pos == 0 {
+                    return Err(EtsError::Badarg);
+                }
+                *self.fields.get_mut(pos - 1).ok_or(EtsError::Badarg)? = value;
+                return Ok(());
+            }
+            Change::Count(op) => op,
+            Change::Increment(incr) => (keypos + 1, incr, None),
+        };
+        if pos == keypos {
+            return Err(EtsError::Badarg);
+        }
+        let field = self.fields.get_mut(pos - 1).ok_or(EtsError::Badarg)?;
+        let old = heap::int_value(*field).ok_or(EtsError::Badarg)?;
+        // ListBuilder links earlier cells to later ones. Attach the
+        // newest block first so every cross-block tail is already live.
+        if self.reply.filled == 0 {
+            self.reply.fragments.push_front(rt_heap::HeapFrag::with_capacity(2 * BLOCK));
+        }
+        let heap = self.reply.fragments.front_mut().unwrap();
+        let new = rt_heap::make_int_i128(heap, counter_step(old, incr, limit)?);
+        *field = new.0;
+        self.results.push(heap, new);
+        self.reply.filled = (self.reply.filled + 1) % BLOCK;
         Ok(())
     }
 
-    fn step(&mut self, table: &Table, budget: &mut usize) -> Result<Option<OwnedTerm>, EtsError> {
-        if self.fields.is_empty() {
-            self.start(table)?;
-        }
-        let keypos = table.opts.keypos;
-        while *budget != 0 {
-            *budget -= 1;
-            let Some((pos, incr, limit)) = self.ops.pop() else {
-                return Ok(Some(OwnedTerm::from_tuple_elems(&self.fields)));
-            };
-            if pos == keypos {
-                return Err(EtsError::Badarg);
+    fn step(&mut self, table: &Table, budget: &mut usize) -> Result<Option<(Option<OwnedTerm>, Eterm)>, EtsError> {
+        if self.arity == 0 || self.fields.len() < self.arity {
+            if !self.read(table, budget)? {
+                return Ok(Some((None, Eterm::FALSE)));
             }
-            let field = self.fields.get_mut(pos - 1).ok_or(EtsError::Badarg)?;
-            let old = heap::int_value(*field).ok_or(EtsError::Badarg)?;
-            let new = rt_heap::make_int_i128(&mut self.heap, counter_step(old, incr, limit)?);
-            *field = new.0;
-            self.results.push(&mut self.heap, new);
+            if *budget == 0 {
+                return Ok(None);
+            }
         }
-        Ok(None)
+        while *budget != 0 {
+            let Some(change) = self.ops.pop() else { break };
+            *budget -= 1;
+            self.change(change, table.opts.keypos)?;
+        }
+        if *budget == 0 {
+            return Ok(None);
+        }
+        // Build a private tuple. If all fields are immediate it already
+        // owns all its data. Otherwise unfold it once, so even a million
+        // nested fields produce just one block to charge and to attach.
+        let root = if let Some(source) = self.source {
+            source
+        } else {
+            let builder = self.builder.get_or_insert_with(|| {
+                self.output = rt_heap::HeapFrag::with_capacity(self.arity + 1);
+                rt_heap::TupleBuilder::new(&mut self.output, self.arity)
+            });
+            let count = builder.remaining().min(*budget);
+            *budget -= count;
+            for &word in &self.fields[builder.filled()..][..count] {
+                let value = Eterm(word);
+                self.nested |= !value.is_immed();
+                builder.push(value);
+            }
+            if builder.remaining() != 0 {
+                return Ok(None);
+            }
+            let source = self.builder.take().unwrap().finish();
+            self.source = Some(source);
+            source
+        };
+        let row = if self.nested {
+            let Some(item) = self.copying.step(root, true, budget)? else { return Ok(None) };
+            OwnedTerm::from_fragment(item.frag, item.term)
+        } else {
+            OwnedTerm::from_fragment(core::mem::take(&mut self.output), root)
+        };
+        let result = match self.kind {
+            UpdateKind::Fields { .. } => Eterm::TRUE,
+            UpdateKind::Counter { single } => {
+                let list = core::mem::take(&mut self.results).finish(Eterm::NIL);
+                if single { list.head() } else { list }
+            }
+        };
+        Ok(Some((Some(row), result)))
     }
 }
 
@@ -1388,6 +1802,307 @@ mod tests {
     }
 
     #[test]
+    fn single_nested_rows_pause_on_input_output_and_replacement() {
+        use crate::bif_ext::{ets_first_lookup, ets_insert, ets_last_lookup, ets_lookup, ets_lookup_element,
+            ets_next_lookup, ets_prev_lookup, ets_slot, ets_update_element};
+        use crate::process::{Entry, Process};
+        let mut f = HeapFrag::new();
+        let key = Eterm::small(9);
+        let values = make_list(&mut f, &vec![Eterm::OK; 4096]);
+        let row = make_tuple(&mut f, &[values, key]);
+        for ty in [TableType::Set, TableType::OrderedSet, TableType::Bag, TableType::DuplicateBag] {
+            let mut p = Process::new(9_700_058, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
+            let tab = table(ty, 9_700_059, None);
+            let id = tid_term(&tab, &mut f);
+            let mut invoke = |call: fn(&mut Process, &[Eterm]) -> crate::bif::BifResult, args: &[Eterm]| {
+                for turn in 0..10_000 {
+                    p.ctx.reds_left = 1;
+                    match call(&mut p, args) {
+                        Err(e) if e.is_trap() => assert_eq!(p.ctx.reds_left, 0, "{ty:?}, turn {turn}, arity {}", args.len()),
+                        result => {
+                            assert!(turn >= 128, "{ty:?} finished after {turn} turns");
+                            return result.unwrap();
+                        }
+                    }
+                }
+                panic!("copy made no progress")
+            };
+            assert_eq!(invoke(ets_insert, &[id, row]), Eterm::TRUE);
+            let rows = invoke(ets_lookup, &[id, key]);
+            assert!(rows.tail().is_nil() && heap::eq_exact(rows.head().0, row.0));
+            let field = invoke(ets_lookup_element, &[id, key, Eterm::small(1)]);
+            let field = if matches!(ty, TableType::Set | TableType::OrderedSet) { field } else { field.head() };
+            assert!(heap::eq_exact(field.0, values.0));
+            let slot = invoke(ets_slot, &[id, Eterm::small(0)]);
+            assert!(slot.tail().is_nil() && heap::eq_exact(slot.head().0, row.0));
+            let check = |pair: Eterm| {
+                let [k, l] = pair.tuple_elems() else { panic!("expected key and row list") };
+                assert_eq!(*k, key);
+                assert!(l.tail().is_nil() && heap::eq_exact(l.head().0, row.0));
+            };
+            check(invoke(ets_first_lookup, &[id]));
+            check(invoke(ets_last_lookup, &[id]));
+            if ty == TableType::OrderedSet {
+                check(invoke(ets_prev_lookup, &[id, Eterm::small(10)]));
+                check(invoke(ets_next_lookup, &[id, Eterm::small(8)]));
+            }
+            if matches!(ty, TableType::Set | TableType::OrderedSet) {
+                let next = make_cons(&mut f, key, values);
+                let change = make_tuple(&mut f, &[Eterm::small(1), next]);
+                assert_eq!(invoke(ets_update_element, &[id, key, change]), Eterm::TRUE);
+                let read = invoke(ets_lookup_element, &[id, key, Eterm::small(1)]);
+                assert!(heap::eq_exact(read.0, next.0));
+            }
+            delete_table(&tab, tab.owner()).unwrap();
+            assert!(heap::eq_exact(rows.head().0, row.0));
+        }
+    }
+
+    #[test]
+    fn helpers_abort_a_refused_read_before_releasing_the_group() {
+        let mut f = HeapFrag::new();
+        let mut value = Eterm::NIL;
+        for _ in 0..1024 {
+            value = make_tuple(&mut f, &[value, Eterm::TRUE]);
+        }
+        let key = Eterm::small(8);
+        let row = make_tuple(&mut f, &[value, key]);
+        let tab = table(TableType::DuplicateBag, 9_700_061, None);
+        let id = tid_term(&tab, &mut f);
+        tab.insert(tab.owner(), &[row.0, row.0]).unwrap();
+        let mut reader = Batch::group(tab.tid, key, GroupOp::Lookup);
+        assert_eq!(reader.step(id.0, tab.owner(), false, &mut 2), Ok(None));
+        {
+            let mut work = tab.pending.lock().unwrap();
+            let group = work.as_mut().unwrap().group.as_mut().unwrap();
+            group.reply.copying.0.as_mut().unwrap().set_test_word_limit(1536);
+        }
+        let mut aborts = 0;
+        for _ in 0..2048 {
+            tab.help(&mut 1);
+            let work = tab.pending.lock().unwrap();
+            let Some(work) = work.as_ref() else { break };
+            if work.result == Err(EtsError::SystemLimit) {
+                aborts += 1;
+            }
+        }
+        assert!(aborts > 1);
+        assert_eq!(reader.step(id.0, tab.owner(), false, &mut 1), Err(EtsError::SystemLimit));
+        assert_eq!(tab.read_size(), Ok(2));
+        let mut out = Heap::new();
+        let found = tab.lookup(tab.owner(), key.0, &mut out).unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|&r| heap::eq_exact(r, row.0)));
+        delete_table(&tab, tab.owner()).unwrap();
+    }
+
+    #[test]
+    fn a_refused_private_copy_drains_once_and_leaves_the_table_alone() {
+        let mut f = HeapFrag::new();
+        let tab = table(TableType::Set, 9_700_060, None);
+        let id = tid_term(&tab, &mut f);
+        let values = make_list(&mut f, &vec![Eterm::TRUE; 1024]);
+        let row = make_tuple(&mut f, &[values, Eterm::small(7)]);
+        let mut op = Batch::new(row);
+        // SAFETY: the source is kept in f until the operation is gone.
+        let mut cursor = unsafe { rt_heap::copy::TermCopy::new(row, true) };
+        cursor.set_test_word_limit(64);
+        op.copying.0 = Some(Box::new(cursor));
+        let mut turns = 0;
+        loop {
+            turns += 1;
+            assert!(turns < 100);
+            match op.step(id.0, tab.owner(), false, &mut 1) {
+                Ok(None) => {}
+                Err(EtsError::SystemLimit) => break,
+                other => panic!("unexpected result {other:?}"),
+            }
+        }
+        assert!(turns > 1 && op.copying.0.is_none());
+        assert_eq!(tab.read_size(), Ok(0));
+        delete_table(&tab, tab.owner()).unwrap();
+    }
+
+    #[test]
+    fn a_single_row_can_require_many_turns_to_retire() {
+        use crate::bif_ext::{ets_delete, ets_delete_object, ets_insert, ets_insert_new};
+        use crate::process::{Entry, Process};
+        let mut f = HeapFrag::new();
+        // Independent MSO entries force work even when an allocator can
+        // put the entire backing block back in a pool at once.
+        let mut fields = vec![Eterm::OK, Eterm::small(42)];
+        for i in 0..128 {
+            fields.push(rt_heap::make_binary(&mut f, &[i; 200]));
+        }
+        let large = make_tuple(&mut f, &fields);
+        let small = make_tuple(&mut f, &fields[..2]);
+        // Short lists are validated before copying. Force private copies
+        // before either a malformed tail or a conflict is discovered.
+        let invalid = make_list(&mut f, &[large, small, small, small, small, small, small, small, Eterm::OK]);
+        let conflict = make_list(&mut f, &[large, small, small, small, small, small, small, small, small]);
+        for ty in [TableType::Set, TableType::OrderedSet, TableType::Bag, TableType::DuplicateBag] {
+            let mut p = Process::new(9_700_042, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
+            let tab = table(ty, 9_700_043, None);
+            let id = tid_term(&tab, &mut f);
+            let owner = tab.owner();
+            let mut invoke = |name: &str, fun: fn(&mut Process, &[Eterm]) -> crate::bif::BifResult, arg| {
+                for turns in 1..1024 {
+                    p.ctx.reds_left = 1;
+                    let result = fun(&mut p, &[id, arg]);
+                    if !result.as_ref().is_err_and(|e| e.is_trap()) {
+                        assert!(turns > 100, "{ty:?} {name} returned at {turns}");
+                        return result;
+                    }
+                    assert!(p.ctx.reds_left <= 0);
+                }
+                panic!("no progress")
+            };
+            assert!(invoke("ets_insert", ets_insert, invalid).is_err());
+            assert_eq!(tab.size(), 0);
+            tab.insert(owner, &[large.0]).unwrap();
+            assert_eq!(invoke("ets_insert_new", ets_insert_new, conflict).unwrap(), Eterm::FALSE);
+            assert_eq!(tab.size(), 1);
+            assert_eq!(invoke("ets_delete_object", ets_delete_object, large).unwrap(), Eterm::TRUE);
+            assert_eq!(tab.size(), 0);
+            tab.insert(owner, &[large.0]).unwrap();
+            assert_eq!(invoke("ets_delete", ets_delete, fields[1]).unwrap(), Eterm::TRUE);
+            assert_eq!(tab.size(), 0);
+            if matches!(ty, TableType::Set | TableType::OrderedSet) {
+                tab.insert(owner, &[large.0]).unwrap();
+                assert_eq!(invoke("ets_insert", ets_insert, small).unwrap(), Eterm::TRUE);
+                assert_eq!(tab.size(), 1);
+            }
+            tab.insert(owner, &[large.0]).unwrap();
+            let mut drain = delete_by_id(id.0, owner).unwrap();
+            let mut turns = 0;
+            while !drain.step(&mut 1, crate::scheduler::EXIT_BYTES_PER_WORK) {
+                turns += 1;
+                assert!(turns < 1024);
+            }
+            assert!(turns > 100);
+        }
+    }
+
+    #[test]
+    fn equivalent_replacements_redirect_the_ordered_key_to_the_new_row() {
+        let mut f = HeapFrag::new();
+        let small = Eterm::small(1);
+        let float = rt_heap::make_float(&mut f, 1.0);
+        let bytes = vec![0x33; 128 * 1024];
+        let a = rt_heap::make_binary(&mut f, &bytes);
+        let b = rt_heap::make_binary(&mut f, &bytes);
+        assert_ne!(a, b);
+        for (old, new) in [(small, float), (a, b)] {
+            let tab = table(TableType::OrderedSet, 9_700_051, None);
+            let id = tid_term(&tab, &mut f);
+            let owner = tab.owner();
+            let before = make_tuple(&mut f, &[Eterm::FALSE, old]);
+            let after = make_tuple(&mut f, &[Eterm::TRUE, new]);
+            tab.insert(owner, &[before.0]).unwrap();
+            let (ok, _) = run(&mut Batch::new(after), &tab, id.0, false, 1);
+            assert!(ok);
+            // Check the actual stored word as well as the externally
+            // visible value. Two independent binaries compare equal.
+            let Store::Ordered(tree) = &tab.store else { unreachable!() };
+            {
+                let guard = tree.read().unwrap_or_else(|e| e.into_inner());
+                let (word, row) = guard.first_key_value().unwrap();
+                assert_eq!(word.term(), row.tuple_elem(1).unwrap());
+            }
+            let mut h = Heap::new();
+            let first = tab.first(owner, &mut h).unwrap().unwrap();
+            assert!(heap::eq_exact(first, new.0));
+            let next = tab.next(owner, Eterm::small(0).0, &mut h).unwrap().unwrap();
+            assert!(heap::eq_exact(next, new.0));
+            for rows in [tab.lookup(owner, old.0, &mut h).unwrap(), tab.take(owner, old.0, &mut h).unwrap()] {
+                assert_eq!(rows.len(), 1);
+                assert!(heap::eq_exact(rows[0], after.0));
+            }
+            assert_eq!(tab.size(), 0);
+            delete_by_id(id.0, owner).unwrap();
+        }
+    }
+
+    #[test]
+    fn counter_reply_delivery_can_pause_or_be_abandoned_after_commit() {
+        use crate::process::{Entry, Process};
+        let mut f = HeapFrag::new();
+        let mut p = Process::new(9_700_052, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
+        let tab = table(TableType::Set, 9_700_053, None);
+        let key = Eterm::small(42);
+        let id = tid_term(&tab, &mut f);
+        let row = make_tuple(&mut f, &[Eterm::small(0), key]);
+        let inc = make_tuple(&mut f, &[Eterm::small(1), Eterm::small(1)]);
+        let count = 4 * BLOCK + 1;
+        let ops = make_list(&mut f, &vec![inc; count]);
+        tab.insert(tab.owner(), &[row.0]).unwrap();
+        let mut first = Batch::counters(ops, key, None);
+        assert!(run(&mut first, &tab, id.0, false, 1).0);
+        for _ in 0..4 {
+            assert!(first.deliver(&mut p, &mut 1).is_none());
+        }
+        let list = first.deliver(&mut p, &mut 1).unwrap().unwrap();
+        assert!(list.list_iter().eq((1..=count as i64).map(Eterm::small)));
+        let mut second = Batch::counters(ops, key, None);
+        assert!(run(&mut second, &tab, id.0, false, 1).0);
+        assert!(second.deliver(&mut p, &mut 1).is_none());
+        assert!(!second.exit(&mut 1));
+        assert!((0..100).any(|_| second.exit(&mut 1)));
+        let mut out = Heap::new();
+        let final_row = tab.lookup(tab.owner(), key.0, &mut out).unwrap()[0];
+        assert_eq!(Eterm(final_row).tuple_elems()[0], Eterm::small((2 * count) as i64));
+        delete_table(&tab, tab.owner()).unwrap();
+    }
+
+    #[test]
+    fn wide_updates_commit_all_fields_or_none_with_one_credit() {
+        use crate::bif_ext::{ets_update_counter, ets_update_element};
+        use crate::process::{Entry, Process};
+        let mut f = HeapFrag::new();
+        let key = Eterm::small(17);
+        let width = 1024;
+        let default = make_tuple(&mut f, &vec![Eterm::small(0); width]);
+        let mut pairs = Vec::new();
+        for pos in (1..=width).filter(|&p| p != 2) {
+            pairs.push(make_tuple(&mut f, &[Eterm::small(pos as i64), Eterm::small(3)]));
+        }
+        let good = make_list(&mut f, &pairs);
+        pairs.push(make_tuple(&mut f, &[Eterm::small(width as i64 + 1), Eterm::small(99)]));
+        let bad = make_list(&mut f, &pairs);
+        for ty in [TableType::Set, TableType::OrderedSet] {
+            let mut p = Process::new(9_700_048, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
+            let tab = table(ty, 9_700_049, None);
+            let id = tid_term(&tab, &mut f);
+            let mut invoke = |fun: fn(&mut Process, &[Eterm]) -> crate::bif::BifResult, args: &[Eterm]| {
+                for turns in 1..20_000 {
+                    p.ctx.reds_left = 1;
+                    let result = fun(&mut p, args);
+                    if !result.as_ref().is_err_and(|e| e.is_trap()) {
+                        assert!(turns > width, "{ty:?} completed after {turns} turns");
+                        return result;
+                    }
+                }
+                panic!("no progress")
+            };
+            assert_eq!(invoke(ets_update_element, &[id, key, good]).unwrap(), Eterm::FALSE);
+            assert_eq!(invoke(ets_update_counter, &[id, key, Eterm::small(1), default]).unwrap(), Eterm::small(1));
+            assert_eq!(invoke(ets_update_element, &[id, key, good]).unwrap(), Eterm::TRUE);
+            let words = tab.memory_words();
+            assert!(invoke(ets_update_element, &[id, key, bad]).is_err());
+            assert!(invoke(ets_update_counter, &[id, key, bad]).is_err());
+            assert_eq!(words, tab.memory_words());
+            let list = invoke(ets_update_counter, &[id, key, good]).unwrap();
+            assert_eq!(heap::list_to_vec(list.0).unwrap(), vec![heap::small(6); width - 1]);
+            let mut h = Heap::new();
+            let rows = tab.lookup(tab.owner(), key.0, &mut h).unwrap();
+            let mut expected = vec![Eterm::small(6); width];
+            expected[1] = key;
+            assert_eq!(Eterm(rows[0]).tuple_elems(), &expected);
+            delete_by_id(id.0, tab.owner()).unwrap();
+        }
+    }
+
+    #[test]
     fn a_reader_spends_its_own_reductions_only_when_it_gets_the_work() {
         use crate::process::{Entry, Process};
         let mut p = Process::new(9_700_032, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
@@ -1459,7 +2174,7 @@ mod tests {
                 }
             }
             assert!(polls > 2);
-            assert_eq!(rejected.ticket.unwrap().answer.done.get(), Some(&false));
+            assert_eq!(rejected.ticket.unwrap().answer.done.get(), Some(&Ok(false)));
             assert_eq!(tab.statistics(), Ok(original));
             check(&tab);
             for i in 0..1600 {

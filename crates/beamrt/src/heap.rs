@@ -1727,6 +1727,35 @@ impl HeapFrag {
         }
     }
 
+    /// A single small block without an off-heap list has bounded drop
+    /// cost. Do not walk the chain even to decide how to dispose of it.
+    #[inline]
+    pub(crate) fn small_drop(&self) -> bool {
+        if self.tail.is_null() {
+            return true;
+        }
+        // SAFETY: a nonempty fragment owns its circular list of chunks.
+        let tail = unsafe { &*self.tail };
+        tail.next == self.tail && tail.alloc_words <= 128 && tail.mso.is_empty()
+    }
+
+    /// Return a bounded, single allocation in place. On success the
+    /// ordinary Drop sees an empty fragment, on failure nothing changed.
+    #[inline]
+    pub(crate) fn clear_small(&mut self) -> bool {
+        if !self.small_drop() {
+            return false;
+        }
+        let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
+        if !tail.is_null() {
+            // SAFETY: the sole chunk has no MSOs and ownership just
+            // moved out of self. No cleanup pass over the list is needed.
+            let allocation = unsafe { MbufHeader::into_block_allocation(tail) };
+            drop(Block { allocation: ManuallyDrop::new(allocation) });
+        }
+        true
+    }
+
     /// Total payload words in use across all chunks.
     #[inline]
     pub fn used_words(&self) -> usize {

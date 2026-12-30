@@ -101,6 +101,9 @@ fn help_table(p: &mut Process, tab: &Table) {
 
 #[cold]
 fn ets_err(p: &mut Process, id: Eterm, error: EtsError) -> Exc {
+    if error == EtsError::SystemLimit {
+        return Exc::system_limit();
+    }
     if error != EtsError::Busy {
         return Exc::badarg();
     }
@@ -332,22 +335,30 @@ pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 #[cold]
 fn group_call(p: &mut Process, x: &[Eterm], start: Option<(u64, ets::GroupOp)>) -> BifResult {
-    use crate::bif::{set_trap, BIF_ETS_INSERT};
-    let mut state = match start {
+    use crate::bif::BIF_ETS_INSERT;
+    let state = match start {
         Some((tid, op)) => ets::Batch::group(tid, x.get(1).copied().unwrap_or(Eterm::NIL), op),
         None => *resume_ets::<ets::Batch>(p, BIF_ETS_INSERT)?.ok_or_else(Exc::badarg)?,
     };
+    batch_reply(p, x[0], state, x.get(3).copied())
+}
+
+// A helper can finish the table operation, but only its caller may
+// attach the reply. A trap during delivery must never repeat the write.
+fn batch_reply(p: &mut Process, id: Eterm, mut state: ets::Batch, default: Option<Eterm>) -> BifResult {
+    use crate::bif::{set_trap, BIF_ETS_INSERT};
     let credits = ets_credits(p);
     let mut budget = credits;
-    let result = match state.step(x[0].0, caller(p), false, &mut budget) {
+    let result = match state.step(id.0, caller(p), false, &mut budget) {
         Ok(Some(true)) => match state.deliver(p, &mut budget) {
-            Some(value) => value.or_else(|| x.get(3).copied()).ok_or_else(Exc::badarg),
+            Some(value) => value.or(default).ok_or_else(Exc::badarg),
             None => Err(set_trap(p, BIF_ETS_INSERT, state)),
         },
         Ok(None) => Err(set_trap(p, BIF_ETS_INSERT, state)),
         // Publication already helped the previous operation. Start
         // over without keeping a continuation bound to the old name.
         Err(EtsError::Busy) => Err(Exc::trap()),
+        Err(EtsError::SystemLimit) => Err(Exc::system_limit()),
         Ok(Some(false)) | Err(_) => Err(Exc::badarg()),
     };
     crate::bif::charge(p, (credits - budget) as i64);
@@ -389,11 +400,15 @@ fn remove_key<const TAKE: bool>(p: &mut Process, x: &[Eterm]) -> BifResult {
     let removed = table(x[0])?.remove_objects(caller(p), x[1].0).map_err(|e| ets_err(p, x[0], e))?;
     match removed {
         None => Ok(result),
-        Some(Objs::One(row, _)) => Ok(if TAKE {
-            ets::prepend_rows(p, core::iter::once(row), result)
-        } else {
-            result
-        }),
+        Some(Objs::One(mut row, _)) => {
+            if TAKE {
+                Ok(ets::prepend_rows(p, core::iter::once(row), result))
+            } else if row.clear_small() {
+                Ok(result)
+            } else {
+                finish_drain::<false>(p, EtsDrain { store: ets::TableDrain::row(row), result })
+            }
+        }
         Some(Objs::Many(rows, _)) => {
             let store = ets::TableDrain::rows(rows);
             finish_drain::<TAKE>(p, EtsDrain { store, result })
@@ -469,28 +484,15 @@ pub fn ets_update_counter(p: &mut Process, x: &[Eterm]) -> BifResult {
     use crate::bif::{set_trap, BIF_ETS_INSERT};
     let default = x.get(3).copied();
     if p.trap.is_some() || x[2].is_cons() && long_operations(x[2]) {
-        let mut state = resume_ets::<ets::Batch>(p, BIF_ETS_INSERT)?
+        let state = resume_ets::<ets::Batch>(p, BIF_ETS_INSERT)?
             .map_or_else(|| ets::Batch::counters(x[2], x[1], default), |s| *s);
-        let credits = ets_credits(p);
-        let mut budget = credits;
-        let done = state.step(x[0].0, caller(p), false, &mut budget);
-        crate::bif::charge(p, (credits - budget) as i64);
-        match done.map_err(|e| ets_err(p, x[0], e))? {
-            None => return Err(set_trap(p, BIF_ETS_INSERT, state)),
-            Some(false) => return Err(Exc::badarg()),
-            Some(true) if x[2].is_cons() && long_operations(x[2]) => {
-                let (list, heap) = state.values();
-                p.attach_frag(heap);
-                return Ok(list);
-            }
-            Some(true) => {} // Finished a rebuild for a short update.
-        }
+        return batch_reply(p, x[0], state, None);
     }
     let tab = table(x[0])?;
     let mut out = Scratch::take();
     match tab.counter::<true>(caller(p), x[1].0, x[2].0, default.map(|t| t.0), &mut out) {
         Ok(r) => Ok(from_nif(r, p)),
-        Err(EtsError::Rebuild) => Err(set_trap(p, BIF_ETS_INSERT, ets::Batch::reserve(x[1]))),
+        Err(EtsError::Rebuild) => Err(set_trap(p, BIF_ETS_INSERT, ets::Batch::counters(x[2], x[1], default))),
         Err(e) => Err(ets_err(p, x[0], e)),
     }
 }
@@ -501,7 +503,7 @@ pub(crate) struct ElementUpdate {
     // the trap. A superseded value needs no copy.
     values: std::collections::BTreeMap<usize, nh::Term>,
     valid: bool,
-    reserve: Option<Box<ets::Batch>>,
+    batch: Option<Box<ets::Batch>>,
     answer: Option<Result<bool, EtsError>>,
 }
 
@@ -523,11 +525,11 @@ impl ElementUpdate {
     // A bad final pair, a short record or a missing key can leave many
     // distinct positions even though the record itself was tiny.
     pub(crate) fn drain(&mut self, budget: &mut usize) -> bool {
-        if let Some(reserve) = &mut self.reserve {
-            if !reserve.exit(budget) {
+        if let Some(batch) = &mut self.batch {
+            if !batch.exit(budget) {
                 return false;
             }
-            self.reserve = None;
+            self.batch = None;
         }
         while *budget > 0 && self.values.pop_first().is_some() {
             *budget -= 1;
@@ -537,13 +539,28 @@ impl ElementUpdate {
 
     fn step(&mut self, pid: nh::Term, x: &[Eterm], budget: &mut usize) -> Option<Result<bool, EtsError>> {
         if self.answer.is_none() {
-            if let Some(reserve) = &mut self.reserve {
-                match reserve.step(x[0].0, pid, false, budget) {
-                    Ok(None) => return None,
-                    Err(e) => self.answer = Some(Err(e)),
-                    Ok(Some(_)) => {}
+            if let Some(batch) = &mut self.batch {
+                while *budget != 0 {
+                    let Some((&pos, &value)) = self.values.first_key_value() else { break };
+                    match batch.field(pos, value, budget) {
+                        Ok(true) => {}
+                        Ok(false) => return None,
+                        Err(error) => {
+                            self.answer = Some(Err(error));
+                            return None;
+                        }
+                    }
+                    self.values.pop_first();
                 }
-                self.reserve = None;
+                if *budget == 0 {
+                    return None;
+                }
+                return match batch.step(x[0].0, pid, false, budget) {
+                    Ok(None) => None,
+                    Err(e) => Some(Err(e)),
+                    Ok(Some(false)) => Some(Err(EtsError::Badarg)),
+                    Ok(Some(true)) => Some(Ok(batch.updated())),
+                };
             }
             while *budget != 0 && self.valid && self.tail.is_cons() {
                 self.push(self.tail.head());
@@ -566,7 +583,10 @@ impl ElementUpdate {
             match result {
                 Err(EtsError::Busy) => return None,
                 Err(EtsError::Rebuild) => {
-                    self.reserve = Some(Box::new(ets::Batch::reserve(x[1])));
+                    // Charge the probe that found the row or a field
+                    // too large, even for a single update tuple.
+                    *budget -= 1;
+                    self.batch = Some(Box::new(ets::Batch::elements(x[1], x.get(3).copied(), fields.is_some())));
                     return None;
                 }
                 answer => self.answer = Some(answer),
@@ -582,7 +602,7 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
         *s
     } else {
         let mut s = ElementUpdate {
-            tail: x[2], values: Default::default(), valid: true, reserve: None, answer: None,
+            tail: x[2], values: Default::default(), valid: true, batch: None, answer: None,
         };
         if x[2].is_tuple() {
             s.push(x[2]);
@@ -617,7 +637,7 @@ fn neighbor(p: &mut Process, x: &[Eterm], reverse: bool, lookup: bool) -> BifRes
     let after = x.get(1).map(|t| t.0);
     match tab.neighbor_term(caller(p), after, reverse, lookup, p) {
         Err(EtsError::Rebuild) => {
-            let op = ets::GroupOp::Neighbor { after: after.is_some(), lookup };
+            let op = ets::GroupOp::Neighbor { after: after.is_some(), reverse, lookup };
             group_call(p, x, Some((tab.tid, op)))
         }
         result => Ok(result.map_err(|e| ets_err(p, x[0], e))?.unwrap_or_else(|| a("$end_of_table"))),
