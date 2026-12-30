@@ -198,90 +198,30 @@ pub(super) fn collect_fixups(
     hot_count
 }
 
+struct FuncCodeGraph<'a>(&'a [FuncCode]);
+
+impl crate::opt::callgraph::CallGraph for FuncCodeGraph<'_> {
+    fn node_count(&self) -> usize {
+        self.0.len()
+    }
+    fn edge_count(&self, node: usize) -> usize {
+        self.0[node].func_fixups.len()
+    }
+    fn edge_target(&self, node: usize, edge: usize) -> usize {
+        self.0[node].func_fixups[edge].func as usize
+    }
+}
+
 /// Iterative Tarjan SCC over the static call graph (`FuncCode::func_fixups`) to mark every
 /// function belonging to a direct or mutual recursion cycle (`self-loop` or `|SCC| >= 2`).
 fn find_recursive_funcs(codes: &[FuncCode]) -> Vec<bool> {
+    let rec = crate::opt::callgraph::recursive_nodes(&FuncCodeGraph(codes));
     let n = codes.len();
-    let mut is_rec = vec![false; n];
-    let mut index = vec![0u32; n];
-    let mut lowlink = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut tarjan_stack: Vec<usize> = Vec::new();
-    // Explicit DFS frame stack: (node, next_edge_idx)
-    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
-    let mut next_index: u32 = 1;
-
-    let mut root = 0;
-    while root < n {
-        if index[root] != 0 {
-            root += 1;
-            continue;
-        }
-        index[root] = next_index;
-        lowlink[root] = next_index;
-        next_index += 1;
-        tarjan_stack.push(root);
-        on_stack[root] = true;
-        dfs_stack.push((root, 0));
-
-        while !dfs_stack.is_empty() {
-            let top = dfs_stack.len() - 1;
-            let (v, ei) = dfs_stack[top];
-            let fixups = &codes[v].func_fixups;
-            if ei < fixups.len() {
-                dfs_stack[top].1 = ei + 1;
-                let w = fixups[ei].func as usize;
-                if w >= n {
-                    continue;
-                }
-                if w == v {
-                    is_rec[v] = true;
-                    continue;
-                }
-                if index[w] == 0 {
-                    index[w] = next_index;
-                    lowlink[w] = next_index;
-                    next_index += 1;
-                    tarjan_stack.push(w);
-                    on_stack[w] = true;
-                    dfs_stack.push((w, 0));
-                } else if on_stack[w] && index[w] < lowlink[v] {
-                    lowlink[v] = index[w];
-                }
-            } else {
-                // Pop DFS frame manually (Aeneas-clean: no Vec::pop).
-                let new_len = dfs_stack.len() - 1;
-                dfs_stack.resize(new_len, (0, 0));
-                if !dfs_stack.is_empty() {
-                    let parent = dfs_stack[dfs_stack.len() - 1].0;
-                    if lowlink[v] < lowlink[parent] {
-                        lowlink[parent] = lowlink[v];
-                    }
-                }
-                if lowlink[v] == index[v] {
-                    // Find start of this SCC on `tarjan_stack`.
-                    let mut start = tarjan_stack.len();
-                    while start > 0 {
-                        start -= 1;
-                        let w = tarjan_stack[start];
-                        on_stack[w] = false;
-                        if w == v {
-                            break;
-                        }
-                    }
-                    let scc_len = tarjan_stack.len() - start;
-                    if scc_len >= 2 {
-                        let mut k = start;
-                        while k < tarjan_stack.len() {
-                            is_rec[tarjan_stack[k]] = true;
-                            k += 1;
-                        }
-                    }
-                    tarjan_stack.resize(start, 0);
-                }
-            }
-        }
-        root += 1;
+    let mut is_rec = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        is_rec.push(rec.contains(i));
+        i += 1;
     }
     is_rec
 }
@@ -397,4 +337,69 @@ pub(in crate::encode) fn expected_a64_stub(
 /// `find_cold_start` of AArch64 ops (for `verify`).
 pub(in crate::encode) fn a64_cold_start(ops: &[crate::mach::MachOp]) -> usize {
     crate::mach::find_cold_start(ops, crate::mach::A64_REGS.rets[0], false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect_hot_protected_funcs, find_recursive_funcs, FuncCode, FuncFixup};
+    use crate::encode::{FuncLayout, FuncMeta, OutlineInfo};
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn dummy_func(callees: &[u32], hot_fixup_count: u32, has_hot_loop: bool) -> FuncCode {
+        FuncCode {
+            text: Vec::new(),
+            relocs: Vec::new(),
+            func_fixups: callees
+                .iter()
+                .enumerate()
+                .map(|(i, &func)| FuncFixup { pos: i as u32, func })
+                .collect(),
+            prim_fixups: Vec::new(),
+            sym_fixups: Vec::new(),
+            layout: FuncLayout { start: 0, len: 0, safepoint_pcs: Vec::new() },
+            meta: FuncMeta {
+                symbol: String::new(),
+                stack_maps: Vec::new(),
+                pcln: Vec::new(),
+                missing_safepoint: false,
+            },
+            align: 1,
+            outline: OutlineInfo {
+                runs: Vec::new(),
+                patches: Vec::new(),
+                has_hot_loop,
+                hot_fixup_count,
+            },
+            steps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn find_recursive_funcs_and_four_hop_hot_protection() {
+        // 0 <-> 1: mutual recursion SCC (with duplicate edge + OOB target)
+        // 1 -> 2 (hot) -> 3 (hot) -> 4 (hot) -> 5 (hot, 4th hop) -> 6 (5th hop, not protected)
+        // 7 -> 7 (self-loop with OOB)
+        // 8 -> 0 (acyclic caller into SCC, not recursive and not protected)
+        let codes = vec![
+            dummy_func(&[1, 1, 99, u32::MAX], 4, false),
+            dummy_func(&[0, 2], 2, false),
+            dummy_func(&[3], 1, false),
+            dummy_func(&[4], 1, false),
+            dummy_func(&[5], 1, false),
+            dummy_func(&[6], 1, false),
+            dummy_func(&[], 0, false),
+            dummy_func(&[7, 42], 2, false),
+            dummy_func(&[0], 1, false),
+        ];
+        assert_eq!(
+            find_recursive_funcs(&codes),
+            vec![true, true, false, false, false, false, false, true, false]
+        );
+        assert_eq!(
+            collect_hot_protected_funcs(&codes),
+            vec![true, true, true, true, true, true, false, true, false]
+        );
+    }
 }

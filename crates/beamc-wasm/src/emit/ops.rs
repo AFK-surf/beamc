@@ -5,7 +5,6 @@ use beamc_core::abi_names::term_layout::{
     MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
     MATCH_CTX_FLAG, SUB_BIN_OFFSET, SUB_BIN_SIZE,
 };
-use beamc_core::abi_names::PRIM_BRANCH_ONLY;
 use beamc_core::ssa::{CmpOp, FloatOp, InlineBif, IntBitOp, PrimOp, TypeTest};
 use beamc_wasm_abi::{Helper, SYM_INLINE_BIF};
 
@@ -1435,7 +1434,7 @@ impl Emitter<'_, '_> {
         self.put(dst);
         self.b.const_i32(0);
         self.b.else_();
-        if !convert_integer && prim_branch_only(self.f, fail) {
+        if !convert_integer && mach::prim_branch_only(self.f, fail) {
             self.b.const_i32(1);
         } else {
             self.generic_primitive(&[dst], op, &[src], fail);
@@ -1482,17 +1481,7 @@ impl Emitter<'_, '_> {
         fail: Option<BlockId>,
     ) -> Check {
         self.xargs(args);
-        let mut nargs = args.len() as u64;
-        if matches!(
-            op,
-            PrimOp::MapGetElements
-                | PrimOp::BsStartMatch
-                | PrimOp::BsGet { .. }
-                | PrimOp::BsSkip { .. }
-        ) && prim_branch_only(self.f, fail)
-        {
-            nargs |= PRIM_BRANCH_ONLY;
-        }
+        let nargs = mach::prim_call_nargs(self.f, op, args.len(), fail);
         self.call_primitive(op, nargs);
         if dsts.len() == 1 && self.val(dsts[0]) == ssa::ValType::Bool {
             self.b.get(self.result_local);
@@ -1510,139 +1499,6 @@ impl Emitter<'_, '_> {
     }
 }
 
-/// A guard failure is only an internal edge; a catch or try must see the exception fields.
-pub(super) fn prim_branch_only(f: &SsaFunction, fail: Option<BlockId>) -> bool {
-    let Some(mut target) = fail else { return false };
-    for _ in 0..f.blocks.len() {
-        let block = &f.blocks[target.0 as usize];
-        if block.instrs.iter().any(|instr| {
-            matches!(
-                instr,
-                SsaInstr::Prim {
-                    op: PrimOp::GetException | PrimOp::CatchValue,
-                    ..
-                }
-            )
-        }) {
-            return false;
-        }
-        let SsaTerm::Jump { target: next, .. } = block.term else {
-            return true;
-        };
-        if !block.instrs.iter().all(|instr| {
-            matches!(
-                instr,
-                SsaInstr::Line { .. } | SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. }
-            )
-        }) {
-            return true;
-        }
-        target = next;
-    }
-    true
-}
-
-fn bounded_leaf(f: &SsaFunction, consts: &[Option<u64>], instr: &SsaInstr) -> bool {
-    match instr {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::ConstLiteral { .. }
-        | SsaInstr::BoxI64 { .. }
-        | SsaInstr::UnboxI64 { .. }
-        | SsaInstr::MakeTuple { .. }
-        | SsaInstr::TupleGet { .. }
-        | SsaInstr::MakeCons { .. }
-        | SsaInstr::ConsHead { .. }
-        | SsaInstr::ConsTail { .. }
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => true,
-        SsaInstr::Add { lhs, .. }
-        | SsaInstr::Sub { lhs, .. }
-        | SsaInstr::Mul { lhs, .. }
-        | SsaInstr::IntDiv { lhs, .. }
-        | SsaInstr::IntRem { lhs, .. } => lower_rt::val_type(f, *lhs) == ssa::ValType::I64,
-        SsaInstr::CmpEq { lhs, .. } => {
-            lower_rt::val_type(f, *lhs) != ssa::ValType::Term
-                || lower_rt::term_eq_is_pure(f, consts, instr)
-        }
-        SsaInstr::CmpLt { lhs, .. } => lower_rt::val_type(f, *lhs) != ssa::ValType::Term,
-        SsaInstr::Prim { op, args, .. } => match op {
-            PrimOp::FloatUnbox | PrimOp::FloatFromTerm | PrimOp::FloatArith(_) => true,
-            _ => lower_rt::prim_class(consts, op, args) == lower_rt::PrimClass::Pure,
-        },
-        SsaInstr::CallDirect { .. }
-        | SsaInstr::CallBif { .. }
-        | SsaInstr::CallApply { .. }
-        | SsaInstr::CallFun { .. }
-        | SsaInstr::MakeFun { .. }
-        | SsaInstr::Send { .. }
-        | SsaInstr::RecvPeek { .. }
-        | SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove => false,
-    }
-}
-
-/// Mirror native C4: omit only a unit entry check on a forward-only, bounded-work leaf.
-pub(super) fn elide_entry_reds(f: &SsaFunction, consts: &[Option<u64>]) -> bool {
-    if !matches!(
-        f.blocks.first().and_then(|block| block.instrs.first()),
-        Some(SsaInstr::RedsCheck { cost: 1 })
-    ) {
-        return false;
-    }
-    let mut successors = Vec::new();
-    f.blocks.iter().enumerate().all(|(index, block)| {
-        if matches!(
-            block.term,
-            SsaTerm::TailCallDirect { .. }
-                | SsaTerm::TailCallApply { .. }
-                | SsaTerm::TailCallFun { .. }
-                | SsaTerm::TailCallBif { .. }
-        ) {
-            return false;
-        }
-        successors.clear();
-        lower_rt::term_succs(&block.term, &mut successors);
-        successors.iter().all(|target| target.0 as usize > index)
-            && block.instrs.iter().all(|instr| {
-                lower_rt::instr_side_exit(instr).is_none_or(|target| target.0 as usize > index)
-                    && bounded_leaf(f, consts, instr)
-            })
-    })
-}
-
-fn local_nothrow(f: &SsaFunction, instr: &SsaInstr) -> bool {
-    match instr {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::ConstLiteral { .. }
-        | SsaInstr::BoxI64 { .. }
-        | SsaInstr::UnboxI64 { .. }
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. }
-        | SsaInstr::MakeTuple { .. }
-        | SsaInstr::MakeCons { .. }
-        | SsaInstr::Prim {
-            op: PrimOp::IntBitOp(_),
-            fail: None,
-            ..
-        } => true,
-        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
-            lower_rt::val_type(f, *dst) == ssa::ValType::I64
-        }
-        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => {
-            lower_rt::val_type(f, *lhs) == ssa::ValType::I64
-        }
-        _ => false,
-    }
-}
-
 /// Admit one straight-line block with no calls, stack slots, allocation or
 /// effective safepoints. A regular Wasm call can therefore add only one frame.
 pub(super) fn direct_leaf(low: &LowFunction) -> bool {
@@ -1654,7 +1510,7 @@ pub(super) fn direct_leaf(low: &LowFunction) -> bool {
         return false;
     }
     let consts = lower_rt::const_table(f);
-    let elide_reds = elide_entry_reds(f, &consts);
+    let elide_reds = mach::can_elide_entry_reds(f, &consts);
     // Only safepoint positions matter. Rematerialized constants change the
     // roots of a safepoint, not where it is.
     low.safepoints
@@ -1670,7 +1526,7 @@ pub(super) fn direct_leaf(low: &LowFunction) -> bool {
                 _ => {
                     lower_rt::alloc_words(f, instr) == 0
                         && lower_rt::instr_side_exit(instr).is_none()
-                        && (local_nothrow(f, instr)
+                        && (mach::instr_nothrow_local(f, instr)
                             || matches!(
                                 instr,
                                 SsaInstr::TupleGet { .. }
@@ -1709,7 +1565,7 @@ pub(super) fn nothrow(low: &LowProgram, frames: impl ExactSizeIterator<Item = u3
                         local = false;
                     }
                 } else {
-                    local &= local_nothrow(f, instr);
+                    local &= mach::instr_nothrow_local(f, instr);
                 }
             }
             match block.term {

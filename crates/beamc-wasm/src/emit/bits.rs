@@ -7,6 +7,7 @@ use beamc_core::{
         SYM_PRIM, TAG_SMALL, TAG_SMALL_MASK, TERM_THE_NON_VALUE,
     },
     lower_rt::{bs_const_bits, bs_match_code, BSM_GET_TAIL, BS_WEB_NONE},
+    mach::prim_branch_only,
     ssa::{
         BlockId, BsKind, PrimOp, ValId, ValType, BS_FLAG_LITTLE, BS_FLAG_NATIVE, BS_FLAG_SIGNED,
     },
@@ -14,7 +15,7 @@ use beamc_core::{
 };
 use beamc_wasm_abi::{Helper, MATCH_STATE_BASE, MATCH_STATE_END, MATCH_STATE_POSITION};
 
-use super::{error, ops::prim_branch_only, Check, Emitter, CTX, I32, I64, SP};
+use super::{error, Check, Emitter, CTX, I32, I64, SP};
 
 impl Emitter<'_, '_> {
     pub(super) fn binary_web(
