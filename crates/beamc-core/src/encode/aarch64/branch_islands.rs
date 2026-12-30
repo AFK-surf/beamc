@@ -3,7 +3,8 @@
 //! Islands occupy function boundaries so intra-function branches and PC-relative
 //! instructions move with their function. Their sizes preserve 16-byte alignment.
 
-use super::{addsub_reg, adr, br, r, A64Emitter, BRK0, IP0, S0};
+use super::{addsub_reg, adr, br, A64Emitter, BRK0, IP0, S0};
+use crate::encode::native::switch_stubs::ldrsw_uimm;
 use crate::encode::{enc_err, FuncFixup, FuncLayout};
 use crate::CompileError;
 use alloc::vec::Vec;
@@ -170,7 +171,7 @@ fn emit_veneer(e: &mut A64Emitter, delta: i32) {
     // copied any extra arguments to ProcessCtx before its final jump.
     e.w(adr(IP0, 0));
     // ldrsw x17, [x16, #16]: load the signed literal after the four instructions.
-    e.w(0xB980_0000 | (4 << 10) | (r(IP0) << 5) | r(S0));
+    e.w(ldrsw_uimm(S0, IP0, 16));
     e.w(addsub_reg(false, false, IP0, IP0, S0, 0, 0));
     e.w(br(IP0));
     e.w(delta as u32);

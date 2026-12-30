@@ -34,9 +34,9 @@ impl Emitter<'_, '_> {
                 self.b.get(SP);
                 self.b.load(I64, slot + MATCH_STATE_POSITION);
                 self.b.const_i64(u64::from(SMALL_SHIFT));
-                self.b.byte(0x86); // i64.shl
+                self.b.i64_shl();
                 self.b.const_i64(TAG_SMALL);
-                self.b.byte(0x84); // i64.or
+                self.b.i64_or();
                 self.put(dsts[0]);
                 Ok(Check::None)
             }
@@ -44,7 +44,7 @@ impl Emitter<'_, '_> {
                 self.b.get(SP);
                 self.get(args[1]);
                 self.b.const_i64(u64::from(SMALL_SHIFT));
-                self.b.byte(0x87); // i64.shr_s
+                self.b.i64_shr_s();
                 self.b.store(I64, slot + MATCH_STATE_POSITION);
                 Ok(Check::None)
             }
@@ -52,15 +52,15 @@ impl Emitter<'_, '_> {
                 self.binary_remaining(slot);
                 self.b.tee(self.i64_temp);
                 self.b.const_i64(*bits);
-                self.b.byte(0x5a); // i64.ge_u
+                self.b.i64_ge_u();
                 if *unit > 1 {
                     self.b.get(self.i64_temp);
                     self.b.const_i64(*bits);
-                    self.b.byte(0x7d); // i64.sub
+                    self.b.i64_sub();
                     self.b.const_i64(u64::from(unit - 1));
-                    self.b.byte(0x83); // i64.and
-                    self.b.byte(0x50); // i64.eqz
-                    self.b.byte(0x71); // i32.and
+                    self.b.i64_and();
+                    self.b.i64_eqz();
+                    self.b.i32_and();
                 }
                 self.binary_test_result(dsts[0]);
                 Ok(Check::None)
@@ -68,15 +68,15 @@ impl Emitter<'_, '_> {
             PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
                 self.binary_remaining(slot);
                 self.b.const_i64(*bits);
-                self.b.byte(0x51); // i64.eq
+                self.b.i64_eq();
                 self.binary_test_result(dsts[0]);
                 Ok(Check::None)
             }
             PrimOp::BsTestUnit { unit } => {
                 self.binary_remaining(slot);
                 self.b.const_i64(u64::from(unit - 1));
-                self.b.byte(0x83); // i64.and
-                self.b.byte(0x50); // i64.eqz
+                self.b.i64_and();
+                self.b.i64_eqz();
                 self.binary_test_result(dsts[0]);
                 Ok(Check::None)
             }
@@ -96,22 +96,22 @@ impl Emitter<'_, '_> {
                 };
                 if let MatchSize::Variable { value, unit } = size {
                     self.variable_size_failure(slot, value, unit);
-                    self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+                    self.b.if_result(I32);
                     self.b.const_i32(1);
-                    self.b.byte(0x05); // else
+                    self.b.else_();
                 }
                 if let (BsKind::Integer, MatchSize::Fixed(bits @ (8 | 16 | 32))) = (kind, size) {
                     if flags & !(BS_FLAG_LITTLE | BS_FLAG_SIGNED | BS_FLAG_NATIVE) == 0 {
                         self.binary_integer_fast(slot, bits, *flags, dsts[0]);
-                        self.b.byte(0x05); // else: unaligned or too few bits
+                        self.b.else_(); // else: unaligned or too few bits
                         self.binary_get(slot, code, size, *flags, dsts[0]);
-                        self.b.byte(0x0b);
+                        self.b.end();
                         return Ok(Check::Fail(fail));
                     }
                 }
                 self.binary_get(slot, code, size, *flags, dsts[0]);
                 if matches!(size, MatchSize::Variable { .. }) {
-                    self.b.byte(0x0b); // end
+                    self.b.end();
                 }
                 Ok(Check::Fail(fail))
             }
@@ -122,25 +122,25 @@ impl Emitter<'_, '_> {
                     MatchSize::Fixed(bits) => {
                         self.binary_remaining(slot);
                         self.b.const_i64(bits);
-                        self.b.byte(0x54); // i64.lt_u
+                        self.b.i64_lt_u();
                         self.binary_position_past_end(slot);
-                        self.b.byte(0x72); // i32.or
+                        self.b.i32_or();
                     }
                     MatchSize::Variable { value, unit } => {
                         self.variable_size_failure(slot, value, unit);
                     }
                 }
-                self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+                self.b.if_result(I32);
                 self.b.const_i32(1);
-                self.b.byte(0x05); // else
+                self.b.else_();
                 self.b.get(SP);
                 self.b.get(SP);
                 self.b.load(I64, slot + MATCH_STATE_POSITION);
                 self.emit_match_size(size);
-                self.b.byte(0x7c); // i64.add
+                self.b.i64_add();
                 self.b.store(I64, slot + MATCH_STATE_POSITION);
                 self.b.const_i32(0);
-                self.b.byte(0x0b); // end
+                self.b.end();
                 Ok(Check::Fail(fail))
             }
             _ => Err(error("unexpected primitive in inline binary-match web")),
@@ -170,12 +170,12 @@ impl Emitter<'_, '_> {
         self.after_helper();
         self.b.get(self.result_local);
         self.b.const_i64(encode_atom(ATOM_TRUE));
-        self.b.byte(0x52); // i64.ne
+        self.b.i64_ne();
 
         if raises {
             // Both start helpers accept bitstrings and runtime match contexts.
             // On rejection, the generic primitive materializes badmatch.
-            self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+            self.b.if_result(I32);
             let desc = self.global.prims.intern(&PrimOp::BsStartMatch);
             let prim = self.helper(Helper::Prim, SYM_PRIM, &[I32, I64, I64]);
             self.save_site();
@@ -185,9 +185,9 @@ impl Emitter<'_, '_> {
             self.b.call(prim);
             self.after_helper();
             self.b.const_i32(1);
-            self.b.byte(0x05); // else
+            self.b.else_();
             self.b.const_i32(0);
-            self.b.byte(0x0b); // end
+            self.b.end();
         }
         Check::Fail(fail)
     }
@@ -195,7 +195,7 @@ impl Emitter<'_, '_> {
     fn binary_address(&mut self, slot: u32) {
         self.b.get(SP);
         self.b.const_i32(slot);
-        self.b.byte(0x6a); // i32.add
+        self.b.i32_add();
     }
 
     fn binary_remaining(&mut self, slot: u32) {
@@ -203,7 +203,7 @@ impl Emitter<'_, '_> {
         self.b.load(I64, slot + MATCH_STATE_END);
         self.b.get(SP);
         self.b.load(I64, slot + MATCH_STATE_POSITION);
-        self.b.byte(0x7d); // i64.sub
+        self.b.i64_sub();
     }
 
     fn binary_position_past_end(&mut self, slot: u32) {
@@ -211,7 +211,7 @@ impl Emitter<'_, '_> {
         self.b.load(I64, slot + MATCH_STATE_POSITION);
         self.b.get(SP);
         self.b.load(I64, slot + MATCH_STATE_END);
-        self.b.byte(0x56); // i64.gt_u
+        self.b.i64_gt_u();
     }
 
     fn binary_test_result(&mut self, destination: ValId) {
@@ -220,7 +220,7 @@ impl Emitter<'_, '_> {
             self.b.const_i64(encode_atom(ATOM_TRUE));
             self.b.const_i64(encode_atom(ATOM_FALSE));
             self.b.get(self.i32_temp);
-            self.b.byte(0x1b); // select
+            self.b.select();
         }
         self.put(destination);
     }
@@ -241,22 +241,22 @@ impl Emitter<'_, '_> {
     fn variable_size_failure(&mut self, slot: u32, value: ValId, unit: u32) {
         self.get(value);
         self.b.const_i64(TAG_SMALL_MASK);
-        self.b.byte(0x83); // i64.and
+        self.b.i64_and();
         self.b.const_i64(TAG_SMALL);
-        self.b.byte(0x52); // i64.ne
+        self.b.i64_ne();
 
         // Reject negative sizes and oversized products before multiplying.
         self.get(value);
         self.b.const_i64(u64::from(SMALL_SHIFT));
-        self.b.byte(0x87); // i64.shr_s
+        self.b.i64_shr_s();
         self.b.tee(self.i64_temp);
         self.binary_remaining(slot);
         self.b.const_i64(u64::from(unit.trailing_zeros()));
-        self.b.byte(0x88); // i64.shr_u
-        self.b.byte(0x56); // i64.gt_u
-        self.b.byte(0x72); // i32.or
+        self.b.i64_shr_u();
+        self.b.i64_gt_u();
+        self.b.i32_or();
         self.binary_position_past_end(slot);
-        self.b.byte(0x72); // i32.or
+        self.b.i32_or();
     }
 
     fn emit_match_size(&mut self, size: MatchSize) {
@@ -265,7 +265,7 @@ impl Emitter<'_, '_> {
             MatchSize::Variable { unit, .. } => {
                 self.b.get(self.i64_temp);
                 self.b.const_i64(u64::from(unit.trailing_zeros()));
-                self.b.byte(0x86); // i64.shl
+                self.b.i64_shl();
             }
         }
     }
@@ -275,52 +275,50 @@ impl Emitter<'_, '_> {
         self.b.load(I64, slot + MATCH_STATE_POSITION);
         self.b.tee(self.i64_temp);
         self.b.const_i64(7);
-        self.b.byte(0x83); // i64.and
-        self.b.byte(0x50); // i64.eqz
+        self.b.i64_and();
+        self.b.i64_eqz();
         self.b.get(SP);
         self.b.load(I64, slot + MATCH_STATE_END);
         self.b.get(self.i64_temp);
         self.b.const_i64(bits);
-        self.b.byte(0x7c); // i64.add
+        self.b.i64_add();
         self.b.tee(self.i64_aux);
-        self.b.byte(0x5a); // i64.ge_u
-        self.b.byte(0x71); // i32.and
+        self.b.i64_ge_u();
+        self.b.i32_and();
         self.b.get(self.i64_aux);
         self.b.get(self.i64_temp);
-        self.b.byte(0x5a); // i64.ge_u, reject unsigned addition wrap
-        self.b.byte(0x71);
-        self.b.raw(&[0x04, I32 as u8]); // if (result i32)
+        self.b.i64_ge_u(); // i64.ge_u, reject unsigned addition wrap
+        self.b.i32_and();
+        self.b.if_result(I32);
 
         self.b.get(SP);
         self.b.load(I32, slot + MATCH_STATE_BASE);
         self.b.get(self.i64_temp);
         self.b.const_i64(3);
-        self.b.byte(0x88); // i64.shr_u
-        self.b.byte(0xa7); // i32.wrap_i64
-        self.b.byte(0x6a); // i32.add
+        self.b.i64_shr_u();
+        self.b.i32_wrap_i64();
+        self.b.i32_add();
 
         let bytes = (bits / 8) as u8;
         let signed = flags & BS_FLAG_SIGNED != 0;
         if bytes == 1 || flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0 {
-            let opcode = match bytes {
-                1 => 0x31, // i64.load8_u
-                2 => 0x33, // i64.load16_u
-                4 => 0x35, // i64.load32_u
-                _ => unreachable!(),
-            };
-            self.b.raw(&[opcode - u8::from(signed), 0, 0]);
+            self.b.i64_load_narrow(bytes, signed, 0);
         } else {
             self.b.tee(self.i32_temp);
-            self.b.raw(&[0x31, 0, 0]); // i64.load8_u
+            self.b.i64_load8_u(0);
             for offset in 1..bytes {
                 self.b.const_i64(8);
-                self.b.byte(0x86); // i64.shl
+                self.b.i64_shl();
                 self.b.get(self.i32_temp);
-                self.b.raw(&[0x31, 0, offset]);
-                self.b.byte(0x84); // i64.or
+                self.b.i64_load8_u(u32::from(offset));
+                self.b.i64_or();
             }
             if signed {
-                self.b.byte(if bytes == 2 { 0xc3 } else { 0xc4 }); // i64.extend16/32_s
+                if bytes == 2 {
+                    self.b.i64_extend16_s();
+                } else {
+                    self.b.i64_extend32_s();
+                }
             }
         }
         self.tag_small();
@@ -356,7 +354,7 @@ impl Emitter<'_, '_> {
         self.put(destination);
         self.b.get(self.result_local);
         self.b.const_i64(TERM_THE_NON_VALUE);
-        self.b.byte(0x51); // i64.eq
+        self.b.i64_eq();
     }
 }
 

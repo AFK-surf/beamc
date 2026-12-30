@@ -15,7 +15,7 @@ use beamc_wasm_abi::{
 
 use crate::{
     cfg::{direct_bif_key, splits_call, trapping_arith, Graph, NodeId},
-    obj::{Code, Func, Global, Object, Sig, ValType},
+    obj::{BlockKind, Code, Func, Global, Object, Sig, ValType},
     tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs, Tier},
 };
 
@@ -857,53 +857,6 @@ pub(super) fn compile(
 }
 
 impl Code {
-    fn get(&mut self, local: u32) {
-        self.byte(0x20);
-        self.u32(local);
-    }
-
-    fn set(&mut self, local: u32) {
-        self.byte(0x21);
-        self.u32(local);
-    }
-
-    fn tee(&mut self, local: u32) {
-        self.byte(0x22);
-        self.u32(local);
-    }
-
-    fn load(&mut self, ty: V, offset: u32) {
-        let (opcode, align) = match ty {
-            I32 => (0x28, 2),
-            I64 => (0x29, 3),
-            F64 => (0x2b, 3),
-        };
-        self.byte(opcode);
-        self.u32(align);
-        self.u32(offset);
-    }
-
-    fn store(&mut self, ty: V, offset: u32) {
-        let (opcode, align) = match ty {
-            I32 => (0x36, 2),
-            I64 => (0x37, 3),
-            F64 => (0x39, 3),
-        };
-        self.byte(opcode);
-        self.u32(align);
-        self.u32(offset);
-    }
-
-    fn const_i32(&mut self, value: u32) {
-        self.byte(0x41);
-        self.i32(value as i32);
-    }
-
-    fn const_i64(&mut self, bits: u64) {
-        self.byte(0x42);
-        self.i64(bits as i64);
-    }
-
     fn ctx_load(&mut self, typ: V, offset: i32) {
         self.get(CTX);
         self.load(typ, offset as u32);
@@ -924,21 +877,13 @@ impl Code {
         self.load(typ, offset);
     }
 
-    fn open(&mut self, opcode: u8) {
-        self.byte(opcode);
-        self.byte(0x40); // empty block type
-    }
-
     fn failure_values(&mut self, returns: &[ssa::ValType]) {
         for &typ in returns {
             match typ {
                 ssa::ValType::Term => self.const_i64(TERM_THE_NON_VALUE),
                 ssa::ValType::I64 | ssa::ValType::RawHeapPtr => self.const_i64(0),
                 ssa::ValType::Bool => self.const_i32(0),
-                ssa::ValType::F64 => {
-                    self.byte(0x44);
-                    self.raw(&0u64.to_le_bytes());
-                }
+                ssa::ValType::F64 => self.const_f64(0),
             }
         }
     }
@@ -1121,7 +1066,7 @@ fn emit_function<'a>(
                 ),
             ));
         }
-        emitter.b.byte(0x00); // structured branches exhaust the region
+        emitter.b.unreachable(); // structured branches exhaust the region
         emitter.global.object.define(
             match kind {
                 BodyKind::Direct => unreachable!(),
@@ -1149,7 +1094,7 @@ fn emit_function<'a>(
         b.get(CTX);
         b.ctx_load(I64, CTX_OFF_REDS_LEFT);
         b.const_i64(u64::from(cost));
-        b.byte(0x7c); // i64.add
+        b.i64_add();
         b.store(I64, CTX_OFF_REDS_LEFT as u32);
         let reenter = region == 0 && plan.weight.is_some();
         if plan.slotted_inputs[region] {
@@ -1201,8 +1146,8 @@ fn reload_value(
     let web = plan.webs.of(value);
     if web != BS_WEB_NONE {
         b.const_i32(plan.bs_slots[web as usize]);
-        b.byte(0x6a);
-        b.byte(0xad); // i64.extend_i32_u
+        b.i32_add();
+        b.i64_extend_i32_u();
     } else {
         let off = spill_offset(&plan.site_slots[&site], value);
         b.load(ty(lower_rt::val_type(f, value)), off);
@@ -1482,7 +1427,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 Remat::I64(bits) => self.b.const_i64(bits),
                 Remat::F64(bits) => {
                     self.b.const_i64(bits);
-                    self.b.byte(0xbf); // f64.reinterpret_i64
+                    self.b.f64_reinterpret_i64();
                 }
                 Remat::Literal(lit) => self.global.literals.emit(&mut self.b, lit),
             }
@@ -1508,7 +1453,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
             let local = self.value_local(val);
             self.b.set(local);
         } else {
-            self.b.byte(0x1a); // drop, the match context is in its web's static slot
+            self.b.drop(); // drop, the match context is in its web's static slot
         }
     }
 
@@ -1520,8 +1465,8 @@ impl<'a, 'state> Emitter<'a, 'state> {
         }
     }
 
-    fn open(&mut self, opcode: u8, label: Option<NodeId>) {
-        self.b.open(opcode);
+    fn open(&mut self, kind: BlockKind, label: Option<NodeId>) {
+        self.b.open_block(kind);
         self.labels.push(label);
     }
 
@@ -1538,7 +1483,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     };
                     let merges = merges[id].clone();
                     if loops[id] {
-                        self.open(0x03, Some(id));
+                        self.open(BlockKind::Loop, Some(id));
                         self.work.push(Work::End);
                     }
                     for &merge in merges.iter().rev() {
@@ -1550,7 +1495,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                         self.work.push(Work::OpenBlock(merge));
                     }
                 }
-                Work::OpenBlock(id) => self.open(0x02, Some(id)),
+                Work::OpenBlock(id) => self.open(BlockKind::Block, Some(id)),
                 Work::Node(id) => {
                     self.work.push(Work::Body(id));
                     let node = &self.plan.graph.nodes[id];
@@ -1566,18 +1511,16 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 Work::Body(id) => self.body(id)?,
                 Work::End => {
                     self.labels.pop().expect("balanced region blocks");
-                    self.b.byte(0x0b);
+                    self.b.end();
                 }
-                Work::Else => self.b.byte(0x05),
+                Work::Else => self.b.else_(),
                 Work::SwitchDefault => {
-                    self.b.byte(0x0c);
-                    self.b
-                        .u32((self.labels.len() - 1 - self.switch_defaults.last().unwrap()) as u32);
+                    self.b.br((self.labels.len() - 1 - self.switch_defaults.last().unwrap()) as u32);
                 }
                 Work::EndSwitchDefault => {
                     self.switch_defaults.pop().expect("switch default scope");
                     self.labels.pop().expect("switch default label");
-                    self.b.byte(0x0b);
+                    self.b.end();
                 }
                 Work::SparseSplit(arms, lower, upper, key, default, args, frame) => {
                     if lower.is_empty() {
@@ -1589,8 +1532,8 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     } else {
                         self.b.get(self.i64_temp);
                         self.b.const_i64(key);
-                        self.b.byte(0x54); // i64.lt_u
-                        self.open(0x04, None);
+                        self.b.i64_lt_u();
+                        self.open(BlockKind::If, None);
                         self.work.push(Work::End);
                         self.work
                             .push(Work::Sparse(arms.clone(), upper, default, args, frame));
@@ -1608,7 +1551,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
         }
         assert!(self.labels.is_empty());
         if let Some(site) = self.exc_site {
-            self.b.byte(0x00); // the normal body always transfers control
+            self.b.unreachable(); // the normal body always transfers control
             self.b.wrap_in_block(body_start);
             if self.lazy_frame() {
                 // Frameless branches leave the inner block and allocate the
@@ -1770,12 +1713,12 @@ impl<'a, 'state> Emitter<'a, 'state> {
         match check {
             Check::None => {}
             Check::Fail(None) => {
-                self.b.open(0x04);
+                self.b.if_();
                 self.propagate();
-                self.b.byte(0x0b);
+                self.b.end();
             }
             Check::Fail(Some(block)) => {
-                self.open(0x04, None);
+                self.open(BlockKind::If, None);
                 self.work.push(Work::End);
                 self.work.push(Work::Edge(
                     self.plan.graph.starts[block.0 as usize],
@@ -1848,8 +1791,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 .rev()
                 .position(|label| *label == Some(id))
             {
-                self.b.byte(0x0c);
-                self.b.u32(depth as u32);
+                self.b.br(depth as u32);
             } else {
                 self.work.push(Work::Tree(id));
             }
@@ -1897,7 +1839,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
         } else if self.plan.frame != 0 {
             self.b.get(SP);
             self.b.const_i32(self.plan.frame);
-            self.b.byte(0x6a);
+            self.b.i32_add();
             self.b.set(SP);
         }
     }
@@ -1909,14 +1851,14 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 self.get(v);
             }
             self.b.get(direct::ST);
-            self.b.byte(0x0f);
+            self.b.return_();
             return;
         }
         if self.plan.leaf.is_some() {
             for &v in vals {
                 self.get(v);
             }
-            self.b.byte(0x0f); // return
+            self.b.return_();
             return;
         }
         self.state.sync(&mut self.b);
@@ -1969,16 +1911,16 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 match self.val(*cond) {
                     ssa::ValType::Term => {
                         self.b.const_i64(encode_atom(ATOM_TRUE));
-                        self.b.byte(0x51);
+                        self.b.i64_eq();
                     }
                     ssa::ValType::I64 => {
-                        self.b.byte(0x50);
-                        self.b.byte(0x45);
+                        self.b.i64_eqz();
+                        self.b.i32_eqz();
                     }
                     ssa::ValType::Bool => {}
                     _ => unreachable!("verified LowSSA branch condition"),
                 }
-                self.open(0x04, None);
+                self.open(BlockKind::If, None);
                 self.work.push(Work::End);
                 self.work.push(Work::Edge(
                     self.plan.graph.starts[else_bb.0 as usize],
@@ -2086,7 +2028,7 @@ impl<'a, 'state> Emitter<'a, 'state> {
                     self.dynamic_call(Dynamic::Bif(*mod_atom, *fun_atom), args, None);
                 }
             }
-            SsaTerm::Unreachable => self.b.byte(0x00),
+            SsaTerm::Unreachable => self.b.unreachable(),
         }
         Ok(())
     }
@@ -2132,15 +2074,15 @@ impl<'a> Emitter<'a, '_> {
         arms.sort_unstable_by_key(|a| a.key);
         self.get(value);
         if kind == ssa::SwitchKind::TupleArity {
-            self.b.byte(0xa7); // i32.wrap_i64
+            self.b.i32_wrap_i64();
             self.b.const_i32(!(TAG_PRIMARY_MASK as u32));
-            self.b.byte(0x71);
+            self.b.i32_and();
             self.b.load(I64, 0);
             self.b.const_i64(u64::from(HDR_ARITY_SHIFT));
-            self.b.byte(0x88); // i64.shr_u
+            self.b.i64_shr_u();
         } else if signed_small {
             self.b.const_i64(1 << 63);
-            self.b.byte(0x85); // i64.xor
+            self.b.i64_xor();
         }
         self.b.set(self.i64_temp);
 
@@ -2161,40 +2103,34 @@ impl<'a> Emitter<'a, '_> {
             && span / stride < arms.len() as u64 * 2
             && span / stride <= 4096
         {
-            self.open(0x02, None); // default
+            self.open(BlockKind::Block, None); // default
             for _ in &arms {
-                self.open(0x02, None);
+                self.open(BlockKind::Block, None);
             }
             self.b.get(self.i64_temp);
             self.b.const_i64(first);
-            self.b.byte(0x7d); // i64.sub
+            self.b.i64_sub();
             self.b.tee(self.i64_aux);
             self.b.const_i64(span);
-            self.b.byte(0x56); // i64.gt_u
+            self.b.i64_gt_u();
             if stride > 1 {
                 self.b.get(self.i64_aux);
                 self.b.const_i64(stride - 1);
-                self.b.byte(0x83);
-                self.b.byte(0x50);
-                self.b.byte(0x45);
-                self.b.byte(0x72);
+                self.b.i64_and();
+                self.b.i64_eqz();
+                self.b.i32_eqz();
+                self.b.i32_or();
             }
-            self.b.byte(0x0d); // br_if default
-            self.b.u32(arms.len() as u32);
+            self.b.br_if(arms.len() as u32);
             self.b.get(self.i64_aux);
             self.b.const_i64(u64::from(stride.trailing_zeros()));
-            self.b.byte(0x88);
-            self.b.byte(0xa7);
+            self.b.i64_shr_u();
+            self.b.i32_wrap_i64();
             let mut table = vec![arms.len() as u32; (span / stride) as usize + 1];
             for (i, arm) in arms.iter().enumerate() {
                 table[((arm.key - first) / stride) as usize] = i as u32;
             }
-            self.b.byte(0x0e);
-            self.b.u32(table.len() as u32);
-            for index in table {
-                self.b.u32(index);
-            }
-            self.b.u32(arms.len() as u32);
+            self.b.br_table(&table, arms.len() as u32);
             self.work
                 .push(Work::Edge(default, default_args, self.frame_live));
             self.work.push(Work::End);
@@ -2206,7 +2142,7 @@ impl<'a> Emitter<'a, '_> {
         } else {
             let count = arms.len();
             self.switch_defaults.push(self.labels.len());
-            self.open(0x02, None);
+            self.open(BlockKind::Block, None);
             self.work
                 .push(Work::Edge(default, default_args, self.frame_live));
             self.work.push(Work::EndSwitchDefault);
@@ -2231,8 +2167,8 @@ impl<'a> Emitter<'a, '_> {
         let arm = &arms[middle];
         self.b.get(self.i64_temp);
         self.b.const_i64(arm.key);
-        self.b.byte(0x51);
-        self.open(0x04, None);
+        self.b.i64_eq();
+        self.open(BlockKind::If, None);
         self.work.push(Work::End);
         // Keep exactly one default edge in the CFG. Binary leaves jump to
         // a local default label instead of emitting the successor repeatedly.
@@ -2295,8 +2231,8 @@ impl Emitter<'_, '_> {
         let b = &mut self.b;
         if let Some(existing_frame) = existing_frame {
             b.get(existing_frame);
-            b.byte(0x45); // i32.eqz
-            b.open(0x04);
+            b.i32_eqz();
+            b.if_();
         }
         let check = self.plan.frame < (1 << 31);
         let temp = self.grow_temp;
@@ -2304,10 +2240,10 @@ impl Emitter<'_, '_> {
             // Both addresses are in the same stack chunk.
             b.get(SP);
             b.ctx_load(I32, CTX_OFF_STACK_LIMIT);
-            b.byte(0x6b); // i32.sub
+            b.i32_sub();
             b.const_i32(self.plan.frame);
-            b.byte(0x48); // i32.lt_s
-            b.raw(&[0x04, I32 as u8]); // if (result i32)
+            b.i32_lt_s();
+            b.if_result(I32);
         }
         if direct {
             self.global.boundary.sync_out(b, direct::ST);
@@ -2320,8 +2256,8 @@ impl Emitter<'_, '_> {
         b.call(grow);
         // The `then` arm of `if (result i32)` leaves this local's new SP.
         b.tee(temp);
-        b.byte(0x45);
-        b.open(0x04);
+        b.i32_eqz();
+        b.if_();
         // On failure `grow` has marked the process to exit with `system_limit`;
         // return suspended straight to the driver without running catch handlers.
         if direct {
@@ -2330,18 +2266,18 @@ impl Emitter<'_, '_> {
         } else {
             b.const_i32(EXEC_SUSPENDED as u32);
         }
-        b.byte(0x0f);
-        b.byte(0x0b);
+        b.return_();
+        b.end();
         if direct {
             self.global.boundary.sync_in(b, direct::ST);
         }
         b.get(temp);
         if check {
-            b.byte(0x05);
+            b.else_();
             b.get(SP);
             b.const_i32(self.plan.frame);
-            b.byte(0x6b); // i32.sub
-            b.byte(0x0b);
+            b.i32_sub();
+            b.end();
         }
         b.set(SP);
         if self.global.stress_gc {
@@ -2352,7 +2288,7 @@ impl Emitter<'_, '_> {
             b.store(I32, SITE);
         }
         if existing_frame.is_some() {
-            b.byte(0x0b);
+            b.end();
         }
     }
 
@@ -2405,8 +2341,8 @@ impl Emitter<'_, '_> {
     fn return_if_block(&mut self) {
         self.b.tee(self.result_local);
         self.b.const_i64(BLOCK);
-        self.b.byte(0x51);
-        self.b.open(0x04);
+        self.b.i64_eq();
+        self.b.if_();
         if let Some(resume) = self.suspend_at {
             let entry = self.plan.cold_resumes[resume]
                 .or(self.plan.regions[resume])
@@ -2419,8 +2355,8 @@ impl Emitter<'_, '_> {
         } else {
             self.b.const_i32(EXEC_SUSPENDED as u32);
         }
-        self.b.byte(0x0f);
-        self.b.byte(0x0b);
+        self.b.return_();
+        self.b.end();
     }
 
     fn materialize(&mut self, resume: NodeId, continuation: Func) {
@@ -2492,16 +2428,15 @@ impl Emitter<'_, '_> {
             self.frameless_sink = true;
             self.labels.len()
         };
-        self.b.byte(0x0c); // br
-        self.b.u32(depth as u32);
+        self.b.br(depth as u32);
         Ok(())
     }
 
     fn check_badarith(&mut self) -> Result<(), CompileError> {
-        self.open(0x04, None);
+        self.open(BlockKind::If, None);
         self.branch_badarith()?;
         self.labels.pop();
-        self.b.byte(0x0b);
+        self.b.end();
         Ok(())
     }
 
@@ -2513,10 +2448,10 @@ impl Emitter<'_, '_> {
         );
         if self.is_direct() {
             self.b.get(direct::ST);
-            self.b.byte(0xa7); // i32.wrap_i64
+            self.b.i32_wrap_i64();
             self.b.get(direct::ST);
             self.b.const_i64(u64::from(words) * 8);
-            self.b.byte(0x7c);
+            self.b.i64_add();
             self.b.set(direct::ST);
             return;
         }
@@ -2527,7 +2462,7 @@ impl Emitter<'_, '_> {
         self.b.get(hp); // Return the old top to the allocation instruction.
         self.b.get(hp);
         self.b.const_i32(words * 8);
-        self.b.byte(0x6a);
+        self.b.i32_add();
         self.b.set(hp);
     }
 
@@ -2539,14 +2474,14 @@ impl Emitter<'_, '_> {
                 .import(SYM_ENSURE_X_EXTRA, &[I32], &[I64]);
             self.b.get(CTX);
             self.b.call(helper);
-            self.b.byte(0x1a);
+            self.b.drop();
         }
         for (i, &val) in args.iter().enumerate() {
             let offset = self.b.x_address(i);
             self.get(val);
             let typ = ty(self.val(val));
             if typ == I32 {
-                self.b.byte(0xad); // zero the upper half of the term slot
+                self.b.i64_extend_i32_u(); // zero the upper half of the term slot
             }
             self.b.store(if typ == I32 { I64 } else { typ }, offset);
         }
@@ -2584,7 +2519,7 @@ impl Emitter<'_, '_> {
             self.put(dst);
             self.b.get(2);
             self.b.const_i64(TERM_THE_NON_VALUE);
-            self.b.byte(0x51);
+            self.b.i64_eq();
             return Check::Fail(lower_rt::instr_side_exit(instr));
         }
         let (exc, ret_type) = match instr {
@@ -2619,8 +2554,8 @@ impl Emitter<'_, '_> {
             SsaInstr::RecvWait { timeout_bb, .. } => {
                 if let Some(timeout) = timeout_bb {
                     self.b.get(2);
-                    self.b.byte(0x50);
-                    self.b.byte(0x45);
+                    self.b.i64_eqz();
+                    self.b.i32_eqz();
                     return Check::Fail(Some(*timeout));
                 }
                 return Check::None;
@@ -2630,11 +2565,11 @@ impl Emitter<'_, '_> {
         if ret_type == Some(ssa::ValType::Term) {
             self.b.get(2);
             self.b.const_i64(TERM_THE_NON_VALUE);
-            self.b.byte(0x51);
+            self.b.i64_eq();
         } else {
             self.b.ctx_load(I64, CTX_OFF_EXC_CLASS);
-            self.b.byte(0x50);
-            self.b.byte(0x45);
+            self.b.i64_eqz();
+            self.b.i32_eqz();
         }
         Check::Fail(exc)
     }
@@ -2651,12 +2586,12 @@ impl Emitter<'_, '_> {
                 let base_args: Vec<_> = args.iter().map(|&arg| base::BaseArg::Val(arg)).collect();
                 if let Some((result, cost)) = self.base_guard(*callee, &base_args) {
                     // The continuation takes the clause's result as the callee's return.
-                    self.b.open(0x04);
+                    self.b.if_();
                     if cost != 0 {
                         self.b.get(CTX);
                         self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
                         self.b.const_i64(u64::from(cost));
-                        self.b.byte(0x7d); // i64.sub
+                        self.b.i64_sub();
                         self.b.store(I64, CTX_OFF_REDS_LEFT as u32);
                     }
                     self.b.get(CTX);
@@ -2664,7 +2599,7 @@ impl Emitter<'_, '_> {
                     self.b.get(result);
                     self.b
                         .return_call(self.plan.regions[resume].expect("call continuation entry"));
-                    self.b.byte(0x0b);
+                    self.b.end();
                 }
                 let site = self.plan.sites[&(self.block, self.index)];
                 // The callee publishes its own site at the next runtime
@@ -2768,8 +2703,8 @@ impl Emitter<'_, '_> {
             }
         }
         self.b.get(self.result_local);
-        self.b.byte(0x50);
-        self.b.open(0x04);
+        self.b.i64_eqz();
+        self.b.if_();
         self.b.get(CTX);
         self.b.get(SP);
         self.b.const_i64(TERM_THE_NON_VALUE);
@@ -2780,11 +2715,11 @@ impl Emitter<'_, '_> {
             self.b.load(I32, CONT);
             self.b.return_call_indirect(self.plan.returns.sig);
         }
-        self.b.byte(0x0b);
+        self.b.end();
         self.b.get(CTX);
         self.b.get(SP);
         self.b.get(self.result_local);
-        self.b.byte(0xa7);
+        self.b.i32_wrap_i64();
         self.b.return_call_indirect(self.global.xentry);
         Check::None
     }
@@ -2803,7 +2738,7 @@ impl Emitter<'_, '_> {
                 self.b.get(CTX);
                 self.b
                     .table_index(self.global.xentries[callee.0 as usize].expect("fun x-entry"));
-                self.b.byte(0xad);
+                self.b.i64_extend_i32_u();
                 let arity = usize::from(self.global.function(*callee).arity) - free.len();
                 self.b.const_i64(arity as u64);
                 self.b.const_i64(free.len() as u64);
@@ -2830,7 +2765,7 @@ impl Emitter<'_, '_> {
                 self.put(*dst);
                 self.b.get(self.result_local);
                 self.b.const_i64(TERM_THE_NON_VALUE);
-                self.b.byte(0x51);
+                self.b.i64_eq();
                 return Ok(Check::Fail(None));
             }
             SsaInstr::RecvPeek { dst, has_msg } => {
@@ -2843,7 +2778,7 @@ impl Emitter<'_, '_> {
                 self.put(*dst);
                 self.b.get(self.result_local);
                 self.b.const_i64(TERM_THE_NON_VALUE);
-                self.b.byte(0x52);
+                self.b.i64_ne();
                 self.put(*has_msg);
             }
             SsaInstr::RecvRemove => {
@@ -2884,7 +2819,9 @@ impl Emitter<'_, '_> {
         self.b.get(reds);
         self.b.get(reds);
         self.b.const_i64(i64::MIN as u64);
-        self.b.raw(&[0x52, 0xad, 0x7d]); // i64.ne; i64.extend_i32_u; i64.sub
+        self.b.i64_ne();
+        self.b.i64_extend_i32_u();
+        self.b.i64_sub();
         if self.state.reds.is_some() {
             self.b.set(reds);
         } else {
@@ -2902,7 +2839,7 @@ impl Emitter<'_, '_> {
             self.b.charge_packed(cost);
             self.b.get(direct::ST);
             self.b.const_i64(1 << 32);
-            self.b.byte(0x53); // i64.lt_s
+            self.b.i64_lt_s();
         } else {
             let reds = self
                 .state
@@ -2910,12 +2847,12 @@ impl Emitter<'_, '_> {
                 .expect("reduction check needs a cached counter");
             self.b.get(reds);
             self.b.const_i64(u64::from(cost));
-            self.b.byte(0x7d);
+            self.b.i64_sub();
             self.b.tee(reds);
             self.b.const_i64(0);
-            self.b.byte(0x57); // i64.le_s
+            self.b.i64_le_s();
         }
-        self.b.open(0x04);
+        self.b.if_();
         let allocated = self.enter_cold_frame();
         for &val in &self.plan.live[self.node] {
             // save_site spills and publishes the roots.
@@ -2934,14 +2871,14 @@ impl Emitter<'_, '_> {
         let yield_fn = self.helper(beamc_wasm_abi::Helper::Yield, SYM_YIELD, &[I32]);
         self.b.get(CTX);
         self.b.call(yield_fn);
-        self.b.byte(0x1a);
+        self.b.drop();
         if self.is_direct() {
             self.return_status(direct::SUSPENDED);
         } else {
             self.b.const_i32(EXEC_SUSPENDED as u32);
-            self.b.byte(0x0f);
+            self.b.return_();
         }
-        self.b.byte(0x0b);
+        self.b.end();
         // The suspended frame belongs to the retry continuation.
         self.frame_live &= !allocated;
     }
@@ -2957,7 +2894,7 @@ impl Emitter<'_, '_> {
                     self.b.ctx_load(I32, CTX_OFF_HEAP_LIMIT);
                 }
                 self.b.get(direct::ST);
-                self.b.byte(0xa7); // i32.wrap_i64
+                self.b.i32_wrap_i64();
             } else {
                 self.b.get(
                     self.state
@@ -2970,14 +2907,14 @@ impl Emitter<'_, '_> {
                         .expect("heap check needs a cached heap pointer"),
                 );
             }
-            self.b.byte(0x6b); // i32.sub
+            self.b.i32_sub();
             self.b.const_i32(bytes as u32);
-            self.b.byte(0x48); // i32.lt_s
+            self.b.i32_lt_s();
             if self.global.stress_gc {
                 self.stress_gc_enabled();
-                self.b.byte(0x72);
+                self.b.i32_or();
             }
-            self.b.open(0x04);
+            self.b.if_();
         }
         self.save_site();
         let gc_alloc = self.helper(beamc_wasm_abi::Helper::GcAlloc, SYM_GC_ALLOC, &[I32, I64]);
@@ -2986,7 +2923,7 @@ impl Emitter<'_, '_> {
         self.b.call(gc_alloc);
         self.after_helper();
         if check {
-            self.b.byte(0x0b);
+            self.b.end();
         }
     }
 
@@ -2998,7 +2935,7 @@ impl Emitter<'_, '_> {
         self.b.address(symbol, 0);
         self.b.load(I32, 0);
         self.b.const_i32(beamc_wasm_abi::STRESS_GC);
-        self.b.byte(0x71);
+        self.b.i32_and();
     }
 }
 
@@ -3018,7 +2955,7 @@ impl Emitter<'_, '_> {
                 && across.binary_search_by_key(&val, |r| r.0).is_err()
         });
         self.stress_gc_enabled();
-        self.b.open(0x04);
+        self.b.if_();
         self.save_site();
 
         let size = operands.len() as u32;
@@ -3036,12 +2973,12 @@ impl Emitter<'_, '_> {
                 self.get(val);
                 if self.val(val) == ssa::ValType::RawHeapPtr {
                     self.b.const_i64(TAG_PRIMARY_BOXED);
-                    self.b.byte(0x84); // i64.or
+                    self.b.i64_or();
                     self.b.const_i64(0);
                     self.get(val);
                     self.b.const_i64(0);
-                    self.b.byte(0x52); // i64.ne
-                    self.b.byte(0x1b); // select, preserve a null raw pointer
+                    self.b.i64_ne();
+                    self.b.select(); // select, preserve a null raw pointer
                 }
                 self.b.store(I64, i as u32 * 8);
             }
@@ -3060,11 +2997,11 @@ impl Emitter<'_, '_> {
             self.b.load(I64, i as u32 * 8);
             if self.val(val) == ssa::ValType::RawHeapPtr {
                 self.b.const_i64(!TAG_PRIMARY_MASK);
-                self.b.byte(0x83);
+                self.b.i64_and();
             }
             self.put(val);
         }
-        self.b.byte(0x0b);
+        self.b.end();
     }
 }
 

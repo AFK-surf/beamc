@@ -364,7 +364,7 @@ impl Emitter<'_, '_> {
                 BaseArg::Untag(val) => {
                     self.get(val);
                     self.b.const_i64(u64::from(SMALL_SHIFT));
-                    self.b.byte(0x87); // i64.shr_s
+                    self.b.i64_shr_s();
                 }
             }
             let local = self.new_local(ty(g.param_types[i]));
@@ -373,8 +373,11 @@ impl Emitter<'_, '_> {
         }
         let result = self.new_local(ty(g.ret_types[0]));
 
-        self.b.raw(&[0x02, I32 as u8]); // block (result i32)
-        let miss = |b: &mut Code| b.raw(&[0x0d, 0, 0x1a]); // br_if 0 with 0; drop
+        self.b.block_result(I32);
+        let miss = |b: &mut Code| {
+            b.br_if(0);
+            b.drop();
+        };
                                                            // The callee's entry check would yield below one reduction.
         self.b.const_i32(0);
         if self.is_direct() {
@@ -384,7 +387,7 @@ impl Emitter<'_, '_> {
             self.b.ctx_load(I64, CTX_OFF_REDS_LEFT);
             self.b.const_i64(u64::from(clause.cost + 1));
         }
-        self.b.raw(&[0x53]); // i64.lt_s
+        self.b.i64_lt_s();
         miss(&mut self.b);
 
         let mut sub = Emitter {
@@ -441,7 +444,7 @@ impl Emitter<'_, '_> {
                     sub.b.const_i32(0);
                     sub.get(cond);
                     if expect {
-                        sub.b.byte(0x45); // i32.eqz
+                        sub.b.i32_eqz();
                     }
                     miss(&mut sub.b);
                 }
@@ -457,14 +460,14 @@ impl Emitter<'_, '_> {
                                 (SwitchKey::Small(small), _) => small as u64,
                                 (SwitchKey::Atom(atom), _) => encode_atom(atom),
                             });
-                            sub.b.byte(0x52); // i64.ne
+                            sub.b.i64_ne();
                         }
                         SwitchKind::TupleArity => {
                             let SwitchKey::Small(arity) = key else {
                                 unreachable!("tuple arity keys are small")
                             };
                             sub.header_test(val, u64::MAX, &[make_header(HDR_TUPLE, arity as u64)]);
-                            sub.b.byte(0x45); // i32.eqz
+                            sub.b.i32_eqz();
                         }
                     }
                     miss(&mut sub.b);
@@ -477,7 +480,7 @@ impl Emitter<'_, '_> {
         sub.b.const_i32(1);
         self.b = core::mem::take(&mut sub.b);
         self.local_types = core::mem::take(&mut sub.local_types);
-        self.b.byte(0x0b);
+        self.b.end();
         Some((result, clause.cost))
     }
 

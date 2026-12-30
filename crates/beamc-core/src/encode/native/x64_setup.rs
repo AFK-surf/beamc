@@ -34,8 +34,7 @@ fn record(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) {
 }
 
 fn emit_raise_tuple_finalize(e: &mut X86Emitter, class: u8, arity: u8) -> NativeThunk {
-    e.op_mem(true, &[0xC7], 0, X86_REGS.heap, 0);
-    e.buf.extend_from_slice(&(i32::from(arity) << 6).to_le_bytes());
+    e.store_mi32(X86_REGS.heap, 0, i32::from(arity) << 6);
     e.lea(X86_REGS.args[2], X86_REGS.heap, 2);
     e.alu_ri(AluOp::Add, X86_REGS.heap, i32::from(arity + 1) * 8);
     e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
@@ -231,8 +230,7 @@ pub(super) fn emit_mem_pair(
                 && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if let Ok(imm32) = i32::try_from(*imm as i64) {
-                e.op_mem(true, &[0xC7], 0, *base, *off);
-                e.buf.extend_from_slice(&imm32.to_le_bytes());
+                e.store_mi32(*base, *off, imm32);
                 return 2;
             }
         }
@@ -243,13 +241,7 @@ pub(super) fn emit_mem_pair(
                 && *base < FPR_BASE
                 && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
-            if (-128..=127).contains(imm) {
-                e.op_mem(true, &[0x83], 7, *base, *off);
-                e.buf.push(*imm as u8);
-            } else {
-                e.op_mem(true, &[0x81], 7, *base, *off);
-                e.buf.extend_from_slice(&imm.to_le_bytes());
-            }
+            e.cmp_mi(*base, *off, *imm);
             return 2;
         }
         // `mov [base+off], s; cmp a, b` -> `cmpq b, [base+off]` (39 /r) or `cmpq [base+off], a` (3B /r)
@@ -263,9 +255,9 @@ pub(super) fn emit_mem_pair(
                 && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if *dst == *a {
-                e.op_mem(true, &[0x39], *b, *base, *off);
+                e.cmp_mr(*base, *off, *b);
             } else {
-                e.op_mem(true, &[0x3B], *a, *base, *off);
+                e.cmp_rm(*a, *base, *off);
             }
             return 2;
         }
@@ -278,15 +270,7 @@ pub(super) fn emit_mem_pair(
                 && *adst < FPR_BASE
                 && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
-            let opcode: &[u8] = match op {
-                AluOp::Add => &[0x03],
-                AluOp::Sub => &[0x2B],
-                AluOp::And => &[0x23],
-                AluOp::Or => &[0x0B],
-                AluOp::Xor => &[0x33],
-                AluOp::Mul => &[0x0F, 0xAF],
-            };
-            e.op_mem(true, opcode, *adst, *base, *off);
+            e.alu_rm(*op, *adst, *base, *off);
             return 2;
         }
         // `mov dst, src; and $imm7, dst; je/jne` -> `testb $imm7, src_lo8`
@@ -302,13 +286,7 @@ pub(super) fn emit_mem_pair(
             && reg_dead_from(ops, flow, true, *dst, i + 2)
             && flags_dead_after(ops, flow, true, i + 2) =>
         {
-            let m = *imm as u8;
-            match *src {
-                0 => e.buf.extend_from_slice(&[0xA8, m]),
-                1..=3 => e.buf.extend_from_slice(&[0xF6, 0xC0 | *src, m]),
-                4..=7 => e.buf.extend_from_slice(&[0x40, 0xF6, 0xC0 | *src, m]),
-                _ => e.buf.extend_from_slice(&[0x41, 0xF6, 0xC0 | (*src & 7), m]),
-            }
+            e.test_ri8(*src, *imm as u8);
             return 2;
         }
         // `mov dst, src; add/sub $imm32, dst` -> `leaq disp(src), dst` when RFLAGS are dead.
@@ -341,8 +319,7 @@ pub(super) fn emit_mem_pair(
             && (1..=0x7F).contains(imm)
             && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
-            e.op_mem(false, &[0xF6], 0, *base, *off);
-            e.buf.push(*imm as u8);
+            e.test_mi8(*base, *off, *imm as u8);
             return 2;
         }
         // `mov dst, src; mov [dst+off], dst` -> `mov [src+off], dst`

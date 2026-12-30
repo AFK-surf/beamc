@@ -11,7 +11,7 @@ use crate::encode::aarch64::{
     addsub_imm, addsub_reg, adr, b, b_cond, br, ldp_post, ldr_uimm, ldur, mov_reg, stp_pre,
     str_uimm, ubfm, A64Emitter, BRK0, IP0, S0, S1, SP, XZR,
 };
-use crate::encode::x86_64::{X86Emitter, RCX, RDX, R10, RSP};
+use crate::encode::x86_64::{X86Emitter, RCX, RDX, R10, R11, RSP};
 use crate::encode::{
     enc_err, patch_u32, put_u32, put_u64, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
@@ -122,8 +122,8 @@ pub(in crate::encode) fn emit_x64_site(
     let helper = SwitchHelper::from_kind(table.kind).expect("emit_x64_site called on Dense");
     match table.kind {
         SwitchTableKind::BSearch { .. } => {
-            // lea r10, [rip + 5]  (points to inline table right after the 5B `jmp rel32`)
-            e.buf.extend_from_slice(&[0x4C, 0x8D, 0x15, 0x05, 0x00, 0x00, 0x00]);
+            // lea r10, [rip + table_rel]  (points to inline table right after `jmp rel32`)
+            let lea_pos = e.lea_rip(R10);
             let jmp_pos = e.jmp32();
             relocs.push(Relocation {
                 offset: jmp_pos as u32,
@@ -132,6 +132,7 @@ pub(in crate::encode) fn emit_x64_site(
                 addend: -4,
             });
             let start = e.buf.len() as u32;
+            patch_u32(&mut e.buf, lea_pos, start - (lea_pos as u32 + 4));
             // `start + 0`: `u32 N`
             put_u32(&mut e.buf, table.keys.len() as u32);
             // `start + 4`: `i32 default_rel` (relative to `start + 4`)
@@ -146,8 +147,8 @@ pub(in crate::encode) fn emit_x64_site(
             start
         }
         SwitchTableKind::Value { val_kind, .. } => {
-            // lea r10, [rip + 16]  (5B `call` + 6B `jnc rel32` + 5B `jmp rel32` = 16B)
-            e.buf.extend_from_slice(&[0x4C, 0x8D, 0x15, 0x10, 0x00, 0x00, 0x00]);
+            // lea r10, [rip + table_rel]  (points to inline table after call + jnc + jmp)
+            let lea_pos = e.lea_rip(R10);
             let call_pos = e.call32();
             relocs.push(Relocation {
                 offset: call_pos as u32,
@@ -156,10 +157,12 @@ pub(in crate::encode) fn emit_x64_site(
                 addend: -4,
             });
             let start = e.buf.len() as u32;
-            // `start + 0`: 6-byte `jnc default_rel32` (0F 83 rel32; CF=0 on miss).
-            e.buf.extend_from_slice(&[0x0F, 0x83, 0x00, 0x00, 0x00, 0x00]);
+            // `start + 0`: 6-byte `jnc default_rel32` (CF=0 on miss).
+            e.jcc32(Cond::Uge);
             // `start + 6`: 5-byte `jmp hit_rel32` (CF=1 on hit; mapped value in R10).
             e.jmp32();
+            let table_start = e.buf.len() as u32;
+            patch_u32(&mut e.buf, lea_pos, table_start - (lea_pos as u32 + 4));
             // `start + 11`: `u32 N` followed by N `(u32 key, val)` entries.
             put_u32(&mut e.buf, table.keys.len() as u32);
             let mut i = 0;
@@ -352,94 +355,70 @@ fn emit_x64_helper(e: &mut X86Emitter, helper: SwitchHelper) {
         // Save `&table` (`r10`) for miss path (`default_rel` at `[table + 4]`).
         e.push_reg(R10);
     }
-    // mov rcx, r10
-    e.buf.extend_from_slice(&[0x4C, 0x89, 0xD1]);
-    // mov r10d, dword ptr [rcx]  (N; zero-extends to r10)
-    e.buf.extend_from_slice(&[0x44, 0x8B, 0x11]);
+    e.mov_rr(RCX, R10);
+    e.load32(R10, RCX, 0); // N (zero-extends to r10)
     let entries_off: i32 = if val_kind.is_some() { 4 } else { 8 };
     e.alu_ri(AluOp::Add, RCX, entries_off);
 
     let loop_pos = e.buf.len();
-    // cmp r10d, 1
-    e.buf.extend_from_slice(&[0x41, 0x83, 0xFA, 0x01]);
-    // jbe .check
-    let jbe_patch = e.buf.len() + 1;
-    e.buf.extend_from_slice(&[0x76, 0x00]);
-    // mov edx, r10d; shr edx, 1
-    e.buf.extend_from_slice(&[0x44, 0x89, 0xD2, 0xD1, 0xEA]);
-    let jcc_left_op: u8 = if signed { 0x7F } else { 0x77 }; // jg / ja
+    e.cmp_ri32(R10, 1);
+    let jbe_patch = e.jcc8(Cond::Ule);
+    e.mov_rr32(RDX, R10);
+    e.shr1_32(RDX);
+    let left_cond = if signed { Cond::Gt } else { Cond::Ugt };
     let jcc_left_patch;
     if !wide {
-        // cmp [rcx + rdx*8], r11d
-        e.buf.extend_from_slice(&[0x44, 0x39, 0x1C, 0xD1]);
-        jcc_left_patch = e.buf.len() + 1;
-        e.buf.extend_from_slice(&[jcc_left_op, 0x00]);
-        // lea rcx, [rcx + rdx*8]
-        e.buf.extend_from_slice(&[0x48, 0x8D, 0x0C, 0xD1]);
-        // sub r10d, edx
-        e.buf.extend_from_slice(&[0x41, 0x29, 0xD2]);
+        e.cmp_sib_r32(RCX, RDX, 8, R11);
+        jcc_left_patch = e.jcc8(left_cond);
+        e.lea_sib(RCX, RCX, RDX, 8);
+        e.sub_rr32(R10, RDX);
     } else {
-        // lea rdx, [rdx + rdx*2]  (rdx = 3 * half)
-        e.buf.extend_from_slice(&[0x48, 0x8D, 0x14, 0x52]);
-        // cmp [rcx + rdx*4], r11d (base + 12 * half)
-        e.buf.extend_from_slice(&[0x44, 0x39, 0x1C, 0x91]);
-        jcc_left_patch = e.buf.len() + 1;
-        e.buf.extend_from_slice(&[jcc_left_op, 0x00]);
-        // lea rcx, [rcx + rdx*4]
-        e.buf.extend_from_slice(&[0x48, 0x8D, 0x0C, 0x91]);
-        // mov edx, r10d; shr edx, 1; sub r10d, edx
-        e.buf.extend_from_slice(&[0x44, 0x89, 0xD2, 0xD1, 0xEA, 0x41, 0x29, 0xD2]);
+        // rdx = 3 * half; entry offset = rdx * 4 = 12 * half
+        e.lea_sib(RDX, RDX, RDX, 2);
+        e.cmp_sib_r32(RCX, RDX, 4, R11);
+        jcc_left_patch = e.jcc8(left_cond);
+        e.lea_sib(RCX, RCX, RDX, 4);
+        e.mov_rr32(RDX, R10);
+        e.shr1_32(RDX);
+        e.sub_rr32(R10, RDX);
     }
-    // jmp .loop
-    let jmp_loop1 = e.buf.len() + 1;
-    e.buf.extend_from_slice(&[0xEB, 0x00]);
-    e.buf[jmp_loop1] = (loop_pos as isize - (jmp_loop1 as isize + 1)) as i8 as u8;
+    let jmp_loop1 = e.jmp8();
+    e.patch_rel8(jmp_loop1, loop_pos);
 
     let left_pos = e.buf.len();
-    e.buf[jcc_left_patch] = (left_pos as isize - (jcc_left_patch as isize + 1)) as i8 as u8;
+    e.patch_rel8(jcc_left_patch, left_pos);
     if wide {
-        // mov edx, r10d; shr edx, 1
-        e.buf.extend_from_slice(&[0x44, 0x89, 0xD2, 0xD1, 0xEA]);
+        e.mov_rr32(RDX, R10);
+        e.shr1_32(RDX);
     }
-    // mov r10d, edx
-    e.buf.extend_from_slice(&[0x41, 0x89, 0xD2]);
-    // jmp .loop
-    let jmp_loop2 = e.buf.len() + 1;
-    e.buf.extend_from_slice(&[0xEB, 0x00]);
-    e.buf[jmp_loop2] = (loop_pos as isize - (jmp_loop2 as isize + 1)) as i8 as u8;
+    e.mov_rr32(R10, RDX);
+    let jmp_loop2 = e.jmp8();
+    e.patch_rel8(jmp_loop2, loop_pos);
 
     let check_pos = e.buf.len();
-    e.buf[jbe_patch] = (check_pos as isize - (jbe_patch as isize + 1)) as i8 as u8;
-    // cmp [rcx], r11d
-    e.buf.extend_from_slice(&[0x44, 0x39, 0x19]);
-    // jne .miss
-    let jne_miss_patch = e.buf.len() + 1;
-    e.buf.extend_from_slice(&[0x75, 0x00]);
+    e.patch_rel8(jbe_patch, check_pos);
+    e.cmp_mem_r32(RCX, 0, R11);
+    let jne_miss_patch = e.jcc8(Cond::Ne);
 
     match val_kind {
         None => {
-            // movsxd r10, dword ptr [rcx + 4]
-            e.buf.extend_from_slice(&[0x4C, 0x63, 0x51, 0x04]);
+            e.load_sxd32(R10, RCX, 4);
             e.alu_rr(AluOp::Add, R10, RCX);
             // Discard saved `&table`, restore rdx/rcx, jump directly (zero RSB touch).
             e.alu_ri(AluOp::Add, RSP, 8);
             e.pop_reg(RDX);
             e.pop_reg(RCX);
-            // jmp r10; ud2
-            e.buf.extend_from_slice(&[0x41, 0xFF, 0xE2]);
+            e.jmp_reg(R10);
             e.ud2();
         }
         Some(vk) => {
             match vk {
-                // mov r10d, dword ptr [rcx + 4] (zero-extends to r10)
-                SwitchValKind::U32 => e.buf.extend_from_slice(&[0x44, 0x8B, 0x51, 0x04]),
-                // movsxd r10, dword ptr [rcx + 4] (sign-extends to r10)
-                SwitchValKind::I32 => e.buf.extend_from_slice(&[0x4C, 0x63, 0x51, 0x04]),
-                // mov r10, qword ptr [rcx + 4]
-                SwitchValKind::U64 => e.buf.extend_from_slice(&[0x4C, 0x8B, 0x51, 0x04]),
+                SwitchValKind::U32 => e.load32(R10, RCX, 4),
+                SwitchValKind::I32 => e.load_sxd32(R10, RCX, 4),
+                SwitchValKind::U64 => e.load(R10, RCX, 4),
             }
-            // stc (CF=1 -> hit; pop does not touch CF; normal RSB-matched ret).
-            e.buf.push(0xF9);
+            // CF=1 -> hit; pop does not touch CF; normal RSB-matched ret.
+            e.stc();
             e.pop_reg(RDX);
             e.pop_reg(RCX);
             e.ret();
@@ -447,24 +426,22 @@ fn emit_x64_helper(e: &mut X86Emitter, helper: SwitchHelper) {
     }
 
     let miss_pos = e.buf.len();
-    e.buf[jne_miss_patch] = (miss_pos as isize - (jne_miss_patch as isize + 1)) as i8 as u8;
+    e.patch_rel8(jne_miss_patch, miss_pos);
     match val_kind {
         None => {
             // Pop saved `&table` into rcx, compute `(&table + 4) + i32 [rcx + 4]`.
             e.pop_reg(RCX);
-            // movsxd r10, dword ptr [rcx + 4]
-            e.buf.extend_from_slice(&[0x4C, 0x63, 0x51, 0x04]);
+            e.load_sxd32(R10, RCX, 4);
             e.alu_ri(AluOp::Add, RCX, 4);
             e.alu_rr(AluOp::Add, R10, RCX);
             e.pop_reg(RDX);
             e.pop_reg(RCX);
-            // jmp r10; ud2
-            e.buf.extend_from_slice(&[0x41, 0xFF, 0xE2]);
+            e.jmp_reg(R10);
             e.ud2();
         }
         Some(_) => {
-            // clc (CF=0 -> miss; normal RSB-matched ret).
-            e.buf.push(0xF8);
+            // CF=0 -> miss; normal RSB-matched ret.
+            e.clc();
             e.pop_reg(RDX);
             e.pop_reg(RCX);
             e.ret();
@@ -531,7 +508,7 @@ pub(in crate::encode) fn resolve_x64(
     while hi < helpers.len() {
         let h = helpers[hi];
         while e.buf.len() % 16 != 0 {
-            e.buf.push(0xCC);
+            e.int3();
         }
         let start = e.buf.len() as u32;
         emit_x64_helper(e, h);
@@ -564,7 +541,7 @@ fn ldr_w_uimm(t: u8, n: u8, off: u32) -> u32 {
 }
 
 /// `ldrsw Xt, [Xn, #off]` (`off` multiple of 4, `< 16384`).
-fn ldrsw_uimm(t: u8, n: u8, off: u32) -> u32 {
+pub(in crate::encode) fn ldrsw_uimm(t: u8, n: u8, off: u32) -> u32 {
     0xB980_0000 | (((off / 4) & 0xFFF) << 10) | (r(n) << 5) | r(t)
 }
 
@@ -1068,5 +1045,80 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn x64_site_and_helpers_emit_exact_machine_code() {
+        let bsearch_table = JumpTable {
+            dispatch: 0,
+            targets: vec![1, 2],
+            kind: SwitchTableKind::BSearch { signed: false },
+            keys: vec![42],
+            values: vec![],
+        };
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let start = emit_x64_site(&mut e, &mut relocs, &bsearch_table);
+        assert_eq!(start, 12);
+        assert_eq!(
+            &e.buf[..12],
+            &[0x4C, 0x8D, 0x15, 0x05, 0x00, 0x00, 0x00, 0xE9, 0x00, 0x00, 0x00, 0x00]
+        );
+
+        let value_table = JumpTable {
+            dispatch: 0,
+            targets: vec![1, 2],
+            kind: SwitchTableKind::Value { signed: false, val_kind: SwitchValKind::U32 },
+            keys: vec![42],
+            values: vec![99],
+        };
+        let mut e = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let start = emit_x64_site(&mut e, &mut relocs, &value_table);
+        assert_eq!(start, 12);
+        assert_eq!(
+            &e.buf[..23],
+            &[
+                0x4C, 0x8D, 0x15, 0x10, 0x00, 0x00, 0x00,
+                0xE8, 0x00, 0x00, 0x00, 0x00,
+                0x0F, 0x83, 0x00, 0x00, 0x00, 0x00,
+                0xE9, 0x00, 0x00, 0x00, 0x00,
+            ]
+        );
+
+        let mut e = X86Emitter::new();
+        emit_x64_helper(&mut e, SwitchHelper::BSearchU32);
+        assert_eq!(
+            e.buf,
+            &[
+                0x51, 0x52, 0x41, 0x52,
+                0x4C, 0x89, 0xD1,
+                0x44, 0x8B, 0x11,
+                0x48, 0x83, 0xC1, 0x08,
+                0x41, 0x83, 0xFA, 0x01,
+                0x76, 0x19,
+                0x44, 0x89, 0xD2, 0xD1, 0xEA,
+                0x44, 0x39, 0x1C, 0xD1,
+                0x77, 0x09,
+                0x48, 0x8D, 0x0C, 0xD1,
+                0x41, 0x29, 0xD2,
+                0xEB, 0xE6,
+                0x41, 0x89, 0xD2,
+                0xEB, 0xE1,
+                0x44, 0x39, 0x19,
+                0x75, 0x12,
+                0x4C, 0x63, 0x51, 0x04,
+                0x49, 0x01, 0xCA,
+                0x48, 0x83, 0xC4, 0x08,
+                0x5A, 0x59,
+                0x41, 0xFF, 0xE2, 0x0F, 0x0B,
+                0x59,
+                0x4C, 0x63, 0x51, 0x04,
+                0x48, 0x83, 0xC1, 0x04,
+                0x49, 0x01, 0xCA,
+                0x5A, 0x59,
+                0x41, 0xFF, 0xE2, 0x0F, 0x0B,
+            ]
+        );
     }
 }

@@ -184,37 +184,43 @@ pub(super) fn frame_weight(
 impl Code {
     pub(super) fn sync_in(&mut self, st: u32) {
         self.ctx_load(I64, CTX_OFF_REDS_LEFT);
-        for (bound, comparison) in [(i32::MIN, 0x53), (i32::MAX, 0x55)] {
+        for (bound, min_clamp) in [(i32::MIN, true), (i32::MAX, false)] {
             self.set(st);
             self.const_i64(bound as i64 as u64);
             self.get(st);
             self.get(st);
             self.const_i64(bound as i64 as u64);
-            self.raw(&[comparison, 0x1b]); // i64.lt_s/gt_s; select
+            if min_clamp {
+                self.i64_lt_s();
+            } else {
+                self.i64_gt_s();
+            }
+            self.select();
         }
         self.const_i64(32);
-        self.byte(0x86); // i64.shl
+        self.i64_shl();
         self.ctx_load(I32, CTX_OFF_HEAP_TOP);
-        self.raw(&[0xad, 0x84]); // i64.extend_i32_u; i64.or
+        self.i64_extend_i32_u();
+        self.i64_or();
         self.set(st);
     }
 
     pub(super) fn sync_out(&mut self, st: u32) {
         self.get(CTX);
         self.get(st);
-        self.byte(0xa7); // i32.wrap_i64
+        self.i32_wrap_i64();
         self.store(I32, CTX_OFF_HEAP_TOP as u32);
         self.get(CTX);
         self.get(st);
         self.const_i64(32);
-        self.byte(0x87); // i64.shr_s
+        self.i64_shr_s();
         self.store(I64, CTX_OFF_REDS_LEFT as u32);
     }
 
     pub(super) fn charge_packed(&mut self, cost: u32) {
         self.get(ST);
         self.const_i64(u64::from(cost) << 32);
-        self.byte(0x7d); // i64.sub
+        self.i64_sub();
         self.set(ST);
     }
 }
@@ -312,16 +318,17 @@ pub(super) fn emit<'a>(
         e.b.get(SP);
         e.b.load(I32, SITE);
         e.b.const_i32(SITE_CHUNK_LINK);
-        e.b.byte(0x46); // i32.eq
+        e.b.i32_eq();
         if plan.frame != 0 {
             e.b.get(SP);
             e.b.load(I32, SITE);
             e.b.const_i32(SITE_POISON);
-            e.b.raw(&[0x46, 0x72]); // i32.eq; i32.or
+            e.b.i32_eq();
+            e.b.i32_or();
         }
-        e.b.open(0x04);
-        e.b.byte(0x00); // unreachable
-        e.b.byte(0x0b);
+        e.b.if_();
+        e.b.unreachable();
+        e.b.end();
     }
     if plan.frame != 0 {
         if plan.frame_at == Some(0) {
@@ -344,16 +351,16 @@ pub(super) fn emit<'a>(
         if plan.nested || matches!(e.global.tier, Tier::MinBudget) {
             e.b.get(BUDGET);
             e.b.const_i32(weight);
-            e.b.byte(0x49); // i32.lt_u
-            e.b.open(0x04);
+            e.b.i32_lt_u();
+            e.b.if_();
             e.rewind_at_entry(entry_cost);
-            e.b.byte(0x0b);
+            e.b.end();
         }
         e.plan_forward_calls();
         e.work.push(Work::Tree(0));
         e.emit_regions()?;
         assert!(e.param_count + e.local_types.len() <= weight as usize);
-        e.b.byte(0x00); // structured branches exhaust the direct body
+        e.b.unreachable(); // structured branches exhaust the direct body
     } else {
         e.rewind_at_entry(entry_cost);
     }
@@ -392,8 +399,8 @@ fn emit_adapter(
 
     b.get(status);
     b.const_i64(FIRST_STATE);
-    b.byte(0x5a); // i64.ge_u
-    b.open(0x04);
+    b.i64_ge_u();
+    b.if_();
     global.boundary.sync_out(&mut b, status);
     b.get(CTX);
     b.get(SP);
@@ -403,32 +410,32 @@ fn emit_adapter(
     b.get(SP);
     b.load(I32, CONT);
     b.return_call_indirect(plan.returns.sig);
-    b.byte(0x0b);
+    b.end();
 
     b.get(status);
     b.const_i64(SUSPENDED);
-    b.byte(0x51);
-    b.open(0x04);
+    b.i64_eq();
+    b.if_();
     b.const_i32(EXEC_SUSPENDED as u32);
-    b.byte(0x0f);
-    b.byte(0x0b);
+    b.return_();
+    b.end();
 
     b.get(status);
     b.const_i64(REWIND);
-    b.byte(0x51);
-    b.open(0x04);
+    b.i64_eq();
+    b.if_();
     b.ctx_load(I32, CTX_OFF_SAVED_SP);
     b.set(deep_sp);
     b.global_get(global.pending_xentry);
     b.tee(xentry);
-    b.open(0x04);
+    b.if_();
     b.const_i32(0);
     b.global_set(global.pending_xentry);
     b.get(CTX);
     b.get(deep_sp);
     b.get(xentry);
     b.return_call_indirect(global.xentry);
-    b.byte(0x0b);
+    b.end();
     b.get(CTX);
     b.get(deep_sp);
     b.const_i64(0);
@@ -436,7 +443,7 @@ fn emit_adapter(
     b.load(I32, CONT);
     let retry = global.object.signature(&[I32, I32, I64], &[I32]);
     b.return_call_indirect(retry);
-    b.byte(0x0b);
+    b.end();
 
     b.get(CTX);
     b.get(SP);
@@ -476,14 +483,14 @@ pub(super) fn pop_resume_frame(b: &mut Code, object: &mut Object, frame: u32) {
     // ops::elide_entry_reds keeps a frame on every tail caller, so one shrink suffices.
     b.get(SP);
     b.const_i32(frame);
-    b.byte(0x6a); // i32.add
+    b.i32_add();
     b.tee(SP);
     b.load(I32, SITE);
     b.const_i32(SITE_CHUNK_LINK);
-    b.byte(0x46);
-    b.open(0x04);
+    b.i32_eq();
+    b.if_();
     shrink(b, object);
-    b.byte(0x0b);
+    b.end();
 }
 
 fn shrink(b: &mut Code, object: &mut Object) {
@@ -617,7 +624,7 @@ impl Emitter<'_, '_> {
             self.b.get(BUDGET);
             self.b
                 .const_i32(self.plan.weight.expect("direct frame weight"));
-            self.b.byte(0x6b); // i32.sub
+            self.b.i32_sub();
         }
         self.b.get(ST);
     }
@@ -647,12 +654,12 @@ impl Emitter<'_, '_> {
             } else {
                 self.get(term);
                 self.b.const_i64(TAG_SMALL_MASK);
-                self.b.byte(0x83); // i64.and
+                self.b.i64_and();
                 self.b.const_i64(TAG_SMALL);
-                self.b.byte(0x51); // i64.eq
+                self.b.i64_eq();
             }
             if !guarded.is_empty() {
-                self.b.byte(0x71); // i32.and
+                self.b.i32_and();
             }
             guarded.push(term);
         }
@@ -660,9 +667,9 @@ impl Emitter<'_, '_> {
         // reductions. That call keeps the same yield point and retry.
         self.b.get(ST);
         self.b.const_i64((u64::from(call.cost) + 1) << 32);
-        self.b.byte(0x59); // i64.ge_s
-        self.b.byte(0x71); // i32.and
-        self.open(0x04, None);
+        self.b.i64_ge_s();
+        self.b.i32_and();
+        self.open(BlockKind::If, None);
         self.b.charge_packed(call.cost);
         let base_args: Vec<_> = call
             .args
@@ -678,7 +685,7 @@ impl Emitter<'_, '_> {
             // The shared status check below reads the state as a callee's return.
             self.b.get(ST);
             self.b.set(self.result_local);
-            self.b.byte(0x05);
+            self.b.else_();
         }
         self.direct_call_prefix();
         for arg in &call.args {
@@ -687,7 +694,7 @@ impl Emitter<'_, '_> {
                 FastArg::Unbox(term, None) => {
                     self.get(term);
                     self.b.const_i64(u64::from(SMALL_SHIFT));
-                    self.b.byte(0x87); // i64.shr_s
+                    self.b.i64_shr_s();
                 }
             }
         }
@@ -697,10 +704,10 @@ impl Emitter<'_, '_> {
             self.put(dst);
         }
         if base.is_some() {
-            self.b.byte(0x0b);
+            self.b.end();
             self.labels.pop();
         }
-        self.b.byte(0x05);
+        self.b.else_();
         if let Some((hc, bx)) = call.sunk {
             let index = self.index;
             let SsaInstr::BoxI64 { dst, src } = self.f.blocks[self.block].instrs[bx] else {
@@ -731,7 +738,7 @@ impl Emitter<'_, '_> {
         for &dst in dsts.iter().rev() {
             self.put(dst);
         }
-        self.b.byte(0x0b);
+        self.b.end();
         self.labels.pop();
     }
 
@@ -762,7 +769,7 @@ impl Emitter<'_, '_> {
     pub(super) fn return_status(&mut self, status: u64) {
         self.b.failure_values(&self.f.ret_types);
         self.b.const_i64(status);
-        self.b.byte(0x0f);
+        self.b.return_();
     }
 
     fn rewind_at_entry(&mut self, cost: Option<u32>) {
@@ -808,14 +815,14 @@ impl Emitter<'_, '_> {
         }
         self.b.get(SP);
         self.b.const_i32(self.plan.frame);
-        self.b.byte(0x6a);
+        self.b.i32_add();
         self.b.tee(SP);
         self.b.load(I32, SITE);
         self.b.const_i32(SITE_CHUNK_LINK);
-        self.b.byte(0x46); // i32.eq
-        self.b.open(0x04);
+        self.b.i32_eq();
+        self.b.if_();
         shrink(&mut self.b, &mut self.global.object);
-        self.b.byte(0x0b);
+        self.b.end();
     }
 
     pub(super) fn resume_entry(&mut self, args: &[ValId]) {
@@ -841,7 +848,7 @@ impl Emitter<'_, '_> {
             }
             self.b.call(leaf);
             self.b.get(ST);
-            self.b.byte(0x0f);
+            self.b.return_();
         } else {
             self.b.get(BUDGET);
             self.b.get(ST);
@@ -872,7 +879,7 @@ impl Emitter<'_, '_> {
                 self.b.const_i32(0);
                 self.b.set(self.i32_aux);
             }
-            self.b.byte(0x05);
+            self.b.else_();
         }
         for i in 0..self.site_roots().len() {
             self.spill(self.site_roots()[i].0);
@@ -897,18 +904,18 @@ impl Emitter<'_, '_> {
 
         self.b.get(self.result_local);
         self.b.const_i64(FIRST_STATE);
-        self.b.byte(0x54); // i64.lt_u
-        self.b.open(0x04);
+        self.b.i64_lt_u();
+        self.b.if_();
         self.b.get(self.result_local);
         self.b.const_i64(EXCEPTION);
-        self.b.byte(0x54);
-        self.b.open(0x04);
+        self.b.i64_lt_u();
+        self.b.if_();
         let continuation = self.plan.regions[resume].expect("direct call recovery continuation");
         self.materialize(resume, continuation);
         self.b.failure_values(&self.f.ret_types);
         self.b.get(self.result_local);
-        self.b.byte(0x0f);
-        self.b.byte(0x0b);
+        self.b.return_();
+        self.b.end();
         if exc.is_some() {
             self.sync_in();
             self.b.const_i32(1);
@@ -918,17 +925,17 @@ impl Emitter<'_, '_> {
             self.pop_frame();
             self.return_status(EXCEPTION);
         }
-        self.b.byte(0x05);
+        self.b.else_();
         self.b.get(self.result_local);
         self.b.set(ST);
         if exc.is_some() {
             self.b.const_i32(0);
             self.b.set(self.i32_aux);
         }
-        self.b.byte(0x0b);
+        self.b.end();
         self.reload_roots();
         if base.is_some() {
-            self.b.byte(0x0b);
+            self.b.end();
             self.labels.pop();
         }
         if exc.is_some() {
@@ -941,7 +948,7 @@ impl Emitter<'_, '_> {
 
     /// Opens the branch of a call site whose callee's base clause applies.
     fn base_hit(&mut self, result: u32, cost: u32, dsts: &[ValId]) {
-        self.open(0x04, None);
+        self.open(BlockKind::If, None);
         if cost != 0 {
             self.b.charge_packed(cost);
         }
@@ -952,14 +959,14 @@ impl Emitter<'_, '_> {
     pub(super) fn return_tail_bif(&mut self) {
         self.b.get(self.result_local);
         self.b.const_i64(TERM_THE_NON_VALUE);
-        self.b.byte(0x51);
-        self.b.open(0x04);
+        self.b.i64_eq();
+        self.b.if_();
         self.propagate();
-        self.b.byte(0x0b);
+        self.b.end();
         self.pop_frame();
         self.b.get(self.result_local);
         self.b.get(ST);
-        self.b.byte(0x0f);
+        self.b.return_();
     }
 
     pub(super) fn direct_call_or_helper(&mut self, instr: &SsaInstr, resume: NodeId) -> Check {
@@ -1007,7 +1014,8 @@ impl Emitter<'_, '_> {
                 self.suspend_at = None;
                 if let Some(timeout) = timeout_bb {
                     self.b.get(self.result_local);
-                    self.b.raw(&[0x50, 0x45]);
+                    self.b.i64_eqz();
+                    self.b.i32_eqz();
                     Check::Fail(Some(*timeout))
                 } else {
                     Check::None
@@ -1025,13 +1033,13 @@ impl Emitter<'_, '_> {
         self.suspend_at = None;
 
         self.b.get(self.result_local);
-        self.b.byte(0x50); // zero is an exception
-        self.b.open(0x04);
+        self.b.i64_eqz(); // zero is an exception
+        self.b.if_();
         if resume.is_none() {
             self.pop_frame();
             self.return_status(EXCEPTION);
         }
-        self.b.byte(0x05);
+        self.b.else_();
         if let Some(resume) = resume {
             self.materialize(resume, self.plan.regions[resume].unwrap());
         } else {
@@ -1039,12 +1047,12 @@ impl Emitter<'_, '_> {
             self.b.publish_parent();
         }
         self.b.get(self.result_local);
-        self.b.byte(0xa7);
+        self.b.i32_wrap_i64();
         self.b.global_set(self.global.pending_xentry);
         self.return_status(REWIND);
-        self.b.byte(0x0b);
+        self.b.end();
         if resume.is_none() {
-            self.b.byte(0x00);
+            self.b.unreachable();
             return Check::None;
         }
         self.sync_in();

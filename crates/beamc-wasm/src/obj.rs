@@ -38,6 +38,14 @@ pub(crate) enum ValType {
     F64 = 0x7c,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BlockKind {
+    Block = 0x02,
+    Loop = 0x03,
+    If = 0x04,
+}
+
 #[derive(Clone, Copy)]
 enum Target {
     Func(Func),
@@ -68,33 +76,33 @@ impl Code {
 
     /// Add a label around the emitted body so cold branches can exit to its end.
     pub(crate) fn wrap_in_block(&mut self, start: usize) {
-        let block = [0x02, 0x40]; // block (no result)
+        let block = [BlockKind::Block as u8, 0x40]; // block (no result)
         self.bytes.splice(start..start, block);
         for reloc in &mut self.relocs {
             if reloc.offset as usize >= start {
                 reloc.offset += block.len() as u32;
             }
         }
-        self.byte(0x0b);
+        self.end();
     }
 
-    pub(crate) fn byte(&mut self, byte: u8) {
+    fn byte(&mut self, byte: u8) {
         self.bytes.push(byte);
     }
 
-    pub(crate) fn raw(&mut self, bytes: &[u8]) {
+    fn raw(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
 
-    pub(crate) fn u32(&mut self, value: u32) {
+    fn u32(&mut self, value: u32) {
         uleb(&mut self.bytes, value);
     }
 
-    pub(crate) fn i32(&mut self, value: i32) {
+    fn i32(&mut self, value: i32) {
         sleb(&mut self.bytes, i64::from(value));
     }
 
-    pub(crate) fn i64(&mut self, value: i64) {
+    fn i64(&mut self, value: i64) {
         sleb(&mut self.bytes, value);
     }
 
@@ -106,6 +114,60 @@ impl Code {
             addend,
         });
         self.raw(&padded_uleb(index));
+    }
+
+    pub(crate) fn unreachable(&mut self) {
+        self.byte(0x00);
+    }
+
+    pub(crate) fn open_block(&mut self, kind: BlockKind) {
+        self.byte(kind as u8);
+        self.byte(0x40); // empty block type
+    }
+
+    pub(crate) fn block_result(&mut self, ty: ValType) {
+        self.byte(BlockKind::Block as u8);
+        self.byte(ty as u8);
+    }
+
+    pub(crate) fn if_(&mut self) {
+        self.open_block(BlockKind::If);
+    }
+
+    pub(crate) fn if_result(&mut self, ty: ValType) {
+        self.byte(BlockKind::If as u8);
+        self.byte(ty as u8);
+    }
+
+    pub(crate) fn else_(&mut self) {
+        self.byte(0x05);
+    }
+
+    pub(crate) fn end(&mut self) {
+        self.byte(0x0b);
+    }
+
+    pub(crate) fn br(&mut self, depth: u32) {
+        self.byte(0x0c);
+        self.u32(depth);
+    }
+
+    pub(crate) fn br_if(&mut self, depth: u32) {
+        self.byte(0x0d);
+        self.u32(depth);
+    }
+
+    pub(crate) fn br_table(&mut self, targets: &[u32], default: u32) {
+        self.byte(0x0e);
+        self.u32(len(targets));
+        for &target in targets {
+            self.u32(target);
+        }
+        self.u32(default);
+    }
+
+    pub(crate) fn return_(&mut self) {
+        self.byte(0x0f);
     }
 
     pub(crate) fn call(&mut self, func: Func) {
@@ -124,6 +186,29 @@ impl Code {
         self.immediate(TABLE_NUMBER_LEB, Target::Table, 0, 0);
     }
 
+    pub(crate) fn drop(&mut self) {
+        self.byte(0x1a);
+    }
+
+    pub(crate) fn select(&mut self) {
+        self.byte(0x1b);
+    }
+
+    pub(crate) fn get(&mut self, local: u32) {
+        self.byte(0x20);
+        self.u32(local);
+    }
+
+    pub(crate) fn set(&mut self, local: u32) {
+        self.byte(0x21);
+        self.u32(local);
+    }
+
+    pub(crate) fn tee(&mut self, local: u32) {
+        self.byte(0x22);
+        self.u32(local);
+    }
+
     pub(crate) fn global_get(&mut self, global: Global) {
         self.byte(0x23);
         self.immediate(GLOBAL_INDEX_LEB, Target::Global(global), 0, global.0);
@@ -132,6 +217,64 @@ impl Code {
     pub(crate) fn global_set(&mut self, global: Global) {
         self.byte(0x24);
         self.immediate(GLOBAL_INDEX_LEB, Target::Global(global), 0, global.0);
+    }
+
+    pub(crate) fn load(&mut self, ty: ValType, offset: u32) {
+        let (opcode, align) = match ty {
+            ValType::I32 => (0x28, 2),
+            ValType::I64 => (0x29, 3),
+            ValType::F64 => (0x2b, 3),
+        };
+        self.byte(opcode);
+        self.u32(align);
+        self.u32(offset);
+    }
+
+    pub(crate) fn i64_load8_u(&mut self, offset: u32) {
+        self.byte(0x31);
+        self.u32(0);
+        self.u32(offset);
+    }
+
+    pub(crate) fn i64_load_narrow(&mut self, bytes: u8, signed: bool, offset: u32) {
+        let opcode = match (bytes, signed) {
+            (1, true) => 0x30,
+            (1, false) => 0x31,
+            (2, true) => 0x32,
+            (2, false) => 0x33,
+            (4, true) => 0x34,
+            (4, false) => 0x35,
+            _ => unreachable!("invalid narrow i64 load width: {bytes}"),
+        };
+        self.byte(opcode);
+        self.u32(0);
+        self.u32(offset);
+    }
+
+    pub(crate) fn store(&mut self, ty: ValType, offset: u32) {
+        let (opcode, align) = match ty {
+            ValType::I32 => (0x36, 2),
+            ValType::I64 => (0x37, 3),
+            ValType::F64 => (0x39, 3),
+        };
+        self.byte(opcode);
+        self.u32(align);
+        self.u32(offset);
+    }
+
+    pub(crate) fn const_i32(&mut self, value: u32) {
+        self.byte(0x41);
+        self.i32(value as i32);
+    }
+
+    pub(crate) fn const_i64(&mut self, bits: u64) {
+        self.byte(0x42);
+        self.i64(bits as i64);
+    }
+
+    pub(crate) fn const_f64(&mut self, bits: u64) {
+        self.byte(0x44);
+        self.raw(&bits.to_le_bytes());
     }
 
     pub(crate) fn table_index(&mut self, func: Func) {
@@ -143,6 +286,64 @@ impl Code {
         self.byte(0x41);
         self.immediate(MEMORY_ADDR_SLEB, Target::Data(data), addend, 0);
     }
+
+    pub(crate) fn i32_eqz(&mut self) { self.byte(0x45); }
+    pub(crate) fn i32_eq(&mut self) { self.byte(0x46); }
+    pub(crate) fn i32_lt_s(&mut self) { self.byte(0x48); }
+    pub(crate) fn i32_lt_u(&mut self) { self.byte(0x49); }
+
+    pub(crate) fn i64_eqz(&mut self) { self.byte(0x50); }
+    pub(crate) fn i64_eq(&mut self) { self.byte(0x51); }
+    pub(crate) fn i64_ne(&mut self) { self.byte(0x52); }
+    pub(crate) fn i64_lt_s(&mut self) { self.byte(0x53); }
+    pub(crate) fn i64_lt_u(&mut self) { self.byte(0x54); }
+    pub(crate) fn i64_gt_s(&mut self) { self.byte(0x55); }
+    pub(crate) fn i64_gt_u(&mut self) { self.byte(0x56); }
+    pub(crate) fn i64_le_s(&mut self) { self.byte(0x57); }
+    pub(crate) fn i64_le_u(&mut self) { self.byte(0x58); }
+    pub(crate) fn i64_ge_s(&mut self) { self.byte(0x59); }
+    pub(crate) fn i64_ge_u(&mut self) { self.byte(0x5a); }
+
+    pub(crate) fn f64_eq(&mut self) { self.byte(0x61); }
+    pub(crate) fn f64_lt(&mut self) { self.byte(0x63); }
+    pub(crate) fn f64_le(&mut self) { self.byte(0x65); }
+    pub(crate) fn f64_ge(&mut self) { self.byte(0x66); }
+
+    pub(crate) fn i32_add(&mut self) { self.byte(0x6a); }
+    pub(crate) fn i32_sub(&mut self) { self.byte(0x6b); }
+    pub(crate) fn i32_and(&mut self) { self.byte(0x71); }
+    pub(crate) fn i32_or(&mut self) { self.byte(0x72); }
+    pub(crate) fn i32_shl(&mut self) { self.byte(0x74); }
+
+    pub(crate) fn i64_add(&mut self) { self.byte(0x7c); }
+    pub(crate) fn i64_sub(&mut self) { self.byte(0x7d); }
+    pub(crate) fn i64_mul(&mut self) { self.byte(0x7e); }
+    pub(crate) fn i64_div_s(&mut self) { self.byte(0x7f); }
+    pub(crate) fn i64_rem_s(&mut self) { self.byte(0x81); }
+    pub(crate) fn i64_and(&mut self) { self.byte(0x83); }
+    pub(crate) fn i64_or(&mut self) { self.byte(0x84); }
+    pub(crate) fn i64_xor(&mut self) { self.byte(0x85); }
+    pub(crate) fn i64_shl(&mut self) { self.byte(0x86); }
+    pub(crate) fn i64_shr_s(&mut self) { self.byte(0x87); }
+    pub(crate) fn i64_shr_u(&mut self) { self.byte(0x88); }
+
+    pub(crate) fn f64_abs(&mut self) { self.byte(0x99); }
+    pub(crate) fn f64_neg(&mut self) { self.byte(0x9a); }
+    pub(crate) fn f64_sqrt(&mut self) { self.byte(0x9f); }
+    pub(crate) fn f64_add(&mut self) { self.byte(0xa0); }
+    pub(crate) fn f64_sub(&mut self) { self.byte(0xa1); }
+    pub(crate) fn f64_mul(&mut self) { self.byte(0xa2); }
+    pub(crate) fn f64_div(&mut self) { self.byte(0xa3); }
+
+    pub(crate) fn i32_wrap_i64(&mut self) { self.byte(0xa7); }
+    pub(crate) fn i64_extend_i32_s(&mut self) { self.byte(0xac); }
+    pub(crate) fn i64_extend_i32_u(&mut self) { self.byte(0xad); }
+    pub(crate) fn f64_convert_i64_s(&mut self) { self.byte(0xb9); }
+    pub(crate) fn i64_reinterpret_f64(&mut self) { self.byte(0xbd); }
+    pub(crate) fn f64_reinterpret_i64(&mut self) { self.byte(0xbf); }
+    pub(crate) fn i64_extend16_s(&mut self) { self.byte(0xc3); }
+    pub(crate) fn i64_extend32_s(&mut self) { self.byte(0xc4); }
+    pub(crate) fn i64_trunc_sat_f64_s(&mut self) { self.raw(&[0xfc, 6]); }
 }
 
 struct Function {
