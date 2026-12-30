@@ -190,21 +190,19 @@ fn the_driver_builds_what_route_b_accepts_and_nothing_else() {
     other.text[0] ^= 1;
     assert!(beamc_driver::write_object_with(&other, built.certified.as_ref()).is_err(), "other code than core's");
 
-    // Route B refuses `cv_switch` and the strict route accepts it: no strict build in its place.
-    // (When Route B comes to accept it, take another program it refuses.)
+    // Route B now accepts `cv_switch` as well (no remaining repository fixture is accepted by the
+    // strict route and refused by Route B): check that all three produce the exact same image.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let refused = std::fs::read(root.join("../../tests/fixtures/stage/cv_switch.beam")).expect("fixture");
-    let e = build(&refused).map(|_| ()).expect_err("Route B refuses cv_switch");
-    assert_eq!(e.stage, "cut_cert");
-    assert!(e.message.contains("cv_switch:"), "the refusal names the function: {}", e.message);
-    // Where both routes accept, the images are equal; `f0lit` takes a literal's address.
-    let both: Vec<Vec<u8>> = ["tests/e2e_fixtures/e2e_family_none.beam", "../../tests/fixtures/f0lit/f0lit.beam"]
-        .iter()
-        .map(|p| std::fs::read(root.join(p)).expect("fixture"))
-        .collect();
+    let both: Vec<Vec<u8>> = [
+        "tests/e2e_fixtures/e2e_family_none.beam",
+        "../../tests/fixtures/f0lit/f0lit.beam",
+        "../../tests/fixtures/stage/cv_switch.beam",
+    ]
+    .iter()
+    .map(|p| std::fs::read(root.join(p)).expect("fixture"))
+    .collect();
     let b: Vec<_> = both.iter().map(|raw| build(raw).expect("Route B accepts it").program).collect();
     beamc_driver::set_cut_switch(false);
-    build(&refused).expect("the strict route accepts cv_switch");
     for (raw, b) in both.iter().zip(&b) {
         assert_eq!(&build(raw).expect("the strict route accepts it").program, b);
     }

@@ -967,8 +967,9 @@ fn joins_only(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
 }
 
 /// The certificate for function `fi` of `low` (`cert_with_cuts`): with a cut at every block label,
-/// else only where paths join, else at the entry only on `nomatch:cut` (acyclic functions where
-/// join labels were tail-merged or folded). The first refusal is the one given.
+/// else only where paths join, else at the entry only on `nomatch:cut` or `check_mach:DECIDE`
+/// (acyclic functions where join labels were tail-merged or folded, or a peephole guard was folded
+/// across a cut boundary). The first refusal is the one given.
 pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
     let nb = low.functions[fi].ssa.blocks.len();
     let all = every_label(mf, nb);
@@ -980,7 +981,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             cert_with_cuts(low, fi, mf, &few, sigs, vals, MAX_TGT_PATHS)
         };
         r2.or_else(|why2| {
-            if why2 != "nomatch:cut" && why != "nomatch:cut" {
+            if why2 != "nomatch:cut" && why != "nomatch:cut" && why2 != "check_mach:DECIDE" && why != "check_mach:DECIDE" {
                 return Err(why);
             }
             let entry = cut_list(mf, nb, std::iter::empty());
