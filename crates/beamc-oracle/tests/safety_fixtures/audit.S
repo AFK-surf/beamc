@@ -151,3 +151,47 @@
 {function, bad_argument_of_one_that_calls_itself, 1, 72}.
   {label,71}. {func_info,{atom,audit},{atom,bad_argument_of_one_that_calls_itself},1}.
   {label,72}. {allocate,1,1}. {move,{x,0},{y,0}}. {call,1,{f,69}}. {get_tuple_element,{y,0},0,{x,0}}. {deallocate,1}. return.
+
+%% ---- What was found out in one block is not taken into another ----
+
+{function, private_ok_returns_it, 1, 74}.
+  {label,73}. {func_info,{atom,audit},{atom,private_ok_returns_it},1}.
+  {label,74}. return.
+
+%% The triple's third element is an argument of a tail call; a pair has none.
+{function, bad_pair_after_a_tail_call, 1, 76}.
+  {label,75}. {func_info,{atom,audit},{atom,bad_pair_after_a_tail_call},1}.
+  {label,76}. {test,is_tuple,{f,75},[{x,0}]}. {select_tuple_arity,{x,0},{f,75},{list,[2,{f,77},3,{f,78}]}}.
+  {label,77}. {get_tuple_element,{x,0},0,{x,0}}. {get_tuple_element,{x,0},0,{x,0}}. return.
+  {label,78}. {get_tuple_element,{x,0},2,{x,0}}. {call_only,1,{f,74}}.
+
+{function, ok_pair_after_a_tail_call, 1, 80}.
+  {label,79}. {func_info,{atom,audit},{atom,ok_pair_after_a_tail_call},1}.
+  {label,80}. {test,is_tuple,{f,79},[{x,0}]}. {select_tuple_arity,{x,0},{f,79},{list,[2,{f,81},3,{f,82}]}}.
+  {label,81}. {get_tuple_element,{x,0},1,{x,0}}. return.
+  {label,82}. {get_tuple_element,{x,0},2,{x,0}}. {call_only,1,{f,74}}.
+
+{function, private_ok_wants_an_a, 1, 84}.
+  {label,83}. {func_info,{atom,audit},{atom,private_ok_wants_an_a},1}.
+  {label,84}. {test,is_tuple,{f,83},[{x,0}]}. {test,test_arity,{f,83},[{x,0},2]}. {get_tuple_element,{x,0},0,{x,1}}.
+  {test,is_eq_exact,{f,83},[{x,1},{atom,a}]}. return.
+
+%% The block that calls reads an element once the call has returned. What handles the exception comes
+%% from before that.
+{function, bad_element_read_once_it_returned, 1, 86}.
+  {label,85}. {func_info,{atom,audit},{atom,bad_element_read_once_it_returned},1}.
+  {label,86}. {allocate,2,1}. {init_yregs,{list,[{y,0},{y,1}]}}. {move,{x,0},{y,1}}. {'try',{y,0},{f,87}}.
+  {call,1,{f,84}}. {get_tuple_element,{y,1},0,{x,0}}. {try_end,{y,0}}. {deallocate,2}. return.
+  {label,87}. {try_case,{y,0}}. {test,is_tuple,{f,88},[{y,1}]}. {test,test_arity,{f,88},[{y,1},2]}.
+  {get_tuple_element,{y,1},0,{x,0}}. {test,is_eq_exact,{f,88},[{x,0},{atom,b}]}.
+  {get_tuple_element,{y,1},1,{x,0}}. {get_tuple_element,{x,0},0,{x,0}}.
+  {label,88}. {deallocate,2}. return.
+
+{function, ok_element_read_once_it_returned, 1, 90}.
+  {label,89}. {func_info,{atom,audit},{atom,ok_element_read_once_it_returned},1}.
+  {label,90}. {allocate,2,1}. {init_yregs,{list,[{y,0},{y,1}]}}. {move,{x,0},{y,1}}. {'try',{y,0},{f,91}}.
+  {call,1,{f,84}}. {get_tuple_element,{y,1},0,{x,0}}. {try_end,{y,0}}. {deallocate,2}. return.
+  {label,91}. {try_case,{y,0}}. {test,is_tuple,{f,92},[{y,1}]}. {test,test_arity,{f,92},[{y,1},2]}.
+  {get_tuple_element,{y,1},0,{x,0}}. {test,is_eq_exact,{f,92},[{x,0},{atom,b}]}.
+  {get_tuple_element,{y,1},1,{x,0}}.
+  {label,92}. {deallocate,2}. return.

@@ -20,7 +20,7 @@ use super::bifs::{self, Bifs, Ret};
 use super::types::*;
 use super::Facts;
 use crate::abi::{ATOM_BADARG, ATOM_ERROR, ATOM_EXIT, ATOM_FALSE, ATOM_THROW, ATOM_TRUE};
-use crate::opt::cfg::{self, Cfg, DefSite};
+use crate::opt::cfg::{self, Cfg, DefSite, SegCfg};
 use crate::opt::ir;
 use crate::opt::util::BitSet;
 use crate::ssa::bifs::Predicate;
@@ -136,6 +136,8 @@ pub struct Outcome {
 /// What is known of a function whatever the types.
 pub struct Shape {
     cfg: Cfg,
+    /// Where each value is there: not where its block was left before it was defined.
+    seg: SegCfg,
     defs: Vec<DefSite>,
     /// The value a block parameter always equals, or the value itself.
     canon: Vec<u32>,
@@ -168,7 +170,7 @@ impl Shape {
             r += 1;
         }
         let (reads_start, reads) = reads(f, &cfg, &canon);
-        Shape { reads_start, reads, cfg, canon, defs: cfg::def_sites(f), ways }
+        Shape { reads_start, reads, seg: cfg::build_seg(f), cfg, canon, defs: cfg::def_sites(f), ways }
     }
 }
 
@@ -714,8 +716,7 @@ impl<'a> Fine<'a> {
     /// Whether `v` has its value before `to` is entered, and keeps it while `to` is run again and
     /// again.
     fn is_from_before(&self, v: u32, to: usize) -> bool {
-        let at = self.home(v);
-        at != to && self.s.cfg.dominates(at, to)
+        self.home(v) != to && self.s.seg.available(self.f, self.s.defs[v as usize], to as u32, 0)
     }
 
     // ---- The way through a block ----
@@ -760,6 +761,10 @@ impl<'a> Fine<'a> {
             k += 1;
         }
         self.settle();
+        if self.dead && !self.learns {
+            // Whatever comes here, this is not what holds of it.
+            self.fault(Fault::Claim, u32::MAX, NONE);
+        }
         true
     }
 
@@ -861,10 +866,7 @@ impl<'a> Fine<'a> {
 
     /// Whether `v` has its value here.
     fn defined(&self, v: u32) -> bool {
-        match self.s.defs[v as usize] {
-            DefSite::Instr { block, idx } if block == self.at.0 => idx < self.at.1,
-            _ => self.s.cfg.dominates(self.home(v), self.at.0 as usize),
-        }
+        self.s.seg.available(self.f, self.s.defs[v as usize], self.at.0, self.at.1)
     }
 
     /// What a value says of the one it was read out of.
@@ -1446,6 +1448,7 @@ impl<'a> Fine<'a> {
             self.narrow(v, tys[k]);
             k += 1;
         }
+        self.settle();
         ret
     }
 
