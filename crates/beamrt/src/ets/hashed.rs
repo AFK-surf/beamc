@@ -171,22 +171,20 @@ impl Slot {
     }
 }
 
-/// One index cell: the slot, the high half of the key's hash, and — for a key with exactly
-/// one live object — that object's root tuple, so a lookup that hits touches the index cell
-/// and the object only, not the slot in between (two cache misses instead of three on a
-/// table larger than the cache: knucleotide's 12- and 18-mer tables).
+/// The same word can hold an immediate key, or (for other keys)
+/// a single live row. A row is always a boxed tuple. Immediate keys
+/// need no visit to the tuple, including a bag's first tuple.
 #[derive(Clone, Copy)]
 struct Entry {
     slot: u32,
     tag: u32,
-    /// Root of the slot's single live object; 0 for bags with several objects and dead slots.
-    root: Term,
+    hint: Term,
 }
 
 const EMPTY_ENTRY: Entry = Entry {
     slot: EMPTY,
     tag: 0,
-    root: 0,
+    hint: 0,
 };
 
 #[inline]
@@ -243,8 +241,8 @@ impl Drop for ObjsMut<'_> {
         if let Some(before) = self.before {
             self.shard.words = self.shard.words - before + self.words();
         }
-        let root = HashShard::root_of(&self.shard.slots[self.slot]);
-        self.shard.index[self.pos].root = root;
+        let hint = self.shard.hint(&self.shard.slots[self.slot]);
+        self.shard.index[self.pos].hint = hint;
     }
 }
 
@@ -280,7 +278,18 @@ impl HashShard {
         }
     }
 
-    /// The root an index cell caches for `s` (see [`Entry::root`]).
+    #[inline]
+    fn hint(&self, slot: &Slot) -> Term {
+        let key = self.slot_key(slot);
+        if crate::term::Eterm(key).is_immed() { key } else { Self::root_of(slot) }
+    }
+
+    #[inline]
+    fn single_root(&self, pos: usize, slot: usize) -> Term {
+        let hint = self.index[pos].hint;
+        if crate::term::Eterm(hint).is_immed() { Self::root_of(&self.slots[slot]) } else { hint }
+    }
+
     #[inline]
     fn root_of(s: &Slot) -> Term {
         match &s.state {
@@ -307,10 +316,12 @@ impl HashShard {
                 return Err(i);
             }
             if e.tag == t {
-                let found = if e.root != 0 {
+                let found = if crate::term::Eterm(e.hint).is_immed() {
+                    e.hint == key || (!key_immed && heap::eq_exact(e.hint, key))
+                } else if e.hint != 0 {
                     // SAFETY: a cached root is the live object of slot `e.slot`, a tuple
                     // holding its key at `keypos`.
-                    let k = heap::tuple_elems(e.root)
+                    let k = heap::tuple_elems(e.hint)
                         .and_then(|el| el.get(self.keypos - 1).copied())
                         .expect("ETS object holds its key");
                     k == key
@@ -339,13 +350,13 @@ impl HashShard {
         self.find_slot(hash, key).ok()
     }
 
-    /// The root tuple of the single live object under `key`, found without touching the
-    /// slot (`None` when absent, dead or a bag key with several objects). `&mut self`: the
+    /// The root tuple of the single live object under `key`
+    /// (`None` when absent, dead or a bag key with several objects). `&mut self`: the
     /// caller may write immediates into that tuple in place.
     #[inline]
     pub fn live_root(&mut self, hash: u64, key: Term) -> Option<Term> {
-        let (pos, _) = self.find(hash, key)?;
-        let r = self.index[pos].root;
+        let (pos, slot) = self.find(hash, key)?;
+        let r = self.single_root(pos, slot);
         (r != 0).then_some(r)
     }
 
@@ -451,7 +462,7 @@ impl HashShard {
         let e = Entry {
             slot: n,
             tag: tag(hash),
-            root: Self::root_of(&self.slots[n as usize]),
+            hint: self.hint(&self.slots[n as usize]),
         };
         if needs_probe {
             Self::index_insert(&mut self.index, self.shift, hash, e);
@@ -477,7 +488,7 @@ impl HashShard {
     ) -> Result<Option<(i64, bool)>, E> {
         match self.find_slot(hash, key) {
             Ok((pos, i)) => {
-                let root = self.index[pos].root;
+                let root = self.single_root(pos, i);
                 if root != 0 {
                     return Ok(update(root)?.map(|v| (v, false)));
                 }
@@ -488,7 +499,7 @@ impl HashShard {
                     let value = Objs::one(owned);
                     self.words += value.words();
                     self.slots[i].state = State::Live(value);
-                    self.index[pos].root = Self::root_of(&self.slots[i]);
+                    self.index[pos].hint = self.hint(&self.slots[i]);
                     self.live += 1;
                     return Ok(Some((v, true)));
                 }
@@ -512,7 +523,7 @@ impl HashShard {
                 debug_assert!(matches!(slot.state, State::Dead(_)));
                 self.words += objs.words();
                 slot.state = State::Live(objs);
-                self.index[pos].root = Self::root_of(&self.slots[i]);
+                self.index[pos].hint = self.hint(&self.slots[i]);
                 self.live += 1;
                 true
             }
@@ -568,7 +579,7 @@ impl HashShard {
                         let item = Objs::one(make());
                         self.words = self.words - v.words() + item.words();
                         *v = item;
-                        self.index[pos].root = Self::root_of(&self.slots[i]);
+                        self.index[pos].hint = self.hint(&self.slots[i]);
                         return false;
                     }
                     if !dup {
@@ -586,7 +597,7 @@ impl HashShard {
                         let added = super::row_words(&item);
                         self.words += added;
                         v.push_counted(item, added);
-                        self.index[pos].root = Self::root_of(&self.slots[i]);
+                        self.index[pos].hint = self.hint(&self.slots[i]);
                         return true;
                     }
                     false
@@ -595,7 +606,7 @@ impl HashShard {
                     let item = Objs::one(make());
                     self.words += item.words();
                     self.slots[i].state = State::Live(item);
-                    self.index[pos].root = Self::root_of(&self.slots[i]);
+                    self.index[pos].hint = self.hint(&self.slots[i]);
                     self.live += 1;
                     true
                 }
@@ -626,7 +637,7 @@ impl HashShard {
         let State::Live(objs) = core::mem::replace(&mut self.slots[i].state, State::Dead(k)) else {
             unreachable!()
         };
-        self.index[pos].root = 0;
+        self.index[pos].hint = if crate::term::Eterm(key).is_immed() { key } else { 0 };
         self.words -= objs.words();
         self.live -= 1;
         Some(objs)
@@ -657,7 +668,7 @@ impl HashShard {
             let before = objs.words();
             let removed = objs.retain(keep);
             self.words = self.words - before + objs.words();
-            self.index[pos].root = Self::root_of(&self.slots[i]);
+            self.index[pos].hint = self.hint(&self.slots[i]);
             return Some(removed);
         }
         Some(self.remove_at(pos, i, key).map_or(0, |o| o.len()))
@@ -668,7 +679,7 @@ impl HashShard {
     pub(super) fn detach_group(&mut self, hash: u64, key: Term) -> Option<((usize, usize), Objs)> {
         let at @ (pos, i) = self.find(hash, key)?;
         let State::Live(rows) = &mut self.slots[i].state else { return None };
-        self.index[pos].root = 0;
+        self.index[pos].hint = 0;
         self.words -= rows.words();
         Some((at, core::mem::replace(rows, Objs::Many(Vec::new(), 0))))
     }
@@ -679,7 +690,7 @@ impl HashShard {
         } else {
             self.words += rows.words();
             self.slots[i].state = State::Live(rows);
-            self.index[pos].root = Self::root_of(&self.slots[i]);
+            self.index[pos].hint = self.hint(&self.slots[i]);
         }
     }
 
@@ -818,7 +829,7 @@ impl HashShard {
             if e.slot != EMPTY {
                 let s = &self.slots[e.slot as usize];
                 assert_eq!(e.tag, tag(s.hash));
-                assert_eq!(e.root, Self::root_of(s), "stale cached root");
+                assert_eq!(e.hint, self.hint(s), "stale index hint");
                 seen += 1;
             }
         }
@@ -887,7 +898,7 @@ impl Rebuild {
             let i = shard.slots.len() - 1;
             let slot = &shard.slots[i];
             shard.index[pos] = Entry {
-                slot: i as u32, tag: tag(slot.hash), root: HashShard::root_of(slot),
+                slot: i as u32, tag: tag(slot.hash), hint: shard.hint(slot),
             };
         }
         false
@@ -985,7 +996,7 @@ mod tests {
         assert_eq!(s.first_key(), Some(k5));
         assert_eq!(s.next_key(h5, k5), Some(Some(k9)));
         assert_eq!(s.next_key(h9, k9), Some(None));
-        // Replacing / growing the objects through `get_mut` refreshes the cached root.
+        // Replacing / growing the objects through `get_mut` refreshes the index hint.
         *s.get_mut(h5, k5).unwrap() = Objs::one(obj(&mut h, 5, 2));
         s.check();
         s.get_mut(h5, k5).unwrap().push(obj(&mut h, 5, 3));
