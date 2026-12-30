@@ -136,7 +136,14 @@ impl Objs {
 enum State {
     Live(Objs),
     /// A deleted key (a copy of it), kept for `next/2` until the shard is compacted.
-    Dead(OwnedTerm),
+    Dead(DeadKey),
+}
+
+// Only a non-immediate key needs storage after its row is detached.
+// Keep immediates as one word, without initializing an empty fragment.
+enum DeadKey {
+    Immediate(Term),
+    Stored(OwnedTerm),
 }
 
 struct Slot {
@@ -191,7 +198,6 @@ pub struct HashShard {
     /// `64 - log2(index.len())` (multiply-shift bucket selection).
     shift: u32,
     live: usize,
-    dead: usize,
     pub(super) words: usize,
 }
 
@@ -246,7 +252,6 @@ impl HashShard {
             index: Vec::new(),
             shift: 64,
             live: 0,
-            dead: 0,
             words: 0,
         }
     }
@@ -266,7 +271,8 @@ impl HashShard {
             State::Live(o) => o.as_slice()[0]
                 .tuple_elem(self.keypos - 1)
                 .expect("ETS object holds its key"),
-            State::Dead(k) => k.term(),
+            State::Dead(DeadKey::Immediate(k)) => *k,
+            State::Dead(DeadKey::Stored(k)) => k.term(),
         }
     }
 
@@ -383,9 +389,18 @@ impl HashShard {
         index[i] = e;
     }
 
+    // Outside a rebuild every slot is either live or a tombstone.
+    // During a rebuild no insert can reach the shard until all slots
+    // have moved, so removal need only maintain one count.
+    #[inline]
+    fn needs_compaction(&self) -> bool {
+        let dead = self.slots.len() - self.live;
+        dead > 16 && dead > self.live
+    }
+
     #[inline]
     pub(super) fn needs_space(&self, additional: usize) -> bool {
-        self.dead > 16 && self.dead > self.live || (self.slots.len() + additional) * 2 > self.index.len()
+        self.needs_compaction() || (self.slots.len() + additional) * 2 > self.index.len()
     }
 
     pub(super) fn defer(&self, additional: usize) -> bool {
@@ -393,7 +408,7 @@ impl HashShard {
     }
 
     pub(super) fn start_rebuild(&mut self) -> Option<Rebuild> {
-        let compact = self.dead > 16 && self.dead > self.live;
+        let compact = self.needs_compaction();
         // Reusing the old capacity after a large purge could make the
         // next tiny compaction refill a mostly empty, enormous index.
         let size = if compact {
@@ -470,7 +485,6 @@ impl HashShard {
                     self.words += value.words();
                     self.slots[i].state = State::Live(value);
                     self.index[pos].root = Self::root_of(&self.slots[i]);
-                    self.dead -= 1;
                     self.live += 1;
                     return Ok(Some((v, true)));
                 }
@@ -495,7 +509,6 @@ impl HashShard {
                 self.words += objs.words();
                 slot.state = State::Live(objs);
                 self.index[pos].root = Self::root_of(&self.slots[i]);
-                self.dead -= 1;
                 self.live += 1;
                 true
             }
@@ -579,7 +592,6 @@ impl HashShard {
                     self.words += item.words();
                     self.slots[i].state = State::Live(item);
                     self.index[pos].root = Self::root_of(&self.slots[i]);
-                    self.dead -= 1;
                     self.live += 1;
                     true
                 }
@@ -603,9 +615,9 @@ impl HashShard {
         // find already established exact equality. An immediate lookup
         // key needs neither a second visit to the tuple nor a copy.
         let k = if crate::term::Eterm(key).is_immed() {
-            OwnedTerm::immediate(key)
+            DeadKey::Immediate(key)
         } else {
-            OwnedTerm::new(key)
+            DeadKey::Stored(OwnedTerm::new(key))
         };
         let State::Live(objs) = core::mem::replace(&mut self.slots[i].state, State::Dead(k)) else {
             unreachable!()
@@ -613,7 +625,6 @@ impl HashShard {
         self.index[pos].root = 0;
         self.words -= objs.words();
         self.live -= 1;
-        self.dead += 1;
         Some(objs)
     }
 
@@ -677,7 +688,6 @@ impl HashShard {
         self.index.clear();
         self.shift = 64;
         self.live = 0;
-        self.dead = 0;
         self.words = 0;
     }
 
@@ -812,7 +822,6 @@ impl Rebuild {
                 let Some(slot) = self.old.pop_front() else { return true };
                 *budget -= 1;
                 if self.compact && matches!(slot.state, State::Dead(_)) {
-                    shard.dead -= 1;
                     continue;
                 }
                 let pos = bucket(slot.hash, shard.shift);

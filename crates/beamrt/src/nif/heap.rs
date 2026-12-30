@@ -956,12 +956,6 @@ unsafe impl Send for OwnedTerm {}
 unsafe impl Sync for OwnedTerm {}
 
 impl OwnedTerm {
-    #[inline]
-    pub(crate) fn immediate(root: Term) -> Self {
-        debug_assert!(Eterm(root).is_immed());
-        Self { root, backing: OwnedBacking::Frag(rt_heap::HeapFrag::new()) }
-    }
-
     /// A tuple of immediate fields already describes its entire copy.
     /// Copying the header and fields once also gives literal rows mutable storage.
     #[inline]
