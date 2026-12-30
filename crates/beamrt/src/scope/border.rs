@@ -81,6 +81,9 @@ pub(crate) fn received(obj: Eterm) {
 }
 
 /// The term in `packed`, made in the current scope and charged to `lender`.
+/// The sender pays for the term and its queue position until receipt. An atom
+/// created in the receiving scope belongs to its atom table immediately and
+/// can pass that scope's limit before the message is received.
 fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTerm> {
     // Counted apart: the receiver's limit is not to be passed by what it did not ask for.
     let mut made = Account::limited(u64::MAX);
