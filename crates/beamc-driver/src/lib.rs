@@ -1009,10 +1009,9 @@ fn compile_beams_deferred(
     t.mark("decode");
     let ssa = Arc::new(pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?);
     islands::check(&ssa, islands)?;
-    let safe = islands::prove_safe(&ssa, islands);
     let original_entries = (!emit_cabi_wrappers).then(|| extract_original_entries(&beam));
     let mut fbip_verified = 0;
-    let (opt, witness, hits, misses, backend_packs) = if use_oracle {
+    let (opt, witness, safe, hits, misses, backend_packs) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
         // Overlap the single-threaded no-escape parameter fixpoint and whole-program recursive-set
         // SCC on separate scoped threads alongside the pool-parallel passes (type inference, WF
@@ -1083,6 +1082,10 @@ fn compile_beams_deferred(
         // same verified result (it only needs the facts the core will accept).
         let fx = pipeline::facts_check_par(&ssa, &value_facts);
         t.mark("V3.facts");
+        if !islands.is_empty() {
+            check.clone()?;
+        }
+        let safe = islands::prove_safe(&ssa, &fx, islands);
         let mut w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
             t.mark(s)
         });
@@ -1187,11 +1190,16 @@ fn compile_beams_deferred(
             }
         };
         w.regalloc = regs;
-        (opt, w, hits, misses, backend_packs)
+        (opt, w, safe, hits, misses, backend_packs)
     } else {
+        pipeline::wf_check_par(&ssa)?;
+        t.mark("V3.check_input");
+        let safe = islands::prove_unplanned(&beam, &ssa, islands);
         drop_in_background(beam);
         let w = ProgramWitness::default();
-        let (mut o, st) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        let fx = pipeline::facts_check_par(&ssa, &w.value_facts);
+        t.mark("V3.facts");
+        let (mut o, st) = pipeline::optimize_checked_par(&ssa, &w, fx, t)?;
         pipeline::opt_verify_report(&st)?;
         v3s.opt_fell_back = st.fell_back;
         let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
@@ -1207,7 +1215,7 @@ fn compile_beams_deferred(
         }
         write_fbip_stats(fbip_path.as_deref(), &ssa, fbip_verified, t)?;
         drop_in_background((ssa, original_entries));
-        (o, w, 0, 0, backend_packs)
+        (o, w, safe, 0, 0, backend_packs)
     };
     let ssa_functions = opt.functions.len();
     let options = AssemblyOptions {

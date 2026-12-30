@@ -248,14 +248,13 @@ and Gleam and says what they are held to. The code of an Island is taken to be h
   binary match state or a return address, whatever arguments an exported function gets
   (`facts::safe` in `beamc-core/src/opt/facts`). It trusts nothing in the `.beam` files. Without a proof
   there is no program (compile error, stage `safety`).
-- **One type inference.** The optimizer's facts and this proof share their rules: `facts::transfer`
-  says what an instruction makes, `facts::refine_arm` what a branch tells. A `ValFact` is what the
-  optimizer keeps of a value. The proof needs more (what a list or tuple holds, what a function
-  returns for which arguments), so `facts::fine` runs the same rules on the types of `facts::types`,
-  of which a `ValFact` is a view, and adds what only these can say. Both are found by the untrusted
-  `beamc-oracle/src/type_infer`, and checked block by block: a block starts from what is claimed of
-  it, and every edge into it has to bring that. A program without Islands needs only the optimizer's
-  facts and does not run the finer rules.
+- **One type inference.** A build infers the types of a program once. `beamc-oracle/src/type_infer` finds
+  a `ValFact` for every value, `facts::check` checks them, and the optimizer uses them. The proof starts
+  from the same checked facts: what they say of a value or of a block that never runs, it takes as it is.
+  It needs more (what a list or tuple holds, what a function returns for which arguments), so
+  `facts::fine` adds that, and only that, in the types of `facts::types`. What it adds is found by the
+  untrusted `type_infer::fine`, and checked block by block: a block starts from what is claimed of it, and
+  every edge into it has to bring that. A program without Islands needs only the optimizer's facts.
 - **Built-in functions.** Each entry of the table in `bif.rs` says who may call it: `any` for all
   scopes, `root` for the Mainland. One that `any` may call works in bounded steps and has the scope's
   account charged before it allocates.

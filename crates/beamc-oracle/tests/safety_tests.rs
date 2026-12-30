@@ -2,11 +2,15 @@
 
 use beamc_core::beam::{self, BeamProgram};
 use beamc_core::opt::facts::bifs::Bifs;
-use beamc_core::opt::facts::fine::{self, Calls, Claims, Program, Shape};
-use beamc_core::opt::facts::safe;
+use beamc_core::opt::facts::fine::{self, Calls, Claims, Shape};
+use beamc_core::opt::facts::safe::{self, Proof, Safety};
 use beamc_core::opt::facts::types::{Types, ANY, NONE};
+use beamc_core::opt::facts::{self, Facts};
 use beamc_core::ssa::{self, SsaProgram};
-use beamc_oracle::type_infer::fine::{prove, solve};
+use beamc_oracle::type_infer::{
+    self,
+    fine::{prove, solve},
+};
 
 fn lifted(code: &[u8]) -> SsaProgram {
     let m = beam::decode_module(code).expect("decode");
@@ -26,17 +30,24 @@ fn maps() -> SsaProgram {
     lifted(include_bytes!("safety_fixtures/maps.code"))
 }
 
+/// What the optimizer knows of `p`.
+fn facts(p: &SsaProgram) -> Facts {
+    facts::check(p, &type_infer::infer(p, &[]).witnesses(p))
+}
+
 fn name(p: &SsaProgram, f: usize) -> &str {
     &p.atom_table[p.functions[f].fun_atom as usize]
 }
 
 /// Every function the check refuses.
 fn refused(p: &SsaProgram, claims: &[Calls], types: &Types) -> Vec<String> {
-    let (bifs, root) = (Bifs::new(p), safe::roots(p));
+    let (bifs, facts, root) = (Bifs::new(p), facts(p), safe::roots(p));
     let mut types = types.clone();
+    let found = Safety { types: types.clone(), claims: claims.to_vec() };
+    let proof = Proof::new(p, &bifs, &facts, &root, &found);
     let mut out = Vec::new();
     for f in 0..p.functions.len() {
-        if safe::check(p, &bifs, &root, claims, &mut types, f, f + 1).is_err() {
+        if proof.check(&mut types, f, f + 1).is_err() {
             out.push(name(p, f).to_string());
         }
     }
@@ -47,7 +58,7 @@ fn refused(p: &SsaProgram, claims: &[Calls], types: &Types) -> Vec<String> {
 fn exactly_the_unsafe_functions_are_refused() {
     let (mut bad, mut found_bad) = (Vec::new(), Vec::new());
     for p in [hostile(), lists(), maps()] {
-        let found = solve(&p, &Bifs::new(&p), &safe::roots(&p));
+        let found = solve(&p, &Bifs::new(&p), &facts(&p), &safe::roots(&p));
         bad.extend(
             (0..p.functions.len()).map(|f| name(&p, f).to_string()).filter(|n| n.split('_').any(|w| w == "bad")),
         );
@@ -57,9 +68,19 @@ fn exactly_the_unsafe_functions_are_refused() {
     assert_eq!(found_bad, bad);
 }
 
+/// What a test told of a value holds whatever was known of the value when the solver first came to
+/// the test, and however often it had to come back.
+#[test]
+fn the_order_things_are_learned_in_does_not_matter() {
+    let p = lifted(include_bytes!("safety_fixtures/grows.code"));
+    let found = solve(&p, &Bifs::new(&p), &facts(&p), &safe::roots(&p));
+    assert!(found.claims.iter().all(|c| c.general.is_some()), "not every function is called");
+    assert_eq!(refused(&p, &found.claims, &found.types), Vec::<String>::new());
+}
+
 #[test]
 fn the_error_names_the_first_unsafe_function() {
-    let e = prove(&hostile(), 4).unwrap_err();
+    let e = prove(&hostile(), &facts(&hostile()), 4).unwrap_err();
     assert!(e.message.starts_with("hostile:bad_element_of_anything/1 is not memory safe"), "{}", e.message);
     assert!(e.message.ends_with("it is `any`"), "{}", e.message);
 }
@@ -69,7 +90,7 @@ fn the_error_names_the_first_unsafe_function() {
 #[test]
 fn a_lying_oracle_is_not_believed() {
     let p = hostile();
-    let found = solve(&p, &Bifs::new(&p), &safe::roots(&p));
+    let found = solve(&p, &Bifs::new(&p), &facts(&p), &safe::roots(&p));
     let at = |n: &str| (0..p.functions.len()).find(|f| name(&p, *f) == n).unwrap();
     let (callee, caller) = (at("private_bad_second_of_pair"), at("calls_second_of_pair"));
 
@@ -106,11 +127,11 @@ fn a_lying_oracle_is_not_believed() {
 #[test]
 fn a_certificate_says_no_less_than_is_true() {
     let p = hostile();
-    let bifs = Bifs::new(&p);
-    let mut found = solve(&p, &bifs, &safe::roots(&p));
-    let rows = safe::proved_rows(&p, &bifs, &found.claims, &mut found.types);
-    let program = Program { ssa: &p, bifs: &bifs, claims: &found.claims, rows: &rows, room: 0 };
-    let (t, lits) = (&mut found.types, &mut Vec::new());
+    let (bifs, facts, root) = (Bifs::new(&p), facts(&p), safe::roots(&p));
+    let found = solve(&p, &bifs, &facts, &root);
+    let proof = Proof::new(&p, &bifs, &facts, &root, &found);
+    let program = proof.program();
+    let (t, lits) = (&mut found.types.clone(), &mut Vec::new());
     let mut lies = 0;
     for f in 0..p.functions.len() {
         let Some(claims) = &found.claims[f].general else { continue };
@@ -149,7 +170,7 @@ fn a_certificate_says_no_less_than_is_true() {
 fn a_false_module_is_not_believed() {
     for (p, proved) in [(lists(), "append"), (maps(), "filter")] {
         let bifs = Bifs::new(&p);
-        let mut found = solve(&p, &bifs, &safe::roots(&p));
+        let mut found = solve(&p, &bifs, &facts(&p), &safe::roots(&p));
         let rows = safe::proved_rows(&p, &bifs, &found.claims, &mut found.types);
         let proved_of: Vec<_> = (0..rows.len()).filter(|&f| rows[f] != u32::MAX).map(|f| name(&p, f)).collect();
         assert_eq!(proved_of, [proved]);

@@ -14,9 +14,8 @@
 //! satisfies its claimed fact and only blocks in `E_f` ever execute.
 //!
 //! What the optimizer asks of a value fits in a `ValFact`. The proof that a program is memory safe
-//! (`safe`), which one with Islands needs, asks for more: `types` are the types that say it, of
-//! which a `ValFact` is a view, and `fine` is `transfer` and `refine_arm` with what these say
-//! beyond a `ValFact` added.
+//! (`safe`), which one with Islands needs, asks for more: `types` are the types that say it, and
+//! `fine` adds to the checked facts what only these can say.
 
 pub mod bifs;
 pub mod fine;

@@ -903,7 +903,17 @@ pub fn optimize_program_par(
             fx
         }
     };
-    let run = opt_begin_par(prog, witness, fx);
+    optimize_checked_par(prog, witness, fx, t)
+}
+
+/// `optimize_program_par` of a program that `wf_check_par` has accepted.
+pub fn optimize_checked_par(
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    facts: Facts,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
+    let run = opt_begin_par(prog, witness, facts);
     optimize_from(run, prog, witness, None, t)
 }
 

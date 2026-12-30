@@ -1,13 +1,14 @@
-//! Finds the facts a proof of memory safety needs (`facts::safe`): the types every function is
-//! called with, and what it returns. They start from nothing and grow until a visit of every
-//! function adds nothing. If that is not enough to prove the program safe, `safe::check` says
-//! where.
+//! Finds what a proof of memory safety needs (`facts::safe`) besides the facts of the program: what
+//! is in the lists, tuples and maps that functions are called with and return, and what they return
+//! for which arguments. That starts from nothing and grows until a visit of every function adds
+//! nothing. If it is not enough to prove the program safe, `safe::Proof` says where.
 
 use crate::parallel;
 use beamc_core::opt::facts::bifs::{self, Bifs, ROWS};
 use beamc_core::opt::facts::fine::{self, grown, Answer, Calls, Claims, Local, Program, Shape, NEW};
-use beamc_core::opt::facts::safe::{self, Safety};
+use beamc_core::opt::facts::safe::{self, Proof, Safety};
 use beamc_core::opt::facts::types::*;
+use beamc_core::opt::facts::Facts;
 use beamc_core::ssa::SsaProgram;
 use beamc_core::CompileError;
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,7 @@ const ROOM: usize = 24;
 struct Solver<'a> {
     ssa: &'a SsaProgram,
     bifs: &'a Bifs,
+    facts: &'a Facts,
     rows: Vec<u32>,
     types: Types,
     claims: Vec<Calls>,
@@ -91,7 +93,14 @@ impl Solver<'_> {
             let shape = self.shapes[f].take().unwrap_or_else(|| Shape::new(&self.ssa.functions[f]));
             let local = std::mem::take(&mut self.claims(this).local);
             let mut c = self.claims(this).clone();
-            let p = Program { ssa: self.ssa, bifs: self.bifs, claims: &self.claims, rows: &self.rows, room: ROOM };
+            let p = Program {
+                ssa: self.ssa,
+                bifs: self.bifs,
+                facts: self.facts,
+                claims: &self.claims,
+                rows: &self.rows,
+                room: ROOM,
+            };
             let (out, local) = fine::learn(&p, &mut self.types, &mut lits, f, &shape, &c, local);
             c.local = local;
             self.shapes[f] = Some(shape);
@@ -152,11 +161,13 @@ impl Solver<'_> {
     }
 }
 
-pub fn solve(ssa: &SsaProgram, bifs: &Bifs, root: &[bool]) -> Safety {
+/// `facts` is what `facts::check` found of `ssa`.
+pub fn solve(ssa: &SsaProgram, bifs: &Bifs, facts: &Facts, root: &[bool]) -> Safety {
     let n = ssa.functions.len();
     let mut s = Solver {
         ssa,
         bifs,
+        facts,
         types: Types::new(),
         rows: vec![u32::MAX; n],
         claims: vec![Calls::default(); n],
@@ -177,11 +188,13 @@ pub fn solve(ssa: &SsaProgram, bifs: &Bifs, root: &[bool]) -> Safety {
 /// Functions checked at a time by one thread.
 const STEP: usize = 256;
 
-/// Refuse a program that is not proved memory safe, on `threads` threads.
-pub fn prove(ssa: &SsaProgram, threads: usize) -> Result<(), CompileError> {
+/// Refuse a program that is not proved memory safe, on `threads` threads. `opt::wf` accepts it, and
+/// `facts` is what `facts::check` found of it.
+pub fn prove(ssa: &SsaProgram, facts: &Facts, threads: usize) -> Result<(), CompileError> {
     let bifs = Bifs::new(ssa);
     let root = safe::roots(ssa);
-    let found = solve(ssa, &bifs, &root);
+    let found = solve(ssa, &bifs, facts, &root);
+    let proof = Proof::new(ssa, &bifs, facts, &root, &found);
     let n = ssa.functions.len();
     let next = AtomicUsize::new(0);
     // The first function that is refused, whichever thread comes to it.
@@ -193,7 +206,7 @@ pub fn prove(ssa: &SsaProgram, threads: usize) -> Result<(), CompileError> {
             if from >= n {
                 return;
             }
-            if let Err(r) = safe::check(ssa, &bifs, &root, &found.claims, &mut types, from, (from + STEP).min(n)) {
+            if let Err(r) = proof.check(&mut types, from, (from + STEP).min(n)) {
                 let mut bad = bad.lock().unwrap();
                 if bad.as_ref().is_none_or(|b| r.function < b.0) {
                     *bad = Some((r.function, format!("{}: it is `{}`", r.message, text(&types, r.ty, &ssa.atom_table))));

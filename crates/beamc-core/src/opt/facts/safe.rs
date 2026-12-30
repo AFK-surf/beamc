@@ -9,13 +9,14 @@
 //!
 //! The program is one that `opt::wf` accepts.
 //!
-//! The proof is that of facts, as closely as they go (`fine`), for every function: given what it is
-//! called with, what its values are and what it returns. `beamc_oracle::type_infer` finds these, and is
-//! not trusted.
+//! The proof starts from what the optimizer has checked anyway (`facts::check`) and says more of it
+//! (`fine`), for every function: given what it is called with, what its values are and what it
+//! returns. `beamc_oracle::type_infer` finds these, and is not trusted.
 
 use super::bifs::{self, Bifs, ROWS};
 use super::fine::{self, Calls, Claims, Fault, Program, Shape, Violation};
 use super::types::{Ty, Types, ANY, NONE};
+use super::Facts;
 use crate::ssa::SsaProgram;
 use alloc::format;
 use alloc::string::String;
@@ -56,26 +57,40 @@ pub fn roots(ssa: &SsaProgram) -> Vec<bool> {
     root
 }
 
-/// Prove functions `from..to` of `ssa` safe, given that `found` holds of all others: when every
-/// range has been proved, all of it holds. `types` is a copy of `found.types`.
-pub fn check(
-    ssa: &SsaProgram,
-    bifs: &Bifs,
-    root: &[bool],
-    found: &[Calls],
-    types: &mut Types,
-    from: usize,
-    to: usize,
-) -> Result<(), Refused> {
-    let rows = proved_rows(ssa, bifs, found, types);
-    let p = Program { ssa, bifs, claims: found, rows: &rows, room: 0 };
-    let mut lits = Vec::new();
-    let mut f = from;
-    while f < to {
-        check_function(&p, root[f], types, &mut lits, f)?;
-        f += 1;
+/// A program and what is claimed of it.
+pub struct Proof<'a> {
+    ssa: &'a SsaProgram,
+    bifs: &'a Bifs,
+    facts: &'a Facts,
+    root: &'a [bool],
+    found: &'a Safety,
+    rows: Vec<u32>,
+}
+
+impl<'a> Proof<'a> {
+    /// That `found` holds of `ssa`, of which `facts::check` found `facts` to hold.
+    pub fn new(ssa: &'a SsaProgram, bifs: &'a Bifs, facts: &'a Facts, root: &'a [bool], found: &'a Safety) -> Proof<'a> {
+        let rows = proved_rows(ssa, bifs, &found.claims, &mut found.types.clone());
+        Proof { ssa, bifs, facts, root, found, rows }
     }
-    Ok(())
+
+    /// Prove functions `from..to` safe, given that what is claimed holds of all others: when
+    /// every range has been proved, all of it holds. `types` is a copy of `Safety::types`.
+    pub fn check(&self, types: &mut Types, from: usize, to: usize) -> Result<(), Refused> {
+        let p = self.program();
+        let mut lits = Vec::new();
+        let mut f = from;
+        while f < to {
+            check_function(&p, self.root[f], types, &mut lits, f)?;
+            f += 1;
+        }
+        Ok(())
+    }
+
+    /// The program, as `fine` has it.
+    pub fn program(&self) -> Program<'_> {
+        Program { ssa: self.ssa, bifs: self.bifs, facts: self.facts, claims: &self.found.claims, rows: &self.rows, room: 0 }
+    }
 }
 
 fn check_function(p: &Program<'_>, root: bool, types: &mut Types, lits: &mut Vec<Ty>, f: usize) -> Result<(), Refused> {

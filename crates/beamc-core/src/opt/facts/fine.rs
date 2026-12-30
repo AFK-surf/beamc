@@ -1,9 +1,8 @@
 //! The facts of a function as closely as a proof of memory safety needs them, and that proof.
 //!
-//! The rules are those of all facts (`facts::transfer`, `facts::refine_arm`), which are given what a
-//! type says in a `ValFact` ([`Types::view`]). What they say, the rules here say more of: elements,
-//! what a test or a built-in function tells of its operands, and in turn of what those were read
-//! out of.
+//! They start from the checked facts of the program (`Program::facts`), which hold of every value and
+//! say which blocks run. The rules here only add to those: elements, what a test or a built-in
+//! function tells of its operands, and in turn of what those were read out of.
 //!
 //! The certificate is checked block by block, in any order, each once ([`check`]): it says
 //! of every value what it is where it is defined (`Local::vals`), and of every block what else is
@@ -19,10 +18,11 @@
 
 use super::bifs::{self, Bifs, Ret, Row};
 use super::types::*;
-use super::{refine_arm, transfer, EdgeRefine};
+use super::Facts;
 use crate::abi::{ATOM_BADARG, ATOM_ERROR, ATOM_EXIT, ATOM_FALSE, ATOM_THROW, ATOM_TRUE};
 use crate::opt::cfg::{self, Cfg, DefSite};
 use crate::opt::ir;
+use crate::opt::util::BitSet;
 use crate::ssa::{
     BsKind, BsSegment, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId,
     ValType,
@@ -343,6 +343,8 @@ fn brought(f: &SsaFunction, canon: &[u32], edges: &[(u32, u32)], k: usize, p: u3
 pub struct Program<'a> {
     pub ssa: &'a SsaProgram,
     pub bifs: &'a Bifs,
+    /// What `facts::check` found to hold of `ssa`.
+    pub facts: &'a Facts,
     /// Of every function.
     pub claims: &'a [Calls],
     /// The row of `bifs::ROWS` that is proved of a function, or `u32::MAX`.
@@ -371,9 +373,6 @@ pub fn grown(t: &mut Types, a: Ty, b: Ty, times: u32, patience: u32) -> Ty {
     // Of a type that already says less.
     t.join(a, less)
 }
-
-/// How much of what one way into a block found out is compared with the others.
-const MAX_KNOWN: usize = 64;
 
 /// Check function `func` against `claims`.
 pub fn check(p: &Program<'_>, t: &mut Types, lits: &mut Vec<Ty>, func: usize, s: &Shape, claims: &Claims) -> Outcome {
@@ -422,17 +421,19 @@ struct Fine<'a> {
     learned: bool,
     /// How often `local` was gone through while it grew.
     round: u32,
-    /// The type of every value, by its canonical name, and as the rules of all facts see it.
+    /// The program's facts of the function: of its values, and which blocks run.
+    facts: &'a [ValFact],
+    runs: &'a BitSet,
+    /// The type of every value, by its canonical name.
     cur: Vec<Ty>,
-    vals: Vec<ValFact>,
-    /// What `cur` said before a value's type was narrowed in this block.
-    trail: Vec<(u32, Ty)>,
-    /// The match context a value is, by the value that first held it.
-    ctx: Vec<u32>,
+    /// The values looked at in this block, and what `cur` and `asked` said before.
+    trail: Vec<(u32, Ty, bool)>,
+    /// Whether a value is in `trail`.
+    asked: Vec<bool>,
     /// Values to look at again, because one read out of them was narrowed.
     todo: Vec<u32>,
-    /// What the rules for all facts say of what the instruction defines, and whether it is defined.
-    said: Vec<(u32, ValFact, bool)>,
+    /// The values this instruction was said to define.
+    made: Vec<ValId>,
     /// Whether nothing comes here.
     dead: bool,
     out: Outcome,
@@ -454,15 +455,13 @@ impl<'a> Fine<'a> {
         // Nothing is claimed of what `local` leaves out.
         local.vals.resize(nv, NONE);
         local.known.resize(f.blocks.len(), None);
-        let mut ctx = Vec::with_capacity(nv);
         let mut cur = Vec::with_capacity(nv);
-        let mut vals = Vec::with_capacity(nv);
+        let mut asked = Vec::new();
+        asked.resize(nv, false);
+        let facts = &p.facts.vals[func];
         let mut k = 0;
         while k < nv {
-            ctx.push(k as u32);
-            let ty = local.vals[k];
-            cur.push(ty);
-            vals.push(t.view(ty));
+            cur.push(t.both(local.vals[k], facts[k]));
             k += 1;
         }
         Fine {
@@ -476,12 +475,13 @@ impl<'a> Fine<'a> {
             learns: false,
             learned: false,
             round: 0,
+            facts,
+            runs: &p.facts.exec[func],
             cur,
-            vals,
             trail: Vec::new(),
-            ctx,
+            asked,
             todo: Vec::new(),
-            said: Vec::new(),
+            made: Vec::new(),
             dead: false,
             out: Outcome::default(),
             at: (0, 0),
@@ -496,7 +496,9 @@ impl<'a> Fine<'a> {
         let mut k = 0;
         while k < f.blocks[0].params.len() {
             let ty = if k < self.claims.params.len() { self.claims.params[k] } else { ANY };
-            self.fits(f.blocks[0].params[k].0, ty);
+            let p = f.blocks[0].params[k].0;
+            let ty = self.allowed(p, ty);
+            self.fits(p, ty);
             k += 1;
         }
         let mut r = 0;
@@ -505,7 +507,6 @@ impl<'a> Fine<'a> {
             if self.enter(b) {
                 self.block(b);
                 self.back(0);
-                self.name_params(b, false);
             }
             r += 1;
         }
@@ -515,17 +516,13 @@ impl<'a> Fine<'a> {
         let f = self.f;
         let blk = &f.blocks[b];
         let mut ds = Vec::new();
-        let mut says = Vec::new();
         let mut k = 0;
         while k < blk.instrs.len() && !self.dead {
             self.at.1 = k as u32;
             self.side_exit(&blk.instrs[k]);
             ds.clear();
             ir::instr_defs(&blk.instrs[k], &mut ds);
-            says.clear();
-            // What a function returns is in `Claims`.
-            transfer(f, &self.p.ssa.literals, &blk.instrs[k], &self.vals, &[], &mut says);
-            self.instr(&blk.instrs[k], &ds, &says);
+            self.instr(&blk.instrs[k], &ds);
             k += 1;
         }
         if self.dead {
@@ -537,10 +534,7 @@ impl<'a> Fine<'a> {
         ir::term_arms(&blk.term, &mut arms);
         k = 0;
         while k < arms.len() && !self.dead {
-            let refined = refine_arm(f, &self.s.defs, &self.vals, &blk.term, arms[k].0);
-            if refined.feasible {
-                self.edge(&blk.term, arms[k].0, arms[k].1 .0 as usize, &refined);
-            }
+            self.edge(&blk.term, arms[k].0, arms[k].1 .0 as usize);
             k += 1;
         }
     }
@@ -600,11 +594,9 @@ impl<'a> Fine<'a> {
 
     // ---- What is claimed ----
 
-    /// Value `v` is a `ty` where it is defined. What is claimed is no less.
-    fn claim(&mut self, v: u32, ty: Ty) {
-        self.fits(v, ty);
-        self.cur[v as usize] = self.local.vals[v as usize];
-        self.vals[v as usize] = self.t.view(self.cur[v as usize]);
+    /// `ty` where the facts allow it of `v`.
+    fn allowed(&mut self, v: u32, ty: Ty) -> Ty {
+        self.t.both(ty, self.facts[v as usize])
     }
 
     /// The claim of `v` covers `ty`.
@@ -629,6 +621,7 @@ impl<'a> Fine<'a> {
             // The others are names of what comes from before (`canonical`).
             if self.canon(ps[k]) == ps[k].0 {
                 let ty = self.passed(to, args, k);
+                let ty = self.allowed(ps[k].0, ty);
                 self.fits(ps[k].0, ty);
             }
             k += 1;
@@ -647,21 +640,23 @@ impl<'a> Fine<'a> {
         }
     }
 
-    /// What was found out here of values that are there before `to` is entered.
+    /// What was found out here of values that are there before `to` is entered. That includes what
+    /// says nothing new yet: it will once the claim of the value has grown.
     fn found_out(&self, to: usize) -> Vec<(u32, Ty)> {
         let mut known: Vec<(u32, Ty)> = Vec::new();
-        let mut n = self.trail.len();
-        while n > 0 && known.len() < MAX_KNOWN {
-            n -= 1;
-            let v = self.trail[n].0;
-            if self.is_from_before(v, to) && !is_known(&known, v) {
+        let mut k = 0;
+        while k < self.trail.len() {
+            let (v, _, again) = self.trail[k];
+            if !again && self.is_from_before(v, to) {
                 known.push((v, self.cur[v as usize]));
             }
+            k += 1;
         }
         known
     }
 
-    /// `known`, which is to hold here as well.
+    /// `known`, which is to hold here as well. What was not looked at here is left out if it says no
+    /// more than its claim.
     fn agreed(&mut self, known: Vec<(u32, Ty)>) -> Vec<(u32, Ty)> {
         let mut less = false;
         let mut k = 0;
@@ -684,7 +679,7 @@ impl<'a> Fine<'a> {
         while k < known.len() {
             let (v, ty) = known[k];
             let now = grown(self.t, ty, self.cur[v as usize], self.round, ROUNDS);
-            if !self.t.leq(self.local.vals[v as usize], now) {
+            if self.asked[v as usize] || !self.t.leq(self.local.vals[v as usize], now) {
                 out.push((v, now));
             }
             k += 1;
@@ -705,7 +700,7 @@ impl<'a> Fine<'a> {
         let mut name = if of != NO_CTX && self.is_from_before(of, to) { of } else { NO_CTX };
         let mut j = 0;
         while of != NO_CTX && j < args.len() && j < ps.len() {
-            if self.canon(ps[j]) == ps[j].0 && self.ctx[self.canon(args[j]) as usize] == of {
+            if self.canon(ps[j]) == ps[j].0 && self.canon(args[j]) == of {
                 name = ps[j].0;
             }
             j += 1;
@@ -736,9 +731,7 @@ impl<'a> Fine<'a> {
             let p = f.blocks[b].params[k];
             if self.canon(p) == p.0 {
                 let ty = self.local.vals[p.0 as usize];
-                self.cur[p.0 as usize] = ty;
-                self.vals[p.0 as usize] = self.t.view(ty);
-                self.ctx[p.0 as usize] = p.0;
+                self.cur[p.0 as usize] = self.allowed(p.0, ty);
             }
             k += 1;
         }
@@ -746,58 +739,43 @@ impl<'a> Fine<'a> {
         while k < known.len() {
             let (v, ty) = known[k];
             if v < self.cur.len() as u32 && self.is_from_before(v, b) {
-                self.set(v, ty);
+                self.narrow(v, ty);
             } else {
                 self.fault(Fault::Claim, v, ty);
             }
             k += 1;
         }
-        self.name_params(b, true);
-        true
-    }
-
-    /// The parameters of `b` that are other names say what the values do, or nothing.
-    fn name_params(&mut self, b: usize, here: bool) {
-        let f = self.f;
-        let mut k = 0;
+        // The parameters that are other names of values say what the facts have of those here.
+        k = 0;
         while k < f.blocks[b].params.len() {
             let p = f.blocks[b].params[k];
-            if self.canon(p) != p.0 {
-                self.vals[p.0 as usize] = if here { self.t.view(self.ty(p)) } else { ValFact::Any };
+            let v = self.canon(p);
+            if v != p.0 {
+                let now = self.t.both(self.cur[v as usize], self.facts[p.0 as usize]);
+                self.becomes(v, now);
             }
             k += 1;
         }
+        self.settle();
+        true
     }
 
     /// `v` is a `ty` here.
     fn set(&mut self, v: u32, ty: Ty) {
-        self.trail.push((v, self.cur[v as usize]));
-        self.put(v, ty);
-    }
-
-    fn put(&mut self, v: u32, ty: Ty) {
-        let seen = self.t.view(ty);
+        self.trail.push((v, self.cur[v as usize], self.asked[v as usize]));
         self.cur[v as usize] = ty;
-        self.vals[v as usize] = seen;
-        let f = self.f;
-        let ps = &f.blocks[self.at.0 as usize].params;
-        let mut k = 0;
-        while k < ps.len() {
-            if self.canon(ps[k]) == v {
-                self.vals[ps[k].0 as usize] = seen;
-            }
-            k += 1;
-        }
+        self.asked[v as usize] = true;
     }
 
     fn back(&mut self, to: usize) {
         let mut n = self.trail.len();
         while n > to {
             n -= 1;
-            let (v, was) = self.trail[n];
-            self.put(v, was);
+            let (v, was, asked) = self.trail[n];
+            self.cur[v as usize] = was;
+            self.asked[v as usize] = asked;
         }
-        self.trail.resize(n, (0, NONE));
+        self.trail.resize(n, (0, NONE, false));
     }
 
     /// Where `ins`, which is next, leaves the block before its end.
@@ -810,7 +788,7 @@ impl<'a> Fine<'a> {
                 self.rule_out(v, k);
                 self.settle();
             }
-            if !self.dead {
+            if !self.dead && self.runs.contains(to.0 as usize) {
                 self.come_in(to.0 as usize, &[]);
             }
             self.back(mark);
@@ -818,16 +796,12 @@ impl<'a> Fine<'a> {
         }
     }
 
-    /// The edge of `arm` to block `to`, of which `refined` holds.
-    fn edge(&mut self, term: &SsaTerm, arm: u32, to: usize, refined: &EdgeRefine) {
-        let mark = self.trail.len();
-        let mut k = 0;
-        while k < refined.n {
-            let v = self.canon(refined.vals[k]);
-            let now = self.t.both(self.cur[v as usize], refined.facts[k]);
-            self.becomes(v, now);
-            k += 1;
+    /// The edge of `arm` to block `to`.
+    fn edge(&mut self, term: &SsaTerm, arm: u32, to: usize) {
+        if !self.runs.contains(to) {
+            return;
         }
+        let mark = self.trail.len();
         self.assume_arm(term, arm);
         if !self.dead {
             let args = ir::arm_args(term, arm).map_or(&[][..], |args| args.as_slice());
@@ -844,13 +818,7 @@ impl<'a> Fine<'a> {
             SsaTerm::Branch { cond, .. } => self.assume(*cond, arm == ir::ARM_THEN),
             SsaTerm::Switch { val, kind, cases, .. } => {
                 if arm >= ir::ARM_CASE0 {
-                    if let SwitchKey::Small(n) = cases[(arm - ir::ARM_CASE0) as usize].key {
-                        if *kind == SwitchKind::Exact {
-                            self.sized_case(*val, n, true);
-                        } else if n < 0 || n > MAX_INDEX {
-                            self.dead = true;
-                        }
-                    }
+                    self.is_case(*val, *kind, cases[(arm - ir::ARM_CASE0) as usize].key);
                 } else {
                     let mut k = 0;
                     while k < cases.len() && !self.dead {
@@ -875,13 +843,16 @@ impl<'a> Fine<'a> {
         self.becomes(v, now);
     }
 
+    /// `v` was looked at, and is a `now`. That counts also where it is nothing new: it will be once
+    /// the claim of `v` has grown, and what comes of it has to be the same then.
     fn becomes(&mut self, v: u32, now: Ty) {
-        if now != self.cur[v as usize] {
-            self.set(v, now);
-            self.todo.push(v);
-            if now == NONE {
-                self.dead = true;
-            }
+        if now == self.cur[v as usize] && self.asked[v as usize] {
+            return;
+        }
+        self.set(v, now);
+        self.todo.push(v);
+        if now == NONE {
+            self.dead = true;
         }
     }
 
@@ -1080,6 +1051,20 @@ impl<'a> Fine<'a> {
         }
     }
 
+    fn is_case(&mut self, val: ValId, kind: SwitchKind, key: SwitchKey) {
+        let v = self.canon(val);
+        let k = match (kind, key) {
+            (SwitchKind::TupleArity, SwitchKey::Small(n)) if n >= 0 && n <= MAX_INDEX => self.t.tuple_of_size(n as u32, true),
+            (SwitchKind::TupleArity, _) => NONE,
+            (SwitchKind::Exact, SwitchKey::Atom(a)) => self.t.atom(a),
+            (SwitchKind::Exact, SwitchKey::Small(n)) => {
+                self.sized_case(val, n, true);
+                self.t.int(n)
+            }
+        };
+        self.narrow(v, k);
+    }
+
     fn is_no_case(&mut self, val: ValId, kind: SwitchKind, key: SwitchKey) {
         let v = self.canon(val);
         match (kind, key) {
@@ -1090,12 +1075,8 @@ impl<'a> Fine<'a> {
                 }
             }
             (_, SwitchKey::Atom(a)) => {
-                // Of any atom, one less is still any atom.
-                let few = !self.t.get(self.cur[v as usize]).atoms.is_empty();
-                if few {
-                    let k = self.t.atom(a);
-                    self.rule_out(v, k);
-                }
+                let k = self.t.atom(a);
+                self.rule_out(v, k);
             }
             (_, SwitchKey::Small(n)) => {
                 self.sized_case(val, n, false);
@@ -1236,21 +1217,15 @@ impl<'a> Fine<'a> {
 
     // ---- Instructions ----
 
-    /// `v` is a `ty`, and what the rules for all facts say.
+    /// `v` is a `ty`, and what the facts say; from here on it is what is claimed of it.
     fn define(&mut self, v: ValId, ty: Ty) {
-        let mut ty = ty;
-        let mut k = 0;
-        while k < self.said.len() {
-            if self.said[k].0 == v.0 {
-                ty = self.t.both(ty, self.said[k].1);
-                self.said[k].2 = true;
-            }
-            k += 1;
-        }
-        self.claim(v.0, ty);
+        let ty = self.allowed(v.0, ty);
+        self.fits(v.0, ty);
+        self.cur[v.0 as usize] = self.allowed(v.0, self.local.vals[v.0 as usize]);
         if ty == NONE {
             self.dead = true;
         }
+        self.made.push(v);
     }
 
     fn define_kinds(&mut self, v: ValId, kinds: u32) {
@@ -1322,31 +1297,32 @@ impl<'a> Fine<'a> {
         self.lits[lit as usize]
     }
 
-    /// The next instruction is `ins`; what it defines (`ds`) is what `says` says at least.
-    fn instr(&mut self, ins: &SsaInstr, ds: &[ValId], says: &[ValFact]) {
-        self.said.clear();
-        let mut k = 0;
-        while k < ds.len() {
-            self.said.push((ds[k].0, if k < says.len() { says[k] } else { ValFact::Any }, false));
-            k += 1;
-        }
+    /// The next instruction is `ins`, which defines `ds`.
+    fn instr(&mut self, ins: &SsaInstr, ds: &[ValId]) {
+        self.made.clear();
         self.rules(ins);
         self.settle();
-        k = 0;
-        while k < self.said.len() && !self.dead {
-            if !self.said[k].2 {
-                self.define(ValId(self.said[k].0), ANY);
+        let mut k = 0;
+        while k < ds.len() && !self.dead {
+            if !self.made.contains(&ds[k]) {
+                self.define(ds[k], ANY);
             }
             k += 1;
         }
     }
 
-    /// What to say of `ins` besides, and what it must be given.
+    /// What to say of `ins` besides the facts, and what it must be given.
     fn rules(&mut self, ins: &SsaInstr) {
         match ins {
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } => {}
             SsaInstr::ConstLiteral { dst, lit } => {
                 let ty = self.literal(*lit);
+                self.define(*dst, ty);
+            }
+            // The facts say nothing of a function whose certificate was not accepted.
+            SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } => {
+                let mut says = Vec::new();
+                super::transfer(self.f, &self.p.ssa.literals, ins, &[], &[], &mut says);
+                let ty = self.t.of(says[0]);
                 self.define(*dst, ty);
             }
             SsaInstr::ConstFloatBits { .. }
@@ -1786,22 +1762,20 @@ impl<'a> Fine<'a> {
             PrimOp::RecvMarkerUse | PrimOp::RecvMarkerClear => self.terms(args),
             PrimOp::BsStartMatch => {
                 self.must(args[0], ANY_BITS | CTX, Fault::Term);
-                let same = self.t.bits(self.ty(args[0])) == CTX;
                 self.proved(args[0], BITS | CTX);
+                // Positions are of the value that holds the context, also where that was one before.
                 self.define_kinds(dsts[0], CTX);
-                self.ctx[dsts[0].0 as usize] =
-                    if same { self.ctx[self.canon(args[0]) as usize] } else { dsts[0].0 };
             }
             PrimOp::BsGetPosition => {
                 self.context(args[0]);
-                let of = self.ctx[self.canon(args[0]) as usize];
+                let of = self.canon(args[0]);
                 let ty = self.t.position(of);
                 self.define(dsts[0], ty);
             }
             PrimOp::BsSetPosition => {
                 self.context(args[0]);
                 let ty = self.must(args[1], POS, Fault::Position);
-                if self.t.get(ty).pos != self.ctx[self.canon(args[0]) as usize] {
+                if self.t.get(ty).pos != self.canon(args[0]) {
                     self.fault(Fault::Position, args[1].0, ty);
                 }
             }
@@ -2000,16 +1974,6 @@ pub fn all_answers(t: &mut Types, c: &Claims) -> Ty {
 }
 
 const MAX_INDEX: i64 = (1 << 24) - 1;
-
-fn is_known(fs: &[(u32, Ty)], v: u32) -> bool {
-    let mut found = false;
-    let mut k = 0;
-    while k < fs.len() {
-        found |= fs[k].0 == v;
-        k += 1;
-    }
-    found
-}
 
 /// How far into a literal its type looks.
 const LITERAL_DEPTH: u32 = 4;

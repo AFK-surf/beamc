@@ -1,5 +1,5 @@
 //! The types of facts: what a value may be. `ValFact` is the part of them that fits in two words
-//! ([`Types::of`], [`Types::view`]), which is all that is asked for unless a program is to be proved
+//! ([`Types::of`]), which is all that is asked for unless a program is to be proved
 //! memory safe.
 //!
 //! A type is a set of values, written as the union of what it says about each kind of term. The
@@ -158,6 +158,8 @@ struct Memo {
     meet: Vec<(Ty, Ty, Ty)>,
     /// `(type, levels, answer)`.
     limit: Vec<(Ty, Ty, Ty)>,
+    /// `(before, now, answer)`.
+    widened: Vec<(Ty, Ty, Ty)>,
 }
 
 const MEMO: usize = 1 << 13;
@@ -364,12 +366,13 @@ fn leq_tuples(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, a: &[Shape], b: &[
 
 impl Types {
     pub fn new() -> Types {
-        let mut memo = Memo { leq: Vec::new(), join: Vec::new(), meet: Vec::new(), limit: Vec::new() };
+        let mut memo = Memo { leq: Vec::new(), join: Vec::new(), meet: Vec::new(), limit: Vec::new(), widened: Vec::new() };
         // `NONE` is below `NONE`, joined with it and met with it `NONE`: true answers.
         memo.leq.resize(MEMO, (NONE, NONE, true));
         memo.join.resize(MEMO, (NONE, NONE, NONE));
         memo.meet.resize(MEMO, (NONE, NONE, NONE));
         memo.limit.resize(MEMO, (NONE, NONE, NONE));
+        memo.widened.resize(MEMO, (NONE, NONE, NONE));
         let mut t = Types { nodes: Vec::new(), slots: Vec::new(), memo };
         t.slots.resize(1024, u32::MAX);
         t.intern(Node::empty());
@@ -499,6 +502,14 @@ impl Types {
                 k += 1;
             }
         }
+        // Shapes that nothing tells apart any more are one.
+        let mut shapes = Vec::new();
+        let mut k = 0;
+        while k < n.tuples.len() {
+            self.add_shape(&mut shapes, &n.tuples[k]);
+            k += 1;
+        }
+        n.tuples = shapes;
         self.make(n)
     }
 
@@ -609,37 +620,6 @@ impl Types {
         }
         let of = self.of(f);
         self.meet(t, of)
-    }
-
-    /// The least `ValFact` that holds of every value of `t`.
-    pub fn view(&self, t: Ty) -> ValFact {
-        let n = &self.nodes[t as usize];
-        if n.bits == INT && n.lo >= FIX_MIN && n.hi <= FIX_MAX {
-            ValFact::SmallInt { lo: n.lo, hi: n.hi }
-        } else if n.bits == ATOM && n.atoms.len() == 1 {
-            ValFact::Atom { id: n.atoms[0] }
-        } else if n.bits == ATOM && n.atoms.len() == 2 && has_atom(&n.atoms, ATOM_TRUE) && has_atom(&n.atoms, ATOM_FALSE) {
-            ValFact::Boolean
-        } else if n.bits == NIL {
-            ValFact::Nil
-        } else if n.bits == FLOAT {
-            ValFact::Float
-        } else if n.bits == TUPLE && !n.tuples.is_empty() {
-            let size = n.tuples[0].size;
-            let mut one = true;
-            let mut k = 0;
-            while k < n.tuples.len() {
-                one &= n.tuples[k].exact && n.tuples[k].size == size;
-                k += 1;
-            }
-            if one {
-                ValFact::Tuple { arity: size }
-            } else {
-                ValFact::Any
-            }
-        } else {
-            ValFact::Any
-        }
     }
 
     /// The one integer that a `t` is.
@@ -847,24 +827,56 @@ impl Types {
         self.make(n)
     }
 
-    /// `now`, which `was` has grown to, with the bounds that grew at the next of a few places.
+    /// `now`, which `was` has grown to, with the bounds that grew at the next of a few places,
+    /// also those of what is in it. (`MAX_DEPTH` bounds the recursion.)
     pub fn widened(&mut self, was: Ty, now: Ty) -> Ty {
-        let (lo, hi) = (self.nodes[was as usize].lo, self.nodes[was as usize].hi);
-        let mut n = self.nodes[now as usize].clone();
-        if self.nodes[was as usize].bits & n.bits & INT == 0 {
+        // `ANY` alone is made of itself, and nothing grows from it or beyond it.
+        if was == now || was == NONE || now == NONE || was == ANY || now == ANY {
             return now;
         }
-        if n.lo < lo {
-            n.lo = if n.lo >= 0 {
-                0
-            } else if n.lo >= FIX_MIN {
-                FIX_MIN
-            } else {
-                LEAST
-            };
+        let at = place(was, now);
+        if (self.memo.widened[at].0, self.memo.widened[at].1) == (was, now) {
+            return self.memo.widened[at].2;
         }
-        if n.hi > hi {
-            n.hi = if n.hi <= FIX_MAX { FIX_MAX } else { MOST };
+        let more = self.widened_node(was, now);
+        self.memo.widened[at] = (was, now, more);
+        more
+    }
+
+    fn widened_node(&mut self, was: Ty, now: Ty) -> Ty {
+        let old = self.nodes[was as usize].clone();
+        let mut n = self.nodes[now as usize].clone();
+        if old.bits & n.bits & INT != 0 {
+            if n.lo < old.lo {
+                n.lo = if n.lo >= 0 {
+                    0
+                } else if n.lo >= FIX_MIN {
+                    FIX_MIN
+                } else {
+                    LEAST
+                };
+            }
+            if n.hi > old.hi {
+                n.hi = if n.hi <= FIX_MAX { FIX_MAX } else { MOST };
+            }
+        }
+        n.elem = self.widened(old.elem, n.elem);
+        n.term = self.widened(old.term, n.term);
+        n.key = self.widened(old.key, n.key);
+        n.val = self.widened(old.val, n.val);
+        n.ret = self.widened(old.ret, n.ret);
+        let mut k = 0;
+        while k < n.tuples.len() {
+            let mut of = 0;
+            while of < old.tuples.len() && self.shape_key(&old.tuples[of]) != self.shape_key(&n.tuples[k]) {
+                of += 1;
+            }
+            let mut e = 0;
+            while of < old.tuples.len() && e < old.tuples[of].elems.len() && e < n.tuples[k].elems.len() {
+                n.tuples[k].elems[e] = self.widened(old.tuples[of].elems[e], n.tuples[k].elems[e]);
+                e += 1;
+            }
+            k += 1;
         }
         self.make(n)
     }
@@ -1414,9 +1426,43 @@ mod tests {
     use super::super::{join, leq};
     use super::*;
 
-    /// Facts and the types they are views of say the same of each other.
+    /// A bound that grows inside of a type is widened as one that is a type of its own, whatever
+    /// the rest of the type is.
     #[test]
-    fn facts_are_views_of_types() {
+    fn bounds_inside_of_types_are_widened() {
+        let t = &mut Types::new();
+        let (tag, list) = (t.atom(77), t.kinds(NIL | CONS));
+        let (few, more, all) = (t.ints(0, 1), t.ints(0, 2), t.ints(0, FIX_MAX));
+        assert_eq!(t.widened(few, more), all);
+        let mut state = |n: Ty| {
+            let pair = t.tuple(alloc::vec![tag, list, n]);
+            let some = t.cons(pair, NONE);
+            let nil = t.kinds(NIL);
+            t.join(some, nil)
+        };
+        let (was, now, says) = (state(few), state(more), state(all));
+        assert_eq!(t.widened(was, now), says);
+        for other in [NONE, ANY, tag, list, few] {
+            assert_eq!(t.widened(ANY, other), other);
+            assert_eq!(t.widened(NONE, other), other);
+            assert_eq!(t.widened(other, ANY), ANY);
+        }
+    }
+
+    /// Tuples that only differed in what is left out are one.
+    #[test]
+    fn a_limited_type_has_no_shape_twice() {
+        let t = &mut Types::new();
+        let (a, b) = (t.atom(77), t.atom(78));
+        let (x, y) = (t.tuple(alloc::vec![a, a]), t.tuple(alloc::vec![b, a]));
+        let both = t.join(x, y);
+        let (less, pair) = (t.limit(both, 0), t.tuple_of_size(2, true));
+        assert_eq!(less, pair);
+    }
+
+    /// Facts and the types of the same values say the same of each other.
+    #[test]
+    fn facts_have_types() {
         let mut facts = alloc::vec![ValFact::Any, ValFact::Boolean, ValFact::Nil, ValFact::Float];
         for id in [ATOM_TRUE, ATOM_FALSE, 77] {
             facts.push(ValFact::Atom { id });
@@ -1430,16 +1476,13 @@ mod tests {
         let mut t = Types::new();
         for a in &facts {
             let x = t.of(*a);
-            assert_eq!(t.view(x), *a);
             for b in &facts {
                 let y = t.of(*b);
                 assert_eq!(t.leq(x, y), leq(*a, *b), "{a:?} {b:?}");
                 let both = t.join(x, y);
-                assert!(leq(t.view(both), join(*a, *b)), "{a:?} {b:?}");
                 let least = t.of(join(*a, *b));
                 assert!(t.leq(both, least), "{a:?} {b:?}");
             }
         }
-        assert_eq!(t.view(NONE), ValFact::Any);
     }
 }
