@@ -102,10 +102,25 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     }
 }
 
+/// Whether a look at `t` as a key comes to less than a reduction, where that can be told at once.
+#[inline]
+pub(crate) fn is_small_key(t: Eterm) -> bool {
+    t.is_immed()
+        || t.has_subtag(abi::HDR_HEAP_BIN)
+        || t.is_tuple()
+            && t.arity() <= crate::bif::ELEMS_PER_RED
+            && t.payload().iter().all(|&word| Eterm(word).is_immed())
+}
+
 /// The words that a look at `t` as a key goes through; not more than `most` are counted.
 pub(crate) fn key_words(t: Eterm, most: usize) -> usize {
+    if t.is_tuple() && t.arity() < most && t.payload().iter().all(|&word| Eterm(word).is_immed()) {
+        return 1 + t.arity();
+    }
     let mut left = most;
-    if !t.is_immed() && most != 0 {
+    if t.is_bitstring() {
+        scope::Few(&mut left).object(t);
+    } else if !t.is_immed() && most != 0 {
         Hashing::of(t, 0).go_on(&mut scope::Few(&mut left));
     }
     most - left

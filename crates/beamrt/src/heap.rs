@@ -2743,6 +2743,25 @@ pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     Eterm::make_boxed(p)
 }
 
+/// `{A, B, {A, B, ... Last}}` of so many pairs, in one piece.
+pub(crate) fn make_pair_chain<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)], last: Eterm) -> Eterm {
+    const LINK: usize = 4;
+    if pairs.is_empty() {
+        return last;
+    }
+    let mut link = a.alloc_words(LINK * pairs.len());
+    let mut out = last;
+    for &(first, second) in pairs.iter().rev() {
+        // SAFETY: there are as many words for each.
+        unsafe {
+            link.cast::<[u64; LINK]>().write([header(abi::HDR_TUPLE, LINK - 1), first.0, second.0, out.0]);
+            out = Eterm::make_boxed(link);
+            link = link.add(LINK);
+        }
+    }
+    out
+}
+
 /// An unpublished tuple whose slots are initialized in bounded batches.
 pub(crate) struct TupleBuilder {
     tuple: Eterm,

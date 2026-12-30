@@ -1780,31 +1780,58 @@ pub fn init_get_argument(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::ERROR)
 }
 
+/// What is left to look at of an iterator that has been used.
+enum Left {
+    /// `{K, V, Iter}`, of which there may be any number, and what they end in.
+    Links(Eterm),
+    /// The keys an ordered iterator goes on with, any number too.
+    Keys { keys: Eterm, map: Eterm },
+}
+
 /// `erts_internal:mc_iterator/1` (map comprehensions, OTP 26+): a fresh iterator of a map,
 /// or a validated iterator; `[]` for anything else.
+///
+/// Of an ordered iterator that has been used all keys that are left have to be in the map. OTP 29.1.2 looks at the
+/// first `max(1, Reductions div 32)` of them (`erts_internal_map_next_3`): there the answer for one iterator is
+/// another at another time, when the missing key is not the first.
 pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
     let t = x[0];
     if t.is_map() {
         return crate::bif_ext::erts_internal_map_next(p, &[Eterm::small(0), t, a("iterator")]);
     }
     if t.is_cons() {
-        return Ok(
-            crate::bif_ext::erts_internal_map_next(p, &[t.head(), t.tail(), a("iterator")])
-                .unwrap_or(Eterm::NIL),
-        );
+        // (A call that goes on is not one that failed.)
+        return crate::bif_ext::erts_internal_map_next(p, &[t.head(), t.tail(), a("iterator")])
+            .or_else(|e| if e.is_trap() { Err(e) } else { Ok(Eterm::NIL) });
     }
-    // `{K, V, Iter}` chains end in `[Path | Map]` or `none`, and may be of any length.
-    let (mut it, mut links) = (crate::bif::take_trap::<Eterm>(p, BIF_MAP_LINKS).map_or(t, |it| *it), 0);
-    while it.is_tuple() && it.tuple_elems().len() == 3 {
-        it = it.tuple_elems()[2];
-        if crate::bif::budget_chunk(p, &mut links) {
-            return Err(crate::bif::set_trap(p, BIF_MAP_LINKS, it));
+    let mut left = crate::bif::take_trap::<Left>(p, BIF_MAP_LINKS).map_or(Left::Links(t), |left| *left);
+    let mut links = 0;
+    let valid = loop {
+        let turn_is_over = match left {
+            Left::Links(it) if it.is_tuple() && it.tuple_elems().len() == 3 => {
+                left = Left::Links(it.tuple_elems()[2]);
+                crate::bif::budget_chunk(p, &mut links)
+            }
+            Left::Links(it) if it.is_cons() && it.tail().is_map() && (it.head().is_cons() || it.head().is_nil()) => {
+                left = Left::Keys { keys: it.head(), map: it.tail() };
+                false
+            }
+            Left::Links(it) => break it == a("none") || it.is_cons() && crate::bif_ext::is_map_position(it.head(), it.tail()),
+            Left::Keys { keys, map } if keys.is_cons() => {
+                crate::scope::charge_look(p, keys.head());
+                crate::bif::charge(p, 1);
+                if crate::map::get(map, keys.head()).is_none() {
+                    break false;
+                }
+                left = Left::Keys { keys: keys.tail(), map };
+                p.ctx.reds_left <= 0
+            }
+            Left::Keys { keys, .. } => break keys.is_nil(),
+        };
+        if turn_is_over {
+            return Err(crate::bif::set_trap(p, BIF_MAP_LINKS, left));
         }
-    }
-    let valid = it == a("none")
-        || (it.is_cons()
-            && crate::bif_ext::erts_internal_map_next(p, &[it.head(), it.tail(), a("iterator")])
-                .is_ok());
+    };
     Ok(if valid { t } else { Eterm::NIL })
 }
 

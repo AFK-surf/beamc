@@ -39,7 +39,7 @@ mod hash;
 pub(crate) use compare::{compare_metered, Comparison};
 use hash::finalize_hash;
 pub use hash::hash_term;
-pub(crate) use hash::{hash_metered, key_words, Hashing};
+pub(crate) use hash::{hash_metered, is_small_key, key_words, Hashing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]

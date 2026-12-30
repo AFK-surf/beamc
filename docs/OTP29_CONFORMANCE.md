@@ -264,6 +264,16 @@ Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` an
 
 Matching OTP's order for large maps would need OTP's map hash and HAMT shape, a change of the `HDR_MAP` layout. Matching it for small maps would need OTP's atom numbering. Neither is planned while no user depends on OTP's bytes.
 
+### Iterators that have been used
+
+A map comprehension over `{K, V, Iterator}` first checks the iterator (`erts_internal:mc_iterator/1`). For an ordered
+one, `{K, V, [Keys | Map]}`, OTP 29.1.2 looks for the first `max(1, Reductions div 32)` of the `Keys`
+(`erts_internal_map_next_3`, `erl_map.c`), so its answer depends on how much of the turn is left. Measured, with one key
+that is not in the map: at the start of a turn it is found among the first 124, after 3000 reductions among the first 31,
+after 3990 only if it is the first. beamrt looks for all of them, in as many turns as that takes. An iterator with such a
+key, which only a program that puts it together itself can have, is always refused at once; OTP may refuse it only when
+the comprehension gets there.
+
 ## `demonitor/2` with `flush`
 
 OTP 29.1.2 runs `receive {_, Ref, _, _, _} -> ... after 0 -> ... end` (`erts_internal:flush_monitor_messages/3`), which

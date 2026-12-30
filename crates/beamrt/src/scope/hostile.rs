@@ -1509,6 +1509,147 @@ fn a_long_iterator_is_looked_at_in_turns() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// Of an ordered iterator that was used, all keys that are left are looked for, whatever is left of the turn, and
+/// nothing is made.
+#[test]
+fn all_keys_of_an_iterator_are_looked_for() {
+    let check = |h: &mut Proc| {
+        let small = Eterm::small;
+        for size in [1, 40] {
+            let present: Vec<_> = (0..size).map(small).collect();
+            let list = h.list(&present);
+            let map = named(h, "maps:from_keys/2", &[list, small(0)]).expect("a map");
+            let iterator = |h: &mut Proc, path: Eterm| {
+                let rest = heap::make_cons(h.process(), path, map);
+                h.tuple(&[small(0), small(0), rest])
+            };
+            let long: Vec<_> = present.iter().copied().cycle().take(LARGE).collect();
+            let bad = [&long[..], &[atom("none")]].concat();
+            let (long, bad, short) = (h.list(&long), h.list(&bad), h.list(&[small(0), atom("none")]));
+            let improper = heap::make_list_with_tail(h.process(), &[small(0)], atom("x"));
+            for (path, valid, least) in [
+                (long, true, 2), (bad, false, 2), (short, false, 1), (improper, false, 1), (Eterm::NIL, true, 1),
+                (small(0), true, 1), (small((1 << 40) - 1), false, 1), (small(-1), false, 1), (atom("x"), false, 1),
+            ] {
+                let iterator = iterator(h, path);
+                for reds in [32, 64, 1000] {
+                    let (answer, turns) = in_turns(h, "erts_internal:mc_iterator/1", &[iterator], reds);
+                    assert_eq!(answer, Ok(if valid { iterator } else { Eterm::NIL }), "{size} keys, {reds} reductions");
+                    assert!(turns >= least, "{turns} turns");
+                }
+            }
+        }
+    };
+    owner(check);
+    assert_eq!(ends(256 * MB, check), "{returned,normal}");
+}
+
+/// Whether an iterator is one does not depend on where a turn ends: with the least there is in each it is what it is in
+/// one, after any number of links, for any key that is missing, and where the iterator goes on with a map at once.
+#[test]
+fn an_iterator_is_the_same_in_any_turns() {
+    let check = |h: &mut Proc| {
+        let small = Eterm::small;
+        for size in [3, 40] {
+            let keys: Vec<_> = (0..size).map(small).collect();
+            let list = h.list(&keys);
+            let map = named(h, "maps:from_keys/2", &[list, small(0)]).expect("a map");
+            let ways = 1 + 2 * keys.len();
+            for missing in (0..ways).map(|i| i.checked_sub(1)) {
+                let mut path: Vec<_> = keys.iter().chain(&keys).copied().collect();
+                if let Some(i) = missing {
+                    path[i] = atom("none");
+                }
+                let path = h.list(&path);
+                let rest = heap::make_cons(h.process(), path, map);
+                let mut linked = rest;
+                for links in 0..40 {
+                    if links % 13 == 1 {
+                        let (whole, turns) = in_turns(h, "erts_internal:mc_iterator/1", &[linked], 1 << 20);
+                        assert_eq!((whole, turns), (Ok(if missing.is_none() { linked } else { Eterm::NIL }), 1));
+                        let (parts, turns) = in_turns(h, "erts_internal:mc_iterator/1", &[linked], 1);
+                        assert!(parts == whole && turns >= missing.unwrap_or(ways - 1), "{parts:?} in {turns} turns");
+                    }
+                    linked = h.tuple(&[small(0), small(0), linked]);
+                }
+                // Here the answer is the next entries.
+                let next = in_turns(h, "erts_internal:mc_iterator/1", &[rest], 1);
+                let entry = next.0.expect("an answer");
+                assert_eq!((entry.is_nil(), next.1), (missing == Some(0), 1));
+            }
+        }
+    };
+    owner(check);
+    assert_eq!(ends(64 * MB, check), "{returned,normal}");
+}
+
+/// The keys of an iterator may be of any size too: a look at one is charged, in a scope and in none, in a small map
+/// (which compares them) and in a large one (which hashes them).
+#[test]
+fn a_look_at_a_long_key_of_an_iterator_is_work() {
+    let check = |h: &mut Proc| {
+        let key = h.list(&vec![Eterm::small(1); LARGE]);
+        let same = h.list(&vec![Eterm::small(1); LARGE]);
+        for others in [0, 40] {
+            let keys: Vec<_> = (0..others).map(Eterm::small).chain([key]).collect();
+            let list = h.list(&keys);
+            let map = named(h, "maps:from_keys/2", &[list, key]).expect("a map");
+            let path = h.list(&[same; 50]);
+            let rest = heap::make_cons(h.process(), path, map);
+            let iterator = h.tuple(&[key, key, rest]);
+            let (mut turns, reds) = (0, 1000);
+            let answer = loop {
+                h.process().ctx.reds_left = reds;
+                turns += 1;
+                match bif::call_entry(h.process(), builtin("erts_internal:mc_iterator/1"), &[iterator]) {
+                    Err(e) if e.is_trap() => {}
+                    answer => break answer,
+                }
+            };
+            assert!(answer == Ok(iterator) && turns > 25, "{answer:?} in {turns} turns, {others} others");
+        }
+    };
+    owner(check);
+    assert_eq!(ends(512 * MB, check), "{returned,normal}");
+}
+
+/// As many entries of an ordered iterator come at a time as the turn is worth: a long key may take all of it, short ones
+/// come 64 at a time, and in the end each has come once.
+#[test]
+fn long_keys_of_an_iterator_come_few_at_a_time() {
+    let check = |h: &mut Proc| {
+        let small = Eterm::small;
+        let long = h.list(&vec![small(1); LARGE]);
+        for (others, wide) in [(6, true), (59, true), (99, false)] {
+            let keys: Vec<_> = (0..others).map(|i| if wide { h.tuple(&[small(i), long]) } else { small(i) }).collect();
+            let list = h.list(&keys);
+            let map = named(h, "maps:from_keys/2", &[list, long]).expect("a map");
+            // (Not the keys of the map, but others like them.)
+            let same = h.list(&vec![small(1); LARGE]);
+            let mut left: Vec<_> = (0..others).map(|i| if wide { h.tuple(&[small(i), same]) } else { small(i) }).collect();
+            left.reverse();
+            let (mut path, mut calls) = (h.list(&left), 0);
+            while !path.is_nil() {
+                h.process().ctx.reds_left = 4000;
+                let mut chain = named(h, "erts_internal:map_next/3", &[path, map, atom("iterator")]).expect("entries");
+                calls += 1;
+                let mut came = 0;
+                while chain.is_tuple() {
+                    let &[key, value, rest] = chain.tuple_elems() else { panic!("no link") };
+                    assert!(crate::term::eq_exact(key, left[0]) && value == long);
+                    left.remove(0);
+                    (chain, came) = (rest, came + 1);
+                }
+                assert!(if wide { came <= 14 } else { came == 64 || left.is_empty() }, "{came} at once, {others} others");
+                path = if chain.is_cons() { chain.head() } else { Eterm::NIL };
+            }
+            assert!(left.is_empty() && calls >= if wide { others as usize / 14 } else { 2 }, "{} left after {calls} calls", left.len());
+        }
+    };
+    owner(check);
+    assert_eq!(ends(512 * MB, check), "{returned,normal}");
+}
+
 /// Options and digits, of which there may be any number, are gone through in turns, and none is lost
 /// between them: neither the first, nor the last.
 #[test]

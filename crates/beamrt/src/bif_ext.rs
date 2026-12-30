@@ -29,6 +29,7 @@ use crate::process::Process;
 use crate::term::Eterm;
 use beamc_core::abi;
 use std::borrow::Cow;
+use std::mem::MaybeUninit;
 use std::sync::{Arc, OnceLock};
 
 #[inline]
@@ -2688,6 +2689,8 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
 // ------------------------------------------------------------------------------------------
 
 const MAP_ITER_BATCH: usize = 64;
+/// What a key of an ordered iterator is charged, besides the look at it.
+const KEY_REDS: i64 = 32;
 
 /// `Path` is a packed HAMT position (initially zero) or the remaining ordered keys.
 /// OTP consumes tuple chains ending in `none` or `[Path | Map]`. In accumulator
@@ -2704,8 +2707,7 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
 
     if let Some((keys, values)) = map::flat_parts(map) {
         // OTP validates the integer path but returns the entire flatmap.
-        let index = path.as_small().and_then(|i| usize::try_from(i).ok());
-        if !index.is_some_and(|i| i <= keys.len()) {
+        if !is_flat_position(path, keys.len()) {
             return Err(Exc::badarg());
         }
         let mut out = if iterator {
@@ -2719,15 +2721,7 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Ok(out);
     }
 
-    let position = if let Some(position) = path.unsigned_u64() {
-        u128::from(position)
-    } else if path.is_boxed() && path.subtag() == abi::HDR_BIGNUM_POS && path.arity() == 2 {
-        u128::from(path.word(0)) | u128::from(path.word(1)) << 64
-    } else {
-        return Err(Exc::badarg());
-    };
-    let mut cursor =
-        map::HamtIter::from_position(map, position, !iterator).ok_or_else(Exc::badarg)?;
+    let mut cursor = hamt_cursor(path, map, !iterator).ok_or_else(Exc::badarg)?;
     let limit = (p.ctx.reds_left / 4).clamp(1, MAP_ITER_BATCH as i64) as usize;
     if iterator {
         let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
@@ -2744,7 +2738,7 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
             }
             None => crate::atom!("none"),
         };
-        return Ok(map_iterator_chain(p, &pairs[..used], tail));
+        return Ok(heap::make_pair_chain(p, &pairs[..used], tail));
     }
 
     let mut out = action;
@@ -2759,16 +2753,54 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(out)
 }
 
+fn is_flat_position(path: Eterm, size: usize) -> bool {
+    path.as_small().and_then(|i| usize::try_from(i).ok()).is_some_and(|i| i <= size)
+}
+
+fn hamt_cursor(path: Eterm, map: Eterm, reverse: bool) -> Option<map::HamtIter> {
+    let position = if let Some(position) = path.unsigned_u64() {
+        u128::from(position)
+    } else if path.is_boxed() && path.subtag() == abi::HDR_BIGNUM_POS && path.arity() == 2 {
+        u128::from(path.word(0)) | u128::from(path.word(1)) << 64
+    } else {
+        return None;
+    };
+    map::HamtIter::from_position(map, position, reverse)
+}
+
+/// Whether [`erts_internal_map_next`] goes on with `map` at `path`, a position in it.
+pub(crate) fn is_map_position(path: Eterm, map: Eterm) -> bool {
+    map.is_map()
+        && match map::flat_parts(map) {
+            Some((keys, _)) => is_flat_position(path, keys.len()),
+            None => hamt_cursor(path, map, false).is_some(),
+        }
+}
+
+/// Goes on with the keys that are left, as many as the turn is worth: a long one may take it all.
 fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
-    let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
-    let limit = (p.ctx.reds_left / 32).clamp(1, MAP_ITER_BATCH as i64) as usize;
+    let mut pairs = [const { MaybeUninit::<(Eterm, Eterm)>::uninit() }; MAP_ITER_BATCH];
+    let flat = map::flat_parts(map);
+    let mut limit = (p.ctx.reds_left / KEY_REDS).clamp(1, MAP_ITER_BATCH as i64);
     let mut used = 0;
-    while used < limit && keys.is_cons() {
+    while (used as i64) < limit && keys.is_cons() {
         let key = keys.head();
-        let value = map::get(map, key).ok_or_else(Exc::badarg)?;
-        pairs[used] = (key, value);
+        let small = crate::term::is_small_key(key);
+        if !small {
+            crate::scope::charge_look(p, key);
+        }
+        let value = match flat {
+            None => map::hamt_get(map, key),
+            Some((keys, values)) if !key.is_immed() => map::flat_get(keys, values, key),
+            Some(_) => map::get(map, key),
+        };
+        let value = value.ok_or_else(Exc::badarg)?;
+        pairs[used].write((key, value));
         used += 1;
         keys = keys.tail();
+        if !small {
+            limit = if p.scope.is_ending() { 0 } else { limit.min(p.ctx.reds_left / KEY_REDS) };
+        }
     }
     let tail = if keys.is_nil() {
         crate::atom!("none")
@@ -2777,15 +2809,10 @@ fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
     } else {
         return Err(Exc::badarg());
     };
-    crate::bif::charge(p, 32 * used as i64);
-    Ok(map_iterator_chain(p, &pairs[..used], tail))
-}
-
-fn map_iterator_chain(p: &mut Process, pairs: &[(Eterm, Eterm)], mut out: Eterm) -> Eterm {
-    for &(key, value) in pairs.iter().rev() {
-        out = heap::make_tuple(p, &[key, value, out]);
-    }
-    out
+    crate::bif::charge(p, KEY_REDS * used as i64);
+    // SAFETY: the first `used` were written.
+    let pairs = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), used) };
+    Ok(heap::make_pair_chain(p, pairs, tail))
 }
 
 #[inline]
