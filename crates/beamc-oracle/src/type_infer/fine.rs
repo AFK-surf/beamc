@@ -64,10 +64,15 @@ impl Solver<'_> {
             local: Local::new(&ssa.functions[f as usize]),
         };
         let c = &mut self.claims[f as usize];
-        if self.types.open(args) && c.open.len() < ROOM {
-            c.open.push(new());
-            let k = c.open.len() as u32;
-            return self.queue((f, k));
+        if self.types.open(args) {
+            if c.open.iter().any(|o| o.params == args) {
+                return; // asked for before
+            }
+            if c.open.len() < ROOM {
+                c.open.push(new());
+                let k = c.open.len() as u32;
+                return self.queue((f, k));
+            }
         }
         match &mut c.general {
             None => c.general = Some(new()),

@@ -402,7 +402,7 @@ pub fn learn(
         x.out = Outcome::default();
         x.blocks();
     }
-    let local = x.local.clone();
+    let local = core::mem::take(&mut x.local);
     (x.finish(), local)
 }
 
