@@ -1101,12 +1101,32 @@ scoped macro "closure_call_tail" : tactic => `(tactic| (
       · rw [clobShape]
         exact steps.2.2))
 
+/-- A closure operand of `call_fun2` (including a typed X register) leaves `hstack` unchanged. -/
+private theorem read_hstack_fun (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (at' : Usize)
+    (src : F0FunSrc a) :
+    Post (FnLift.read s input a at') (fun out => out.2.hstack = s.hstack) := by
+  cases a with
+  | TypedReg r isY ty =>
+    have hfalse : isY = false := by simpa [F0FunSrc] using src
+    subst hfalse
+    rintro ⟨res, after⟩ run
+    unfold FnLift.read at run
+    simp only [FnLift.rid, Bool.false_eq_true, ↓reduceIte, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    rfl
+  | XReg r => exact read_hstack s input (.XReg r) at' (by simp [F0Src])
+  | Atom k => exact read_hstack s input (.Atom k) at' (by simp [F0Src])
+  | Nil => exact read_hstack s input .Nil at' (by simp [F0Src])
+  | LiteralInt v => exact read_hstack s input (.LiteralInt v) at' (by simpa [F0FunSrc, F0Src] using src)
+  | _ => exact absurd src (by simp [F0FunSrc])
+
 /-- **A closure call (`call_fun` 75 / `call_fun2` 178)** with no handler open: a tail site closes
 the row with `TailCallFun`, any other site appends `CallFun … none`. `call_fun2`'s function operand
-is an F0 source. -/
+is an `F0FunSrc` (which also allows a typed X register). -/
 theorem lift_fun_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
     {op : U16} (isFun : op = 75#u16 ∨ op = 178#u16) (idx b : Usize) (good : Good direct made avoid rows s)
-    (noHandler : s.hstack.val = []) (src : op = 178#u16 → ∀ f, a.val[2]? = some f → F0Src f) :
+    (noHandler : s.hstack.val = []) (src : op = 178#u16 → ∀ f, a.val[2]? = some f → F0FunSrc f) :
     Post (FnLift.lift_fun_call s input a op idx b) (fun out => Lifted direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_fun_call at run
@@ -1139,13 +1159,13 @@ theorem lift_fun_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨fa, faAt, run⟩ := (bind_eq_ok _ _ _).mp run
-    have fSrc : F0Src fa := src rfl fa (by
+    have fSrc : F0FunSrc fa := src rfl fa (by
       obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ faAt
       rw [e]; simp)
     obtain ⟨⟨rc, ready⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    have stepR := read_f0 s input fa idx fSrc good _ readRun
+    have stepR := read_steps s input fa idx good _ readRun
     have noR : ready.hstack.val = [] := by
-      rw [read_hstack s input fa idx fSrc _ readRun]; exact noHandler
+      rw [read_hstack_fun s input fa idx fSrc _ readRun]; exact noHandler
     obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rc with
     | Err _ =>
@@ -1624,7 +1644,7 @@ theorem emit_callFun2 : EmitOk specCallFun2 := by
   exact lift_fun_call_f0 s input _ (.inr rfl) idx b good noHandler (fun _ f at2 => by
     simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
     obtain rfl := (Option.some.inj at2).symm
-    exact fSrc.f0Src) _ run
+    exact fSrc) _ run
 
 /-- `jump Label`: a `Jump` to the label's block, any block (a clause that does not match may jump
 to the `func_info` block, `REFERENCE-F0-RAISE`). -/
