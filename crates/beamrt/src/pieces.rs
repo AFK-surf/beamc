@@ -48,6 +48,15 @@ impl<T> Row<T> {
         }
     }
 
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        let Some(last) = self.more.last_mut() else { return self.first.pop() };
+        let value = last.pop();
+        if last.is_empty() {
+            self.more.pop();
+        }
+        value
+    }
+
     /// Those from the one with this number on.
     pub(crate) fn iter_from(&self, from: usize) -> impl Iterator<Item = &T> {
         let (first, more, at) = match (from / PIECE).checked_sub(1) {
@@ -180,6 +189,9 @@ impl<T: Copy> Runs<T> {
     /// Puts what is in `part` of `from` into `run`, too.
     pub(crate) fn copy(&mut self, run: &mut Run, from: &Run, part: core::ops::Range<usize>) {
         let more = part.len();
+        if more == 0 {
+            return;
+        }
         assert!(run.len + more <= run.room && (run.piece, run.from) != (from.piece, from.from));
         let values = self.of(from)[part].as_ptr();
         let to = self.pieces[run.piece][run.from + run.len..][..more].as_mut_ptr();
@@ -207,6 +219,9 @@ mod tests {
     fn a_row_has_what_was_pushed() {
         let mut row = Row::new();
         for i in 0..3 * PIECE + 5 {
+            assert_eq!(row.len(), i);
+            row.push(i);
+            assert_eq!(row.pop(), Some(i));
             assert_eq!(row.len(), i);
             row.push(i);
             row[i / 2] += 1;

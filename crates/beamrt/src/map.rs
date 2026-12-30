@@ -12,7 +12,7 @@
 
 use crate::heap::{self, TermAlloc};
 use crate::keyed::{Keyed, Outer, Sorting};
-use crate::pieces::Run;
+use crate::pieces::{Run, Runs};
 use crate::scope::{Walk, WIDE_BYTES, WORD, WORDS_PER_RED};
 use crate::term::{self, header, Eterm, Glance};
 use beamc_core::abi;
@@ -308,6 +308,15 @@ pub(crate) trait Knows {
         } else {
             flat_key_index_by_value(self, keys, k)
         }
+    }
+
+    /// Whether the only key that has the place of `k` in a tree is that.
+    #[inline]
+    fn is_there(&mut self, key: Eterm, k: Eterm) -> Option<bool>
+    where
+        Self: Sized,
+    {
+        is_key(self, key, k)
     }
 
     /// Before how many of the ordered keys of a flat map one belongs that is not there.
@@ -1477,7 +1486,7 @@ pub(crate) struct MapBuilder {
     branches: Vec<BuildBranch>,
     previous: u64,
     /// The keys of a small map, if it takes long to put them in order.
-    order: Option<Sorting<Eterm>>,
+    order: Option<(Sorting, Runs<(Eterm, Eterm)>)>,
     /// A bucket, what belongs in it, and how much of that is written.
     bucket: Option<(Eterm, Run, usize)>,
 }
@@ -1563,7 +1572,7 @@ impl MapBuilder {
                 for (i, (key, value)) in rest[..n].iter().enumerate() {
                     // SAFETY: the bucket was allocated for all of its entries, and nobody else has it yet.
                     unsafe {
-                        let to = (node.boxed_ptr() as *mut u64).add(2 + 2 * (*written + i));
+                        let to = node.boxed_ptr().add(2 + 2 * (*written + i));
                         *to = key.0;
                         *to.add(1) = value.0;
                     }
@@ -1612,22 +1621,25 @@ impl MapBuilder {
     }
 
     fn step_small(&mut self, out: &mut impl TermAlloc, budget: usize) -> (usize, Option<Eterm>) {
-        let order = match &mut self.order {
+        let (order, runs) = match &mut self.order {
             Some(order) => order,
             order => {
                 let entries: Vec<_> = self.sorted.iter().collect();
                 if let Some(map) = flat_from_pairs(out, &mut Glance::new(), &entries) {
                     return (entries.len(), Some(map));
                 }
-                order.insert(Sorting::of(entries))
+                let mut runs = Runs::new();
+                let mut sorting = Sorting::new(&mut runs, entries.len());
+                entries.into_iter().for_each(|(key, value)| sorting.push(&mut runs, key, value));
+                order.insert((sorting, runs))
             }
         };
         let all = budget.max(1).saturating_mul(WORDS_PER_RED);
         let mut left = all;
-        while let Some(sorted) = order.step(&mut crate::scope::Few(&mut left)) {
+        while let Some(sorted) = order.step(runs, &mut crate::scope::Few(&mut left)) {
             if sorted {
-                let entries: Vec<_> = order.finish().collect();
-                return ((all - left) / WORDS_PER_RED + entries.len(), Some(make_flat(out, &entries)));
+                let entries = runs.of(order.sorted());
+                return ((all - left) / WORDS_PER_RED + entries.len(), Some(make_flat(out, entries)));
             }
             if left == 0 {
                 break;
@@ -1652,7 +1664,7 @@ fn emit_collision<A: TermAlloc + ?Sized>(
     entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
 ) -> Eterm {
     let node = alloc_collision(a, entries.len());
-    let p = node.boxed_ptr() as *mut u64;
+    let p = node.boxed_ptr();
     for (i, (key, value)) in entries.enumerate() {
         // SAFETY: it was allocated for so many.
         unsafe {
@@ -1877,7 +1889,7 @@ fn hamt_update<A: TermAlloc + ?Sized>(
         }
         let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
         if child.is_cons() {
-            if knows.among(&[[child.head().0, child.tail().0]], key)?.is_some() {
+            if knows.is_there(child.head(), key)? {
                 if child.tail() == value {
                     return Some(Some(map));
                 }
@@ -2034,7 +2046,7 @@ fn hamt_take<A: TermAlloc + ?Sized>(
         let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
         if child.is_cons() {
             let stored_key = child.head();
-            if knows.among(&[[stored_key.0, child.tail().0]], key)?.is_none() {
+            if !knows.is_there(stored_key, key)? {
                 return Some(None);
             }
             break (stored_key, child.tail(), None);

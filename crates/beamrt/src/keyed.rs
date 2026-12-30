@@ -82,7 +82,7 @@ enum Keys<V> {
 enum Seeking {
     Hash(Hashing),
     /// It is or belongs from `low` up to `high` among those of its hash, and is compared with the one in the middle.
-    Among { hash: u64, low: usize, high: usize, open: Option<Comparison> },
+    Among { hash: u64, low: usize, high: usize, open: Option<Box<Comparison>> },
 }
 
 impl Seeking {
@@ -391,35 +391,38 @@ impl<V> core::ops::Deref for Alike<'_, V> {
     }
 }
 
-/// Puts entries in the exact order of their keys, by merges, a little at a time.
-pub(crate) struct Sorting<V> {
+/// Puts entries in the exact order of their keys, by merges, a little at a time. They are in [`Runs`], which can
+/// have those of other tables before them.
+pub(crate) struct Sorting {
     /// In runs of `width`, each in order, which `to` gets by twos.
-    from: Vec<(Eterm, V)>,
-    to: Vec<(Eterm, V)>,
+    from: Run,
+    to: Run,
     width: usize,
     /// The two that are merged, and how far.
     start: usize,
     left: usize,
     right: usize,
-    open: Option<Comparison>,
+    open: Option<Box<Comparison>>,
 }
 
-impl<V: Copy> Sorting<V> {
-    pub(crate) fn new() -> Self {
-        Self::of(Vec::new())
-    }
-
-    pub(crate) fn of(entries: Vec<(Eterm, V)>) -> Self {
-        Self { from: entries, to: Vec::new(), width: 0, start: 0, left: 0, right: 0, open: None }
+impl Sorting {
+    /// For `n` entries, all of which are to be pushed.
+    pub(crate) fn new<V: Copy>(runs: &mut Runs<(Eterm, V)>, n: usize) -> Self {
+        let (mut from, mut to) = (runs.make(n), runs.make(n));
+        // They change places after each pass: in the end all is in the first one.
+        if n > 1 && (n - 1).ilog2() % 2 == 0 {
+            (from, to) = (to, from);
+        }
+        Self { from, to, width: 0, start: 0, left: 0, right: 0, open: None }
     }
 
     /// Before the first [`Sorting::step`].
-    pub(crate) fn push(&mut self, key: Eterm, value: V) {
-        self.from.push((key, value));
+    pub(crate) fn push<V: Copy>(&mut self, runs: &mut Runs<(Eterm, V)>, key: Eterm, value: V) {
+        runs.put(&mut self.from, (key, value));
     }
 
     /// Whether all is in order now; `None` if `walk` stops before the next entry has its place.
-    pub(crate) fn step<W: Walk>(&mut self, walk: &mut W) -> Option<bool> {
+    pub(crate) fn step<V: Copy, W: Walk>(&mut self, runs: &mut Runs<(Eterm, V)>, walk: &mut W) -> Option<bool> {
         const COPIED: usize = 64;
         let all = self.from.len();
         if self.width == 0 {
@@ -431,24 +434,21 @@ impl<V: Copy> Sorting<V> {
         let middle = all.min(self.start + self.width);
         let end = all.min(middle + self.width);
         if self.left < middle && self.right < end {
-            let (left, right) = (self.from[self.left], self.from[self.right]);
+            let from = runs.of(&self.from);
+            let (left, right) = (from[self.left], from[self.right]);
             if term::order_with(right.0, left.0, &mut self.open, walk)?.is_lt() {
-                self.to.push(right);
+                runs.put(&mut self.to, right);
                 self.right += 1;
             } else {
-                self.to.push(left);
+                runs.put(&mut self.to, left);
                 self.left += 1;
             }
-        } else if self.left < middle {
-            let some = self.left..middle.min(self.left + COPIED);
-            self.left = some.end;
+        } else if self.left < middle || self.right < end {
+            let (at, end) = if self.left < middle { (&mut self.left, middle) } else { (&mut self.right, end) };
+            let some = *at..end.min(*at + COPIED);
+            *at = some.end;
             walk.words(some.len());
-            self.to.extend_from_slice(&self.from[some]);
-        } else if self.right < end {
-            let some = self.right..end.min(self.right + COPIED);
-            self.right = some.end;
-            walk.words(some.len());
-            self.to.extend_from_slice(&self.from[some]);
+            runs.copy(&mut self.to, &self.from, some);
         } else if end < all {
             walk.words(1);
             (self.start, self.left, self.right) = (end, end, all.min(end + self.width));
@@ -466,8 +466,15 @@ impl<V: Copy> Sorting<V> {
     }
 
     /// What there is, once all is in order.
-    pub(crate) fn finish(&mut self) -> std::vec::IntoIter<(Eterm, V)> {
-        core::mem::take(&mut self.from).into_iter()
+    pub(crate) fn sorted(&self) -> &Run {
+        &self.from
+    }
+
+    /// The same, of which it is the end. All goes that was made after it.
+    pub(crate) fn finish<V: Copy>(self, runs: &mut Runs<(Eterm, V)>) -> Run {
+        debug_assert!(!self.to.is_before(&self.from));
+        runs.give_back(self.to);
+        self.from
     }
 }
 
@@ -539,11 +546,13 @@ mod tests {
         let keys = keys(&mut h);
         for n in [0, 1, 2, 3, 7, 64, 65, 200] {
             let mut expected: Vec<_> = keys[..n].iter().copied().zip(0..).collect();
-            let mut sorting = Sorting::new();
-            expected.iter().for_each(|&(key, i): &(Eterm, usize)| sorting.push(key, i));
-            while !sorting.step(&mut Free).unwrap() {}
+            let mut runs = Runs::new();
+            let mut sorting = Sorting::new(&mut runs, n);
+            expected.iter().for_each(|&(key, i): &(Eterm, usize)| sorting.push(&mut runs, key, i));
+            while !sorting.step(&mut runs, &mut Free).unwrap() {}
             expected.sort_by(|a, b| term::cmp_exact(a.0, b.0));
-            assert!(sorting.finish().eq(expected), "{n}");
+            let sorted = sorting.finish(&mut runs);
+            assert_eq!(runs.of(&sorted), expected);
         }
     }
 }

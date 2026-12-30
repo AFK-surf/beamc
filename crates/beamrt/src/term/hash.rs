@@ -7,7 +7,7 @@ use super::*;
 use crate::map::{node_entries, NodeEntries};
 
 /// Bitstrings that take more time are hashed by a [`Hashing`] ([`scope::WORD`]).
-const SHORT: u64 = scope::WIDE_BYTES as u64;
+pub(super) const SHORT: u64 = scope::WIDE_BYTES as u64;
 
 #[inline]
 pub(super) fn mix(h: u64, v: u64) -> u64 {
@@ -96,7 +96,7 @@ pub(super) fn finalize_hash(hash: u64) -> u64 {
 
 #[inline]
 fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
-    match hash_quick(t, seed) {
+    match hash_quick(t, seed, &mut { SHORT }) {
         Ok(h) => h,
         Err(left) => left.finish(),
     }
@@ -105,7 +105,7 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
 /// [`hash_term`] if a quick look settles it.
 #[inline]
 pub(crate) fn hash_at_a_look(t: Eterm, seed: u64) -> Option<u64> {
-    hash_quick(t, seed).ok().map(finalize_hash)
+    hash_quick(t, seed, &mut { SHORT }).ok().map(finalize_hash)
 }
 
 /// The words that a look at `t` as a key goes through; not more than `most` are counted.
@@ -127,32 +127,32 @@ pub(crate) fn hash_metered(hashing: &mut Hashing, gone: u64) -> Option<u64> {
     hashing.go_on(&mut Meter::having_gone(gone))
 }
 
-/// The hash of `t`, but for [`finalize_hash`], or what is left of a term that is large or deep.
+/// The hash of `t`, but for [`finalize_hash`], or what is left of a term that is large or deep. It takes from `room`
+/// what it goes through ([`scope::WORD`]).
 #[inline]
-pub(super) fn hash_quick(t: Eterm, seed: u64) -> Result<u64, Left> {
+pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Left> {
     let init = seed ^ 0xA076_1D64_78BD_642F;
     if t.is_immed() {
         return Ok(mix(init, t.0));
     }
-    let left = |term, siblings, h, room: u64| Left { term, siblings, init, h, gone: SHORT - room };
-    let mut room = SHORT;
-    if t.is_bitstring() {
-        return hash_short(init, t, &mut room).ok_or(left(t, &[], init, SHORT));
-    }
+    let had = *room;
+    let left = |term, siblings, h, room: u64| Left { term, siblings, init, h, gone: had - room };
     if t.is_tuple() {
         let mut words = t.payload();
-        let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
-        if words.len() > scope::WIDE {
-            return Err(left(t, &[], init, SHORT));
+        let much = words.len() as u64 * scope::WORD;
+        if much > *room {
+            return Err(left(t, &[], init, had));
         }
+        *room -= much;
+        let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
         while let Some((&word, rest)) = words.split_first() {
             let child = Eterm(word);
             if child.is_immed() {
                 h = mix(h, word);
             } else {
-                let short = if child.is_bitstring() { hash_short(h, child, &mut room) } else { None };
+                let short = if child.is_bitstring() { hash_short(h, child, room) } else { None };
                 let Some(next) = short else {
-                    return Err(left(child, rest, h, room));
+                    return Err(left(child, rest, h, *room));
                 };
                 h = next;
             }
@@ -160,21 +160,17 @@ pub(super) fn hash_quick(t: Eterm, seed: u64) -> Result<u64, Left> {
         }
         return Ok(h);
     }
-    Err(left(t, &[], init, SHORT))
+    if t.is_bitstring() {
+        return hash_short(init, t, room).ok_or(left(t, &[], init, had));
+    }
+    Err(left(t, &[], init, had))
 }
 
 impl Glance {
     /// [`hash_term`] of a term that is small and not deep.
     #[inline]
     pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
-        if !t.is_immed() {
-            // (More than these takes no quick look.)
-            let words = if t.is_bitstring() { crate::binary::bit_size(t).div_ceil(8 * scope::WORD) as usize } else if t.is_tuple() { t.arity() } else { 1 };
-            if !self.takes(words.min(scope::WIDE)) {
-                return None;
-            }
-        }
-        hash_at_a_look(t, seed)
+        hash_quick(t, seed, self.room()).ok().map(finalize_hash)
     }
 }
 

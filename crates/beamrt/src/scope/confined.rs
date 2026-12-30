@@ -19,7 +19,7 @@ pub(crate) struct Confined {
     pub(crate) compare: fn(&mut Comparison, u64) -> Option<cmp::Ordering>,
     pub(crate) hash: fn(&mut Hashing, u64) -> Option<u64>,
     /// The numbers below the first argument in the order the second says.
-    pub(crate) sorted: fn(usize, &dyn Fn(usize, usize) -> cmp::Ordering) -> Option<Vec<usize>>,
+    pub(crate) sorted: Sorted,
     pub(crate) size: fn(Eterm, &'static [u64], usize, &LiteralSnapshot) -> usize,
     pub(crate) stub: fn(Eterm, &mut dyn TermAlloc) -> Eterm,
     pub(crate) flatten: fn(Eterm, &mut Vec<u8>) -> Result<(), BadArg>,
@@ -40,6 +40,7 @@ pub(crate) struct Confined {
     pub(super) down: fn(Eterm, u64, Eterm, bool),
 }
 
+type Sorted = fn(usize, &dyn Fn(usize, usize) -> cmp::Ordering) -> Option<Vec<usize>>;
 type Send = fn(Option<&mut Process>, u64, Option<u64>, bool, Eterm) -> Result<(), BadDest>;
 
 pub(super) static CONFINED: Confined = Confined {

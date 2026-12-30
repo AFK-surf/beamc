@@ -302,6 +302,12 @@ impl Glance {
         }
     }
 
+    /// What is left to go through ([`scope::WORD`]).
+    #[inline(always)]
+    pub(super) fn room(&mut self) -> &mut u64 {
+        &mut self.look.room
+    }
+
     /// How much was gone through ([`scope::WORD`]).
     pub(crate) fn gone(&self) -> u64 {
         GLANCE - self.look.room
@@ -970,6 +976,8 @@ struct Maps {
     exact: bool,
 }
 
+// (All are in one piece of memory, and there is nothing to be given back for each.)
+#[allow(clippy::large_enum_variant)]
 enum MapsWork {
     Sorted(Sorted),
     First(First),
@@ -1038,7 +1046,7 @@ impl Found {
         };
         match &mut self.state {
             Finding::Key => {
-                self.state = match hash::hash_quick(Eterm(key), crate::map::KEY_SEED) {
+                self.state = match hash::hash_quick(Eterm(key), crate::map::KEY_SEED, &mut { hash::SHORT }) {
                     Ok(hash) => Finding::Among(crate::map::place_of(self.tree, finalize_hash(hash))),
                     Err(left) => Finding::Hash(Box::new(left.hashing())),
                 };
@@ -1361,7 +1369,7 @@ impl First {
                     let mut places = px | py;
                     let took = places.count_ones();
                     while places != 0 {
-                        let place = places & places.wrapping_neg();
+                        let place = places.isolate_lowest_one();
                         places ^= place;
                         let x = if px & place != 0 { xs.next() } else { None };
                         let y = if py & place != 0 { ys.next() } else { None };

@@ -35,7 +35,7 @@ impl<'p> Turn<'p> {
 /// The exact order of two terms, of which `open` is what is still to be gone through. `None` if `walk` stops before
 /// that is known.
 #[inline]
-pub(crate) fn order_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Comparison>, walk: &mut W) -> Option<Ordering> {
+pub(crate) fn order_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut W) -> Option<Ordering> {
     if open.is_none() {
         let mut glance = Glance::new();
         let order = glance.order(a, b);
@@ -44,14 +44,14 @@ pub(crate) fn order_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Comparis
             return order;
         }
     }
-    let order = open.get_or_insert_with(|| Comparison::of(a, b, true)).go_on(walk)?;
+    let order = open.get_or_insert_with(|| Box::new(Comparison::of(a, b, true))).go_on(walk)?;
     *open = None;
     Some(order)
 }
 
 /// The same for whether they are equal.
 #[inline]
-pub(crate) fn equal_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Comparison>, walk: &mut W) -> Option<bool> {
+pub(crate) fn equal_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Box<Comparison>>, walk: &mut W) -> Option<bool> {
     if open.is_none() {
         let mut glance = Glance::new();
         let equal = glance.equal(a, b);
@@ -60,7 +60,7 @@ pub(crate) fn equal_with<W: Walk>(a: Eterm, b: Eterm, open: &mut Option<Comparis
             return equal;
         }
     }
-    let order = open.get_or_insert_with(|| Comparison::whether_equal(a, b, true)).go_on(walk)?;
+    let order = open.get_or_insert_with(|| Box::new(Comparison::whether_equal(a, b, true))).go_on(walk)?;
     *open = None;
     Some(order.is_eq())
 }

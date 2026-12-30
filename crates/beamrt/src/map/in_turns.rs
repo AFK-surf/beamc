@@ -281,6 +281,9 @@ impl Knows for Known {
     fn among(&mut self, _: &[[u64; 2]], _: Eterm) -> Option<Option<usize>> {
         Some(self.at)
     }
+    fn is_there(&mut self, _: Eterm, _: Eterm) -> Option<bool> {
+        Some(self.at.is_some())
+    }
     fn place(&mut self, _: &[u64], _: Eterm) -> Option<usize> {
         Some(self.place)
     }
@@ -314,19 +317,19 @@ enum Among {
 }
 
 enum Stage {
-    Hash(Hashing),
+    Hash(Box<Hashing>),
     /// Whether it is this one.
-    At(usize, Option<Comparison>),
+    At(usize, Option<Box<Comparison>>),
     /// It belongs after so many and before so many, and is compared with the one in the middle.
-    Between(usize, usize, Option<Comparison>),
-    There(Hashing),
+    Between(usize, usize, Option<Box<Comparison>>),
+    There(Box<Hashing>),
 }
 
 impl Locating {
     fn new(map: Eterm, key: Eterm, put: bool) -> Self {
         let (entries, stage) = match flat_parts(map) {
             Some((keys, values)) => (Among::Flat(keys, values), Stage::At(0, None)),
-            None => (Among::Tree(Place::Bucket(&[])), Stage::Hash(Hashing::of(key, KEY_SEED))),
+            None => (Among::Tree(Place::Bucket(&[])), Stage::Hash(Box::new(Hashing::of(key, KEY_SEED)))),
         };
         Self { map, key, put, entries, stage, known: Known { hash: 0, at: None, place: 0, there: 0 } }
     }
@@ -356,7 +359,7 @@ impl Locating {
                     let Some(other) = other else {
                         match &self.entries {
                             Among::Flat(keys, _) if self.put && keys.len() < FLAT_MAX => self.stage = Stage::Between(0, keys.len(), None),
-                            Among::Tree(Place::Leaf(leaf)) if self.put => self.stage = Stage::There(Hashing::of(leaf.head(), KEY_SEED)),
+                            Among::Tree(Place::Leaf(leaf)) if self.put => self.stage = Stage::There(Box::new(Hashing::of(leaf.head(), KEY_SEED))),
                             _ => return Some(self.is_known()),
                         }
                         continue;

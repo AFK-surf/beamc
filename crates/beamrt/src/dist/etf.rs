@@ -9,7 +9,7 @@ use super::zlib;
 use crate::binary;
 use crate::keyed::Sorting;
 use crate::map;
-use crate::pieces::{Run, Runs};
+use crate::pieces::{Row, Run, Runs};
 use crate::nif::atom;
 use crate::heap::TermAlloc;
 use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
@@ -335,16 +335,26 @@ enum EncodeOp {
     },
 }
 
-/// The entries of a map, which are encoded in the exact order of their keys.
+/// The entries of a map, which are encoded in the exact order of their keys. (There is nothing to be given back for
+/// each: maps can be within each other to any depth.)
 enum MapEncode {
-    InOrder(map::Entries),
-    Sorting(map::Entries, Sorting<Eterm>),
-    Sorted(std::vec::IntoIter<(Eterm, Eterm)>),
+    InOrder { keys: &'static [u64], values: &'static [u64], next: usize },
+    /// Among [`EncodeState::sorted`].
+    Sorted(Run, usize),
+}
+
+/// A map whose entries are being put in order.
+struct Ordering {
+    entries: map::Entries,
+    sorting: Sorting,
 }
 
 pub(crate) struct EncodeState {
     stack: crate::term::InlineStack<EncodeOp, 32>,
-    maps: Vec<MapEncode>,
+    maps: Row<MapEncode>,
+    sorted: Runs<(Eterm, Eterm)>,
+    /// The map that comes next, unless its entries are in order.
+    ordering: Option<Box<Ordering>>,
     /// `PatchFunSize` ops on the stack.
     patches: usize,
     /// `term_to_binary`'s `{minor_version, 0 | 1}`; `None` is the default, 2.
@@ -385,7 +395,9 @@ impl EncodeState {
         stack.push(EncodeOp::Term(Eterm(term)));
         Self {
             stack,
-            maps: Vec::new(),
+            maps: Row::new(),
+            sorted: Runs::new(),
+            ordering: None,
             patches: 0,
             legacy_minor,
             lossy: false,
@@ -535,30 +547,39 @@ impl EncodeState {
                     continue;
                 }
                 EncodeOp::Map => {
-                    let map = self.maps.last_mut().expect("map encoding has a cursor");
-                    let next = match map {
-                        MapEncode::InOrder(entries) => entries.next(),
-                        MapEncode::Sorted(entries) => entries.next(),
-                        MapEncode::Sorting(entries, sorting) => {
-                            stack.push(EncodeOp::Map);
-                            // As much as another unit is worth.
-                            let mut words = scope::WORDS_PER_RED;
-                            while words != 0 {
-                                if let Some((key, value)) = entries.next() {
-                                    sorting.push(key, value);
-                                    words = words.saturating_sub(4);
-                                    continue;
-                                }
-                                match sorting.step(&mut scope::Few(&mut words)) {
-                                    Some(false) => {}
-                                    Some(true) => {
-                                        *map = MapEncode::Sorted(sorting.finish());
-                                        break;
-                                    }
-                                    None => went_on()?,
-                                }
+                    if let Some(ordering) = &mut self.ordering {
+                        stack.push(EncodeOp::Map);
+                        let Ordering { entries, sorting } = &mut **ordering;
+                        // As much as another unit is worth.
+                        let mut words = scope::WORDS_PER_RED;
+                        while words != 0 {
+                            if let Some((key, value)) = entries.next() {
+                                sorting.push(&mut self.sorted, key, value);
+                                words = words.saturating_sub(4);
+                                continue;
                             }
-                            continue;
+                            match sorting.step(&mut self.sorted, &mut scope::Few(&mut words)) {
+                                Some(false) => {}
+                                Some(true) => {
+                                    if let Some(ordering) = self.ordering.take() {
+                                        self.maps.push(MapEncode::Sorted(ordering.sorting.finish(&mut self.sorted), 0));
+                                    }
+                                    break;
+                                }
+                                None => went_on()?,
+                            }
+                        }
+                        continue;
+                    }
+                    let last = self.maps.len() - 1;
+                    let next = match &mut self.maps[last] {
+                        MapEncode::InOrder { keys, values, next } => {
+                            *next += 1;
+                            keys.get(*next - 1).map(|&key| (Eterm(key), Eterm(values[*next - 1])))
+                        }
+                        MapEncode::Sorted(run, next) => {
+                            *next += 1;
+                            self.sorted.of(run).get(*next - 1).copied()
                         }
                     };
                     if let Some((key, value)) = next {
@@ -566,7 +587,9 @@ impl EncodeState {
                         stack.push(EncodeOp::Term(value));
                         stack.push(EncodeOp::Term(key));
                     } else {
-                        self.maps.pop();
+                        if let Some(MapEncode::Sorted(run, _)) = self.maps.pop() {
+                            self.sorted.give_back(run);
+                        }
                     }
                     continue;
                 }
@@ -672,12 +695,13 @@ impl EncodeState {
                 BoxedView::Map => {
                     out.push(MAP_EXT);
                     out.extend_from_slice(&(map::size(cur) as u32).to_be_bytes());
-                    let entries = map::Entries::new(cur);
-                    self.maps.push(if map::has_ordered_flat_parts(cur) {
-                        MapEncode::InOrder(entries)
-                    } else {
-                        MapEncode::Sorting(entries, Sorting::new())
-                    });
+                    match map::flat_parts(cur).filter(|(keys, _)| map::is_in_order(cur) || keys.len() <= 16 * scope::WIDE && map::has_ordered_flat_parts(cur)) {
+                        Some((keys, values)) => self.maps.push(MapEncode::InOrder { keys, values, next: 0 }),
+                        None => {
+                            let sorting = Sorting::new(&mut self.sorted, map::size(cur));
+                            self.ordering = Some(Box::new(Ordering { entries: map::Entries::new(cur), sorting }));
+                        }
+                    }
                     stack.push(EncodeOp::Map);
                 }
                 BoxedView::Record => {
