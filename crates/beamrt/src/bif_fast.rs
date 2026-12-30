@@ -377,8 +377,8 @@ pub extern "C" fn beamrt_wasm_bif_leaf(
     let b = Eterm(arg1);
     match leaf {
         BifLeaf::Get => p.dict.get(a).unwrap_or(Eterm::UNDEFINED).0,
-        BifLeaf::Put => p.dict.put(a, b).unwrap_or(Eterm::UNDEFINED).0,
-        BifLeaf::Erase => p.dict.erase(a).unwrap_or(Eterm::UNDEFINED).0,
+        BifLeaf::Put => p.dict.put_in_place(a, b).map_or(0, |v| v.0),
+        BifLeaf::Erase => p.dict.erase_in_place(a).map_or(0, |v| v.0),
         BifLeaf::EqExact => term::equal_at_a_look(a, b, true).map_or(0, |equal| Eterm::from_bool(equal).0),
         BifLeaf::NeExact => term::equal_at_a_look(a, b, true).map_or(0, |equal| Eterm::from_bool(!equal).0),
         BifLeaf::Length => {

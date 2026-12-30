@@ -4,7 +4,7 @@
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
 use crate::mailbox::Signal;
-use crate::process::{Priority, Process, Y_WAIT};
+use crate::process::{Priority, ProcDict, Process, Y_WAIT};
 use crate::scheduler;
 use crate::scope::{charge_look, current, refuse_foreign};
 use crate::term::Eterm;
@@ -764,7 +764,7 @@ struct Asking {
     /// The [`Item::bit`] of each item.
     items: u64,
     /// `Key` of each `{dictionary, Key}`, and copies of them in the order in which they come first.
-    seen: crate::process::ProcDict,
+    seen: ProcDict,
     keys: heap::ListBuilder,
     copies: Copies,
 }
@@ -788,6 +788,32 @@ fn value_of(values: Eterm, item: Item) -> Eterm {
     values[1 + (items & (item.bit() - 1)).count_ones() as usize]
 }
 
+/// Whether a key can be put in `seen`. It may take turns until there is room for one.
+fn has_room(process: &mut Process, seen: &mut ProcDict) -> bool {
+    seen.has_room(false) || with_copy_budget(process, |budget| seen.make_room(false, budget))
+}
+
+/// Gives `seen` back, whether all of it.
+fn is_given_back(process: &mut Process, seen: &mut ProcDict) -> bool {
+    with_copy_budget(process, |budget| {
+        while let Some(returned) = seen.release_step(budget.saturating_mul(scheduler::COPY_BYTES_PER_WORK)) {
+            *budget = budget.saturating_sub(returned.bytes / scheduler::COPY_BYTES_PER_WORK);
+            if *budget == 0 {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+fn with_copy_budget<T>(process: &mut Process, run: impl FnOnce(&mut usize) -> T) -> T {
+    let most = scheduler::copy_budget(process);
+    let mut budget = most;
+    let result = run(&mut budget);
+    scheduler::charge_copy(process, most, budget);
+    result
+}
+
 /// Reads `items`, a list or one `{dictionary, Key}`, in as many turns as that takes: the question they come to, and
 /// what it is made of.
 fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTerm), Exc> {
@@ -807,14 +833,14 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
         if let Some(key) = dictionary_item_key(item) {
             // (One whose copy is under way has been looked at.)
             let copying = asking.copies.is_copying();
+            if !has_room(process, &mut asking.seen) {
+                return Err(set_trap(process, BIF_INFO_ITEMS, asking));
+            }
             if !copying {
                 charge_look(process, key);
             }
             if copying || asking.seen.get(key).is_none() {
-                let most = scheduler::copy_budget(process);
-                let mut budget = most;
-                let copy = asking.copies.copy(key, &mut budget);
-                scheduler::charge_copy(process, most, budget);
+                let copy = with_copy_budget(process, |budget| asking.copies.copy(key, budget));
                 let Some(copy) = copy else {
                     return Err(set_trap(process, BIF_INFO_ITEMS, asking));
                 };
@@ -822,7 +848,10 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
                 asking.keys.push(&mut asking.copies.out, copy);
             }
         } else {
-            asking.items |= Item::of(item).ok_or_else(Exc::badarg)?.bit();
+            let Some(item) = Item::of(item) else {
+                break Eterm::FALSE;
+            };
+            asking.items |= item.bit();
         }
         asking.rest = rest;
         // (A long key is worth more than an element.)
@@ -830,6 +859,9 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
             return Err(set_trap(process, BIF_INFO_ITEMS, asking));
         }
     };
+    if !is_given_back(process, &mut asking.seen) {
+        return Err(set_trap(process, BIF_INFO_ITEMS, asking));
+    }
     if !end.is_nil() {
         return Err(Exc::badarg());
     }
@@ -843,7 +875,7 @@ struct Told {
     values: Eterm,
     /// The values of the keys that have not come yet, and of those that have.
     next: Eterm,
-    seen: crate::process::ProcDict,
+    seen: ProcDict,
     list: heap::ListBuilder,
 }
 
@@ -918,6 +950,9 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
         let item = told.rest.head();
         let had = process.ctx.reds_left;
         let value = if let Some(key) = dictionary_item_key(item) {
+            if !has_room(process, &mut told.seen) {
+                return Err(set_trap(process, BIF_INFO_ANSWER, told));
+            }
             charge_look(process, key);
             told.seen.get(key).unwrap_or_else(|| {
                 let value = told.next.head();
@@ -934,6 +969,9 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
         if budget_chunk(process, &mut steps) || had > 0 && process.ctx.reds_left <= 0 {
             return Err(set_trap(process, BIF_INFO_ANSWER, told));
         }
+    }
+    if !is_given_back(process, &mut told.seen) {
+        return Err(set_trap(process, BIF_INFO_ANSWER, told));
     }
     Ok(told.list.finish(Eterm::NIL))
 }

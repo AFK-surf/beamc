@@ -2248,6 +2248,84 @@ fn a_process_tells_much_of_itself_in_turns() {
     assert_eq!(ends(512 * MB, check), "{returned,normal}");
 }
 
+/// A dictionary of any size grows and shrinks in turns, before the call does what it is for; its keys may move meanwhile,
+/// and it goes with its scope at any of them.
+#[test]
+fn a_large_dictionary_is_replaced_in_turns() {
+    const SLOTS: i64 = 1 << 18;
+    const MANY: i64 = SLOTS / 4 * 3;
+    fn small(i: i64) -> Eterm {
+        Eterm::small(i)
+    }
+    let filled = |h: &mut Proc| {
+        for i in 0..MANY {
+            let key = if i % 64 == 0 { h.tuple(&[small(i)]) } else { small(i) };
+            h.process().dict.put(key, small(-i));
+        }
+        assert!(!h.process().dict.has_room(false));
+    };
+    let step = |h: &mut Proc, name: &str, args: &[Eterm]| {
+        h.process().ctx.reds_left = 1000;
+        bif::call_entry(h.process(), builtin(name), args)
+    };
+    let check = move |h: &mut Proc| {
+        filled(h);
+        let put = [small(MANY), Eterm::OK];
+        let mut turns = 1;
+        let answer = loop {
+            match step(h, "erlang:put/2", &put) {
+                Err(e) if e.is_trap() => crate::gc::collect(h.process(), 0, turns % 2 == 0),
+                answer => break answer,
+            }
+            turns += 1;
+            assert!(h.process().dict.get(small(MANY)).is_none());
+            h.yield_now();
+        };
+        assert!(answer == Ok(Eterm::UNDEFINED) && turns > SLOTS / 16_000, "{turns} turns");
+        for i in 0..MANY {
+            let key = if i % 64 == 0 { h.tuple(&[small(i)]) } else { small(i) };
+            assert_eq!(h.process().dict.get(key), Some(small(-i)));
+        }
+        let mut last = MANY;
+        while h.process().dict.has_room(true) {
+            assert!(h.process().dict.erase(small(last)).is_some());
+            last -= if last % 64 == 1 { 2 } else { 1 };
+        }
+        let (answer, turns) = in_turns(h, "erlang:erase/1", &[small(last)], 1000);
+        assert!(answer == Ok(small(-last)) && turns as i64 > SLOTS / 16_000, "{turns} turns");
+        assert!(h.process().dict.has_room(true) && h.process().dict.get(small(last)).is_none());
+        assert_eq!(h.process().dict.get(small(1)), Some(small(-1)));
+    };
+    owner(check);
+    assert_eq!(ends(512 * MB, check), "{returned,normal}");
+    for turns in [1, 5, 15, 40] {
+        owner(move |h| {
+            let begun = Arc::new(AtomicBool::new(false));
+            let tell = begun.clone();
+            let entry = body(move |h| {
+                filled(h);
+                for _ in 0..turns {
+                    let answer = step(h, "erlang:put/2", &[small(MANY), Eterm::OK]);
+                    if !answer.is_err_and(|e| e.is_trap()) {
+                        break;
+                    }
+                }
+                tell.store(true, Ordering::Release);
+                loop {
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 512 * MB, entry, Eterm::NIL);
+            while !begun.load(Ordering::Acquire) {
+                h.yield_now();
+            }
+            scope.island().stop();
+            assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+}
+
 /// A scope that is stopped while one of its processes tells another of itself leaves nothing.
 #[test]
 fn what_is_being_told_goes_with_its_scope() {

@@ -5719,6 +5719,10 @@ impl ExitState {
             charge_returned(budget, returned.bytes);
             return false;
         }
+        if let Some(returned) = p.dict.release_step(*budget * EXIT_BYTES_PER_WORK) {
+            charge_returned(budget, returned.bytes);
+            return false;
+        }
         // Nothing reads the heap any more: what was in it has been released above.
         let large = if p.heap.young.is_mapping() {
             Some(core::mem::replace(&mut p.heap.young, heap::Block::released()))

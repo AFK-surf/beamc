@@ -1238,6 +1238,7 @@ pub(crate) const BIF_COLLECTED: usize = 79;
 pub(crate) const BIF_RECORD_UPDATE: usize = 80;
 const BIF_ENTRIES: usize = 81;
 const BIF_KEYS: usize = 82;
+const BIF_ROOM: usize = 83;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1260,7 +1261,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE,
-    BIF_ENTRIES, BIF_KEYS,
+    BIF_ENTRIES, BIF_KEYS, BIF_ROOM,
 ];
 
 struct SuspendTrap {
@@ -3677,7 +3678,34 @@ fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 // ---- process dictionary ----
 
+/// A large dictionary that has no room for a key more (or too much for one less, if this `erases`) is replaced
+/// before the call does anything, in turns.
+fn make_room(p: &mut Process, erases: bool) -> Result<(), Exc> {
+    if p.dict.has_room(erases) {
+        return Ok(());
+    }
+    take_trap::<()>(p, BIF_ROOM);
+    let most = crate::scheduler::copy_budget(p);
+    let mut budget = most;
+    let done = p.dict.make_room(erases, &mut budget);
+    crate::scheduler::charge_copy(p, most, budget);
+    if !done {
+        return Err(set_trap(p, BIF_ROOM, ()));
+    }
+    p.pending_work |= crate::process::WORK_COPY_CLEANUP;
+    Ok(())
+}
+
 fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
+    match p.dict.put_in_place(a[0], a[1]) {
+        Some(before) => Ok(before),
+        None => put_with_room(p, a),
+    }
+}
+
+#[cold]
+fn put_with_room(p: &mut Process, a: &[Eterm]) -> BifResult {
+    make_room(p, false)?;
     Ok(p.dict.put(a[0], a[1]).unwrap_or(Eterm::UNDEFINED))
 }
 
@@ -3733,6 +3761,15 @@ fn b_get_keys1(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 fn b_erase1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    match p.dict.erase_in_place(a[0]) {
+        Some(before) => Ok(before),
+        None => erase_with_room(p, a),
+    }
+}
+
+#[cold]
+fn erase_with_room(p: &mut Process, a: &[Eterm]) -> BifResult {
+    make_room(p, true)?;
     Ok(p.dict.erase(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 

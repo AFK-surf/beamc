@@ -52,6 +52,12 @@ impl Process {
             self.copy_cleanup.pop();
         }
         self.copy_cleanup = Vec::new();
+        while self.dict.has_old() {
+            if *budget == 0 {
+                return false;
+            }
+            self.dict.release_old_step(budget, EXIT_BYTES_PER_WORK);
+        }
         self.pending_work &= !WORK_COPY_CLEANUP;
         true
     }

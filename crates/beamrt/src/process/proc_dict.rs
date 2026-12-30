@@ -2,9 +2,15 @@
 //! in their slots, so the index hashes term contents independently of their
 //! addresses. Erlang sees fresh lists when enumerating the dictionary.
 
+use crate::heap::{release_vec_step, Returned};
+use crate::scheduler::COPY_BYTES_PER_WORK;
 use crate::term::{self, Eterm};
 
 const SMALL_CAPACITY: usize = 8;
+/// A table of so many slots or more is replaced in turns ([`ProcDict::make_room`]).
+const LARGE: usize = 1024;
+/// The work of moving a key, in slots looked at.
+const MOVE: usize = 4;
 const HASH_SEED: u64 = 0x6469_6374;
 
 #[inline]
@@ -38,10 +44,42 @@ impl Slot {
     }
 }
 
+/// Puts `slot`, whose key is not in the table, in the first free slot of its probe sequence: how
+/// many keys it goes past.
+#[inline]
+fn settle(slots: &mut [Slot], slot: Slot) -> usize {
+    let mask = slots.len() - 1;
+    let home = slot.hash as usize & mask;
+    let mut i = home;
+    while !slots[i].is_empty() {
+        i = (i + 1) & mask;
+    }
+    slots[i] = slot;
+    i.wrapping_sub(home) & mask
+}
+
+/// What there is to do before another table is all that is left.
+enum Replacing {
+    /// The new table as far as it is written, and which slot of the old one, in which everything
+    /// still is, is the next to be taken over.
+    New { slots: Vec<Slot>, capacity: usize, next: usize },
+    /// What is left of the memory of the old one.
+    Old(Vec<Slot>),
+}
+
+/// The new table, as far as there is one.
+fn replacing(replacing: &mut Option<Box<Replacing>>) -> &mut [Slot] {
+    match replacing.as_deref_mut() {
+        Some(Replacing::New { slots, .. }) => slots,
+        _ => &mut [],
+    }
+}
+
 #[derive(Default)]
 pub struct ProcDict {
     slots: Box<[Slot]>,
     len: usize,
+    replacing: Option<Box<Replacing>>,
 }
 
 impl ProcDict {
@@ -61,7 +99,8 @@ impl ProcDict {
 
     // Returns an occupied slot for this key or the first free slot in its probe
     // sequence. A hashed table always has at least one free slot.
-    #[inline]
+    // (Always: a call would be a tenth of a look.)
+    #[inline(always)]
     fn find_slot(&self, key: Eterm, hash: u64) -> usize {
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -218,8 +257,70 @@ impl ProcDict {
             if small {
                 slot.hash = key_hash(slot.key);
             }
-            let i = self.find_slot(slot.key, slot.hash);
-            self.slots[i] = slot;
+            settle(&mut self.slots, slot);
+        }
+    }
+
+    /// Whether a key can be put (or erased, if this `erases`) without a large table having to be
+    /// replaced first.
+    #[inline]
+    pub(crate) fn has_room(&self, erases: bool) -> bool {
+        let size = self.slots.len();
+        size < LARGE || if erases { self.len > size / 4 + 1 } else { self.len < size - size / 4 }
+    }
+
+    /// Replaces a table that has no room ([`ProcDict::has_room`]) by another, as far as `budget`
+    /// goes: whether there is room now. Until the new one has taken its place the old one has
+    /// everything, and the dictionary must not change. The memory of the old one may be left
+    /// ([`ProcDict::release_old_step`]).
+    #[cold]
+    pub(crate) fn make_room(&mut self, erases: bool, budget: &mut usize) -> bool {
+        // (That of the one before.)
+        while self.has_old() {
+            if *budget == 0 {
+                return false;
+            }
+            self.release_old_step(budget, COPY_BYTES_PER_WORK);
+        }
+        let size = self.slots.len();
+        let replacing = self.replacing.get_or_insert_with(|| {
+            let capacity = if erases { size / 2 } else { size * 2 };
+            Box::new(Replacing::New { slots: Vec::with_capacity(capacity), capacity, next: 0 })
+        });
+        let Replacing::New { slots, capacity, next } = &mut **replacing else { unreachable!("it is gone") };
+        while *budget > 0 {
+            if slots.len() < *capacity {
+                let some = (*capacity - slots.len()).min(*budget);
+                slots.resize(slots.len() + some, Slot::EMPTY);
+                *budget -= some;
+            } else if let Some(&slot) = self.slots.get(*next) {
+                *next += 1;
+                let work = if slot.is_empty() { 1 } else { MOVE + settle(slots, slot) };
+                *budget = budget.saturating_sub(work);
+            } else {
+                let new = core::mem::take(slots).into_boxed_slice();
+                let mut old = core::mem::replace(&mut self.slots, new).into_vec();
+                old.clear();
+                **replacing = Replacing::Old(old);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether there is memory left of a table that has been replaced.
+    pub(crate) fn has_old(&self) -> bool {
+        matches!(self.replacing.as_deref(), Some(Replacing::Old(_)))
+    }
+
+    /// Gives back some of that memory.
+    pub(crate) fn release_old_step(&mut self, budget: &mut usize, bytes_per_work: usize) {
+        if let Some(Replacing::Old(old)) = self.replacing.as_deref_mut() {
+            let returned = release_vec_step(old, budget.saturating_mul(bytes_per_work));
+            *budget = budget.saturating_sub(returned.bytes / bytes_per_work + 1);
+            if returned.done {
+                self.replacing = None;
+            }
         }
     }
 
@@ -245,6 +346,33 @@ impl ProcDict {
             self.resize(self.slots.len() / 2);
         }
         Some(slot.value)
+    }
+
+    /// Gives back some of the memory of a large dictionary that nobody needs any more, or a table of one.
+    /// `None` if there is none.
+    #[inline]
+    pub(crate) fn release_step(&mut self, most: usize) -> Option<Returned> {
+        if self.slots.len() < LARGE && self.replacing.is_none() {
+            return None;
+        }
+        Some(self.release_large_step(most))
+    }
+
+    #[cold]
+    fn release_large_step(&mut self, most: usize) -> Returned {
+        let mut table = match self.replacing.take().map(|replacing| *replacing) {
+            Some(Replacing::New { slots, .. } | Replacing::Old(slots)) => slots,
+            None => {
+                self.len = 0;
+                core::mem::take(&mut self.slots).into_vec()
+            }
+        };
+        table.clear();
+        let returned = release_vec_step(&mut table, most);
+        if !returned.done {
+            self.replacing = Some(Box::new(Replacing::Old(table)));
+        }
+        returned
     }
 
     fn remove_slot(&mut self, mut gap: usize) {
@@ -289,7 +417,7 @@ impl ProcDict {
     }
 
     pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {
-        for slot in self.slots.iter_mut().filter(|slot| !slot.is_empty()) {
+        for slot in self.slots.iter_mut().chain(replacing(&mut self.replacing)).filter(|slot| !slot.is_empty()) {
             visit(&mut slot.key);
             visit(&mut slot.value);
         }
@@ -298,7 +426,11 @@ impl ProcDict {
     /// [`Self::visit_roots`] in turns, `at` slots of which are behind: `visit` says whether to go
     /// on; whether all have been visited.
     pub(crate) fn visit_roots_from(&mut self, at: &mut usize, mut visit: impl FnMut(&mut Eterm, &mut Eterm) -> bool) -> bool {
-        while let Some(slot) = self.slots.get_mut(*at) {
+        let all = self.slots.len();
+        while let Some(slot) = match at.checked_sub(all) {
+            None => self.slots.get_mut(*at),
+            Some(at) => replacing(&mut self.replacing).get_mut(at),
+        } {
             *at += 1;
             // Those of an empty slot are immediates.
             if !visit(&mut slot.key, &mut slot.value) {
@@ -309,7 +441,11 @@ impl ProcDict {
     }
 
     pub(crate) fn allocated_bytes(&self) -> usize {
-        core::mem::size_of_val(&*self.slots)
+        let other = match self.replacing.as_deref() {
+            Some(Replacing::New { slots, .. } | Replacing::Old(slots)) => slots.capacity(),
+            None => 0,
+        };
+        core::mem::size_of_val(&*self.slots) + other * core::mem::size_of::<Slot>()
     }
 }
 
@@ -427,7 +563,7 @@ mod tests {
     fn deleting_from_wrapped_probe_chains_keeps_surviving_keys() {
         let mut dict = ProcDict {
             slots: vec![Slot::EMPTY; 16].into_boxed_slice(),
-            len: 0,
+            ..Default::default()
         };
         let keys: Vec<_> = (0..)
             .map(Eterm::small)
@@ -445,6 +581,71 @@ mod tests {
         assert_eq!(dict.get(keys[1]), None);
         assert_eq!(dict.put(keys[1], Eterm::TRUE), None);
         assert_eq!(dict.get(keys[1]), Some(Eterm::TRUE));
+    }
+
+    #[test]
+    fn a_large_table_is_replaced_in_steps() {
+        for budget in [1, 7, 1000, usize::MAX] {
+            let mut source = HeapFrag::new();
+            let mut key = |i: i64| heap::make_tuple(&mut source, &[Eterm::small(i), Eterm::NIL]);
+            let mut dict = ProcDict::default();
+            let mut step = |dict: &mut ProcDict, erases: bool, keys: std::ops::Range<i64>, sizes: [usize; 2]| {
+                assert!(!dict.has_room(erases) && dict.slots.len() == sizes[0]);
+                let (mut steps, mut most) = (1, 0);
+                while !dict.make_room(erases, &mut budget.clone()) {
+                    let there = keys.start + steps % (keys.end - keys.start);
+                    assert_eq!(dict.get(key(there)), Some(Eterm::small(there)));
+                    assert!(!dict.has_room(erases) && dict.len == keys.end as usize - keys.start as usize);
+                    most = most.max(dict.allocated_bytes());
+                    steps += 1;
+                }
+                assert!(dict.has_room(erases) && dict.has_old() && dict.slots.len() == sizes[1]);
+                assert!(keys.clone().all(|i| dict.get(key(i)) == Some(Eterm::small(i))));
+                if budget < 1000 {
+                    let both = (sizes[0] + sizes[1]) * size_of::<Slot>();
+                    assert!(most == both && steps as usize > (sizes[1] + dict.len) / budget, "{most} bytes, {steps} steps");
+                }
+                while dict.has_old() {
+                    dict.release_old_step(&mut budget.clone(), 64);
+                }
+                assert_eq!(dict.allocated_bytes(), sizes[1] * size_of::<Slot>());
+            };
+            let mut other = HeapFrag::new();
+            let mut again = |i: i64| heap::make_tuple(&mut other, &[Eterm::small(i), Eterm::NIL]);
+            for i in 0..1536 {
+                dict.put(again(i), Eterm::small(i));
+            }
+            step(&mut dict, false, 0..1536, [2048, 4096]);
+            for i in 0..511 {
+                assert!(dict.has_room(true));
+                assert_eq!(dict.erase(again(i)), Some(Eterm::small(i)));
+            }
+            step(&mut dict, true, 511..1536, [4096, 2048]);
+        }
+    }
+
+    /// Both tables are gone through, and a dictionary that is given up on the way is given back with both.
+    #[test]
+    fn a_table_that_is_replaced_is_seen_by_the_collector_and_given_back() {
+        let mut dict = ProcDict::default();
+        (0..1536).for_each(|i| _ = dict.put(Eterm::small(i), Eterm::NIL));
+        let mut some = 4096 + 5000;
+        assert!(!dict.make_room(false, &mut some));
+        let Some(Replacing::New { slots, .. }) = dict.replacing.as_deref() else { panic!("it is not done") };
+        let moved = slots.iter().filter(|slot| !slot.is_empty()).count();
+        assert!(moved > 100 && moved < 1536, "{moved}");
+        let mut seen = 0;
+        dict.visit_roots(|term| {
+            seen += 1;
+            if term.is_nil() {
+                *term = Eterm::TRUE;
+            }
+        });
+        assert_eq!(seen, 2 * (1536 + moved));
+        while !dict.make_room(false, &mut 100) {}
+        assert!((0..1536).all(|i| dict.get(Eterm::small(i)) == Some(Eterm::TRUE)));
+        while dict.release_step(1).is_some() {}
+        assert_eq!((dict.len, dict.allocated_bytes()), (0, 0));
     }
 
     #[test]
