@@ -1785,6 +1785,16 @@ impl HeapFrag {
         true
     }
 
+    /// Reserves and accounts for the full payload of a single exact-sized copy.
+    #[inline]
+    fn for_copy(words: usize) -> (Self, *mut u64) {
+        let tail = MbufHeader::alloc(words);
+        unsafe {
+            (*tail).used_words = u32::try_from(words).expect("heap fragment copy is too large");
+            (Self { tail }, MbufHeader::data_start(tail))
+        }
+    }
+
     /// Total payload words in use across all chunks.
     #[inline]
     pub fn used_words(&self) -> usize {
@@ -4186,8 +4196,7 @@ fn try_copy_flat_list(
     if max_words.is_some_and(|limit| total_words > limit) {
         return None;
     }
-    let mut frag = HeapFrag::with_capacity(total_words);
-    let base = frag.alloc_words(total_words);
+    let (mut frag, base) = HeapFrag::for_copy(total_words);
     let mut cursor = base;
     // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
     let copied = unsafe { copy_flat_list_into(t, len, lits, &mut cursor, &mut frag) };
@@ -4288,8 +4297,7 @@ fn try_copy_flat_tuple(
     if max_words.is_some_and(|limit| total_words > limit) {
         return None;
     }
-    let mut frag = HeapFrag::with_capacity(total_words);
-    let base = frag.alloc_words(total_words);
+    let (mut frag, base) = HeapFrag::for_copy(total_words);
     let mut cursor = base;
     // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
     let copied = unsafe { copy_flat_tuple_into(t, lits, &mut cursor, &mut frag) };
@@ -4436,8 +4444,7 @@ fn plan_fragment_copy<const BOUNDED: bool>(
         head += 1;
     }
 
-    let mut frag = HeapFrag::with_capacity(words);
-    let base = frag.alloc_words(words);
+    let (mut frag, base) = HeapFrag::for_copy(words);
     let mut copied = t;
     // SAFETY: every copied object and every link occupies its assigned space
     // in this fragment. Input objects remain live and separate during the copy.
@@ -4660,7 +4667,13 @@ impl OwnedTerm {
         if !lits.needs_copy(t) {
             return Some(Self::immediate(t));
         }
-        let limit = Some(most.min(FRAG_POOL_MAX_WORDS));
+        let limit = most.min(FRAG_POOL_MAX_WORDS);
+        if t.is_boxed() {
+            if let Some(owned) = Self::try_copy_single_box(t, limit) {
+                return Some(owned);
+            }
+        }
+        let limit = Some(limit);
         let (term, frag) = if t.is_cons() {
             try_copy_flat_list(t, &lits, limit)
         } else {
@@ -4675,6 +4688,33 @@ impl OwnedTerm {
             }
             plan_fragment_copy::<true>(t, &lits, most)
         })?;
+        Some(Self { term, frag })
+    }
+
+    /// Copies a box whose fields need no relocation. The payload bound also
+    /// bounds inspection of its term slots.
+    fn try_copy_single_box(t: Eterm, limit: usize) -> Option<Self> {
+        const _: () = assert!(abi::TAG_PRIMARY_IMMED == abi::TAG_PRIMARY_MASK);
+        let header = t.header();
+        let words = 1 + header_arity(header);
+        if words > limit {
+            return None;
+        }
+        let children = &t.payload()[boxed_child_words(header)];
+        let (groups, rest) = children.as_chunks::<4>();
+        if !groups.iter().all(|&[a, b, c, d]| Eterm(a & b & c & d).is_immed())
+            || !rest.iter().all(|&child| Eterm(child).is_immed())
+        {
+            return None;
+        }
+        let (mut frag, dest) = HeapFrag::for_copy(words);
+        // SAFETY: the new fragment has room for the entire box, and all of its
+        // term fields are immediate. Retain any off-heap owner before publishing.
+        let term = unsafe {
+            copy_boxed_words(t.boxed_ptr(), dest, header, words);
+            retain_copied_offheap_with_header(&mut frag, dest, header);
+            Eterm::make_boxed(dest)
+        };
         Some(Self { term, frag })
     }
 
@@ -4943,6 +4983,30 @@ mod tests {
         assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 2);
         drop(frag);
         assert_eq!(unsafe { (*rc).refc().load(Ordering::Relaxed) }, 1);
+    }
+
+    #[test]
+    fn short_message_copy_honors_the_word_limit_and_keeps_offheap_references() {
+        let mut source = HeapFrag::new();
+        let tuple = make_tuple(&mut source, &[Eterm::small(7); 63]);
+        let binary = make_binary(&mut source, &[9; 256]);
+        let nested = make_tuple(&mut source, &[binary]);
+        let rc = unsafe { offheap_of(binary.boxed_ptr()).cast::<RcBinary>() };
+
+        for (term, references) in [(tuple, 0), (binary, 1), (nested, 1)] {
+            let words = size_of_term(term);
+            assert!(OwnedTerm::try_copy_message(term, words - 1).is_none());
+            assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
+
+            let owned = OwnedTerm::try_copy_message(term, words).unwrap();
+            assert!(term::eq_exact(term, owned.term));
+            assert_ne!(term, owned.term);
+            assert_eq!(owned.frag.used_words(), words);
+            assert_eq!(owned.frag.chunk_count(), 1);
+            assert_eq!(unsafe { RcBinary::refcount(rc) }, 1 + references);
+            drop(owned);
+            assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
+        }
     }
 
     #[test]
