@@ -36,11 +36,16 @@ run(Case) ->
         C = atomics:new(1, []),
         before(Case),
         meanwhile(Case, self(), C),
-        e2e_recv_wake_loop:wait(C),
+        e2e_recv_wake_loop:wait(C, wait_timeout(Case)),
         {message_queue_len, Left} = process_info(self(), message_queue_len),
         Me ! {done, Case, atomics:exchange(C, 1, -1), Left}
     end),
     receive {done, Case, Wakes, Left} -> {Wakes, Left} end.
+
+%% The three timer-driven sends run in sequence and share a single deadline
+%% in the waiting process. Leave room for timer and scheduler delays.
+wait_timeout(Case) when Case =:= three; Case =:= own_three -> 1000;
+wait_timeout(_) -> 200.
 
 before(own) -> self() ! a, self() ! b;
 before(own_scanned) -> before(own), receive never -> ok after 0 -> ok end;
