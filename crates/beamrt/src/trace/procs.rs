@@ -82,29 +82,13 @@ pub(crate) fn new_processes() -> &'static TraceState {
 pub(crate) static TIMESTAMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp(fragment: &mut HeapFrag, flags: u32) -> Option<Eterm> {
-    if flags & TIMESTAMP != 0 {
-        let us = (crate::sys::clock::system_time_ns().max(0) / 1000) as i64;
-        return Some(heap::make_tuple(
-            fragment,
-            &[
-                Eterm::small(us / 1_000_000_000_000),
-                Eterm::small(us / 1_000_000 % 1_000_000),
-                Eterm::small(us % 1_000_000),
-            ],
-        ));
-    }
-    if flags & (MONOTONIC_TIMESTAMP | STRICT_MONOTONIC_TIMESTAMP) == 0 {
-        return None;
-    }
-    let now = heap::make_int_i128(
+    super::encode_timestamp(
         fragment,
-        scheduler::runtime().start.elapsed().as_nanos() as i128,
-    );
-    if flags & STRICT_MONOTONIC_TIMESTAMP != 0 {
-        let unique = heap::make_uint(fragment, TIMESTAMP_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        return Some(heap::make_tuple(fragment, &[now, unique]));
-    }
-    Some(now)
+        flags & TIMESTAMP != 0,
+        flags & MONOTONIC_TIMESTAMP != 0,
+        flags & STRICT_MONOTONIC_TIMESTAMP != 0,
+        &TIMESTAMP_SEQUENCE,
+    )
 }
 
 /// Sends `{trace, Pid, Tag, Fields...}` (`trace_ts` with a timestamp) to the tracer of
@@ -278,4 +262,49 @@ pub(crate) fn call(p: &Process, m: Eterm, f: Eterm, args: &[Eterm]) {
         };
         vec![heap::make_tuple(fragment, &[m, f, third])]
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_timestamp_modes_and_sequence_ownership() {
+        let mut fragment = HeapFrag::new();
+        let process_start = TIMESTAMP_SEQUENCE.load(Ordering::Relaxed);
+        let seq_start = super::super::TIMESTAMP_SEQUENCE.load(Ordering::Relaxed);
+        let process_wall = timestamp(&mut fragment, TIMESTAMPS).unwrap();
+        let seq_wall = super::super::seq_timestamp(
+            &mut fragment,
+            super::super::SEQ_TIMESTAMP | super::super::SEQ_STRICT_MONOTONIC | super::super::SEQ_MONOTONIC,
+        ).unwrap();
+        for wall in [process_wall, seq_wall] {
+            let parts = wall.tuple_elems();
+            assert_eq!(parts.len(), 3);
+            assert!(parts.iter().all(|part| part.is_small()));
+            assert!(parts[0].small_value() >= 0);
+            assert!((0..1_000_000).contains(&parts[1].small_value()));
+            assert!((0..1_000_000).contains(&parts[2].small_value()));
+        }
+
+        assert!(timestamp(&mut fragment, SEND).is_none());
+        assert!(super::super::seq_timestamp(&mut fragment, super::super::SEQ_PRINT).is_none());
+        assert!(timestamp(&mut fragment, MONOTONIC_TIMESTAMP).unwrap().is_integer());
+        assert!(super::super::seq_timestamp(&mut fragment, super::super::SEQ_MONOTONIC).unwrap().is_integer());
+
+        for offset in 0..2 {
+            let seq = super::super::seq_timestamp(
+                &mut fragment, super::super::SEQ_MONOTONIC | super::super::SEQ_STRICT_MONOTONIC,
+            ).unwrap();
+            let process = timestamp(
+                &mut fragment, MONOTONIC_TIMESTAMP | STRICT_MONOTONIC_TIMESTAMP,
+            ).unwrap();
+            for (stamp, sequence) in [(seq, seq_start + offset), (process, process_start + offset)] {
+                let parts = stamp.tuple_elems();
+                assert_eq!(parts.len(), 2);
+                assert!(parts[0].is_integer());
+                assert_eq!(parts[1], heap::make_uint(&mut fragment, sequence));
+            }
+        }
+    }
 }
