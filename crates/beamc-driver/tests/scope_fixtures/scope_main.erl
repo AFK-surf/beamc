@@ -60,11 +60,15 @@ output() ->
     [receive {output, Text} -> ok end || Text <- [<<"hello b\n">>, <<"and more">>]],
     %% The process that prints is gone with its scope, whatever the scope made it do, and is gone if
     %% there was none.
-    ?IS({ok, ok}, beamc_scope:run(Limits#{output => Output}, fun plugin:forges/1, Self)),
+    {ok, Scope} = beamc_scope:start(Limits#{output => Output}, fun plugin:forges/1, Self),
+    Ended = monitor(process, beamc_scope:pid(Scope)),
+    Forges = receive {forged, Pid} -> Pid after 30_000 -> error(forges) end,
+    %% The scope ends while the process that prints waits for this one to take its answer.
+    receive {printed, _} -> Forges ! return after 30_000 -> error(printed) end,
+    ?IS({ok, ok}, receive {'DOWN', Ended, process, _, Reason} -> beamc_scope:result(Reason) end),
     {'EXIT', {badarg, _}} = catch beamc_scope:run(Limits#{output => Output, memory := -1}, fun plugin:answer/1, 1),
     are_left(Before, erlang:monotonic_time(second) + 30),
-    ?IS([<<"forged">>, <<"last">>], printed()),
-    receive {printed, _} -> ok end.
+    ?IS([<<"forged">>, <<"last">>], printed()).
 
 printed() ->
     receive
