@@ -842,9 +842,6 @@ pub struct Process {
     pub(crate) exit_state: Option<Box<crate::scheduler::ExitState>>,
     /// Raw return addresses captured at the last exception (lazy stacktrace).
     pub raw_trace: Vec<usize>,
-    /// What `erlang:error/2,3` found of its arguments for the trace: whether they are a list, and the
-    /// `error_info`. Taken as soon as it has failed.
-    pub(crate) error_args: Option<(bool, Option<Eterm>)>,
     pub reductions: u64,
     pub(crate) call_history: Option<Box<CallHistory>>,
     pub dirty: Option<DirtyCall>,
@@ -864,8 +861,17 @@ pub struct Process {
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
     pub(crate) inet_cache: [(u64, Option<Arc<crate::net::prim_inet::Driver>>); 2],
-    /// What a BIF that is about to fail adds to its frame's `error_info` as the `cause`: `attach_bif_stacktrace` takes it.
-    pub(crate) bif_error_cause: Option<&'static str>,
+    /// What a BIF that fails has to add to the trace: `attach_bif_stacktrace` takes it at once.
+    pub(crate) failure: Option<Failure>,
+}
+
+/// What a BIF that fails knows of it and the trace is to tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// The `cause` in the `error_info` of its own frame.
+    Cause(&'static str),
+    /// The `error_info` of its caller's frame (`erlang:error/3`).
+    Info(Eterm),
 }
 
 unsafe impl Send for Process {}
@@ -1075,8 +1081,7 @@ impl Process {
             trap: None,
             exit_state: None,
             raw_trace: Vec::new(),
-            bif_error_cause: None,
-            error_args: None,
+            failure: None,
             reductions: 0,
             call_history: None,
             dirty: None,

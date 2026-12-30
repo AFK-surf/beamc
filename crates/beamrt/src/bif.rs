@@ -1198,7 +1198,7 @@ pub(crate) const BIF_MONITOR_OPTIONS: usize = 59;
 pub(crate) const BIF_SPAWN_OPTIONS: usize = 60;
 pub(crate) const BIF_COLLECT_OPTIONS: usize = 61;
 const BIF_RECORD_FIELDS: usize = 62;
-const BIF_ERROR_ARGS: usize = 66;
+const BIF_ERROR_INFO: usize = 66;
 pub(crate) const BIF_TABLE_OPTIONS: usize = 67;
 const BIF_ALIAS_OPTIONS: usize = 68;
 
@@ -1224,7 +1224,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_FLOAT_PARSE, BIF_OPTION_FLAGS, BIF_OPTION_SWITCHES, BIF_FLOAT_OPTIONS, BIF_SEARCH_OPTIONS,
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
-    BIF_ERROR_ARGS, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS,
+    BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS,
 ];
 
 struct SuspendTrap {
@@ -3334,43 +3334,29 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     }
     Ok(Eterm::TRUE)
 }
-/// `erlang:error/1,2,3`. What `Args` and `Options` say of the trace is found out here, in turns, and
-/// put in it by `attach_bif_stacktrace`.
+/// `erlang:error/1,2,3`. What the options say for the trace is found out here, in turns;
+/// `attach_bif_stacktrace` puts it there, with the arguments given.
 fn b_error(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if let Some(&args) = a.get(1) {
-        let options = a.get(2).copied().unwrap_or(Eterm::NIL);
-        let first = ErrorArgs { options: Some(options), args: false, info: None };
-        let (told, end) = fold_list(p, args, first, |told, option, rest| {
-            if told.options.is_none() {
-                // As OTP 29.1.2 reads them (`error_3`, `erts/emulator/beam/bif.c`): the last
-                // `{error_info, Map}`, and none at all if there is any other element.
-                match if option.is_tuple() { option.tuple_elems() } else { &[] } {
-                    &[key, map] if key == crate::atom!("error_info") && map.is_map() => told.info = Some(map),
-                    _ => (told.info, *rest) = (None, Eterm::NIL),
-                }
+    if let Some(&options) = a.get(2) {
+        // As OTP 29.1.2 reads them (`error_3`, `erts/emulator/beam/bif.c`): the last
+        // `{error_info, Map}`, and none at all if there is any other element.
+        let (ErrorInfo(info), end) = fold_list(p, options, ErrorInfo(None), |info, option, rest| {
+            match if option.is_tuple() { option.tuple_elems() } else { &[] } {
+                &[key, map] if key == crate::atom!("error_info") && map.is_map() => info.0 = Some(map),
+                _ => (info.0, *rest) = (None, Eterm::NIL),
             }
             Ok(())
         })?;
-        p.error_args = Some((told.args, told.info.filter(|_| end.is_nil())));
+        p.failure = info.filter(|_| end.is_nil()).map(crate::process::Failure::Info);
     }
     Err(Exc::error(a[0]))
 }
 
-/// What is known of the arguments of `erlang:error/3`, the options of which are read last.
-struct ErrorArgs {
-    options: Option<Eterm>,
-    /// Whether the arguments are a proper list.
-    args: bool,
-    info: Option<Eterm>,
-}
+/// The map of the last `{error_info, Map}` among the options of `erlang:error/3`.
+struct ErrorInfo(Option<Eterm>);
 
-impl Fold for ErrorArgs {
-    const ID: usize = BIF_ERROR_ARGS;
-
-    fn goes_on(&mut self, end: Eterm) -> Result<Option<Eterm>, Exc> {
-        self.args |= self.options.is_some() && end.is_nil();
-        Ok(self.options.take())
-    }
+impl Fold for ErrorInfo {
+    const ID: usize = BIF_ERROR_INFO;
 }
 
 fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {

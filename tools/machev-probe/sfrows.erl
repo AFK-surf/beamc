@@ -574,15 +574,15 @@ bif_direct_rows22() ->
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     {bif_direct_rows22, Alone, bothered(0)}.
 %% the builtins that act on the world after they have gone through many options (erlang:alias/1, ets:new/2), or read a clock before they
-%% count in a wide unit (erlang:monotonic_time/1, os:system_time/1), and error/2 and error/3 of many arguments
+%% count in a wide unit (erlang:monotonic_time/1, os:system_time/1), and error/3, which goes through many options
 bif_direct_rows23() ->
-    Many = fun(X, Last) -> [X || _ <- mk(3000, [])] ++ [Last] end, Args = Many(1, 2), Unit = 1 bsl id(200000),
+    Many = fun(X, Last) -> [X || _ <- mk(3000, [])] ++ [Last] end, Infos = Many({error_info, #{id(cause) => 1}}, {error_info, #{id(cause) => 2}}), Unit = 1 bsl id(200000),
     Replies = Many(reply, reply), NoAlias = Many(reply, id(ok)), Public = Many(public, bag), NoTable = Many(public, id(ok)),
     New = fun() -> T = ets_new_tail(id(sf_bd_many), Public), Got = {ets:info(T, protection), ets:info(T, type)}, ets:delete(T), Got end,
     Fs = [fun() -> is_reference(alias_tail(Replies)) end, fun() -> alias_tail(NoAlias) end, New, fun() -> ets_new_tail(id(sf_bd_many), NoTable) end,
           fun() -> is_integer(mono_tail(Unit)) end, fun() -> is_integer(os_system_time_tail(Unit)) end,
-          fun() -> error_tail([sf_many, Args]) end, fun() -> error_tail([sf_many, Args, []]) end],
-    Alone = [true, badarg, {public, bag}, badarg, true, true, sf_many, sf_many] = [few_reductions(F) || F <- Fs],
+          fun() -> error_tail([sf_many, [a | b], Infos]) end],
+    Alone = [true, badarg, {public, bag}, badarg, true, true, sf_many] = [few_reductions(F) || F <- Fs],
     Me = self(),
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
     true = (Alone =:= [few_reductions(F) || F <- Fs]),

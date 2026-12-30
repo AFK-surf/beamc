@@ -1462,15 +1462,15 @@ fn a_long_argument_is_read_in_turns() {
         }
 
         // What is said of the caller, for the trace.
-        let nothing = crate::map::from_pairs(h.process(), &[]);
-        let info = option(h, "error_info", nothing);
-        let (arguments, infos) = (list(h, &[], small(1), &[]), list(h, &[], info, &[]));
-        let other = list(h, &[], info, &[small(1)]);
-        let improper = heap::make_cons(h.process(), small(1), small(2));
-        for (arguments, infos, found) in [(arguments, infos, (true, true)), (arguments, other, (true, false)), (improper, infos, (false, true))] {
-            let (answer, turns) = in_turns(h, "erlang:error/3", &[small(1), arguments, infos], 1000);
+        let maps = [1, 2].map(|i| crate::map::from_pairs(h.process(), &[(small(1), small(i))]));
+        let [info, last] = maps.map(|map| option(h, "error_info", map));
+        let proper = list(h, &[], info, &[last]);
+        let other = list(h, &[], info, &[last, small(1)]);
+        let improper = (0..LARGE).fold(small(1), |rest, _| heap::make_cons(h.process(), info, rest));
+        for (infos, found) in [(proper, Some(maps[1])), (other, None), (improper, None)] {
+            let (answer, turns) = in_turns(h, "erlang:error/3", &[small(1), Eterm::NIL, infos], 1000);
             assert!(answer.is_err() && turns > 2, "{turns} turns");
-            assert_eq!(h.process().error_args.take().map(|(args, info)| (args, info.is_some())), Some(found));
+            assert_eq!(h.process().failure.take(), found.map(crate::process::Failure::Info));
         }
 
         // A record of so many fields, and a map of so many keys.

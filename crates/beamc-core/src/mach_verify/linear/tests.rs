@@ -2144,7 +2144,6 @@ fn rt_entries_invariants() {
         ("erlang", "monotonic_time", 1),
         ("erlang", "alias", 1),
         ("os", "system_time", 1),
-        ("erlang", "error", 2),
         ("erlang", "error", 3),
         ("erlang", "++", 2),
         ("lists", "member", 2),

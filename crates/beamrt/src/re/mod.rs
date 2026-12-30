@@ -187,7 +187,7 @@ fn call(p: &mut Process, x: &[Eterm], what: What) -> BifResult {
             Ok(Turn::Done(told)) => return Ok(told),
             Ok(_) => return Err(crate::bif::set_trap(p, what.trap(), job)),
             Err(e) => {
-                p.bif_error_cause = job.bad_option.then_some("badopt");
+                p.failure = job.bad_option.then_some(crate::process::Failure::Cause("badopt"));
                 return Err(e);
             }
         }

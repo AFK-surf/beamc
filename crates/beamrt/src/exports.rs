@@ -24,7 +24,7 @@ use crate::asm_ctx::BLOCK;
 use crate::bif::{self, Exc};
 use crate::binary::{BsMatchState, BsSegment};
 use crate::heap::{self, OwnedTerm};
-use crate::process::{from_ctx, Process, ProcessCtx, Y_HIBERNATE, Y_WAIT, Y_YIELD};
+use crate::process::{from_ctx, Failure, Process, ProcessCtx, Y_HIBERNATE, Y_WAIT, Y_YIELD};
 use crate::scheduler::{self, SpawnOpts};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
@@ -1272,16 +1272,15 @@ fn bif_error_module(module: &str) -> Option<Eterm> {
 }
 
 fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm], e: Exc) {
-    let cause = p.bif_error_cause.take();
+    let failure = p.failure.take();
     // `erlang:error/2` and `erlang:error/3` annotate the caller's top frame with
-    // the explicit `Args` list (only when it is a proper list) and optional
+    // the explicit `Args` list (proper or not, as in OTP) and optional
     // `{error_info, Map}` location entry.
     if entry.module == "erlang"
         && entry.name == "error"
         && (entry.arity == 2 || entry.arity == 3)
         && argv.len() >= 2
     {
-        let (args_are_list, info) = p.error_args.take().unwrap_or_default();
         let pcs = std::mem::take(&mut p.raw_trace);
         let built = gc::build_stacktrace(p, &pcs);
         if built.is_cons() {
@@ -1289,12 +1288,12 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
             let tail = built.tail();
             if top.is_tuple() {
                 if let &[tm, tf, tarity, tloc] = top.tuple_elems() {
-                    let new_arity = if args_are_list {
+                    let new_arity = if argv[1].is_cons() || argv[1].is_nil() {
                         argv[1]
                     } else {
                         tarity
                     };
-                    let new_loc = if let Some(info_map) = info {
+                    let new_loc = if let Some(Failure::Info(info_map)) = failure {
                         let mut loc: Vec<_> = tloc.list_iter().collect();
                         loc.push(heap::make_tuple(p, &[crate::atom!("error_info"), info_map]));
                         heap::make_list(p, &loc)
@@ -1326,15 +1325,15 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
     // `[{error_info, #{module => M}}]` for a module whose errors OTP formats, else `[]`.
     let extra = match err_mod {
         Some(err_mod) => {
-            let info_map = match cause {
-                Some(c) => map::from_pairs(
+            let info_map = match failure {
+                Some(Failure::Cause(c)) => map::from_pairs(
                     p,
                     &[
                         (crate::atom!("cause"), crate::atom::atom(c)),
                         (crate::atom!("module"), err_mod),
                     ],
                 ),
-                None => map::from_pairs(p, &[(crate::atom!("module"), err_mod)]),
+                _ => map::from_pairs(p, &[(crate::atom!("module"), err_mod)]),
             };
             let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
             heap::make_list(p, &[info_pair])
@@ -3756,16 +3755,6 @@ mod resolve_call_tests {
             map::get(info_map, crate::atom!("module")),
             Some(crate::atom!("erl_erts_errors"))
         );
-
-        // `erlang:error/2` with an improper list `[a | b]` must not corrupt frame arity.
-        let improper = heap::make_cons(&mut p, crate::atom!("a"), crate::atom!("b"));
-        assert_eq!(improper.proper_list_len(), None);
-        let err2_idx = bif::lookup(crate::atom!("erlang"), crate::atom!("error"), 2).unwrap();
-        let err2_entry = &bif::registered()[err2_idx];
-        let err2_argv = [Eterm::BADARG, improper];
-        let err2 = bif::call(&mut p, err2_idx, &err2_argv).unwrap_err();
-        assert_eq!(bif_failure_with(&mut p, err2, err2_entry, &err2_argv), NON_VALUE);
-        assert_eq!(Eterm(p.ctx.exc_trace), Eterm::NIL);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -4102,16 +4091,21 @@ mod record_exception_tests {
         bif::link_all_bif_families();
         let mut p = test_proc();
         let bad = Eterm::small(1);
-        let failing = [("re", "run", vec![bad, bad, bad]), ("re", "run", vec![bad, bad]), ("re", "run", vec![bad, bad, bad]), ("binary", "copy", vec![bad])];
+        // (`erlang:error/3` has its `error_info` for its caller's frame, and there is none here.)
+        let map = map::from_pairs(&mut p, &[(crate::atom!("cause"), crate::atom!("badopt"))]);
+        let info = heap::make_tuple(&mut p, &[crate::atom!("error_info"), map]);
+        let info = heap::make_list(&mut p, &[info]);
+        let failing = [("re", "run", vec![bad, bad, bad]), ("re", "run", vec![bad, bad]), ("re", "run", vec![bad, bad, bad]), ("binary", "copy", vec![bad]),
+            ("erlang", "error", vec![bad, Eterm::NIL, info]), ("re", "run", vec![bad, bad])];
         for (i, (module, name, args)) in failing.into_iter().enumerate() {
             let entry = |own: &bif::BifEntry| own.module == module && own.name == name && own.arity as usize == args.len();
             let index = bif::registered().iter().position(entry).expect("a builtin");
             let words: Vec<u64> = args.iter().map(|arg| arg.0).collect();
             assert_eq!(call_bif_impl(&mut p.ctx, index as u64, words.as_ptr()), NON_VALUE);
-            assert_eq!(p.bif_error_cause, None);
+            assert_eq!(p.failure, None);
             let trace = Eterm(p.ctx.exc_trace).to_string();
-            assert!(trace.contains("erl_stdlib_errors"), "{trace}");
-            assert_eq!(trace.contains("badopt"), i % 2 == 0, "{trace}");
+            assert_eq!(trace.contains("erl_stdlib_errors"), module != "erlang", "{trace}");
+            assert_eq!(trace.contains("badopt"), i == 0 || i == 2, "{trace}");
         }
     }
 

@@ -3950,8 +3950,6 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "--", |p| vec![long(p, Eterm::NIL), few(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![few(p, Eterm::NIL), long(p, Eterm::NIL)]),
     ("erlang", "--", |p| vec![long(p, Eterm::OK), few(p, Eterm::NIL)]),
-    ("erlang", "error", |p| vec![Eterm::OK, long(p, Eterm::NIL)]),
-    ("erlang", "error", |p| vec![Eterm::OK, long(p, Eterm::OK)]),
     ("erlang", "error", |p| {
         let nothing = crate::map::from_pairs(p, &[]);
         let info = heap::make_tuple(p, &[crate::atom!("error_info"), nothing]);
