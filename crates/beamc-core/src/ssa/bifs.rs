@@ -110,9 +110,13 @@ pub enum Ret {
     MapFold,
     /// `maps:update_with/3`: the map that is argument 2, or that with an answer of the fun.
     MapAnswer,
-    /// The map that is this argument, or part of it; or with other values. The map of an iterator
-    /// if it is one.
+    /// The map that is this argument, or part of it. The map of an iterator if it is one.
     MapSome(u8),
+    /// `maps:map/2`: the keys of that map, with the answers of the fun that is argument 0.
+    MapMapped,
+    /// `erts_internal:map_next/3` of a map that is argument 1, asked for an iterator:
+    /// `{Key, Value, {Key, Value, .. none or [Path | Map]}}`, or `none`.
+    MapNext,
     /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
     KeyFind,
 }
@@ -587,7 +591,7 @@ bif_entries! {
         ("erts_internal", "is_system_process", 1) => Any,
         ("erts_internal", "list_to_integer", 2) => Any,
         ("erts_internal", "map_hashmap_children", 1) => Any,
-        ("erts_internal", "map_next", 3) => Any,
+        ("erts_internal", "map_next", 3) => Typed(Ret::MapNext, [0, MAP, NIL | CONS | ATOM]),
         ("erts_internal", "map_to_tuple_keys", 1) => Any,
         ("erts_internal", "new_connection", 1) => Any,
         ("erts_internal", "no_aux_work_threads", 0) => Any,
@@ -909,6 +913,7 @@ bif_entries! {
         ("lists", "zipwith", 3) => (Ret::Mapped, [0, LISTP, LISTP]),
         ("maps", "filter", 2) => (Ret::MapSome(1), [0, ITER, 0]),
         ("maps", "fold", 3) => (Ret::Fold, [0, 0, ITER]),
+        ("maps", "map", 2) => (Ret::MapMapped, [0, ITER, 0]),
         ("maps", "update_with", 3) => (Ret::MapAnswer, [0, FUN, MAP]),
         ("maps", "with", 2) => (Ret::MapSome(1), [LISTP, MAP, 0]),
         ("maps", "without", 2) => (Ret::MapSome(1), [LISTP, MAP, 0]),

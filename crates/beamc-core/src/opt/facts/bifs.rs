@@ -506,7 +506,7 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 return t.kinds(NIL);
             }
             let pair = t.tuple(alloc::vec![a, b]);
-            t.list(pair)
+            list_as(t, pair, t.bits(args[0]) == CONS || t.bits(args[1]) == CONS)
         }
         Ret::Unzip => {
             let pair = t.tuple_of_size(2, true);
@@ -516,7 +516,8 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 (Some(a), Some(b)) => (a, b),
                 _ => (ANY, ANY),
             };
-            let (a, b) = (t.list(a), t.list(b));
+            let some = t.bits(args[0]) == CONS;
+            let (a, b) = (list_as(t, a, some), list_as(t, b, some));
             t.tuple(alloc::vec![a, b])
         }
         Ret::Mapped => {
@@ -524,12 +525,7 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 return t.kinds(NIL);
             }
             let e = answer(t, args[0]);
-            if t.bits(args[1]) == CONS {
-                let nil = t.kinds(NIL);
-                t.cons(e, nil)
-            } else {
-                t.list(e)
-            }
+            list_as(t, e, t.bits(args[1]) == CONS || args.len() == 3 && t.bits(args[2]) == CONS)
         }
         Ret::Fold => {
             let last = answer(t, args[0]);
@@ -562,6 +558,25 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let v = t.join(v, new);
             t.map(k, if k == NONE { NONE } else { v })
         }
+        Ret::MapMapped if t.bits(args[1]) != MAP => t.kinds(MAP),
+        Ret::MapMapped => {
+            let (k, v) = (t.get(args[1]).key, answer(t, args[0]));
+            t.map(k, if k == NONE { NONE } else { v })
+        }
+        // `none` is the only atom it returns. Not asked for an iterator it makes a list.
+        Ret::MapNext if t.bits(args[2]) != ATOM => ANY,
+        Ret::MapNext => {
+            let (k, v) = (t.get(args[1]).key, t.get(args[1]).val);
+            let none = t.kinds(ATOM);
+            if k == NONE || v == NONE {
+                return none;
+            }
+            let map = t.map(k, v);
+            let rest = t.cons(ANY, map);
+            let end = t.join(rest, none);
+            let chain = t.chain(alloc::vec![k, v, end]);
+            t.join(chain, none)
+        }
         Ret::MapSome(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
         Ret::MapSome(a) => {
             let (k, v) = (t.get(args[a as usize]).key, t.get(args[a as usize]).val);
@@ -587,6 +602,16 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
 /// What a fun of type `f` returns, if `f` is one.
 fn answer(t: &Types, f: Ty) -> Ty {
     t.get(f).ret
+}
+
+/// A proper list of `e`: with an element if `some`.
+fn list_as(t: &mut Types, e: Ty, some: bool) -> Ty {
+    if some {
+        let nil = t.kinds(NIL);
+        t.cons(e, nil)
+    } else {
+        t.list(e)
+    }
 }
 
 fn some_of(t: &mut Types, l: Ty) -> Ty {
@@ -620,31 +645,31 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty
     args.resize(r.arity as usize, ANY);
     match r.ret {
         Ret::Rest(a) | Ret::Split(a) if k == 0 => args[a as usize] = t.list_ending(e, e2),
-        Ret::Unzip if k == 0 => {
+        Ret::Unzip if k <= 1 => {
             let pair = t.tuple(alloc::vec![e, e2]);
             let pair = t.any_but_pair(pair);
             args[0] = t.any_list_of(pair);
+            only_cells(t, &mut args, k, 0);
         }
         Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) if k == 0 => {
             args[a as usize] = t.any_list_of(e);
         }
         Ret::All(a) if k <= 1 => {
-            let l = t.any_list_of(e);
-            let cells = t.kinds(CONS);
-            args[a as usize] = if k == 0 { l } else { t.meet(l, cells) };
+            args[a as usize] = t.any_list_of(e);
+            only_cells(t, &mut args, k, a as u32);
         }
         Ret::Repeat if k == 0 => args[1] = e,
-        Ret::Zip if k == 0 => {
+        Ret::Zip if k <= 2 => {
             args[0] = t.any_list_of(e);
             args[1] = t.any_list_of(e2);
+            only_cells(t, &mut args, k, k / 2);
         }
-        Ret::Mapped if k <= 2 => {
+        Ret::Mapped if k <= r.arity as u32 => {
             args[0] = t.any_fun_of(e);
-            if k == 1 {
-                args[1] = t.kinds(CONS);
-            }
-            if k == 2 {
+            if k == r.arity as u32 {
                 args[1] = t.kinds(ANY_BITS & !CONS);
+            } else {
+                only_cells(t, &mut args, k, k);
             }
         }
         Ret::Fold if k == 0 || k == 1 && r.args[2] == LISTP => {
@@ -670,16 +695,27 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty
             args[2] = t.map(e2, e);
         }
         Ret::Append if k <= 1 => {
-            let l = t.any_list_of(e);
-            let cells = t.kinds(CONS);
-            args[0] = if k == 0 { l } else { t.meet(l, cells) };
+            args[0] = t.any_list_of(e);
             args[1] = t.list_ending(e, e2);
+            only_cells(t, &mut args, k, 0);
+        }
+        Ret::MapMapped if k == 0 => {
+            args[0] = t.any_fun_of(e);
+            args[1] = t.map(e2, ANY);
         }
         Ret::MapSome(a) if k == 0 => args[a as usize] = t.map(e, e2),
         Ret::Subtract if k == 0 => args[0] = t.any_list_of(e),
         _ => return None,
     }
     Some(args)
+}
+
+/// After round 0, only the cons cells of argument `a`.
+fn only_cells(t: &mut Types, args: &mut [Ty], k: u32, a: u32) {
+    if k > 0 {
+        let cells = t.kinds(CONS);
+        args[a as usize] = t.meet(args[a as usize], cells);
+    }
 }
 
 /// Sets that `args` are most likely within round `k` of `r` for: whether they are is another
@@ -716,6 +752,7 @@ fn sets(t: &mut Types, r: &Row, k: u32, args: &[Ty]) -> (Ty, Ty) {
             (t.join(first, e), end)
         }
         Ret::MapSome(a) => (t.get(args[a as usize]).key, t.get(args[a as usize]).val),
+        Ret::MapMapped => (answer(t, args[0]), t.get(args[1]).key),
         _ => (NONE, NONE),
     }
 }

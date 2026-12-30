@@ -263,7 +263,8 @@ pub fn text(t: &Types, ty: Ty, atoms: &[String]) -> String {
     }
     for x in &n.tuples {
         let e: Vec<_> = x.elems.iter().map(|e| text(t, *e, atoms)).collect();
-        s.push(format!("{{{}}}{}{}", e.join(", "), if x.exact { "/" } else { "/>=" }, x.size));
+        let again = if x.again { " or itself" } else { "" };
+        s.push(format!("{{{}{again}}}{}{}", e.join(", "), if x.exact { "/" } else { "/>=" }, x.size));
     }
     if s.is_empty() { "none".into() } else { s.join(" | ") }
 }

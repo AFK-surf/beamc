@@ -60,6 +60,9 @@ pub struct Shape {
     pub size: u32,
     pub exact: bool,
     pub elems: Vec<Ty>,
+    /// The last element may also be a tuple of this shape, as the tail of a list may be a cons cell
+    /// of the same list: `{K1, V1, {K2, V2, none}}`. All elements are in `elems` then, and `exact`.
+    pub again: bool,
 }
 
 /// What a type says. The fields after `bits` matter only for the kinds in `bits`, and hold
@@ -121,7 +124,7 @@ impl Node {
 }
 
 fn any_shape() -> Shape {
-    Shape { size: 0, exact: false, elems: Vec::new() }
+    Shape { size: 0, exact: false, elems: Vec::new(), again: false }
 }
 
 /// The table of types.
@@ -187,7 +190,7 @@ fn hash_node(n: &Node) -> u64 {
     h = mix(h, n.arity as u64);
     let mut k = 0;
     while k < n.tuples.len() {
-        h = mix(h, ((n.tuples[k].size as u64) << 1) | n.tuples[k].exact as u64);
+        h = mix(h, ((n.tuples[k].size as u64) << 2) | ((n.tuples[k].again as u64) << 1) | n.tuples[k].exact as u64);
         h = mix_all(h, &n.tuples[k].elems);
         k += 1;
     }
@@ -238,6 +241,7 @@ fn select_atoms(a: &[u32], b: &[u32], keep: bool) -> Vec<u32> {
     out
 }
 
+/// Element `i` of `s`; the last one of a shape that goes on is only what it may end in.
 fn elem_of(s: &Shape, i: usize) -> Ty {
     if i < s.elems.len() {
         s.elems[i]
@@ -261,6 +265,13 @@ fn trimmed(v: &[Ty]) -> Vec<Ty> {
         n -= 1;
     }
     v[..n].to_vec()
+}
+
+/// The shape of so many elements: what may end in anything may as well go on, so that is not said.
+fn shape(size: u32, exact: bool, elems: &[Ty], again: bool) -> Shape {
+    let elems = trimmed(elems);
+    let again = again && exact && elems.len() == size as usize;
+    Shape { size, exact, elems, again }
 }
 
 /// `a ⊑ b`: every value of `a` is a value of `b`.
@@ -326,7 +337,31 @@ fn leq_shape(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, a: &Shape, b: &Shap
     let mut ok = if b.exact { a.exact && a.size == b.size } else { a.size >= b.size };
     let mut k = 0;
     while ok && k < b.elems.len() {
-        ok = leq(nodes, memo, elem_of(a, k), b.elems[k]);
+        let e = elem_of(a, k);
+        ok = leq(nodes, memo, e, b.elems[k]);
+        if b.again && k + 1 == b.elems.len() {
+            // If `a` goes on, it does so as `a`, which is what is asked.
+            ok = ok || leq_last(nodes, memo, e, b);
+        } else if a.again && k + 1 == a.elems.len() {
+            // As deep as `b.elems[k]` is at most.
+            let y = &nodes[b.elems[k] as usize];
+            ok = ok && y.var == 0 && y.bits & TUPLE != 0 && leq_tuples(nodes, memo, core::slice::from_ref(a), &y.tuples);
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// `x ⊑ b.last ∪ b`, of a `b` that goes on. The tuples in `x` are less deep than the one it is of.
+fn leq_last(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, x: Ty, b: &Shape) -> bool {
+    let end = &nodes[b.elems[b.elems.len() - 1] as usize];
+    let mut rest = nodes[x as usize].clone();
+    let shapes = core::mem::take(&mut rest.tuples);
+    rest.bits &= !TUPLE;
+    let mut ok = rest.bits & !end.bits == 0 && (end.var == 0 || rest.var == end.var) && leq_nodes(nodes, memo, &rest, end);
+    let mut k = 0;
+    while ok && k < shapes.len() {
+        ok = leq_shape(nodes, memo, &shapes[k], b) || leq_tuples(nodes, memo, &shapes[k..k + 1], &end.tuples);
         k += 1;
     }
     ok
@@ -468,6 +503,7 @@ impl Types {
             let mut k = 0;
             while k < n.tuples.len() {
                 n.tuples[k].elems = Vec::new();
+                n.tuples[k].again = false;
                 k += 1;
             }
         } else {
@@ -551,13 +587,13 @@ impl Types {
         }
         let mut k = 0;
         while k < n.tuples.len() {
-            n.tuples[k].elems = trimmed(&n.tuples[k].elems);
+            n.tuples[k] = shape(n.tuples[k].size, n.tuples[k].exact, &n.tuples[k].elems, n.tuples[k].again);
             let mut j = 0;
             while j < n.tuples[k].elems.len() {
                 n.tuples[k].elems[j] = self.child(n.tuples[k].elems[j], &mut depth, &mut open);
                 j += 1;
             }
-            n.tuples[k].elems = trimmed(&n.tuples[k].elems);
+            n.tuples[k] = shape(n.tuples[k].size, n.tuples[k].exact, &n.tuples[k].elems, n.tuples[k].again);
             k += 1;
         }
         n.depth = depth;
@@ -681,15 +717,49 @@ impl Types {
     pub fn tuple(&mut self, elems: Vec<Ty>) -> Ty {
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size: elems.len() as u32, exact: true, elems }];
+        n.tuples = alloc::vec![Shape { size: elems.len() as u32, exact: true, elems, again: false }];
         self.make(n)
+    }
+
+    /// A tuple of `elems`, the last of which may also be such a tuple again.
+    pub fn chain(&mut self, elems: Vec<Ty>) -> Ty {
+        self.one_shape(Shape { size: elems.len() as u32, exact: true, elems, again: true })
+    }
+
+    fn one_shape(&mut self, s: Shape) -> Ty {
+        let mut n = Node::empty();
+        n.bits = TUPLE;
+        n.tuples = alloc::vec![s];
+        self.make(n)
+    }
+
+    /// Element `i` of a tuple of shape `s`, all of what it may be.
+    fn elem_at(&mut self, s: &Shape, i: usize) -> Ty {
+        let e = elem_of(s, i);
+        if s.again && i + 1 == s.elems.len() {
+            let more = self.one_shape(s.clone());
+            self.join(e, more)
+        } else {
+            e
+        }
+    }
+
+    /// `s` as a shape that does not go on, with the same tuples.
+    fn unrolled(&mut self, s: &Shape) -> Shape {
+        let mut one = s.clone();
+        if s.again {
+            let last = s.elems.len() - 1;
+            one.elems[last] = self.elem_at(s, last);
+            one.again = false;
+        }
+        one
     }
 
     /// A tuple of `size` elements, or at least that many.
     pub fn tuple_of_size(&mut self, size: u32, exact: bool) -> Ty {
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size, exact, elems: Vec::new() }];
+        n.tuples = alloc::vec![Shape { size, exact, elems: Vec::new(), again: false }];
         self.make(n)
     }
 
@@ -1014,18 +1084,25 @@ impl Types {
     }
 
     fn join_shape(&mut self, a: &Shape, b: &Shape) -> Shape {
+        if a.again || b.again {
+            if leq_shape(&self.nodes, &mut self.memo.leq, a, b) {
+                return b.clone();
+            }
+            if leq_shape(&self.nodes, &mut self.memo.leq, b, a) {
+                return a.clone();
+            }
+        }
+        let exact = a.exact && b.exact && a.size == b.size;
         let mut elems = Vec::new();
         let m = elems_max(a, b);
         let mut k = 0;
         while k < m {
-            elems.push(self.join(elem_of(a, k), elem_of(b, k)));
+            let last = (a.again && k + 1 == a.elems.len()) || (b.again && k + 1 == b.elems.len());
+            // What goes on as one of them goes on as both, if they are of one size.
+            elems.push(if last && !exact { ANY } else { self.join(elem_of(a, k), elem_of(b, k)) });
             k += 1;
         }
-        Shape {
-            size: if a.size < b.size { a.size } else { b.size },
-            exact: a.exact && b.exact && a.size == b.size,
-            elems: trimmed(&elems),
-        }
+        shape(if a.size < b.size { a.size } else { b.size }, exact, &elems, a.again || b.again)
     }
 
     /// Shapes of the same size and tag are one; the list is ordered by those, and collapses
@@ -1159,12 +1236,28 @@ impl Types {
         if (a.exact && a.size != size) || (b.exact && b.size != size) {
             return None;
         }
+        if a.again || b.again {
+            if leq_shape(&self.nodes, &mut self.memo.leq, a, b) {
+                return Some(a.clone());
+            }
+            if leq_shape(&self.nodes, &mut self.memo.leq, b, a) {
+                return Some(b.clone());
+            }
+        }
+        let both = a.again && b.again;
         let m = elems_max(a, b);
         let mut elems = Vec::new();
         let mut empty = false;
         let mut k = 0;
         while k < m {
-            let e = self.meet(elem_of(a, k), elem_of(b, k));
+            let (x, y) = (self.elem_at(a, k), self.elem_at(b, k));
+            let e = if both && k + 1 == m {
+                // One ends, as the other ends or goes on; or both go on.
+                let (x, y) = (self.meet(x, elem_of(b, k)), self.meet(elem_of(a, k), y));
+                self.join(x, y)
+            } else {
+                self.meet(x, y)
+            };
             empty |= e == NONE;
             elems.push(e);
             k += 1;
@@ -1172,7 +1265,7 @@ impl Types {
         if empty {
             None
         } else {
-            Some(Shape { size, exact: a.exact || b.exact, elems: trimmed(&elems) })
+            Some(shape(size, a.exact || b.exact, &elems, both))
         }
     }
 
@@ -1265,7 +1358,8 @@ impl Types {
         let mut k = 0;
         while k < n.tuples.len() {
             ok &= n.tuples[k].size > i;
-            out = self.join(out, elem_of(&n.tuples[k], i as usize));
+            let e = self.elem_at(&n.tuples[k], i as usize);
+            out = self.join(out, e);
             k += 1;
         }
         if ok {
@@ -1281,7 +1375,7 @@ impl Types {
         let mut out = NONE;
         let mut k = 0;
         while k < n.tuples.len() {
-            let s = &n.tuples[k];
+            let s = &self.unrolled(&n.tuples[k]);
             if !s.exact || s.size as usize > s.elems.len() {
                 out = ANY;
             }
@@ -1303,7 +1397,7 @@ impl Types {
         let shapes = core::mem::take(&mut n.tuples);
         let mut k = 0;
         while k < shapes.len() {
-            let s = Shape { size: shapes[k].size, exact: shapes[k].exact, elems: Vec::new() };
+            let s = Shape { size: shapes[k].size, exact: shapes[k].exact, elems: Vec::new(), again: false };
             self.add_shape(&mut n.tuples, &s);
             k += 1;
         }
@@ -1320,7 +1414,7 @@ impl Types {
         elems.push(e);
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size: i + 1, exact: false, elems }];
+        n.tuples = alloc::vec![Shape { size: i + 1, exact: false, elems, again: false }];
         let want = self.make(n);
         self.meet(t, want)
     }
@@ -1334,7 +1428,7 @@ impl Types {
         let shapes = core::mem::take(&mut n.tuples);
         let mut k = 0;
         while k < shapes.len() {
-            let mut s = shapes[k].clone();
+            let mut s = self.unrolled(&shapes[k]);
             if i < MAX_ELEMS {
                 while s.elems.len() <= i {
                     s.elems.push(ANY);
@@ -1431,6 +1525,88 @@ mod tests {
             assert_eq!(t.widened(NONE, other), other);
             assert_eq!(t.widened(other, ANY), ANY);
         }
+    }
+
+    /// A tuple that goes on is of every length, and no other.
+    #[test]
+    fn a_chain_is_what_it_is_made_of() {
+        let t = &mut Types::new();
+        let (k, v, end) = (t.atom(77), t.ints(0, 9), t.atom(78));
+        let chain = t.chain(alloc::vec![k, v, end]);
+        let mut link = end;
+        for _ in 0..4 {
+            link = t.tuple(alloc::vec![k, v, link]);
+            assert!(t.leq(link, chain));
+            assert!(!t.leq(chain, link));
+            assert_eq!(t.join(link, chain), chain);
+            assert_eq!(t.meet(link, chain), link);
+        }
+        let more = t.join(chain, end);
+        assert_eq!(t.element(chain, 0), Some(k));
+        assert_eq!(t.element(chain, 2), Some(more));
+        let once = t.tuple(alloc::vec![k, v, more]);
+        assert!(t.leq(once, chain) && t.leq(chain, once));
+        // Something else at the end, or on the way.
+        let nil = t.kinds(NIL);
+        let bad = t.tuple(alloc::vec![k, v, nil]);
+        let deep = t.tuple(alloc::vec![k, v, bad]);
+        let other = t.tuple(alloc::vec![v, v, end]);
+        let other = t.tuple(alloc::vec![k, v, other]);
+        for x in [bad, deep, other, ANY] {
+            assert!(!t.leq(x, chain));
+            let both = t.join(x, chain);
+            assert!(t.leq(x, both) && t.leq(chain, both));
+        }
+        // Of two that go on, what both may be.
+        let wide = t.chain(alloc::vec![k, ANY, nil]);
+        assert_eq!(t.meet(chain, wide), NONE);
+        let ends = t.join(nil, end);
+        let wide = t.chain(alloc::vec![k, ANY, ends]);
+        assert!(t.leq(chain, wide) && !t.leq(wide, chain));
+        assert_eq!((t.join(chain, wide), t.meet(chain, wide)), (wide, chain));
+        let three = t.tuple_of_size(3, true);
+        assert_eq!((t.meet(chain, three), t.join(chain, three)), (chain, three));
+        assert_eq!(t.limit(chain, 0), three);
+        let anything = t.tuple(alloc::vec![k, v, ANY]);
+        assert_eq!(t.chain(alloc::vec![k, v, ANY]), anything);
+        // Many other tuples are one with it.
+        let mut all = chain;
+        for tag in 100..100 + 2 * MAX_TUPLES as u32 {
+            let tag = t.atom(tag);
+            let one = t.tuple(alloc::vec![tag, all]);
+            all = t.join(all, one);
+        }
+        assert!(t.leq(chain, all));
+    }
+
+    /// What is said of one tuple of a chain is not said of the next.
+    #[test]
+    fn the_tuples_of_a_chain_differ() {
+        let t = &mut Types::new();
+        let (k, one, two, v, end) = (t.ints(0, 9), t.int(1), t.int(2), t.atom(77), t.atom(78));
+        let chain = t.chain(alloc::vec![k, v, end]);
+        let last = t.tuple(alloc::vec![two, v, end]);
+        let term = t.tuple(alloc::vec![one, v, last]);
+        assert!(t.leq(term, chain));
+        // Its first key is looked at, or replaced.
+        let rest = t.join(chain, end);
+        let looked = t.with_element(chain, 0, one);
+        let put = t.set_element(chain, 0, v);
+        let term_put = t.set_element(term, 0, v);
+        assert!(t.leq(term, looked) && t.leq(term_put, put) && !t.leq(chain, looked));
+        assert_eq!((t.element(looked, 0), t.element(looked, 2)), (Some(one), Some(rest)));
+        assert_eq!((t.element(put, 0), t.element(put, 2)), (Some(v), Some(rest)));
+        // So is what comes next: then nothing goes on.
+        let cut = t.set_element(chain, 2, one);
+        assert_eq!(t.element(cut, 2), Some(one));
+        let ends = t.with_element(chain, 2, end);
+        assert_eq!(t.element(ends, 2), Some(end));
+        // Any element is any of the first tuple, which may be the rest of the chain.
+        let any = t.some_element(chain);
+        assert!(t.leq(k, any) && t.leq(v, any) && t.leq(rest, any));
+        let any = t.some_element(term);
+        let of_chain = t.some_element(chain);
+        assert!(t.leq(any, of_chain));
     }
 
     /// Tuples that only differed in what is left out are one.

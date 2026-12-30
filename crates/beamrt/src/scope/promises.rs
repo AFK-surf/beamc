@@ -145,12 +145,19 @@ fn holds(t: &Types, ty: Ty, term: Eterm) -> bool {
         }
         n.bits & CONS != 0 && holds(t, n.term, rest)
     } else if term.is_tuple() {
-        let elems = term.tuple_elems();
+        let one = |shape: &Shape, term: Eterm| {
+            let (size, elems) = (shape.size as usize, term.tuple_elems());
+            let known = shape.elems.len() - shape.again as usize;
+            (if shape.exact { elems.len() == size } else { elems.len() >= size })
+                && shape.elems[..known].iter().zip(elems).all(|(&ty, &e)| holds(t, ty, e))
+        };
         n.bits & TUPLE != 0
             && n.tuples.iter().any(|shape| {
-                let size = shape.size as usize;
-                (if shape.exact { elems.len() == size } else { elems.len() >= size })
-                    && shape.elems.iter().zip(elems).all(|(&ty, &e)| holds(t, ty, e))
+                let mut link = term;
+                while shape.again && link.is_tuple() && one(shape, link) {
+                    link = link.tuple_elems()[shape.size as usize - 1];
+                }
+                if link == term { one(shape, term) } else { holds(t, shape.elems[shape.elems.len() - 1], link) }
             })
     } else if term.is_map() {
         let mut entries = crate::map::entries(term).into_iter().take(MOST_ELEMENTS);
