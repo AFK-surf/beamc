@@ -421,16 +421,23 @@ fn join_edge_args(
         return false;
     }
     let bparams = &f.blocks[tb].params;
-    let n = if args.len() < bparams.len() { args.len() } else { bparams.len() };
     let mut changed = false;
     let mut i = 0;
-    while i < n {
-        let src = args[i].0 as usize;
+    while i < bparams.len() {
         let dst = bparams[i].0 as usize;
-        if src < states.len() && dst < states.len() {
-            let ss = states[src];
-            let sp = params[src];
-            if join_origin(states, params, dst, ss, sp) {
+        if dst < states.len() {
+            if i < args.len() {
+                let src = args[i].0 as usize;
+                if src < states.len() {
+                    let ss = states[src];
+                    let sp = params[src];
+                    if join_origin(states, params, dst, ss, sp) {
+                        changed = true;
+                    }
+                } else if join_origin(states, params, dst, 2, 0) {
+                    changed = true;
+                }
+            } else if join_origin(states, params, dst, 2, 0) {
                 changed = true;
             }
         }
@@ -487,155 +494,82 @@ fn record_direct_call(
     }
 }
 
-fn mark_vals_bottom(dsts: &[ValId], states: &mut [u8]) {
-    let mut di = 0;
-    while di < dsts.len() {
-        let d = dsts[di].0 as usize;
-        if d < states.len() {
-            states[d] = 2;
+fn init_non_entry_term_params(
+    f: &SsaFunction,
+    states: &mut [u8],
+) {
+    let mut b = 1;
+    while b < f.blocks.len() {
+        let bparams = &f.blocks[b].params;
+        let mut p = 0;
+        while p < bparams.len() {
+            if crate::opt::bsm::is_term_parameter(&f.val_types, bparams[p]) {
+                states[bparams[p].0 as usize] = 0;
+            }
+            p += 1;
         }
-        di += 1;
+        b += 1;
     }
 }
 
-fn init_instr_state(
+fn init_instr_starts_and_side_exits(
     f: &SsaFunction,
-    ins: &SsaInstr,
     states: &mut [u8],
     params: &mut [u64],
 ) {
-    let nv = states.len();
-    match ins {
-        SsaInstr::Prim { dsts, op: PrimOp::BsStartMatch, fail, .. } => {
-            if dsts.len() == 1 {
-                let d = dsts[0].0 as usize;
-                if d < nv && f.val_types[d] == ValType::Term {
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let instrs = &f.blocks[b].instrs;
+        let mut k = 0;
+        while k < instrs.len() {
+            if let Some(dst) = crate::opt::bsm::start_destination(&instrs[k]) {
+                if crate::opt::bsm::is_term_parameter(&f.val_types, dst) {
+                    let d = dst.0 as usize;
                     states[d] = 1;
                     params[d] = 0;
-                } else if d < nv {
-                    states[d] = 2;
                 }
-            } else {
-                mark_vals_bottom(dsts, states);
             }
-            if let Some(fb) = fail {
-                mark_block_params_bottom(f, states, params, *fb);
+            if let Some(target) = crate::opt::ir::instr_side_exit(&instrs[k]) {
+                mark_block_params_bottom(f, states, params, target);
             }
+            k += 1;
         }
-        SsaInstr::Prim { dsts, fail, .. } => {
-            mark_vals_bottom(dsts, states);
-            if let Some(fb) = fail {
-                mark_block_params_bottom(f, states, params, *fb);
-            }
-        }
-        SsaInstr::CallDirect { dsts, exc, .. } => {
-            mark_vals_bottom(dsts, states);
-            if let Some(eb) = exc {
-                mark_block_params_bottom(f, states, params, *eb);
-            }
-        }
-        SsaInstr::CallBif { dst, exc, .. }
-        | SsaInstr::CallApply { dst, exc, .. }
-        | SsaInstr::CallFun { dst, exc, .. } => {
-            let d = dst.0 as usize;
-            if d < nv {
-                states[d] = 2;
-            }
-            if let Some(eb) = exc {
-                mark_block_params_bottom(f, states, params, *eb);
-            }
-        }
-        SsaInstr::ConstSmall { dst, .. }
-        | SsaInstr::ConstAtom { dst, .. }
-        | SsaInstr::ConstNil { dst }
-        | SsaInstr::ConstFloatBits { dst, .. }
-        | SsaInstr::ConstLiteral { dst, .. }
-        | SsaInstr::BoxI64 { dst, .. }
-        | SsaInstr::UnboxI64 { dst, .. }
-        | SsaInstr::Add { dst, .. }
-        | SsaInstr::Sub { dst, .. }
-        | SsaInstr::Mul { dst, .. }
-        | SsaInstr::IntDiv { dst, .. }
-        | SsaInstr::IntRem { dst, .. }
-        | SsaInstr::CmpEq { dst, .. }
-        | SsaInstr::CmpLt { dst, .. }
-        | SsaInstr::MakeTuple { dst, .. }
-        | SsaInstr::TupleGet { dst, .. }
-        | SsaInstr::MakeCons { dst, .. }
-        | SsaInstr::ConsHead { dst, .. }
-        | SsaInstr::ConsTail { dst, .. }
-        | SsaInstr::Send { dst, .. }
-        | SsaInstr::MakeFun { dst, .. } => {
-            let d = dst.0 as usize;
-            if d < nv {
-                states[d] = 2;
-            }
-        }
-        SsaInstr::RecvPeek { dst, has_msg } => {
-            let d = dst.0 as usize;
-            if d < nv {
-                states[d] = 2;
-            }
-            let h = has_msg.0 as usize;
-            if h < nv {
-                states[h] = 2;
-            }
-        }
-        SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-    }
-}
-
-fn init_block_instr_states(
-    f: &SsaFunction,
-    instrs: &[SsaInstr],
-    states: &mut [u8],
-    params: &mut [u64],
-) {
-    let mut k = 0;
-    while k < instrs.len() {
-        init_instr_state(f, &instrs[k], states, params);
-        k += 1;
+        b += 1;
     }
 }
 
 fn propagate_term_edges(
     f: &SsaFunction,
     term: &SsaTerm,
+    arms: &mut Vec<(u32, BlockId)>,
     states: &mut [u8],
     params: &mut [u64],
 ) -> bool {
+    arms.resize(0, (0, BlockId(0)));
+    crate::opt::ir::term_arms(term, arms);
     let mut changed = false;
-    match term {
-        SsaTerm::Jump { target, args } => {
-            if join_edge_args(f, states, params, *target, args) {
+    // `opt::ir::term_arms` appends `Switch` `ARM_DEFAULT` last, whereas this bounded
+    // 16-iteration in-place pass historically visited `default` before `cases`; preserve
+    // that order so same-target self-loops keep identical convergence iterations.
+    let mut limit = arms.len();
+    if limit > 0 && arms[limit - 1].0 == crate::opt::ir::ARM_DEFAULT {
+        limit -= 1;
+        let (arm, target) = arms[limit];
+        if let Some(args) = crate::opt::ir::arm_args(term, arm) {
+            if join_edge_args(f, states, params, target, args) {
                 changed = true;
             }
         }
-        SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
-            if join_edge_args(f, states, params, *then_bb, then_args) {
-                changed = true;
-            }
-            if join_edge_args(f, states, params, *else_bb, else_args) {
+    }
+    let mut i = 0;
+    while i < limit {
+        let (arm, target) = arms[i];
+        if let Some(args) = crate::opt::ir::arm_args(term, arm) {
+            if join_edge_args(f, states, params, target, args) {
                 changed = true;
             }
         }
-        SsaTerm::Switch { cases, default, default_args, .. } => {
-            if join_edge_args(f, states, params, *default, default_args) {
-                changed = true;
-            }
-            let mut ci = 0;
-            while ci < cases.len() {
-                if join_edge_args(f, states, params, cases[ci].target, &cases[ci].args) {
-                    changed = true;
-                }
-                ci += 1;
-            }
-        }
-        _ => {}
+        i += 1;
     }
     changed
 }
@@ -702,8 +636,10 @@ fn init_entry_param(
 /// Extract `MatchCtxSummary` for one lowered SSA function.
 pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
     let nv = f.val_types.len();
-    // 0 = Top (unvisited), 1 = Proven(params), 2 = Bottom (unknown).
-    let mut states = alloc::vec![0u8; nv];
+    // 0 = Top (unvisited Term block param), 1 = Proven(params), 2 = Bottom (unknown).
+    // Default every value to Bottom so only BsStartMatch results and block parameters
+    // need seeding (no full SsaInstr enumeration).
+    let mut states = alloc::vec![2u8; nv];
     let mut params = alloc::vec![0u64; nv];
 
     let mut term_params = 0u64;
@@ -717,21 +653,20 @@ pub fn match_ctx_summary(f: &SsaFunction) -> MatchCtxSummary {
         }
     }
 
-    // Mark instruction definitions and exception/fail-block parameters.
-    let mut b = 0;
-    while b < f.blocks.len() {
-        init_block_instr_states(f, &f.blocks[b].instrs, &mut states, &mut params);
-        b += 1;
-    }
+    // Reuse opt::bsm's seed predicates for non-entry Term params and BsStartMatch
+    // destinations, and opt::ir::instr_side_exit for exception/fail/overflow/timeout targets.
+    init_non_entry_term_params(f, &mut states);
+    init_instr_starts_and_side_exits(f, &mut states, &mut params);
 
     // Bounded forward dataflow over CFG edges for block parameters.
+    let mut arms: Vec<(u32, BlockId)> = Vec::new();
     let mut iter = 0;
     let mut changed = true;
     while changed && iter < 16 {
         changed = false;
         let mut bi = 0;
         while bi < f.blocks.len() {
-            if propagate_term_edges(f, &f.blocks[bi].term, &mut states, &mut params) {
+            if propagate_term_edges(f, &f.blocks[bi].term, &mut arms, &mut states, &mut params) {
                 changed = true;
             }
             bi += 1;
@@ -1524,5 +1459,222 @@ mod tests {
             compute_match_ctx_params_from_summaries(&sums, &exports, &[], &[FuncId(1)]),
             vec![0, 0]
         );
+    }
+
+    #[test]
+    fn shared_seeds_and_edges_preserve_opt_gfp_and_mach_summary_semantics() {
+        let start = |dst: u32, src: u32, fail: u32| SsaInstr::Prim {
+            dsts: vec![ValId(dst)],
+            op: PrimOp::BsStartMatch,
+            args: vec![ValId(src)],
+            fail: Some(BlockId(fail)),
+        };
+        let call1 = |dst: u32, arg: u32| SsaInstr::CallDirect {
+            dsts: vec![ValId(dst)],
+            callee: FuncId(9),
+            args: vec![ValId(arg)],
+            exc: None,
+        };
+
+        // Case 1: normal + multi-pred + entry mask + unreachable self-loop + no-pred join +
+        // side-exit target param + non-Term param.
+        //   b0(v0: Term, v1: Bool, v2: I64):
+        //     v3 = BsStartMatch(v0), fail b7
+        //     v4 = UnboxI64(v0), fail b6
+        //     v5 = ConstSmall(1)
+        //     Branch(v1) ? b1 : b2
+        //   b1: Jump b3(v3, v3, v3, v2)
+        //   b2: Jump b3(v3, v0, v5, v2)
+        //   b3(v6, v7, v8, v9: I64):
+        //     v6 = all-ctx, v7 = ctx+entry0, v8 = ctx+non-ctx, v9 = non-Term
+        //     call(v6), call(v7), call(v8), call(v9), Jump b5(v3)
+        //   b4(v10): call(v10), Jump b4(v10)           -- unreachable self-loop
+        //   b5(v11): call(v11), Return(v11)            -- joined with b8(v12) (no-pred param)
+        //   b6(v13): call(v13), Return(v13)            -- side-exit target with param
+        //   b7: Return(v0)
+        //   b8(v12): Jump b5(v12)                      -- unreachable no-pred block feeding b5
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 3,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term, ValType::Bool, ValType::I64],
+            ret_types: vec![ValType::Term],
+            val_types: vec![
+                ValType::Term, // v0 entry Term
+                ValType::Bool, // v1 entry Bool
+                ValType::I64,  // v2 entry I64
+                ValType::Term, // v3 BsStartMatch
+                ValType::I64,  // v4 UnboxI64
+                ValType::Term, // v5 ConstSmall
+                ValType::Term, // v6 all-ctx join
+                ValType::Term, // v7 ctx + entry0 join
+                ValType::Term, // v8 ctx + ConstSmall join
+                ValType::I64,  // v9 non-Term param
+                ValType::Term, // v10 unreachable self-loop param
+                ValType::Term, // v11 b5 param (joined with v3 and no-pred v12)
+                ValType::Term, // v12 b8 no-pred param
+                ValType::Term, // v13 b6 side-exit target param
+                ValType::Term, // v14..v20 call dsts
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+                ValType::Term,
+            ],
+            blocks: vec![
+                block(
+                    0,
+                    vec![ValId(0), ValId(1), ValId(2)],
+                    vec![
+                        start(3, 0, 7),
+                        SsaInstr::UnboxI64 { dst: ValId(4), src: ValId(0), fail: BlockId(6) },
+                        SsaInstr::ConstSmall { dst: ValId(5), val: 1 },
+                    ],
+                    SsaTerm::Branch {
+                        cond: ValId(1),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                ),
+                block(
+                    1,
+                    vec![],
+                    vec![],
+                    SsaTerm::Jump { target: BlockId(3), args: vec![ValId(3), ValId(3), ValId(3), ValId(2)] },
+                ),
+                block(
+                    2,
+                    vec![],
+                    vec![],
+                    SsaTerm::Jump { target: BlockId(3), args: vec![ValId(3), ValId(0), ValId(5), ValId(2)] },
+                ),
+                block(
+                    3,
+                    vec![ValId(6), ValId(7), ValId(8), ValId(9)],
+                    vec![call1(14, 6), call1(15, 7), call1(16, 8), call1(17, 9)],
+                    SsaTerm::Jump { target: BlockId(5), args: vec![ValId(3)] },
+                ),
+                block(
+                    4,
+                    vec![ValId(10)],
+                    vec![call1(18, 10)],
+                    SsaTerm::Jump { target: BlockId(4), args: vec![ValId(10)] },
+                ),
+                block(5, vec![ValId(11)], vec![call1(19, 11)], SsaTerm::Return(vec![ValId(11)])),
+                block(6, vec![ValId(13)], vec![call1(20, 13)], SsaTerm::Return(vec![ValId(13)])),
+                block(7, vec![], vec![], SsaTerm::Return(vec![ValId(0)])),
+                block(
+                    8,
+                    vec![ValId(12)],
+                    vec![],
+                    SsaTerm::Jump { target: BlockId(5), args: vec![ValId(12)] },
+                ),
+            ],
+        };
+
+        // Optimizer greatest fixpoint (`opt::bsm::ctx_values`):
+        // - v3, v6 = true; v0, v1, v2, v5, v7, v8, v9, v12, v13 = false
+        // - v10 (unreachable Term self-loop) = true (greatest fixpoint preserved)
+        // - v11 (joined with no-pred v12) = false (all predecessors must be ctx)
+        let opt_ctx = crate::opt::bsm::ctx_values(&f);
+        assert!(!opt_ctx[0] && !opt_ctx[1] && !opt_ctx[2]);
+        assert!(opt_ctx[3] && opt_ctx[6]);
+        assert!(!opt_ctx[7] && !opt_ctx[8] && !opt_ctx[9]);
+        assert!(opt_ctx[10], "opt greatest fixpoint keeps unreachable Term self-loop true");
+        assert!(!opt_ctx[11], "opt rejects join with no-predecessor param");
+        assert!(!opt_ctx[12] && !opt_ctx[13]);
+
+        // Backend summary (`match_ctx_summary`):
+        // call order: [0]=v6, [1]=v7, [2]=v8, [3]=v9, [4]=v10, [5]=v11, [6]=v13
+        let sum = match_ctx_summary(&f);
+        assert_eq!(sum.term_params, 0b001);
+        assert_eq!((sum.call_args[0].unknown, sum.call_args[0].params), (false, 0)); // v6 all-ctx
+        assert_eq!((sum.call_args[1].unknown, sum.call_args[1].params), (false, 1)); // v7 ctx+entry0
+        assert_eq!((sum.call_args[2].unknown, sum.call_args[2].params), (true, 0));  // v8 ctx+const
+        assert_eq!((sum.call_args[3].unknown, sum.call_args[3].params), (true, 0));  // v9 non-Term
+        assert_eq!((sum.call_args[4].unknown, sum.call_args[4].params), (true, 0));  // v10 unreachable self-loop (Top)
+        assert_eq!((sum.call_args[5].unknown, sum.call_args[5].params), (false, 0)); // v11 joined with Top
+        assert_eq!((sum.call_args[6].unknown, sum.call_args[6].params), (true, 0));  // v13 side-exit target
+
+        // Case 2: 18-block reverse chain (>16 iterations): opt converges to true, mach caps at 16.
+        const CHAIN: usize = 18;
+        let mut blocks = Vec::with_capacity(2 + CHAIN);
+        blocks.push(block(
+            0,
+            vec![ValId(0)],
+            vec![start(1, 0, (CHAIN + 1) as u32)],
+            SsaTerm::Jump { target: BlockId(CHAIN as u32), args: vec![ValId(1)] },
+        ));
+        for bi in 1..=CHAIN {
+            let p = ValId((1 + bi) as u32);
+            let (ins, term) = if bi == 1 {
+                (vec![call1((2 + CHAIN) as u32, p.0)], SsaTerm::Return(vec![p]))
+            } else {
+                (vec![], SsaTerm::Jump { target: BlockId((bi - 1) as u32), args: vec![p] })
+            };
+            blocks.push(block(bi as u32, vec![p], ins, term));
+        }
+        blocks.push(block((CHAIN + 1) as u32, vec![], vec![], SsaTerm::Return(vec![ValId(0)])));
+        let long_f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 3 + CHAIN],
+            blocks,
+        };
+        assert!(crate::opt::bsm::ctx_values(&long_f)[2], "opt has no 16-iter cap");
+        let long_sum = match_ctx_summary(&long_f);
+        assert!(long_sum.call_args[0].unknown, "mach caps at 16 iterations and drops block params");
+
+        // Case 3: out-of-bounds ValId in BsStartMatch dst / non-entry param and short edge args
+        // must not panic in match_ctx_summary and must conservatively yield unknown.
+        let malformed = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term, ValType::Term, ValType::Term, ValType::Term, ValType::Term],
+            blocks: vec![
+                block(
+                    0,
+                    vec![ValId(0)],
+                    vec![
+                        start(1, 0, 2),
+                        start(99, 0, 2), // out-of-bounds dst
+                    ],
+                    // Short edge args: b1 expects 3 params (v2, v3, out-of-bounds v88), edge gives 1.
+                    SsaTerm::Jump { target: BlockId(1), args: vec![ValId(1)] },
+                ),
+                block(
+                    1,
+                    vec![ValId(2), ValId(3), ValId(88)],
+                    vec![
+                        call1(4, 2),  // received v1 -> Proven(0)
+                        call1(4, 3),  // missing edge arg -> conservatively Bottom (unknown)
+                        call1(4, 88), // out-of-bounds param -> unknown
+                        call1(4, 99), // out-of-bounds start dst -> unknown
+                    ],
+                    SsaTerm::Return(vec![ValId(2)]),
+                ),
+                block(2, vec![], vec![], SsaTerm::Return(vec![ValId(0)])),
+            ],
+        };
+        let msum = match_ctx_summary(&malformed);
+        assert_eq!((msum.call_args[0].unknown, msum.call_args[0].params), (false, 0));
+        assert_eq!((msum.call_args[1].unknown, msum.call_args[1].params), (true, 0));
+        assert_eq!((msum.call_args[2].unknown, msum.call_args[2].params), (true, 0));
+        assert_eq!((msum.call_args[3].unknown, msum.call_args[3].params), (true, 0));
     }
 }
