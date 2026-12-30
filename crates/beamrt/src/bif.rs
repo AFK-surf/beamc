@@ -3173,7 +3173,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
     if fields.twice {
         return Err(Exc::badarg());
     }
-    if !crate::scope::has_room(16 * fields.keys.len()) {
+    if !crate::scope::has_room(fields.keys.len().saturating_mul(16)) {
         return Err(Exc::system_limit());
     }
     let record = record::begin(p, module, name, exported, fields.keys.len());
