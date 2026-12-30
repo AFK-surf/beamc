@@ -701,14 +701,10 @@ fn f0_builtin_matches_the_list() {
         // (OTP has these two, and `list_to_integer/2`, in Erlang.)
         ("maps", "to_list", 1),
         ("erlang", "list_to_integer", 1),
-        ("maps", "values", 1),
         ("maps", "from_list", 2),
         ("maps", "from_keys", 2),
         ("lists", "keymember", 2),
-        ("erlang", "binary_to_list", 3),
-        ("erlang", "bitstring_to_list", 1),
         ("erlang", "iolist_to_binary", 2),
-        ("erlang", "iolist_size", 1),
         ("unicode", "characters_to_list", 2),
         ("unicode", "characters_to_binary", 2),
         ("erlang", "list_to_integer", 2),
@@ -739,7 +735,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 170);
+    assert_eq!(ADMITTED.len(), 186);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -2168,6 +2164,18 @@ fn rt_entries_invariants() {
         ("erlang", "*", 2),
         ("erlang", "integer_to_binary", 1),
         ("erlang", "integer_to_binary", 2),
+        ("erlang", "iolist_size", 1),
+        ("erlang", "iolist_to_iovec", 1),
+        ("binary", "list_to_bin", 1),
+        ("erlang", "binary_to_list", 3),
+        ("erlang", "bitstring_to_list", 1),
+        ("maps", "values", 1),
+        ("erlang", "md5", 1),
+        ("erlang", "crc32", 1),
+        ("erlang", "crc32", 2),
+        ("erlang", "adler32", 1),
+        ("erlang", "adler32", 2),
+        ("erlang", "tuple_to_list", 1),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();

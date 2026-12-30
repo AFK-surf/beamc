@@ -515,7 +515,15 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "binary_to_atom", 2), ("erlang", "binary_to_existing_atom", 2),
     ("erlang", "list_to_existing_atom", 1),
     ("erlang", "system_time", 0), ("erlang", "system_time", 1),
-    ("os", "system_time", 0), ("erlang", "timestamp", 0)]
+    ("os", "system_time", 0), ("erlang", "timestamp", 0),
+    ("erlang", "time_offset", 0), ("erlang", "time_offset", 1),
+    ("os", "timestamp", 0), ("os", "perf_counter", 0),
+    ("erlang", "iolist_size", 1), ("erlang", "iolist_to_iovec", 1),
+    ("binary", "list_to_bin", 1), ("erlang", "binary_to_list", 3),
+    ("erlang", "bitstring_to_list", 1), ("maps", "values", 1),
+    ("erlang", "md5", 1), ("erlang", "crc32", 1), ("erlang", "crc32", 2),
+    ("erlang", "adler32", 1), ("erlang", "adler32", 2),
+    ("erlang", "tuple_to_list", 1)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

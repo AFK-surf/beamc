@@ -314,6 +314,14 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kuni := not_getD (l := objF0.atoms) (s := "unicode") (by decide) (by decide)
   have ksyst := not_getD (l := objF0.atoms) (s := "system_time") (by decide) (by decide)
   have kts := not_getD (l := objF0.atoms) (s := "timestamp") (by decide) (by decide)
+  have ktoff := not_getD (l := objF0.atoms) (s := "time_offset") (by decide) (by decide)
+  have kios := not_getD (l := objF0.atoms) (s := "iolist_size") (by decide) (by decide)
+  have kioiov := not_getD (l := objF0.atoms) (s := "iolist_to_iovec") (by decide) (by decide)
+  have kbitl := not_getD (l := objF0.atoms) (s := "bitstring_to_list") (by decide) (by decide)
+  have kmd5 := not_getD (l := objF0.atoms) (s := "md5") (by decide) (by decide)
+  have kcrc32 := not_getD (l := objF0.atoms) (s := "crc32") (by decide) (by decide)
+  have kadler := not_getD (l := objF0.atoms) (s := "adler32") (by decide) (by decide)
+  have kttl := not_getD (l := objF0.atoms) (s := "tuple_to_list") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -349,7 +357,11 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -520,6 +532,22 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (ksyst f)
   · exact absurd hm (kos m)
   · exact absurd hf (kts f)
+  · exact absurd hf (ktoff f)
+  · exact absurd hf (ktoff f)
+  · exact absurd hm (kos m)
+  · exact absurd hm (kos m)
+  · exact absurd hf (kios f)
+  · exact absurd hf (kioiov f)
+  · exact absurd hm (kbinary m)
+  · exact absurd hf (kbtl f)
+  · exact absurd hf (kbitl f)
+  · exact absurd hm (kmaps m)
+  · exact absurd hf (kmd5 f)
+  · exact absurd hf (kcrc32 f)
+  · exact absurd hf (kcrc32 f)
+  · exact absurd hf (kadler f)
+  · exact absurd hf (kadler f)
+  · exact absurd hf (kttl f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
