@@ -344,12 +344,15 @@ extract_opt_stages() {
   local model="$1" destination="$2" raw="$WORK/out-opt-stages"
   translate_opt_stages || return 1
 
-  python3 - "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
+  python3 - "$HERE/scripts" "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-generated, model, destination = map(Path, sys.argv[1:])
+sys.path.insert(0, sys.argv[1])
+from project_common import EXTERNAL
+
+generated, model, destination = map(Path, sys.argv[2:])
 declaration = re.compile(
     r"^(?:@\[[^\n]*\] +)?(?:def|impl_def|structure|inductive|abbrev|instance) ([\w.]+)", re.M,
 )
@@ -359,7 +362,7 @@ known = {
     for name in declaration.findall((model / filename).read_text())
 }
 external = (generated / "FunsExternal_Template.lean").read_text()
-if missing := set(re.findall(r"^axiom ([\w.]+)", external, re.M)) - known:
+if missing := set(EXTERNAL.findall(external)) - known:
     raise SystemExit("Unresolved Opt stage externals: " + ", ".join(sorted(missing)))
 
 emitted = set()
@@ -1079,6 +1082,7 @@ for s in "${SLICES[@]}"; do
     mv "$funs.tmp" "$funs"
   fi
   dst="$HERE/BeamcCore/$dir"
+  templates=()
   for tmpl in "$out/BeamcCore/$dir"/FunsExternal_Template.lean "$out/BeamcCore/$dir"/TypesExternal_Template.lean; do
     [ -f "$tmpl" ] || continue
     model="$(basename "$tmpl" _Template.lean).lean"
@@ -1091,16 +1095,17 @@ for s in "${SLICES[@]}"; do
       echo "extract.sh: slice '$s' needs a hand-written proofs/BeamcCore/$dir/$model" >&2
       exit 1
     fi
-    # Every external Aeneas asks for must be defined (not postulated) by the committed model.
-    for name in $(sed -n 's/^axiom \([^ ]*\).*/\1/p' "$tmpl"); do
-      if ! grep -qE "^(def|structure|abbrev|inductive) $(printf '%s' "$name" | sed 's/[.]/[.]/g')( |$)" "$dst/$model"; then
-        echo "extract.sh: proofs/BeamcCore/$dir/$model does not define $name" >&2
-        exit 1
-      fi
-    done
-    rm "$tmpl"
-    cp "$dst/$model" "$out/BeamcCore/$dir/$model"
+    templates+=("$tmpl")
   done
+  # Check every template before copying any hand-written model into the output.
+  if [ "${#templates[@]}" -gt 0 ]; then
+    python3 "$HERE/scripts/project_common.py" "$dst" "${templates[@]}" || exit 1
+    for tmpl in "${templates[@]}"; do
+      model="$(basename "$tmpl" _Template.lean).lean"
+      rm "$tmpl"
+      cp "$dst/$model" "$out/BeamcCore/$dir/$model"
+    done
+  fi
   for model in FunsExternal.lean TypesExternal.lean; do
     if [ -f "$dst/$model" ] && [ ! -f "$out/BeamcCore/$dir/$model" ]; then
       echo "extract.sh: proofs/BeamcCore/$dir/$model is no longer needed: delete it" >&2

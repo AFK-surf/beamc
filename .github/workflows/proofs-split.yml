@@ -67,6 +67,7 @@ jobs:
           start split-roots python3 proofs/scripts/split-roots.py --check
           start workflow-paths python3 scripts/check-workflow-paths.py
           start jsonl-id python3 proofs/scripts/test_jsonl_id_merge.py
+          start project-externals python3 proofs/scripts/test_project_common.py
           start hv-probe hv_probe
           start hv-events python3 tools/machev-probe/test_hv_events.py
           start orch-glue orch_glue

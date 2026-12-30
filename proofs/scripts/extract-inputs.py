@@ -50,7 +50,7 @@ EXPECTED_RUNS = {'lift': 2, 'lower-rt': 3, 'mach': 16}
 
 
 def tooling_files():
-    """The extraction scripts plus every projection script (`proofs/scripts/project-*.py`,
+    """The extraction scripts plus every projection script (`proofs/scripts/project*.py`,
     `proofs/BeamcCore/**/project*.py`)."""
     out = [os.path.join(REPO, rel) for rel in TOOLING if os.path.exists(os.path.join(REPO, rel))]
     for d, subdirs, files in os.walk(os.path.join(REPO, 'proofs')):

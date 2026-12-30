@@ -6,6 +6,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from project_common import EXTERNAL
+
 # `lower_rt` items outside `stackmap_check` that only this file extracts: the
 # `lower_program` call tree not covered by the earlier LowerRt / Opt / Mach slices.
 EXTRA = [
@@ -158,9 +161,7 @@ def main():
     output = Path(sys.argv[2])
     namespace = "namespace BeamcCore.LowerRt\n\n"
     end = "end BeamcCore.LowerRt\n"
-    stubs = re.findall(
-        r"^axiom ([^\s]+)", (generated / "FunsExternal_Template.lean").read_text(), re.M
-    )
+    stubs = EXTERNAL.findall((generated / "FunsExternal_Template.lean").read_text())
     # The stubs are only reached by code that earlier slices extract (and model).
     assert set(stubs) <= {
         "core.option.Option.Insts.CoreCloneClone.clone",

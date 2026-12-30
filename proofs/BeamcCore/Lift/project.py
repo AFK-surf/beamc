@@ -4,6 +4,9 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from project_common import EXTERNAL
+
 
 generated, reg_layout, core, destination = map(Path, sys.argv[1:])
 namespace = "namespace BeamcCore.Lift\n"
@@ -17,7 +20,6 @@ declaration = re.compile(
     r"^(?:@\[[^\n]+\] )?(?:def|impl_def|structure|inductive|abbrev|instance)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
     re.M,
 )
-externals = re.compile(r"^axiom\s+([^\s:{(]+)", re.M)
 
 
 def register_layout_group(source):
@@ -92,7 +94,7 @@ for name, shape in algebraic_shapes(generated / "Types.lean").items():
 for kind in ("TypesExternal", "FunsExternal"):
     template = generated / f"{kind}_Template.lean"
     model = core / "Lift" / f"{kind}.lean"
-    emitted = set(externals.findall(template.read_text())) if template.exists() else set()
+    emitted = set(EXTERNAL.findall(template.read_text())) if template.exists() else set()
     implemented = set(declaration.findall(model.read_text())) if model.exists() else set()
     required = emitted - canonical
     missing = required - implemented

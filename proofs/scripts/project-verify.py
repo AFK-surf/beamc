@@ -5,34 +5,19 @@ from pathlib import Path
 import re
 import sys
 
-
-DECL = re.compile(
-    r"^(?:@\[[^\n]+\] )?"
-    r"(?:def|impl_def|structure|inductive|abbrev|instance)\s+([^\s:{(]+)",
-    re.M,
+from project_common import (
+    DECL,
+    EXTERNAL,
+    abi_symbols,
+    compatible_partial_eq_instance,
+    qualify_abi_refs,
+    qualify_witness_refs,
+    split_groups,
 )
-EXTERNAL = re.compile(r"^axiom\s+([^\s:{(]+)", re.M)
-WITNESS_REF = re.compile(r"(?<![\w.])witness\.(?:PhysLoc|FuncRegAllocWitness)\b(?P<instance>\.Insts\b)?")
+
+
 MACH_NAMESPACE = "namespace BeamcCore.Verify\n"
 MACH_END = "end BeamcCore.Verify\n"
-
-
-def split_groups(body):
-    groups = []
-    mutual = False
-    for chunk in re.split(r"(?=^/--)", body, flags=re.M):
-        if mutual:
-            groups[-1] += chunk
-        elif chunk.strip():
-            groups.append(chunk)
-        for line in chunk.splitlines():
-            if line == "mutual":
-                mutual = True
-            elif line == "end":
-                mutual = False
-    if mutual:
-        raise SystemExit("Unclosed mutual declaration group")
-    return groups
 
 
 def declarations(group):
@@ -114,48 +99,6 @@ def check_opaque_rules(core):
             "opaque declarations of BeamcCore/Verify do not match OPAQUE_RULES: "
             f"not counted {sorted(declared - listed)}, listed but not opaque {sorted(listed - declared)}"
         )
-
-
-def abi_symbols(core):
-    return {
-        symbol
-        for file in ("Abi/Types.lean", "Abi/Funs.lean")
-        for group in split_groups((core / file).read_text())
-        for symbol, _ in declarations(group)
-    }
-
-
-def qualify_abi_refs(source, symbols):
-    # Some SSA slices also export ABI constants. Resolve Mach's references to
-    # the frozen ABI slice without relying on the order of open namespaces.
-    def qualify(match):
-        if f"abi.{match[1]}" in symbols:
-            return f"beamc_core.{match[0]}"
-        return match[0]
-
-    return re.sub(r"(?<![\w.])abi\.(\w+)", qualify, source)
-
-
-def qualify_witness_refs(source):
-    # A field or binder named witness can shadow the Opt witness namespace.
-    declaration_starts = {match.start(1) for match in DECL.finditer(source)}
-
-    def qualify(match):
-        if match.start() in declaration_starts:
-            return match[0]
-        namespace = "Mach" if match["instance"] else "Opt"
-        return f"BeamcCore.{namespace}.{match[0]}"
-
-    return WITNESS_REF.sub(qualify, source)
-
-
-def compatible_partial_eq_instance(canonical_body, slice_body):
-    # A partial `--opaque` slice may only call `==` on a canonical type whose
-    # canonical `PartialEq` instance defines both `eq` and `ne`.
-    if "core.cmp.PartialEq" not in canonical_body or not slice_body.endswith(" }"):
-        return False
-    prefix = slice_body[:-2]
-    return canonical_body.startswith(prefix + " ne :=")
 
 
 def project(generated_dirs, core, destination):
