@@ -1745,6 +1745,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             if m == crate::atom!("erlang")
                 && f == crate::atom!("call_on_load_function")
                 && arity == 1
+                && p.scope.is_root()
             {
                 return match crate::on_load::start(p.x(0), p.pid()) {
                     Ok(entry) => entry as u64,
@@ -1765,7 +1766,8 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             } else {
                 None
             };
-            if let Some(call) = lifecycle_bif {
+            // Anywhere else the gate of the builtins refuses them.
+            if let Some(call) = lifecycle_bif.filter(|_| p.scope.is_root()) {
                 let args = [p.x(0), p.x(1)];
                 return match call(p, &args[..arity as usize]) {
                     Ok(result) => {

@@ -18,6 +18,8 @@ use core::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
 pub const STEP_LIMIT: usize = 1_000_000;
+/// After how many steps the scope is asked whether to go on.
+const STEPS_ASKED: usize = 1 << 14;
 
 /// Match-specification context (`table` for ETS, `trace` for `match_spec_test/3`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,7 +548,9 @@ impl MatchSpec {
                 self_pid,
                 mode: self.mode,
                 steps: 0,
-                total: steps,
+                ask_at: STEPS_ASKED.saturating_sub(*steps),
+                asked: 0,
+                unasked: steps,
                 flags: Vec::new(),
                 trace_message: None,
             };
@@ -619,8 +623,12 @@ struct Eval<'c> {
     self_pid: Term,
     mode: MatchSpecMode,
     steps: usize,
-    /// Of all clauses so far.
-    total: &'c mut usize,
+    /// How many there may be until the scope is asked ([`Self::ask`]).
+    ask_at: usize,
+    /// Steps of this clause the scope knows of.
+    asked: usize,
+    /// Steps of the clauses before that it does not.
+    unasked: &'c mut usize,
     flags: Vec<&'static str>,
     trace_message: Option<Term>,
 }
@@ -628,7 +636,7 @@ struct Eval<'c> {
 impl Drop for Eval<'_> {
     #[inline]
     fn drop(&mut self) {
-        *self.total += 1 + self.steps;
+        *self.unasked += 1 + self.steps - self.asked;
     }
 }
 
@@ -636,7 +644,17 @@ impl Eval<'_> {
     #[inline]
     fn tick(&mut self) -> bool {
         self.steps += 1;
-        self.steps <= STEP_LIMIT
+        self.steps <= self.ask_at || self.ask()
+    }
+
+    /// Whether to go on, by the scope and by [`STEP_LIMIT`].
+    #[cold]
+    #[inline(never)]
+    fn ask(&mut self) -> bool {
+        let steps = core::mem::take(self.unasked) + self.steps - self.asked;
+        self.asked = self.steps;
+        self.ask_at = (self.steps + STEPS_ASKED).min(STEP_LIMIT);
+        self.steps <= STEP_LIMIT && scope::pass(steps)
     }
 
     /// Iterative pattern matching using a work stack that spills for wide terms.
@@ -1063,7 +1081,7 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         }
         ("hd", [l]) if heap::is_list(*l) => heap::cons_parts(*l).0,
         ("tl", [l]) if heap::is_list(*l) => heap::cons_parts(*l).1,
-        ("length", [l]) => heap::small(heap::list_to_vec(*l)?.len() as i64),
+        ("length", [l]) => heap::small(Eterm(*l).proper_list_len()? as i64),
         ("tuple_size", [t]) => heap::small(heap::tuple_elems(*t)?.len() as i64),
         ("size", [t]) => match heap::tuple_elems(*t) {
             Some(e) => heap::small(e.len() as i64),
@@ -1217,7 +1235,9 @@ mod tests {
             self_pid: 0,
             mode: MatchSpecMode::Table,
             steps: 0,
-            total: &mut 0,
+            ask_at: STEPS_ASKED,
+            asked: 0,
+            unasked: &mut 0,
             flags: Vec::new(),
             trace_message: None,
         };

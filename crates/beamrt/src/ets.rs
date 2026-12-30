@@ -19,6 +19,7 @@ pub mod lock;
 pub mod ms;
 pub mod pterm;
 
+use crate::account::Held;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
 use crate::term::Eterm;
@@ -406,7 +407,12 @@ pub struct Table {
     size: Size,
     deleted: std::sync::atomic::AtomicBool,
     force_split_stimulated: std::sync::atomic::AtomicBool,
+    /// What the table takes without objects.
+    _held: Held,
 }
+
+/// Bytes a table takes in the [`Registry`], about.
+const REGISTERED_BYTES: usize = 256;
 
 /// The tables of a scope.
 pub(crate) type Tables = RwLock<Registry>;
@@ -490,16 +496,19 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     if !heap::is_atom(name) {
         return Err(EtsError::Badarg);
     }
+    let decentralized = opts.write_concurrency.is_enabled();
+    let shards = if opts.ty != TableType::OrderedSet && decentralized { SHARDS_WRITE_CONCURRENT } else { 1 };
+    let held = Held::new(
+        size_of::<Table>()
+            + REGISTERED_BYTES
+            + if decentralized { SIZE_STRIPES } else { 1 } * size_of::<SizeStripe>()
+            + shards * (size_of::<Shard>() + lock::reader_bytes(opts.read_concurrency)),
+    );
     let store = match opts.ty {
         TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeSet::new(), opts.read_concurrency)),
         t => {
-            let n = if opts.write_concurrency.is_enabled() {
-                SHARDS_WRITE_CONCURRENT
-            } else {
-                1
-            };
             Store::Hashed {
-                shards: (0..n)
+                shards: (0..shards)
                     .map(|_| TableLock::new(HashShard::new(opts.keypos), opts.read_concurrency))
                     .collect(),
                 bag: t != TableType::Set,
@@ -511,7 +520,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         .heir
         .map(|(p, d)| (OwnedTerm::new(p), d.map(OwnedTerm::new)));
     let access = AtomicU8::new(opts.access.as_u8());
-    let size = Size::new(opts.write_concurrency.is_enabled());
+    let size = Size::new(decentralized);
     let tab = Arc::new(Table {
         tid: crate::scheduler::new_ref_id(),
         name: AtomicU64::new(name),
@@ -523,6 +532,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         size,
         deleted: std::sync::atomic::AtomicBool::new(false),
         force_split_stimulated: std::sync::atomic::AtomicBool::new(false),
+        _held: held,
     });
     let scope = crate::scope::current();
     let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
@@ -750,15 +760,8 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
             r.transfer(&tab, to);
             drop(r);
             let note = data.map(|data| {
-                let mut h = Heap::new();
-                let id = tab_id_term(&tab, &mut h).0;
-                let msg = h.tuple(&[
-                    heap::mk_atom("ETS-TRANSFER"),
-                    id,
-                    pid,
-                    data.term(),
-                ]);
-                OwnedTerm::from_heap(h, msg)
+                let id = tab_id_term(&tab, &mut Heap::new()).0;
+                OwnedTerm::from_tuple_elems(&[heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()])
             });
             return Some(ExitTable::Transfer(to, note));
         }
@@ -959,15 +962,17 @@ impl Table {
         self.size.get()
     }
 
-    /// Bytes besides the objects' terms, which are counted as heap blocks: the table, and what
-    /// its index takes for each object.
+    /// Bytes for the objects besides their terms, which are counted as heap blocks, and what the
+    /// table and its shards are charged themselves ([`Held`]).
     fn footprint(&self) -> usize {
-        const PER_OBJECT: usize = 96;
-        let index = match &self.store {
-            Store::Hashed { shards, .. } => size_of_val(&**shards),
-            Store::Ordered(_) => 0,
-        };
-        size_of::<Table>() + size_of_val(&*self.size.0) + index + self.size.get() * PER_OBJECT
+        // A node of a `BTreeSet` is at least half full, but for the root.
+        const PER_ORDERED: usize = 3 * size_of::<OrderedEntry>();
+        self.size.get()
+            * match &self.store {
+                Store::Hashed { bag: false, .. } => 0,
+                Store::Hashed { .. } => hashed::Objs::PER_OBJECT,
+                Store::Ordered(_) => PER_ORDERED,
+            }
     }
 
     /// Approximate memory in words (`ets:info(T, memory)`).
@@ -2583,6 +2588,7 @@ pub(crate) fn world(change: bool) -> String {
             opts: _, // never written after `new_table`
             store: _, // the rows, below
             force_split_stimulated: _, // erts_debug's
+            _held: _, // never written after `new_table`
         } = &**table;
         let mut out = Heap::new();
         let was_deleted = deleted.swap(false, AO::SeqCst);

@@ -1,7 +1,7 @@
 //! Resumable integer operations. Each transition touches a bounded number of
 //! limbs. The process keeps operand storage live and fixed across a trap.
 
-use super::IntRef;
+use super::{Int, IntRef};
 use crate::bif::{budget_chunk, charge, set_trap, take_trap, BifResult, Exc, ELEMS_PER_RED};
 use crate::heap::{self, BignumBuilder};
 use crate::process::{vec_bytes, Process, Suspended};
@@ -154,6 +154,81 @@ pub(crate) fn arithmetic(p: &mut Process, x: Eterm, y: Eterm, op: Operation) -> 
     }
 }
 
+/// What `erlang:convert_time_unit/3` computes, in OTP's words: `(To * T - (From - 1)) div From` for a
+/// negative `T`, `To * T div From` otherwise.
+pub(crate) struct Conversion {
+    t: Int,
+    from: Int,
+    to: Int,
+    /// `To * T`, and what is taken off that, without the sign.
+    product: Vec<u64>,
+    calc: Calc,
+    output: Magnitude,
+}
+
+impl Suspended for Conversion {
+    fn held(&self) -> usize {
+        let operands = vec_bytes(&self.t.mag) + vec_bytes(&self.from.mag) + vec_bytes(&self.to.mag);
+        operands + vec_bytes(&self.product) + self.calc.held() + self.output.held()
+    }
+}
+
+impl Conversion {
+    /// The conversion if it is too long to be done at once. Neither factor is zero, and their product
+    /// is not known to be too large.
+    pub(crate) fn long(t: &Int, from: &Int, to: &Int) -> bool {
+        let product = t.mag.len() + to.mag.len();
+        product > DIRECT_LIMBS || t.mag.len() * to.mag.len() + product * from.mag.len() > DIRECT_LIMB_WORK
+    }
+
+    pub(crate) fn new(t: Int, from: Int, to: Int) -> Self {
+        let output = Magnitude::new(t.neg);
+        Self { t, from, to, product: Vec::new(), calc: Calc::Multiply(Multiply::default()), output }
+    }
+
+    /// The result, or `None` where OTP has none: a product or a result past `BIG_ARITY_MAX` limbs.
+    pub(crate) fn resume(mut self, p: &mut Process) -> Result<Option<Eterm>, Exc> {
+        let mut steps = 0;
+        loop {
+            match &mut self.calc {
+                Calc::Multiply(mul) => {
+                    if mul.step(&self.to.mag, &self.t.mag, &mut self.product) {
+                        let product = Int { neg: false, mag: std::mem::take(&mut self.product) }.norm();
+                        // The magnitude grows, for a negative number.
+                        let product = match self.t.neg {
+                            true => product.add(&self.from.sub(&Int::from_i64(1))),
+                            false => product,
+                        };
+                        if !super::fits(&product.mag) {
+                            return Ok(None);
+                        }
+                        self.product = product.mag;
+                        self.calc = if self.product.len() < self.from.mag.len() {
+                            Calc::Result
+                        } else {
+                            Calc::Divide(Box::new(Divide::new(&self.product, &self.from.mag, false)))
+                        };
+                    }
+                }
+                Calc::Divide(div) => {
+                    if div.step(&self.product, &self.from.mag, &mut self.output.limbs) {
+                        self.calc = Calc::Result;
+                    }
+                }
+                Calc::Shift(_) => unreachable!("nothing is shifted"),
+                Calc::Result => {
+                    if let Some(result) = self.output.step(p) {
+                        return Ok(result.ok());
+                    }
+                }
+            }
+            if budget_chunk(p, &mut steps) {
+                return Err(set_trap(p, crate::bif::BIF_CONVERT_TIME_UNIT, self));
+            }
+        }
+    }
+}
+
 struct ArithJob {
     x: IntRef,
     y: IntRef,
@@ -163,12 +238,7 @@ struct ArithJob {
 
 impl Suspended for ArithJob {
     fn held(&self) -> usize {
-        let divide = if let Calc::Divide(job) = &self.calc {
-            size_of::<Divide>() + vec_bytes(&job.u) + vec_bytes(&job.v) + vec_bytes(&job.q)
-        } else {
-            0
-        };
-        self.output.held() + divide
+        self.output.held() + self.calc.held()
     }
 }
 
@@ -177,6 +247,15 @@ enum Calc {
     Divide(Box<Divide>),
     Shift(Shift),
     Result,
+}
+
+impl Calc {
+    fn held(&self) -> usize {
+        match self {
+            Self::Divide(job) => size_of::<Divide>() + vec_bytes(&job.u) + vec_bytes(&job.v) + vec_bytes(&job.q),
+            _ => 0,
+        }
+    }
 }
 
 struct Magnitude {

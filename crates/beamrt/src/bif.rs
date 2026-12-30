@@ -853,6 +853,7 @@ pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
 pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 pub(crate) const BIF_RE_STEPS: usize = 48;
 pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
+pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -868,7 +869,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA, BIF_RE_STEPS,
-    BIF_MATCH_SPEC_RUN,
+    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT,
 ];
 
 struct SuspendTrap {

@@ -257,6 +257,12 @@ impl Account {
         self.line().used()
     }
 
+    /// Bytes held in neither heap blocks nor binaries.
+    #[cfg(test)]
+    pub(crate) fn other(&self) -> i64 {
+        self.line().other.live()
+    }
+
     /// The most bytes it held at any time, to within a part of the limit ([`PEAK_STEPS`]).
     pub(crate) fn peak(&self) -> i64 {
         self.line().peak.load(Ordering::Relaxed).max(self.used())
@@ -423,8 +429,20 @@ impl Held {
     }
 
     /// Charged to nobody, whichever scope it is made in.
-    pub(crate) fn uncharged() -> Self {
+    pub(crate) const fn uncharged() -> Self {
         Self(None, 0)
+    }
+
+    /// Charges `bytes` more: to the scope this was charged to before, or else to the one that runs,
+    /// if it has a limit.
+    pub(crate) fn add(&mut self, bytes: usize) {
+        if self.0.is_none() {
+            self.0 = crate::scope::running().and_then(|scope| scope.account.clone());
+        }
+        if let Self(Some(account), held) = self {
+            *held += bytes as i64;
+            account.line().add_other(bytes as i64);
+        }
     }
 
     /// Charges what `bytes` says, too, which only a scope with a limit asks. Whether that scope
