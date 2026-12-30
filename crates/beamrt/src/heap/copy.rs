@@ -332,8 +332,9 @@ impl TermCopy {
     /// is cancelled. A process caller keeps its parameters rooted in a trap
     /// and must not collect the source heap or run Erlang while it owns the cursor.
     pub(crate) unsafe fn new(root: Eterm, copy_literal_tuple: bool) -> Self {
-        let limit = scope::running().map_or(REFUSED - 1, |scope| {
-            (scope.limit().saturating_add(literal_bytes()) / size_of::<u64>()).min(REFUSED - 1)
+        let fragment_limit = (u32::MAX as usize - MBUF_HDR_WORDS).min(REFUSED - 1);
+        let limit = scope::running().map_or(fragment_limit, |scope| {
+            (scope.limit().saturating_add(literal_bytes()) / size_of::<u64>()).min(fragment_limit)
         });
         Self {
             root,
@@ -533,6 +534,11 @@ impl TermCopy {
     pub(crate) fn words(&self) -> usize {
         assert!(!self.sizing && !self.refused);
         self.words
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_word_limit(&mut self, words: usize) {
+        self.limit = words;
     }
 
     pub(crate) fn binary_words(&self) -> usize {

@@ -15,7 +15,7 @@ mod wasm;
 pub(crate) use wasm::{spawn_boot, step};
 
 mod copy;
-pub(crate) use copy::{charge_copy, charge_short_copy, copy_budget, resume_send, send_compiled, send_with_options, CopyProgress, SendOptions};
+pub(crate) use copy::{charge_copy, charge_short_copy, copy_budget, resume_send, send_compiled, send_with_options, CopyProgress, SendOptions, COPY_BYTES_PER_WORK};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use copy::send_fresh;
 

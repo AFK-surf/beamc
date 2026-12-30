@@ -116,6 +116,7 @@ pub(crate) struct SpawnCopy {
     reply: Option<OwnedTerm>,
     suspended: bool,
     checked_commit: bool,
+    failure: Option<Exc>,
 }
 
 impl SpawnCopy {
@@ -138,6 +139,7 @@ impl SpawnCopy {
             reply: None,
             suspended: false,
             checked_commit: false,
+            failure: None,
         }
     }
 
@@ -292,10 +294,18 @@ fn run_budget(
     initial: usize,
     mut left: usize,
 ) -> Result<SpawnResult, Exc> {
-    let mut result = state.prepare(p, &mut left);
+    let mut result = state.failure.map_or_else(|| state.prepare(p, &mut left), Err);
     if matches!(result, Ok(None)) && (p.scope.is_ending() || p.pending_exit.is_some()) {
         result = Err(Exc::trap());
     }
+    let result = match result {
+        Err(error) if !error.is_trap() && p.scope.is_ending() => Err(Exc::trap()),
+        Err(error) if !error.is_trap() && !state.abort_step(&mut left, scheduler::COPY_BYTES_PER_WORK) => {
+            state.failure = Some(error);
+            Err(Exc::trap())
+        }
+        other => other,
+    };
     if state.suspended || result.as_ref().is_err_and(|error| error.class == bif::EXC_TRAP) {
         scheduler::charge_copy(p, initial, left);
     } else {

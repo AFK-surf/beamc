@@ -8,7 +8,7 @@ use heap::copy::{CopyStep, TermCopy};
 /// instruction inside a slice. Count visits and written words in the same unit.
 const COPY_WORK: usize = 32 * 1024;
 const COPY_WORK_PER_RED: usize = 16;
-const COPY_BYTES_PER_WORK: usize = 64;
+pub(crate) const COPY_BYTES_PER_WORK: usize = 64;
 
 pub(crate) fn copy_budget(p: &Process) -> usize {
     (p.ctx.reds_left.max(1) as usize).saturating_mul(COPY_WORK_PER_RED).min(COPY_WORK)
@@ -75,7 +75,8 @@ impl CopyProgress {
                 let binaries = cursor.binary_words();
                 Ok((cursor.finish(), binaries))
             }
-            CopyStep::Pending | CopyStep::Refused => Err(Exc::trap()),
+            CopyStep::Pending => Err(Exc::trap()),
+            CopyStep::Refused => Err(Exc::system_limit()),
         }
     }
 
@@ -125,7 +126,7 @@ pub(super) struct SendCopy {
     options: SendOptions,
     msg: Option<OwnedTerm>,
     trace: Option<OwnedTerm>,
-    failed: bool,
+    failure: Option<Exc>,
     checkpoint: bool,
 }
 
@@ -140,10 +141,6 @@ impl SendCopy {
         if p.pending_exit.is_some() || p.scope.is_ending() {
             return Err(Exc::trap());
         }
-        if self.failed {
-            return if self.abort_step(budget, COPY_BYTES_PER_WORK) { Err(Exc::badarg()) } else { Err(Exc::trap()) };
-        }
-
         if self.msg.is_none() {
             self.msg = Some(self.progress.step(msg, budget)?.0);
         }
@@ -166,8 +163,7 @@ impl SendCopy {
 
         let recipient = resolve_local_dest(p.scope, dest);
         if recipient.is_none() && dest.is_atom() {
-            self.failed = true;
-            return if self.abort_step(budget, COPY_BYTES_PER_WORK) { Err(Exc::badarg()) } else { Err(Exc::trap()) };
+            return Err(Exc::badarg());
         }
         publish_local(p, dest, msg, recipient, self.msg.take().unwrap(), self.trace.take(), self.options)
     }
@@ -385,7 +381,15 @@ fn advance_send(
     initial: usize,
 ) -> Result<Sent, Exc> {
     let mut budget = initial;
-    let result = state.advance(p, dest, msg, &mut budget);
+    let result = state.failure.map_or_else(|| state.advance(p, dest, msg, &mut budget), Err);
+    let result = match result {
+        Err(error) if !error.is_trap() && p.scope.is_ending() => Err(Exc::trap()),
+        Err(error) if !error.is_trap() && !state.abort_step(&mut budget, COPY_BYTES_PER_WORK) => {
+            state.failure = Some(error);
+            Err(Exc::trap())
+        }
+        other => other,
+    };
     charge_copy(p, initial, budget);
     if result.as_ref().is_err_and(|e| e.class == crate::bif::EXC_TRAP) {
         p.put_trap(crate::process::Trap { bif: BIF_SEND_COPY, state, within: None });
@@ -398,6 +402,34 @@ fn advance_send(
 mod tests {
     use super::*;
     use crate::binary::RcBinary;
+
+    #[test]
+    fn cooperative_copy_root_refusal_cleans_up_before_system_limit() {
+        crate::scope::testing::owner(|owner| {
+            let p = owner.process();
+            assert!(p.scope.is_root());
+            let mut source = HeapFrag::new();
+            let binary = heap::make_binary(&mut source, &[42; 1024]);
+            let reference = unsafe { heap::offheap_of(binary.boxed_ptr()).cast::<RcBinary>() };
+            let term = heap::make_tuple(&mut source, &[binary; 64]);
+            let dest = p.pid();
+            let mut state = Box::new(SendCopy { msg: Some(OwnedTerm::copy_of(term)), ..SendCopy::default() });
+            state.progress.start(term);
+            state.progress.cursor.as_mut().unwrap().set_test_word_limit(0);
+
+            let mut result = advance_send(p, dest, term, state, 1);
+            assert_eq!(result, Err(Exc::trap()));
+            for _ in 0..128 {
+                if result != Err(Exc::trap()) {
+                    break;
+                }
+                p.ctx.reds_left = 1;
+                result = resume_send(p, dest, term).expect("cleanup is the send continuation");
+            }
+            assert_eq!(result, Err(Exc::system_limit()));
+            assert_eq!(unsafe { RcBinary::refcount(reference) }, 1);
+        });
+    }
 
     #[test]
     fn cooperative_copy_debits_repeated_eight_kib_words() {
