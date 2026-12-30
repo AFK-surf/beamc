@@ -601,7 +601,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                     · exact hb
                     · simp [hb] at hb1
                   have hcode : code = 11#u32 := by
-                    rcases hr.2.2 with ⟨_, _, hf⟩ | ⟨hc, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+                    rcases hr.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨hc, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+                    · rw [hf] at hbo_r; cases hbo_r
                     · rw [hf] at hbo_r; cases hbo_r
                     · exact hc
                     · rw [hf] at hbo_r; cases hbo_r
@@ -616,7 +617,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                   have hc0 : c0 = 11#u32 := (congrArg Prod.fst (Result.ok_injective hpk)).trans hcode
                   subst hc0
                   have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
-                  have hop_eq : op' = .MapGetElements := hadm.2.1 rfl
+                  have hop_eq : op' = .MapGetElements := hadm.2.2.1 rfl
                   subst hop_eq
                   exact ⟨ds, pa, f0, rfl⟩
         | Add _ _ _ _ =>

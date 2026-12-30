@@ -162,7 +162,9 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
       PrimStep (P.W g) cl a code nr n key xs ro ∧ ProcKeep σs σ1 ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
       SrcPrim P mabi g σ1 s b k sb ds pop us ∧ us.val.length = n.val ∧
-      ((code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
+      ((code = 10#u32 ∧ (∃ sz idxs ip, pop = .UpdateRecord sz idxs ip ∧
+          BeamcCore.CertCheck.encode.prim_key (.UpdateRecord sz idxs ip) = ok (code, key)) ∧ ds.val.length = 1) ∨
+        (code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
         (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0))) ∨
     (∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (code n : U32)
       (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World)
@@ -264,7 +266,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       hcase⟩ |
     ⟨ci, m, cl, a, code, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, fl, hf, hC, hcop, hp, B, pk, safe, Q, len,
       hmap, hmo⟩
-  · -- exception primitives (18 / 22)
+  · -- exception / UpdateRecord primitives (10 / 18 / 22)
     obtain ⟨r1, hr1, hdesc⟩ := B.desc
     obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count
     obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
@@ -303,7 +305,31 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       rw [h, BitVec.toNat_ofNat]
       omega
     rw [← x86, sem]
-    rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩
+    rcases hcase with ⟨rfl, ⟨sz, idxs, ip, rfl, hpk⟩, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩
+    · obtain ⟨hlen', hbd, ty⟩ :=
+        Q.raw.updateRecord sb (List.mem_of_getElem? Q.hb) ds sz idxs ip us none (List.mem_of_getElem? Q.hk)
+      obtain ⟨j, hj, str, main⟩ := C.updatePayload sz idxs ip hpk
+      obtain ⟨ms, lr, hm, henv⟩ := line j hj str
+      rw [hm] at henv
+      have hpay := main ms lr henv
+      rw [← hm] at hpay
+      have hcnt' : (P.arch.arg (τ.st n).m 2).toNat = cnt.val := by
+        rw [count]; rfl
+      have hxr : us.val.length ≤ abiReal.xRegs := by
+        obtain ⟨ar1, hxw, -⟩ := B.words
+        have hn16 : n1.val ≤ 16 := (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw).2.1
+        have hx := S.call.xr
+        omega
+      obtain ⟨t, vals, valsLen, -, ht, hvals⟩ := updateRecord_args S hg Q safe ty hlen' hxr
+      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+        ⟨named, sz.val, idxs.val.map (·.val), hpay, ?_, ?_, t, vals, ?_, ht, ?_⟩)))))
+      · intro i hi
+        obtain ⟨idx, hidx, rfl⟩ := List.mem_map.mp hi
+        exact hbd idx hidx
+      · simpa [List.length_map] using by omega
+      · simpa [List.length_map] using valsLen
+      · intro k hk
+        simpa [List.length_map] using hvals k hk
     · obtain ⟨empty, hd, e, he⟩ := getException_held Q safe
       refine Or.inl ⟨named, counted 0 (by rw [empty]; rfl) (by omega), e, ?_⟩
       exact held.link.1 hd e (pk.caught _ he)
@@ -406,7 +432,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
         rw [hcnt_cond.2]
         exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       have ho : n1.val % 2 = 1 := by rw [← len]; exact hodd (.inr rfl)
-      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, ys, hxargs⟩⟩))))
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, ys, hxargs⟩⟩)))))
 
 end BeamcProofs.RouteB.Checker.PrimPreRun

@@ -49,6 +49,10 @@ structure RawChecked (f : ssa.SsaFunction) (R : ssa.ValId → Prop) : Prop where
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ R p
   reraise : ∀ blk ∈ f.blocks.val, ∀ d a x, .Prim d .ReRaise a x ∈ blk.instrs.val →
     ∃ t r, a.val = [t, r] ∧ R t ∧ ¬ R r ∧ BeamcProofs.SsaSym.TyIs f t .Term ∧ BeamcProofs.SsaSym.TyIs f r .Term
+  updateRecord : ∀ blk ∈ f.blocks.val, ∀ d sz idxs ip a x,
+    .Prim d (.UpdateRecord sz idxs ip) a x ∈ blk.instrs.val →
+    a.val.length = 1 + idxs.val.length ∧ (∀ i ∈ idxs.val, i.val < sz.val) ∧
+      BeamcProofs.SsaSym.AllTy f a.val .Term
 
 /-- The array marks exactly the marked ids. -/
 theorem RawChecked.iff {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawChecked f R) (v : ssa.ValId) :
@@ -93,5 +97,6 @@ theorem RawChecked.flow {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawC
   reraise blk hb d a x hi := by
     obtain ⟨t, r, e, ht, hr, ty⟩ := c.reraise blk hb d a x hi
     exact ⟨t, r, e, (c.iff t).mpr ht, fun h => hr ((c.iff r).mp h), ty⟩
+  updateRecord := c.updateRecord
 
 end BeamcProofs.CertCheck.RawFlowSound

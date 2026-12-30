@@ -38581,6 +38581,75 @@ def certcheck_mach.raise_terms
        certcheck_mach.is_term f vi1
   else ok false
 
+/-- [beamc_core::certcheck_mach::all_terms]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.all_terms_loop.body
+  (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := Slice.len args
+  if i < i1
+  then
+    let vi ← Slice.index_usize args i
+    let b ← certcheck_mach.is_term f vi
+    if b
+    then let i2 ← i + 1#usize
+         ok (cont i2)
+    else ok (done false)
+  else ok (done true)
+
+/-- [beamc_core::certcheck_mach::all_terms]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.all_terms_loop
+  (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => certcheck_mach.all_terms_loop.body f args i1)
+    i
+
+/-- [beamc_core::certcheck_mach::all_terms]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.all_terms
+  (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) : Result Bool := do
+  certcheck_mach.all_terms_loop f args 0#usize
+
+/-- [beamc_core::certcheck_mach::idxs_below]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.idxs_below_loop.body
+  (idxs : Slice Std.U32) (size : Std.U32) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := Slice.len idxs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize idxs i
+    if i2 >= size
+    then ok (done false)
+    else let i3 ← i + 1#usize
+         ok (cont i3)
+  else ok (done true)
+
+/-- [beamc_core::certcheck_mach::idxs_below]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.idxs_below_loop
+  (idxs : Slice Std.U32) (size : Std.U32) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun i1 => certcheck_mach.idxs_below_loop.body idxs size i1)
+    i
+
+/-- [beamc_core::certcheck_mach::idxs_below]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.idxs_below
+  (idxs : Slice Std.U32) (size : Std.U32) : Result Bool := do
+  certcheck_mach.idxs_below_loop idxs size 0#usize
+
 /-- [beamc_core::certcheck_mach::raw_instr_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.raw_instr_ok
@@ -38752,10 +38821,25 @@ def certcheck_mach.raw_instr_ok
       let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
       let s := alloc.vec.Vec.deref us
       certcheck_mach.none_raw s 0#usize raw
-    | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ =>
-      let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-      let s := alloc.vec.Vec.deref us
-      certcheck_mach.none_raw s 0#usize raw
+    | BeamcCore.Opt.ssa.PrimOp.UpdateRecord size idxs _ =>
+      let i := alloc.vec.Vec.len args
+      let i1 := alloc.vec.Vec.len idxs
+      let i2 ← 1#usize + i1
+      if i = i2
+      then
+        let s := alloc.vec.Vec.deref idxs
+        let b ← certcheck_mach.idxs_below s size
+        if b
+        then
+          let s1 := alloc.vec.Vec.deref args
+          let b1 ← certcheck_mach.all_terms f s1
+          if b1
+          then
+            let s2 := alloc.vec.Vec.deref args
+            certcheck_mach.none_raw s2 0#usize raw
+          else ok false
+        else ok false
+      else ok false
     | BeamcCore.Opt.ssa.PrimOp.MapGetElements =>
       let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
       let s := alloc.vec.Vec.deref us
@@ -45363,12 +45447,19 @@ def certcheck_mach.finish_barrier
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 6#usize :=
-  Array.make 6#usize [
+  : Array mach_verify.linear.table.AdmittedPrim 7#usize :=
+  Array.make 7#usize [
     {
       code := 8#u32,
       result := mach_verify.linear.table.PrimResult.Query,
       collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 10#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 1#u32),
+      collects := true,
       barrier := mach_verify.linear.table.BAR_PRIM,
       branch_only := false
     },

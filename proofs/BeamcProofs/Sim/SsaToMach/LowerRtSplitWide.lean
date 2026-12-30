@@ -31,7 +31,7 @@ open BeamcProofs.Spec
 
 variable {World : Type}
 
-open private mapPutMany mapPut mapGet mapGetMany updateTuple evalIndependent taggedError badarg
+open private mapPutMany mapPut mapGet mapGetMany evalIndependent taggedError badarg
   from BeamcProofs.Spec.FullPrim
 
 /-- Continue a successful one-result outcome with `next`; pass failures through.
