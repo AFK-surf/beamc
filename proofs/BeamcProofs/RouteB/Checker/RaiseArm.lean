@@ -87,7 +87,7 @@ theorem raise_clause (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     {pcs : List Nat} (hL : pcs.length ∈ P.ulens) (hops : P.prog.funcs[s.func]? = some ops)
     (hpc : PropCode P.arch P.prog s.func ops pcs) (h0 : pcs[0]? = some (s.m.pc + 1))
     (hpend : s.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next) {l sf : U32}
     (hop : c.op = .CallRt .Raise sf) (hjmp : ops[s.m.pc + 1]? = some (.Jmp l)) (hsem : (P.tbl.row cal).sem = .raise)
     (hcol : (P.tbl.row cal).collects = false)

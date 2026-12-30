@@ -109,9 +109,9 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
       omega
     have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-      rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-        ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, hcb⟩ <;>
-      · obtain rfl := Option.some.inj (hins.symm.trans hcb)
+      rcases raised_call_exc (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
+        ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, -⟩ | ⟨_, _, _, hcb⟩ <;>
+      · obtain rfl := Option.some.inj (hins.symm.trans (by first | exact hcb | exact hcd))
         rfl
     refine ⟨at1.atRow h2.hsb hins hkey hna, fun h => absurd h nt, fun L => ?_⟩
     have := raised_ahead (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais L

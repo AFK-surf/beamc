@@ -291,9 +291,9 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) {b k : Nat}
     (row : ∀ o, certcheck_mach.path_check.src_row_at f pc ss = ok o → NamesRow b k o)
-    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b]? = some sb) {d m fn xs e}
-    (hins : sb.instrs.val[k]? = some (.CallBif d m fn xs e)) {key}
-    (hkey : certcheck_mach.path_check.barrier_key (.CallBif d m fn xs e) = ok (some key)) :
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b]? = some sb) {ins}
+    (hins : sb.instrs.val[k]? = some ins) {key}
+    (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)) :
     r.1 ≠ core.result.Result.Ok none := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o with ho
@@ -304,9 +304,9 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   obtain rfl : sb1 = sb := by
     rw [List.getElem?_eq_getElem l2, ← e2] at hsb
     exact Option.some.inj hsb
-  peel_bind h as ins with hins1
+  peel_bind h as ins1 with hins1
   obtain ⟨l3, e3⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins1
-  obtain rfl : ins = .CallBif d m fn xs e := by
+  obtain rfl : ins1 = ins := by
     rw [List.getElem?_eq_getElem l3, ← e3] at hins
     exact Option.some.inj hins
   peel_bind h as o1 with ho1
@@ -712,10 +712,9 @@ theorem bif_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx W
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
-    {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    {eg : Option BeamcCore.Opt.ssa.BlockId}
-    (hins : sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs eg)) {key}
-    (hkey : certcheck_mach.path_check.barrier_key (.CallBif d m fn xs eg) = ok (some key))
+    {ins : BeamcCore.Opt.ssa.SsaInstr}
+    (hins : sb.instrs.val[z.2.2.2.1.val]? = some ins) {key}
+    (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key))
     {arP arQ : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {wP wQ : Std.U64}
     {rr : alloc.vec.Vec Std.U32}
     (hpb : certcheck_mach.path_check.pair_barrier arP X.f X.cert.paths.val[pi.val] z.2.1 key wP =
@@ -806,28 +805,35 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     (hn : z.2.1.next_pair.val = psT.bars.val.length)
     (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t))) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
-  obtain ⟨d, m, fn, xs, t, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h).resolve_right
-    fun ⟨ds, pa, t, hpr⟩ => absurd hpr (notPrim ds pa t)
+  have hcb_cd : (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
+      (∃ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallDirect ds fn xs (some t))) := by
+    rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 h with
+      ⟨d, m, fn, xs, t, hi'⟩ | ⟨ds, fn, xs, t, hi', -⟩ | ⟨ds, pa, t, hpr⟩
+    · exact .inl ⟨d, m, fn, xs, t, hi'⟩
+    · exact .inr ⟨ds, fn, xs, t, hi'⟩
+    · exact absurd hpr (notPrim ds pa t)
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
-  obtain rfl := Option.some.inj (hins0.symm.trans hins)
-  rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey', -, -, his', -⟩
-  swap
-  · exfalso
-    unfold certcheck_mach.path_check.is_prim_branch_only at his'
-    split at his'
-    · rename_i hk1
-      unfold certcheck_mach.path_check.barrier_key at hkey'
-      obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
-      obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-      obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
-      have := Option.some.inj (Result.ok_injective hb3')
-      rw [← this] at hk1
-      simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at hk1
-      exact absurd hk1 (by decide)
-    · exact absurd (Result.ok_injective his') (by decide)
-  obtain ⟨z', t', a', hstep, hl, -⟩ := id h
-  obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
-  exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
+  rcases hcb_cd with ⟨d, m, fn, xs, t, hc⟩ | ⟨ds, fn, xs, t, hc⟩ <;>
+  · obtain rfl := Option.some.inj (hc.symm.trans hins)
+    rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey', -, -, his', -⟩
+    swap
+    · exfalso
+      unfold certcheck_mach.path_check.is_prim_branch_only at his'
+      split at his'
+      · rename_i hk1
+        unfold certcheck_mach.path_check.barrier_key at hkey'
+        obtain ⟨_, -, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey'
+        obtain ⟨_, -, hb2'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+        obtain ⟨_, -, hb3'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2'
+        have := Option.some.inj (Result.ok_injective hb3')
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF,
+          certcheck_mach.path_check.B_CALL_DIRECT] at hk1
+        exact absurd hk1 (by decide)
+      · exact absurd (Result.ok_injective his') (by decide)
+    obtain ⟨z', t', a', hstep, hl, -⟩ := id h
+    obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
+    exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hc hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
 
 /-! ## The term facts of a barrier with an entry -/
 

@@ -444,6 +444,12 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
           simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
             mach_verify.segprod.B_MUL] <;>
+          decide)
+      (by
+        rw [hopE]
+        rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
+          simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+            mach_verify.segprod.B_CALL_DIRECT] <;>
           decide) H.body seenA H.facts
       H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := applyWord P.arch mabi σt)
@@ -603,7 +609,7 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     (hC : (P.W g).C ci j = some cl) {n : U32} (hcop : cl.op = .CallRt .ApplyMfa n) {s s' : MachEv.State World}
     (hpid : s.proc.pid = pid)
     (fs : s.func = g) (ps : s.m.pc = cl.pos.val) (quiet : s.proc.pendingExit = none)
-    (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (atR : AtResolver P s) {σ1 : State World} {vm vf : FullVal} {vs : List FullVal}
     (X : ApplyAt P dep g cl s σ1 vm vf vs) {mode : CallMode} (src : ApplyStep (P.X g) σ1 vm vf vs mode)
     (hn : StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyMfa)) {tr : Trace}
@@ -752,8 +758,8 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}

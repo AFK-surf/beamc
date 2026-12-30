@@ -318,6 +318,10 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (by
         rw [hopE.trans six]
         unfold mach_verify.segprod.B_MUL
+        decide)
+      (by
+        rw [hopE.trans six]
+        unfold mach_verify.segprod.B_CALL_DIRECT
         decide) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => xWord mabi σt j)

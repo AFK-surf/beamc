@@ -60,7 +60,7 @@ variable (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B 
   {ops : List beamc_core.mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
   (hops : P.prog.funcs[s.func]? = some ops) (hpc : PropCode P.arch P.prog s.func ops pcs)
   (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
-  (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+  (hfr : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
   (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next)
 include hP hA hRB hE hW cl fr0 hz thunk Sh T hg hhop he run ht hc hcal nres hs hL hops hpc h0 hpend hfr hk hres
 
@@ -161,7 +161,7 @@ theorem arith_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB :
     {ops : List beamc_core.mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
     (hops : P.prog.funcs[s.func]? = some ops) (hpc : RunCode P.arch P.prog s.func ops pcs)
     (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next)
     (at_ : AtRtRaise P s) (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
@@ -197,7 +197,7 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     {ops : List beamc_core.mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
     (hops : P.prog.funcs[s.func]? = some ops) (hpc : PropCode P.arch P.prog s.func ops pcs)
     (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)

@@ -331,6 +331,17 @@ def StepAt (P : WProg World) (g pc : Nat) : Prop :=
 def RetSite (P : WProg World) (g a : Nat) : Prop :=
   0 < a ∧ StepAt P g a ∧ (∃ l, P.prog.opAt g (a + 1) = some (.Jcc .Eq l)) ∧ ¬ StepAt P g (a + 1)
 
+/-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
+`own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
+branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
+exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
+def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
+  ∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
+      Aeneas.Std.Result.ok true ∧
+    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true
+
 /-- **The unwinding relation** at step `j` of an `L`-step propagation code. -/
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     (σt : MachEv.State World) : Prop :=
@@ -350,7 +361,8 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     σt.proc.pendingExit = none ∧ MachEv.ctxWord mabi σt .excClass ≠ 0 ∧
     (∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason) ∧
     -- the frames below
-    ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+    ∀ fr ∈ σt.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨
+      LocalCheck P fr.func (fr.retOp - 1)
 
 /-! ## The steps of the code -/
 
@@ -605,7 +617,8 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
     (hrun : σt.outcome = .running) (hpend : σt.proc.pendingExit = none)
     (hcls : MachEv.ctxWord mabi σt .excClass ≠ 0)
     (hexc : ∃ e', MachEv.ExcOf P.arch mabi P.prog σt e' ∧ e'.cls = e.cls ∧ e'.reason = e.reason)
-    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hfr : ∀ fr ∈ σt.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨
+      LocalCheck P fr.func (fr.retOp - 1))
     (hfunc : σt'.func = σt.func) (hfrs : σt'.frames = σt.frames) (hout : σt'.outcome = σt.outcome)
     (hp : σt'.proc = σt.proc) (hm : σt'.m.mem = σt.m.mem)
     (hh : σt'.m.regs P.arch.heapReg = σt.m.regs P.arch.heapReg)
@@ -631,7 +644,9 @@ theorem unwStep_of_gen (P : WProg World) (mabi : MachEv.Abi)
     {σt' : MachEv.State World} (hL : L ∈ P.ulens) (hj : j < L) (hu : P.unw L j σs σt)
     (hs : (semM P mabi).tgtStep σt ev σt')
     (hlast_nil : j + 1 = L → ∀ pre e g, σt.frames = [] →
-      RaiseFrom.RaisesFrom P.runtime P.code σs pre e g → g.stack = []) :
+      RaiseFrom.RaisesFrom P.runtime P.code σs pre e g → g.stack = [])
+    (htop_prop : j + 1 = L → ∀ fr rest, σt.frames = fr :: rest →
+      ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) :
     (j + 1 < L → (semM P mabi).erase ev = [] ∧ P.unw L (j + 1) σs σt' ∧ wdepth σt' ≤ wdepth σt) ∧
     (j + 1 = L → ∃ σs' evs,
       ((semM P mabi).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepth σt' < wdepth σt)) ∧
@@ -788,7 +803,7 @@ theorem unwStep_of_gen (P : WProg World) (mabi : MachEv.Abi)
     rcases hr with ⟨fr, rest, m', hfrs, hpost, rfl⟩ | ⟨hfrs, rfl⟩
     · -- into the caller's propagation code
       obtain ⟨L', hL', ⟨ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp, himm⟩, -⟩ :=
-        hfr fr (by rw [hfrs]; exact List.mem_cons_self ..)
+        htop_prop hj1 fr rest hfrs
       obtain ⟨_, hkeep, hmem, hpcm, _⟩ := hpost
       have hpos' : 0 < pcs'.length := hpc'.1
       have h00 : pcs'[0] = fr.retOp := by

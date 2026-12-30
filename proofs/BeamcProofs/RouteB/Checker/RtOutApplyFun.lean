@@ -253,6 +253,12 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
         rcases isF with rfl | rfl <;>
           (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
              mach_verify.segprod.B_MUL]
+           decide))
+      (by
+        rw [hopE]
+        rcases isF with rfl | rfl <;>
+          (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
+             mach_verify.segprod.B_CALL_DIRECT]
            decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := funWord P.arch mabi σt)
@@ -399,7 +405,7 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
     (hC : (P.W g).C ci j = some cl) {n : U32} (hcop : cl.op = .CallRt .ApplyFun n) {s s' : MachEv.State World}
     (hpid : s.proc.pid = pid)
     (fs : s.func = g) (ps : s.m.pc = cl.pos.val) (quiet : s.proc.pendingExit = none)
-    (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (callers : ∀ fr ∈ s.frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     (atR : AtResolver P s) {σ1 : State World} {vf : FullVal} {vs : List FullVal}
     (X : FunAt P dep g cl s σ1 vf vs) {mode : CallMode} (src : FunStep (P.X g) σ1 vf vs mode)
     (hn : RaiseLand.StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyFun)) {tr : Trace}
@@ -544,8 +550,8 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -942,8 +948,8 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -1485,6 +1491,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
           (R.T.st k'.1).proc.ctxAddr)
+    (noLocalInd : ∀ pc r n, P.prog.opAt g pc = some (.CallInd r n) → ¬ LocalCheck P g pc)
     (nT : ¬ TailRes (P.W g) cl) {j : Nat} (kj : k'.1 = j + 4) (res : Resolved P R.T.st j)
     (hj : R.T.st j = movePc (R.T.st k.1) cl.pos.val) (ne : (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret)
     (ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
@@ -1807,7 +1814,10 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun h => by simp [applyCont] at h)
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
+      ⟨fun h => by simp [applyCont] at h, fun hl => by
+        rw [f3] at hl
+        exact absurd hl (noLocalInd _ _ _ (by rwa [f3] at hop3))⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -1837,8 +1847,8 @@ theorem out_applyFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -1858,7 +1868,8 @@ theorem out_applyFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (regions : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 →
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X f) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
-          (R.T.st k'.1).proc.ctxAddr) :
+          (R.T.st k'.1).proc.ctxAddr)
+    (noLocalInd : ∀ pc r n, P.prog.opAt g pc = some (.CallInd r n) → ¬ LocalCheck P g pc) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   by_cases hT : TailRes (P.W g) cl
@@ -1867,7 +1878,7 @@ theorem out_applyFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   · exact out_callFun R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav ep hI hp hx hl
       hk arm stack csrs pend A he ra run stop pk hcop hT fun j kj res hj ne ret =>
         enter_fun_function R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk
-          arm stack A he ra run stop pk hcop sil csrs pend regions hT kj res hj ne ret
+          arm stack A he ra run stop pk hcop sil csrs pend regions noLocalInd hT kj res hj ne ret
 
 end Call
 

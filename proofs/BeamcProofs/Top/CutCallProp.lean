@@ -579,7 +579,8 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
   | true => exact hb1
   | false =>
     unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
-    simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call] at h
+    simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_compiled_call,
+      mach_verify.segprod.is_arith_call] at h
 
 /-- From op `a` the function leaves with the return register as it is. -/
 def Leaves (ops : List beamc_core.mach.MachOp) (frame : Std.U32) (a : Nat) : Prop :=
@@ -745,11 +746,21 @@ theorem ownCheckAt_inv {ops : Slice beamc_core.mach.MachOp} {cret : Std.U8} {k :
     exact ⟨mo, mo1, l, e1, e2, hb, hl, by rw [← hN]; simpa using Result.ok_injective h⟩
   · simp at h
 
-/-- **The function's own check follows**: the call at `k` is `call_bif_direct`, then the check, whose `Eq`
-target passes `not_prop`: the producer does not fold it. -/
+/-- `is_compiled_call` accepts only a compiled `CallFunc` (below `0xFFFF_FF00`). -/
+private theorem isCompiledCall_inv {op : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.is_compiled_call op = ok true) :
+    ∃ f n, op = .CallFunc f n ∧ f.val < 4294967040 := by
+  unfold mach_verify.segprod.is_compiled_call at h
+  cases op <;> simp at h
+  case CallFunc f n =>
+    exact ⟨f, n, rfl, by scalar_tac⟩
+
+/-- **The function's own check follows**: the call at `k` is `call_bif_direct` or a compiled `CallFunc`,
+then the check, whose `Eq` target passes `not_prop`: the producer does not fold it. -/
 theorem ownChecked_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize} {cret : Std.U8}
     {k : Std.Usize} (h : mach_verify.segprod.own_checked ops labels cret k = ok true) :
-    (∃ f n, ops.val[k.val]? = some (.CallFunc f n) ∧ mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f) ∧
+    (∃ f n, ops.val[k.val]? = some (.CallFunc f n) ∧
+      (mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ f.val < 4294967040)) ∧
     ∃ op1 op2 l, ops.val[k.val + 1]? = some op1 ∧ ops.val[k.val + 2]? = some op2 ∧
       mach_verify.segprod.is_cmp_value op1 cret abi.TERM_THE_NON_VALUE = ok true ∧
       mach_verify.segprod.eq_target op2 = ok l ∧ l ≠ ssa_sym.sym.NONE ∧
@@ -774,9 +785,29 @@ theorem ownChecked_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.
       rw [hl] at hl'
       cases Result.ok_injective hl'
       obtain ⟨f, n, em, hf⟩ := isBifDirect_inv hb
-      exact ⟨⟨f, n, by rw [sget hmo, em], hf⟩, op1, op2, l, h1, h2, hc, hl, hn, h⟩
+      exact ⟨⟨f, n, by rw [sget hmo, em], .inl hf⟩, op1, op2, l, h1, h2, hc, hl, hn, h⟩
     · simp at h
-  · simp at h
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · rename_i e1
+      rw [e1] at hb1
+      obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · rename_i e2
+        rw [e2] at hb2
+        obtain ⟨op1, op2, l, h1, h2, hc, hl, hn⟩ := ownCheckAt_inv hb2
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨l', hl', h⟩ := (bind_eq_ok _ _ _).mp h
+        have e3 := sget hmo2
+        rw [add_val hi] at e3
+        cases h2.symm.trans e3
+        rw [hl] at hl'
+        cases Result.ok_injective hl'
+        obtain ⟨f, n, em, hf⟩ := isCompiledCall_inv hb1
+        exact ⟨⟨f, n, by rw [sget hmo, em], .inr hf⟩, op1, op2, l, h1, h2, hc, hl, hn, h⟩
+      · simp at h
+    · simp at h
 
 /-- **A call through an address, or a dynamic apply's resolver, that passes** has the folded check after it. -/
 theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}

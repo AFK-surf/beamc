@@ -1006,16 +1006,8 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
         simp only
         decide)
   · exfalso
-    rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
-    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
-        raisedAt_exc h2 hrais
-      obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
+    rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
         raisedAt_exc h2 hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
@@ -1132,8 +1124,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     (pwo : RetsOpen R) {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64}
     {pin : EntryPin} {σs : State World}
@@ -2395,13 +2387,8 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
           BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
         decide)
   · exfalso
-    rcases raised_callBif hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
-    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
-      obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩
-      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
-      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
+    rcases raised_call_exc hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
     · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
       rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩

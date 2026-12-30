@@ -375,7 +375,8 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b j : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
     (hb : (P.X g).f.blocks.val[b]? = some sb) (pc : σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + j)
     {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {f : U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    (hins : sb.instrs.val[j]? = some (.CallDirect ds f us none))
+    {fail : Option BeamcCore.Opt.ssa.BlockId}
+    (hins : sb.instrs.val[j]? = some (.CallDirect ds f us fail))
     -- the producer's call
     {pi0 ci0 : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr0 : List (Nat × Nat)}
     (hr0 : RunAt (P.X g) c (push π i (p.choice i)) i pi0 ci0 ar0 w0 tr0) {n0 ch0 : Nat}
@@ -391,7 +392,10 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
       TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩
         (R.T.st kr) →
       ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, call, callCont σ1 (ds.val.map (slot (P.X g).entry))⟩ ts →
-      ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+      ts = [.Term] →
+      (RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs ∨
+        ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧
+          BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck P g call.m.pc)) →
       TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
         (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
@@ -425,7 +429,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     obtain ⟨ds', -, hds, tys⟩ := rt
     obtain rfl : ds.val = ds' := dests_uniq hds
     exact term ts tys
-  have TG := tgt kr hret trav tb ts vs rt tT repr
+  have TG := tgt kr hret trav tb ts vs rt tT (.inl repr)
   obtain ⟨regs, hw, hframe, -⟩ := back
   obtain ⟨ds', one', hds, tys⟩ := rt
   obtain rfl : ds.val = ds' := dests_uniq hds
@@ -483,7 +487,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
           decide
         exact this hopB)
     exact .inl ⟨.inl (callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
-      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) hheld), fun r hr =>
+      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) hheld (.inr tT)), fun r hr =>
       BeamcProofs.CertCheck.RetWord.result_held hs hpc ht hi hte fa2 ba
         (fun stp h => (onlyR stp (by rwa [hst] at h)).noMem) hbar (by rw [hr]; simp)⟩
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=

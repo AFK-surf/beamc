@@ -317,8 +317,27 @@ theorem u32_max_sub {k t : Std.U32} (h : core.num.U32.MAX - k = ok t) : t.val + 
   have e1 := e.1
   omega
 
+/-- **`direct_imm`**, the immediate of a direct call's barrier (U1-EXC-KEY): `[func]`, or `[func, 1]`
+when the call checks for its exception itself. -/
+theorem direct_imm_val {func : Std.U32} {own : Bool} {v : alloc.vec.Vec Std.U64}
+    (h : mach_verify.segprod.direct_imm func own = ok v) :
+    v.val = [UScalar.cast .U64 func] ++ (if own then [1#u64] else []) := by
+  unfold mach_verify.segprod.direct_imm at h
+  obtain ⟨i, hi, h1⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective hi
+  obtain ⟨w, hw, h2⟩ := (bind_eq_ok _ _ _).mp h1
+  cases own with
+  | true =>
+    rw [if_pos rfl] at h2
+    simp [vec_push_val h2, one_val hw]
+  | false =>
+    rw [if_neg Bool.false_ne_true] at h2
+    obtain rfl := Result.ok_injective h2
+    simp [one_val hw]
+
 /-- **T7 `CallFunc f`**, `f` a compiled function (below the native-thunk ids `0xFFFF_FF00..`): one
-`Barrier B_CALL_DIRECT [f] args` step, `args` the words of `f`'s parameter locations
+`Barrier B_CALL_DIRECT (direct_imm f own) args` step, `own` whether the function checks the call's exception itself
+(`own_check`, U1; `direct_imm_val`: `[f]`, or `[f, 1]`), `args` the words of `f`'s parameter locations
 (`arg_words` for `sigs[f].1`), the writes the clobbers of a call returning in `f`'s result
 registers (`ret_regs` for `sigs[f].2`). -/
 theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
@@ -329,7 +348,7 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
       ∃ rets, mach_verify.segprod.ret_regs p nr = ok (.Ok rets) ∧
       ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1 (alloc.vec.Vec.deref rets) = ok (ws, ar2) ∧
         mach_verify.segprod.call_roots p mf ar2 pos sp = ok (roots, ar') ∧
-        imm.val = [UScalar.cast .U64 func] ∧
+        (∃ own, mach_verify.segprod.own_check p mf pos = ok own ∧ mach_verify.segprod.direct_imm func own = ok imm) ∧
         o = .Step (.Barrier mach_verify.segprod.B_CALL_DIRECT imm args roots) ws := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
@@ -384,20 +403,17 @@ theorem one_op_callFunc {func k : Std.U32} (direct : func.val < 4294967040)
   try dsimp only at h
   obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨own, hown, himm⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨imm, hdimm, h⟩ := (bind_eq_ok _ _ _).mp himm
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
   obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
   have e4 : UScalar.cast .Usize func = i4 := by
     first | exact Result.ok_injective hi4 | (simp only [lift] at hi4; exact Result.ok_injective hi4)
-  have e5 : UScalar.cast .U64 func = i5 := by
-    first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
-  subst e5
   have hv4 : i4.val = func.val := by
     rw [← e4]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   obtain ⟨hlt, hx⟩ := sidx_ok hp1
-  refine ⟨rfl, rfl, np, nr, ?_, args, ar1, haw, rets, hrr, ws, ar2, roots, v, hws, hroots, one_val hv,
+  refine ⟨rfl, rfl, np, nr, ?_, args, ar1, haw, rets, hrr, ws, ar2, roots, imm, hws, hroots, ⟨own, hown, hdimm⟩,
     rfl⟩
   rw [← hv4, List.getElem?_eq_getElem hlt, hx]
 

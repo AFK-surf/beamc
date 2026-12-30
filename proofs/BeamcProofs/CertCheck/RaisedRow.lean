@@ -245,8 +245,8 @@ end Walk
 
 variable {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
 
-/-- **A raised row on an accepted path is a `CallBif` with a failure edge.** -/
-theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+/-- **A raised row on an accepted path is a `CallBif` or single-result `CallDirect` with a failure edge.** -/
+theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length} {x' : WSt} {b' : Nat}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
@@ -255,43 +255,40 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z) :
     (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
-    (∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t))) := by
-  obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2,
-    tk, -⟩ := raisedAt_exc h2 h
+      (∃ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallDirect ds fn xs (some t)) ∧ ds.val.length = 1) ∨
+      ∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t)) := by
+  obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2, tk, -⟩ := raisedAt_exc h2 h
+  obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
+  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  have nb : ∀ e, fo ≠ .Bad e := by
+    intro e he
+    have := hbad e he
+    subst this
+    exact src_walk_nv hwalk he
+  have finE := fin_of_accepted hA _ _ _ hs hpc' hpx' _ _ _ _ hwalk
+  have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
+    intro he
+    have := h2.blk
+    rw [he] at this; simp at this
+  obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   rcases tk with ⟨hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, -, hex, -⟩ |
-      ⟨hkind, hx, key, r, ar3, ps1, w1, hkey, hp, nov3, his, hbo⟩
-  · obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
-    obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
-    have nb : ∀ e, fo ≠ .Bad e := by
-      intro e he
-      have := hbad e he
-      subst this
-      exact src_walk_nv hwalk he
-    have finE := fin_of_accepted hA _ _ _ hs hpc' hpx' _ _ _ _ hwalk
-    have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := by
-      intro he
-      have := h2.blk
-      rw [he] at this; simp at this
-    obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
-    -- the arena after the row's symbols is in bounds: the walk goes on to an arena that is
-    have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
+    ⟨hkind, hx, key, r, ar3, ps1, w1, hkey, hp, nov3, his, hbo⟩
+  · have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
       (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex)
     obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
     have rel := BeamcProofs.SsaSym.Ext.instr_sym_realizes hq nov2 (by omega)
     have hkA : (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .effect ∨
         (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .raising := by
       rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym, BeamcProofs.SsaSym.Ext.absKind, h]
-    rcases BeamcProofs.SsaSym.Ext.recipeR_exit
+    obtain ⟨dd, hrc, -, -⟩ | ⟨ds, hrc, -, -⟩ := BeamcProofs.SsaSym.Ext.recipeR_exit
       (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
-      (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA with
-      ⟨dd, hrc, -, -⟩ | ⟨ds, hrc, _, _⟩
-    · left
-      obtain ⟨m, fn, xs, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExit hrc
-      exact ⟨dd, m, fn, xs, t, hins⟩
-    · right
-      obtain ⟨dvec, avec, hi⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExits hrc
-      exact ⟨dvec, avec, t, hi ▸ hins⟩
-  · right
+      (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA
+    · rcases BeamcProofs.SsaSym.Ext.recipe_effectExit hrc with ⟨m, fn, xs, rfl⟩ | ⟨ds, fn, xs, rfl, hds⟩
+      · exact .inl ⟨dd, m, fn, xs, t, hins⟩
+      · exact .inr (.inl ⟨ds, fn, xs, t, hins, by simp [hds]⟩)
+    · obtain ⟨dvec, avec, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExits hrc
+      exact .inr (.inr ⟨dvec, avec, t, hins⟩)
+  · right; right
     have hk1 : key.1 = certcheck_mach.path_check.B_PRIM := by
       unfold certcheck_mach.path_check.is_prim_branch_only at his
       split at his
@@ -367,13 +364,6 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
               · exact .inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.1 hc)))))
               · exact .inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.1 hc))))))
               · exact .inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2 hc))))))
-            obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
-            obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
-            have nb : ∀ e, fo ≠ .Bad e := fun e he => by have := hbad e he; subst this; exact src_walk_nv hwalk he
-            have finE := fin_of_accepted hA _ _ _ hs hpc' hpx' _ _ _ _ hwalk
-            have hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [] := fun he => by
-              have := h2.blk; rw [he] at this; simp at this
-            obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
             have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
               (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hbo)
             obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
@@ -424,6 +414,23 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
         subst hop
         exact ⟨ds, pa, t, hins⟩
 
+/-- **A raised row on an accepted path is a `CallBif` or `MapGetElements` with a failure edge** (when not a `CallDirect`). -/
+theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length} {x' : WSt} {b' : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+      (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
+    (nbd : ∀ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallDirect ds fn xs (some t))) :
+    (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
+      ∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t)) := by
+  rcases raised_call_exc hA hs h1 h2 h with hcb | ⟨ds, fn, xs, t, he, -⟩ | hmp
+  · exact .inl hcb
+  · exact absurd he (nbd ds fn xs t)
+  · exact .inr hmp
+
 /-- **A raised row's pair is no tail BIF's.** -/
 theorem raised_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
@@ -456,8 +463,8 @@ private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
     unfold encode.prim_key at hk1
     obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
     have hc1 : c1 = 11#u32 := by
-      unfold encode.serialize_prim at hser
-      simp only [Result.ok.injEq, Prod.mk.injEq] at hser
+      unfold encode.serialize_prim ssa.prim_opcode at hser
+      simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq, ssa.PRIM_MAP_GET_ELEMENTS] at hser
       exact hser.1.symm
     subst hc1
     obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1

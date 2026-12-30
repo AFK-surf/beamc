@@ -152,6 +152,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
         ev = [] ∧ (R.T.st (n + 1)).m.pc = K.call.m.pc + 1 ∧
         (R.T.st (n + 1)).m.regs P.arch.retReg = (R.T.st n).m.regs P.arch.retReg ∧
         MachEv.ExcOf P.arch mabi P.prog (R.T.st (n + 1)) e ∧
+        TgtBack P mabi row K (R.T.st (n + 1)) ∧
         Stacked P mabi R (StackRL P mabi R row) (homeCsr P.arch P.prog (R.T.st (n + 1))) ks
           ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
         ∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1))) := by
@@ -230,7 +231,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
   · have hexc' := exc' e exc
     obtain ⟨tb, -, sk', hent⟩ :=
       CalleeRun.stackK_pop (σs' := ⟨landed K.cont xh e, cts, g.process⟩) sk h0 m.lims m.exit m.call
-    refine ⟨cts, h0, rf.lands h0 hch, hev_nil, hpc', m.ret, hexc',
+    refine ⟨cts, h0, rf.lands h0 hch, hev_nil, hpc', m.ret, hexc', tb,
       ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, sl.lands h0 xh e,
         held_lands sl hd.clear h0 hch hexc' nil⟩, hent ent.2, pend'⟩, atCaller⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])

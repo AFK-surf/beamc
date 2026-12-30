@@ -261,7 +261,9 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
       args cl f n → ∀ ct kr, R.Returns k kr → R.Trav g c k0 (i + 1) (kr, 0) →
     TgtBack P mabi row ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val, ct⟩ (R.T.st kr) →
     ∀ ts vs, ResTys P ⟨g, c, chOf p (i + 1), eC, pin, k0, k, movePc (R.T.st k.1) cl.pos.val, ct⟩ ts →
-    ts = [.Term] → RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
+    ts = [.Term] →
+    (RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs ∨
+      ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧ LocalCheck P g cl.pos.val)) →
     TgtRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
       (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr)
   /-- At the call the producer has there. -/
@@ -466,7 +468,11 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     (hlc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
       UnwStacked P mabi R (StackR P mabi R row) σs n →
       Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true → LocalCheck P K.call.func K.call.m.pc) :
+      K.cont.callHandler.isSome = true → LocalCheck P K.call.func K.call.m.pc)
+    (hnlc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
+      UnwStacked P mabi R (StackR P mabi R row) σs n →
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
+      K.cont.callHandler = none → ¬ LocalCheck P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
@@ -491,7 +497,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     exact rfl
   refine ⟨fun hj1 => ?_, fun hj1 => ?_⟩
   · have hmid := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep
-      (fun h => absurd h (by omega))).1 hj1
+      (fun h => absurd h (by omega)) (fun h => absurd h (by omega))).1 hj1
     rw [← hk1, ← hev'] at hmid
     refine ⟨hmid.1, ⟨hmid.2.1, by rw [hk1]; exact hp.next hin, ?_⟩, hmid.2.2⟩
     obtain ⟨n, x⟩ := k
@@ -538,7 +544,16 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         have hlast := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep (fun _ _ _ _ hfrs _ => by
           have hf := RetMach.top_frame st
           rw [hf] at hfrs
-          cases hfrs)).2 hj1
+          cases hfrs) (fun _ fr rest hfrs => by
+          have hf := RetMach.top_frame st
+          rw [hf] at hfrs
+          cases hfrs
+          have hu_k := hu
+          rw [S.unw] at hu_k
+          rcases UnwindPos.code_frames hu_k _ (by rw [hf]; exact List.mem_cons_self ..) with hp | hlc_k
+          · exact hp
+          · exfalso
+            exact hnlc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ hch (by simpa [CalleeRun.frameOf] using hlc_k))).2 hj1
         rw [← hk1, ← hev'] at hlast
         obtain ⟨σs', evs, hmv, hend⟩ := hlast
         refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
@@ -548,7 +563,19 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           show WContract P R (StackR P mabi R row) (wc (.unwind L')) σs' k'
           simp only [WContract, dec_wc]
           obtain rfl : j = L - 1 := by omega
-          refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu'), ?_⟩
+          refine ⟨hL', hu', ?_, ?_⟩
+          · rw [hk1]
+            refine enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu')
+              (fun fr rest hfrs => ?_)
+            have hf := RetMach.top_frame st
+            rw [hf] at hfrs
+            cases hfrs
+            have hu_k := hu
+            rw [S.unw] at hu_k
+            rcases UnwindPos.code_frames hu_k _ (by rw [hf]; exact List.mem_cons_self ..) with hp | hlc_k
+            · exact hp
+            · exfalso
+              exact hnlc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ hch (by simpa [CalleeRun.frameOf] using hlc_k)
           rw [hσ] at hu' ⊢
           obtain ⟨n, x⟩ := k
           obtain ⟨n', x'⟩ := k'

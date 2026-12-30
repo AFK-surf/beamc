@@ -45,7 +45,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 structure CallersStat (P : WProg World) : Prop where
   /-- After a call of a compiled function its check follows, on a propagation code, or the callee raises nothing. -/
   calls : ∃ NT : Nat → Prop, NtSet P NT ∧ ∀ g pc f sf, P.prog.opAt g pc = some (.CallFunc f sf) →
-    P.tbl.thunkOf f.val = none → NT f.val ∨
+    P.tbl.thunkOf f.val = none → NT f.val ∨ LocalCheck P g pc ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr
   /-- Every `CallInd` is a resolver's, and its check follows, on a propagation code. -/
@@ -138,7 +138,8 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
     (stub : ∀ k, InLen τ.len k → InStub P τ.st k → ∃ op, opOf P (τ.st k) = some op ∧ StubLike op)
     {m : Nat} (hin : InLen τ.len m) {pc : Nat} {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (τ.st m).func pc = some c) (nq : ¬ Quiet c) :
-    ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp := by
+    ∀ fr ∈ (τ.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp) ∨
+      LocalCheck P fr.func (fr.retOp - 1) := by
   obtain ⟨NT, nt, site⟩ := C.calls
   have fn : ∀ {g pc op}, P.prog.opAt g pc = some op → g < P.nfun := by
     intro g pc op h
@@ -147,11 +148,12 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
     exact S.all _ _ ho
   have H := stackOk_run
     (Ck := fun g a => ∀ fr : MachFrame, fr.func = g → fr.retOp = a →
-      ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P g a)
+      (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P g a) ∨ LocalCheck P g (a - 1))
     nt h0 (τ := τ)
     (fun k hk f sf hop ht => by
-      rcases site _ _ f sf hop ht with n | ⟨⟨q, l, hq, K⟩, ps⟩
+      rcases site _ _ f sf hop ht with n | hlc | ⟨⟨q, l, hq, K⟩, ps⟩
       · exact .inr n
+      · exact .inl fun fr e1 e2 => .inr (by simpa [e2] using hlc)
       · have hg := fn hop
         have T := (S.fn _ hg).table
         have hk' : InLen τ.len k := hk.le (Nat.le_succ k)
@@ -162,7 +164,7 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
         have R := retSite_of T hg (C.next _ hg) K hat
           (.inr ⟨f, sf, rfl, fun e => by rw [S.thunk f e] at ht; cases ht⟩) (by rw [hq]; exact st)
         rw [hq] at R
-        refine .inl fun fr e1 e2 => ?_
+        refine .inl fun fr e1 e2 => .inl ?_
         obtain ⟨L', h1, h2⟩ := ps fr e1 e2
         exact ⟨L', h1, h2, R⟩)
     (fun k hk r sf hop => by
@@ -183,6 +185,7 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
       rw [f0, p0] at st
       have R := retSite_resolver T hg (C.next _ hg) (hq3.trans hq) K (by rw [← at_]; exact hat) ho hres st
       intro fr e1 e2
+      refine .inl ?_
       obtain ⟨L', h1, h2⟩ := ps fr e1 e2
       rw [hq]
       exact ⟨L', h1, h2, R⟩)

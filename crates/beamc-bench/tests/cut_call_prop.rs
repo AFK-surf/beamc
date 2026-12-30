@@ -2,7 +2,7 @@
 //! as `CUT_CALL_PROP`, once a call that may raise has lost its exception check. Each mutant is
 //! certified again, so every other check still takes it and only this one can refuse it.
 use beamc_bench::headline::{selected_program, Selected};
-use beamc_core::certcheck::{CC_SYNC, CC_UNDEF};
+use beamc_core::certcheck::CC_SYNC;
 use beamc_core::certcheck_mach::{check_function_cut, check_program_cut, CUT_CALL_PROP};
 use beamc_core::certcheck_word::W_LIT_SAME;
 use beamc_core::certfmt::{Cert, Decision};
@@ -83,14 +83,14 @@ fn a_deleted_check_is_refused() {
 }
 
 /// Code whose exception check leads out of the function is refused for a call with a handler: what the
-/// rule rests on (an exception must leave the function only where no `try` catches it). The source walk
-/// refuses the row of a compiled call; a BIF's row has another barrier key (U1-EXC-KEY). A BIF's answer
-/// returned as it is comes from `TailCallBif`, which has no handler.
+/// rule rests on (an exception must leave the function only where no `try` catches it). A call's row
+/// with a handler has another barrier key than an unchecked/propagating call (U1-EXC-KEY, `CC_SYNC`).
+/// A BIF's answer returned as it is comes from `TailCallBif`, which has no handler.
 #[test]
 fn a_call_with_a_handler_is_refused_at_the_source() {
     let s = select(PROP);
     let (c, sg) = (certs(&s), sigs(&s));
-    for (name, code) in [("f", CC_UNDEF), ("d", CC_SYNC)] {
+    for (name, code) in [("f", CC_SYNC), ("d", CC_SYNC)] {
         let i = id(&s, name);
         let mut low = s.low.clone();
         let mut set = 0;
