@@ -16,7 +16,7 @@
 // Plain comparisons where clippy suggests what Charon/Aeneas model less directly.
 #![allow(clippy::manual_range_contains, clippy::manual_is_multiple_of)]
 
-use super::bifs::{self, Bifs, Ret};
+use super::bifs::{self, Bifs, Called, Ret};
 use super::types::*;
 use super::Facts;
 use crate::abi::{ATOM_BADARG, ATOM_ERROR, ATOM_EXIT, ATOM_FALSE, ATOM_THROW, ATOM_TRUE};
@@ -1506,13 +1506,14 @@ impl<'a> Fine<'a> {
     }
 
     fn call_bif(&mut self, m: u32, f: u32, args: &[ValId]) -> Ty {
-        let row = match self.p.bifs.built_in(m, f, args.len()) {
-            Some(r) => &bifs::ROWS[r],
-            None => {
+        let row = match self.p.bifs.called(m, f, args.len()) {
+            Called::Row(r) => &bifs::ROWS[r],
+            Called::Missing => {
                 self.terms(args);
-                if self.p.bifs.missing(m, f, args.len()) {
-                    return NONE;
-                }
+                return NONE;
+            }
+            Called::Unknown => {
+                self.terms(args);
                 return ANY;
             }
         };

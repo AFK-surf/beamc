@@ -31,6 +31,17 @@ pub struct Bifs {
     monitor: u32,
 }
 
+/// What a call of a name comes to that no function of the program is known to have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Called {
+    /// This one of `ROWS` tells of it.
+    Row(usize),
+    /// It raises: there is no such function.
+    Missing,
+    /// Nothing is known of it.
+    Unknown,
+}
+
 fn atom_named(sorted: &[u32], atoms: &[String], name: &str) -> Option<u32> {
     let mut lo = 0;
     let mut hi = sorted.len();
@@ -158,19 +169,36 @@ impl Bifs {
     /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has,
     /// or if there is nothing to tell.
     pub fn built_in(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
-        match self.index(module, function, arity) {
+        self.tells(self.index(module, function, arity))
+    }
+
+    /// What a call of this name comes to.
+    pub fn called(&self, module: u32, function: u32, arity: usize) -> Called {
+        let row = self.index(module, function, arity);
+        if let Some(r) = self.tells(row) {
+            Called::Row(r)
+        } else if self.missing(module, row) {
+            Called::Missing
+        } else {
+            Called::Unknown
+        }
+    }
+
+    /// `row`, if it tells of a call of its name.
+    fn tells(&self, row: Option<usize>) -> Option<usize> {
+        match row {
             Some(r) if ROWS[r].runtime && ROWS[r].says_something() && self.functions[r] == u32::MAX => Some(r),
             _ => None,
         }
     }
 
-    /// The runtime has neither an export nor a builtin for this statically known name.
+    /// The runtime has neither an export nor a builtin for a name in `module` of which `row` is.
     /// A present or preloaded module may install an export whose definition is not here.
-    pub fn missing(&self, module: u32, function: u32, arity: usize) -> bool {
+    fn missing(&self, module: u32, row: Option<usize>) -> bool {
         if self.modules.get(module as usize).copied().unwrap_or(true) {
             return false;
         }
-        let bif = match self.index(module, function, arity) {
+        let bif = match row {
             Some(r) if ROWS[r].runtime => Some(r),
             _ => None,
         };
