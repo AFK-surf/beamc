@@ -347,10 +347,12 @@ def outside_row(mfa, entered):
 
 
 def row_at(callee, row, outside):
-    """The row a call is judged by. `CallRt ApplyMfa` writes every x register, but only because it unwraps
-    `erlang:apply/2,3` over them (`abiTable_collect_xWrites`' exception, MachEv.lean): at any other call beamrt writes x0
-    alone and its collection relocates the live ones, which is checked although the row does not promise it."""
-    if callee != "rt.ApplyMfa" or outside:
+    """The row a call is judged by. `CallRt ApplyMfa` and `CallRt ApplyFun` write every x register, because they
+    unwrap `erlang:apply/2,3` over them (and `ApplyFun` loads a local fun's captures into `x[Arity..]`,
+    `abiTable_collect_xWrites`' exceptions, MachEv.lean): at any other call beamrt writes x0 alone among the
+    live arguments `x0..x(Arity-1)` and its collection relocates them, which is checked although the row does
+    not promise it."""
+    if callee not in ("rt.ApplyMfa", "rt.ApplyFun") or outside:
         return row
     return dict(row, ctxWrites=[f for f in row["ctxWrites"] if f == "x0" or not f[1:].isdigit()])
 
@@ -2589,6 +2591,7 @@ def main():
         gcroom_check(e, stats, fail)
         if not row["collects"]:
             c28_check(e, stats, fail)
+        row = row_at(e["callee"], row, outside)
         live = live_x(e["callee"], [a[r] for r in args[1:]], row)
         frame_check(e, row, rows, REGNO, stats, x_moved(e["callee"], live, stats, fail))
         c24_check(e["callee"], a[heapr], b[heapr], stats, fail)
