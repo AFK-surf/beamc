@@ -470,6 +470,12 @@ unsafe fn free_to_carrier(ptr: *mut u64, words: usize) {
 }
 
 impl BlockAllocation {
+    /// What is left of one that has been released.
+    const NONE: Self = Self {
+        ptr: core::ptr::null_mut(),
+        words: 0,
+    };
+
     fn new(words: usize) -> Self {
         let layout = Layout::array::<u64>(words).expect("heap block too large");
         #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
@@ -1050,12 +1056,38 @@ impl Block {
             // and never double-frees this allocation.
             let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
             crate::account::block_drop(allocation.words * 8);
-            self.allocation = ManuallyDrop::new(BlockAllocation {
-                ptr: core::ptr::null_mut(),
-                words: 0,
-            });
+            self.allocation = ManuallyDrop::new(BlockAllocation::NONE);
             drop(allocation);
         }
+    }
+
+    /// Gives back a part of a block that nothing refers to any more; whether it is all gone. A
+    /// block that is dropped after some steps gives back what is left.
+    ///
+    /// The kernel takes time for each page it takes back, so a mapping of more than `STEP`
+    /// beyond the pooled sizes loses `STEP` bytes of its end, page for page, and stays a mapping
+    /// larger than the pooled ones: the last step gives back what is left as a whole. Where
+    /// a mapping cannot shrink (Wasm: the allocator, which takes no time for the pages), the
+    /// first step does.
+    pub(crate) fn release_step(&mut self) -> bool {
+        /// 0.06 to 0.2 ms on Linux; a multiple of every page size.
+        const STEP: usize = (1 << 20) / 8;
+        let words = self.words();
+        if words <= LOCAL_MAX_BLOCK_WORDS {
+            drop(core::mem::replace(self, Block { allocation: ManuallyDrop::new(BlockAllocation::NONE) }));
+            return true;
+        }
+        let kept = words - STEP;
+        // SAFETY: nothing refers to the block, whose mapping this uniquely owns.
+        if kept > LOCAL_MAX_BLOCK_WORDS
+            && unsafe { memory::shrink_block(self.start(), words * 8, kept * 8) }
+        {
+            crate::alloc_info::block_resized(-((STEP * 8) as i64), true);
+            self.allocation.words = kept;
+            return false;
+        }
+        self.release_large_in_place();
+        true
     }
 
     /// Drops the block without parking oversized mappings (`> LOCAL_MAX_BLOCK_WORDS`)
@@ -2127,6 +2159,8 @@ impl HeapFrag {
 pub(crate) struct FragmentCleanup {
     fragment: HeapFrag,
     scan: *mut MbufHeader,
+    /// A chunk already taken off the list, a large one that is given back in steps.
+    chunk: Option<Block>,
 }
 
 // SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment.
@@ -2139,11 +2173,15 @@ impl FragmentCleanup {
         } else {
             unsafe { (*fragment.tail).next }
         };
-        Self { fragment, scan }
+        Self { fragment, scan, chunk: None }
     }
 
     pub(crate) fn step(&mut self) -> bool {
-        if !self.scan.is_null() {
+        if let Some(chunk) = &mut self.chunk {
+            if chunk.release_step() {
+                self.chunk = None;
+            }
+        } else if !self.scan.is_null() {
             unsafe {
                 if let Some(obj) = (*self.scan).mso.pop() {
                     release_offheap_obj(obj);
@@ -2163,9 +2201,12 @@ impl FragmentCleanup {
                     (*tail).next = (*head).next;
                 }
                 let allocation = MbufHeader::into_block_allocation(head);
-                drop(Block {
+                let mut chunk = Block {
                     allocation: ManuallyDrop::new(allocation),
-                });
+                };
+                if !chunk.release_step() {
+                    self.chunk = Some(chunk);
+                }
             }
         } else {
             return true;
@@ -4989,6 +5030,62 @@ mod tests {
         drop(imp_frag);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn a_large_block_is_given_back_in_steps_and_leaves_nothing_on_the_account() {
+        use super::{Block, LOCAL_MAX_BLOCK_WORDS};
+        use crate::scope::testing::{body, outcome, owner, started, MB};
+        owner(|h| {
+            // Sizes of the heap ladder and others; `shrink_mapped` rounds up to the ladder's.
+            let sizes = [1, 40_000, LOCAL_MAX_BLOCK_WORDS, LOCAL_MAX_BLOCK_WORDS + 1, 300_001, 9_227_465];
+            let entry = body(move |h| {
+                let account = h.process().scope.account();
+                for words in sizes {
+                    for dropped_early in [false, true] {
+                        let before = account.used();
+                        let mut block = Block::new(words);
+                        let words = block.words();
+                        let mut steps = 1;
+                        while !block.release_step() {
+                            let left = block.words();
+                            assert_eq!(words - left, steps * (MB as usize / 8));
+                            assert_eq!(account.used() - before, left as i64 * 8);
+                            // What is left is still there.
+                            unsafe { block.end().sub(1).write(7) };
+                            steps += 1;
+                            if dropped_early && steps == 5 {
+                                break;
+                            }
+                        }
+                        assert!(steps > words * 8 / (3 * MB as usize) || dropped_early, "{words}: {steps}");
+                        drop(block);
+                        assert_eq!(account.used(), before, "{words}");
+                    }
+                }
+            });
+            let (s, scope) = started(h, 100 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn a_dead_fragment_with_a_large_chunk_goes_in_steps() {
+        use super::{FragmentCleanup, HeapFrag, TermAlloc};
+        let mut frag = HeapFrag::with_capacity(9_000_000);
+        frag.alloc_words(9_000_000);
+        let binary = make_binary(&mut frag, &[7; 200]);
+        let rc = unsafe { offheap_of(binary.boxed_ptr()) }.cast::<RcBinary>();
+        unsafe { RcBinary::inc(rc) };
+        assert_eq!(frag.chunk_count(), 2);
+        let mut cleanup = FragmentCleanup::new(frag);
+        let mut steps = 0;
+        while !cleanup.step() {
+            steps += 1;
+        }
+        assert!(steps > 9_000_000 * 8 / (1 << 20), "{steps}");
+        assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
+        unsafe { RcBinary::dec(rc) };
     }
 
     #[test]
