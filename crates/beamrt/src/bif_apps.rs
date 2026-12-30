@@ -1922,18 +1922,6 @@ pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
 }
 
-/// `erlang:get_keys/1`: the keys whose value is `Value`.
-pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let keys: Vec<Eterm> = p
-        .dict
-        .sorted_entries()
-        .into_iter()
-        .filter(|(_, v)| term::eq_exact(*v, x[0]))
-        .map(|(k, _)| k)
-        .collect();
-    Ok(heap::make_list(p, &keys))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

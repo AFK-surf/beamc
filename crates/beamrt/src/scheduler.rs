@@ -2474,6 +2474,11 @@ impl Scheduler {
             }
             return None;
         }
+        if p.pending_work & WORK_TELL != 0 && p.pending_exit.is_none() {
+            // (No collection is under way, and none is begun before all is told.)
+            tell_slice(pr, abi::CONTEXT_REDS);
+            return None;
+        }
         if p.pending_exit.is_some() && !p.ends_by_itself() {
             let r = p.pending_exit.take().expect("pending exit");
             finalize(pr, r);
@@ -2527,6 +2532,9 @@ impl Scheduler {
             if state == ST_COLLECTING {
                 return collect_slice(pr, quantum as u64);
             }
+            if state == ST_TELLING {
+                return tell_slice(pr, quantum);
+            }
             let work = (quantum as u64 / EXIT_REDS_PER_WORK).clamp(1, EXIT_WORK_PER_SLICE as u64);
             let used = finalize_slice(pr, work as usize) as u64;
             return used.max(1) * EXIT_REDS_PER_WORK;
@@ -2578,10 +2586,10 @@ impl Scheduler {
         let _in = scope::enter(pr.scope());
         let state = pr.sh.state.load(Ordering::Acquire);
         if state >= ST_EXITED {
-            if state == ST_COLLECTING {
-                collect_slice(pr, EXIT_WORK_PER_SLICE as u64 * EXIT_REDS_PER_WORK);
-            } else {
-                finalize_slice(pr, EXIT_WORK_PER_SLICE);
+            match state {
+                ST_COLLECTING => _ = collect_slice(pr, EXIT_WORK_PER_SLICE as u64 * EXIT_REDS_PER_WORK),
+                ST_TELLING => _ = tell_slice(pr, abi::CONTEXT_REDS),
+                _ => _ = finalize_slice(pr, EXIT_WORK_PER_SLICE),
             }
             return;
         }
@@ -2701,6 +2709,24 @@ fn reductions_used(p: &Process, budget: i64) -> u64 {
 
 fn account_reductions(p: &mut Process, budget: i64) {
     p.reductions = p.reductions.saturating_add(reductions_used(p, budget));
+}
+
+/// The process tells what it was asked (`process_request::tell`), a turn of it. Until that is done it does nothing
+/// else: it is `ST_TELLING`, and takes no signal. The reductions the turn cost.
+#[cold]
+#[inline(never)]
+fn tell_slice(pr: ProcRef, quantum: i64) -> u64 {
+    pr.sh.state.store(ST_RUNNING, Ordering::SeqCst);
+    let p = unsafe { pr.proc_mut() };
+    let most = copy::work_of(quantum);
+    let mut budget = most;
+    if crate::process_request::tell(p, &mut budget) {
+        requeue(pr);
+    } else {
+        pr.sh.state.store(ST_TELLING, Ordering::SeqCst);
+        enqueue(pr);
+    }
+    copy::reductions_of(most - budget)
 }
 
 fn requeue(pr: ProcRef) {
@@ -2838,7 +2864,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
             // (Inside a trap, a dirty call or a NIF nothing can be swept: the flag stays, for when it next runs.)
             if p.pending_work != 0 && p.pending_exit.is_none() {
-                if p.pending_work & WORK_COPY_CLEANUP != 0 {
+                if p.pending_work & (WORK_COPY_CLEANUP | WORK_TELL) != 0 {
                     requeue(pr);
                     return;
                 }
@@ -2895,7 +2921,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 return collecting(pr);
             }
             let runnable = !p.mbox.is_empty()
-                || p.pending_exit.is_some() || p.pending_work & WORK_COPY_CLEANUP != 0;
+                || p.pending_exit.is_some() || p.pending_work & (WORK_COPY_CLEANUP | WORK_TELL) != 0;
             park_process(pr, runnable, None);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -5372,6 +5398,7 @@ pub(crate) struct ExitState {
     table: Option<crate::ets::TableDrain>,
     insertion: Option<Box<crate::ets::Batch>>,
     update: Option<Box<crate::bif_ext::ElementUpdate>>,
+    asked: Option<crate::process_request::Copies>,
     send_copy: Option<Box<copy::SendCopy>>,
     spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
@@ -5446,6 +5473,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
+    let asked = if p.trap.is_some() { crate::process_request::leave_question(p) } else { None };
     let send_copy = p.take_exit_trap(crate::bif::BIF_SEND_COPY);
     let spawn_copy = p.take_exit_trap(crate::bif::BIF_SPAWN_COPY);
     let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
@@ -5455,6 +5483,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         table,
         insertion: p.take_exit_trap(crate::bif::BIF_ETS_INSERT),
         update: p.take_exit_trap(crate::bif::BIF_ETS_UPDATE),
+        asked,
         send_copy,
         spawn_copy,
         ets_done: false,
@@ -5496,6 +5525,12 @@ fn charge_returned(budget: &mut usize, bytes: usize) {
 
 impl ExitState {
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
+        if let Some(copies) = &mut self.asked {
+            if !copies.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.asked = None;
+        }
         if let Some(copy) = &mut self.send_copy {
             if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
                 return false;
@@ -5604,6 +5639,11 @@ impl ExitState {
                 crate::process_request::release_suspension(me, target);
             } else if let Some(task) = p.system_tasks.pop() {
                 task.run(None);
+            } else if !p.tellings.is_empty() {
+                if !crate::process_request::tell_no_more(p, budget, EXIT_BYTES_PER_WORK) {
+                    return false;
+                }
+                continue;
             } else if !p.copy_cleanup.is_empty() {
                 if !p.drain_copy_cleanup(budget) {
                     return false;

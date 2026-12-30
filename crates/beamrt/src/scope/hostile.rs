@@ -2193,6 +2193,92 @@ fn only_the_entries_that_are_asked_for_are_copied() {
     owner(a_look_at_a_long_key_is_work);
 }
 
+/// What a process tells of itself may be of any size. Asked by another or by itself, it tells it in turns, in which others
+/// run, and it is all there. What it does itself with its dictionary goes in turns too.
+#[test]
+fn a_process_tells_much_of_itself_in_turns() {
+    let check = |h: &mut Proc| {
+        const MANY: usize = 200_000;
+        let furnish = |h: &mut Proc| {
+            for i in 0..MANY as i64 {
+                h.process().dict.put(Eterm::small(i), Eterm::small(i / 2));
+                h.process().mbox.push(heap::OwnedTerm::immediate(Eterm::small(-i)), false);
+            }
+        };
+        furnish(h);
+        let me = h.pid();
+        let other = h.spawn(move |h| {
+            furnish(h);
+            h.send(me, Eterm::TRUE);
+            let taken = h.receive(|message| message == Eterm::OK, None);
+            assert_eq!(taken, Some(Eterm::OK));
+        });
+        assert_eq!(h.receive(|message| message == Eterm::TRUE, None), Some(Eterm::TRUE));
+        for target in [me, other] {
+            for (item, sum) in [("messages", -1), ("dictionary", 1)] {
+                let told = named(h, "erlang:process_info/2", &[target, atom(item)]).expect("is told");
+                let numbers = told.tuple_elems()[1].list_iter().map(|told| if told.is_tuple() { told.tuple_elems()[0] } else { told });
+                let (count, all) = numbers.fold((0, 0), |(count, all), n| (count + 1, all + n.as_small().unwrap()));
+                assert_eq!((count, all), (MANY, sum * (MANY as i64 * (MANY as i64 - 1) / 2)));
+            }
+            // As many keys as there are entries, and each a second time.
+            let items: Vec<_> = (0..MANY as i64).chain(0..MANY as i64).map(|i| h.tuple(&[atom("dictionary"), Eterm::small(i)])).collect();
+            let items = h.list(&items);
+            let told = named(h, "erlang:process_info/2", &[target, items]).expect("is told");
+            let mut count = 0;
+            for (i, told) in told.list_iter().enumerate() {
+                assert_eq!(told.tuple_elems()[1], Eterm::small((i % MANY) as i64 / 2));
+                count += 1;
+            }
+            assert_eq!(count, 2 * MANY);
+        }
+        h.send(other, Eterm::OK);
+        let (five, turns) = in_turns(h, "erlang:get_keys/1", &[Eterm::small(5)], 1000);
+        let mut five: Vec<_> = five.unwrap().list_iter().map(|key| key.as_small().unwrap()).collect();
+        five.sort();
+        assert!(five == [10, 11] && turns > MANY / 16_000, "{five:?} in {turns} turns");
+        for (name, left) in [("erlang:get/0", MANY), ("erlang:get_keys/0", MANY), ("erlang:erase/0", 0)] {
+            let (told, turns) = in_turns(h, name, &[], 1000);
+            assert!(told.unwrap().list_iter().count() == MANY && turns > MANY / 16_000, "{name} in {turns} turns");
+            let there = (0..).map_while(|i| h.process().dict.slot(i)).flatten().count();
+            assert_eq!(there, left);
+        }
+    };
+    owner(check);
+    assert_eq!(ends(512 * MB, check), "{returned,normal}");
+}
+
+/// A scope that is stopped while one of its processes tells another of itself leaves nothing.
+#[test]
+fn what_is_being_told_goes_with_its_scope() {
+    owner(|h| {
+        let asks = Arc::new(AtomicBool::new(false));
+        let tell = asks.clone();
+        let entry = body(move |h| {
+            let me = h.pid();
+            let other = h.spawn(move |h| {
+                (0..500_000).for_each(|i| h.process().mbox.push(heap::OwnedTerm::immediate(Eterm::small(i)), false));
+                h.send(me, Eterm::TRUE);
+                h.receive(|message| message == Eterm::OK, None);
+            });
+            h.receive_any(None);
+            tell.store(true, Ordering::Release);
+            loop {
+                named(h, "erlang:process_info/2", &[other, atom("messages")]).expect("is told");
+                crate::gc::collect(h.process(), 0, true);
+            }
+        });
+        let (s, scope) = started(h, 256 * MB, entry, Eterm::NIL);
+        while !asks.load(Ordering::Acquire) {
+            h.yield_now();
+        }
+        (0..20).for_each(|_| h.yield_now());
+        scope.island().stop();
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}");
+        assert_eq!(scope.account().used(), 0);
+    });
+}
+
 /// One that is stopped while it reads its options leaves nothing.
 #[test]
 fn what_is_not_made_yet_goes_with_its_scope() {

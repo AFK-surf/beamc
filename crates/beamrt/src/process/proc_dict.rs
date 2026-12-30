@@ -268,6 +268,13 @@ impl ProcDict {
         *self = Self::default();
     }
 
+    /// What is in slot `i`, of which there are so many as this is `Some` for.
+    #[inline]
+    pub(crate) fn slot(&self, i: usize) -> Option<Option<(Eterm, Eterm)>> {
+        self.slots.get(i).map(|slot| (!slot.is_empty()).then_some((slot.key, slot.value)))
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
         crate::scope::pass_wide(self.len);
         let mut entries = Vec::with_capacity(self.len);
@@ -279,10 +286,6 @@ impl ProcDict {
         );
         term::sort_map_entries(&mut entries);
         entries
-    }
-
-    pub(crate) fn keys(&self) -> impl Iterator<Item = Eterm> + '_ {
-        self.slots.iter().filter(|slot| !slot.is_empty()).map(|slot| slot.key)
     }
 
     pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {

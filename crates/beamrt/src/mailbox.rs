@@ -879,7 +879,7 @@ impl MsgQueue {
         let message_bytes = self
             .frags
             .iter()
-            .map(|frag| frag.allocated_bytes())
+            .map(HeapFrag::allocated_bytes)
             .sum::<usize>();
         message_bytes + self.index_bytes()
     }
@@ -1024,6 +1024,7 @@ impl MsgQueue {
         true
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn terms(&self) -> impl Iterator<Item = Eterm> + '_ {
         [PRIO_HEAD, ORD_HEAD].into_iter().flat_map(|head| {
             std::iter::successors(self.nodes.get(head as usize), |node| {
@@ -1032,6 +1033,33 @@ impl MsgQueue {
             .map(|node| node.term)
             .filter(|term| !term.is_non_value())
         })
+    }
+
+    /// The message after the place `at`, and its place; the first is after 0. A place is good until the queue changes.
+    pub(crate) fn message_after(&self, at: u64) -> Option<(Eterm, u64)> {
+        const ORDINARY: u64 = 1 << 32;
+        const _: () = assert!(PRIO_HEAD == 0);
+        let mut lane = at & ORDINARY;
+        let mut node = self.nodes.get(at as u32 as usize)?;
+        loop {
+            let next = node.next;
+            if let Some(after) = self.nodes.get(next as usize) {
+                if !after.term.is_non_value() {
+                    return Some((after.term, lane | u64::from(next)));
+                }
+                node = after;
+            } else if lane == 0 {
+                lane = ORDINARY;
+                node = &self.nodes[ORD_HEAD as usize];
+            } else {
+                return None;
+            }
+        }
+    }
+
+    /// Bytes of the message in slot `i`, of which there are so many as this is `Some` for.
+    pub(crate) fn message_bytes(&self, i: usize) -> Option<usize> {
+        self.frags.get(i).map(HeapFrag::allocated_bytes)
     }
 
     fn alloc(&mut self, msg: OwnedTerm) -> u32 {

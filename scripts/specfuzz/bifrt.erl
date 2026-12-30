@@ -31,7 +31,7 @@ form(Key, Form, Thunk) ->
         end,
     Out = case {erlang:get(), erlang:process_info(self(), message_queue_len)} of
               {[], {message_queue_len, 0}} -> R;
-              {D, Q} -> erlang:erase(), flush(), [<<"W ">>, io_lib:format("~w", [{D, Q}])]
+              {D, Q} -> erlang:erase(), flush(), [<<"W ">>, io_lib:format("~w", [{lists:sort(D), Q}])]
           end,
     [Key, $\t, Form, $\t, Out, $\n].
 

@@ -116,6 +116,8 @@ pub(crate) const WORK_LITERAL_SWEEP: u8 = 1;
 pub(crate) const WORK_COPY_CLEANUP: u8 = 1 << 1;
 /// The heap wants a collection too large to be made where it was asked for.
 pub(crate) const WORK_COLLECT: u8 = 1 << 2;
+/// There are [`Process::tellings`].
+pub(crate) const WORK_TELL: u8 = 1 << 3;
 
 // asm-visible extension offsets.
 pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
@@ -208,6 +210,8 @@ pub const ST_DIRTY_RUNNING: u32 = 4;
 /// In a run queue, for the next steps of its collection (`Process::gc`) and not to run. Like the
 /// exited it takes its turns apart: nothing else looks at it or its signals until it is done.
 pub(crate) const ST_COLLECTING: u32 = 5;
+/// Runnable, but only to go on with what it tells of itself (`Process::tellings`).
+pub(crate) const ST_TELLING: u32 = 6;
 
 /// OTP's heap size progression (words), Fibonacci-like then +20%.
 const SIZES: [usize; 23] = [
@@ -849,6 +853,8 @@ pub struct Process {
     /// What `resume_fn` was before the scheduler put `scheduler::finish_call` in its place.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) finishing: usize,
+    /// What others have asked it and it tells in turns of its own (`process_info`).
+    pub(crate) tellings: std::collections::VecDeque<crate::process_request::Telling>,
     pub id: u64,
     /// Where the process runs: all it can name is looked up from here.
     pub(crate) scope: crate::scope::ScopeRef,
@@ -1112,6 +1118,7 @@ impl Process {
             gc: None,
             #[cfg(not(target_arch = "wasm32"))]
             finishing: 0,
+            tellings: Default::default(),
             id,
             scope,
             heap,
@@ -1325,6 +1332,11 @@ impl Process {
 
     /// Storage owned by this process. Shared off-heap payloads are accounted separately.
     pub(crate) fn memory_bytes(&self) -> usize {
+        self.memory_bytes_but_messages() + self.mbox.allocated_bytes() - self.mbox.index_bytes()
+    }
+
+    /// The same without the messages, of which there may be any number (`MsgQueue::message_bytes`).
+    pub(crate) fn memory_bytes_but_messages(&self) -> usize {
         let heap = &self.heap;
         let block_bytes = (heap.young.words() + heap.aside_words() + heap.old.as_ref().map_or(0, Block::words)) * 8;
         let fragment_bytes = heap.frags.allocated_bytes()
@@ -1336,7 +1348,7 @@ impl Process {
         let stack_bytes = self.stack.as_ref().map_or(0, Stack::allocated_bytes)
             + self.wasm_x_extra.as_ref().map_or(0, |regs| size_of_val(regs.as_ref()));
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
-            + self.mbox.allocated_bytes()
+            + self.mbox.index_bytes()
             + self.dict.allocated_bytes()
     }
 

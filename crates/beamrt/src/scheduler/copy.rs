@@ -11,11 +11,20 @@ const COPY_WORK_PER_RED: usize = 16;
 pub(crate) const COPY_BYTES_PER_WORK: usize = 64;
 
 pub(crate) fn copy_budget(p: &Process) -> usize {
-    (p.ctx.reds_left.max(1) as usize).saturating_mul(COPY_WORK_PER_RED).min(COPY_WORK)
+    work_of(p.ctx.reds_left)
 }
 
 pub(crate) fn charge_copy(p: &mut Process, initial: usize, left: usize) {
     p.ctx.reds_left -= (initial - left).div_ceil(COPY_WORK_PER_RED) as i64;
+}
+
+/// The work of a turn of `quantum` reductions, and the reductions of so much work.
+pub(super) fn work_of(quantum: i64) -> usize {
+    (quantum.max(1) as usize).saturating_mul(COPY_WORK_PER_RED).min(COPY_WORK)
+}
+
+pub(super) fn reductions_of(work: usize) -> u64 {
+    work.div_ceil(COPY_WORK_PER_RED).max(1) as u64
 }
 
 pub(crate) fn charge_short_copy(p: &mut Process, work: usize) {

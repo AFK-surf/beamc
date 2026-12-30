@@ -1236,6 +1236,8 @@ pub(crate) const BIF_MAP_KEYS: usize = 78;
 /// The process collects its own large heap. Nothing is kept, so there is nothing to scan.
 pub(crate) const BIF_COLLECTED: usize = 79;
 pub(crate) const BIF_RECORD_UPDATE: usize = 80;
+const BIF_ENTRIES: usize = 81;
+const BIF_KEYS: usize = 82;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1258,6 +1260,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE,
+    BIF_ENTRIES, BIF_KEYS,
 ];
 
 struct SuspendTrap {
@@ -3682,30 +3685,59 @@ fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(p.dict.get(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 
-pub(crate) fn dictionary_list(p: &mut Process) -> Eterm {
-    let mut list = Eterm::NIL;
-    for (key, value) in p.dict.sorted_entries().into_iter().rev() {
-        let item = heap::make_tuple(p, &[key, value]);
-        list = heap::make_cons(p, item, list);
+/// A list of the dictionary, as far as it is made. (While the process is inside the call nothing changes that.)
+struct Entries {
+    slot: usize,
+    list: heap::ListBuilder,
+}
+
+/// The list of what `element` makes of the entries of the dictionary, in the order in which they are there.
+fn list_entries(
+    p: &mut Process,
+    id: usize,
+    mut element: impl FnMut(&mut Process, Eterm, Eterm) -> Option<Eterm>,
+) -> BifResult {
+    let begun = take_trap::<Entries>(p, id);
+    let mut entries = begun.map_or(Entries { slot: 0, list: heap::ListBuilder::new() }, |entries| *entries);
+    let mut steps = 0;
+    while let Some(entry) = p.dict.slot(entries.slot) {
+        entries.slot += 1;
+        let had = p.ctx.reds_left;
+        if let Some(element) = entry.and_then(|(key, value)| element(p, key, value)) {
+            entries.list.push(p, element);
+        }
+        if budget_chunk(p, &mut steps) || had > 0 && p.ctx.reds_left <= 0 {
+            return Err(set_trap(p, id, entries));
+        }
     }
-    list
+    Ok(entries.list.finish(Eterm::NIL))
 }
 
 fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(dictionary_list(p))
+    list_entries(p, BIF_ENTRIES, |p, key, value| Some(heap::make_tuple(p, &[key, value])))
 }
 
 fn b_get_keys(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let keys: Vec<Eterm> = p.dict.sorted_entries().into_iter().map(|(key, _)| key).collect();
-    Ok(heap::make_list(p, &keys))
+    list_entries(p, BIF_KEYS, |_, key, _| Some(key))
+}
+
+/// `erlang:get_keys/1`: the keys whose value is `Value`.
+fn b_get_keys1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let wanted = a[0];
+    list_entries(p, BIF_KEYS, |p, key, value| {
+        if !wanted.is_immed() {
+            crate::scope::charge_look(p, value);
+        }
+        term::eq_exact(value, wanted).then_some(key)
+    })
 }
 
 fn b_erase1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(p.dict.erase(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 
-fn b_erase0(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let all = dictionary_list(p);
+fn b_erase0(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let all = b_get0(p, a)?;
     p.dict.clear();
     Ok(all)
 }
@@ -5408,7 +5440,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"port_get_data"/1 => root crate::port::get_data, "erlang":"port_set_data"/2 => root crate::port::set_data,
     // code:is_loaded/1 can return the file atom even when the program does not name it.
     "file":"native_name_encoding"/0 => any crate::prim_file::native_name_encoding,
-    "erlang":"statistics"/1 => root crate::bif_apps::statistics, "erlang":"system_flag"/2 => root b_system_flag, "erlang":"get_keys"/1 => any crate::bif_apps::get_keys1,
+    "erlang":"statistics"/1 => root crate::bif_apps::statistics, "erlang":"system_flag"/2 => root b_system_flag, "erlang":"get_keys"/1 => any b_get_keys1,
     "erts_internal":"mc_iterator"/1 => any crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => any crate::bif_apps::mc_refill,
 
     "erl_ddll":"loaded_drivers"/0 => root crate::ddll::loaded_drivers,

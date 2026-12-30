@@ -3,7 +3,7 @@
 use crate::atom::{atom, name};
 use crate::bif::{charge, BifResult, Exc};
 use crate::heap::{self, make_list, make_tuple, make_uint, TermAlloc};
-use crate::process::{Process, ST_COLLECTING, ST_EXITED, ST_RUNNABLE, ST_RUNNING, ST_WAITING};
+use crate::process::{Process, ST_COLLECTING, ST_EXITED, ST_RUNNABLE, ST_RUNNING, ST_TELLING, ST_WAITING};
 use crate::{binary, scheduler, Eterm};
 use beamc_core::abi;
 use std::collections::HashMap;
@@ -333,7 +333,7 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             scheduler::lookup(arg.pid_id()).map(|target| target.sh.state.load(Ordering::Acquire));
         return Ok(match status {
             Some(ST_RUNNING) => atom("running"),
-            Some(ST_RUNNABLE) => atom("runnable"),
+            Some(ST_RUNNABLE | ST_TELLING) => atom("runnable"),
             Some(ST_WAITING) => atom("waiting"),
             Some(ST_COLLECTING) => atom("garbage_collecting"),
             Some(ST_EXITED) | None => Eterm::UNDEFINED,

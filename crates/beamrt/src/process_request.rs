@@ -6,9 +6,14 @@ use crate::heap::{self, OwnedTerm};
 use crate::mailbox::Signal;
 use crate::process::{Priority, Process, Y_WAIT};
 use crate::scheduler;
-use crate::scope::{charge_look, current, pass_wide, refuse_foreign};
+use crate::scope::{charge_look, current, refuse_foreign};
 use crate::term::Eterm;
 use std::sync::{atomic::Ordering, Arc, Mutex};
+
+mod telling;
+
+pub(crate) use telling::{tell, tell_no_more, Copies, Telling};
+use telling::{tell_at_once, Question};
 
 type Operation = dyn FnOnce(Option<&mut Process>) + Send;
 
@@ -68,19 +73,21 @@ impl Request {
     /// `true` in either order. No certified program sends this request (`R-RT-FETCH-APART`).
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn process_info(asker: Eterm) -> Self {
-        let mut asked = Asked::default();
-        for name in [
+        let items = [
             "registered_name", "initial_call", "status", "messages", "message_queue_len", "message_queue_data",
             "links", "monitors", "monitored_by", "dictionary", "label", "parent", "priority_messages",
             "sequential_trace_token", "async_dist", "trap_exit", "error_handler", "priority", "group_leader",
             "max_heap_size", "min_heap_size", "min_bin_vheap_size", "fullsweep_after", "suspending",
-        ] {
-            asked.add(atom(name)).expect("an item");
-        }
-        let request = asked.request();
+        ]
+        .iter()
+        .fold(0, |items, name| items | Item::named(name).expect("an item").bit());
         Self::new(move |target| {
-            let answer = request(target).expect("an answer");
-            scheduler::send_external(asker, |heap| heap::copy_term(answer.term(), heap));
+            let question = Question::Values { items, keys: Eterm::NIL };
+            let told = target.map_or_else(
+                || OwnedTerm::immediate(Eterm::UNDEFINED),
+                |target| tell_at_once(target, question, false).expect("it is little"),
+            );
+            scheduler::send_external(asker, |heap| heap::copy_term(told.term(), heap));
         })
     }
 }
@@ -440,15 +447,14 @@ fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> E
     result
 }
 
+/// What an item of a size with a bound has (`telling` has the others).
 fn info_value<A: heap::TermAlloc + ?Sized>(
     process: &mut Process,
     out: &mut A,
     item: Item,
     inspecting_self: bool,
-) -> Option<Eterm> {
-    let value = match item {
-        // What a sensitive process holds reads as if there were none of it.
-        Item::Messages | Item::Dictionary | Item::Binary if process.sensitive => Eterm::NIL,
+) -> Eterm {
+    match item {
         Item::LastCalls if process.sensitive => Eterm::FALSE,
         Item::Backtrace if process.sensitive => heap::make_binary(out, b""),
         Item::RegisteredName => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
@@ -490,38 +496,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 "runnable"
             })
         }
-        Item::Messages => {
-            if !pass_wide(process.mbox.len()) {
-                return None;
-            }
-            let messages: Vec<_> = process.mbox.terms().collect();
-            let copies: Vec<_> = messages
-                .into_iter()
-                .map(|message| heap::copy_term(message, out))
-                .collect();
-            heap::make_list(out, &copies)
-        }
         Item::MessageQueueLen => heap::make_int(out, process.mbox.len() as i64),
-        Item::Binary => {
-            // Off-heap (refc) binaries the heap references: `{Id, Size, RefCount}`.
-            let count = process.heap.offheap_len();
-            if !pass_wide(count) {
-                return None;
-            }
-            // The number is where the binary is.
-            let named = current().sees_addresses();
-            let mut items = Vec::with_capacity(count);
-            for obj in process.heap.offheap() {
-                // SAFETY: MSO entries of `process` stay live while it is inspected.
-                if let Some((id, size, refc)) = unsafe { heap::refc_binary_info(obj) } {
-                    let id = heap::make_uint(out, if named { id as u64 } else { 0 });
-                    let size = heap::make_uint(out, size as u64);
-                    let refc = heap::make_uint(out, refc as u64);
-                    items.push(heap::make_tuple(out, &[id, size, refc]));
-                }
-            }
-            heap::make_list(out, &items)
-        }
         Item::Backtrace => backtrace_text(process, out),
         Item::CurrentLocation => {
             let pcs = crate::gc::capture_trace(process, 1);
@@ -551,28 +526,6 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             heap::make_tuple(out, &[m, f, Eterm::small(i64::from(a)), loc])
         }
         Item::MessageQueueData => process.mbox.data().atom(),
-        Item::Links => {
-            if !pass_wide(process.links.len()) {
-                return None;
-            }
-            let links: Vec<_> = process
-                .links
-                .iter()
-                .map(|link| heap::copy_term(link.peer, out))
-                .collect();
-            heap::make_list(out, &links)
-        }
-        Item::Dictionary => {
-            if current().is_ending() {
-                return None;
-            }
-            dictionary_list(process, out)
-        }
-        // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
-        Item::Label => process
-            .dict
-            .get(atom("$process_label"))
-            .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
         Item::Parent if process.spawned_by.is_pid() && current().may_name(process.spawned_by) => heap::copy_term(process.spawned_by, out),
         Item::Parent => Eterm::UNDEFINED,
         // Whether an alias, monitor or link of the process takes priority messages.
@@ -583,64 +536,11 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                     matches!(entry, crate::process::MonEntry::Out { priority: true, .. })
                 }),
         ),
-        Item::SequentialTraceToken => crate::trace::seq_token_term(process, out),
         Item::AsyncDist => Eterm::from_bool(process.async_dist),
         Item::TrapExit => Eterm::from_bool(process.trap_exit),
-        Item::Monitors => {
-            if !pass_wide(process.monitors.len()) {
-                return None;
-            }
-            let mut list = Eterm::NIL;
-            for entry in &process.monitors {
-                let crate::process::MonEntry::Out {
-                    target,
-                    registered_name,
-                    ..
-                } = *entry
-                else {
-                    continue;
-                };
-                // Built in a fragment: boxed terms (remote pids) are copied, not shared.
-                let target = heap::copy_term(target, out);
-                let kind = if target.is_local_port() {
-                    "port"
-                } else if registered_name.is_none() && target.is_atom() {
-                    "time_offset"
-                } else {
-                    "process"
-                };
-                let object = if let Some(name) = registered_name {
-                    heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()])
-                } else {
-                    target
-                };
-                let entry = heap::make_tuple(out, &[atom(kind), object]);
-                list = heap::make_cons(out, entry, list);
-            }
-            list
-        }
-        Item::MonitoredBy => {
-            if !pass_wide(process.monitors.len()) {
-                return None;
-            }
-            let watchers: Vec<_> = process
-                .monitors
-                .iter()
-                .filter_map(|entry| match entry {
-                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher).filter(|&w| current().may_name(w)),
-                    _ => None,
-                })
-                .collect();
-            let watchers: Vec<_> = watchers
-                .into_iter()
-                .map(|w| heap::copy_term(w, out))
-                .collect();
-            heap::make_list(out, &watchers)
-        }
         Item::ErrorHandler => process.error_handler,
         Item::Priority => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         Item::GroupLeader => group_leader_in(process, out),
-        Item::Memory => heap::make_uint(out, process.memory_bytes() as u64),
         Item::TotalHeapSize => heap::make_int(out, process.heap_words() as i64),
         Item::LastCalls => {
             if let Some(history) = process.call_history.as_ref() {
@@ -667,36 +567,9 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         // Single-item forms of the `garbage_collection` settings (OTP accepts both).
         Item::MinHeapSize => heap::make_uint(out, process.heap.min_heap as u64),
         Item::FullsweepAfter => heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
-        Item::Suspending => {
-            let entries: Vec<_> = process
-                .suspensions
-                .iter()
-                .copied()
-                .filter(|(pid, _)| scheduler::is_alive(*pid))
-                .collect();
-            let mut list = Eterm::NIL;
-            for (pid, count) in entries.into_iter().rev() {
-                let pid = heap::copy_term(pid, out);
-                let entry =
-                    heap::make_tuple(out, &[pid, Eterm::small(i64::from(count)), Eterm::small(0)]);
-                list = heap::make_cons(out, entry, list);
-            }
-            list
-        }
-    };
-    Some(value)
-}
-
-/// The process dictionary as `[{Key, Value}]`, built in `out`.
-fn dictionary_list<A: heap::TermAlloc + ?Sized>(process: &Process, out: &mut A) -> Eterm {
-    let mut list = Eterm::NIL;
-    for (key, value) in process.dict.sorted_entries().into_iter().rev() {
-        let key = heap::copy_term(key, out);
-        let value = heap::copy_term(value, out);
-        let item = heap::make_tuple(out, &[key, value]);
-        list = heap::make_cons(out, item, list);
+        Item::Messages | Item::Dictionary | Item::Links | Item::Monitors | Item::MonitoredBy | Item::Suspending
+        | Item::Binary | Item::Label | Item::SequentialTraceToken | Item::Memory => unreachable!("told in turns"),
     }
-    list
 }
 
 /// The group leader, built in `out`.
@@ -725,16 +598,48 @@ pub(crate) struct Completion {
 
 impl Completion {
     pub(crate) fn finish(self, result: Result<OwnedTerm, Exc>) {
+        let _ = self.deliver(result);
+    }
+
+    /// Gives the result back if nobody is there to have it.
+    fn deliver(self, result: Result<OwnedTerm, Exc>) -> Result<(), Result<OwnedTerm, Exc>> {
+        let Some(receiver) = scheduler::lookup(self.id) else {
+            return Err(result);
+        };
         *self.response.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-        if let Some(receiver) = scheduler::lookup(self.id) {
-            scheduler::push_signal(&receiver, Signal::RequestComplete, false);
-        }
+        scheduler::push_signal(&receiver, Signal::RequestComplete, false);
+        Ok(())
     }
 }
 
 /// Whether the process is inside a [`wait_for`]. What that keeps holds no word of the heap.
 pub(crate) fn waits_for_answer(trap: &crate::process::Trap) -> bool {
     trap.saved::<Response>().is_some()
+}
+
+/// Makes `told` a term of `process`: of what is little there is a copy, the rest is attached as it is.
+fn keep(process: &mut Process, told: OwnedTerm) -> Eterm {
+    let OwnedTerm { term, mut frag } = told;
+    if frag.is_empty() {
+        return term;
+    }
+    frag.try_relocate_into_young(term, process).unwrap_or_else(|| {
+        process.attach_frag(frag);
+        term
+    })
+}
+
+/// What a process that ends leaves of a `process_info`, which may be of any size: an answer that came, or the copies
+/// it is given back.
+#[cold]
+#[inline(never)]
+pub(crate) fn leave_question(process: &mut Process) -> Option<Copies> {
+    let response = process.take_exit_trap::<Response>(crate::bif::BIF_PROCESS_INFO);
+    let told = response.and_then(|response| response.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let Some(Ok(told)) = told {
+        process.discard_copy(told.frag);
+    }
+    process.take_exit_trap::<Asking>(crate::bif::BIF_INFO_ITEMS).map(|asking| asking.copies)
 }
 
 pub(crate) fn wait_for(
@@ -755,7 +660,7 @@ pub(crate) fn wait_for(
     };
     let result = response.lock().unwrap_or_else(|e| e.into_inner()).take();
     match result {
-        Some(result) => result.map(|owned| heap::copy_term(owned.term, process)),
+        Some(result) => result.map(|told| keep(process, told)),
         None => {
             let mut trap = set_trap(process, id, response);
             trap.class = EXC_WAIT;
@@ -852,134 +757,93 @@ impl Item {
 /// Reductions a process is charged for answering a process_info request.
 const PROCESS_INFO_REDS: u64 = 10;
 
-/// What is asked for, each thing once however often it is.
-#[derive(Default)]
-struct Asked {
+/// What is asked for, each thing once however often it is, as far as it is read.
+struct Asking {
+    /// What is left to read.
+    rest: Eterm,
     /// The [`Item::bit`] of each item.
     items: u64,
-    /// `Key` of each `{dictionary, Key}`.
-    keys: crate::process::ProcDict,
+    /// `Key` of each `{dictionary, Key}`, and copies of them in the order in which they come first.
+    seen: crate::process::ProcDict,
+    keys: heap::ListBuilder,
+    copies: Copies,
 }
 
-impl Asked {
-    fn add(&mut self, item: Eterm) -> Result<(), Exc> {
-        if let Some(key) = dictionary_item_key(item) {
-            self.keys.put(key, Eterm::NIL);
-        } else {
-            self.items |= Item::of(item).ok_or_else(Exc::badarg)?.bit();
+impl Asking {
+    fn new(items: Eterm) -> Self {
+        Self {
+            rest: items,
+            items: 0,
+            seen: Default::default(),
+            keys: heap::ListBuilder::new(),
+            copies: Copies::default(),
         }
-        Ok(())
-    }
-
-    /// The same, for another process to look at.
-    fn request(self) -> impl FnOnce(Option<&mut Process>) -> Result<OwnedTerm, Exc> + Send {
-        let keys = OwnedTerm::build(|out| {
-            let keys: Vec<_> = self.keys.keys().map(|key| heap::copy_term(key, out)).collect();
-            heap::make_list(out, &keys)
-        });
-        told_by(move |target| values(target, self.items, keys.term().list_iter(), false))
     }
 }
 
-/// What another process has `tell` tell of it; `undefined` if it is gone.
-fn told_by(tell: impl FnOnce(&mut Process) -> Result<OwnedTerm, Exc> + Send) -> impl FnOnce(Option<&mut Process>) -> Result<OwnedTerm, Exc> + Send {
-    move |target| {
-        let Some(target) = target else {
-            return Ok(OwnedTerm::immediate(Eterm::UNDEFINED));
-        };
-        // Handling the request costs the target reductions, as in ERTS.
-        target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
-        tell(target)
-    }
-}
-
-/// What is told of a process, built in a fragment: inspecting a process must not grow its heap (`memory`,
-/// `heap_size` of the next call would see the previous reply).
-fn build(tell: impl FnOnce(&mut heap::HeapFrag) -> Option<Eterm>) -> Result<OwnedTerm, Exc> {
-    let mut told = true;
-    let owned = OwnedTerm::build(|out| {
-        tell(out).unwrap_or_else(|| {
-            told = false;
-            Eterm::NIL
-        })
-    });
-    if told { Ok(owned) } else { Err(Exc::badarg()) }
-}
-
-/// What the dictionary has for `key`, built in `out`.
-fn entry(process: &Process, out: &mut heap::HeapFrag, key: Eterm) -> Eterm {
-    let value = process.dict.get(key).filter(|_| !process.sensitive);
-    value.map_or(Eterm::UNDEFINED, |value| heap::copy_term(value, out))
-}
-
-/// `{Item, Value}`. `known` is what `item` is, if not `{dictionary, Key}`.
-fn pair(process: &mut Process, item: Eterm, known: Option<Item>, inspecting_self: bool) -> Result<OwnedTerm, Exc> {
-    build(|out| {
-        let value = match known {
-            Some(known) => info_value(process, out, known, inspecting_self)?,
-            None => entry(process, out, dictionary_item_key(item)?),
-        };
-        if known == Some(Item::RegisteredName) && value.is_nil() {
-            return Some(value);
-        }
-        let item = heap::copy_term(item, out);
-        Some(heap::make_tuple(out, &[item, value]))
-    })
-}
-
-/// `{Items, Value, ...}`, or `{Items, Value, ..., #{Key => Value}}` if there are any `keys`: the values of the
-/// `items` in the order of their bits, all of one moment.
-fn values(process: &mut Process, items: u64, keys: impl Iterator<Item = Eterm>, inspecting_self: bool) -> Result<OwnedTerm, Exc> {
-    build(|out| {
-        let mut values = vec![Eterm::small(items as i64)];
-        for &item in Item::ALL.iter().filter(|item| items & item.bit() != 0) {
-            values.push(info_value(process, out, item, inspecting_self)?);
-        }
-        let entries: Vec<_> = keys.map(|key| (heap::copy_term(key, out), entry(process, out, key))).collect();
-        if !entries.is_empty() {
-            values.push(crate::map::from_pairs(out, &entries));
-        }
-        Some(heap::make_tuple(out, &values))
-    })
-}
-
-/// What [`values`] have for `item`.
+/// What [`Question::Values`] has for `item`.
 fn value_of(values: Eterm, item: Item) -> Eterm {
     let values = values.tuple_elems();
     let items = values[0].as_small().expect("the items") as u64;
     values[1 + (items & (item.bit() - 1)).count_ones() as usize]
 }
 
-/// A list of items, as far as it is read.
-struct Asking {
-    rest: Eterm,
-    asked: Asked,
-}
-
-/// Reads `items` in as many turns as that takes.
-fn read_items(process: &mut Process, items: Eterm) -> Result<Asked, Exc> {
+/// Reads `items`, a list or one `{dictionary, Key}`, in as many turns as that takes: the question they come to, and
+/// what it is made of.
+fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTerm), Exc> {
     use crate::bif::{budget_chunk, set_trap, take_trap, BIF_INFO_ITEMS};
     let begun = take_trap::<Asking>(process, BIF_INFO_ITEMS);
-    let mut asking = begun.map_or_else(|| Asking { rest: items, asked: Asked::default() }, |asking| *asking);
+    let mut asking = begun.map_or_else(|| Asking::new(items), |asking| *asking);
     let mut steps = 0;
-    while asking.rest.is_cons() {
-        let item = asking.rest.head();
+    let end = loop {
+        let (item, rest) = if asking.rest.is_cons() {
+            (asking.rest.head(), asking.rest.tail())
+        } else if asking.rest.is_tuple() && asking.rest == items {
+            (items, Eterm::NIL)
+        } else {
+            break asking.rest;
+        };
         let had = process.ctx.reds_left;
-        dictionary_item_key(item).inspect(|&key| charge_look(process, key));
-        asking.asked.add(item)?;
-        asking.rest = asking.rest.tail();
+        if let Some(key) = dictionary_item_key(item) {
+            // (One whose copy is under way has been looked at.)
+            let copying = asking.copies.is_copying();
+            if !copying {
+                charge_look(process, key);
+            }
+            if copying || asking.seen.get(key).is_none() {
+                let most = scheduler::copy_budget(process);
+                let mut budget = most;
+                let copy = asking.copies.copy(key, &mut budget);
+                scheduler::charge_copy(process, most, budget);
+                let Some(copy) = copy else {
+                    return Err(set_trap(process, BIF_INFO_ITEMS, asking));
+                };
+                asking.seen.put(key, Eterm::NIL);
+                asking.keys.push(&mut asking.copies.out, copy);
+            }
+        } else {
+            asking.items |= Item::of(item).ok_or_else(Exc::badarg)?.bit();
+        }
+        asking.rest = rest;
         // (A long key is worth more than an element.)
         if budget_chunk(process, &mut steps) || had > 0 && process.ctx.reds_left <= 0 {
             return Err(set_trap(process, BIF_INFO_ITEMS, asking));
         }
+    };
+    if !end.is_nil() {
+        return Err(Exc::badarg());
     }
-    if asking.rest.is_nil() { Ok(asking.asked) } else { Err(Exc::badarg()) }
+    let keys = asking.keys.finish(Eterm::NIL);
+    Ok((Question::Values { items: asking.items, keys }, OwnedTerm { term: keys, frag: asking.copies.out }))
 }
 
-/// The answer to a list of items, as far as it is made.
+/// The answer to items, as far as it is made.
 struct Told {
     rest: Eterm,
     values: Eterm,
+    /// The values of the keys that have not come yet, and of those that have.
+    next: Eterm,
+    seen: crate::process::ProcDict,
     list: heap::ListBuilder,
 }
 
@@ -990,34 +854,31 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
     }
     match args.get(1) {
         None => info_of_default(process, target),
-        Some(&item) if is_info_item(item) => info_of_one(process, target, item),
+        Some(&item) if item.is_atom() => info_of_one(process, target, item),
+        Some(&items) if dictionary_item_key(items).is_some() => {
+            let values = values_of(process, target, |process| read_items(process, items))?;
+            if values == Eterm::UNDEFINED {
+                return Ok(values);
+            }
+            Ok(heap::make_tuple(process, &[items, entries_of(values).head()]))
+        }
         Some(&items) => info_of_list(process, target, items),
     }
-}
-
-fn is_info_item(item: Eterm) -> bool {
-    item.is_atom() || dictionary_item_key(item).is_some()
 }
 
 fn info_of_one(process: &mut Process, target: Eterm, item: Eterm) -> BifResult {
     if has_asked(process) {
         return answer(process);
     }
-    let known = Item::of(item);
-    if known.is_none() && item.is_atom() {
-        return Err(Exc::badarg());
-    }
-    if target == process.pid() {
-        return of_self(process, |process| pair(process, item, known, true));
-    }
-    let item = OwnedTerm::copy_of(item);
-    ask(process, target, || told_by(move |target| pair(target, item.term(), known, false)))
+    let item = Item::of(item).ok_or_else(Exc::badarg)?;
+    ask(process, target, Question::Pair(item), OwnedTerm::immediate(Eterm::NIL))
 }
 
 /// `process_info/1`: a name is told of only if there is one.
 fn info_of_default(process: &mut Process, target: Eterm) -> BifResult {
     let values = values_of(process, target, |_| {
-        Ok(Asked { items: DEFAULT_ITEMS.iter().fold(0, |items, item| items | item.bit()), ..Asked::default() })
+        let items = DEFAULT_ITEMS.iter().fold(0, |items, item| items | item.bit());
+        Ok((Question::Values { items, keys: Eterm::NIL }, OwnedTerm::immediate(Eterm::NIL)))
     })?;
     if values == Eterm::UNDEFINED {
         return Ok(values);
@@ -1033,6 +894,12 @@ fn info_of_default(process: &mut Process, target: Eterm) -> BifResult {
     Ok(list)
 }
 
+/// The values of the keys, in the order in which these came first; there is no such list if there were none.
+fn entries_of(values: Eterm) -> Eterm {
+    let values = values.tuple_elems();
+    values[values.len() - 1]
+}
+
 /// The items are read in turns, the process is asked once for all that they come to, and the answer has them in
 /// turns as they were asked for, again where they were asked for again.
 fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult {
@@ -1044,7 +911,7 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
         if values == Eterm::UNDEFINED {
             return Ok(values);
         }
-        Told { rest: items, values, list: heap::ListBuilder::new() }
+        Told { rest: items, values, next: entries_of(values), seen: Default::default(), list: heap::ListBuilder::new() }
     };
     let mut steps = 0;
     while told.rest.is_cons() {
@@ -1052,8 +919,12 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
         let had = process.ctx.reds_left;
         let value = if let Some(key) = dictionary_item_key(item) {
             charge_look(process, key);
-            let values = told.values.tuple_elems();
-            crate::map::get(values[values.len() - 1], key).expect("it was asked for")
+            told.seen.get(key).unwrap_or_else(|| {
+                let value = told.next.head();
+                told.next = told.next.tail();
+                told.seen.put(key, value);
+                value
+            })
         } else {
             value_of(told.values, Item::of(item).expect("an item"))
         };
@@ -1067,34 +938,45 @@ fn info_of_list(process: &mut Process, target: Eterm, items: Eterm) -> BifResult
     Ok(told.list.finish(Eterm::NIL))
 }
 
-/// The [`values`] of what `asked` comes to; `undefined` of a process that is gone.
-fn values_of(process: &mut Process, target: Eterm, asked: impl FnOnce(&mut Process) -> Result<Asked, Exc>) -> BifResult {
+/// What there is to the question that `read` reads ([`Question::Values`]); `undefined` of a process that is gone.
+fn values_of(
+    process: &mut Process,
+    target: Eterm,
+    read: impl FnOnce(&mut Process) -> Result<(Question, OwnedTerm), Exc>,
+) -> BifResult {
     if has_asked(process) {
         return answer(process);
     }
-    let asked = asked(process)?;
-    if target == process.pid() {
-        return of_self(process, |process| values(process, asked.items, asked.keys.keys(), true));
+    let (question, keys) = read(process)?;
+    ask(process, target, question, keys)
+}
+
+/// Asks `target`, which tells of itself when it has taken the signals before the question. `keys` are what the question
+/// is made of.
+fn ask(process: &mut Process, target: Eterm, question: Question, keys: OwnedTerm) -> BifResult {
+    let own = target == process.pid();
+    if own {
+        scheduler::fetch_signals(process);
+        if let Some(told) = tell_at_once(process, question, true) {
+            process.discard_copy(keys.frag);
+            return Ok(keep(process, told));
+        }
+    } else {
+        refuse_foreign(target)?;
     }
-    ask(process, target, || asked.request())
-}
-
-fn of_self(process: &mut Process, tell: impl FnOnce(&mut Process) -> Result<OwnedTerm, Exc>) -> BifResult {
-    scheduler::fetch_signals(process);
-    let told = tell(process)?;
-    Ok(heap::copy_term(told.term(), process))
-}
-
-/// Has `target` run what `request` makes, and waits for what that tells.
-fn ask<R>(process: &mut Process, target: Eterm, request: impl FnOnce() -> R) -> BifResult
-where
-    R: FnOnce(Option<&mut Process>) -> Result<OwnedTerm, Exc> + Send + 'static,
-{
-    refuse_foreign(target)?;
-    wait_for(process, crate::bif::BIF_PROCESS_INFO, move |complete| {
-        let request = request();
-        send(target, Request::new(move |target| complete.finish(request(target))));
-    })
+    let mut mine = None;
+    let answer = wait_for(process, crate::bif::BIF_PROCESS_INFO, |complete| {
+        let telling = Telling::new(complete, question, keys.frag);
+        if own {
+            mine = Some(telling);
+        } else {
+            send(target, telling.request());
+        }
+    });
+    if let Some(telling) = mine {
+        telling.put_off(process);
+    }
+    answer
 }
 
 /// Whether the process has [`ask`]ed.

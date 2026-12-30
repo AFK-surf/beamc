@@ -274,6 +274,12 @@ after 3990 only if it is the first. beamrt looks for all of them, in as many tur
 key, which only a program that puts it together itself can have, is always refused at once; OTP may refuse it only when
 the comprehension gets there.
 
+## Order of the process dictionary
+
+`get/0`, `get_keys/0,1`, `erase/0` and `process_info(Pid, dictionary)` have the entries in the order of the hash table, as
+in OTP, where the documentation names none either. The hashes differ, and so does the order. What prints or compares such
+a list sorts it first.
+
 ## `demonitor/2` with `flush`
 
 OTP 29.1.2 runs `receive {_, Ref, _, _, _} -> ... after 0 -> ... end` (`erts_internal:flush_monitor_messages/3`), which

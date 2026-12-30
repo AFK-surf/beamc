@@ -110,6 +110,8 @@ pub(crate) fn own_half(p: &Process) -> Items {
         monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
         initial_call, seq_trace, long_message_queue, pending_work, apply_resume, trap, dirty,
         pending_bif, nif_call, copy_cleanup: _,
+        // Answers under way: nothing of the process changes with them.
+        tellings: _,
     } = p;
     let literal_sweep_requested = pending_work & crate::process::WORK_LITERAL_SWEEP != 0;
     let unfinished = [apply_resume.is_some(), trap.is_some(), dirty.is_some(), nif_call.is_some()];

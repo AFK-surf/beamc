@@ -1519,6 +1519,19 @@ impl MbufHeader {
     }
 }
 
+/// Where [`HeapFrag::next_offheap`] has got to.
+#[derive(Clone, Copy)]
+pub(crate) struct OffheapAt {
+    chunk: *const MbufHeader,
+    next: usize,
+}
+
+impl Default for OffheapAt {
+    fn default() -> Self {
+        Self { chunk: core::ptr::null(), next: 0 }
+    }
+}
+
 /// Off-heap fragment (MBUF): an 8-byte pointer to the tail of an intrusive circular
 /// singly-linked list of [`MbufHeader`] chunks (`null_mut()` when empty).
 #[repr(transparent)]
@@ -2184,6 +2197,25 @@ impl HeapFrag {
             }
             objects = left.next()?.mso.as_slice().iter();
         })
+    }
+
+    /// The next of them, or `Some(None)` where another chunk begins. Nothing is put in or taken out between the calls
+    /// with one `at`.
+    pub(crate) fn next_offheap(&self, at: &mut OffheapAt) -> Option<Option<*mut u64>> {
+        if self.tail.is_null() {
+            return None;
+        }
+        // SAFETY: the chunks are this fragment's, and still those that it had.
+        let chunk = unsafe { &*if at.chunk.is_null() { (*self.tail).next } else { at.chunk } };
+        let found = chunk.mso.as_slice().get(at.next).copied();
+        if found.is_some() {
+            *at = OffheapAt { chunk, next: at.next + 1 };
+        } else if core::ptr::eq(chunk, self.tail) {
+            return None;
+        } else {
+            *at = OffheapAt { chunk: chunk.next, next: 0 };
+        }
+        Some(found)
     }
 
     fn chunks(&self) -> impl Iterator<Item = &MbufHeader> + '_ {

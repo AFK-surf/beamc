@@ -116,13 +116,11 @@ fn copy_label(p: &mut Process, token: &SeqToken) -> Eterm {
 }
 
 /// `process_info(P, sequential_trace_token)`: `{Flags, Label, Serial, From, LastCount}`, or `[]`.
-pub(crate) fn seq_token_term<A: heap::TermAlloc + ?Sized>(p: &Process, out: &mut A) -> Eterm {
-    let generation = SEQ_GENERATION.load(Ordering::Acquire);
-    let state = p.seq_trace.as_ref().filter(|state| state.generation == generation);
-    let Some((state, token)) = state.and_then(|s| s.token.as_ref().map(|token| (s, token))) else {
+/// `label` is the copy of [`seq_token_label`], which may be of any size.
+pub(crate) fn seq_token_term<A: heap::TermAlloc + ?Sized>(p: &Process, out: &mut A, label: Eterm) -> Eterm {
+    let Some((state, token)) = seq_token(p) else {
         return Eterm::NIL;
     };
-    let label = heap::copy_term(token.label(), out);
     let fields = [
         Eterm::small(i64::from(token.flags)),
         label,
@@ -131,6 +129,17 @@ pub(crate) fn seq_token_term<A: heap::TermAlloc + ?Sized>(p: &Process, out: &mut
         Eterm::small(state.last_count),
     ];
     heap::make_tuple(out, &fields)
+}
+
+fn seq_token(p: &Process) -> Option<(&SeqTrace, &SeqToken)> {
+    let generation = SEQ_GENERATION.load(Ordering::Acquire);
+    let state = p.seq_trace.as_ref().filter(|state| state.generation == generation)?;
+    state.token.as_ref().map(|token| (&**state, token))
+}
+
+/// The label of the sequential trace token, if the process has one.
+pub(crate) fn seq_token_label(p: &Process) -> Option<Eterm> {
+    seq_token(p).map(|(_, token)| token.label())
 }
 
 pub(crate) fn seq_trace(p: &mut Process, args: &[Eterm]) -> BifResult {
