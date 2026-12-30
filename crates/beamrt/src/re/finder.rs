@@ -180,7 +180,7 @@ impl Finder {
                 Some(false) => self.done = true,
                 Some(true) => {
                     self.waiting = false;
-                    self.take(text);
+                    self.take(text, steps);
                 }
             },
             Ok(false) => match self.retry.take() {
@@ -223,15 +223,16 @@ impl Finder {
     }
 
     /// Takes the match that was found last, and says where to look for the next.
-    fn take(&mut self, text: Text) {
+    fn take(&mut self, text: Text, steps: &mut usize) {
         let (begin, end) = self.groups[0];
         let again = self.empty.first() == self.groups.first()
             && match &self.told {
                 None => self.empty == self.groups,
-                Some(told) => told.iter().all(|&own| {
+                Some(told) => {
+                    *steps = steps.saturating_sub(told.len());
                     let names = &self.compiled.names;
-                    span_of(names, own, &self.empty) == span_of(names, own, &self.groups)
-                }),
+                    told.iter().all(|&own| span_of(names, own, &self.empty) == span_of(names, own, &self.groups))
+                }
             };
         if let Some(at) = self.retry.take() {
             if !again {

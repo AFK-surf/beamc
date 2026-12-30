@@ -331,7 +331,7 @@ impl Job {
                         }
                     });
                     let own = groups.get(groups.len() - 1).copied().flatten();
-                    if own != Some(Named::Group(0)) {
+                    if own.is_some_and(|own| own != Named::Group(0)) {
                         self.want = Want::Groups;
                     }
                     if matches!(own, Some(Named::Groups(_))) && self.picks.is_empty() {
