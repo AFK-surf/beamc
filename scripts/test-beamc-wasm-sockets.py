@@ -51,7 +51,7 @@ def main():
              "--runtime", corpus.runtime_archive(target_dir, TARGET, "release"),
              "--entry", "init:boot/1", "--keep-boot", root / "bin/start_clean.boot",
              "--keep-module", "sockets", "--boot-arg", "-noshell", "--boot-arg", "-run",
-             "--boot-arg", "sockets", "--boot-arg", "main", "--cache-dir", scratch / "cas",
+             "--boot-arg", "sockets", "--boot-arg", "main", "--cache-dir", corpus.cache_dir(scratch),
              "-o", wasm, scratch / "sockets.beam", *release],
             cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL)
         subprocess.run(["node", FIXTURES / "sockets.mjs", wasm, expected], check=True, timeout=600)

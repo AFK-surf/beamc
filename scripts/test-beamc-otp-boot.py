@@ -16,6 +16,7 @@ checkout (`cargo build --release -p beamc-core -p beamc-wasm-abi`).
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 from pathlib import Path
@@ -36,6 +37,8 @@ def main():
                         help="a target to check (default: all)")
     parser.add_argument("--packaged", type=Path, metavar="BEAMC",
                         help="the beamc of a release package, with its own runtimes")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="number of simultaneous target/layout builds and runs")
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location("wasm_corpus", ROOT / "scripts/test-beamc-wasm.py")
     corpus = importlib.util.module_from_spec(spec)
@@ -57,45 +60,54 @@ def main():
     failed = []
     with TemporaryDirectory(prefix="beamc-otp-boot-") as temp:
         scratch = Path(temp)
+        cas = corpus.cache_dir(scratch)
         subprocess.run([erlc, "-o", scratch, FIXTURE], check=True)
         flat_dir = scratch / "flat"
         flat_dir.mkdir()
         flat = [Path(shutil.copy(p, flat_dir)) for p in release]
-        abi = None
-        for target in args.target or TARGETS:
-            for layout, beams in (("release", release), ("flat", flat)):
-                name = f"{target}-{layout}"
-                out = scratch / (name if target == "host" else f"{name}.wasm")
-                flags = [] if target == "host" else ["--target", target]
-                if not args.packaged:
-                    flags += ["--runtime", corpus.runtime_archive(target_dir, target, "release")]
-                subprocess.run(
-                    [beamc, *flags, "--emit", "exe", "--entry", "init:boot/1",
-                     "--keep-boot", boot, "--keep-module", "otp_boot_hello",
-                     "--boot-arg", "-noshell", "--boot-arg", "-run", "--boot-arg", "otp_boot_hello",
-                     "--boot-arg", "main", "--cache-dir", scratch / "cas",
-                     "-o", out, scratch / "otp_boot_hello.beam", *beams],
-                    cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL,
-                )
-                if target == "host":
-                    command = [out]
-                else:
-                    abi = abi or corpus.generate_abi(scratch, host)
-                    command = ["node", "--no-warnings", ROOT / "scripts/run-wasm-corpus.mjs",
-                               abi, target, "normal", out]
-                try:
-                    run = subprocess.run(command, capture_output=True, timeout=120,
-                                         stdin=subprocess.DEVNULL)
-                    got = (run.returncode, run.stdout.decode(errors="replace"),
-                           run.stderr.decode(errors="replace"))
-                except subprocess.TimeoutExpired as e:
-                    # A failed boot can leave init waiting for good (OTP's code_server:start_link/1).
-                    got = ("timeout", (e.stdout or b"").decode(errors="replace"),
-                           (e.stderr or b"").decode(errors="replace"))
-                if got == (0, EXPECTED, ""):
-                    print(f"ok {name}")
-                else:
-                    print(f"FAILED {name}: exit {got[0]}\n--- stdout\n{got[1]}--- stderr\n{got[2][-4000:]}")
+        targets = tuple(args.target or TARGETS)
+        abi = corpus.generate_abi(scratch, host) if any(t != "host" for t in targets) else None
+        work = [(target, layout, beams) for target in targets
+                for layout, beams in (("release", release), ("flat", flat))]
+
+        def run_one(item):
+            target, layout, beams = item
+            name = f"{target}-{layout}"
+            out = scratch / (name if target == "host" else f"{name}.wasm")
+            flags = [] if target == "host" else ["--target", target]
+            if not args.packaged:
+                flags += ["--runtime", corpus.runtime_archive(target_dir, target, "release")]
+            subprocess.run(
+                [beamc, *flags, "--emit", "exe", "--entry", "init:boot/1",
+                 "--keep-boot", boot, "--keep-module", "otp_boot_hello",
+                 "--boot-arg", "-noshell", "--boot-arg", "-run", "--boot-arg", "otp_boot_hello",
+                 "--boot-arg", "main", "--cache-dir", cas,
+                 "-o", out, scratch / "otp_boot_hello.beam", *beams],
+                cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL,
+            )
+            if target == "host":
+                command = [out]
+            else:
+                command = ["node", "--no-warnings", ROOT / "scripts/run-wasm-corpus.mjs",
+                           abi, target, "normal", out]
+            try:
+                run = subprocess.run(command, capture_output=True, timeout=120,
+                                     stdin=subprocess.DEVNULL)
+                got = (run.returncode, run.stdout.decode(errors="replace"),
+                       run.stderr.decode(errors="replace"))
+            except subprocess.TimeoutExpired as e:
+                # A failed boot can leave init waiting for good (OTP's code_server:start_link/1).
+                got = ("timeout", (e.stdout or b"").decode(errors="replace"),
+                       (e.stderr or b"").decode(errors="replace"))
+            if got == (0, EXPECTED, ""):
+                return name, True, f"ok {name}"
+            return name, False, (f"FAILED {name}: exit {got[0]}\n"
+                                 f"--- stdout\n{got[1]}--- stderr\n{got[2][-4000:]}")
+
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for name, ok, line in pool.map(run_one, work):
+                print(line, flush=True)
+                if not ok:
                     failed.append(name)
     if failed:
         raise SystemExit(f"OTP standard boot failed on: {', '.join(failed)}")

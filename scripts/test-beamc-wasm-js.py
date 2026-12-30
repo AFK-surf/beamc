@@ -118,7 +118,7 @@ def prepare_package(scratch, esbuild):
     import_hygiene(scratch, esbuild)
 
 
-def build_guest(scratch, host, target_dir, erlc, env):
+def build_guest(scratch, host, target_dir, erlc, env, cas_dir):
     guest = scratch / "guest"
     guest.mkdir()
     run(["node", PACKAGE / "test/gen-vectors-erl.mjs", guest])
@@ -138,7 +138,7 @@ def build_guest(scratch, host, target_dir, erlc, env):
     wasm = scratch / "suite.wasm"
     run([host / "beamc", "--target", "wasm32-unknown-unknown", "--link-extra", trap_nif, "--emit", "exe",
          "--entry", "js_host_suite:main/0",
-         "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
+         "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", cas_dir,
          "-o", wasm, *sorted(guest.glob("*.beam")), stdlib / "lists.beam", stdlib / "maps.beam"],
         env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
     return wasm
@@ -304,7 +304,8 @@ def main():
         else:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 package_future = pool.submit(prepare_package, scratch, esbuild)
-                guest_future = pool.submit(build_guest, scratch, host, target_dir, erlc, env)
+                guest_future = pool.submit(build_guest, scratch, host, target_dir, erlc, env,
+                                           corpus.cache_dir(scratch))
                 package_future.result()
                 wasm = guest_future.result()
             if args.guest_wasm is not None:
@@ -395,7 +396,7 @@ def main():
             exec_run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
             exec_run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
                       "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a",
-                      "--cache-dir", scratch / "example-cas",
+                      "--cache-dir", corpus.cache_dir(scratch, "example-cas"),
                       "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"],
                      env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
             say("ok " + exec_run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())

@@ -42,7 +42,7 @@ def main():
                 [host / "beamc", "--target", target, "--emit", "exe", "--entry", "scope_main:main",
                  "--island", "plugins=plugin,plugin_*", "--island", "others=other",
                  "--runtime", corpus.runtime_archive(target_dir, target, args.profile),
-                 "--cache-dir", scratch / "cas", "-o", program,
+                 "--cache-dir", corpus.cache_dir(scratch), "-o", program,
                  *(beam for beam in beams if beam.name != "zstd.beam")],
                 cwd=root, timeout=300, stderr=subprocess.PIPE, text=True,
             )
