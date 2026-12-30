@@ -6,7 +6,7 @@
 {module, hostile}.
 {exports, []}.
 {attributes, []}.
-{labels, 130}.
+{labels, 142}.
 
 %% ---- Tuples ----
 
@@ -308,3 +308,25 @@
   {label,128}. {allocate,0,1}. {call_ext,1,{extfunc,maps,to_list,1}}. {test,is_nonempty_list,{f,129},[{x,0}]}.
   {get_hd,{x,0},{x,0}}. {get_tuple_element,{x,0},1,{x,0}}.
   {label,129}. {deallocate,0}. return.
+
+%% ---- Loops with two ways in ----
+
+%% The way into the loop at the first block is never taken, and what comes around has been to the other.
+{function, bad_element_in_a_loop_entered_behind, 2, 131}.
+  {label,130}. {func_info,{atom,hostile},{atom,bad_element_in_a_loop_entered_behind},2}.
+  {label,131}. {move,{atom,no},{x,2}}. {test,is_eq_exact,{f,133},[{x,2},{atom,yes}]}.
+  {label,132}. {get_tuple_element,{x,0},0,{x,0}}. {test,is_eq_exact,{f,133},[{x,0},{x,1}]}. return.
+  {label,133}. {test,is_eq_exact,{f,132},[{x,1},{atom,stop}]}. {jump,{f,132}}.
+
+%% The same, entered at the other.
+{function, bad_element_in_a_loop_entered_ahead, 2, 135}.
+  {label,134}. {func_info,{atom,hostile},{atom,bad_element_in_a_loop_entered_ahead},2}.
+  {label,135}. {move,{atom,no},{x,2}}. {test,is_ne_exact,{f,137},[{x,2},{atom,no}]}.
+  {label,136}. {get_tuple_element,{x,0},0,{x,0}}. {test,is_ne_exact,{f,137},[{x,0},{x,1}]}. return.
+  {label,137}. {test,is_ne_exact,{f,136},[{x,1},{atom,stop}]}. {jump,{f,136}}.
+
+{function, ok_loop_with_two_ways_in, 2, 139}.
+  {label,138}. {func_info,{atom,hostile},{atom,ok_loop_with_two_ways_in},2}.
+  {label,139}. {test,is_tuple,{f,138},[{x,0}]}. {test,test_arity,{f,138},[{x,0},2]}. {test,is_eq_exact,{f,141},[{x,1},{atom,yes}]}.
+  {label,140}. {get_tuple_element,{x,0},0,{x,1}}. {test,is_eq_exact,{f,141},[{x,1},{atom,stop}]}. return.
+  {label,141}. {test,is_eq_exact,{f,140},[{x,1},{atom,stop}]}. {get_tuple_element,{x,0},1,{x,1}}. {jump,{f,140}}.

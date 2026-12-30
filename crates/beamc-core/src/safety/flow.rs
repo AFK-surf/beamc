@@ -7,8 +7,10 @@
 //! is restored from the trail. A block with several predecessors takes for each parameter the
 //! join of what comes in, and keeps what every way in found out about older values. What comes
 //! around a loop is not known yet when the loop is entered: it is claimed (`Claims::loops`), and
-//! compared at the end. With claims that hold, one visit proves the function; from claims that
-//! do not, the visit says what they should have been, which is how they are found
+//! compared at the end. A block no forward edge led to is out of reach and passed over, unless
+//! it is in a loop with more than one way in (`Shape::odd`). With claims that hold, one visit
+//! proves the function; from claims that do not, the visit says what they should have been, which
+//! is how they are found
 //! (`beamc_oracle::safety`).
 
 use super::bifs::{self, Bifs, Ret, Row};
@@ -439,7 +441,7 @@ struct Visit<'a> {
     base: Vec<usize>,
     /// Parameters of blocks with several entries: the join of what came in so far.
     came: Vec<Ty>,
-    /// Those entered at all.
+    /// Those entered by a forward edge.
     seen: Vec<bool>,
     /// What every way in found out: `(value, type)`; `None` before the first.
     facts: Vec<Option<Vec<(u32, Ty)>>>,
@@ -657,7 +659,9 @@ impl Visit<'_> {
                 self.assume_arm(&blk.term, arm);
             }
         } else if b != 0 {
-            if !self.seen[b] {
+            // Nothing led here, and what still may comes from `b` itself: out of reach. An odd
+            // block may be entered from one that is visited later, so it always is visited.
+            if !self.seen[b] && !self.s.odd[b] {
                 return;
             }
             self.enter_joined(b);

@@ -53,7 +53,7 @@ fn exactly_the_unsafe_functions_are_refused() {
         );
         found_bad.extend(refused(&p, &found.claims, &found.types));
     }
-    assert_eq!(bad.len(), 38);
+    assert_eq!(bad.len(), 40);
     assert_eq!(found_bad, bad);
 }
 
