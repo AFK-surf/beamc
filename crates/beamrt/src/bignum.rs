@@ -447,12 +447,12 @@ fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
     if a.len() > crate::scope::WIDE && !crate::scope::pass(a.len()) {
         return Ordering::Equal;
     }
-    for i in (0..a.len()).rev() {
-        if a[i] != b[i] {
-            return a[i].cmp(&b[i]);
-        }
-    }
-    Ordering::Equal
+    cmp_limbs(a, b)
+}
+
+/// The order of two magnitudes, neither with high zero limbs.
+fn cmp_limbs(a: &[u64], b: &[u64]) -> Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev()))
 }
 
 fn add_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -1357,9 +1357,16 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
 // ------------------------------------------------------------------------------------------
 
 pub fn cmp_int_terms(a: Eterm, b: Eterm) -> Ordering {
-    match (Int::from_term(a), Int::from_term(b)) {
-        (Some(x), Some(y)) => x.cmp_int(&y),
-        _ => Ordering::Equal,
+    let sign = |t: Eterm| t.as_small().map_or_else(|| t.subtag() == abi::HDR_BIGNUM_NEG, |v| v < 0);
+    let magnitude = |t: Eterm| t.as_small().map_or(0, i64::unsigned_abs);
+    let (small_a, small_b) = ([magnitude(a)], [magnitude(b)]);
+    let a_limbs = if a.is_small() { &small_a[..] } else { a.payload() };
+    let b_limbs = if b.is_small() { &small_b[..] } else { b.payload() };
+    match (sign(a), sign(b)) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        (false, false) => cmp_limbs(a_limbs, b_limbs),
+        (true, true) => cmp_limbs(b_limbs, a_limbs),
     }
 }
 
@@ -1376,6 +1383,9 @@ pub fn cmp_int_float(i: Eterm, f: f64) -> Ordering {
         if v.unsigned_abs() <= 1 << 53 {
             return (v as f64).partial_cmp(&f).unwrap_or(Ordering::Equal);
         }
+    }
+    if f.is_finite() && i.is_bignum() && i.arity() > f64::MAX_EXP as usize / 64 {
+        return if i.subtag() == abi::HDR_BIGNUM_NEG { Ordering::Less } else { Ordering::Greater };
     }
     let Some(x) = Int::from_term(i) else {
         return Ordering::Equal;
@@ -1942,6 +1952,25 @@ mod tests {
         assert_eq!(cmp_int_float(big, 9007199254740992.0), Ordering::Greater);
         assert_eq!(cmp_int_float(Eterm::small(3), 3.5), Ordering::Less);
         assert_eq!(cmp_int_float(Eterm::small(-3), -3.0), Ordering::Equal);
+        for bits in [1023, 1024, 5000] {
+            let big = Int::from_u128(1, false).shl(bits);
+            let of = [big.clone(), big.negated()].map(|n| cmp_int_float(n.to_term(&mut f), f64::MAX));
+            assert_eq!(of, [if bits == 1023 { Ordering::Less } else { Ordering::Greater }, Ordering::Less], "{bits}");
+        }
+    }
+
+    #[test]
+    fn integers_as_terms_have_the_order_of_their_values() {
+        let mut f = crate::heap::HeapFrag::new();
+        let mut ordered: Vec<Int> = ["0", "1", "576460752303423487", "576460752303423488", "18446744073709551616", "18446744073709551617"].map(int).to_vec();
+        ordered.extend([Int::from_u128(1, false).shl(64 * 300), Int::from_u128(1, false).shl(64 * 300).add(&Int::from_i64(1))]);
+        let below: Vec<_> = ordered[1..].iter().rev().map(|n| n.clone().negated()).collect();
+        let terms: Vec<_> = below.iter().chain(&ordered).map(|n| n.to_term(&mut f)).collect();
+        for (i, &a) in terms.iter().enumerate() {
+            for (j, &b) in terms.iter().enumerate() {
+                assert_eq!(cmp_int_terms(a, b), i.cmp(&j), "{i} {j}");
+            }
+        }
     }
 
     /// Differential verification of the zero-allocation `i128` / 1–2 limb stack fast paths
