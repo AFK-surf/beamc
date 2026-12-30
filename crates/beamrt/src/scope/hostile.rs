@@ -907,11 +907,23 @@ fn ets_update_lists_validate_overwritten_positions_and_keep_every_counter_result
         }
         // The initiator is asleep. A later reader finishes the same
         // operation, so the first value it sees is the final value.
-        let t = crate::ets::whereis(tab.0).unwrap();
+        use crate::process::{Entry, Process};
+        let mut reader = Process::new(9_700_033, Entry::Rust(None), 233, crate::asm_ctx::alloc_stack(65536));
+        let lookup = builtin("ets:lookup_element/3");
         let mut waits = 0;
-        while t.read_size() == Err(crate::ets::EtsError::Busy) {
-            waits += 1;
-            assert!(waits < 20);
+        loop {
+            reader.ctx.reds_left = 513;
+            match bif::call_entry(&mut reader, lookup, &[tab, key, Eterm::small(2)]) {
+                Err(e) if e.is_trap() => {
+                    assert!((0..512).contains(&reader.ctx.reds_left));
+                    waits += 1;
+                    assert!(waits < 20);
+                }
+                done => {
+                    assert_eq!(done.unwrap(), Eterm::small(4103));
+                    break;
+                }
+            }
         }
         assert!(waits >= 7);
         let mut values = call(h, counter, &[tab, key, list]).unwrap();
