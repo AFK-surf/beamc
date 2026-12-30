@@ -308,8 +308,14 @@ impl<V> core::ops::Deref for Alike<'_, V> {
 
 /// Says which of two entries comes first.
 pub(crate) trait Rank<T> {
+    /// So many beside each other are put in order at once, which takes no more than a few looks at each.
+    const AT_ONCE: usize = 1;
+
     /// Whether `right` comes before `left`. `None` if `walk` stops before that is known: it is asked again then.
     fn is_before<W: Walk>(&mut self, right: &T, left: &T, walk: &mut W) -> Option<bool>;
+
+    /// Puts [`Rank::AT_ONCE`] in order, or fewer. Those of one rank stay as they came.
+    fn sort(&mut self, _: &mut [T]) {}
 }
 
 /// In the exact order of the keys.
@@ -339,10 +345,13 @@ pub(crate) struct Sorting<R = ByKey> {
 
 impl<R: Default> Sorting<R> {
     /// For `n` entries, all of which are to be pushed.
-    pub(crate) fn new<T: Copy>(runs: &mut Runs<T>, n: usize) -> Self {
+    pub(crate) fn new<T: Copy>(runs: &mut Runs<T>, n: usize) -> Self
+    where
+        R: Rank<T>,
+    {
         let (mut from, mut to) = (runs.make(n), runs.make(n));
         // They change places after each pass: in the end all is in the first one.
-        if n > 1 && (n - 1).ilog2() % 2 == 0 {
+        if n > R::AT_ONCE && ((n - 1) / R::AT_ONCE).ilog2().is_multiple_of(2) {
             (from, to) = (to, from);
         }
         Self { from, to, width: 0, start: 0, left: 0, right: 0, rank: R::default() }
@@ -364,7 +373,14 @@ impl<R> Sorting<R> {
         const STRETCH: usize = 64;
         let all = self.from.len();
         if self.width == 0 {
-            self.begin(1);
+            if R::AT_ONCE > 1 && self.left < all {
+                let some = self.left..all.min(self.left + R::AT_ONCE);
+                self.left = some.end;
+                walk.words(4 * some.len());
+                self.rank.sort(&mut runs.of_mut(&self.from)[some]);
+                return Some(false);
+            }
+            self.begin(R::AT_ONCE);
         }
         if self.width >= all {
             return Some(true);

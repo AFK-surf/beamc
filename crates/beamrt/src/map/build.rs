@@ -17,9 +17,15 @@ type Hashed = (u64, Eterm, Eterm);
 struct ByPath;
 
 impl Rank<Hashed> for ByPath {
+    const AT_ONCE: usize = 64;
+
     #[inline]
     fn is_before<W: Walk>(&mut self, right: &Hashed, left: &Hashed, _: &mut W) -> Option<bool> {
         Some(right.0 < left.0)
+    }
+
+    fn sort(&mut self, some: &mut [Hashed]) {
+        some.sort_by_key(|entry| entry.0);
     }
 }
 

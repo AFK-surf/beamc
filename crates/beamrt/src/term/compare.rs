@@ -367,6 +367,9 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
 
 #[inline(never)]
 fn cmp_quick_bits(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    if let (Some(x), Some(y)) = (crate::binary::as_bytes(a), crate::binary::as_bytes(b)) {
+        return if look.takes(x.len().min(y.len()) as u64) { Quick::Settled(x.cmp(y)) } else { look.leave(Frame::Pair(a, b, exact)) };
+    }
     let bits = crate::binary::Pair::new(a, b);
     if look.takes(bits.time()) { Quick::Settled(bits.order()) } else { look.leave(Frame::Pair(a, b, exact)) }
 }

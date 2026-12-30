@@ -143,7 +143,7 @@ fn hash_immediate(t: Eterm, seed: u64) -> u64 {
 
 /// The hash of `t`, but for [`finalize_hash`], or what is left of a term that is large or deep. It takes from `room`
 /// what it goes through ([`scope::WORD`]).
-#[inline]
+#[inline(always)]
 pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Left> {
     if t.is_immed() {
         return Ok(hash_immediate(t, seed));
@@ -182,7 +182,7 @@ pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Lef
 
 impl Glance {
     /// [`hash_term`] of a term that is small and not deep.
-    #[inline]
+    #[inline(never)]
     pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
         hash_at_a_look(t, seed, self.room())
     }
