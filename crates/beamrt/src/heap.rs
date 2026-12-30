@@ -1230,6 +1230,8 @@ pub trait TermAlloc {
 #[repr(transparent)]
 struct CompactFragMso(*mut u64);
 
+/// `repr(C)`: `tools/machev-probe` reads the list at the start of it.
+#[repr(C)]
 struct ManyMso {
     objects: Vec<*mut u64>,
     /// `offheap_binary_words` of all that were put in, for who receives them.

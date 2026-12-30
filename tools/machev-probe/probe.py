@@ -488,7 +488,7 @@ def c28_chain(tail_addr):
         if ub is None or m is None:
             return None
         chunks.append([cur + LAYOUT["mbuf_hdr_bytes"], 8 * struct.unpack("<I", ub)[0]])
-        if m & 1:  # CompactFragMso "many": a boxed Vec<*mut u64>
+        if m & 1:  # CompactFragMso "many": a boxed ManyMso, whose first field is a Vec<*mut u64>
             ents = c28_vec(m - 1 + LAYOUT["vec_ptr"], m - 1 + LAYOUT["vec_len"])
             if ents is None:
                 return None
