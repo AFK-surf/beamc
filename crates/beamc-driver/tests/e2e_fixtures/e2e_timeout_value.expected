@@ -1,0 +1,14 @@
+{0,timeout}
+{1,timeout}
+{-1,{error,timeout_value}}
+{foo,{error,timeout_value}}
+{<<"1">>,{error,timeout_value}}
+{[],{error,timeout_value}}
+{{infinity},{error,timeout_value}}
+{4294967296,{error,timeout_value}}
+{1180591620717411303424,{error,timeout_value}}
+{-1180591620717411303424,{error,timeout_value}}
+{float,{error,timeout_value}}
+{queued,{{error,timeout_value},kept}}
+{queued_in_order,{{error,timeout_value},first,second}}
+{uncaught,timeout_value}

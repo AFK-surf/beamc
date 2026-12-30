@@ -1,0 +1,7 @@
+{apply3,true}
+{apply3_arity3,{x,[1,2]}}
+{apply2,true}
+{apply2_arity3,<<"bin">>}
+{monitored,true}
+{down,normal}
+ok

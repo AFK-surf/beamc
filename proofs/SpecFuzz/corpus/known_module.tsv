@@ -1,0 +1,3 @@
+# diff_beam.py --seed 20261201 --count 1080: accepted spec mismatches
+#SF executed=1080 skipped=0
+# id	OTP	Lean	beamc	label

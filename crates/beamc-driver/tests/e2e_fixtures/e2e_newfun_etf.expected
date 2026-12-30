@@ -1,0 +1,16 @@
+{f0,intact,[{returned,{plain,1}}],{ran,true},{true,true,1,true,[true,true,true,true]}}
+{f0,old_uniq,[{returned,{plain,1}}],{ran,true},{true,true,1,false,[true,true,true,true]}}
+{f0,uniq,[badfun],{ran,false},{false,true,2,true,[true,true,true,true]}}
+{f0,uniq_old_uniq,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{f0,uniq_index,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{f0,uniq_arity,[badfun],{ran,false},{false,true,2,true,[true,true,true,true]}}
+{f0,uniq_num_free,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{f2,intact,[{returned,{captured,1,7,{y,8}}}],{ran,true},{true,true,1,true,[true,true,true,true]}}
+{f2,old_uniq,[{returned,{captured,1,7,{y,8}}}],{ran,true},{true,true,1,false,[true,true,true,true]}}
+{f2,uniq,[badfun],{ran,false},{false,true,2,true,[true,true,true,true]}}
+{f2,uniq_old_uniq,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{f2,uniq_index,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{f2,uniq_arity,[badfun],{ran,false},{false,true,2,true,[true,true,true,true]}}
+{f2,uniq_num_free,[badfun],{ran,false},{false,false,2,true,[true,true,true,true]}}
+{spawn1,intact,{ended,9},{ran,true}}
+{spawn1,uniq,badfun,{ran,false}}

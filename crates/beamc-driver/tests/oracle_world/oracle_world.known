@@ -1,0 +1,22 @@
+# What beamrt answers otherwise than OTP 29.1.2 (oracle_world.expected), one record a line:
+# Kind<TAB>Key<TAB>beamrt's lines, joined with ⏎<TAB>Reason
+# scope: by design, named in TCB-ORACLE's text.  bug: to be fixed, with an open row in TCB_UNTESTED while there is one.
+scope	{"erlang:get_module_info/2",functions,s}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:get_module_info/2",functions,t}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:get_module_info/2",functions,a}	{r,[]}	not kept in the image on purpose; the functions nothing calls are not in it either
+scope	{"erlang:load_nif/2",path_atom,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_binary,a}	{r,{error,{load_failed,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_improper,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",path_of_atoms,a}	{error,badarg}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",no_file,a}	{r,{error,{load_failed,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",load_fails,a}	{r,{error,{load,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"erlang:load_nif/2",reload,a}	{r,{error,{reload,true}}}	a call through apply/3 is not told from a call written in the module, which OTP refuses to load for
+scope	{"ets:safe_fixtable/2",private,s}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",private,t}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",private,a}	{r,true}	the access rights of the table are not looked at, on purpose
+scope	{"ets:safe_fixtable/2",recorded,all}	{true,false,false}	nothing is recorded, on purpose: a traversal is safe without
+scope	{"erlang:band/2",{widest,both_negative},s}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:band/2",{widest,both_negative},t}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:band/2",{widest,both_negative},a}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:error/2",{trace,improper},s}	{top,true,{oracle_world,s,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity
+scope	{"erlang:error/2",{trace,improper},t}	{top,true,{oracle_world,t,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity

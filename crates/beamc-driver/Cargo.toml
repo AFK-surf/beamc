@@ -1,0 +1,30 @@
+[package]
+name = "beamc-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "beamc"
+path = "src/main.rs"
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }
+beamc-oracle = { path = "../beamc-oracle" }
+beamc-wasm = { path = "../beamc-wasm" }
+beamc-wasm-abi = { path = "../beamc-wasm-abi" }
+flate2 = "1"
+[target.'cfg(not(target_os = "openbsd"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+# A zlib decoder of its own lineage, to find the streams in a written object (inflate_differential_tests).
+miniz_oxide = "0.9"
+# `objlits::snapshot_for_test` for the object literal tests (programs the certified build refuses).
+beamc-core = { path = "../beamc-core", features = ["test-snapshot"] }
+# The runtime library, for the tests that call into it.
+beamrt = { path = "../beamrt" }
+# Built for the end-to-end tests, which link standalone executables against `libbeamrt.a`
+# (the archive programs link, with the runtime's global allocator).
+# Renamed: its library is also called `beamrt`; the tests never refer to it.
+beamrt-archive = { package = "beamrt-static", path = "../beamrt-static" }

@@ -1,0 +1,993 @@
+name: CI
+
+on:
+  # Only what the jobs build or run: the Rust workspace, the Wasm/JS packages and examples, the
+  # test fixtures, the top-level scripts the steps call, and this file. Proofs, docs and the
+  # proof-side tooling (scripts/specfuzz, the rest of tools/diff-fuzz) have their own workflows.
+  # A change to tests/fixtures/f0 alone runs only the F0 trace workflow.
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - 'examples/**'
+      - 'js/**'
+      - 'lib/**'
+      - 'tests/**'
+      - '!tests/fixtures/f0/**'
+      - 'tools/diff-fuzz/beamc-fuzz-helper/**'
+      - 'scripts/*'
+      - 'tools/otp_suites/**'
+      - '.cargo/**'
+      - '.config/nextest.toml'
+      - '.github/workflows/ci.yml'
+      # The proofs files cargo tests compare with (scripts/ci-main-reuse.py CHECK_EXTRA_INPUT_FILES;
+      # MachEv.lean is for #1742's test).
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean'
+      - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledDataLit.lean'
+      - 'proofs/BeamcProofs/Top/MakeFunData.lean'
+      - 'proofs/BeamcProofs/Top/R10/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/R10/OrderData.lean'
+      - 'proofs/BeamcProofs/Top/R10/SaveSlotData.lean'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - 'examples/**'
+      - 'js/**'
+      - 'lib/**'
+      - 'tests/**'
+      - '!tests/fixtures/f0/**'
+      - 'tools/diff-fuzz/beamc-fuzz-helper/**'
+      - 'scripts/*'
+      - 'tools/otp_suites/**'
+      - '.cargo/**'
+      - '.config/nextest.toml'
+      - '.github/workflows/ci.yml'
+      # The proofs files cargo tests compare with (scripts/ci-main-reuse.py CHECK_EXTRA_INPUT_FILES;
+      # MachEv.lean is for #1742's test).
+      - 'proofs/BeamcProofs/Sim/MachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean'
+      - 'proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean'
+      - 'proofs/BeamcProofs/Spec/F0Builtins.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/F0/CompiledDataLit.lean'
+      - 'proofs/BeamcProofs/Top/MakeFunData.lean'
+      - 'proofs/BeamcProofs/Top/R10/CompiledData.lean'
+      - 'proofs/BeamcProofs/Top/R10/OrderData.lean'
+      - 'proofs/BeamcProofs/Top/R10/SaveSlotData.lean'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+jobs:
+  plan:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request'
+    concurrency:
+      group: ci-plan-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      skip_check: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check || steps.reuse.outputs.skip_check }}
+      skip_check_aarch64: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check_aarch64 || steps.reuse.outputs.skip_check_aarch64 }}
+      skip_wasm: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_wasm || steps.reuse.outputs.skip_wasm }}
+      warm_check: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_check || 'false' }}
+      warm_check_aarch64: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_check_aarch64 || 'false' }}
+      warm_wasm: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_wasm || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci-main-reuse.py
+            scripts/ci-pr-reuse.py
+            Cargo.lock
+          sparse-checkout-cone-mode: false
+      - name: Install Rust toolchain (resolve exact cachekey)
+        id: rust
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: dtolnay/rust-toolchain@stable
+        continue-on-error: true
+      - name: Plan same-tree reuse from green PR run
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUST_CACHEKEY: ${{ steps.rust.outputs.cachekey }}
+          CARGO_LOCK_HASH: ${{ hashFiles('Cargo.lock') }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 scripts/ci-main-reuse.py ci
+      - name: Compute PR reuse tag
+        id: pr-digests
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+        run: python3 scripts/ci-pr-reuse.py plan-tag ci --draft "$PR_DRAFT"
+      - name: PR reuse plan (${{ steps.pr-digests.outputs.tag }})
+        if: github.event_name == 'pull_request' && steps.pr-digests.outputs.tag != ''
+        continue-on-error: true
+        run: echo "PR reuse plan (${{ steps.pr-digests.outputs.tag }})"
+      - name: Plan same-PR input-digest reuse
+        id: pr-reuse
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+        run: >-
+          python3 scripts/ci-pr-reuse.py plan ci
+          --draft "$PR_DRAFT"
+          --branch "$PR_BRANCH"
+          --run-id "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --head-repo "$GITHUB_HEAD_REPO"
+      - name: PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})
+        if: github.event_name == 'pull_request' && steps.pr-reuse.outputs.reused_tag != ''
+        continue-on-error: true
+        run: echo "PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})"
+
+  check:
+    needs: [plan]
+    if: "!cancelled() && needs.plan.outputs.skip_check != 'true'"
+    concurrency:
+      group: ci-check-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # dtolnay/rust-toolchain sets CARGO_INCREMENTAL=0 when it is unset, so the restored
+      # target/ had no incremental state and every PR rebuilt the workspace crates from
+      # scratch (a beamc-core change: 103 s test build + 21 s clippy on 4 cores; 25 s + 7.5 s
+      # incremental, from a cache 10 commits behind). The wrapper keeps incremental
+      # state with its Cargo unit, including when the unit stays fresh.
+      CARGO_INCREMENTAL: 1
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-unit-incremental.sh
+    outputs:
+      skip: ${{ steps.check-paths.outputs.skip }}
+    steps:
+      - &pr-state
+        name: Check live PR state
+        id: pr-state
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          pr=$(curl -fsS --max-time 10 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER") || exit 0
+          if jq -e '.merged == true or .state == "closed"' <<< "$pr" >/dev/null; then
+            echo "PR #$PR_NUMBER is already merged/closed; skipping duplicate pull_request run"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif jq -e '.state == "open" and .merged == false' <<< "$pr" >/dev/null; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - &pr-tree
+        name: Check whether PR head landed or matches the checkout tree
+        id: same-tree-check
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && steps.pr-state.outputs.skip != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_OPEN: ${{ steps.pr-state.outputs.open }}
+          GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci-pr-tree.sh
+      - name: Exact PR head tree on main
+        if: steps.same-tree-check.outputs.matches == 'true'
+        run: echo "Verified checkout tree equals PR head tree on base=main"
+      - name: Check whether the PR needs the Rust checks
+        id: check-paths
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
+            echo "Could not determine changed paths. Running the Rust checks."
+            exit 0
+          fi
+          [[ -s "$changed" ]] || exit 0
+          # The examples and the Wasm test scripts are the wasm job's. (Not js/: a cargo test,
+          # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
+              # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
+              # CompiledData / CompiledDataLit (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean|proofs/BeamcProofs/Top/F0/CompiledDataLit.lean|proofs/BeamcProofs/Top/MakeFunData.lean|proofs/BeamcProofs/Top/R10/CompiledData.lean|proofs/BeamcProofs/Top/R10/OrderData.lean|proofs/BeamcProofs/Top/R10/SaveSlotData.lean) exit 0 ;;
+              examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
+              # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
+              tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
+              proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "No changed path is built or run by the Rust checks. Skipping them."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest check
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
+      - id: rust
+        if: steps.check-paths.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Configure rust-lld linker
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          rust_root="$(rustc --print sysroot)"
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          gcc_ld_dir="$rust_root/lib/rustlib/$rust_host/bin/gcc-ld"
+          if [ -x "$gcc_ld_dir/ld.lld" ]; then
+            target_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+            echo "$target_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+            # The programs the tests build link like `beamc` does (`link::select_linker`: LLD
+            # when `ld.lld` is on PATH). The runner image has no `ld.lld`, so those links ran
+            # GNU ld on the runtime archive, several times slower: give them this same rust-lld
+            # (`ld.lld` only, not the directory's `wasm-ld` / `ld64.lld`).
+            if ! command -v ld.lld > /dev/null; then
+              mkdir -p "$RUNNER_TEMP/ld-lld"
+              ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+              echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+            fi
+          fi
+      # The planner tests run clippy in temporary workspaces. Run test-ci-bench.py alongside
+      # the other four scripts with isolated Cargo homes so all 102 tests finish during cache
+      # restore, and keep the lock in the reporting shell.
+      - name: Start CI planner tests
+        id: start-planner
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          mkdir -p "$RUNNER_TEMP/planner"
+          rm -f "$RUNNER_TEMP/planner/status"
+          exec 9>"$RUNNER_TEMP/planner/lock"
+          flock 9
+          nohup setsid bash > "$RUNNER_TEMP/planner/log" 2>&1 <<'WORK' &
+            pids=()
+            CARGO_HOME="$RUNNER_TEMP/planner/home-bench" python3 -m unittest -v scripts/test-ci-bench.py < /dev/null 9>&- > "$RUNNER_TEMP/planner/bench.log" 2>&1 &
+            pids+=($!)
+            CARGO_HOME="$RUNNER_TEMP/planner/home-rest" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-pr-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py < /dev/null 9>&- > "$RUNNER_TEMP/planner/rest.log" 2>&1 &
+            pids+=($!)
+            rc=0
+            for pid in "${pids[@]}"; do
+              wait "$pid" || rc=1
+            done
+            cat "$RUNNER_TEMP/planner/rest.log" "$RUNNER_TEMP/planner/bench.log"
+            echo "$rc" > "$RUNNER_TEMP/planner/status"
+          WORK
+      - name: Restore Cargo registry and build artifacts
+        if: steps.check-paths.outputs.skip != 'true'
+        id: check-cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v8-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v8-${{ runner.os }}-nodebug-
+      # A checkout gives every file the current time, newer than every output in the cache:
+      # without this, Cargo rebuilds every workspace crate.
+      - name: Restore the mtimes of sources unchanged since the cache
+        if: steps.check-paths.outputs.skip != 'true'
+        run: python3 scripts/ci-cargo-mtime.py restore
+      - name: Mark the restored Cargo units (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: bash scripts/ci-prune-cargo-target.sh mark
+      - name: Aeneas subset gate (beamc-core)
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: bash scripts/check-aeneas-subset.sh
+      - name: Boxed-layout SSOT gate (beamrt)
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: bash scripts/check-beamrt-ssot.sh
+      - name: CUT-SWITCH is set only by --certified --cut-switch
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: bash scripts/check-cut-switch-unset.sh --self-test
+      - name: Test CI main reuse planner
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          dir="$RUNNER_TEMP/planner"
+          flock "$dir/lock" true
+          rc=$(cat "$dir/status" 2>/dev/null || echo missing)
+          echo "CI planner tests (exit $rc):"
+          cat "$dir/log"
+          [[ $rc == 0 ]]
+      # The driver runs inside the corpus tests and as the CLI they invoke.
+      # Optimize both, retaining dev assertions. Keep the same package overrides
+      # on all workspace commands to reuse their Cargo units.
+      - name: Install cargo-nextest
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        uses: taiki-e/install-action@nextest
+      # The tests that compare with stock OTP; without BEAMC_OTP29_BIN they fail here.
+      - uses: erlef/setup-beam@v1
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: Point the OTP 29 differential tests at it
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
+          echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
+      - name: Warm Cargo cache (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          cargo test --workspace --no-run --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo build -q --workspace --tests --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings
+      # nextest runs the test binaries side by side; .config/nextest.toml runs the timing tests
+      # alone and keeps the binaries with fixed scratch paths to one test at a time. It does not
+      # run doctests: `cargo test --doc` does.
+      - name: Test and clippy
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          # Pre-build the standalone F0 trace helper while doctests and clippy run (separate target/).
+          cargo build --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml > "$RUNNER_TEMP/f0-build.log" 2>&1 &
+          f0_build=$!
+          status=0
+          cargo test --workspace --doc --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
+          if [[ $status -eq 0 ]]; then
+            cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || status=$?
+          fi
+          f0_status=0
+          wait "$f0_build" || f0_status=$?
+          if [[ $f0_status -ne 0 ]]; then
+            cat "$RUNNER_TEMP/f0-build.log"
+          fi
+          [[ $status -eq 0 && $f0_status -eq 0 ]]
+      - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          python3 proofs/scripts/f0-rundata-text.py
+          cargo run --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
+            | diff -u tests/fixtures/f0/f0-trace.txt -
+      - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        # One process per target, side by side: the targets are independent (each takes its own
+        # seed), so this is the run without `--target` split three ways.
+        run: |
+          # Match nextest's workspace test graph (the driver's dev-dependency enables
+          # beamc-core/test-snapshot). Building the bench package alone recompiles core
+          # and its dependents without that feature. Only the standalone binary is new.
+          cargo build -q --workspace --tests --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          pids=()
+          for t in linux-x86_64 linux-aarch64 macos-aarch64; do
+            target/debug/beamc-verify-check --target "$t" tests/fixtures > "$RUNNER_TEMP/verify-$t.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for i in 0 1 2; do
+            wait "${pids[$i]}" || status=1
+          done
+          cat "$RUNNER_TEMP"/verify-linux-x86_64.log "$RUNNER_TEMP"/verify-linux-aarch64.log "$RUNNER_TEMP"/verify-macos-aarch64.log
+          exit "$status"
+      - name: Drop Cargo units this build did not use (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: |
+          bash scripts/ci-prune-cargo-target.sh prune
+          python3 scripts/ci-cargo-mtime.py save
+      - name: Save Cargo registry and build artifacts (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.check-cargo-cache.outputs.cache-primary-key }}
+
+  # The same test suite natively on Linux AArch64, a first-class target with its own backend:
+  # the AArch64 runs of the tests (`common::Aarch64Runner`) are native here, where on x86-64
+  # they need qemu and show as `ignored` without it.
+  check-aarch64:
+    needs: [plan]
+    if: >-
+      !cancelled() &&
+      needs.plan.outputs.skip_check_aarch64 != 'true' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    concurrency:
+      group: ci-check-aarch64-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 0
+      # As in `check`: set here, or dtolnay/rust-toolchain turns incremental builds off.
+      CARGO_INCREMENTAL: 1
+      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-unit-incremental.sh
+    steps:
+      - *pr-state
+      - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - *pr-tree
+      - name: Exact PR head tree on main
+        if: steps.same-tree-check.outputs.matches == 'true'
+        run: echo "Verified checkout tree equals PR head tree on base=main"
+      - name: Check whether the PR needs the Rust checks
+        id: check-paths
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
+            echo "Could not determine changed paths. Running the Rust checks."
+            exit 0
+          fi
+          [[ -s "$changed" ]] || exit 0
+          # The examples and the Wasm test scripts are the wasm job's. (Not js/: a cargo test,
+          # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              # Cargo tests compare with them: DivGuardRun's op literals (backend_tests.rs,
+              # divguard_run_*), F0Builtins (beamc-core mach_verify::linear::tests),
+              # CompiledData / CompiledDataLit (f0_compiled_data.rs) and MachEv (#1742's test).
+              proofs/BeamcProofs/Sim/MachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/A64GrowMachEv.lean|proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*|proofs/BeamcProofs/Sim/MachToIsa/X86GrowSite.lean|proofs/BeamcProofs/Spec/F0Builtins.lean|proofs/BeamcProofs/Top/F0/CompiledData.lean|proofs/BeamcProofs/Top/F0/CompiledDataLit.lean|proofs/BeamcProofs/Top/MakeFunData.lean|proofs/BeamcProofs/Top/R10/CompiledData.lean|proofs/BeamcProofs/Top/R10/OrderData.lean|proofs/BeamcProofs/Top/R10/SaveSlotData.lean) exit 0 ;;
+              examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
+              # The MachEv probe is its own workflow's (machev-probe.yml); no cargo test reads it.
+              tools/machev-probe/*|.github/workflows/machev-probe.yml) ;;
+              proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "No changed path is built or run by the Rust checks. Skipping them."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest check_aarch64
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
+      # Overlap apt with toolchain setup and cache restore. Take the lock before
+      # spawning so even a fast cache miss cannot race the background shell.
+      - name: Start x86-64 binutils installation
+        id: start-binutils
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          mkdir -p "$RUNNER_TEMP/binutils"
+          rm -f "$RUNNER_TEMP/binutils/status"
+          exec 9>"$RUNNER_TEMP/binutils/lock"
+          flock 9
+          nohup setsid bash > "$RUNNER_TEMP/binutils/log" 2>&1 <<'WORK' &
+            rc=0
+            (sudo apt-get update -qq && sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends binutils-x86-64-linux-gnu) < /dev/null 9>&- || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/binutils/status"
+          WORK
+      - id: rust
+        if: steps.check-paths.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Configure rust-lld linker
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          rust_root="$(rustc --print sysroot)"
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          gcc_ld_dir="$rust_root/lib/rustlib/$rust_host/bin/gcc-ld"
+          if [ -x "$gcc_ld_dir/ld.lld" ]; then
+            target_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+            echo "$target_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+            # The programs the tests build link like `beamc` does (`link::select_linker`: LLD
+            # when `ld.lld` is on PATH). The runner image has no `ld.lld`, so those links ran
+            # GNU ld on the runtime archive, several times slower: give them this same rust-lld
+            # (`ld.lld` only, not the directory's `wasm-ld` / `ld64.lld`).
+            if ! command -v ld.lld > /dev/null; then
+              mkdir -p "$RUNNER_TEMP/ld-lld"
+              ln -s "$gcc_ld_dir/ld.lld" "$RUNNER_TEMP/ld-lld/ld.lld"
+              echo "$RUNNER_TEMP/ld-lld" >> "$GITHUB_PATH"
+            fi
+          fi
+      - name: Restore Cargo registry and build artifacts
+        if: steps.check-paths.outputs.skip != 'true'
+        id: check-cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-${{ steps.rust.outputs.cachekey }}-
+            ci-check-aarch64-v7-${{ runner.os }}-nodebug-
+      # A checkout gives every file the current time, newer than every output in the cache:
+      # without this, Cargo rebuilds every workspace crate.
+      - name: Restore the mtimes of sources unchanged since the cache
+        if: steps.check-paths.outputs.skip != 'true'
+        run: python3 scripts/ci-cargo-mtime.py restore
+      - name: Mark the restored Cargo units (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: bash scripts/ci-prune-cargo-target.sh mark
+      - name: Install cargo-nextest
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        uses: taiki-e/install-action@nextest
+      # As in `check`.
+      - uses: erlef/setup-beam@v1
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: Point the OTP 29 differential tests at it
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
+          echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
+      - name: Warm Cargo cache (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          cargo test --workspace --no-run --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings
+      # backend_tests' x86-64 object checks need binutils that read x86-64; the native AArch64
+      # objdump cannot disassemble it. Installed while clippy runs.
+      # The `cfg(target_arch = "aarch64")` code is linted only here.
+      - name: Install x86-64 binutils, and clippy
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          clippy=0
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || clippy=$?
+          dir="$RUNNER_TEMP/binutils"
+          flock "$dir/lock" true
+          binutils=$(cat "$dir/status" 2>/dev/null || echo missing)
+          echo "x86-64 binutils (exit $binutils):"
+          cat "$dir/log"
+          [[ $clippy -eq 0 && $binutils == 0 ]]
+      - name: Test
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          status=0
+          # Skip only target-independent / explicit-3-target cross-compile tests already run by `check`
+          # (same outside_check digest in ci-pr-reuse.py and tree-matched in ci-main-reuse.py).
+          # Keep common::Aarch64Runner, inflate_differential_tests, and every arm64-executed test.
+          cargo nextest run --workspace --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' \
+            -E 'not (binary_id(beamc-oracle::whole_program_fallback) | binary_id(beamc-oracle::opt_hints_corpus) | binary_id(beamc-oracle::opt_cut_sim) | binary_id(beamc-driver::object_tables_tests) | binary_id(beamc-driver::object_literals_tests) | binary_id(beamc-driver::verify_switch_tests) | (binary_id(beamc-driver::corpus_tests) & test(=otp29_core_modules_full_pipeline)))' || status=$?
+          cargo test --workspace --doc --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
+          exit "$status"
+      # `ignored` because they need an OTP installation. About a minute, on this job only.
+      - name: Network, TLS and release tests against OTP 29
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          export BEAMC_TEST_CACHE_DIR="$RUNNER_TEMP/beamc-net-tls-cas"
+          cargo nextest run --workspace --no-fail-fast --run-ignored ignored-only --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' \
+            -E '(binary_id(beamc-driver::net_tls_e2e_tests) | binary_id(beamrt::net_tests)) & test(/^otp29_/) - test(=otp29_network_benchmark)'
+      - name: Drop Cargo units this build did not use (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: |
+          bash scripts/ci-prune-cargo-target.sh prune
+          python3 scripts/ci-cargo-mtime.py save
+      - name: Save Cargo registry and build artifacts (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.check-cargo-cache.outputs.cache-primary-key }}
+
+  wasm:
+    needs: [plan]
+    if: >-
+      !cancelled() &&
+      needs.plan.outputs.skip_wasm != 'true' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    concurrency:
+      group: ci-wasm-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The browsers and their system packages come in Playwright's image, not from apt.
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
+    steps:
+      - *pr-state
+      - uses: actions/checkout@v4
+        if: steps.pr-state.outputs.skip != 'true'
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - *pr-tree
+      - name: Exact PR head tree on main
+        if: steps.same-tree-check.outputs.matches == 'true'
+        run: echo "Verified checkout tree equals PR head tree on base=main"
+      - name: Check whether the PR needs Wasm tests
+        id: wasm-paths
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          DUPLICATE: ${{ steps.pr-state.outputs.skip == 'true' || steps.same-tree-check.outputs.skip == 'true' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DUPLICATE" == true ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          # Keep both sides of a rename so a move out of source still runs the tests.
+          if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
+            echo "Could not determine changed paths. Running the Wasm checks."
+            exit 0
+          fi
+          [[ -s "$changed" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              crates/beamc-bench/*|scripts/ci-bench.py|scripts/check-aeneas-subset.sh|tests/fixtures/f0/*) ;;
+              # The one test target this job builds.
+              crates/beamc-oracle/tests/overflow_checks.rs) exit 0 ;;
+              # Integration tests and fixtures no Wasm build or gate reads (the job builds no other test
+              # target; its gates read crates/beamc-driver/tests and crates/beamrt/tests, and
+              # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
+              # and the MachEv probe.
+              crates/beamc-core/tests/*|crates/beamc-oracle/tests/*|crates/beamc-wasm-abi/tests/*|crates/*/tests.rs) ;;
+              scripts/ci-main-reuse.py|scripts/test-ci-main-reuse.py|scripts/test-ci-cargo-mtime.py|scripts/check-beamrt-ssot.sh|scripts/check-cut-switch-unset.sh|scripts/pr-conflict-dispatch.py|scripts/stage-*|scripts/orch-check.sh) ;;
+              tools/machev-probe/*|.github/workflows/machev-probe.yml|.github/workflows/linkrest-a64.yml|.github/workflows/f0-trace.yml) ;;
+              crates/*|scripts/*|examples/*|js/*|Cargo.*|.github/workflows/ci.yml) exit 0 ;;
+              proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "All changed paths are outside Wasm CI. Skipping build and tests."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.wasm-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest wasm
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.wasm-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
+      - name: Start Playwright image pull and Wasm prerequisites
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: |
+          # Share beamc's lock-free CAS across gates on this runner only (outside target/, never cached).
+          echo "BEAMC_TEST_CACHE_DIR=$RUNNER_TEMP/beamc-cas" >> "$GITHUB_ENV"
+          # Take the lock before returning to the runner. Only the supervisor keeps fd 9
+          # until it publishes the result, never the tools or their descendants.
+          cat > "$RUNNER_TEMP/wasm-start" <<'START'
+          set -eu
+          dir="$RUNNER_TEMP/wasm-$1"
+          mkdir -p "$dir"
+          rm -f "$dir/status"
+          cat > "$dir/run"
+          exec 9>"$dir/lock"
+          flock 9
+          nohup setsid bash -c '
+            dir=$1
+            rc=0
+            bash -eo pipefail "$dir/run" 9>&- < /dev/null || rc=$?
+            echo "$rc" > "$dir/status"
+          ' bash "$dir" < /dev/null > "$dir/log" 2>&1 &
+          START
+          bash "$RUNNER_TEMP/wasm-start" playwright <<'WORK'
+          docker pull --quiet "$PLAYWRIGHT_IMAGE"
+          WORK
+          bash "$RUNNER_TEMP/wasm-start" apt <<'WORK'
+          if ! clang --print-targets 2>/dev/null | grep -q wasm32 || ! command -v llvm-ar >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm
+          fi
+          WORK
+      - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        with:
+          node-version: 22
+      - name: Keep Node 22 for the JS host package
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        with:
+          node-version: 24
+      - name: Start installing JS host tools
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: |
+          bash "$RUNNER_TEMP/wasm-start" npm <<'WORK'
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
+            workerd@1.20261129.1 playwright-core@1.65.1 esbuild@0.28.2
+          WORK
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+        if: steps.wasm-paths.outputs.skip != 'true'
+        with:
+          targets: wasm32-wasip1,wasm32-unknown-unknown
+      - name: Restore Cargo registry and build artifacts
+        id: wasm-cargo-cache
+        if: steps.wasm-paths.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-wasm-v5-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-wasm-v5-${{ runner.os }}-
+      - name: Restore the mtimes of sources unchanged since the cache
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/ci-cargo-mtime.py restore
+      - name: Set up Wasm toolchain
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: |
+          # Use the LLD shipped with rustc, matching the runtime's LLVM bitcode.
+          rust_root="$(rustc --print sysroot)"
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
+      - name: Start compiler and runtime builds
+        if: steps.wasm-paths.outputs.skip != 'true'
+        env:
+          WASM_WARM_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true' && 'true' || 'false' }}
+        run: |
+          cat > "$RUNNER_TEMP/wasm-rust.sh" <<'WORK'
+          bash scripts/ci-prune-cargo-target.sh mark target wasm
+          # The compiler (release), the runtimes (runtime, per target) and the beamc-wasm check
+          # (dev, wasm32-unknown-unknown) build side by side: each profile and target has its
+          # own build directory, so no build waits on another's lock. The runtimes are the
+          # longest (each target's beamrt is one codegen unit, as released), so the other two
+          # run niced on the cores those leave idle.
+          # The compiler links with rust-lld, as in the check job (host only: the Wasm targets
+          # keep their own linker).
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          gcc_ld_dir="$(rustc --print sysroot)/lib/rustlib/$rust_host/bin/gcc-ld"
+          host_rustflags_var="CARGO_TARGET_$(printf '%s' "$rust_host" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+          incremental=(env CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$GITHUB_WORKSPACE/scripts/ci-rustc-unit-incremental.sh")
+          nice -n 10 "${incremental[@]}" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+            "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
+            cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi \
+            > "$RUNNER_TEMP/compiler-build.log" 2>&1 &
+          compiler=$!
+          nice -n 10 "${incremental[@]}" cargo check -p beamc-wasm --target wasm32-unknown-unknown \
+            > "$RUNNER_TEMP/beamc-wasm-check.log" 2>&1 &
+          wasm_check=$!
+          runtime_status=0
+          "${incremental[@]}" cargo build --profile runtime -p beamrt-static \
+            --target "$rust_host" \
+            --target wasm32-wasip1 \
+            --target wasm32-unknown-unknown || runtime_status=$?
+          echo "runtime build (exit $runtime_status):"
+          compiler_status=0
+          wait "$compiler" || compiler_status=$?
+          echo "compiler build (exit $compiler_status):"
+          cat "$RUNNER_TEMP/compiler-build.log"
+          # On the crates just built, with the same settings: only a release build shows that the
+          # compiler checks its arithmetic (`overflow-checks` in `[profile.release]`).
+          if [[ $compiler_status == 0 ]]; then
+            test_args=()
+            if [[ "${WASM_WARM_ONLY:-false}" == true ]]; then
+              test_args+=(--no-run)
+            fi
+            nice -n 10 "${incremental[@]}" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+              "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
+              cargo test --release -p beamc-oracle --test overflow_checks "${test_args[@]}" || compiler_status=$?
+          fi
+          wasm_check_status=0
+          wait "$wasm_check" || wasm_check_status=$?
+          echo "beamc-wasm check for wasm32-unknown-unknown (exit $wasm_check_status):"
+          cat "$RUNNER_TEMP/beamc-wasm-check.log"
+          [[ $runtime_status == 0 && $compiler_status == 0 && $wasm_check_status == 0 ]]
+          WORK
+          if [[ "$WASM_WARM_ONLY" == true ]]; then
+            bash -eo pipefail "$RUNNER_TEMP/wasm-rust.sh"
+          else
+            bash "$RUNNER_TEMP/wasm-start" rust < "$RUNNER_TEMP/wasm-rust.sh"
+          fi
+      - uses: oven-sh/setup-bun@v2
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        with:
+          bun-version: 1.4.4
+      - uses: erlef/setup-beam@v1
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        with:
+          otp-version: '29.1.2'
+          gleam-version: '1.19.2'
+          version-type: strict
+      - name: Build compiler and runtimes
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: |
+          failed=0
+          for name in rust apt npm playwright; do
+            dir="$RUNNER_TEMP/wasm-$name"
+            flock "$dir/lock" true || failed=1
+            status=$(cat "$dir/status") || status=missing
+            echo "$name (exit $status):"
+            cat "$dir/log" || failed=1
+            [[ $status == 0 ]] || failed=1
+          done
+          [[ $failed == 0 ]]
+          rust_host="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p target/runtime
+          ln -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a \
+            || cp -f "target/$rust_host/runtime/libbeamrt.a" target/runtime/libbeamrt.a
+          llvm_ar="$(command -v llvm-ar || true)"
+          if [[ -z "$llvm_ar" ]]; then
+            echo "::error::llvm-ar not found after Wasm toolchain setup"
+            exit 1
+          fi
+          echo "LLVM_AR=$llvm_ar" >> "$GITHUB_ENV"
+          python3 scripts/test-wasm-corpus-pool.py
+      # The gates with no timing bound, four at a time: each takes its own temporary directory
+      # (and the dist test its own free ports) and only reads target/, and prints its log when
+      # all are done. The timing gates (the JS host package's latency and end-to-end memory
+      # sampling, the crypto soft real-time gate and the single-scheduler latency gate) run
+      # alone after them.
+      - name: Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        env:
+          CARGO_PROFILE_RELEASE_LTO: off
+        run: |
+          logs="$RUNNER_TEMP/wasm-gates"
+          mkdir -p "$logs"
+          tools="$RUNNER_TEMP/js-tools"
+          esbuild="$tools/node_modules/.bin/esbuild"
+          runner="docker run --rm --init --ipc=host -e ESBUILD=$esbuild -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
+          names=()
+          gate() {
+            local name=$1; shift
+            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
+            names+=("$name")
+            # Wall, user and system seconds of the gate and everything it ran.
+            ( TIMEFORMAT='%0R %1U %1S'; status=0
+              { time "$@" > "$logs/$name.log" 2>&1; } 2> "$logs/$name.time" || status=$?
+              echo "$status" > "$logs/$name.status" ) &
+          }
+          # Longest first (by their times on the 4-core runner) so the cores stay saturated
+          # without a serial tail.
+          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
+          gate js-host-shared python3 scripts/test-beamc-wasm-js.py --no-build --phase shared \
+            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" --jobs 3 \
+            --node node --node "$NODE22" --browser-runner "$runner" \
+            --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
+            --browser chromium="$tools/node_modules/playwright-core" \
+            --browser webkit="$tools/node_modules/playwright-core" \
+            --browser firefox="$tools/node_modules/playwright-core" \
+            --require node22,node24,bun,workerd,chromium,webkit,firefox
+          gate corpus-b python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier \
+            --case '*inline_bif*' --case '*bs_web*' --case 'clbg_binarytrees'
+          gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
+          gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
+          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
+          gate sockets python3 scripts/test-beamc-wasm-sockets.py --no-build
+          gate scopes python3 scripts/test-beamc-wasm-scopes.py --no-build
+          gate on-load python3 scripts/test-beamc-on-load.py --no-build
+          gate crypto python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam \
+            --defer-soft-rt "$RUNNER_TEMP/crypto-soft-rt"
+          gate dist-kill python3 scripts/test-beamc-dist-kill.py --no-build
+          gate on-load-nif-window python3 scripts/test-beamc-on-load-nif-window.py --no-build
+          gate bif-errors python3 scripts/test-beamc-bif-errors.py --no-build
+          gate out-of-memory python3 scripts/test-beamc-out-of-memory.py --no-build
+          gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
+          wait
+          failed=()
+          cpu_total=0
+          for name in "${names[@]}"; do
+            status=$(cat "$logs/$name.status" 2>/dev/null || echo missing)
+            read -r secs user sys < "$logs/$name.time" 2>/dev/null || secs="?" user=0 sys=0
+            cpu=$(awk -v u="$user" -v s="$sys" 'BEGIN { printf "%.0f", u + s }')
+            cpu_total=$((cpu_total + cpu))
+            echo "::group::$name (exit $status, ${secs}s, ${cpu}s CPU)"
+            cat "$logs/$name.log"
+            echo "::endgroup::"
+            [[ $status == 0 ]] || failed+=("$name")
+          done
+          echo "gates: ${cpu_total}s CPU over $(nproc) cores ($(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1))"
+          if (( ${#failed[@]} )); then
+            echo "::error::failed: ${failed[*]}"
+            exit 1
+          fi
+      - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox, and over HTTP
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: |
+          tools="$RUNNER_TEMP/js-tools"
+          esbuild="$tools/node_modules/.bin/esbuild"
+          runner="docker run --rm --init --ipc=host -e ESBUILD=$esbuild -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
+          python3 scripts/test-beamc-wasm-js.py --no-build --phase timing \
+            --guest-wasm "$RUNNER_TEMP/js-host-suite.wasm" --esbuild "$esbuild" \
+            --node node --node "$NODE22" --browser-runner "$runner" \
+            --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
+            --browser chromium="$tools/node_modules/playwright-core" \
+            --browser webkit="$tools/node_modules/playwright-core" \
+            --browser firefox="$tools/node_modules/playwright-core" \
+            --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
+      - name: Wasm crypto subset gate
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        run: |
+          inputs="$RUNNER_TEMP/crypto-soft-rt"
+          timeout 300 node --no-warnings crates/beamrt/tests/wasm/crypto_host.mjs \
+            "$inputs/abi.mjs" soft-rt "$inputs/reactor.wasm" "$inputs/soft_rt.out"
+      - name: Single-scheduler latency and frozen-clock gate
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
+        env:
+          CARGO_PROFILE_RELEASE_LTO: off
+        run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
+      - name: Record the source mtimes of this build (main)
+        if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci-prune-cargo-target.sh prune target wasm
+          python3 scripts/ci-cargo-mtime.py save
+      - name: Save Cargo registry and build artifacts (main)
+        if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.wasm-cargo-cache.outputs.cache-primary-key }}

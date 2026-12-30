@@ -1,0 +1,7 @@
+# Entry programs of the headline's `programs` unit (programs.py). One per line:
+# name <TAB> entry <TAB> sources (space-separated, under programs/) <TAB> otp (yes: link the OTP
+# lib beams and boot from start.boot, for an init:boot/1 entry) <TAB> what it shows
+ok0	ok0:main/0	ok0.erl	no	the certified build compiles and runs a program at all
+tail0	tail0:main/0	tail0.erl	no	a pure function (clause match, integer arithmetic, self tail call)
+hello	hello:main/0	hello.erl	no	output through erlang:display/1
+hello_boot	init:boot/1	hello.erl	yes	OTP boot (init:boot/1, start.boot) running hello:main/0

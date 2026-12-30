@@ -1,0 +1,7 @@
+[{ok,0},{ok,8},{error,system_limit},{error,system_limit},{error,badarg},{error,badarg},{error,badarg},{error,badarg}]
+[{error,system_limit},{error,system_limit},{error,badarg},{error,badarg},{ok,16},{error,badarg}]
+[{error,system_limit},{error,system_limit},{error,badarg},{ok,16},{error,badarg}]
+[{error,system_limit},{error,system_limit},{error,system_limit},{error,system_limit},{error,system_limit}]
+[{ok,2},{ok,0},{ok,1},{ok,1},{ok,2},{ok,0},{ok,2},{error,badarg}]
+[{0.0,0},nomatch,nomatch,nomatch,{0.0,8},nomatch,nomatch,nomatch,{0.0,64},nomatch,{1.9921875,48},{1.5,0}]
+[{0.0,0},{0.0,8}]

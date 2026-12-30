@@ -1,0 +1,41 @@
+[package]
+name = "beamrt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# `libbeamrt.a`, the archive programs link, comes from `crates/beamrt-static`, which adds the
+# runtime's global allocator (`fatal::FailStop`).
+crate-type = ["rlib"]
+
+[features]
+# Opt in for embedders that need the complete registry without a program descriptor.
+all-bif-families = []
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }
+beamc-wasm-abi = { path = "../beamc-wasm-abi" }
+# Pure-Rust regular expressions for `re` (no PCRE / C library on any target).
+# `meta` with the engines and literal optimizations `regex`'s `perf` feature selects.
+regex-automata = { version = "0.4", default-features = false, features = [
+    "std", "syntax", "meta", "nfa-thompson", "nfa-pikevm", "nfa-backtrack", "hybrid",
+    "dfa-onepass", "perf-inline", "perf-literal", "unicode",
+] }
+regex-syntax = { version = "0.8", default-features = false }
+fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf", "unicode"] }
+# Substring search for `binary:split/match/matches/replace` (already in the tree via `regex-automata`).
+memchr = "2"
+# `compress`: the raw block functions behind the Wasm `crypto` subset's binary hash states.
+sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
+unicode-normalization = "0.1"
+# ML-DSA-87 of the Wasm `crypto` subset.
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-87"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libc = "0.2"
+zlib-rs = { version = "=0.6.9", features = ["__internal-api"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The reactor has only the Rust allocator, including for zlib stream state.
+zlib-rs = { version = "=0.6.9", default-features = false, features = ["__internal-api", "std"] }

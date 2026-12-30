@@ -1,0 +1,6 @@
+{application, beamc_scope,
+ [{description, "Runs modules in execution scopes: with a memory limit, cut off from the program, stopped at once (needs beamc)"},
+  {vsn, "1.0.0"},
+  {modules, []},
+  {registered, []},
+  {applications, [kernel, stdlib]}]}.
