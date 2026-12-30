@@ -3754,7 +3754,11 @@ impl Walk for CopyLimit {
     }
 }
 
+#[inline]
 pub(crate) fn copy_words_bounded(term: Eterm, most: usize) -> Option<usize> {
+    if term.is_immed() {
+        return Some(0);
+    }
     let words = size_from::<true>(term, 0, &LiteralSnapshot::capture(), most);
     (words < REFUSED).then_some(words)
 }
@@ -4594,6 +4598,16 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
     copy_sized_term_with(t, a, size, &lits)
 }
 
+/// [`copy_sized_term`] for what is a tuple most often, and not a large one.
+#[inline]
+pub(crate) fn copy_sized_tuple<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
+    // It is all there is to copy if no more was counted.
+    if t.is_tuple() && size == 1 + t.arity() {
+        return make_tuple(a, t.tuple_elems());
+    }
+    copy_sized_term(t, a, size)
+}
+
 /// Identifies the term fields in one complete copied object.
 #[inline(always)]
 unsafe fn copied_object_slots(object: *mut u64) -> (*mut u64, *mut u64, usize) {
@@ -4769,6 +4783,19 @@ impl OwnedTerm {
         }
         let (term, frag) = copy_sized_for_plan::<true>(t, words, &LiteralSnapshot::capture()).unwrap();
         Self { term, frag }
+    }
+
+    /// Writes what goes around the term, which stays where it is. It goes into the same fragment only
+    /// while that is small: whatever does not fit into it takes a chunk twice as large.
+    pub(crate) fn wrap(mut self, around: impl FnOnce(&mut HeapFrag, Eterm) -> Eterm) -> Self {
+        // SAFETY: a nonempty fragment owns its chunks.
+        if unsafe { self.frag.tail.as_ref() }.is_none_or(|tail| tail.alloc_words as usize <= FRAG_POOL_MAX_WORDS / 2) {
+            self.term = around(&mut self.frag, self.term);
+            return self;
+        }
+        let mut whole = Self::build(|frag| around(frag, self.term));
+        whole.frag.absorb(self.frag);
+        whole
     }
 
     /// Builds a term in a fresh fragment.

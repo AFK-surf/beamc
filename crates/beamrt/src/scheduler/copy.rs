@@ -6,8 +6,8 @@ use heap::copy::{CopyStep, TermCopy};
 
 /// Bound independently of the remaining reductions: a stop can arrive at any
 /// instruction inside a slice. Count visits and written words in the same unit.
-const COPY_WORK: usize = 32 * 1024;
-const COPY_WORK_PER_RED: usize = 16;
+pub(super) const COPY_WORK: usize = 32 * 1024;
+pub(super) const COPY_WORK_PER_RED: usize = 16;
 pub(crate) const COPY_BYTES_PER_WORK: usize = 64;
 
 pub(crate) fn copy_budget(p: &Process) -> usize {
@@ -38,6 +38,14 @@ impl Process {
         if !frag.is_empty() {
             self.copy_cleanup.push(heap::FragmentCleanup::new(frag));
             self.pending_work |= WORK_COPY_CLEANUP;
+        }
+    }
+
+    /// [`Self::discard_copy`] for what is mostly small, which is given back at once.
+    #[inline]
+    pub(crate) fn drop_copy(&mut self, frag: HeapFrag) {
+        if !frag.small_drop() {
+            self.discard_copy(frag);
         }
     }
 

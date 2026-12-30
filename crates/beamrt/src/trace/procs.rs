@@ -232,25 +232,27 @@ pub(crate) fn send(p: &Process, msg: Eterm, to: Eterm, exists: bool) {
 }
 
 /// Publishes a trace event whose large field was prepared in bounded slices.
-fn emit_copied(
+fn emit_copied<const N: usize>(
     scope: crate::scope::ScopeRef,
     trace: &TraceState,
     pid: Eterm,
     flag: u32,
     tag: &str,
     payload: OwnedTerm,
-    fields: impl FnOnce(&mut HeapFrag, Eterm) -> [Eterm; 2],
+    fields: impl FnOnce(&mut HeapFrag, Eterm) -> [Eterm; N],
 ) -> Option<HeapFrag> {
     let flags = trace.flags();
     let Some(tracer) = trace.tracer().filter(|tracer| flags & flag != 0 && tracer.is_local_pid()) else {
         return Some(payload.frag);
     };
     let mut message = OwnedTerm::build(|frag| {
-        let [first, second] = fields(frag, payload.term);
+        let fields = fields(frag, payload.term);
         let ts = timestamp(frag, flags & TIMESTAMPS);
         let kind = if ts.is_some() { "trace_ts" } else { "trace" };
-        let items = [crate::atom::atom(kind), pid, crate::atom::atom(tag), first, second, ts.unwrap_or(Eterm::NIL)];
-        heap::make_tuple(frag, &items[..5 + usize::from(ts.is_some())])
+        let mut items = vec![crate::atom::atom(kind), pid, crate::atom::atom(tag)];
+        items.extend(fields);
+        items.extend(ts);
+        heap::make_tuple(frag, &items)
     });
     message.frag.absorb(payload.frag);
     if let Err(crate::mailbox::Signal::Msg(message)) = scheduler::deliver_to_pid(
@@ -267,6 +269,13 @@ pub(crate) fn send_copied(p: &mut Process, payload: OwnedTerm, to: Eterm, exists
     if let Some(frag) = emit_copied(p.scope, &p.shared().trace, p.pid(), SEND, tag, payload,
         |frag, term| [term, heap::copy_term(to, frag)],
     ) {
+        p.discard_copy(frag);
+    }
+}
+
+/// The event `exit` with a reason that was copied for it.
+pub(crate) fn exited_copied(p: &mut Process, reason: OwnedTerm) {
+    if let Some(frag) = emit_copied(p.scope, &p.shared().trace, p.pid(), PROCS, "exit", reason, |_, term| [term]) {
         p.discard_copy(frag);
     }
 }

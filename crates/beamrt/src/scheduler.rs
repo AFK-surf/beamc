@@ -19,6 +19,9 @@ use copy::CopyFirst;
 pub(crate) use copy::{charge_copy, charge_short_copy, copy_budget, resume_send, send_compiled, send_with_options, CopyProgress, SendOptions, COPY_BYTES_PER_WORK};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use copy::send_fresh;
+mod exit_copy;
+use exit_copy::{ExitCopy, LongReason, Told, SHORT_COPY};
+pub(crate) use exit_copy::resume_exit;
 
 use crate::account::{self, allocations::make_lock};
 use crate::asm_ctx::{self, BLOCK};
@@ -2852,8 +2855,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     send_late_downs(p);
     match p.yield_reason {
         Y_EXIT => {
-            let r = exit_reason_at_exit(p);
-            finalize(pr, r);
+            let (reason, long) = exit_reason_at_exit(p);
+            finalize_with(pr, reason, long);
         }
         Y_WAIT => {
             if p.hibernating {
@@ -4293,32 +4296,47 @@ pub(crate) fn send_port_closed(port: Eterm, to: Eterm) {
     deliver_exit(port, to, Eterm::NORMAL, ExitKind::PortClosed);
 }
 
+/// The signal of `exit/2,3`; whether it is one that can be sent. Gives up its turn when the reason
+/// takes more than one to copy ([`resume_exit`]).
 pub(crate) fn send_exit_signal(
-    from: Eterm,
+    p: &mut Process,
     to: Eterm,
     reason: Eterm,
     priority: bool,
     legacy: bool,
-) -> bool {
-    if to.is_local_ref() && to.word(1) != 0 {
-        deliver_exit(
-            from,
-            Eterm::from_pid(to.word(1)),
-            reason,
-            ExitKind::Alias {
-                id: to.word(0),
-                priority,
-            },
-        )
+) -> Result<bool, crate::bif::Exc> {
+    let from = p.pid();
+    let (to, kind) = if to.is_local_ref() && to.word(1) != 0 {
+        (Eterm::from_pid(to.word(1)), ExitKind::Alias { id: to.word(0), priority })
     } else {
-        deliver_exit(
-            from,
-            to,
-            reason,
-            ExitKind::Direct {
-                kill_self_on_normal: legacy && from == to,
-            },
-        )
+        (to, ExitKind::Direct { kill_self_on_normal: legacy && from == to })
+    };
+    if !to.is_local_pid() {
+        return Ok(deliver_exit(from, to, reason, kind));
+    }
+    if reason.is_immed() {
+        return Ok(match lookup(to.pid_id()) {
+            Some(cell) => {
+                push_exit(&cell, from, OwnedTerm::immediate(reason), kind);
+                true
+            }
+            None => !p.scope.is_foreign(to.pid_id()),
+        });
+    }
+    exit_copy::send(p, to, reason, kind)
+}
+
+#[inline]
+fn push_exit(to: &ProcRef, from: Eterm, reason: OwnedTerm, kind: ExitKind) {
+    let priority = matches!(
+        kind,
+        ExitKind::Link | ExitKind::PortClosed | ExitKind::Alias { priority: true, .. }
+    );
+    let kills = reason.term == Eterm::KILL && matches!(kind, ExitKind::Direct { .. });
+    push_signal(to, Signal::Exit { from, reason, kind }, priority);
+    // After the signal, so whoever sees this finds it.
+    if kills {
+        to.sh.killed.store(true, Ordering::SeqCst);
     }
 }
 
@@ -4326,21 +4344,7 @@ pub(crate) fn send_exit_signal(
 fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) -> bool {
     if to.is_local_pid() {
         if let Some(c) = lookup(to.pid_id()) {
-            let priority = matches!(
-                kind,
-                ExitKind::Link | ExitKind::PortClosed | ExitKind::Alias { priority: true, .. }
-            );
-            let kills = reason == Eterm::KILL && matches!(kind, ExitKind::Direct { .. });
-            let signal = Signal::Exit {
-                from,
-                reason: OwnedTerm::copy_of(reason),
-                kind,
-            };
-            push_signal(&c, signal, priority);
-            // After the signal, so whoever sees this finds it.
-            if kills {
-                c.sh.killed.store(true, Ordering::SeqCst);
-            }
+            push_exit(&c, from, OwnedTerm::copy_of(reason), kind);
         } else {
             return !scope::current().is_foreign(to.pid_id());
         }
@@ -4399,11 +4403,13 @@ fn failed_remote_link(p: &mut Process, remote: Eterm, reason: Eterm) {
     p.shared().inbound.push(Signal::Remote(Box::new(signal)));
 }
 
-fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
-    OwnedTerm::build(|f| {
+fn exit_msg(p: &mut Process, from: Eterm, reason: OwnedTerm) -> OwnedTerm {
+    if from.is_immed() && reason.term.is_immed() && p.has_room_for_message(4) {
+        return OwnedTerm::on_receiver_heap(heap::make_tuple(p, &[crate::atom!("EXIT"), from, reason.term]));
+    }
+    reason.wrap(|f, reason| {
         let from = heap::copy_term(from, f);
-        let r = heap::copy_term(reason, f);
-        heap::make_tuple(f, &[crate::atom!("EXIT"), from, r])
+        heap::make_tuple(f, &[crate::atom!("EXIT"), from, reason])
     })
 }
 
@@ -4434,21 +4440,26 @@ pub(crate) fn send_monitor_down(watcher: Eterm, ref_id: u64, reason: Eterm, prio
 }
 
 fn down_msg(
+    p: &mut Process,
     ref_id: u64,
-    watcher: u64,
     target: Eterm,
     name: Option<u32>,
     tag: Eterm,
-    reason: Eterm,
+    reason: OwnedTerm,
 ) -> OwnedTerm {
-    OwnedTerm::build(|f| {
-        let r = heap::copy_term(reason, f);
+    let watcher = p.id;
+    let kind = if target.is_port() {
+        crate::atom!("port")
+    } else {
+        crate::atom!("process")
+    };
+    // A reference and the tuple; the tag, which is on this heap already, is used as it is.
+    if name.is_none() && target.is_immed() && reason.term.is_immed() && p.has_room_for_message(3 + 6) {
+        let mref = heap::make_ref(p, ref_id, watcher);
+        return OwnedTerm::on_receiver_heap(heap::make_tuple(p, &[tag, mref, kind, target, reason.term]));
+    }
+    reason.wrap(|f, r| {
         let mref = heap::make_ref(f, ref_id, watcher);
-        let kind = if target.is_port() {
-            crate::atom!("port")
-        } else {
-            crate::atom!("process")
-        };
         let tag = heap::copy_term(tag, f);
         let object = match name {
             Some(name) => heap::make_tuple(f, &[Eterm::from_atom(name), crate::term::local_node()]),
@@ -4482,7 +4493,8 @@ fn fetch_signals_of_killed(p: &mut Process) {
                 p.discard_copy(msg.frag)
             }
             Signal::MsgBatch { frag, .. } => p.discard_copy(frag),
-            Signal::InlineMsg(_) | Signal::MonitorDown { .. } => {}
+            Signal::InlineMsg(_) => {}
+            Signal::MonitorDown { reason, .. } => p.drop_copy(reason.frag),
             _ => rest.push(signal),
         })
     };
@@ -4528,6 +4540,8 @@ unsafe fn handle_signals(p: &mut Process, queue: *const crate::mailbox::SignalQu
 fn kill_with(p: &mut Process, reason: OwnedTerm) {
     if p.pending_exit.is_none() {
         p.pending_exit = crate::process::PendingExit::Some(reason);
+    } else {
+        p.drop_copy(reason.frag);
     }
 }
 
@@ -4548,8 +4562,10 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Msg(msg) | Signal::AliasMsg { msg, .. } | Signal::PrioMsg { msg, .. }
         | Signal::Foreign { msg, .. } if p.pending_exit.is_some() => p.discard_copy(msg.frag),
         Signal::MsgBatch { frag, .. } if p.pending_exit.is_some() => p.discard_copy(frag),
-        Signal::InlineMsg(_) | Signal::MonitorDown { .. } | Signal::Exit { .. }
-            if p.pending_exit.is_some() => {}
+        Signal::InlineMsg(_) if p.pending_exit.is_some() => {}
+        Signal::MonitorDown { reason, .. } | Signal::Exit { reason, .. } if p.pending_exit.is_some() => {
+            p.drop_copy(reason.frag);
+        }
         Signal::Msg(mut m) => {
             if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
                 if let Some(root) = m.frag.try_relocate_into_young(m.term, p) {
@@ -4559,12 +4575,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
             p.enqueue_msg(m, false);
         }
         Signal::InlineMsg(msg) => {
-            let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
             let words = msg.words();
-            let owned = if p.mbox.data() == MessageQueueData::OnHeap
-                && p.max_heap.size() == 0
-                && words * size_of::<u64>() <= avail
-            {
+            let owned = if p.has_room_for_message(words) {
                 OwnedTerm::on_receiver_heap(msg.materialize(p))
             } else {
                 OwnedTerm::build_with_capacity(words, |frag| msg.materialize(frag))
@@ -4633,7 +4645,12 @@ fn handle_signal(p: &mut Process, s: Signal) {
             p.shared().inbound.push(Signal::Remote(signal));
         }
         Signal::Remote(signal)
-            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Exit { .. }) => {}
+            if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Exit { .. }) =>
+        {
+            if let RemoteSignal::Exit { reason, .. } = *signal {
+                p.drop_copy(reason.frag);
+            }
+        }
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -4668,8 +4685,10 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 ..
             }) = remove_monitor(p, ref_id)
             {
-                let msg = down_msg(ref_id, p.id, target, registered_name, tag, reason.term);
+                let msg = down_msg(p, ref_id, target, registered_name, tag, reason);
                 p.enqueue_msg(msg, priority);
+            } else {
+                p.drop_copy(reason.frag);
             }
         }
         Signal::Demonitor { ref_id, .. } => p
@@ -4776,7 +4795,7 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
                 p.ports.retain(|&id| id != from.port_id());
             }
             let Some(link) = p.remove_link(from) else {
-                return;
+                return p.drop_copy(reason.frag);
             };
             (true, link.priority, false)
         }
@@ -4786,7 +4805,7 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
         ExitKind::Alias { id, priority } => {
             let Some(&(_, alias_priority)) = p.aliases.iter().find(|alias| alias.0 == id)
             else {
-                return;
+                return p.drop_copy(reason.frag);
             };
             (false, priority && alias_priority, false)
         }
@@ -4801,7 +4820,8 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
             && r == Eterm::NORMAL
             && crate::exports::is_first_process(p))
     {
-        p.enqueue_msg(exit_msg(from, r), priority);
+        let msg = exit_msg(p, from, reason);
+        p.enqueue_msg(msg, priority);
     } else if r != Eterm::NORMAL || kill_self_on_normal {
         kill_with(p, reason);
     }
@@ -5387,6 +5407,8 @@ fn leave_process_stack(p: &mut Process) -> ! {
 
 const EXIT_WORK_PER_SLICE: usize = 256;
 const EXIT_REDS_PER_WORK: u64 = 16;
+/// What is given of the reason of a process that is gone in the turn in which it goes, at least.
+const REST_WORK: usize = 16;
 /// Memory given back to the system for one work, 4 us of a turn: 1 MiB, which takes Linux up to
 /// 0.2 ms, is what an island's process may do in a turn.
 pub(crate) const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
@@ -5394,12 +5416,15 @@ pub(crate) const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
 /// Releases everything a process owns and notifies links/monitors. Runs on a scheduler
 /// thread after the process switched out for the last time (or was killed while queued).
 pub(crate) struct ExitState {
+    /// Its term may be in the heap of the process, for as long as `long` is still to copy it.
     pub(crate) reason: OwnedTerm,
+    long: Option<Box<LongReason>>,
     table: Option<crate::ets::TableDrain>,
     insertion: Option<Box<crate::ets::Batch>>,
     update: Option<Box<crate::bif_ext::ElementUpdate>>,
     asked: Option<crate::process_request::Left>,
     send_copy: Option<Box<copy::SendCopy>>,
+    exit_copy: Option<Box<ExitCopy>>,
     spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
     #[cfg(not(target_os = "wasi"))]
@@ -5412,35 +5437,46 @@ pub(crate) struct ExitState {
     block: Option<heap::Block>,
     signals: Option<crate::mailbox::SignalCleanup>,
     cleanup: bool,
+    /// What is left of the reason of a process that is gone.
+    rest: Option<heap::FragmentCleanup>,
 }
 
 /// The reason a process that switched out with `Y_EXIT` exits with: an explicit exit reason, else
 /// a pending exit signal, else, for a compiled entry that returned `THE_NON_VALUE` with a recorded
 /// class, the uncaught exception; else `normal`. In particular a compiled entry that returned
 /// `THE_NON_VALUE` with class `EXC_NONE` exits `normal` (`MachEv.Ends.nonValueNormal`).
-fn exit_reason_at_exit(p: &mut Process) -> OwnedTerm {
+fn exit_reason_at_exit(p: &mut Process) -> (OwnedTerm, Option<Box<LongReason>>) {
     // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
     let compiled = matches!(p.entry, Entry::Compiled(_));
     #[cfg(target_arch = "wasm32")]
     let compiled = compiled || matches!(p.entry, Entry::Boot(_));
     let uncaught =
         compiled && p.ret_val == abi::TERM_THE_NON_VALUE && p.ctx.exc_class != abi::EXC_NONE;
-    p.exit_reason
-        .take()
-        .or_else(|| p.pending_exit.take())
-        .or_else(|| {
-            uncaught.then(|| {
-                let reason = crate::exports::uncaught_exit_reason(p);
-                if p.ctx.exc_class != abi::EXC_EXIT {
-                    crate::system_logger::process_error(p, reason.term);
-                }
-                reason
-            })
-        })
-        .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL))
+    if let Some(reason) = p.exit_reason.take().or_else(|| p.pending_exit.take()) {
+        let long = LongReason::of(&reason);
+        return (reason, long);
+    }
+    if !uncaught {
+        return (OwnedTerm::immediate(Eterm::NORMAL), None);
+    }
+    let (reason, copied) = crate::exports::uncaught_exit_reason(p, SHORT_COPY);
+    let report = p.ctx.exc_class != abi::EXC_EXIT;
+    if !copied {
+        return (reason, Some(LongReason::uncaught(report)));
+    }
+    if report {
+        crate::system_logger::process_error(p, reason.term);
+    }
+    (reason, None)
 }
 
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
+    let long = LongReason::of(&reason);
+    finalize_with(pr, reason, long);
+}
+
+/// `long` if the reason is, or is still in the heap of the process.
+fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason>>) {
     let p = unsafe { pr.proc_mut() };
     #[cfg(all(test, not(target_arch = "wasm32")))]
     crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Ended);
@@ -5454,7 +5490,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
-    crate::trace::procs::procs(&pr.sh, me, "exit", reason.term);
+    match &mut long {
+        None => crate::trace::procs::procs(&pr.sh, me, "exit", reason.term),
+        Some(long) => long.trace(),
+    }
     // A registration in flight sets `named` before its last look at `alive` (`register_name`):
     // after the store of `alive` above, a process that may have a name reads it under the name
     // lock, so a registration that saw it alive has already inserted (and is removed here).
@@ -5475,16 +5514,19 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     crate::ets::forget_super_user(me.0);
     let asked = if p.trap.is_some() { crate::process_request::leave_question(p) } else { None };
     let send_copy = p.take_exit_trap(crate::bif::BIF_SEND_COPY);
+    let exit_copy = p.take_exit_trap(crate::bif::BIF_EXIT_COPY);
     let spawn_copy = p.take_exit_trap(crate::bif::BIF_SPAWN_COPY);
     let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
         .map(|drain| drain.store);
     p.exit_state = Some(Box::new(ExitState {
         reason,
+        long,
         table,
         insertion: p.take_exit_trap(crate::bif::BIF_ETS_INSERT),
         update: p.take_exit_trap(crate::bif::BIF_ETS_UPDATE),
         asked,
         send_copy,
+        exit_copy,
         spawn_copy,
         ets_done: false,
         #[cfg(not(target_os = "wasi"))]
@@ -5496,6 +5538,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         block: None,
         signals: None,
         cleanup: false,
+        rest: None,
     }));
     // Keep the registry entry pinned for literal-slab reclamation until the
     // last notification, while live process lookups already exclude it.
@@ -5509,13 +5552,22 @@ fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
         .exit_state
         .take()
         .expect("exiting process has a continuation");
-    if state.step(&pr.sh, p, &mut budget) {
-        finish_exit(pr, state.reason);
-    } else {
+    let mut done = false;
+    if state.rest.is_none() && state.step(&pr.sh, p, &mut budget) {
+        let reason = core::mem::replace(&mut state.reason, OwnedTerm::immediate(Eterm::NORMAL));
+        state.rest = finish_exit(&pr, reason).map(heap::FragmentCleanup::new);
+        done = state.rest.is_none();
+        // What is small goes with the process, whatever is left of the turn.
+        budget = budget.max(REST_WORK);
+    }
+    if let Some(rest) = &mut state.rest {
+        done = rest.run(&mut budget, EXIT_BYTES_PER_WORK);
+    }
+    if !done {
         p.exit_state = Some(state);
         enqueue(pr);
     }
-    initial - budget
+    initial.saturating_sub(budget)
 }
 
 /// Charges memory given back to the system, except for the one work each step costs anyway.
@@ -5537,6 +5589,12 @@ impl ExitState {
             }
             self.send_copy = None;
         }
+        if let Some(copy) = &mut self.exit_copy {
+            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.exit_copy = None;
+        }
         if let Some(copy) = &mut self.spawn_copy {
             if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
                 return false;
@@ -5544,6 +5602,9 @@ impl ExitState {
             self.spawn_copy = None;
         }
         if !p.copy_cleanup.is_empty() && !p.drain_copy_cleanup(budget) {
+            return false;
+        }
+        if self.long.is_some() && !self.prepare_reason(p, budget) {
             return false;
         }
         let me = p.pid();
@@ -5602,9 +5663,19 @@ impl ExitState {
             }
         }
         while *budget != 0 && self.link < p.links.len() {
-            send_exit(me, p.links[self.link].peer, reason, true);
+            let peer = p.links[self.link].peer;
+            if let Some(long) = self.long.as_mut().filter(|_| peer.is_local_pid()) {
+                let told = long.tell(peer.pid_id(), reason, budget, |to, reason| {
+                    push_exit(to, me, reason, ExitKind::Link);
+                });
+                if matches!(told, Told::Later) {
+                    return false;
+                }
+            } else {
+                send_exit(me, peer, reason, true);
+            }
             self.link += 1;
-            *budget -= 1;
+            *budget = budget.saturating_sub(1);
         }
         while *budget != 0 && self.monitor < p.monitors.len() {
             match p.monitors[self.monitor] {
@@ -5613,7 +5684,16 @@ impl ExitState {
                     watcher,
                     priority,
                 } => {
-                    if watcher.is_local_pid() {
+                    if let Some(long) = self.long.as_mut().filter(|_| watcher.is_local_pid()) {
+                        let told = long.tell(watcher.pid_id(), reason, budget, |to, reason| {
+                            push_signal(to, Signal::MonitorDown { ref_id, reason }, priority);
+                        });
+                        match told {
+                            Told::Yes => {}
+                            Told::Nobody => scope::down(watcher, ref_id, reason, priority),
+                            Told::Later => return false,
+                        }
+                    } else if watcher.is_local_pid() {
                         send_monitor_down(watcher, ref_id, reason, priority);
                     }
                 }
@@ -5632,7 +5712,7 @@ impl ExitState {
                 }
             }
             self.monitor += 1;
-            *budget -= 1;
+            *budget = budget.saturating_sub(1);
         }
         while *budget != 0 {
             if let Some((target, _)) = p.suspensions.pop() {
@@ -5654,6 +5734,7 @@ impl ExitState {
                     Signal::Msg(msg) | Signal::AliasMsg { msg, .. } | Signal::PrioMsg { msg, .. }
                     | Signal::Foreign { msg, .. } => p.discard_copy(msg.frag),
                     Signal::MsgBatch { frag, .. } => p.discard_copy(frag),
+                    Signal::Exit { reason, .. } | Signal::MonitorDown { reason, .. } => p.drop_copy(reason.frag),
                     signal => answer_dead_signal(p.id, signal, Some(reason)),
                 }) {
                     self.signals = None;
@@ -5743,7 +5824,8 @@ impl ExitState {
     }
 }
 
-fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
+/// Takes the process out of its scope. What is returned of the reason is more than is given back at once.
+fn finish_exit(pr: &ProcRef, reason: OwnedTerm) -> Option<HeapFrag> {
     let p = unsafe { pr.proc_mut() };
     let (me, r) = (p.pid(), reason.term);
     p.scope
@@ -5790,7 +5872,9 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
         .remove(&p.id)
     {
         let _ = tx.send(reason);
+        return None;
     }
+    (!reason.frag.small_drop()).then_some(reason.frag)
 }
 
 type ExitWaiters = Mutex<crate::pad::FastIdMap<u64, std::sync::mpsc::Sender<OwnedTerm>>>;
@@ -6198,12 +6282,12 @@ mod tests {
         p.ret_val = abi::TERM_THE_NON_VALUE;
         p.ctx.exc_class = abi::EXC_NONE;
         assert!(p.exit_reason.is_none() && p.pending_exit.is_none());
-        let reason = exit_reason_at_exit(&mut p);
+        let (reason, _) = exit_reason_at_exit(&mut p);
         assert_eq!(reason.term, Eterm::NORMAL);
         // The same state with a recorded class exits with the exception, not `normal`.
         p.ctx.exc_class = abi::EXC_EXIT;
         p.ctx.exc_reason = Eterm::KILL.0;
-        let reason = exit_reason_at_exit(&mut p);
+        let (reason, _) = exit_reason_at_exit(&mut p);
         assert_ne!(reason.term, Eterm::NORMAL);
         assert_eq!(reason.term, Eterm::KILL);
         asm_ctx::free_stack(p.stack.take().expect("test stack"));
@@ -6231,7 +6315,7 @@ mod tests {
                 None => crate::process::PendingExit::None,
             };
             p.exit_reason = set.map(OwnedTerm::immediate);
-            exit_reason_at_exit(&mut p)
+            exit_reason_at_exit(&mut p).0
         };
         let (value, none) = (Eterm::small(5).0, abi::TERM_THE_NON_VALUE);
         for class in [abi::EXC_NONE, abi::EXC_ERROR, abi::EXC_EXIT, abi::EXC_THROW] {

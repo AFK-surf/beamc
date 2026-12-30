@@ -1242,6 +1242,7 @@ const BIF_ROOM: usize = 83;
 const BIF_DISPLAY: usize = 88;
 pub(crate) const BIF_TERM_TEXT: usize = 89;
 const BIF_ETS_BYTES: usize = 90;
+pub(crate) const BIF_EXIT_COPY: usize = 84;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1265,6 +1266,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE,
     BIF_ENTRIES, BIF_KEYS, BIF_ROOM, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
+    BIF_EXIT_COPY,
 ];
 
 struct SuspendTrap {
@@ -3241,7 +3243,9 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 fn optional_priority(p: &mut Process, args: &[Eterm], index: usize) -> Result<bool, Exc> {
-    let options = args.get(index).copied().unwrap_or(Eterm::NIL);
+    let Some(&options) = args.get(index) else {
+        return Ok(false);
+    };
     let [priority] = option_flags(p, options, [crate::atom!("priority")])?;
     Ok(priority)
 }
@@ -3336,9 +3340,14 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     if !target.is_pid() && !target.is_local_port() && !target.is_ref() {
         return Err(Exc::badarg());
     }
-    let priority = optional_priority(p, args, 2)?;
-    if !scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy) {
-        return Err(Exc::badarg());
+    // An immediate reason never takes a second turn.
+    if let Some(sent) = if reason.is_immed() { None } else { scheduler::resume_exit(p, reason) } {
+        sent?;
+    } else {
+        let priority = optional_priority(p, args, 2)?;
+        if !scheduler::send_exit_signal(p, target, reason, priority, legacy)? {
+            return Err(Exc::badarg());
+        }
     }
     if legacy && target == p.pid() && (!p.trap_exit || reason == Eterm::KILL) {
         scheduler::fetch_signals(p);

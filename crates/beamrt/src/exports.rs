@@ -1084,38 +1084,39 @@ crate::gc_thunk!(
 
 /// Builds the exit reason of a process whose entry returned with an uncaught exception
 /// (`ctx.exc_class != 0`): `Reason` for `exit`, `{Reason, Stack}` for `error`,
-/// `{{nocatch, Reason}, Stack}` for `throw`.
-pub fn uncaught_exit_reason(p: &mut Process) -> OwnedTerm {
+/// `{{nocatch, Reason}, Stack}` for `throw`. Whether what the process raised is copied, as it is up to
+/// `most` words; else the reason holds the terms that are in the heap of the process.
+pub(crate) fn uncaught_exit_reason(p: &mut Process, most: usize) -> (OwnedTerm, bool) {
+    let r = Eterm(p.ctx.exc_reason);
+    if p.ctx.exc_class == abi::EXC_EXIT {
+        return match heap::copy_words_bounded(r, most) {
+            Some(words) => (OwnedTerm::copy_sized(r, words), true),
+            None => (OwnedTerm { term: r, frag: heap::HeapFrag::new() }, false),
+        };
+    }
     if Eterm(p.ctx.exc_trace).is_tuple() {
         materialize_trace(p);
     }
-    let r = Eterm(p.ctx.exc_reason);
-    let pcs = std::mem::take(&mut p.raw_trace);
     // An already materialized trace (e.g. `undef`'s leading `{M, F, Args, []}` frame) wins.
     let built = Eterm(p.ctx.exc_trace);
     let built = (built.is_list() && !built.is_nil()).then_some(built);
-    let exit = match p.ctx.exc_class {
-        abi::EXC_EXIT => OwnedTerm::copy_of(r),
-        abi::EXC_THROW => OwnedTerm::build(|f| {
-            let v = heap::copy_term(r, f);
-            let st = match built {
-                Some(t) => heap::copy_term(t, f),
-                None => gc::build_stacktrace(f, &pcs),
-            };
-            let nc = heap::make_tuple(f, &[crate::atom!("nocatch"), v]);
-            heap::make_tuple(f, &[nc, st])
-        }),
-        _ => OwnedTerm::build(|f| {
-            let v = heap::copy_term(r, f);
-            let st = match built {
-                Some(t) => heap::copy_term(t, f),
-                None => gc::build_stacktrace(f, &pcs),
-            };
-            heap::make_tuple(f, &[v, st])
-        }),
-    };
-    p.raw_trace = pcs;
-    exit
+    let words = heap::copy_words_bounded(r, most).and_then(|words| {
+        Some((words, heap::copy_words_bounded(built.unwrap_or(Eterm::NIL), most - words)?))
+    });
+    let exit = OwnedTerm::build(|f| {
+        let v = words.map_or(r, |(words, _)| heap::copy_sized_tuple(r, f, words));
+        let st = match built {
+            Some(t) => words.map_or(t, |(_, words)| heap::copy_sized_term(t, f, words)),
+            None => gc::build_stacktrace(f, &p.raw_trace),
+        };
+        let v = if p.ctx.exc_class == abi::EXC_THROW {
+            heap::make_tuple(f, &[crate::atom!("nocatch"), v])
+        } else {
+            v
+        };
+        heap::make_tuple(f, &[v, st])
+    });
+    (exit, words.is_some())
 }
 
 extern "C" fn build_stacktrace_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -2917,7 +2918,8 @@ impl Boot {
 /// `{Reason, Stack}` for `error`, `{{nocatch, Value}, Stack}` for `throw`.
 fn on_load_failed(p: &mut Process, module: Eterm, result: u64) -> BootAction {
     let reason = if result == NON_VALUE {
-        let reason = uncaught_exit_reason(p);
+        // The copy is made below.
+        let (reason, _) = uncaught_exit_reason(p, 0);
         // As for any process ended by an uncaught `error` or `throw` (`after_switch_out`).
         if p.ctx.exc_class != abi::EXC_EXIT {
             crate::system_logger::process_error(p, reason.term);
@@ -2925,7 +2927,7 @@ fn on_load_failed(p: &mut Process, module: Eterm, result: u64) -> BootAction {
         clear_exception(p);
         reason
     } else {
-        OwnedTerm::copy_of(Eterm(result))
+        OwnedTerm { term: Eterm(result), frag: heap::HeapFrag::new() }
     };
     p.exit_reason = Some(OwnedTerm::build(|f| {
         let result = heap::copy_term(reason.term, f);

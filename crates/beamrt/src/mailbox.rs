@@ -24,6 +24,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+#[derive(Clone, Copy)]
 pub enum ExitKind {
     Link,
     /// The exit of a linked port that a process closed (`erlang:port_close/1`): unlike that of a

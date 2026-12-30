@@ -1309,6 +1309,14 @@ impl Process {
     pub fn heap_free(&self) -> usize {
         (self.ctx.heap_limit() as usize - self.ctx.heap_top() as usize) / 8
     }
+    /// Whether a message of so many words is made on the heap itself, and in no fragment.
+    #[inline]
+    pub(crate) fn has_room_for_message(&self, words: usize) -> bool {
+        self.mbox.data() == crate::mailbox::MessageQueueData::OnHeap
+            && self.max_heap.size() == 0
+            && words * size_of::<u64>()
+                <= (self.ctx.heap_limit() as usize).saturating_sub(self.ctx.heap_top() as usize)
+    }
     /// Total words owned by the heap (young capacity + old + fragments).
     pub fn heap_words(&self) -> usize {
         self.heap.young.words()
