@@ -6,7 +6,7 @@
 
 use super::promises::{self, Promise};
 use super::runner::tests::{body, owner, started, MB};
-use super::{current, ScopeRef};
+use super::ScopeRef;
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
 use crate::process::Proc;
@@ -613,7 +613,7 @@ fn answered(h: &mut Proc, entry: &BifEntry, name: &str) -> Vec<Vec<usize>> {
         let args: Vec<_> = places.iter().map(|&at| h.root(at)).collect();
         h.process().ctx.reds_left = 4000;
         let answer = bif::call_entry(h.process(), entry, &args);
-        if current().is_ending() {
+        if h.process().scope.is_ending() {
             break;
         }
         // One that takes longer than a turn is not gone on with.
