@@ -253,6 +253,20 @@ fn e2e_ram_file_driver() {
     assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
 }
 
+/// Heaps that are collected in many turns, while their processes do all they may do (`gc::steps`).
+#[test]
+fn e2e_large_heaps_are_collected_in_turns() {
+    let exe = build_exe(
+        "large_collections",
+        &[e2e_fixture("large_collections.beam")],
+        "large_collections",
+        true,
+    );
+    for schedulers in ["1", "4"] {
+        assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)])), &["ok"]);
+    }
+}
+
 #[test]
 fn e2e_process_max_heap_size() {
     let exe = build_exe(
@@ -5017,4 +5031,24 @@ fn e2e_int_bitwise_unbox_spec_and_edge_cases() {
         ],
         "unexpected bitwise e2e output: {out_lines:?}"
     );
+}
+
+#[test]
+fn cooperative_copy_publishes_to_the_current_name_and_preserves_spawn_replies() {
+    let Some(bin) = common::otp29::bin() else { return };
+    let dir = TempDir::new("cooperative-copy-erlang");
+    let compiled = Command::new(bin.join("erlc"))
+        .args(["+debug_info", "-o"])
+        .arg(dir.path())
+        .arg(e2e_fixture("cooperative_copy.erl"))
+        .output().unwrap();
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let exe = build_exe(
+        "cooperative-copy",
+        &[dir.join("cooperative_copy.beam")],
+        "cooperative_copy",
+        true,
+    );
+    let output = run_exe(exe.path(), &[("BEAMRT_SCHEDULERS", "1")]);
+    assert_eq!(output.trim(), "cooperative_copy_ok");
 }

@@ -127,6 +127,10 @@ unsafe fn resume_compiled(ctx: *mut ProcessCtx) -> i32 {
         return EXEC_SUSPENDED;
     }
     let p = unsafe { from_ctx(ctx) };
+    if p.pending_work & crate::process::WORK_COLLECT != 0 {
+        // The collection was not possible before the call was done, and does not wait longer.
+        p.ctx.reds_left = p.ctx.reds_left.min(0);
+    }
     p.set_resume_fn(0);
     p.resume_args = [0; 3];
     p.wasm.resume_helper = 0;

@@ -1222,7 +1222,7 @@ mod tests {
             assert!(step(&mut p).is_err_and(|e| e.is_trap()));
             assert_eq!(p.ctx.reds_left, 0);
             assert_eq!(tab.read_size(), Ok(0));
-            assert!(!crate::gc::collect_at_suspend(&mut p, true));
+            assert_eq!(crate::gc::collect_at_suspend(&mut p, true), crate::gc::Collected::Later);
             delete_table(&tab, tab.owner()).unwrap();
             let other = table(TableType::Set, 9_700_036, Some(name.0));
             other.insert(other.owner(), &rows[..1]).unwrap();
@@ -1283,7 +1283,7 @@ mod tests {
                     Err(e) if e.is_trap() => {
                         assert_eq!(p.ctx.reds_left, 0);
                         assert_eq!((tab.size(), tab.memory_words()), before);
-                        assert!(!crate::gc::collect_at_suspend(&mut p, true));
+                        assert_eq!(crate::gc::collect_at_suspend(&mut p, true), crate::gc::Collected::Later);
                     }
                     result => {
                         assert!(turn >= rows.len());

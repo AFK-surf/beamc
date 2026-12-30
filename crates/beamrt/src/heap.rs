@@ -28,6 +28,8 @@ use crate::sys::clock::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+pub(crate) mod copy;
+
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
 pub struct Block {
     allocation: ManuallyDrop<BlockAllocation>,
@@ -935,6 +937,10 @@ pub(crate) fn release_idle_large_blocks() {
     }
 }
 
+const fn frag_block_words(words: usize) -> usize {
+    if words <= FRAG_POOL_MAX_WORDS { round_frag_words(words) } else { words }
+}
+
 impl Block {
     pub fn new(words: usize) -> Self {
         let block = Self::new_uncounted(words);
@@ -949,21 +955,24 @@ impl Block {
         if crate::fatal::fail_next::take(words.saturating_mul(8)) {
             return None;
         }
-        let block = Self::new_uncounted_with(words, true)?;
+        let block = Self::new_uncounted_with::<true>(words, true)?;
         crate::account::block_new(block.words() * 8);
         Some(block)
     }
 
     fn new_uncounted(words: usize) -> Self {
-        Self::new_uncounted_with(words, false).expect("infallible block allocation")
+        Self::new_uncounted_with::<true>(words, false).expect("infallible block allocation")
     }
 
-    fn new_uncounted_with(words: usize, fallible: bool) -> Option<Self> {
+    fn new_uncounted_with<const PREPAY: bool>(words: usize, fallible: bool) -> Option<Self> {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
         if large {
-            // Whoever makes it goes on to fill it.
-            scope::pass(words);
+            // Uninterrupted callers go on to fill it. The copy cursor charges
+            // for the words it actually writes, one slice at a time.
+            if PREPAY {
+                scope::pass(words);
+            }
             if words <= LOCAL_MAX_BLOCK_WORDS {
                 let reused = BLOCK_POOL
                     .try_with(|p| p.try_borrow_mut().ok()?.1.take(words))
@@ -1012,11 +1021,14 @@ impl Block {
             allocation: ManuallyDrop::new(allocation),
         })
     }
-    fn new_fragment(words: usize) -> Self {
-        if words <= FRAG_POOL_MAX_WORDS {
-            Self::new(round_frag_words(words))
-        } else {
+    fn new_fragment<const PREPAY: bool>(words: usize) -> Self {
+        let words = frag_block_words(words);
+        if PREPAY {
             Self::new(words)
+        } else {
+            let block = Self::new_uncounted_with::<false>(words, false).expect("infallible block allocation");
+            crate::account::block_new(block.words() * size_of::<u64>());
+            block
         }
     }
     #[inline]
@@ -1151,11 +1163,19 @@ impl Block {
 }
 
 impl Drop for Block {
+    #[inline]
     fn drop(&mut self) {
-        let words = self.words();
-        if words == 0 {
-            return;
+        if self.words() != 0 {
+            self.give_back();
         }
+    }
+}
+
+impl Block {
+    /// The end of a block that has memory.
+    #[inline(never)]
+    fn give_back(&mut self) {
+        let words = self.words();
         crate::account::block_drop(words * 8);
         // SAFETY: this is the only move out of the allocation, and Block has no other users.
         let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
@@ -1301,6 +1321,14 @@ impl CompactFragMso {
         }
     }
 
+    fn with_capacity(count: usize) -> Self {
+        if count <= 1 {
+            return Self::EMPTY;
+        }
+        let raw = Box::into_raw(Box::new(Vec::<*mut u64>::with_capacity(count)));
+        Self(raw.cast::<u8>().wrapping_add(COMPACT_MSO_MANY_TAG).cast::<u64>())
+    }
+
     fn pop(&mut self) -> Option<*mut u64> {
         if self.is_many() {
             return unsafe { (*self.many_ptr_mut()).pop() };
@@ -1410,10 +1438,14 @@ const _: () = {
 impl MbufHeader {
     #[inline]
     fn alloc(payload_words: usize) -> *mut Self {
+        Self::allocate::<true>(payload_words)
+    }
+
+    fn allocate<const PREPAY: bool>(payload_words: usize) -> *mut Self {
         let total_words = payload_words
             .checked_add(MBUF_HDR_WORDS)
             .expect("heap fragment size overflow");
-        let block = Block::new_fragment(total_words);
+        let block = Block::new_fragment::<PREPAY>(total_words);
         let alloc_words = u32::try_from(block.words())
             .expect("MbufHeader alloc_words exceeds u32::MAX");
         let ptr = block.start();
@@ -1566,6 +1598,65 @@ impl FragMso {
     }
 }
 
+impl FragMso {
+    pub(crate) fn pop(&mut self) -> Option<*mut u64> {
+        match self {
+            Self::Empty => None,
+            Self::One(a) => {
+                let last = *a;
+                *self = Self::Empty;
+                Some(last)
+            }
+            Self::Two([a, b]) => {
+                let last = *b;
+                *self = Self::One(*a);
+                Some(last)
+            }
+            Self::Many(v) => v.pop(),
+        }
+    }
+}
+
+/// A fragment on its way to a process: its off-heap references go over one at a time.
+pub(crate) struct FragAdoption {
+    frag: HeapFrag,
+    /// The chunk whose references are going over; null once all have.
+    at: *mut MbufHeader,
+    words: usize,
+    chunks: usize,
+}
+
+impl FragAdoption {
+    pub(crate) fn new(frag: HeapFrag) -> Self {
+        let at = if frag.tail.is_null() { frag.tail } else { unsafe { (*frag.tail).next } };
+        FragAdoption { frag, at, words: 0, chunks: 0 }
+    }
+
+    /// The next reference, whose owner is the caller from now on. `None` after each chunk, and
+    /// when [`Self::is_done`].
+    pub(crate) fn next(&mut self) -> Option<*mut u64> {
+        // SAFETY: `at` is null or a chunk of the fragment, which this owns.
+        let chunk = unsafe { self.at.as_mut() }?;
+        let object = chunk.mso.pop();
+        if object.is_none() {
+            drop(chunk.mso.take());
+            self.words += chunk.used_words as usize;
+            self.chunks += 1;
+            self.at = if self.at == self.frag.tail { core::ptr::null_mut() } else { chunk.next };
+        }
+        object
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        self.at.is_null()
+    }
+
+    /// The fragment, the words used in it and its chunks (of those passed so far).
+    pub(crate) fn into_parts(self) -> (HeapFrag, usize, usize) {
+        (self.frag, self.words, self.chunks)
+    }
+}
+
 /// A place in a [`HeapFrag`] that is still growing; see [`HeapFrag::take_new`].
 pub(crate) struct FragCursor {
     /// Null before the first chunk.
@@ -1683,6 +1774,37 @@ impl HeapFrag {
     #[inline]
     pub fn is_default(&self) -> bool {
         self.tail.is_null()
+    }
+
+    /// Whether attaching it to a process is little work: few chunks with few off-heap references.
+    #[inline]
+    pub(crate) fn is_quick(&self) -> bool {
+        // SAFETY: the tail is null or a chunk of this fragment.
+        unsafe { self.tail.as_ref() }.is_none_or(|tail| {
+            core::ptr::eq(tail.next, self.tail) && tail.mso.is_empty() || self.has_little_to_attach()
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn has_little_to_attach(&self) -> bool {
+        const MOST: usize = 64;
+        let mut left = MOST;
+        // SAFETY: the caller has seen that there is a chunk; the chunks are this fragment's.
+        unsafe {
+            let mut chunk = (*self.tail).next;
+            loop {
+                let weight = 1 + (*chunk).mso.as_slice().len();
+                if weight > left {
+                    return false;
+                }
+                left -= weight;
+                if chunk == self.tail {
+                    return true;
+                }
+                chunk = (*chunk).next;
+            }
+        }
     }
 
     /// Address ranges `[start, start+used)` of all chunks in FIFO allocation order.
@@ -1942,6 +2064,23 @@ impl HeapFrag {
                 (*self.tail).next = other_head;
                 (*other_tail).next = self_head;
                 self.tail = other_tail;
+            }
+        }
+    }
+
+    /// Takes the MSO of a newly prepared single-block spawn argument without
+    /// visiting it. The collector updates these headers in its own MSO list.
+    pub(crate) fn take_spawn_mso(&mut self) -> Vec<*mut u64> {
+        if self.tail.is_null() {
+            return Vec::new();
+        }
+        unsafe {
+            debug_assert_eq!((*self.tail).next, self.tail);
+            match (*self.tail).mso.take().into_frag_mso() {
+                FragMso::Empty => Vec::new(),
+                FragMso::One(obj) => vec![obj],
+                FragMso::Two(pair) => pair.into(),
+                FragMso::Many(objs) => *objs,
             }
         }
     }
@@ -2257,6 +2396,14 @@ pub(crate) struct FragmentCleanup {
 unsafe impl Send for FragmentCleanup {}
 
 impl FragmentCleanup {
+    /// Gives back a block of a heap that nothing refers to any more, like the chunk of a fragment.
+    pub(crate) fn block(mut block: Block) -> Self {
+        if !block.is_mapping() || block.give_to_pool() {
+            block = Block::released();
+        }
+        Self { fragment: HeapFrag::new(), scan: core::ptr::null_mut(), chunk: Some(block) }
+    }
+
     pub(crate) fn new(fragment: HeapFrag) -> Self {
         let scan = if fragment.tail.is_null() {
             fragment.tail
@@ -2264,6 +2411,17 @@ impl FragmentCleanup {
             unsafe { (*fragment.tail).next }
         };
         Self { fragment, scan, chunk: None }
+    }
+
+    pub(crate) fn run(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        while *budget != 0 {
+            let returned = self.step(budget.saturating_mul(bytes_per_work));
+            *budget = budget.saturating_sub(1 + returned.bytes / bytes_per_work);
+            if returned.done {
+                return true;
+            }
+        }
+        false
     }
 
     /// Releases one reference, or gives back one chunk or about `most` bytes of a large one.
@@ -2742,10 +2900,14 @@ pub(crate) fn timestamp_parts(micros: i128) -> [i64; 3] {
     ]
 }
 
+const fn tuple_header(arity: usize) -> u64 {
+    header(abi::HDR_TUPLE, arity)
+}
+
 pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
     let p = a.alloc_words(1 + elems.len());
     unsafe {
-        *p = header(abi::HDR_TUPLE, elems.len());
+        *p = tuple_header(elems.len());
         for (i, e) in elems.iter().enumerate() {
             *p.add(1 + i) = e.0;
         }
@@ -2782,7 +2944,7 @@ pub(crate) struct TupleBuilder {
 impl TupleBuilder {
     /// The caller keeps the process heap live and non-moving until `finish`.
     pub(crate) fn new(p: &mut impl TermAlloc, arity: usize) -> Self {
-        Self::of(p, header(abi::HDR_TUPLE, arity), arity)
+        Self::of(p, tuple_header(arity), arity)
     }
 
     /// The same for what is laid out as a tuple, but for its `header`.
@@ -3403,7 +3565,12 @@ pub(crate) fn stub_of(t: Eterm, a: &mut dyn TermAlloc) -> Eterm {
 }
 
 #[inline]
-fn size_term_from(t: Eterm, mut total: usize, lits: &LiteralSnapshot) -> usize {
+fn size_term_from(t: Eterm, total: usize, lits: &LiteralSnapshot) -> usize {
+    size_from::<false>(t, total, lits, 0)
+}
+
+#[inline]
+fn size_from<const BOUNDED: bool>(t: Eterm, mut total: usize, lits: &LiteralSnapshot, most: usize) -> usize {
     if !lits.needs_copy(t) {
         return total;
     }
@@ -3411,44 +3578,64 @@ fn size_term_from(t: Eterm, mut total: usize, lits: &LiteralSnapshot) -> usize {
         let mut list = t;
         loop {
             if lits.needs_copy(list.head()) {
-                return size_compound(list, &[], total, lits);
+                return size_nested::<BOUNDED>(list, &[], total, lits, most);
             }
             total += 2;
+            if BOUNDED && total > most {
+                return REFUSED;
+            }
             list = list.tail();
             if !lits.needs_copy(list) {
                 return total;
             }
             if !list.is_cons() {
-                return size_boxed(list, total, lits);
+                return size_boxed::<BOUNDED>(list, total, lits, most);
             }
         }
     }
-    size_boxed(t, total, lits)
+    size_boxed::<BOUNDED>(t, total, lits, most)
 }
 
 #[inline]
-fn size_boxed(t: Eterm, total: usize, lits: &LiteralSnapshot) -> usize {
+fn size_boxed<const BOUNDED: bool>(t: Eterm, total: usize, lits: &LiteralSnapshot, most: usize) -> usize {
     let header = t.header();
-    size_children(boxed_children(t, header), total + 1 + header_arity(header), lits)
+    size_children::<BOUNDED>(boxed_children(t, header), total + 1 + header_arity(header), lits, most)
 }
 
 #[inline]
-fn size_children(mut children: &'static [u64], mut total: usize, lits: &LiteralSnapshot) -> usize {
+fn size_children<const BOUNDED: bool>(mut children: &'static [u64], mut total: usize, lits: &LiteralSnapshot, most: usize) -> usize {
+    if BOUNDED && total > most {
+        return REFUSED;
+    }
     while let Some((&word, rest)) = children.split_first() {
         let child = Eterm(word);
         if lits.needs_copy(child) {
             if child.is_cons() {
-                return size_compound(child, rest, total, lits);
+                return size_nested::<BOUNDED>(child, rest, total, lits, most);
             }
             let header = child.header();
             if !boxed_child_words(header).is_empty() {
-                return size_compound(child, rest, total, lits);
+                return size_nested::<BOUNDED>(child, rest, total, lits, most);
             }
             total += 1 + header_arity(header);
+            if BOUNDED && total > most {
+                return REFUSED;
+            }
         }
         children = rest;
     }
     total
+}
+
+#[inline]
+fn size_nested<const BOUNDED: bool>(
+    t: Eterm, siblings: &'static [u64], total: usize, lits: &LiteralSnapshot, most: usize,
+) -> usize {
+    if BOUNDED {
+        size_walk(t, siblings, total, lits, CopyLimit(Some((most - total) as u64)))
+    } else {
+        size_compound(t, siblings, total, lits)
+    }
 }
 
 #[inline(never)]
@@ -3457,6 +3644,25 @@ fn size_compound(t: Eterm, siblings: &'static [u64], total: usize, lits: &Litera
         None => size_walk(t, siblings, total, lits, Free),
         Some(confined) => (confined.size)(t, siblings, total, lits),
     }
+}
+
+/// Goes through no more words than these; `None` once there were more.
+struct CopyLimit(Option<u64>);
+
+impl Walk for CopyLimit {
+    #[inline(always)]
+    fn more(&self) -> bool {
+        self.0.is_some()
+    }
+    #[inline(always)]
+    fn took(&mut self, size: u64, _: u64) {
+        self.0 = self.0.and_then(|left| left.checked_sub(size / scope::WORD));
+    }
+}
+
+pub(crate) fn copy_words_bounded(term: Eterm, most: usize) -> Option<usize> {
+    let words = size_from::<true>(term, 0, &LiteralSnapshot::capture(), most);
+    (words < REFUSED).then_some(words)
 }
 
 /// [`size_compound`] in a scope with a limit.
@@ -3539,13 +3745,18 @@ pub(crate) unsafe fn retain_copied_offheap<A: TermAlloc + ?Sized>(a: &mut A, des
 }
 
 #[inline]
+fn is_offheap_subtag(subtag: u64) -> bool {
+    matches!(subtag, abi::HDR_REFC_BIN | abi::HDR_RESOURCE_BIN)
+}
+
+#[inline]
 unsafe fn retain_copied_offheap_with_header<A: TermAlloc + ?Sized>(
     a: &mut A,
     dest: *mut u64,
     header: u64,
 ) {
     let st = header_subtag(header);
-    if st == abi::HDR_REFC_BIN || st == abi::HDR_RESOURCE_BIN {
+    if is_offheap_subtag(st) {
         offheap_incref(offheap_of_with_subtag(dest, st));
         a.track_offheap(dest);
     }
@@ -3569,6 +3780,21 @@ unsafe fn copy_words_bulk(src: *const u64, dst: *mut u64, words: usize) {
 ///   non-overlapping.
 #[inline(always)]
 pub(crate) unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u64, n: usize) {
+    unsafe { copy_boxed_words_or(src, dst, header, n, || copy_words_bulk(src.add(1), dst.add(1), n - 1)) }
+}
+
+/// [`copy_boxed_words`] with `bulk` to see to all but the header of an object of more than 8 words.
+///
+/// # Safety
+/// As [`copy_boxed_words`].
+#[inline(always)]
+pub(crate) unsafe fn copy_boxed_words_or(
+    src: *const u64,
+    dst: *mut u64,
+    header: u64,
+    n: usize,
+    bulk: impl FnOnce(),
+) {
     debug_assert!(n >= 1);
     unsafe {
         *dst = header;
@@ -3601,7 +3827,7 @@ pub(crate) unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u6
                     *dst.add(7) = *src.add(7);
                 }
             }
-            _ => copy_words_bulk(src.add(1), dst.add(1), n - 1),
+            _ => bulk(),
         }
     }
 }
@@ -3650,11 +3876,27 @@ fn copy_shallow_unchecked<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
 /// # Safety
 /// The range must contain well-formed copied objects.
 #[inline(always)]
-pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
+pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(from: *mut u64, to: *mut u64, mut fix: F) {
+    unsafe {
+        scan_range_while(from, to, |child| {
+            fix(child);
+            true
+        })
+    };
+}
+
+/// [`scan_range_with`] until `fix` returns `false` for a child, or an object ends at `to` or past
+/// it; where the scan goes on. That may be in the middle of a tuple: what is left of it are terms,
+/// and read like those of cons cells. Any other object has few children, and is left at its end.
+///
+/// # Safety
+/// The range must contain well-formed copied objects, or start where a scan of them stopped.
+#[inline(always)]
+pub(crate) unsafe fn scan_range_while<F: FnMut(&mut u64) -> bool>(
     from: *mut u64,
     to: *mut u64,
     mut fix: F,
-) {
+) -> *mut u64 {
     let mut p = from;
     while p < to {
         let w = *p;
@@ -3665,26 +3907,37 @@ pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
                 let mut child = p.add(1);
                 let end = child.add(arity);
                 while child < end {
-                    fix(&mut *child);
+                    let go = fix(&mut *child);
                     child = child.add(1);
+                    if !go {
+                        return child;
+                    }
                 }
             } else {
                 let slots = boxed_child_words(w);
                 if !slots.is_empty() {
                     let mut child = p.add(1 + slots.start);
                     let end = p.add(1 + slots.end);
+                    let mut go = true;
                     while child < end {
-                        fix(&mut *child);
+                        go &= fix(&mut *child);
                         child = child.add(1);
+                    }
+                    if !go {
+                        return p.add(1 + arity);
                     }
                 }
             }
             p = p.add(1 + arity);
         } else {
-            fix(&mut *p);
+            let go = fix(&mut *p);
             p = p.add(1);
+            if !go {
+                break;
+            }
         }
     }
+    p
 }
 
 /// Dynamic-dispatch wrapper over [`scan_range_with`] for non-GC callers.
@@ -3714,7 +3967,7 @@ pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
     if let Some(rest) = linear_cons_rest(t, &lits) {
         return copy_to_frag_sized(t, size_term_from(rest, 4, &lits), &lits);
     }
-    plan_fragment_copy(t, &lits)
+    plan_fragment_copy::<false>(t, &lits, 0).unwrap()
 }
 
 /// Upper bound (words) for O(1) in-lock copying via [`try_copy_small_owned`].
@@ -3914,7 +4167,9 @@ fn flat_tuple_words(t: Eterm, lits: &LiteralSnapshot) -> Option<usize> {
     }
     let mut total_words = 1 + arity;
     for &e in t.tuple_elems() {
-        total_words += flat_leaf_words(e, lits)?;
+        if !e.is_immed() {
+            total_words += flat_leaf_words(e, lits)?;
+        }
     }
     Some(total_words)
 }
@@ -3937,7 +4192,7 @@ unsafe fn copy_flat_tuple_into<A: TermAlloc + ?Sized>(
     *base = hdr;
     *cursor = base.add(1 + arity);
     for (i, &e) in elems.iter().enumerate() {
-        *base.add(1 + i) = copy_flat_leaf(e, lits, cursor, alloc);
+        *base.add(1 + i) = if e.is_immed() { e.0 } else { copy_flat_leaf(e, lits, cursor, alloc) };
     }
     Eterm::make_boxed(base).0
 }
@@ -4024,11 +4279,27 @@ fn copy_to_frag_sized(t: Eterm, size: usize, lits: &LiteralSnapshot) -> (Eterm, 
     (root, frag)
 }
 
+#[inline]
+fn copy_sized_for_plan<const BOUNDED: bool>(t: Eterm, words: usize, lits: &LiteralSnapshot) -> Option<(Eterm, HeapFrag)> {
+    if BOUNDED {
+        if words >= REFUSED {
+            return None;
+        }
+        let mut frag = HeapFrag { tail: MbufHeader::allocate::<false>(words) };
+        let term = copy_sized_term_with(t, &mut frag, words, lits);
+        Some((term, frag))
+    } else {
+        Some(copy_to_frag_sized(t, words, lits))
+    }
+}
+
 /// Records each small message object's destination while sizing the copy. Once
 /// the exact space is reserved, the copy can install references without walking
 /// or reclassifying children again. If the plan fills, finish sizing only the
 /// child ranges it has not visited, then use the streaming copier.
-fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
+fn plan_fragment_copy<const BOUNDED: bool>(
+    t: Eterm, lits: &LiteralSnapshot, most: usize,
+) -> Option<(Eterm, HeapFrag)> {
     use core::mem::MaybeUninit;
 
     // Match the fragment pool ceiling so medium-sized OTP/broker messages
@@ -4068,8 +4339,12 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     }
 
     let root_words = object_words(t);
+    if BOUNDED && root_words > most {
+        return None;
+    }
     if root_words > MAX_WORDS {
-        return copy_to_frag_sized(t, size_children(object_children(t).0, root_words, lits), lits);
+        let words = size_children::<BOUNDED>(object_children(t).0, root_words, lits, most);
+        return copy_sized_for_plan::<BOUNDED>(t, words, lits);
     }
     let mut entries = [MaybeUninit::<Object>::uninit(); MAX_ENTRIES];
     entries[0].write(Object {
@@ -4093,6 +4368,9 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
             let next_words = object_words(child);
             let next_start = words;
             words += next_words;
+            if BOUNDED && words > most {
+                return None;
+            }
             if tail < MAX_ENTRIES && words <= MAX_WORDS {
                 entries[tail].write(Object {
                     term: child,
@@ -4103,15 +4381,15 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
                 tail += 1;
                 continue;
             }
-            words = size_children(object_children(child).0, words, lits);
+            words = size_children::<BOUNDED>(object_children(child).0, words, lits, most);
             // Earlier slots and queued object headers are already counted.
-            words = size_children(&children[slot + 1..], words, lits);
+            words = size_children::<BOUNDED>(&children[slot + 1..], words, lits, most);
             for queued in &entries[head + 1..tail] {
                 // SAFETY: all entries before tail have been initialized.
                 let queued = unsafe { queued.assume_init_read() };
-                words = size_children(object_children(queued.term).0, words, lits);
+                words = size_children::<BOUNDED>(object_children(queued.term).0, words, lits, most);
             }
-            return copy_to_frag_sized(t, words, lits);
+            return copy_sized_for_plan::<BOUNDED>(t, words, lits);
         }
         head += 1;
     }
@@ -4144,7 +4422,7 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
             }
         }
     }
-    (copied, frag)
+    Some((copied, frag))
 }
 
 #[inline]
@@ -4176,6 +4454,10 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
 pub(crate) fn copy_sized_arg(t: Eterm, a: &mut impl TermAlloc, words: usize) -> Eterm {
     if words == 0 {
         return t;
+    }
+    if t.is_boxed() && words == 1 + header_arity(t.header()) {
+        // The exact count fits in the root object. Every child is shareable.
+        return copy_shallow_unchecked(t, a);
     }
     copy_term_with_lits(t, a, &LiteralSnapshot::capture(), || words)
 }
@@ -4219,6 +4501,19 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
     copy_sized_term_with(t, a, size, &lits)
 }
 
+/// Identifies the term fields in one complete copied object.
+#[inline(always)]
+unsafe fn copied_object_slots(object: *mut u64) -> (*mut u64, *mut u64, usize) {
+    let word = unsafe { *object };
+    if is_header_word(word) {
+        let next = unsafe { object.add(1 + header_arity(word)) };
+        let slots = boxed_child_words(word);
+        (next, unsafe { object.add(1 + slots.start) }, slots.len())
+    } else {
+        (unsafe { object.add(2) }, object, 2)
+    }
+}
+
 fn copy_sized_term_with<A: TermAlloc + ?Sized>(
     t: Eterm,
     a: &mut A,
@@ -4243,20 +4538,9 @@ fn copy_sized_term_with<A: TermAlloc + ?Sized>(
     unsafe {
         let mut scan = base;
         while scan < bump.cur {
-            let word = *scan;
-            let object = scan;
-            let children = if is_header_word(word) {
-                scan = scan.add(1 + header_arity(word));
-                let slots = boxed_child_words(word);
-                if slots.is_empty() {
-                    continue;
-                }
-                std::slice::from_raw_parts_mut(object.add(1 + slots.start), slots.len())
-            } else {
-                // The scan starts each iteration on an object boundary.
-                scan = scan.add(2);
-                std::slice::from_raw_parts_mut(object, 2)
-            };
+            let (next, fields, count) = copied_object_slots(scan);
+            scan = next;
+            let children = std::slice::from_raw_parts_mut(fields, count);
             for slot in children {
                 let child = Eterm(*slot);
                 if !child.is_immed() {
@@ -4328,6 +4612,39 @@ impl OwnedTerm {
         let (term, frag) = copy_to_frag(t);
         OwnedTerm { term, frag }
     }
+    /// Uses the ordinary small-copy planner without switching to its unbounded fallback.
+    pub(crate) fn try_copy_message(t: Eterm, most: usize) -> Option<Self> {
+        let lits = LiteralSnapshot::capture();
+        if !lits.needs_copy(t) {
+            return Some(Self::immediate(t));
+        }
+        let limit = Some(most.min(FRAG_POOL_MAX_WORDS));
+        let (term, frag) = if t.is_cons() {
+            try_copy_flat_list(t, &lits, limit)
+        } else {
+            try_copy_flat_tuple(t, &lits, limit)
+        }.or_else(|| {
+            if let Some(rest) = linear_cons_rest(t, &lits) {
+                let words = size_from::<true>(rest, 4, &lits, most);
+                if words > most {
+                    return None;
+                }
+                return copy_sized_for_plan::<true>(t, words, &lits);
+            }
+            plan_fragment_copy::<true>(t, &lits, most)
+        })?;
+        Some(Self { term, frag })
+    }
+
+    /// Copies a term whose exact size has already been measured.
+    pub(crate) fn copy_sized(t: Eterm, words: usize) -> Self {
+        if words == 0 {
+            return Self::immediate(t);
+        }
+        let (term, frag) = copy_sized_for_plan::<true>(t, words, &LiteralSnapshot::capture()).unwrap();
+        Self { term, frag }
+    }
+
     /// Builds a term in a fresh fragment.
     pub fn build(f: impl FnOnce(&mut HeapFrag) -> Eterm) -> Self {
         let mut frag = HeapFrag::new();

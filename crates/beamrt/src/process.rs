@@ -109,6 +109,13 @@ pub const Y_EXIT: u64 = 3;
 pub const Y_DIRTY: u64 = 4;
 pub const Y_DIRTY_DONE: u64 = 5;
 pub const Y_HIBERNATE: u64 = 6;
+/// A body of the runtime's own asks for a collection before it goes on.
+pub(crate) const Y_COLLECT: u64 = 7;
+
+pub(crate) const WORK_LITERAL_SWEEP: u8 = 1;
+pub(crate) const WORK_COPY_CLEANUP: u8 = 1 << 1;
+/// The heap wants a collection too large to be made where it was asked for.
+pub(crate) const WORK_COLLECT: u8 = 1 << 2;
 
 // asm-visible extension offsets.
 pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
@@ -198,6 +205,9 @@ pub const ST_RUNNING: u32 = 1;
 pub const ST_WAITING: u32 = 2;
 pub const ST_EXITED: u32 = 3;
 pub const ST_DIRTY_RUNNING: u32 = 4;
+/// In a run queue, for the next steps of its collection (`Process::gc`) and not to run. Like the
+/// exited it takes its turns apart: nothing else looks at it or its signals until it is done.
+pub(crate) const ST_COLLECTING: u32 = 5;
 
 /// OTP's heap size progression (words), Fibonacci-like then +20%.
 const SIZES: [usize; 23] = [
@@ -305,6 +315,14 @@ pub const YOUNG_ADAPT_MAX: usize = 28657;
 /// its young heap can amortise the fixed cost of a collection: its young target grows.
 pub const YOUNG_GROW_GCS_PER_SLICE: u32 = 2;
 
+/// A young block the process no longer allocates in, with its `ProcHeap::high_water` and the end
+/// of what is in it.
+pub(crate) struct YoungAside {
+    pub(crate) block: Block,
+    pub(crate) high_water: usize,
+    pub(crate) top: usize,
+}
+
 /// Generational per-process heap.
 pub struct ProcHeap {
     pub young: Block,
@@ -318,6 +336,9 @@ pub struct ProcHeap {
     pub overflow: HeapFrag,
     /// GC survivors that did not fit the new young block (promoted on the next minor GC).
     pub survivors: Vec<HeapFrag>,
+    /// Young blocks that were full while a collection was not yet possible, and the space of one
+    /// that was given up (`gc::steps`).
+    pub(crate) aside: Vec<YoungAside>,
     /// Live words after the previous GC (drives heap sizing).
     pub last_live: usize,
     pub frag_words: usize,
@@ -378,12 +399,7 @@ impl ProcHeap {
         let mut charged_words = 0usize;
         let (added_words, added_chunks) =
             self.frags.absorb_into_proc(frag, &mut self.mso, |obj| {
-                let words = unsafe { crate::heap::offheap_binary_words(obj) };
-                charged_words = charged_words.saturating_add(words);
-                let obj = Eterm::make_boxed(obj);
-                if obj.resource_ref().is_some() {
-                    crate::scope::received(obj);
-                }
+                charged_words = charged_words.saturating_add(Self::received_offheap(obj));
             });
         if charged_words != 0 {
             self.bin_vheap_words = self.bin_vheap_words.saturating_add(charged_words);
@@ -392,8 +408,56 @@ impl ProcHeap {
         self.frag_chunks += added_chunks;
     }
 
+    /// Notes that the process has the off-heap `obj` of a message now; the binary words of it.
+    #[inline]
+    fn received_offheap(obj: *mut u64) -> usize {
+        let words = unsafe { crate::heap::offheap_binary_words(obj) };
+        let obj = Eterm::make_boxed(obj);
+        if obj.resource_ref().is_some() {
+            crate::scope::received(obj);
+        }
+        words
+    }
+
+    /// Takes over an off-heap reference of a fragment that is being attached in turns.
+    pub(crate) fn adopt_offheap(&mut self, obj: *mut u64) {
+        self.bin_vheap_words = self.bin_vheap_words.saturating_add(Self::received_offheap(obj));
+        self.mso.push(obj);
+    }
+
+    /// Attaches a fragment whose off-heap references the heap has already
+    /// ([`Self::adopt_offheap`]); it has that many words and chunks.
+    pub(crate) fn attach_adopted(&mut self, frag: HeapFrag, words: usize, chunks: usize) {
+        self.frags.absorb(frag);
+        self.frag_words += words;
+        self.frag_chunks += chunks;
+    }
+
+    /// Words of the blocks set aside.
+    pub(crate) fn aside_words(&self) -> usize {
+        self.aside.iter().map(|aside| aside.block.words()).sum()
+    }
+
+    /// Installs a fresh process's unshared argument fragment and its already measured
+    /// binary footprint. The MSO vector moves without traversing its entries.
+    pub(crate) fn install_spawn_fragment(&mut self, mut frag: HeapFrag, binaries: usize) {
+        debug_assert!(self.overflow.is_empty() && self.mso.is_empty());
+        self.bin_vheap_words = binaries;
+        self.mso = frag.take_spawn_mso();
+        self.overflow.absorb(frag);
+    }
+
     pub fn new(min_heap: usize) -> Self {
-        let young = Block::new(min_heap);
+        Self::in_block(Block::new(min_heap), min_heap)
+    }
+
+    /// What a process that has ended has for a heap: nothing.
+    pub(crate) fn released() -> Self {
+        Self::in_block(Block::released(), 0)
+    }
+
+    #[inline(always)]
+    fn in_block(young: Block, min_heap: usize) -> Self {
         let hw = young.start() as usize;
         ProcHeap {
             young,
@@ -403,6 +467,7 @@ impl ProcHeap {
             frags: HeapFrag::new(),
             overflow: HeapFrag::new(),
             survivors: Vec::new(),
+            aside: Vec::new(),
             last_live: 0,
             frag_words: 0,
             frag_chunks: 0,
@@ -492,6 +557,7 @@ impl ProcHeap {
         self.frag_words = 0;
         self.frag_chunks = 0;
         self.survivors.clear();
+        self.aside.clear();
         self.overflow = HeapFrag::new();
         if let Some(old) = self.old.take() {
             old.drop_large_now();
@@ -808,6 +874,12 @@ pub struct Process {
     /// into a trapping/blocking BIF, so resume does not re-parse mutated `x_regs` as `apply`.
     /// Any yield that rewrites `entry` (such as `Y_HIBERNATE`) must leave this `None`.
     pub(crate) apply_resume: Option<(Eterm, Eterm, u64)>,
+    pub(crate) copy_cleanup: Vec<crate::heap::FragmentCleanup>,
+    /// The collection the process is in ([`ST_COLLECTING`]).
+    pub(crate) gc: Option<Box<crate::gc::steps::Collection>>,
+    /// What `resume_fn` was before the scheduler put `scheduler::finish_call` in its place.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) finishing: usize,
     pub id: u64,
     /// Where the process runs: all it can name is looked up from here.
     pub(crate) scope: crate::scope::ScopeRef,
@@ -879,7 +951,7 @@ pub struct Process {
     pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
     pub(crate) long_message_queue: Option<u64>,
     pub(crate) literal_borrower: bool,
-    pub(crate) literal_sweep_requested: bool,
+    pub(crate) pending_work: u8,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
@@ -931,6 +1003,9 @@ pub struct Shared {
     /// Number of EEP-76 priority messages pushed to `inbound` but not yet fetched: lets
     /// `recv_peek` pull them in immediately (signal order is still `inbound` order).
     pub prio_hint: AtomicUsize,
+    /// Whether a signal that kills the process has been sent: a collection looks for it, whose
+    /// process fetches none.
+    pub(crate) killed: AtomicBool,
     /// Latest swept persistent-term generation, or NO_BORROW before the first shared read.
     pub(crate) literal_generation: AtomicU64,
     /// Owned group leader pid, including boxed external pids. Unset means `user`.
@@ -1064,6 +1139,10 @@ impl Process {
             #[cfg(not(target_arch = "wasm32"))]
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
             apply_resume: None,
+            copy_cleanup: Vec::new(),
+            gc: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            finishing: 0,
             id,
             scope,
             heap,
@@ -1117,7 +1196,7 @@ impl Process {
             seq_trace: None,
             long_message_queue: None,
             literal_borrower: false,
-            literal_sweep_requested: false,
+            pending_work: 0,
             #[cfg(not(target_os = "wasi"))]
             inet_cache: [(0, None), (0, None)],
         }
@@ -1243,6 +1322,13 @@ impl Process {
             || self.frag_gc_due()
             || self.heap.binary_gc_due()
     }
+    /// Bytes of the stack that was in use when the process last left compiled code, or 0: a Rust
+    /// body has no such place, and none of its stack is looked through.
+    #[inline(always)]
+    pub(crate) fn saved_stack(&self) -> usize {
+        let (sp, hi) = (self.ctx.saved_sp(), self.stack_hi());
+        if sp < self.stack_lo() { 0 } else { hi.saturating_sub(sp) }
+    }
     /// Words still free in the young heap.
     pub fn heap_free(&self) -> usize {
         (self.ctx.heap_limit() as usize - self.ctx.heap_top() as usize) / 8
@@ -1253,6 +1339,7 @@ impl Process {
             + self.heap.old.as_ref().map(|b| b.words()).unwrap_or(0)
             + self.heap.frag_words
             + self.heap.overflow.used_words()
+            + self.heap.aside_words()
     }
     /// Native stacks are slices of shared mappings. Charge the logical window
     /// actually granted by the stack allocator, including growth and hibernation.
@@ -1270,7 +1357,7 @@ impl Process {
     /// Storage owned by this process. Shared off-heap payloads are accounted separately.
     pub(crate) fn memory_bytes(&self) -> usize {
         let heap = &self.heap;
-        let block_bytes = (heap.young.words() + heap.old.as_ref().map_or(0, Block::words)) * 8;
+        let block_bytes = (heap.young.words() + heap.aside_words() + heap.old.as_ref().map_or(0, Block::words)) * 8;
         let fragment_bytes = heap.frags.allocated_bytes()
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
@@ -1459,9 +1546,13 @@ impl Proc {
     pub fn gc(&mut self, major: bool) {
         let p = self.process();
         p.ctx.set_saved_pc(0);
+        #[cfg(target_arch = "wasm32")]
         crate::gc::collect(p, 0, major);
         #[cfg(not(target_arch = "wasm32"))]
-        self.check_kill();
+        {
+            crate::gc::collect_or_switch_out(p, major);
+            self.check_kill();
+        }
     }
     /// GC only when the heap asked for one.
     pub fn gc_if_needed(&mut self) {

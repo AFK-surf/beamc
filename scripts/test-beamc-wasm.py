@@ -83,6 +83,7 @@ E2E_CASES = [
     e2e("e2e_min_bin_vheap_size", "min_bin_vheap_size"),
     e2e("e2e_dead_binaries_are_collected_at_the_next_construction", "dead_binaries"),
     e2e("e2e_ram_file_driver", "ram_file_driver"),
+    e2e("e2e_large_heaps_are_collected_in_turns", "large_collections"),
     e2e("e2e_process_max_heap_size", "process_max_heap"),
     e2e("e2e_legacy_system_monitor", "system_monitor", ("system_monitor.beam", "otp29_lists.beam")),
     e2e("e2e_linked_module_reflection", "module_reflection"),
@@ -118,6 +119,9 @@ E2E_CASES = [
         ("e2e_large_terms_turns.beam", "e2e_large_terms.beam"),
         invocations=(Invocation(expected=E2E / "e2e_large_terms_turns.expected"),),
         modes=("normal", "stack", "min-budget", "cps")),
+    # The fixture builds tens of thousands of binaries and checks delivery and cancellation.
+    e2e("cooperative_copy_publishes_to_the_current_name_and_preserves_spawn_replies",
+        "cooperative_copy", ("cooperative_copy.erl",), modes=("normal", "cps")),
     e2e("e2e_ets_arguments_answer_as_otp", "e2e_ets_arguments",
         invocations=(Invocation(expected=E2E / "e2e_ets_arguments.expected"),)),
     e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",
@@ -839,6 +843,18 @@ def main():
     totals = Counter()
     with TemporaryDirectory(prefix="beamc-wasm-corpus-") as temp:
         scratch = Path(temp)
+        for index, case in enumerate(cases):
+            if not any(path.suffix == ".erl" for path in case.beams):
+                continue
+            compiled = scratch / f"fixture-{index}"
+            compiled.mkdir()
+            beams = []
+            for path in case.beams:
+                if path.suffix == ".erl":
+                    checked([args.erlc, "+deterministic", "-o", compiled, path])
+                    path = compiled / path.with_suffix(".beam").name
+                beams.append(path)
+            cases[index] = replace(case, beams=tuple(beams))
         abi = generate_abi(scratch, target_dir / args.profile)
         if deep:
             cases.append(deep_fixture(scratch, args.erlc))

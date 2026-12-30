@@ -3694,6 +3694,9 @@ macro_rules! compiled_thunks {
     (@callee $name:ident, prim::beamrt_prim) => {
         compiled_thunks!(@os_body [#[no_mangle] pub] $name, crate::prim::prim_from_compiled, return_or_suspend);
     };
+    (@callee beamrt_send_thunk, exports::beamrt_send) => {
+        compiled_thunks!(@os beamrt_send_thunk, crate::exports::send_compiled_on_os);
+    };
     (@callee $name:ident, $module:ident::$helper:ident) => {
         compiled_thunks!(@os $name, crate::$module::$helper);
     };

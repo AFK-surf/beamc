@@ -387,7 +387,8 @@ fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> 
     let young = h.young.start() as usize;
     let mbuf = h.frag_words
         + h.overflow.used_words()
-        + h.survivors.iter().map(|f| f.used_words()).sum::<usize>();
+        + h.survivors.iter().map(|f| f.used_words()).sum::<usize>()
+        + h.aside_words();
     let (bin, bin_limit, old_bin, old_bin_limit) = h.binary_heap_state();
     let values = [
         ("old_heap_block_size", h.old.as_ref().map_or(0, |b| b.words())),
@@ -1276,6 +1277,9 @@ impl crate::bif::Fold for CollectOptions {
 }
 
 pub(crate) fn garbage_collect(process: &mut Process, args: &[Eterm]) -> BifResult {
+    if crate::bif::has_collected_itself(process) {
+        return Ok(Eterm::TRUE);
+    }
     let target = args[0];
     if !target.is_local_pid() {
         return Err(Exc::badarg());
@@ -1334,7 +1338,8 @@ impl Task {
 /// one if any was asked for: `collect_at_suspend` has noted that).
 fn collect_now_or_after_the_answer(target: &mut Process, major: bool) {
     let waits = target.trap.as_ref().is_some_and(waits_for_answer);
-    if !crate::gc::collect_at_suspend(target, major) && waits && target.system_tasks.is_empty() {
+    let later = crate::gc::collect_at_suspend(target, major) == crate::gc::Collected::Later;
+    if later && waits && target.system_tasks.is_empty() {
         target.system_tasks.push(Request::new(|target| {
             if let Some(target) = target {
                 collect_now_or_after_the_answer(target, false);
@@ -1348,6 +1353,11 @@ fn submit_task(target: Eterm, task: Task, reply: impl FnOnce(Eterm) + Send + 'st
         let result = match (target, task) {
             (Some(target), Task::Collect { major }) => {
                 collect_now_or_after_the_answer(target, major);
+                if target.gc.is_some() {
+                    // It is collected when the task after this one runs, unless it ends before.
+                    let answer = Request::new(move |target| reply(Eterm::from_bool(target.is_some())));
+                    return target.system_tasks.push(answer);
+                }
                 Eterm::TRUE
             }
             // Closed-world AOT code has no previous generation of a module.

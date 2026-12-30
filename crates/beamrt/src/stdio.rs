@@ -631,8 +631,9 @@ pub(crate) fn wasm_user_step(p: &mut Process, result: Option<u64>) -> Option<usi
                     p.yield_reason = process::Y_YIELD;
                     return None;
                 }
-                if p.gc_wanted() {
-                    crate::gc::collect(p, 0, false);
+                if p.gc_wanted() && !crate::gc::collect_small(p, 0, false) {
+                    p.yield_reason = process::Y_COLLECT;
+                    return None;
                 }
                 let msg = poll_message(p, port)?;
                 p.ctx.reds_left -= 1;
@@ -663,7 +664,7 @@ pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
             Action::Receive(port) => {
                 if port.is_none() && p.gc_wanted() {
                     p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
-                    crate::gc::collect(p, 0, false);
+                    crate::gc::collect_or_switch_out(p, false);
                 }
                 match poll_message(p, port) {
                     Some(message) => Event::Message(message),

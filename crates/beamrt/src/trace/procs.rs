@@ -4,7 +4,7 @@
 //! The flags of a process live in its [`Shared`] part, so `erlang:trace/3` sets them from
 //! any process and each event site pays one relaxed load when tracing is off.
 
-use crate::heap::{self, HeapFrag};
+use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::process::{Process, Shared};
 use crate::{scheduler, Eterm};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -229,6 +229,77 @@ pub(crate) fn send(p: &Process, msg: Eterm, to: Eterm, exists: bool) {
     emit(&sh.trace, p.pid(), SEND, tag, |fragment| {
         vec![heap::copy_term(msg, fragment), heap::copy_term(to, fragment)]
     });
+}
+
+/// Publishes a trace event whose large field was prepared in bounded slices.
+fn emit_copied(
+    scope: crate::scope::ScopeRef,
+    trace: &TraceState,
+    pid: Eterm,
+    flag: u32,
+    tag: &str,
+    payload: OwnedTerm,
+    fields: impl FnOnce(&mut HeapFrag, Eterm) -> [Eterm; 2],
+) -> Option<HeapFrag> {
+    let flags = trace.flags();
+    let Some(tracer) = trace.tracer().filter(|tracer| flags & flag != 0 && tracer.is_local_pid()) else {
+        return Some(payload.frag);
+    };
+    let mut message = OwnedTerm::build(|frag| {
+        let [first, second] = fields(frag, payload.term);
+        let ts = timestamp(frag, flags & TIMESTAMPS);
+        let kind = if ts.is_some() { "trace_ts" } else { "trace" };
+        let items = [crate::atom::atom(kind), pid, crate::atom::atom(tag), first, second, ts.unwrap_or(Eterm::NIL)];
+        heap::make_tuple(frag, &items[..5 + usize::from(ts.is_some())])
+    });
+    message.frag.absorb(payload.frag);
+    if let Err(crate::mailbox::Signal::Msg(message)) = scheduler::deliver_to_pid(
+        scope, tracer.pid_id(), crate::mailbox::Signal::Msg(message), false,
+    ) {
+        trace.set(0, Eterm::NIL);
+        return Some(message.frag);
+    }
+    None
+}
+
+pub(crate) fn send_copied(p: &mut Process, payload: OwnedTerm, to: Eterm, exists: bool) {
+    let tag = if exists { "send" } else { "send_to_non_existing_process" };
+    if let Some(frag) = emit_copied(p.scope, &p.shared().trace, p.pid(), SEND, tag, payload,
+        |frag, term| [term, heap::copy_term(to, frag)],
+    ) {
+        p.discard_copy(frag);
+    }
+}
+
+/// A child may inherit its parent's flags, or receive the flags set for new processes.
+pub(crate) fn prepare_spawn_events(p: &Process) -> [bool; 2] {
+    let trace = &p.shared().trace;
+    let flags = trace.flags();
+    let from_parent = flags & (SET_ON_SPAWN | SET_ON_FIRST_SPAWN) != 0 && trace.tracer().is_some();
+    [flags & PROCS != 0, if from_parent { flags & PROCS != 0 } else { NEW.flags() & PROCS != 0 }]
+}
+
+pub(crate) fn spawned_copied(p: &mut Process, child: &Shared, pid: Eterm, payloads: &mut [Option<OwnedTerm>; 2]) {
+    let parent_pid = p.pid();
+    let mut discarded = [None, None];
+    for (i, (ours, trace, other, tag)) in [
+        (parent_pid, &p.shared().trace, pid, "spawn"),
+        (pid, &child.trace, parent_pid, "spawned"),
+    ].into_iter().enumerate() {
+        let Some(payload) = payloads[i].take() else { continue };
+        discarded[i] = emit_copied(p.scope, trace, ours, PROCS, tag, payload, |frag, term| {
+            let mfa = if term.is_fun() {
+                let args = heap::make_list(frag, &[term, Eterm::NIL]);
+                heap::make_tuple(frag, &[crate::atom!("erlang"), crate::atom!("apply"), args])
+            } else {
+                term
+            };
+            [other, mfa]
+        });
+    }
+    for frag in discarded.into_iter().flatten() {
+        p.discard_copy(frag);
+    }
 }
 
 /// `'receive'` of `msg`, just placed in the queue of `p`.

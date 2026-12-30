@@ -333,7 +333,7 @@ impl<V: Copy> Keyed<V> {
     }
 
     /// All entries, in no order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Eterm, V)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Eterm, V)> + '_ {
         self.spots.iter_from(self.from).flat_map(|spot| {
             let (one, many) = match &spot.keys {
                 &Keys::One(key, value) => (Some((key, value)), [].as_slice()),

@@ -20,6 +20,8 @@
 //!   [`BLOCK`] from their Rust body; the process is suspended and the helper re-invoked with
 //!   the same arguments when it is scheduled again (`asm_ctx::beamrt_t2_suspend`).
 
+pub(crate) mod spawn_copy;
+
 use crate::asm_ctx::BLOCK;
 use crate::bif::{self, Exc};
 use crate::binary::{BsMatchState, BsSegment};
@@ -886,7 +888,7 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     let stress = false;
     if stress || p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
-        gc::collect(p, need, false);
+        gc::collect_or_make_room(p, need);
         if p.pending_exit.is_some() {
             return scheduler::exit_helper(p);
         }
@@ -2018,20 +2020,66 @@ crate::os_thunk!(
 // Messaging
 // ------------------------------------------------------------------------------------------
 
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    // Resumes here with the same arguments. No collection runs meanwhile: `collect_at_suspend`
-    // defers it while a helper's continuation is pending.
-    #[cfg(target_arch = "wasm32")]
-    if crate::wasm::schedule::preempt(p) {
-        return BLOCK;
-    }
     p.ctx.reds_left -= 1;
     match scheduler::send(Some(p), Eterm(dest), Eterm(msg), false) {
         Ok(()) => msg,
         Err(_) => fail(p, Exc::badarg()),
     }
 }
+
+/// The native send thunk has already saved the compiled stack and roots and switched
+/// to its scheduler stack. Only the cold path needs to install a continuation.
+pub(crate) extern "C" fn send_compiled_on_os(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    #[cfg(target_arch = "wasm32")]
+    if crate::wasm::schedule::preempt(p) {
+        return BLOCK;
+    }
+    p.ctx.reds_left -= 1;
+    #[cfg(target_arch = "wasm32")]
+    let sent = scheduler::send_compiled(p, Eterm(dest), Eterm(msg));
+    #[cfg(not(target_arch = "wasm32"))]
+    let sent = scheduler::send_fresh(p, Eterm(dest), Eterm(msg));
+    match sent {
+        Ok(()) => msg,
+        Err(exc) => send_compiled_failure(p, dest, msg, exc),
+    }
+}
+
+#[cold]
+fn send_compiled_failure(p: &mut Process, dest: u64, msg: u64, exc: Exc) -> u64 {
+    if exc.class != bif::EXC_TRAP {
+        return fail(p, exc);
+    }
+    p.yield_reason = Y_YIELD;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (dest, msg);
+        BLOCK
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        p.resume_args = [dest, msg, 0];
+        p.set_resume_fn(resume_send as *const () as usize);
+        // All owned values have returned to the process trap before this call.
+        unsafe { crate::asm_ctx::beamrt_t2_suspend(p.ctx_ptr()) }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+extern "C" fn resume_send(ctx: *mut ProcessCtx, dest: u64, msg: u64, _mv: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    p.set_resume_fn(0);
+    p.ctx.reds_left -= 1;
+    match scheduler::resume_send(p, Eterm(dest), Eterm(msg)).expect("a suspended send keeps its copy state") {
+        Ok(_) => msg,
+        Err(exc) => send_compiled_failure(p, dest, msg, exc),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_send(ctx, Dest, Msg, MoveUnique) -> Msg` (or THE_NON_VALUE with `badarg`).
@@ -2041,7 +2089,7 @@ crate::os_thunk!(
 #[cfg(target_arch = "wasm32")]
 crate::blocking_thunk!(
     /// As on native targets. A seeded schedule may suspend the sender before it sends.
-    beamrt_send, beamrt_send_legacy => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
+    beamrt_send, beamrt_send_legacy => send_compiled_on_os; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
 );
 
 pub(crate) extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -2463,8 +2511,11 @@ extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx, sp: u32) -> i32 {
 fn spawn_common(
     p: &mut Process,
     args: &[Eterm],
-    mut opts: SpawnOpts,
+    opts: SpawnOpts,
 ) -> Result<scheduler::Spawned, Exc> {
+    if let Some(resumed) = spawn_copy::resume(p) {
+        return resumed.map(spawn_copy::SpawnResult::child);
+    }
     let local_node = crate::term::local_node();
     let (node, target_args) = match args.len() {
         1 | 3 => (local_node, args),
@@ -2476,20 +2527,7 @@ fn spawn_common(
         }
         _ => return Err(Exc::badarg()),
     };
-    let target = spawn_target(p, target_args, &mut opts)?;
-    // At the process limit (its stack cannot be reserved) the spawn raises `system_limit` and
-    // the instance runs on, as OTP's (`scheduler::spawn_stack`).
-    if node != local_node {
-        return scheduler::try_spawn_compiled(
-            exit_noconnection_entry as *const () as usize,
-            &[],
-            opts,
-            Some(p),
-        )
-        .ok_or_else(Exc::system_limit);
-    }
-    scheduler::try_spawn_compiled(apply_entry as *const () as usize, &[target], opts, Some(p))
-        .ok_or_else(Exc::system_limit)
+    spawn_copy::start(p, target_args, opts, None, node == local_node).map(spawn_copy::SpawnResult::child)
 }
 
 fn fun_arity_of(f: Eterm) -> Option<u32> {
@@ -2604,12 +2642,16 @@ pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Ex
 }
 
 pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
-    let (target, options) = args.split_at(args.len() - 1);
-    let (SpawnOptions { opts, .. }, end) = spawn_options(p, options[0], false)?;
-    if !end.is_nil() || !heaps_fit(&opts) {
-        return Err(Exc::badarg());
-    }
-    let spawned = spawn_common(p, target, opts)?;
+    let spawned = if let Some(resumed) = spawn_copy::resume(p) {
+        resumed?.child()
+    } else {
+        let (target, options) = args.split_at(args.len() - 1);
+        let (SpawnOptions { opts, .. }, end) = spawn_options(p, options[0], false)?;
+        if !end.is_nil() || !heaps_fit(&opts) {
+            return Err(Exc::badarg());
+        }
+        spawn_common(p, target, opts)?
+    };
     Ok(match spawned.monitor {
         Some(reference) => heap::make_tuple(p, &[spawned.pid, reference]),
         None => spawned.pid,
@@ -2712,34 +2754,19 @@ fn heaps_fit(opts: &SpawnOpts) -> bool {
 }
 
 pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
-    let (SpawnOptions { mut opts, tag, on_success, on_error, badopt, .. }, end) = spawn_options(p, args[3], true)?;
-    let target = match spawn_target(p, &args[..3], &mut opts) {
-        Ok(target) => target,
-        Err(error) => return Ok(error.reason),
-    };
-    let atom = crate::atom::atom;
-    if !end.is_nil() {
-        return Ok(atom("badopt"));
+    if let Some(resumed) = spawn_copy::resume(p) {
+        return resumed.map(spawn_copy::SpawnResult::value);
     }
-    if badopt {
-        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
-        if on_error {
-            scheduler::send_spawn_reply(p, tag, reference, Err(atom("badopt")));
-        }
-        return Ok(reference);
-    }
-    Ok(scheduler::spawn_compiled_request(
-        apply_entry as *const () as usize,
-        target,
-        opts,
-        p,
-        on_success.then_some(tag),
-        on_error.then_some(tag),
-    ))
+    let (SpawnOptions { opts, tag, on_success, on_error, badopt, .. }, end) = spawn_options(p, args[3], true)?;
+    let request = spawn_copy::Request { tag, on_success, on_error, badopt, proper_options: end.is_nil(), internal: true };
+    spawn_copy::start(p, &args[..3], opts, Some(request), true).map(spawn_copy::SpawnResult::value)
 }
 
-/// Public `erlang:spawn_request/1..5` BIFs reusing `spawn_target` + `spawn_compiled_request`.
+/// Public `erlang:spawn_request/1..5` BIFs.
 pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    if let Some(resumed) = spawn_copy::resume(p) {
+        return resumed.map(spawn_copy::SpawnResult::value);
+    }
     let local_node = crate::term::local_node();
     let (node, target_args, opts_term) = match args.len() {
         1 => (local_node, &args[..1], Eterm::NIL),
@@ -2771,53 +2798,39 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
         return Err(Exc::badarg());
     }
     let (SpawnOptions { mut opts, tag, on_success, on_error, badopt, .. }, end) = spawn_options(p, opts_term, true)?;
-    let target = spawn_target(p, target_args, &mut opts)?;
+    let request = spawn_copy::Request { tag, on_success, on_error, badopt, proper_options: end.is_nil(), internal: false };
+    if node == local_node {
+        return spawn_copy::start(p, target_args, opts, Some(request), true).map(spawn_copy::SpawnResult::value);
+    }
+    spawn_target(p, target_args, &mut opts)?;
     if !end.is_nil() {
         return Err(Exc::badarg());
     }
     if badopt {
-        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
-        if on_error {
-            scheduler::send_spawn_reply(p, tag, reference, Err(crate::atom!("badopt")));
-        }
-        return Ok(reference);
+        return spawn_copy::failed_request(p, request, crate::atom!("badopt"));
     }
-    if node != local_node {
-        let mfa = match target_args {
-            [fun] => {
-                let apply_args = heap::make_list(p, &[*fun, Eterm::NIL]);
-                heap::make_tuple(
-                    p,
-                    &[crate::atom!("erlang"), crate::atom!("apply"), apply_args],
-                )
-            }
-            [m, f, a] => heap::make_tuple(p, &[*m, *f, *a]),
-            _ => return Err(Exc::badarg()),
-        };
-        if p.scope.reaches_nodes() {
-            if let Ok(res) = crate::dist::control::spawn_request(
+    let mfa = match target_args {
+        [fun] => {
+            let apply_args = heap::make_list(p, &[*fun, Eterm::NIL]);
+            heap::make_tuple(
                 p,
-                &[node, mfa, opts_term, crate::atom!("spawn_request")],
-            ) {
-                if res.is_ref() {
-                    return Ok(res);
-                }
+                &[crate::atom!("erlang"), crate::atom!("apply"), apply_args],
+            )
+        }
+        [m, f, a] => heap::make_tuple(p, &[*m, *f, *a]),
+        _ => return Err(Exc::badarg()),
+    };
+    if p.scope.reaches_nodes() {
+        if let Ok(res) = crate::dist::control::spawn_request(
+            p,
+            &[node, mfa, opts_term, crate::atom!("spawn_request")],
+        ) {
+            if res.is_ref() {
+                return Ok(res);
             }
         }
-        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
-        if on_error {
-            scheduler::send_spawn_reply(p, tag, reference, Err(crate::atom!("noconnection")));
-        }
-        return Ok(reference);
     }
-    Ok(scheduler::spawn_compiled_request(
-        apply_entry as *const () as usize,
-        target,
-        opts,
-        p,
-        on_success.then_some(tag),
-        on_error.then_some(tag),
-    ))
+    spawn_copy::failed_request(p, request, crate::atom!("noconnection"))
 }
 
 pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
