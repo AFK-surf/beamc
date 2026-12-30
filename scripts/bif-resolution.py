@@ -26,7 +26,8 @@ Checks (each failure is printed; exit 1 when any fails):
   4. every ADMITTED row is registered and bif_first;
   5. the names that resolve differently from OTP when the program links M are exactly the
      compiler's verified overrides of OTP library code (DIRECT_FAST_BIFS, the closed-world
-     overrides and the wrappers: OTP runs M's Erlang export, beamc the builtin).
+     overrides and the wrappers: OTP runs M's Erlang export, beamc the builtin) plus beamc's
+     own runtime extension module `beamc_rt` where OTP is `undef`.
 Reported, not checked: the fallback class (registered, not bif_first), split by what OTP does
 with the name: when the program does not link M, beamc runs the builtin where OTP raises undef or
 runs M's export.
@@ -71,6 +72,7 @@ hex(A) -> binary:encode_hex(atom_to_binary(A, utf8), lowercase).
 '''
 
 APPLY = {(b"erlang".hex(), b"apply".hex(), 2), (b"erlang".hex(), b"apply".hex(), 3)}
+BEAMC_EXT_MODS = {b"beamc_rt".hex()}
 
 
 def name(k):
@@ -150,10 +152,14 @@ def main():
 
     every = set(otp) | set(reg)
     linked_diff = {k for k in every if otp_class(k) != beamc_class(k, True)}
-    check("5 linked-module differences are the verified overrides (other)", linked_diff - overrides - wrappers)
+    beamc_ext = {k for k in linked_diff if k[0] in BEAMC_EXT_MODS and otp_class(k) == "undef"}
+    check("5 linked-module differences are the verified overrides (other)",
+          linked_diff - overrides - wrappers - beamc_ext)
     check("5 linked-module differences are the verified overrides (override not differing)",
           (overrides | wrappers) - linked_diff)
 
+    print("beamc runtime extensions (OTP undef): "
+          f"{len(beamc_ext)}: " + " ".join(name(k) for k in sorted(beamc_ext)))
     print("erlang:apply/2,3 (unwrapped by the resolver, not a builtin; ApplyNameN): "
           + ", ".join(f"{name(k)} OTP {otp_class(k)} registered {int(k in reg)}" for k in sorted(APPLY)))
     fallback = sorted(k for k, (_, bf) in reg.items() if not bf)
