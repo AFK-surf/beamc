@@ -13,7 +13,7 @@ const OWN: &[Control] = &[
     ("links", |p, other| p.links.push(Link { peer: other, priority: false }), |p| p.links.truncate(1)),
     (
         "monitors",
-        |p, other| p.monitors.push(MonEntry::Out { ref_id: 1, target: other, registered_name: None, priority: false }),
+        |p, other| p.monitors.push(MonEntry::Out { ref_id: 1, target: other, registered_name: None, tag: Eterm::OK, priority: false }),
         |p| p.monitors.retain(|_| false),
     ),
     ("late_downs", |p, _| p.late_downs.push((1, false)), |p| p.late_downs.clear()),
@@ -552,7 +552,7 @@ fn a_collection_leaves_the_heap_of_another_process() {
         let mut far = |id| crate::term::make_ext_pid(other, crate::atom!("far@host"), id, 0, 1);
         let [peer, target, watcher] = [1, 2, 3].map(&mut far);
         other.links.push(Link { peer, priority: false });
-        other.monitors.push(MonEntry::Out { ref_id: 1, target, registered_name: None, priority: false });
+        other.monitors.push(MonEntry::Out { ref_id: 1, target, registered_name: None, tag: crate::atom!("DOWN"), priority: false });
         other.monitors.push(MonEntry::In { ref_id: 2, watcher, priority: false });
         OTHER.store(ctx as usize, Ordering::SeqCst);
         assert!(unsafe { crate::process::Proc::from_raw(other) }.receive(|_| false, None).is_none());
@@ -1043,14 +1043,14 @@ fn yielding_does_nothing_else() {
                 &|_| scheduler::push_signal(&me, Signal::Monitor { from: other, ref_id: 77, priority: false }, false),
                 &["monitors", "signals"],
                 "monitors",
-                &format!("{:?}", [("in", 77, show(other), None::<Eterm>, false)]),
+                &format!("{:?}", [("in", 77, show(other), None::<u32>, None::<String>, false)]),
             ),
             // The monitor of a pid already gone: its `'DOWN'` is sent when the slice is given up.
             (
                 &|p| assert!(scheduler::monitor(p, Eterm::from_pid(u64::MAX >> 10)).is_ref()),
                 &["late_downs", "mailbox", "monitors"],
                 "monitors",
-                &format!("{:?}", [("in", 77, show(other), None::<Eterm>, false)]),
+                &format!("{:?}", [("in", 77, show(other), None::<u32>, None::<String>, false)]),
             ),
         ];
         for (arrive, changed, item, now) in signals {
@@ -1195,9 +1195,8 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("re/mod.rs", "NAMED", CACHE),
     ("re/mod.rs", "TYPE", FIXED),
     ("record.rs", "DECLS", InWorld("record_declarations")),
-    ("scheduler.rs", "MON_TAGS_N NEXT_REF", WORD),
+    ("scheduler.rs", "NEXT_REF", WORD),
     ("scheduler.rs", "RT", InWorld("processes")),
-    ("scheduler.rs", "MON_TAGS", InWorld("monitor_tags")),
     ("scheduler.rs", "EXIT_WAITERS", InWorld("exit_waiters")),
     ("scheduler.rs", "EXT_SEND", FIXED),
     ("scheduler.rs", "SCHED_ID", CACHE),
@@ -1831,7 +1830,7 @@ fn a_pending_exit_stays() {
         p.trap_exit = true;
         p.aliases.push((1, true));
         p.monitor_aliases.push((1, crate::process::AliasMode::Reply));
-        p.monitors.push(MonEntry::Out { ref_id: 3, target: other, registered_name: None, priority: false });
+        p.monitors.push(MonEntry::Out { ref_id: 3, target: other, registered_name: None, tag: crate::atom!("DOWN"), priority: false });
         let term = || OwnedTerm::immediate(Eterm::OK);
         scheduler::push_signal(&me, Signal::Exit { from: other, reason: term(), kind: later }, false);
         scheduler::push_signal(&me, Signal::AliasMsg { alias: 1, msg: term() }, false);
@@ -3315,7 +3314,7 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
         p.add_link(peer, None);
     }
     p.trap_exit = trap;
-    p.monitors.push(MonEntry::Out { ref_id: 70, target: other, registered_name: None, priority: false });
+    p.monitors.push(MonEntry::Out { ref_id: 70, target: other, registered_name: None, tag: crate::atom!("DOWN"), priority: false });
     p.monitors.push(MonEntry::In { ref_id: 71, watcher: other, priority: false });
     let me = scheduler::lookup(p.id).unwrap();
     let push = |signal| scheduler::push_signal(&me, signal, false);
@@ -3365,6 +3364,7 @@ fn all_signals(p: &mut Process, other: Eterm, trap: bool) {
         link: made,
         monitor: made,
         monitor_requested: true,
+        monitor_tag: None,
         priority: false,
         tag: Some(own(9)),
     };
@@ -3433,6 +3433,7 @@ fn nth_signal(kind: usize, i: u64, other: Eterm, alias: u64, harmless: Eterm) ->
             link: true,
             monitor: true,
             monitor_requested: true,
+            monitor_tag: None,
             priority: false,
             tag: Some(OwnedTerm::immediate(number)),
         }),

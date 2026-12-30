@@ -779,7 +779,7 @@ enum TimerKind {
     /// scope the timer was set in, which has to stay for as long: it is dropped after it.
     Send {
         msg: OwnedTerm,
-        scope: Option<scope::Stay>,
+        scope: Option<SendTimer>,
         tref: u64,
         dest: Eterm,
     },
@@ -790,27 +790,28 @@ struct Timer {
     kind: TimerKind,
 }
 
-struct TimerNode {
+pub(crate) struct TimerNode {
     timer: Option<Timer>,
     prev: usize,
     next: usize,
 }
 
-// A wheel pools its nodes across scopes. Charge a checked-out slot, just
-// like a pooled mailbox node. Send timers carry their owner's Stay through
-// cancellation and expiry. A receive wait owns its slot until it sees the
-// timeout or disarms it, whichever comes first.
-impl TimerNode {
-    fn send_slot(timer: &Timer, slots: i64) {
-        if let TimerKind::Send { scope: Some(owner), .. } = &timer.kind {
-            owner.account().line().add_other(slots * size_of::<Self>() as i64);
-        }
-    }
+/// A send timer borrows a wheel node until cancellation or delivery. The
+/// scope stays alive until both the message and this charge have gone.
+struct SendTimer(scope::Stay);
 
-    fn recv_slot(p: &Process, slots: i64) {
-        if !p.scope.is_root() {
-            p.scope.account().line().add_other(slots * size_of::<Self>() as i64);
-        }
+impl SendTimer {
+    fn new(owner: scope::Stay) -> Self {
+        owner.account().line().add_other(size_of::<TimerNode>() as i64);
+        Self(owner)
+    }
+}
+
+impl Drop for SendTimer {
+    // Keep the wheel's existing None fast path inlined when dropping a timer.
+    #[inline(never)]
+    fn drop(&mut self) {
+        self.0.account().line().add_other(-(size_of::<TimerNode>() as i64));
     }
 }
 
@@ -906,7 +907,6 @@ impl TimerWheel {
         let slot = deadline as usize % WHEEL_SLOTS;
         let queue = self.slots[slot].insert_queue(deadline);
 
-        TimerNode::send_slot(&timer, 1);
         let node = TimerNode {
             timer: Some(timer),
             prev: queue.tail,
@@ -994,9 +994,6 @@ impl TimerWheel {
         node.next = self.free_node;
         self.free_node = index;
         let timer = node.timer.take();
-        if let Some(timer) = &timer {
-            TimerNode::send_slot(timer, -1);
-        }
         #[cfg(test)]
         {
             self.held -= usize::from(timer.is_some());
@@ -1759,7 +1756,7 @@ impl Scheduler {
         let mut wheel = self.lock_timers();
         let node = wheel.insert(Timer {
             deadline,
-            kind: TimerKind::Send { msg, scope: scope.stay(), tref, dest },
+            kind: TimerKind::Send { msg, scope: scope.stay().map(SendTimer::new), tref, dest },
         });
         // Publish the ref before releasing the wheel to the expiry path.
         scope
@@ -1837,7 +1834,7 @@ impl Scheduler {
                     }
                 }
                 TimerKind::Send { msg, scope: set_in, tref, dest } => {
-                    let scope = set_in.as_deref().copied().unwrap_or(rt.root());
+                    let scope = set_in.as_ref().map_or(rt.root(), |owner| *owner.0);
                     // The message is freed in its scope, whether it is delivered or not.
                     let _in = scope::enter(scope);
                     let live = scope
@@ -2471,6 +2468,7 @@ impl Scheduler {
         &self,
         pr: ProcRef,
         quantum: i64,
+        #[cfg(not(target_arch = "wasm32"))] dirty_timer: &mut Option<bool>,
         #[cfg(not(target_arch = "wasm32"))] mfa_cache: *mut crate::exports::fast_mfa::Cache,
     ) -> u64 {
         if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
@@ -2512,6 +2510,12 @@ impl Scheduler {
             slice.complete(p);
         }
         let used = reductions_used(p, budget).max(1);
+        // Only an island uses turn on native. A dirty handoff can give
+        // another thread the process before turn returns to its runner.
+        #[cfg(not(target_arch = "wasm32"))]
+        if p.yield_reason == Y_DIRTY {
+            *dirty_timer = Some(p.recv_timer.is_some());
+        }
         after_switch_out(pr, false, budget);
         used
     }
@@ -3006,7 +3010,7 @@ impl DirtyPool {
     fn ensure_started(&self) {
         self.started.call_once(|| {
             for i in 0..self.wall_time.len() {
-                spawn_dirty_thread(self.io, i);
+                account::allocations::shared(|| spawn_dirty_thread(self.io, i));
             }
         });
     }
@@ -3324,9 +3328,6 @@ pub(crate) fn make_process_on(
         }
         if opts.monitor {
             let rid = new_ref_id();
-            if let Some(tag) = opts.monitor_tag {
-                install_monitor_tag(rid, tag);
-            }
             if let Some(mode) = opts.monitor_alias {
                 install_monitor_alias(parent, rid, mode, opts.monitor_priority);
             }
@@ -3334,6 +3335,7 @@ pub(crate) fn make_process_on(
                 ref_id: rid,
                 target: p.pid(),
                 registered_name: None,
+                tag: opts.monitor_tag.unwrap_or(crate::atom!("DOWN")),
                 priority: opts.monitor_priority,
             });
             p.monitors.push(MonEntry::In {
@@ -4124,10 +4126,10 @@ fn down_msg(
     ref_id: u64,
     watcher: u64,
     target: Eterm,
-    name: Option<Eterm>,
+    name: Option<u32>,
+    tag: Eterm,
     reason: Eterm,
 ) -> OwnedTerm {
-    let tag = take_monitor_tag(ref_id);
     OwnedTerm::build(|f| {
         let r = heap::copy_term(reason, f);
         let mref = heap::make_ref(f, ref_id, watcher);
@@ -4136,32 +4138,13 @@ fn down_msg(
         } else {
             crate::atom!("process")
         };
-        let tag = match &tag {
-            Some(t) => heap::copy_term(t.term, f),
-            None => crate::atom!("DOWN"),
-        };
+        let tag = heap::copy_term(tag, f);
         let object = match name {
-            Some(name) => heap::make_tuple(f, &[name, crate::term::local_node()]),
+            Some(name) => heap::make_tuple(f, &[Eterm::from_atom(name), crate::term::local_node()]),
             None => heap::copy_term(target, f),
         };
         heap::make_tuple(f, &[tag, mref, kind, object, r])
     })
-}
-
-/// Custom `'DOWN'` tags (`{tag, Tag}`), by monitor ref id. Looked up when
-/// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
-/// keeps the common tag-less case lock-free.
-static MON_TAGS: Mutex<Option<crate::pad::FastIdMap<u64, OwnedTerm>>> = Mutex::new(None);
-pub(crate) static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) fn install_monitor_tag(ref_id: u64, tag: Eterm) {
-    let previous = MON_TAGS
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get_or_insert_with(crate::pad::FastIdMap::default)
-        .insert(ref_id, OwnedTerm::copy_of(tag));
-    debug_assert!(previous.is_none(), "a monitor ref can only be installed once");
-    MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
 }
 
 pub(crate) fn install_monitor_alias(
@@ -4172,19 +4155,6 @@ pub(crate) fn install_monitor_alias(
 ) {
     process.aliases.push((ref_id, priority));
     process.monitor_aliases.push((ref_id, mode));
-}
-
-fn take_monitor_tag(ref_id: u64) -> Option<OwnedTerm> {
-    if MON_TAGS_N.load(Ordering::Acquire) == 0 {
-        return None;
-    }
-    let t = MON_TAGS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()?
-        .remove(&ref_id)?;
-    MON_TAGS_N.fetch_sub(1, Ordering::AcqRel);
-    Some(t)
 }
 
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
@@ -4345,11 +4315,12 @@ fn handle_signal(p: &mut Process, s: Signal) {
             if let Some(MonEntry::Out {
                 target,
                 registered_name,
+                tag,
                 priority,
                 ..
             }) = remove_monitor(p, ref_id)
             {
-                let msg = down_msg(ref_id, p.id, target, registered_name, reason.term);
+                let msg = down_msg(ref_id, p.id, target, registered_name, tag, reason.term);
                 p.enqueue_msg(msg, priority);
             }
         }
@@ -4387,6 +4358,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 link,
                 monitor,
                 monitor_requested,
+                monitor_tag,
                 priority,
                 tag,
             } => {
@@ -4399,10 +4371,15 @@ fn handle_signal(p: &mut Process, s: Signal) {
                     crate::trace::procs::procs(p.shared(), p.pid(), "link", result);
                 }
                 if spawned && monitor {
+                    let tag = monitor_tag.map_or(crate::atom!("DOWN"), |tag| {
+                        p.attach_frag(tag.frag);
+                        tag.term
+                    });
                     p.monitors.push(MonEntry::Out {
                         ref_id,
                         target: result,
                         registered_name: None,
+                        tag,
                         priority,
                     });
                 } else if monitor_requested {
@@ -4508,7 +4485,6 @@ fn answer_dead_signal(id: u64, signal: Signal, exiting: Option<Eterm>) {
                 monitor,
                 ..
             } => {
-                forget_monitor_tag(ref_id);
                 if link && result.term.is_pid() {
                     send_exit(me, result.term, exiting.unwrap_or(noproc), true);
                 }
@@ -4632,17 +4608,14 @@ pub fn monitor_tagged(
     priority: bool,
 ) -> Eterm {
     let rid = new_ref_id();
-    if let Some(tag) = tag {
-        install_monitor_tag(rid, tag);
-    }
     let mref = heap::make_ref(p, rid, p.id);
-    monitor_as(p, rid, target, priority);
+    monitor_as(p, rid, target, tag, priority);
     mref
 }
 
 /// Has `p` monitor `target` as monitor `rid`.
 #[inline(always)]
-pub(crate) fn monitor_as(p: &mut Process, rid: u64, target: Eterm, priority: bool) {
+pub(crate) fn monitor_as(p: &mut Process, rid: u64, target: Eterm, tag: Option<Eterm>, priority: bool) {
     let registered_name = monitored_local_name(target);
     let resolved = registered_name.map_or(target, |name| {
         whereis_in(p.scope, name).filter(|id| id.is_local_pid()).unwrap_or(name)
@@ -4654,7 +4627,8 @@ pub(crate) fn monitor_as(p: &mut Process, rid: u64, target: Eterm, priority: boo
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: resolved,
-        registered_name,
+        registered_name: registered_name.map(Eterm::atom_id),
+        tag: tag.unwrap_or(crate::atom!("DOWN")),
         priority,
     });
     let failure = if is_remote_monitor_target(resolved) {
@@ -4705,13 +4679,11 @@ pub(crate) fn send_late_downs(p: &mut Process) {
 /// monitor only waits to be removed.
 pub(crate) fn monitor_time_offset(p: &mut Process, tag: Option<Eterm>, priority: bool) -> Eterm {
     let rid = new_ref_id();
-    if let Some(tag) = tag {
-        install_monitor_tag(rid, tag);
-    }
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: crate::atom!("clock_service"),
         registered_name: None,
+        tag: tag.unwrap_or(crate::atom!("DOWN")),
         priority,
     });
     heap::make_ref(p, rid, p.id)
@@ -4751,14 +4723,7 @@ fn has_monitor(p: &Process, rid: u64) -> bool {
 /// The monitor a spawn request of `p` asked for that no spawn will bring (it failed, or
 /// the request was abandoned): its `'DOWN'` tag and its alias go.
 pub(crate) fn forget_spawn_monitor(p: &mut Process, ref_id: u64) {
-    forget_monitor_tag(ref_id);
     remove_monitor(p, ref_id);
-}
-
-/// Drops the `'DOWN'` tag of monitor `ref_id` (of a process that is gone, or never got the
-/// monitor).
-pub(crate) fn forget_monitor_tag(ref_id: u64) {
-    drop(take_monitor_tag(ref_id));
 }
 
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
@@ -4773,7 +4738,6 @@ fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
 }
 
 pub(crate) fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
-    drop(take_monitor_tag(rid));
     if let Some(MonEntry::Out { target, .. }) = remove_monitor(p, rid) {
         if target.is_local_port() {
             return if crate::port::demonitor(target, rid) {
@@ -4864,7 +4828,6 @@ pub(crate) fn disarm_recv_timer(p: &mut Process) -> bool {
         return false;
     };
     p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-    TimerNode::recv_slot(p, -1);
     let (sched, node) = std::mem::replace(&mut p.recv_timer_at, (0, NO_TIMER));
     if let Some(sched) = runtime().schedulers.get(sched) {
         sched.remove_recv_timer(node, p.id, gen);
@@ -4925,7 +4888,6 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
         match p.recv_timer {
             Some(g) if sh.timed_out.load(Ordering::SeqCst) == g => {
                 // The timer fired: the wheel no longer holds it.
-                TimerNode::recv_slot(p, -1);
                 p.recv_timer = None;
                 p.recv_timer_at = (0, NO_TIMER);
                 sh.wait_gen.fetch_add(1, Ordering::SeqCst);
@@ -4951,7 +4913,6 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
             .or_else(|| u64::try_from(timeout_ms).ok());
         if let Some(timeout) = timeout {
             let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
-            TimerNode::recv_slot(p, 1);
             p.recv_timer = Some(g);
             let deadline = runtime().now_ms_up().saturating_add(timeout);
             #[cfg(target_arch = "wasm32")]
@@ -5247,7 +5208,6 @@ impl ExitState {
                     }
                 }
                 MonEntry::Out { ref_id, target, .. } => {
-                    drop(take_monitor_tag(ref_id));
                     if target.is_local_port() {
                         crate::port::demonitor(target, ref_id);
                     } else if target.is_local_pid() {
@@ -5467,7 +5427,7 @@ fn live_timer_pending(rt: &Runtime) -> bool {
         for t in w.pending_timers() {
             match &t.kind {
                 TimerKind::Recv { pid, gen } => recv.push((*pid, *gen)),
-                TimerKind::Send { scope, tref, .. } => send.push((scope.clone(), *tref)),
+                TimerKind::Send { scope, tref, .. } => send.push((scope.as_ref().map(|owner| owner.0.clone()), *tref)),
                 TimerKind::IdleHeap { .. } => {}
             }
         }
@@ -6603,6 +6563,7 @@ mod tests {
                         link: true,
                         monitor: false,
                         monitor_requested: false,
+                        monitor_tag: None,
                         priority: false,
                         tag: None,
                     }))
@@ -7907,7 +7868,7 @@ mod tests {
         p.aliases.extend([(17, false), (42, true)]);
         p.add_link(pid(9), None);
         p.add_link(pid(10), None);
-        p.monitors.push(MonEntry::Out { ref_id: 70, target: pid(11), registered_name: None, priority: false });
+        p.monitors.push(MonEntry::Out { ref_id: 70, target: pid(11), registered_name: None, tag: crate::atom!("DOWN"), priority: false });
         p.monitors.push(MonEntry::In { ref_id: 71, watcher: pid(12), priority: false });
         let mut frag = HeapFrag::new();
         let tuple = heap::make_tuple(&mut frag, &[Eterm::OK, Eterm::small(5)]);
@@ -7951,6 +7912,7 @@ mod tests {
                 link: true,
                 monitor: true,
                 monitor_requested: true,
+                monitor_tag: None,
                 priority: false,
                 tag: Some(OwnedTerm::immediate(crate::atom!("spawn_reply"))),
             })),
@@ -8877,7 +8839,6 @@ pub(crate) fn world(me: u64) -> Vec<(&'static str, String)> {
     named.sort();
     let mut timers: Vec<_> = timer_refs.lock().unwrap().iter().map(|(id, t)| (*id, t.deadline, t.dest.0)).collect();
     timers.sort();
-    let tags = MON_TAGS.lock().unwrap().as_ref().map_or(0, |tags| tags.len());
     vec![
         ("processes", format!("{processes:?}")),
         ("spawned", format!("{spawned} {next_pid:?} {live}")),
@@ -8885,7 +8846,6 @@ pub(crate) fn world(me: u64) -> Vec<(&'static str, String)> {
         ("names", format!("{named:?}")),
         ("timers", format!("{timers:?}")),
         ("timer_wheel", timer_wheel_len().to_string()),
-        ("monitor_tags", tags.to_string()),
         ("exit_waiters", EXIT_WAITERS.lock().unwrap().len().to_string()),
         ("scopes", scopes.world()),
     ]
@@ -8914,9 +8874,6 @@ pub(crate) fn change_world(item: &str, other: Eterm) {
             rt.root.timer_refs.lock().unwrap().insert(u64::MAX, timer);
         }
         "timer_wheel" => drop(rt.schedulers[0].add_recv_timer(rt.now_ms() + 600_000, other.pid_id(), u64::MAX)),
-        "monitor_tags" => {
-            MON_TAGS.lock().unwrap().get_or_insert_with(Default::default).insert(u64::MAX, OwnedTerm::immediate(Eterm::NIL));
-        }
         "scopes" => rt.scopes.change(),
         "exit_waiters" => drop(EXIT_WAITERS.lock().unwrap().insert(u64::MAX, std::sync::mpsc::channel().0)),
         _ => panic!("no table {item}"),

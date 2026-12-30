@@ -1923,7 +1923,10 @@ fn collect_inner(
     }
     for monitor in &mut p.monitors {
         let term = match monitor {
-            crate::process::MonEntry::Out { target, .. } => target,
+            crate::process::MonEntry::Out { target, tag, .. } => {
+                c.evacuate(&mut tag.0);
+                target
+            }
             crate::process::MonEntry::In { watcher, .. } => watcher,
         };
         c.evacuate(&mut term.0);

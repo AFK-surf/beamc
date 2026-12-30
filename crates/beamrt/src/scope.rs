@@ -799,6 +799,8 @@ mod allocation_tests {
         assert_eq!(owner.account().used(), 0);
     }
 
+    // A last line of defence only. Normal paths must release storage in its
+    // own scope or transfer its charge, never rely on reuse of its address.
     #[test]
     fn a_foreign_free_cannot_discount_live_storage() {
         let a = Scope::limited(0, 8 << 20);

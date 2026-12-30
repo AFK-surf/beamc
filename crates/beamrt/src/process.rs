@@ -539,7 +539,10 @@ pub enum MonEntry {
     Out {
         ref_id: u64,
         target: Eterm,
-        registered_name: Option<Eterm>,
+        /// Atom id when the object of DOWN is a local registered name.
+        registered_name: Option<u32>,
+        /// Held on the watcher's heap, like a boxed target.
+        tag: Eterm,
         priority: bool,
     },
     /// `watcher` monitors this process.
@@ -1625,6 +1628,7 @@ mod monitor_list_tests {
             ref_id: rid,
             target: Eterm::NIL,
             registered_name: None,
+            tag: crate::atom!("DOWN"),
             priority: false,
         }
     }

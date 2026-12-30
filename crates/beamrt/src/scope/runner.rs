@@ -124,7 +124,7 @@ pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opt
     // SAFETY: as above.
     let p = unsafe { cell.proc_mut() };
     let watch = scheduler::new_ref_id();
-    p.monitors.push(MonEntry::Out { ref_id: watch, target: owner.pid(), registered_name: None, priority: false });
+    p.monitors.push(MonEntry::Out { ref_id: watch, target: owner.pid(), registered_name: None, tag: crate::atom!("DOWN"), priority: false });
     owner.monitors.push(MonEntry::In { ref_id: watch, watcher: cell.pid(), priority: false });
     scope.island().runner.store(cell.sh.id, Ordering::Release);
     #[cfg(test)]
@@ -285,7 +285,7 @@ impl Runner {
                     let watched = self.watched.entry(target).or_insert_with(|| {
                         let ref_id = scheduler::new_ref_id();
                         let _in = enter(p.scope);
-                        scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), false);
+                        scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), None, false);
                         Watched { ref_id, monitors: FastIdMap::default() }
                     });
                     watched.monitors.insert(ref_id, (watcher, priority));
@@ -316,12 +316,30 @@ impl Runner {
         let begun = Instant::now();
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let before = thread_cpu_ns();
+        // SAFETY: the runner alone runs these processes. A timer firing
+        // sets timed_out, not recv_timer. Only the process consumes it.
+        let armed = || unsafe { pr.proc_mut().recv_timer.is_some() };
+        let had_timer = armed();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut dirty_timer = None;
         let used = account::preempt_at_limit(pr.ctx(), || sched.turn(
             pr.clone(),
             QUANTUM,
             #[cfg(not(target_arch = "wasm32"))]
+            &mut dirty_timer,
+            #[cfg(not(target_arch = "wasm32"))]
             &raw mut *self.mfa_cache,
         ));
+        // A dirty call does not run receive. Use the snapshot taken
+        // before handoff instead of borrowing a process it may now own.
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_timer = dirty_timer.unwrap_or_else(armed);
+        #[cfg(target_arch = "wasm32")]
+        let has_timer = armed();
+        if had_timer != has_timer {
+            let bytes = size_of::<scheduler::TimerNode>() as i64;
+            self.scope.account().line().add_other(if has_timer { bytes } else { -bytes });
+        }
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.scope.island().longest_turn.fetch_max(thread_cpu_ns() - before, Ordering::Relaxed);
         self.take_requests(p);
@@ -671,6 +689,129 @@ pub(crate) mod tests {
             }
         });
         crate::program::mark_islands(&[]);
+    }
+
+    // These processes start with one stack window each. Exclude allocator
+    // storage (including retained capacity), and settle pooled signal nodes
+    // before looking for any borrowed timer nodes.
+    fn timer_bytes() -> i64 {
+        super::super::settle_signals();
+        let scope = super::super::current();
+        scope.account().outside_register() - (scope.process_count() * asm_ctx::STACK_INITIAL) as i64
+    }
+
+    fn parked(h: &mut Proc, child: Eterm) -> ProcRef {
+        let pr = scheduler::lookup(child.pid_id()).unwrap();
+        while pr.sh.state.load(Ordering::Acquire) != ST_WAITING {
+            h.yield_now();
+        }
+        pr
+    }
+
+    #[test]
+    fn processes_without_timers_pay_only_for_their_stacks_outside_the_allocator() {
+        owner(|h| {
+            let entry = body(|h| {
+                let before = timer_bytes();
+                let children: Vec<_> = (0..32).map(|_| h.spawn(|h| {
+                    h.receive_any(None);
+                })).collect();
+                for &child in &children {
+                    parked(h, child);
+                }
+                assert_eq!(timer_bytes(), before);
+                for child in children {
+                    h.send(child, Eterm::OK);
+                }
+                while super::super::current().process_count() > 1 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(), before);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn a_timer_costs_one_node_only_while_held() {
+        use crate::mailbox::Signal;
+        use crate::process_request::Request;
+        const NODE: i64 = size_of::<scheduler::TimerNode>() as i64;
+
+        extern "C" fn hibernate(ctx: *mut ProcessCtx) -> u64 {
+            let p = unsafe { from_ctx(ctx) };
+            scheduler::recv_wait_body(p, 60_000);
+            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+            let p = unsafe { from_ctx(ctx) };
+            p.yield_reason = Y_HIBERNATE;
+            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+            unreachable!("hibernate discarded the stack");
+        }
+
+        owner(|h| {
+            let entry = body(|h| {
+                let before = timer_bytes();
+                for kill in [false, true] {
+                    let child = h.spawn(|h| {
+                        h.receive_any(Some(Duration::from_secs(60)));
+                    });
+                    let pr = parked(h, child);
+                    assert_eq!(timer_bytes(), before + NODE);
+                    scheduler::push_signal(&pr, Signal::ProcessRequest(Request::suspend(h.pid())), false);
+                    parked(h, child);
+                    assert_eq!(timer_bytes(), before);
+                    scheduler::push_signal(&pr, Signal::ProcessRequest(Request::release(h.pid())), false);
+                    parked(h, child);
+                    assert_eq!(timer_bytes(), before + NODE);
+                    if kill {
+                        h.exit_signal(child, crate::atom!("kill"));
+                    } else {
+                        h.send(child, Eterm::OK);
+                    }
+                    while super::super::current().process_count() > 1 {
+                        h.yield_now();
+                    }
+                    assert_eq!(timer_bytes(), before);
+                }
+                assert_eq!(h.receive_any(Some(Duration::from_millis(1))), None);
+                h.yield_now();
+                assert_eq!(timer_bytes(), before);
+
+                let child = scheduler::spawn_compiled(hibernate as *const () as usize, &[], SpawnOpts::default(), Some(h.process())).pid;
+                let pr = parked(h, child);
+                assert_eq!(timer_bytes(), before + NODE);
+                scheduler::wake_process(&pr);
+                parked(h, child);
+                assert_eq!(timer_bytes(), before);
+                h.exit_signal(child, crate::atom!("kill"));
+                while super::super::current().process_count() > 1 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(), before);
+
+                scheduler::recv_wait_body(h.process(), 60_000);
+                h.run_dirty(false, |_| 0);
+                assert_eq!(timer_bytes(), before + NODE);
+                assert!(scheduler::disarm_recv_timer(h.process()));
+                h.yield_now();
+                assert_eq!(timer_bytes(), before);
+
+                let id = scheduler::send_after(60_000, h.pid(), OwnedTerm::immediate(Eterm::OK));
+                assert_eq!(timer_bytes(), before + NODE);
+                assert!(scheduler::cancel_timer(id).is_some());
+                assert_eq!(timer_bytes(), before);
+                scheduler::send_after(1, h.pid(), OwnedTerm::immediate(Eterm::OK));
+                assert_eq!(h.receive_any(None), Some(Eterm::OK));
+                // Delivery wakes us before the firing scheduler drops the owner.
+                while super::super::current().island().visitors.load(Ordering::Acquire) != 0 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(), before);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
     }
 
     #[test]

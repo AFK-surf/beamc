@@ -196,6 +196,8 @@ pub enum RemoteSignal {
         /// The request asked for a monitor (its tag and alias are to be forgotten when the
         /// reply brings none).
         monitor_requested: bool,
+        /// Custom DOWN tag of the pending monitor, separate from the reply tag.
+        monitor_tag: Option<OwnedTerm>,
         priority: bool,
         tag: Option<OwnedTerm>,
     },

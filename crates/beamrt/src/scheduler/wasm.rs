@@ -106,7 +106,7 @@ impl Scheduler {
                 live
             }
             TimerKind::Send { scope, tref, .. } => {
-                let scope = scope.as_deref().copied().unwrap_or(rt.root());
+                let scope = scope.as_ref().map_or(rt.root(), |owner| *owner.0);
                 let refs = scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
                 refs.contains_key(tref)
             }

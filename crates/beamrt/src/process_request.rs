@@ -636,7 +636,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                     "process"
                 };
                 let object = if let Some(name) = registered_name {
-                    heap::make_tuple(out, &[name, crate::term::local_node()])
+                    heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()])
                 } else {
                     target
                 };

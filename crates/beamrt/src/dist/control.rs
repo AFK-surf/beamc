@@ -74,6 +74,7 @@ struct PendingSpawn {
     monitor: bool,
     /// What the request asked for; `monitor` becomes what the reply brings.
     monitor_requested: bool,
+    monitor_tag: Option<OwnedTerm>,
     priority: bool,
     /// The tag of the reply message on success and on failure, `None` for none (`{reply, _}`).
     on_success: Option<OwnedTerm>,
@@ -97,6 +98,7 @@ impl PendingSpawn {
             link: self.link,
             monitor: self.monitor,
             monitor_requested: self.monitor_requested,
+            monitor_tag: self.monitor_tag,
             priority: self.priority,
             tag,
         }
@@ -140,7 +142,6 @@ impl Broken {
         }
         for spawn in self.spawns {
             if spawn.ended.is_some() {
-                scheduler::forget_monitor_tag(spawn.ref_id);
                 continue;
             }
             let requester = spawn.requester;
@@ -1471,7 +1472,6 @@ fn spawn_reply(
         // The requester is gone, or abandoned the request: what the new process holds with
         // it ends (OTP `handle_dist_spawn_reply_exiting`, and the `abandoned` exit).
         drop(table);
-        scheduler::forget_monitor_tag(ref_id);
         if link {
             send_control(node, |h| Control::Exit {
                 from: to.0,
@@ -1549,9 +1549,6 @@ pub(crate) fn spawn_request(p: &mut Process, a: &[Eterm]) -> BifResult {
     let owner = if options.monitor { p.id } else { 0 };
     let reference = heap::make_ref(p, id, owner);
     if options.monitor {
-        if let Some(tag) = options.monitor_tag {
-            scheduler::install_monitor_tag(id, tag);
-        }
         if let Some(mode) = options.monitor_alias {
             scheduler::install_monitor_alias(p, id, mode, options.monitor_priority);
         }
@@ -1563,6 +1560,7 @@ pub(crate) fn spawn_request(p: &mut Process, a: &[Eterm]) -> BifResult {
         link: options.link,
         monitor: options.monitor,
         monitor_requested: options.monitor,
+        monitor_tag: options.monitor_tag.map(OwnedTerm::copy_of),
         priority: options.monitor_priority,
         on_success: options.on_success.then(|| OwnedTerm::copy_of(tag.term)),
         on_error: options.on_error.then(|| OwnedTerm::copy_of(tag.term)),

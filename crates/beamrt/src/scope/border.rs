@@ -228,9 +228,10 @@ pub(super) fn down_across(watcher: Eterm, ref_id: u64, reason: Eterm, priority: 
     if !current().is_foreign(id) {
         return;
     }
+    // Only borrow the encoding in the watcher's scope. Its buffer belongs here.
     let packed = Packed::new(reason, Some(REASON_BYTES));
     signal(id, priority, || {
-        let reason = packed.ok().and_then(|packed| packed.unpack().ok());
+        let reason = packed.as_ref().ok().and_then(|packed| packed.unpack().ok());
         Signal::MonitorDown { ref_id, reason: reason.unwrap_or_else(|| OwnedTerm::immediate(exited())) }
     });
 }
@@ -517,6 +518,95 @@ mod tests {
             h.send(a.entry, Eterm::OK);
             assert_eq!(outcome(h, &a, &a_scope), "{returned,normal}");
             assert_eq!((lent(&a_scope), lent(&b_scope)), (0, 0));
+        });
+    }
+
+    #[test]
+    fn exit_reports_leave_no_encoding_in_a_live_scope() {
+        const WARM: usize = super::super::REG_SHARDS;
+        const ROUNDS: usize = WARM + 128;
+        fn length(i: usize) -> usize {
+            if i < WARM { 80 } else { 257 + (i - WARM) * 431 }
+        }
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                let scope = current();
+                let mut start = None;
+                for i in 0..ROUNDS {
+                    h.spawn(move |child| {
+                        child.send(parent, child.pid());
+                        assert_eq!(next(child), Eterm::OK);
+                        let reason = child.binary(&vec![42; length(i)]);
+                        child.exit(reason);
+                    });
+                    // The parent's send can wake the child before the sending
+                    // scheduler has settled its signal nodes and left this scope.
+                    while scope.process_count() > 1 || scope.island().visitors.load(Ordering::Acquire) != 0 {
+                        h.yield_now();
+                    }
+                    // The pid and the reply have both been received. There are no loans.
+                    // Count the register's retained capacity separately from live storage.
+                    super::super::settle_signals();
+                    let (live, count, capacity) = scope.account().live_allocations();
+                    let usage = (live, count);
+                    if i + 1 == WARM {
+                        start = Some(usage);
+                    } else if i >= WARM {
+                        assert_eq!(Some(usage), start, "after DOWN {i}, register holds {capacity} bytes");
+                    }
+                }
+            });
+            let me = h.pid();
+            let (s, scope) = started(h, 64 * MB, entry, me);
+            for i in 0..ROUNDS {
+                let child = next(h);
+                let reference = h.monitor(child);
+                h.send(child, Eterm::OK);
+                let down = next(h);
+                let &[tag, monitor, _, pid, reason] = down.tuple_elems() else { panic!("{down}") };
+                assert_eq!((tag, pid), (crate::atom!("DOWN"), child));
+                assert!(crate::term::eq(monitor, reference));
+                assert_eq!(crate::binary::to_bytes(reason), vec![42; length(i)]);
+            }
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn only_the_watcher_can_remove_a_down_tag() {
+        owner(|h| {
+            for foreign in [false, true] {
+                let target = h.spawn(|h| { next(h); });
+                let tag = h.tuple(&[Eterm::OK, Eterm::small(42)]);
+                let reference = scheduler::monitor_tagged(h.process(), target, Some(tag), false);
+                if foreign {
+                    let entry = body(|h| {
+                        let reference = h.x(0);
+                        assert!(!scheduler::demonitor(h.process(), reference));
+                    });
+                    let (s, scope) = started(h, 64 * MB, entry, reference);
+                    assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+                } else {
+                    let other = h.spawn(|h| {
+                        let msg = next(h);
+                        let &[parent, reference] = msg.tuple_elems() else { panic!("{msg}") };
+                        assert!(!scheduler::demonitor(h.process(), reference));
+                        h.send(parent, Eterm::OK);
+                    });
+                    let input = h.tuple(&[h.pid(), reference]);
+                    h.send(other, input);
+                    assert_eq!(next(h), Eterm::OK);
+                }
+                h.push_root(reference);
+                collect(h);
+                let reference = h.pop_root().unwrap();
+                h.send(target, Eterm::OK);
+                let down = next(h);
+                let expected = h.tuple(&[Eterm::OK, Eterm::small(42)]);
+                assert!(crate::term::eq(down.tuple_elems()[0], expected), "{down}");
+                assert!(crate::term::eq(down.tuple_elems()[1], reference));
+            }
         });
     }
 

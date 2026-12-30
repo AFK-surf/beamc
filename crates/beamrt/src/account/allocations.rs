@@ -156,3 +156,16 @@ impl Account {
         self.change(|r| *r = Register::new());
     }
 }
+
+#[cfg(test)]
+impl Account {
+    pub(crate) fn outside_register(&self) -> i64 {
+        self.other() - self.register.lock().unwrap().used()
+    }
+
+    pub(crate) fn live_allocations(&self) -> (i64, usize, usize) {
+        let register = self.register.lock().unwrap();
+        let capacity = register.blocks.allocation_size();
+        (self.used() - capacity as i64, register.blocks.len(), capacity)
+    }
+}
