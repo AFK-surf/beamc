@@ -65,6 +65,11 @@ use beamc_core::Target;
 
 /// Bounds of the search (a function past one gets no certificate).
 const MAX_TGT_PATHS: usize = 2_048;
+/// Target-path cap for the entry-only fallback (`cert_for`): keeps small acyclic functions whose
+/// join labels were tail-merged or folded (measured max 32 paths / 480 ms across the 21 functions
+/// unlocked on OTP 29.1.2, 2026-12-30) while failing fast on wide functions (`inet_db:eq_domains/2`
+/// hits 2044 paths and >5 minutes without this cap).
+const ENTRY_MAX_TGT_PATHS: usize = 128;
 const MAX_SRC_PATHS: usize = 64;
 const MAX_TRIES: usize = 512;
 /// Reset the shared search arena once it exceeds a quarter of `MAX_NODES` so dead search trials
@@ -144,7 +149,7 @@ fn epoch_run(eps: &[u32], i: usize) -> (u32, u32) {
     (a as u32, (b - a) as u32)
 }
 
-fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
+fn tgt_paths(seg: &Segment, max_paths: usize) -> R<Vec<TgtPath>> {
     let mut out = Vec::new();
     let mut work = vec![(0u32, Vec::<u32>::new(), Vec::<(u32, bool)>::new(), Vec::<u32>::new(), 0u32)];
     while let Some((mut s, mut arms, mut lits, mut lit_eps, mut ep)) = work.pop() {
@@ -179,7 +184,7 @@ fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
                 _ => s = st.next,
             }
         }
-        if out.len() > MAX_TGT_PATHS {
+        if out.len() > max_paths {
             return Err("tgt-path-explosion".into());
         }
     }
@@ -967,12 +972,12 @@ fn joins_only(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
 pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
     let nb = low.functions[fi].ssa.blocks.len();
     let all = every_label(mf, nb);
-    cert_with_cuts(low, fi, mf, &all, sigs, vals).or_else(|why| {
+    cert_with_cuts(low, fi, mf, &all, sigs, vals, MAX_TGT_PATHS).or_else(|why| {
         let few = joins_only(mf, nb);
         let r2 = if few == all {
             Err(why.clone())
         } else {
-            cert_with_cuts(low, fi, mf, &few, sigs, vals)
+            cert_with_cuts(low, fi, mf, &few, sigs, vals, MAX_TGT_PATHS)
         };
         r2.or_else(|why2| {
             if why2 != "nomatch:cut" && why != "nomatch:cut" {
@@ -982,7 +987,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             if entry == all || entry == few {
                 return Err(why);
             }
-            cert_with_cuts(low, fi, mf, &entry, sigs, vals).map_err(|_| why)
+            cert_with_cuts(low, fi, mf, &entry, sigs, vals, ENTRY_MAX_TGT_PATHS).map_err(|_| why)
         })
     })
 }
@@ -992,7 +997,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
 /// rebuilds itself, `beamc_core::cut_check`); `Err(reason)` otherwise (no certificate is emitted;
 /// core then refuses the function, fail closed). `sigs`: `(nparams, nrets)` of every function of
 /// the selected program.
-fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u32, u32)], sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
+fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u32, u32)], sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact], max_tgt_paths: usize) -> R<Cert> {
     let f = &low.functions[fi].ssa;
     let ri = reg_info(Target::LinuxX86_64);
     if f.blocks.is_empty() {
@@ -1093,7 +1098,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     // every path into a cut (spill copies, moves) is listed there too, so the code after the
     // cut may read it from either. Found by walking every target path from the current
     // contracts and intersecting, to a fixpoint (a few rounds).
-    let tps_all: Vec<Vec<TgtPath>> = segs.iter().map(tgt_paths).collect::<R<Vec<_>>>()?;
+    let tps_all: Vec<Vec<TgtPath>> = segs.iter().map(|s| tgt_paths(s, max_tgt_paths)).collect::<R<Vec<_>>>()?;
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_blocks));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
