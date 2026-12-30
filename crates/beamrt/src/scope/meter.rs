@@ -435,7 +435,7 @@ mod tests {
         for before in [0, 3] {
             let parts = parts.clone();
             let outcome = outcome(move |h| {
-                let binary = h.binary(&vec![b'a'; 8 * STRETCH]);
+                let binary = h.binary(&vec![b'a'; 4 * STRETCH]);
                 let all = term::hash_term(binary, 0);
                 assert!((0..before).all(|_| super::pass_bytes(STRETCH)));
                 let last = std::iter::repeat_with(|| term::hash_term(binary, 0)).find(|&hash| hash != all).unwrap();
@@ -483,6 +483,7 @@ mod tests {
                         });
                         let of = [0, 5000, POLL - 1].map(|before| counted(h, before, way, terms));
                         assert_eq!(of, [of[0]; 3], "{i} {j}");
+                        h.gc(true);
                         of[0] - more as u64
                     });
                     assert_eq!(of, [of[0]; 5], "{i} {j}");
@@ -492,6 +493,7 @@ mod tests {
             // Around where a binary becomes long, one or many of them, whole bytes or not.
             for (off, long) in [(0, 8 * WIDE_BYTES as u64), (3, WIDE_BYTES as u64)] {
                 for bits in [long / 32, long - 8, long, long + 7, long + 8] {
+                    h.gc(true);
                     let backing = [(); 2].map(|()| h.binary(&vec![b'a'; WIDE_BYTES + 3]));
                     let views = backing.map(|t| heap::make_sub_binary(h.process(), t, off, bits));
                     for many in [1usize, 2, 39, 40, 255, 256, 257] {

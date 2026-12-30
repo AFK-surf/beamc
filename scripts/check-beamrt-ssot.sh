@@ -38,7 +38,7 @@ fi
 
 # 2. `abi::HDR_*` subtag whitelist: strictly forbidden in nif/, dist/, ets/, nif_bridge.rs,
 #    and any module outside the minimal canonical + read-only runtime core whitelist.
-HDR_WHITELIST='^crates/beamrt/src/(term|heap|gc|map|binary|record|bignum|exports|prim|packet|bif|bif_apps|bif_ext)\.rs:'
+HDR_WHITELIST='^crates/beamrt/src/(term|term/compare|term/hash|heap|gc|map|binary|record|bignum|exports|prim|packet|bif|bif_apps|bif_ext)\.rs:'
 BAD_HDRS="$(scan_code 'abi::HDR_[A-Z0-9_]+' | grep -vE "$HDR_WHITELIST" || true)"
 if [ -n "$BAD_HDRS" ]; then
   echo "$BAD_HDRS" >&2

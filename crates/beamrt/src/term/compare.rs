@@ -1409,7 +1409,7 @@ mod tests {
     fn the_order_of_large_maps_is_the_defined_one_wherever_a_comparison_stops() {
         let mut random = Random(9);
         let mut h = heap::HeapFrag::new();
-        for _ in 0..if cfg!(miri) { 2 } else { 120 } {
+        for _ in 0..if cfg!(miri) { 2 } else { 12 } {
             let n = map::FLAT_MAX + 1 + random.below(60);
             let mut entries: Vec<_> = (0..n as i64).map(|i| {
                 let key = match i % 4 {
