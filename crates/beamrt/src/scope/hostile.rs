@@ -978,7 +978,7 @@ fn a_tuple_copied_in_part_goes_with_its_scope() {
                 }
                 let outcome = super::runner::tests::outcome(h, &s, &scope);
                 assert_eq!(outcome, if room { "{stopped,0}" } else { "memory_exceeded" }, "{name}");
-                assert_eq!(first.get(), room.then_some(&"a part"), "{name}");
+                assert_eq!(first.get(), Some(&if room { "a part" } else { "an error" }), "{name}");
                 assert_eq!(scope.account().used(), 0, "{name}");
             });
         }
