@@ -133,7 +133,7 @@ pub fn arm_args_mut(t: &mut SsaTerm, arm: u32) -> Option<&mut Vec<ValId>> {
 
 /// Normal-control successors of a terminator.
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
-    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| out.push(target));
+    crate::ssa::ssa_match_term_succs!(t, |target, _args| out.push(target));
 }
 
 /// Rename every block reference `from -> to` in a terminator.

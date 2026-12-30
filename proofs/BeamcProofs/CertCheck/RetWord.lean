@@ -686,8 +686,8 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
     rw [BeamcProofs.Ssa.deref_val] at hu
     have hlt : u.val < ar1.nodes.val.length := by
       rcases l1.2.2.2 u hu with h | h
-      · obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV u h
-        exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 l1.1.length_le
+      · rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV u h with ⟨_, hk⟩ | ⟨_, hk⟩ <;>
+          exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 l1.1.length_le
       · exact (h no1).2
     have hv : u.val = 4294967295 := by rw [he]; exact BeamcProofs.CertCheck.Coh.none_val
     omega
@@ -801,13 +801,15 @@ theorem retRepr_place {X : CutCtx World} {R : Arena → Std.U64 → Nat → Read
     (row : ∀ p x k, Has (wArena ar2) st2 p x → Pend psT x → ValAt ar x k →
       ∃ t v, X.f.val_types.val[k]? = some t ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t (wordAt X (R ar0 w0 (j + 1)) p) v) :
     ∀ p x, Has (wArena ar2) st2 p x → Pend psT x →
-      ∃ t v, vn x = some (t, v) ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t (wordAt X (R ar0 w0 (j + 1)) p) v := by
+      (∃ j, ar.nodes.val[x]? = some (.Fresh j)) ∨
+        ∃ t v, vn x = some (t, v) ∧ BeamcProofs.Sim.LaneRepr (H (j + 1)) t (wordAt X (R ar0 w0 (j + 1)) p) v := by
   intro r x hr hp
-  obtain ⟨k, hv, -, hvn⟩ := pv x hp
-  obtain ⟨t, v, hty, hrep⟩ := row r x k hr hp hv
-  have h := barAt_of hpc hs ht hi hte fa uq ba pf pf' hp hv hr
-  rw [pwOf_valAt h hr hty hrep] at hvn
-  have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep).1
-  exact ⟨_, v, hvn, by rw [hl]; exact hrep⟩
+  rcases pv x hp with ⟨j', hj'⟩ | ⟨k, hv, -, hvn⟩
+  · exact .inl ⟨j', hj'⟩
+  · obtain ⟨t, v, hty, hrep⟩ := row r x k hr hp hv
+    have h := barAt_of hpc hs ht hi hte fa uq ba pf pf' hp hv hr
+    rw [pwOf_valAt h hr hty hrep] at hvn
+    have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hrep).1
+    exact .inr ⟨_, v, hvn, by rw [hl]; exact hrep⟩
 
 end BeamcProofs.CertCheck.RetWord

@@ -94,7 +94,8 @@ theorem mg_eval (runtime : Runtime World) (m : Nat) (p : Process World) (mv : Fu
   case map entries =>
     simp only [Prim.eval, evalIndependent, mapGetMany]
     cases h : ks.mapM (mapGet entries) with
-    | none => exact .inr ⟨_, rfl⟩
+    | none =>
+      cases ks.find? (fun k => (mapGet entries k).isNone) <;> exact .inr ⟨_, rfl⟩
     | some vs => exact .inl ⟨vs, rfl, mapM_len h⟩
   all_goals exact .inr ⟨_, by simp [Prim.eval, evalIndependent, mapGetMany]; rfl⟩
 

@@ -38,7 +38,8 @@ whose instruction raised has none). -/
 def ValTrue (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Nat) (b : Bool) :
     Prop :=
   (∀ v, denote (absArena T) V n = some v → v = .bool b) ∧
-    ∀ c, denoteFails (absArena T) V n = some c → c = b
+    (∀ c, denoteFails (absArena T) V n = some c → c = b) ∧
+    ∀ t v, ¬ Word.DeadRaw T V n t v
 
 /-- A src decision the run made: a condition with that value (`Cut.Word.DecidedTrue`). -/
 def ValIs (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena) (n : Nat) (b : Bool) :
@@ -56,13 +57,28 @@ theorem denote_fails_absurd {A : BeamcProofs.SsaSym.Arena} {n : Nat} {c : Bool} 
       | (rw [denote.eq_def, hn] at hv; simp at hv)
 
 theorem ValIs.true {n : Nat} {b : Bool} (h : ValIs V T n b) : ValTrue V T n b := by
+  have noDead : ∀ t v, ¬ Word.DeadRaw T V n t v := by
+    rintro t v ⟨-, -, ⟨u, hu, hnone⟩ | ⟨k, hk, hnone⟩⟩
+    · have hA : (absArena T)[n]? = some (.val u.val) := by
+        simp only [absArena, List.getElem?_map, hu, Option.map_some]; rfl
+      rcases h with hf | hd
+      · unfold denoteFails at hf; rw [hA] at hf; simp at hf
+      · rw [denote.eq_def, hA] at hd; dsimp only at hd; rw [hnone] at hd; cases hd
+    · have hA : (absArena T)[n]? = some (.fresh k.val) := by
+        simp only [absArena, List.getElem?_map, hk, Option.map_some]; rfl
+      rcases h with hf | hd
+      · unfold denoteFails at hf; rw [hA] at hf; simp at hf
+      · rw [denote.eq_def, hA] at hd; dsimp only at hd; rw [hnone] at hd; cases hd
   rcases h with hf | hd
-  · exact ⟨fun v hv => (denote_fails_absurd hf hv).elim, fun c hc => Option.some.inj (hc.symm.trans hf)⟩
-  · exact ⟨fun v hv => Option.some.inj (hv.symm.trans hd), fun c hc => (denote_fails_absurd hc hd).elim⟩
+  · exact ⟨fun v hv => (denote_fails_absurd hf hv).elim, fun c hc => Option.some.inj (hc.symm.trans hf), noDead⟩
+  · exact ⟨fun v hv => Option.some.inj (hv.symm.trans hd), fun c hc => (denote_fails_absurd hc hd).elim, noDead⟩
 
 theorem ValTrue.of_op {n o a b : Nat} {h : Bool} (hA : (absArena T)[n]? = some (.op o a b))
     (hd : ∀ v, denote (absArena T) V n = some v → v = .bool h) : ValTrue V T n h :=
-  ⟨hd, fun c hc => by unfold denoteFails at hc; rw [hA] at hc; simp at hc⟩
+  ⟨hd, fun c hc => by unfold denoteFails at hc; rw [hA] at hc; simp at hc, by
+    rintro t v ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk, -⟩⟩
+    · simp only [absArena, List.getElem?_map, hu, Option.map_some] at hA; cases hA
+    · simp only [absArena, List.getElem?_map, hk, Option.map_some] at hA; cases hA⟩
 
 /-- On an `Op` node a decision of the run is its value. -/
 theorem ValIs.of_op {n o a b : Nat} {h : Bool} (hA : (absArena T)[n]? = some (.op o a b))

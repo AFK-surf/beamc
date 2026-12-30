@@ -218,7 +218,7 @@ theorem send_lands
       .values [m] { σ.process with world := w } [.evSend σ.process.pid d m] by simp [Prim.eval, sent]]
     rfl
   refine ⟨_, hs', ⟨rfl, rfl, fun h => ?_, fun d' hd => ?_, safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs'),
-    (by intros; simp)⟩, rfl, ?_, rfl, rfl, rfl⟩
+    (by intros; simp), (by intro _ _ _; nofun)⟩, rfl, ?_, rfl, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d' := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨_, rfl⟩
@@ -372,7 +372,7 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_send, ⟨cl.pB, _, arM, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
       UScalar.cast .U32 cl.pB.ri.cret, ?_,
       BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, md, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
-    resTy (fun d hd => by
+    resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
       obtain rfl : d = dst := List.mem_singleton.mp hd
       exact ty.1) (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, hd, hm⟩
   refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
@@ -403,9 +403,10 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         cl),
       (CallTgt (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs σt σb pi ci ar0 w0
         ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
-      ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
         HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog σb ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m) ∧
+      ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∃ q, RegHolds st2 q r.val) ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∀ q,
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m).reg q = ret) :
@@ -414,7 +415,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨ev, hs1, rfl⟩, after⟩
   exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
-    (fun R' st2 res held => .inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩)) tgt
+    (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩), hreg⟩) tgt
 
 end Here
 
@@ -681,9 +682,10 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
         (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2
         cur2 ∧
-      ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
         HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1) ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m) ∧
+      ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∃ q, RegHolds st2 q r.val) ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∀ q,
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q =
@@ -691,11 +693,22 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       send_pair R0 S hg G H hcop al8 hnc
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨hopB, _⟩
+      obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hkind, -⟩ :=
+        send_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
+      rw [← eop] at hopB
+      exact absurd hopB (by unfold mach_verify.segprod.B_SEND certcheck_mach.path_check.B_PRIM; decide)
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
-      (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy
+      (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy notMap
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
-    exact held_core R0 S hg H ha BS rfl hbar
+    exact held_core R0 S hg H ha BS rfl hbar notMap
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob

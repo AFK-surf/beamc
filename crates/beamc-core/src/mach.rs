@@ -3839,32 +3839,11 @@ fn cold_regs_in_frame_order(across: &[ValId], locs: &[Option<PhysLoc>], save_off
     regs
 }
 
-/// Registers holding values live across a `BifCmp` call that `beamrt_bif_cmp_thunk`
-/// does not preserve: only its 4 argument registers and C return register.
-/// All other allocatable GP and FP registers are preserved by the thunk.
+/// Registers holding values live across a `BifCmp` call. Save the full live
+/// set because the cut checker models `BifCmp` as clobbering all caller-saved
+/// registers (`CALL-CLOBBERS-ALL-CALLER-SAVED`).
 fn cold_live_bif_cmp_regs(s: &Sel) -> Vec<u8> {
-    let clobbered = [
-        s.ri.args[0],
-        s.ri.args[1],
-        s.ri.args[2],
-        s.ri.args[3],
-        s.ri.cret,
-    ];
-    let all = cold_live_regs(s);
-    filter_clobbered_registers(&all, &clobbered)
-}
-
-fn filter_clobbered_registers(live: &[u8], clobbered: &[u8]) -> Vec<u8> {
-    let mut regs = Vec::new();
-    let mut i = 0;
-    while i < live.len() {
-        let r = live[i];
-        if regs_contains(clobbered, r) {
-            regs.push(r);
-        }
-        i += 1;
-    }
-    regs
+    cold_live_regs(s)
 }
 
 fn emit_saves(s: &mut Sel, regs: &[u8]) {

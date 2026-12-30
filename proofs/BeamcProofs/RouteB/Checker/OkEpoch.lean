@@ -123,8 +123,10 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
         obtain ⟨b, hb, hd⟩ := hf e
         exact ⟨b, hb, by rw [BeamcProofs.SsaSym.denoteFails_prefix V absP il']; exact hd⟩
       · rw [same] at e
-        rw [BeamcProofs.SsaSym.denote_prefix V absP i il']
-        exact hnf e
+        rcases hnf e with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk, hnf'⟩⟩
+        · left; rw [BeamcProofs.SsaSym.denote_prefix V absP i il']; exact hd
+        · right; exact ⟨ht, hw, .inl ⟨u, by rwa [same], hnl⟩⟩
+        · right; exact ⟨ht, hw, .inr ⟨k, by rwa [same], hnf'⟩⟩
     · cases hv
   · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
     exact ⟨BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,
@@ -166,7 +168,7 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
     (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
-      denote (absArena a') V i = some v)
+      denote (absArena a') V i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
     (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
@@ -180,7 +182,8 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
       (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
-      ∀ n w, E.literal n = some w → E'.literal n = some w := by
+      (∀ n w, E.literal n = some w → E'.literal n = some w) ∧
+      ∀ i x, E'.valNode i = some x → E.valNode i = some x := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -216,7 +219,16 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
     al.grow len (fun _ h hi => ⟨h, hi⟩), one, hold, rfl, rfl,
     fun _ _ h => congrArg some (getD_of_some h), rfl, rfl,
     fun x hx => extV_old (.inr (by simpa [wArena] using hx)),
-    fun _ _ h => congrArg some (getD_of_some h)⟩
+    fun _ _ h => congrArg some (getD_of_some h),
+    fun i x hv => by
+      have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
+          (extEnv E a.nodes.val.length).valNode i else none) = some x := hv
+      split at hv'
+      · have h1' : (if i < a.nodes.val.length then E.valNode i else none) = some x := hv'
+        split at h1'
+        · exact h1'
+        · cases h1'
+      · cases hv'⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
         (extEnv E a.nodes.val.length).valNode i else none) = some (t, v) := hv
     split at hv'
@@ -230,10 +242,13 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
         have hd := link i t v il h1'
         refine ⟨lane_of_laneRepr h2 (fun e => termL _ _ (e ▸ h2)), fun ⟨o, x, y, hf⟩ => ?_, fun _ => hd⟩
         exfalso
-        have hg : (absArena a')[i]? = some (.fails o.val x.val y.val) := by
-          simp [absArena, hf, BeamcProofs.SsaSym.Ext.absNode]
-        rw [BeamcProofs.SsaSym.Ext.denote_fails_node hg] at hd
-        cases hd
+        rcases hd with hd | ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk, -⟩⟩
+        · have hg : (absArena a')[i]? = some (.fails o.val x.val y.val) := by
+            simp [absArena, hf, BeamcProofs.SsaSym.Ext.absNode]
+          rw [BeamcProofs.SsaSym.Ext.denote_fails_node hg] at hd
+          cases hd
+        · rw [hf] at hu; cases hu
+        · rw [hf] at hk; cases hk
       · cases h1'
     · cases hv'
   · -- the view, the epoch asked for (`hep`), its memory; every known literal word kept
@@ -251,7 +266,7 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
     (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
-      denote (absArena a') V i = some v)
+      denote (absArena a') V i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
     (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
@@ -279,7 +294,7 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
     (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
-      denote (absArena a') V i = some v)
+      denote (absArena a') V i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
     (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length) (es : EnvSide S V E)
@@ -294,7 +309,8 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       (∀ x < a.nodes.val.length, ρ' x = ρ x) ∧ E'.view = E.view ∧ E'.memAt = E.memAt ∧
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
       (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
-      ∀ n w, E.literal n = some w → E'.literal n = some w := by
+      (∀ n w, E.literal n = some w → E'.literal n = some w) ∧
+      ∀ i x, E'.valNode i = some x → E.valNode i = some x := by
   let E1 : WEnv := { E with
     live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
   have pv1 : PathVal (wArena a) E1 ρ :=
@@ -315,7 +331,7 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
     (kids' : KidsIn a') (wf' : ArenaWF a') (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
     (envT : EnvTyped f V) (pv : PathVal (wArena a) E ρ) (hep : E.epoch = ep.val)
     (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
-      denote (absArena a') V i = some v)
+      denote (absArena a') V i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
     (lt : LitsTrue ρ lits) (live : ∀ p ∈ lits.v.val, LiveSub E a p.1)
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)

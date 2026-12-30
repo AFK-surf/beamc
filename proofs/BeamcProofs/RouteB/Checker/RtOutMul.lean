@@ -358,7 +358,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     BeamcProofs.CertCheck.CutWalk.src_walk_of_accepted hA
   rw [hseen] at coh0
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1s, h2s, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
-    ⟨link, vin⟩, pend, fin⟩ :=
+    ⟨link, vin⟩, hnd, pend, fin⟩ :=
     pair_at R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte coh0 zi0 mvi0.1 al0 srcP fa nnv
       F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn words hsS
   have S1 := F.call.stat Es envT hlit hnames
@@ -401,14 +401,24 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         simp only
         decide)
   · exfalso
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ :=
-      BeamcProofs.CertCheck.CutWalk.raised_callBif hA hsS (hpc := hpc) (hpx := hpx) h1s h2s hrais
-    obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
-      BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
-    obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ := tk
-    have e := hopOf hpb; rw [e] at ia
-    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+    rcases BeamcProofs.CertCheck.CutWalk.raised_callBif hA hsS (hpc := hpc) (hpx := hpx) h1s h2s hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+        BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+        BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
   · have r' : BeamcProofs.CertCheck.CutWalk.RowAt (P.X g).f ((P.X g).cert.paths.val[pi.val])
         ((P.X g).cert.cut.paths.val[pi.val]) x' b' sb bu fr z' :=
       ⟨h2s.going, h2s.blk, h2s.hbu, h2s.hsb, h2s.harm, h2s.rows.tail hstep, hl⟩
@@ -427,9 +437,26 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF at1 fin hopOf
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-      rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+    rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
+      ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+    swap
+    · exfalso
+      have ia' : IsAnyArith key.1 := (hopOf hpb) ▸ ia
+      rcases ia' with (hadd | hsub) | hmul
+      · rw [hadd] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_ADD at hisbo
+        simp at hisbo
+      · rw [hsub] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_SUB at hisbo
+        simp at hisbo
+      · rw [hmul] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_MUL at hisbo
+        simp at hisbo
     rw [hbu, hsb] at hbk; cases hbk
     have ia' : IsAnyArith key.1 := (hopOf hpb) ▸ ia
     have bd : (BeamcProofs.SsaSym.Ext.absArena a).length < BeamcProofs.SsaSym.NONE := by
@@ -775,7 +802,13 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           wordsR
       have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' ops (.inr ⟨_, hcop⟩) named ha BS
         (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (.inl ⟨_, hres⟩) resTy
-      refine ⟨T.1, T.2, fun bar hbar r' hr' => ?_⟩
+        (by
+          rintro ⟨h, -⟩
+          obtain ⟨hopE, -, -, -⟩ := iter_args hi' ha BS.kind
+          rw [hopE] at h
+          unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL at h
+          simp at h)
+      refine ⟨T.1, T.2.1, fun bar hbar r' hr' => ?_⟩
       have heldW : ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r'.val := by
         obtain ⟨est, -⟩ := barrier_at hi'
         have hstp : (P.X g).segs.val[ci'.val].steps.val[step.val]? = some a := by rw [est]; exact ha
@@ -811,7 +844,14 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · rw [hbr] at hlen; simp at hlen
       rw [seen_back H'.hs I' ne' (F.fwd ci' hsg) hi' hte' hc' ops T.1.pc]
       have hret : (Reads.ofState (R.T.st k'.1).m).reg P.arch.retReg = (R.T.st k'.1).m.regs P.arch.retReg := rfl
-      exact ⟨heldW, held_core R0 S hg H' ha BS hret hbar r' hbar_len⟩
+      exact ⟨heldW, held_core R0 S hg H' ha BS hret hbar
+        (by
+          rintro ⟨h, -⟩
+          obtain ⟨hopE, -, -, -⟩ := iter_args hi' ha BS.kind
+          rw [hopE] at h
+          unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL at h
+          simp at h)
+        r' hbar_len⟩
     · intro nc σ' pk
       exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc
     · intro ent'

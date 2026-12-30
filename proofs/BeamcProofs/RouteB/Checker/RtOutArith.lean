@@ -1004,13 +1004,24 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
         simp only
         decide)
   · exfalso
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
-    obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
-      raisedAt_exc h2 hrais
-    obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ := tk
-    have e := hopOf hpb; rw [e] at ia
-    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
+    rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+        raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+        raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow_any hkey ia <;> cases h
   · have r' : BeamcProofs.CertCheck.CutWalk.RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
       ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
     have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')
@@ -1027,9 +1038,26 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF hbz logZ p3
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-      rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+    rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
+      ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+    swap
+    · exfalso
+      have ia' : BeamcProofs.CertCheck.ArithStep.IsAnyArith key.1 := (hopOf hpb) ▸ ia
+      rcases ia' with (hadd | hsub) | hmul
+      · rw [hadd] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_ADD at hisbo
+        simp at hisbo
+      · rw [hsub] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_SUB at hisbo
+        simp at hisbo
+      · rw [hmul] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_MUL at hisbo
+        simp at hisbo
     rw [hbu, hsb] at hbk; cases hbk
     have hop := hopOf hpb
     have ia' : BeamcProofs.CertCheck.ArithStep.IsAnyArith key.1 := hop ▸ ia
@@ -1712,8 +1740,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r.val := fun bar hbar r hr =>
           BeamcProofs.CertCheck.RetWord.result_held hsg hpc ht' hi' hte' fa2' ba0
             (fun stp h => by rw [hstp] at h; cases h; exact onlyW.noMem) hbar hr
-        refine ⟨⟨cb.ctxAddr, ?_, ?_, ?_, fun bar hbar r e =>
-          heldW bar hbar r (by rw [e]; exact List.mem_singleton_self _)⟩, ⟨RR, HH, pw1, pw2, pw3⟩, ?_⟩
+        refine ⟨⟨cb.ctxAddr, ?_, ?_, ?_⟩, ⟨RR, HH, pw1, pw2, pw3⟩, ?_⟩
         · -- TgtPc
           exact hTgtPc
         · -- MovedCross
@@ -1960,7 +1987,22 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               dsimp only
               rw [seenV, eA, eP, eq, hcret_val]
               exact hres⟩)
-            hresTy coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
+            hresTy
+            (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows ct hA ht' hpc hsg
+              (F.fwd ci' hsg) hi' hte' fa2' fun ⟨hop1, _⟩ => by
+                have hnc' := hnc
+                rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, hop1] at hnc'
+                unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
+                have h1 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BIFCMP := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BIFCMP; decide
+                have h2 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_ADD := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_ADD; decide
+                have h3 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_SUB := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SUB; decide
+                have h4 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_MUL := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
+                simp [h1, h2, h3, h4] at hnc')
+            coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
           exact ⟨Zn', fz, .inr ⟨hcoh', hfz, fun m m' hm hm' => by
             have hvl : (heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
                 (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
@@ -2007,7 +2049,22 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             fa2' ba0 (pendFree_stop R0 hi' coh0.1 pf0)
             (cret := UScalar.cast .U32 cl.pB.ri.cret)
             (fun stp h => by rw [hstp] at h; cases h; exact onlyW)
-            (by rw [seenV, hcret_val]; rfl) hbar r' hbars q hq
+            (by rw [seenV, hcret_val]; rfl) hbar
+            (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows ct hA ht' hpc hsg
+              (F.fwd ci' hsg) hi' hte' fa2' fun ⟨hop1, _⟩ => by
+                have hnc' := hnc
+                rw [← (BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' hstp hkA).symm, hop1] at hnc'
+                unfold certcheck_mach.barrier_collects certcheck_mach.barrier_rt_row at hnc'
+                have h1 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_BIFCMP := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BIFCMP; decide
+                have h2 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_ADD := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_ADD; decide
+                have h3 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_SUB := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_SUB; decide
+                have h4 : certcheck_mach.path_check.B_PRIM ≠ mach_verify.segprod.B_MUL := by
+                  unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
+                simp [h1, h2, h3, h4] at hnc')
+            r' hbars q hq
       · intro nc σ' pk
         exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc
       · intro _
@@ -2275,7 +2332,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
   rw [hseen] at coh
   -- pair with the source's `Add` / `Sub` row and read the two operands' `FullRepr`
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
-    -, -, fin⟩ :=
+    -, -, -, fin⟩ :=
     BeamcProofs.CertCheck.BifVals.pair_at (Reads.ofState (τ.st n).m) CutStepGlue.gcGrows hA ht hpc hs hi hte
       coh zin mvi al src fa nnv F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc)
       hres nn words hs0
@@ -2316,11 +2373,18 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
           BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
         decide)
   · exfalso
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais
-    obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
-    obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ := tk
-    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
+    rcases raised_callBif hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩
+      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
+      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩
+      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
+      · obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ((hopOf hpb) ▸ ia) <;> cases h
   · have r' : RowAt (P.X g).f (P.X g).cert.paths.val[pi.val] (P.X g).cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
       ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
     have fF := endFacts_sync hA hs0 (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock (P.X g) c0) h1 r')
@@ -2335,9 +2399,22 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF at1 fin hopOf
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-      rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+    rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
+      ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+    swap
+    · exfalso
+      have ia' : IsArith key.1 := (hopOf hpb) ▸ ia
+      rcases ia' with hadd | hsub
+      · rw [hadd] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_ADD at hisbo
+        simp at hisbo
+      · rw [hsub] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_SUB at hisbo
+        simp at hisbo
     rw [hbu, hsb] at hbk; cases hbk
     have ia' : IsArith key.1 := (hopOf hpb) ▸ ia
     have bd : (BeamcProofs.SsaSym.Ext.absArena a).length < BeamcProofs.SsaSym.NONE := by

@@ -66,7 +66,8 @@ def Rets.val (pw : Rets) (k : Nat) : Option BeamcProofs.Spec.FullVal := (pw k).b
 prophecy of the run, by SSA value). -/
 def PendPinned (pw : Nat → Option (BitVec 64)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64)) : Prop :=
-  ∀ y, Pend ps y → ∃ k w, ValAt ar y k ∧ pw k = some w ∧ npin y = some w
+  ∀ y, Pend ps y → (∃ j, ar.nodes.val[y]? = some (.Fresh j)) ∨
+    ∃ k w, ValAt ar y k ∧ pw k = some w ∧ npin y = some w
 
 /-- The prophecy read at the nodes of the arena `ar`: the word of `k` at a leaf `Val k`. -/
 def pwAt (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pw : Nat → Option (BitVec 64)) (y : Nat) :
@@ -78,26 +79,33 @@ def pwAt (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pw : Nat → Option (BitVec 64)
 /-- `PendPinned` by nodes. -/
 theorem pendPinned_iff {pw : Nat → Option (BitVec 64)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)} :
-    PendPinned pw ar ps npin ↔ ∀ y, Pend ps y → ∃ w, pwAt ar pw y = some w ∧ npin y = some w := by
+    PendPinned pw ar ps npin ↔ ∀ y, Pend ps y →
+      (∃ j, ar.nodes.val[y]? = some (.Fresh j)) ∨ ∃ w, pwAt ar pw y = some w ∧ npin y = some w := by
   constructor
   · intro h y hy
-    obtain ⟨k, w, ⟨v, hv, rfl⟩, h1, h2⟩ := h y hy
-    exact ⟨w, by simp [pwAt, hv, h1], h2⟩
+    rcases h y hy with ⟨j, hj⟩ | ⟨k, w, ⟨v, hv, rfl⟩, h1, h2⟩
+    · exact .inl ⟨j, hj⟩
+    · exact .inr ⟨w, by simp [pwAt, hv, h1], h2⟩
   · intro h y hy
-    obtain ⟨w, h1, h2⟩ := h y hy
-    unfold pwAt at h1
-    split at h1
-    · rename_i v hv
-      exact ⟨v.val, w, ⟨v, hv, rfl⟩, h1, h2⟩
-    · cases h1
+    rcases h y hy with ⟨j, hj⟩ | ⟨w, h1, h2⟩
+    · exact .inl ⟨j, hj⟩
+    · unfold pwAt at h1
+      split at h1
+      · rename_i v hv
+        exact .inr ⟨v.val, w, ⟨v, hv, rfl⟩, h1, h2⟩
+      · cases h1
 
 /-- `PendPinned` survives a step that grows the arena and keeps the pending results' pins. -/
 theorem PendPinned.keep {pw : Nat → Option (BitVec 64)} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {npin npin' : Nat → Option (BitVec 64)}
     (h : PendPinned pw ar ps npin) (pre : ar.nodes.val <+: ar'.nodes.val)
-    (keep : ∀ y, Pend ps y → npin' y = npin y) : PendPinned pw ar' ps npin' := fun y hy => by
-  obtain ⟨k, w, hv, h1, h2⟩ := h y hy
-  exact ⟨k, w, hv.mono pre, h1, (keep y hy).trans h2⟩
+    (keep : ∀ y, Pend ps y → (∀ j, ar.nodes.val[y]? ≠ some (.Fresh j)) → npin' y = npin y) :
+    PendPinned pw ar' ps npin' := fun y hy => by
+  rcases h y hy with ⟨j, hj⟩ | ⟨k, w, hv, h1, h2⟩
+  · exact .inl ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
+  · have nF : ∀ j, ar.nodes.val[y]? ≠ some (.Fresh j) := fun j hj => by
+      obtain ⟨v, hvv, -⟩ := hv; rw [hvv] at hj; cases hj
+    exact .inr ⟨k, w, hv.mono pre, h1, (keep y hy nF).trans h2⟩
 
 /-- Passing a barrier (a `Bar` pushed onto `bars`, `bar_res` unchanged) only shrinks `Pend`. -/
 theorem Pend.of_push {ps ps' : certcheck_mach.path_check.P} (hr : ps'.bar_res = ps.bar_res)
@@ -117,8 +125,9 @@ epochs say of them stands (`Cut.Word.EpochOk`). -/
 def PendVal (pw : Rets) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (Es : BeamcProofs.SsaSym.Env) : Prop :=
-  ∀ y, Pend ps y → ∃ k, ValAt ar y k ∧ Es.val k = pw.val k ∧
-    vn y = (pw.val k).map fun v => (BeamcProofs.SsaSym.valLane v, v)
+  ∀ y, Pend ps y → (∃ j, ar.nodes.val[y]? = some (.Fresh j)) ∨
+    ∃ k, ValAt ar y k ∧ Es.val k = pw.val k ∧
+      vn y = (pw.val k).map fun v => (BeamcProofs.SsaSym.valLane v, v)
 
 theorem PendVal.of_push {pw : Rets} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P}
@@ -126,8 +135,9 @@ theorem PendVal.of_push {pw : Rets} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {Es : BeamcProofs.SsaSym.Env} (h : PendVal pw ar ps vn Es) (pre : ar.nodes.val <+: ar'.nodes.val)
     (hr : ps'.bar_res = ps.bar_res) (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val) :
     PendVal pw ar' ps' vn Es := fun y hy => by
-  obtain ⟨k, hv, h1, h2⟩ := h y (Pend.of_push hr hb hy)
-  exact ⟨k, hv.mono pre, h1, h2⟩
+  rcases h y (Pend.of_push hr hb hy) with ⟨j, hj⟩ | ⟨k, hv, h1, h2⟩
+  · exact .inl ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
+  · exact .inr ⟨k, hv.mono pre, h1, h2⟩
 
 /-- `PendPinned` survives passing a barrier, for a pin that agrees on the still-pending results. -/
 theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)}
@@ -135,8 +145,12 @@ theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)}
     {npin npin' : Nat → Option (BitVec 64)} (h : PendPinned pw ar ps npin)
     (pre : ar.nodes.val <+: ar'.nodes.val)
     (hr : ps'.bar_res = ps.bar_res) (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val)
-    (keep : ∀ y, Pend ps' y → npin' y = npin y) : PendPinned pw ar' ps' npin' := fun y hy => by
-  obtain ⟨k, w, hv, h1, h2⟩ := h y (Pend.of_push hr hb hy)
-  exact ⟨k, w, hv.mono pre, h1, by rw [keep y hy]; exact h2⟩
+    (keep : ∀ y, Pend ps' y → (∀ j, ar.nodes.val[y]? ≠ some (.Fresh j)) → npin' y = npin y) :
+    PendPinned pw ar' ps' npin' := fun y hy => by
+  rcases h y (Pend.of_push hr hb hy) with ⟨j, hj⟩ | ⟨k, w, hv, h1, h2⟩
+  · exact .inl ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
+  · have nF : ∀ j, ar.nodes.val[y]? ≠ some (.Fresh j) := fun j hj => by
+      obtain ⟨v, hvv, -⟩ := hv; rw [hvv] at hj; cases hj
+    exact .inr ⟨k, w, hv.mono pre, h1, by rw [keep y hy nF]; exact h2⟩
 
 end BeamcProofs.CertCheck.PendPin

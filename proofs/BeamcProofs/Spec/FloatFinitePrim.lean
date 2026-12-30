@@ -227,8 +227,11 @@ private theorem mapGetMany_ff (extract : Bool) (proc : Process World)
         obtain ⟨k, -, hk⟩ := forall₂_mem_right (List.mapM_eq_some_iff_forall₂.mp got) v hv
         exact mapGet_ff he hk
       · simp
-    · exact ⟨badarg_ff, hmb⟩
-  · exact ⟨badarg_ff, hmb⟩
+    · split
+      · rename_i k hk
+        exact ⟨taggedError_ff (ha k (List.mem_cons_of_mem _ (List.mem_of_find?_eq_some hk))), hmb⟩
+      · exact ⟨badarg_ff, hmb⟩
+  · exact ⟨taggedError_ff (ha _ (by simp)), hmb⟩
   · trivial
 
 private theorem givenValue_ff {keys : List Nat} {values : List FullVal}

@@ -237,6 +237,11 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   pv : PathVal (wArena arF) E ρ
   hep : E.epoch = psE.epoch.val
   vsem : ValSem X.f Es arF E
+  /-- A `.Val u` leaf that is bound to `i` or readable in `psE` is never `DeadRaw`. -/
+  noDeadLeaf : ∀ i u t v, arF.nodes.val[i]? = some (.Val u) → E.valNode i = some (t, v) →
+    BeamcProofs.RouteB.Cut.Word.DeadRaw arF Es i t v →
+      (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧
+        psE.readable.val[u.val]? ≠ some true
   lt : LitsTrue ρ psE.lits
   vle : E.view.Le hv
   ws : WSide WexpandSideAt X.f Es E ρ arF psE psE.epoch
@@ -297,6 +302,10 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (csrE : ∀ E, P E → ∀ k, E.csr k = some (entryCsr k))
     (hlitE : ∀ E, P E → ∀ n, E.literal n = some (X.syms.literal n))
     (envT : EnvTyped X.f Es) (src : SrcFreshNone Es) (link : ValLinkV arS0 arF vn Es)
+    (noDead : ∀ i u t v, arF.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+      BeamcProofs.RouteB.Cut.Word.DeadRaw arF Es i t v →
+        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧
+          psE.readable.val[u.val]? ≠ some true)
     {yl : Nat} (hH : HeapRegFrom ar st) (hA : AllocAbove Zn yl st) (hhr : st.heap_reg = X.abi.heap_reg)
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
     (stab : X.abi.heap_reg ≠ ssa_sym.sym.NONE → ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
@@ -381,13 +390,14 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     have r := BeamcProofs.CertCheck.MovedWords.movedIsSound_of
       (by rw [e4]; exact mvi M (by rw [← e4, ← ema]; exact hM)) fF.1.2.2.1 bdF fF.1.2.2.2.1 fF.1.1 hEw
       (by rw [emW, memAt', ema])
-      (by rw [litW]; funext n; exact litK n (X.syms.literal n) (hlitE E hP n))
+      (by rw [litW]; funext n; exact litK.1 n (X.syms.literal n) (hlitE E hP n))
       (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) (by rw [e4]; exact sub)
     rw [ep, ← e4]
     exact r
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
-  refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
+  refine ⟨E', ρ', ⟨pv', hepE', vs, fun i u t v hu hv hd => noDead i u t v hu (by rw [← evn]; exact litK.2 i _ hv) hd,
+    ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
     fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
     fun sp ctx h => ?_⟩
   · obtain ⟨h1, h2⟩ := pn x w h

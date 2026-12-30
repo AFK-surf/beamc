@@ -300,6 +300,7 @@ structure certcheck_mach.Cursor where
 inductive mach_verify.linear.table.PrimResult where
 | Query : mach_verify.linear.table.PrimResult
 | XRegs : Std.U32 → mach_verify.linear.table.PrimResult
+| XRegsTail : mach_verify.linear.table.PrimResult
 
 /-- [beamc_core::mach_verify::linear::table::AdmittedPrim]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

@@ -159,6 +159,13 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
       subst e; exact g1
     · exact g1.trans (gt_srcTail _ (iteB_t hkb h))
   case ConstSmall x0 x1 => exact g1.trans (gt_srcTail _ h)
+  case Prim x0 x1 x2 x3 =>
+    have j0 := @gt_instr_sym
+    have j1 := @gt_just
+    have j2 := @gt_pair_barrier
+    have j3 := @gt_exc_decide
+    have j4 := @gt_prim_bo_row
+    exact g1.trans ((by kcrawl : GT ar1 _ (fun x => x.2.1)) _ h)
   all_goals exact g1.trans (gt_srcTail (ins := _) _ h)
 
 /-! ## Terminators -/

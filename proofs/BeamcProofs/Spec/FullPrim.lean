@@ -447,8 +447,11 @@ private def mapGetMany (withResults : Bool) (process : Process World)
   | .map entries :: keys =>
     match keys.mapM (mapGet entries) with
     | some vals => .values (if withResults then vals else []) process
-    | none => .failed badarg process
-  | _ :: _ => .failed badarg process
+    | none =>
+      match keys.find? (fun k => (mapGet entries k).isNone) with
+      | some k => .failed (taggedError atomBadkey k) process
+      | none => .failed badarg process
+  | m :: _ => .failed (taggedError atomBadmap m) process
   | [] => .malformed
 
 /-- The least atom id of a list. OTP walks record keys in flatmap key order,
@@ -1499,6 +1502,44 @@ private theorem divRem_withProcess (rem raw : Bool)
       | rfl
       | split <;> rfl
 
+private theorem mapPutMany_withProcess (exact : Bool) (before after : Process World) :
+    ∀ (entries : List (FullVal × FullVal)) (args : List FullVal),
+      (mapPutMany exact before entries args).withProcess after = mapPutMany exact after entries args
+  | _, [] => rfl
+  | _, [_] => rfl
+  | entries, key :: value :: rest => by
+    unfold mapPutMany
+    split
+    · rfl
+    · exact mapPutMany_withProcess exact before after (mapPut entries key value) rest
+
+private theorem mapGetMany_withProcess (withResults : Bool) (before after : Process World)
+    (args : List FullVal) :
+    (mapGetMany withResults before args).withProcess after = mapGetMany withResults after args := by
+  unfold mapGetMany
+  split
+  · split
+    · rfl
+    · split <;> rfl
+  · rfl
+  · rfl
+
+/-- Map primitives (`hasMapFields`, `getMapElements`, `putMapAssoc`, `putMapExact`) neither read
+nor modify the process state, caller module, or trace. -/
+theorem Prim.eval_map_withProcess (op : Prim)
+    (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
+    (runtime : Runtime World) (c1 c2 : Nat) (before after : Process World) (args : List FullVal) :
+    (op.eval runtime c1 before args).withProcess after = op.eval runtime c2 after args := by
+  rcases hop with rfl | rfl | rfl | rfl
+  · exact mapGetMany_withProcess false before after args
+  · exact mapGetMany_withProcess true before after args
+  · cases args with
+    | nil => rfl
+    | cons hd tl => cases hd <;> first | rfl | exact mapPutMany_withProcess false before after _ tl
+  · cases args with
+    | nil => rfl
+    | cons hd tl => cases hd <;> first | rfl | exact mapPutMany_withProcess true before after _ tl
+
 private theorem Prim.eval_numbered_withProcess (op : Prim) (eligible : op.valueNumberable = true)
     (runtime : Runtime World) (caller : Nat) (before after : Process World) (args : List FullVal) :
     (op.eval runtime caller before args).withProcess after = op.eval runtime caller after args := by
@@ -1753,7 +1794,9 @@ private theorem mapGetMany_heap_mono (extract : Bool) (proc : Process World) (ar
   | cons v rest =>
     cases v <;> simp only [outcomeHeapMono]
     all_goals try exact Nat.le_refl _
-    cases rest.mapM (mapGet _) <;> simp
+    cases rest.mapM (mapGet _) with
+    | some _ => simp
+    | none => cases rest.find? (fun k => (mapGet _ k).isNone) <;> simp
 
 private theorem mapPutMany_heap_mono (exactOnly : Bool) (proc : Process World)
     (entries : List (FullVal × FullVal)) (args : List FullVal) :
@@ -2170,8 +2213,11 @@ private theorem mapGetMany_af (extract : Bool) (proc : Process World)
         obtain ⟨k, -, hk⟩ := forall₂_mem_right (List.mapM_eq_some_iff_forall₂.mp got) v hv
         exact mapGet_af he hk
       · simp
-    · exact ⟨badarg_af, hmb⟩
-  · exact ⟨badarg_af, hmb⟩
+    · split
+      · rename_i k hk
+        exact ⟨taggedError_af (ha k (List.mem_cons_of_mem _ (List.mem_of_find?_eq_some hk))), hmb⟩
+      · exact ⟨badarg_af, hmb⟩
+  · exact ⟨taggedError_af (ha _ (by simp)), hmb⟩
   · trivial
 
 private theorem givenValue_af {keys : List Nat} {values : List FullVal}

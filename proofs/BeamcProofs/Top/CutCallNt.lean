@@ -119,10 +119,10 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ (W g).mf = mf ∧
       ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
   obtain ⟨lt, -, -⟩ := CutHeader.cut_header_of_cut h rfl
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  rcases callFunc_inv hq (by rw [deref_val]; exact hop) with h1 | h1 | ⟨v, hv, h1⟩ | h1
+  rcases callFunc_inv hq hop with h1 | h1 | ⟨v, hv, h1⟩ | h1
   · have h2 := (List.getElem?_eq_some_iff.mp h1).1
     rw [C.ntLen] at h2
     omega
@@ -152,10 +152,10 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {r : U8} {n : U32}
     (hop : mf.ops.val[j]? = some (.CallInd r n)) :
     (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inl ⟨r, n, rfl⟩)
+  obtain ⟨v, hv, h1⟩ := indirect_inv hq hop (.inl ⟨r, n, rfl⟩)
   obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
     (fun _ last => excValue_ind hop hv (last r n hop)) h1
   exact ⟨em, q, l, rfl, hck⟩
@@ -168,10 +168,10 @@ theorem applyMfa_checked (h : certcheck_mach.path_check.check_program_cut low .L
     (hres : (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n)
     (up : ∃ (j : Nat) (op : beamc_core.mach.MachOp), mf.ops.val[j]? = some op ∧ FrameScan.UpOp op) :
     (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inr hres)
+  obtain ⟨v, hv, h1⟩ := indirect_inv hq hop (.inr hres)
   obtain rfl : (0#u64 : U64) = v := by
     unfold mach_verify.segprod.exc_value at hv
     rcases hres with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Option.some.inj (Result.ok_injective hv)

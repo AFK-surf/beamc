@@ -165,6 +165,35 @@ def BarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w' ∧
     BarBinds ps2 ps' (s3.defs.val.map (·.1)) r.val ar3 ar4 ar'
 
+/-- What a branch-only `Prim` (`prim_bo_row`) that went on (`RowOut.Next`) did. -/
+def BarPrimBo (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+    (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
+    (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena)
+    (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) : Prop :=
+  (s3.kind = .Raising ∨ s3.kind = .Effect) ∧ ∃ key ps1 ar3 r w1 handler,
+    BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
+    BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) ∧
+    ar3.overflow = false ∧
+    BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s3.exit = ok handler ∧
+    BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 handler = ok true ∧
+    BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar3 ps1 px s3.defs.deref r.deref handler false w1 =
+      ok (.Next, ar', ps', w')
+
+theorem barNextOrBo_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
+    {s0 s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} (es : ReadAs ins s0 s3)
+    (h : BarNext f px ps w ins s3 ar2 ar' ps' w' ∨ BarPrimBo f px ps w ins s3 ar2 ar' ps' w') :
+    BarNext f px ps w ins s0 ar2 ar' ps' w' ∨ BarPrimBo f px ps w ins s0 ar2 ar' ps' w' := by
+  obtain ⟨k0, d0, f0, x0⟩ := s0
+  obtain ⟨k3, d3, f3, x3⟩ := s3
+  rcases h with ⟨hk, h⟩ | ⟨hk, h⟩
+  · have hk' := es.effect hk
+    obtain ⟨rfl, rfl, rfl⟩ : d3 = d0 ∧ f3 = f0 ∧ x3 = x0 := ⟨es.1, es.2.1, es.2.2.1⟩
+    exact .inl ⟨hk', h⟩
+  · have hk' := es.effect hk
+    obtain ⟨rfl, rfl, rfl⟩ : d3 = d0 ∧ f3 = f0 ∧ x3 = x0 := ⟨es.1, es.2.1, es.2.2.1⟩
+    exact .inr ⟨hk', h⟩
+
 theorem barNext_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
     {s0 s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} (es : ReadAs ins s0 s3)
@@ -278,14 +307,14 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (pair : ps'.next_pair ≠ ps.next_pair) :
     BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧ ∃ s3 ar2,
       BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
-      BarNext f px ps w ins s3 ar2 ar' ps' w' := by
+      (BarNext f px ps w ins s3 ar2 ar' ps' w' ∨ BarPrimBo f px ps w ins s3 ar2 ar' ps' w') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
   bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
   kindv h as s0, s3 with es
-  refine ⟨by rw [hb2, hb2f], s0, ar2, hq, hov, barNext_of es ?_⟩
+  refine ⟨by rw [hb2, hb2f], s0, ar2, hq, hov, barNextOrBo_of es ?_⟩
   split at h
   · -- Pure
     exfalso
@@ -331,7 +360,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h bad_ne
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    case true => exact .inr ⟨.inl hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, hb4bo, iteB_t rfl h⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -349,7 +378,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, ⟨_, hh, hex⟩,
+    exact .inl ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, ⟨_, hh, hex⟩,
       row_loop0_binds hl, rfl,
       fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
@@ -367,7 +396,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h bad_ne
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    case true => exact .inr ⟨.inr hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, hb4bo, iteB_t rfl h⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -385,7 +414,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     have hlen : s3.defs.val.length = r.val.length := by
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
-    exact ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, ⟨_, hh, hex⟩,
+    exact .inl ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, ⟨_, hh, hex⟩,
       row_loop1_binds hl, rfl,
       fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
@@ -408,7 +437,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       BeamcCore.CertCheck.certcheck_mach.path_check.has_none args.deref = ok false ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧ ∃ s3 ar2,
       BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
-      BarNext f px ps w ins s3 ar2 ar' ps' w' := by
+      (BarNext f px ps w ins s3 ar2 ar' ps' w' ∨ BarPrimBo f px ps w ins s3 ar2 ar' ps' w') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
   obtain ⟨blk, hb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨ins, hi, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1

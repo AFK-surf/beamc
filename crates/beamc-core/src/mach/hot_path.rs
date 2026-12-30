@@ -759,7 +759,7 @@ pub(super) fn sel_prim_branch(
     if *op == PrimOp::IsFunctionArity {
         return super::type_guard::function_arity_branch(s, args, fail, yes, no, next);
     }
-    if *op == PrimOp::HasMapFields {
+    if *op == PrimOp::HasMapFields && !s.no_tables {
         return super::flatmap::select_branch(s, args, fail, yes, no, next);
     }
     if can_inline_heap_bs_bool(op, args) {
@@ -796,6 +796,9 @@ fn select_map_primitive(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<bool, CompileError> {
+    if s.no_tables {
+        return Ok(false);
+    }
     match op {
         PrimOp::MapGetElements | PrimOp::HasMapFields => super::flatmap::select(s, op, dsts, args, fail),
         PrimOp::MapPutAssoc | PrimOp::MapPutExact => super::flatmap::select_put(s, op, dsts, args, fail),

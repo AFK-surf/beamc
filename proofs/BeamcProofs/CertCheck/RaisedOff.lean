@@ -143,8 +143,71 @@ theorem srcOff_of_exc (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
         rw [← hx] at this
         simp only at this
         omega
-  refine ⟨A', B, stp, lit, r, nv, ep, ic, tk, wr, arF, by rw [hl, hl'], fun x hx hh => ?_, epv, pre, hc, hic, hnv,
-    hw, hne⟩
+  refine ⟨A', B, stp, lit, r, nv, ep, ic, tk, abi.TERM_THE_NON_VALUE, wr, arF, by rw [hl, hl'],
+    fun x hx hh => ?_, epv, pre, hc, hic, hnv, hw, by
+      have heq : BitVec.ofNat 64 abi.TERM_THE_NON_VALUE.val = BeamcProofs.Sim.MachEv.theNonValue := by
+        unfold abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue
+        decide
+      rw [heq]; exact hne⟩
+  exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
+
+/-- **An accepted branch-only `MapGetElements` check that claims the other outcome** (`SrcOff`'s record facts):
+`tk`, whether the source path took the miss edge, disagrees with `flag = 0`. -/
+theorem srcOff_of_prim_branch (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsg : ci.val < X.segs.val.length) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
+      (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {npin : Nat → Option (BitVec 64)}
+    {arP arF : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 ps2 : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Slice Std.U32} {handler flag : Std.U32} {tk : Bool}
+    {w w' : Std.U64} {out : certcheck_mach.path_check.RowOut}
+    (hpd : certcheck_mach.path_check.prim_bo_row arP ps1 px defs res handler tk w = ok (out, arF, ps2, w'))
+    (hr0 : res.val[0]? = some flag)
+    (hv : out = .Left handler (alloc.vec.Vec.new Std.U32) ∨ out = .Next)
+    (hlog : Log ps1 = Log psS0) (hnb : ps1.next_bar.val = psT.bars.val.length + 1)
+    (hfl : ∀ bar, psS0.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag)
+    (pre : arS0.nodes.val <+: arF.nodes.val)
+    (pin : ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some r →
+      ∃ w, npin r.val = some w ∧ tk ≠ decide (w = BitVec.ofNat 64 0)) :
+    SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin := by
+  intro arS0' psS0' wS0' hs'
+  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  obtain ⟨he2, ⟨l, hl⟩, hle, bar, hb1, hb2, hbe⟩ := barrier_lits R ht hy hs hpc hsg hi hte
+  obtain ⟨nv, lit, ep, stp, ic, A, B, n, bar', hic, hc, hnv, hn, hbar, hep, hA, hAn⟩ :=
+    ExcDecide.prim_bo_row_lit hpd hr0 hv
+  simp only [Prod.mk.injEq] at hlog
+  obtain rfl : n = psT.bars.val.length := by omega
+  rw [hlog.1, hb1] at hbar
+  obtain rfl := Option.some.inj hbar
+  have epv : ep.val = st2.epoch.val := by rw [hep, hbe]; exact epoch_succ_val he2
+  obtain ⟨wr, hw, hne⟩ := pin bar flag hb2 (hfl bar hb1)
+  rw [hlog.2.2.1, hl] at hA
+  obtain ⟨A', hA', hl'⟩ : ∃ A', A = ps'.lit_at.val ++ A' ∧ l = A' ++ (stp, lit, tk, ep) :: B := by
+    rcases List.append_eq_append_iff.mp hA with ⟨a, h1, h2⟩ | ⟨c, h1, h2⟩
+    · exact ⟨a, h1, h2⟩
+    · cases c with
+      | nil => exact ⟨[], by rw [h1]; simp, by simpa using h2.symm⟩
+      | cons x c =>
+        exfalso
+        rw [List.cons_append] at h2
+        have hx := (List.cons.inj h2).1
+        have := hle x (by rw [h1]; simp)
+        rw [← hx] at this
+        simp only at this
+        omega
+  refine ⟨A', B, stp, lit, flag, nv, ep, ic, tk, 0#u64, wr, arF, by rw [hl, hl'],
+    fun x hx hh => ?_, epv, pre, hc, hic, hnv, hw, hne⟩
   exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
 
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
@@ -152,7 +215,7 @@ private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 /-- **`RaisedOff` holds**: the raised row's check claims a raise. -/
 theorem raisedOff (X : CutCtx World) : RaisedOff X := by
   intro pi ci ar0 w0 hA i y psT lits ht hpc hsg ar ar2 st st2 cur cur2 ps' step op imm args hi hte npin pin
-    arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 h hn
+    arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 h hn notPrim
   have hy := iter_running hi
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
@@ -162,8 +225,28 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
     barrier_epochs reads0 BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows ht hy hs hpc hsg hi hte
   obtain ⟨-, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs
     (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) hnb0 (fun _ he => absurd he hne)
-  obtain ⟨t, a, ar', psr, w', ins, uses, argsv, ar1, arb, s3, ⟨z', hstep, rfl⟩, -, -, -, -, -, -, -, -, -,
-    ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
+  obtain ⟨t, a, ar', psr, w', ins, uses, argsv, ar1, arb, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, -, -, tk,
+    -⟩ := raisedAt_exc h2 h
+  rcases tk with ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩ | htpb
+  swap
+  · exfalso
+    rcases raised_callBif hA hs h1 h2 h with ⟨d, m, fn, xs, t', hcb⟩ | ⟨ds, pa, t', hpr⟩
+    · rw [hins] at hcb; cases hcb
+      obtain ⟨_, -, _, _, _, _, _, hkey, -, -, his, -⟩ := htpb
+      unfold certcheck_mach.path_check.is_prim_branch_only at his
+      split at his
+      · rename_i hk1
+        unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.B_CALL_BIF
+          certcheck_mach.path_check.B_PRIM at hkey
+        obtain ⟨_, -, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+        obtain ⟨_, -, hb2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
+        obtain ⟨_, -, hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb2
+        have := Option.some.inj (Result.ok_injective hb3)
+        rw [← this] at hk1
+        simp only [certcheck_mach.path_check.B_PRIM] at hk1
+        exact absurd hk1 (by decide)
+      · exact absurd (Result.ok_injective his) (by decide)
+    · exact notPrim ds pa t' hpr
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp
   obtain ⟨bar, hbar, hrr, -, -⟩ := pair_barrier_shape hp
   have logP : Log ps1 = Log z.2.1 := congrArg (·.1.1) held

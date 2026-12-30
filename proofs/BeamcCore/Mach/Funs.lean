@@ -35258,64 +35258,67 @@ def mach.hot_path.select_map_primitive
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
   Result ((core.result.Result Bool BeamcCore.Opt.CompileError) × mach.Sel)
   := do
-  match op with
-  | ssa.PrimOp.TypeTest _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IsRecordAccessible _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Cmp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.HasMapFields =>
-    mach.flatmap.select s ssa.PrimOp.HasMapFields dsts args fail1
-  | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.MapGetElements =>
-    mach.flatmap.select s ssa.PrimOp.MapGetElements dsts args fail1
-  | ssa.PrimOp.MapPutAssoc =>
-    mach.flatmap.select_put s ssa.PrimOp.MapPutAssoc dsts args fail1
-  | ssa.PrimOp.MapPutExact =>
-    mach.flatmap.select_put s ssa.PrimOp.MapPutExact dsts args fail1
-  | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.GetException => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatBox => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.IntBitOp _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.Bif _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsGet _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok false, s)
-  | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
+  if s.no_tables
+  then ok (core.result.Result.Ok false, s)
+  else
+    match op with
+    | ssa.PrimOp.TypeTest _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsFunctionArity => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.TestArity _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsNativeRecord _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Cmp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.HasMapFields =>
+      mach.flatmap.select s ssa.PrimOp.HasMapFields dsts args fail1
+    | ssa.PrimOp.TupleSetElement _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.MapGetElements =>
+      mach.flatmap.select s ssa.PrimOp.MapGetElements dsts args fail1
+    | ssa.PrimOp.MapPutAssoc =>
+      mach.flatmap.select_put s ssa.PrimOp.MapPutAssoc dsts args fail1
+    | ssa.PrimOp.MapPutExact =>
+      mach.flatmap.select_put s ssa.PrimOp.MapPutExact dsts args fail1
+    | ssa.PrimOp.PutRecord _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetRecordElements _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetRecordField _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.GetException => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.CatchValue => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BuildStacktrace => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RawRaise => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.ReRaise => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Raise _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatFromTerm => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatUnbox => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatBox => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatArith _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatCmp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.FloatTrunc _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.IntBitOp _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.Bif _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.CheckTimeout => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvNext => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvTimeout => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerReserve => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerBind => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerUse => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.RecvMarkerClear => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsStartMatch => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGetPosition => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsSetPosition => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGetTail => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsTestTail _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsTestUnit _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEnsureExactly _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsMatchString _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsEqual _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsGet _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsSkip _ _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsInitWritable => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.BsCreateBin _ _ => ok (core.result.Result.Ok false, s)
+    | ssa.PrimOp.NifStart => ok (core.result.Result.Ok false, s)
 
 /-- [beamc_core::abi_names::term_layout::LOCAL_FUN_ENTRY]
     Source: 'crates/beamc-core/src/abi_names/term_layout.rs'
@@ -65698,6 +65701,161 @@ def mach.peephole.suffix_flags_self_contained
   := do
   mach.peephole.suffix_flags_self_contained_loop ops «end» target false start
 
+/-- [beamc_core::mach::peephole::splits_call_check]:
+    Source: 'crates/beamc-core/src/mach/peephole.rs' -/
+def mach.peephole.splits_call_check
+  (ops : Slice mach.MachOp) (pos : Std.Usize) : Result Bool := do
+  if pos = 0#usize
+  then ok false
+  else
+    let i ← pos + 1#usize
+    let i1 := Slice.len ops
+    if i >= i1
+    then ok false
+    else
+      let i2 ← pos - 1#usize
+      let mo ← Slice.index_usize ops i2
+      let after_call ←
+        match mo with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok true
+        | mach.MachOp.CallRt _ _ => ok true
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok true
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let mo1 ← Slice.index_usize ops pos
+      let is_cmp ←
+        match mo1 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok true
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let mo2 ← Slice.index_usize ops i
+      let is_jcc_eq ←
+        match mo2 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc cond _ =>
+          match cond with
+          | mach.Cond.Eq => ok true
+          | mach.Cond.Ne => ok false
+          | mach.Cond.Lt => ok false
+          | mach.Cond.Le => ok false
+          | mach.Cond.Gt => ok false
+          | mach.Cond.Ge => ok false
+          | mach.Cond.Ult => ok false
+          | mach.Cond.Ule => ok false
+          | mach.Cond.Ugt => ok false
+          | mach.Cond.Uge => ok false
+          | mach.Cond.Ovf => ok false
+          | mach.Cond.NoOvf => ok false
+          | mach.Cond.MulOvf => ok false
+          | mach.Cond.Unord => ok false
+          | mach.Cond.Ord => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      if after_call
+      then if is_cmp
+           then ok is_jcc_eq
+           else ok false
+      else ok false
+
 /-- [beamc_core::mach::peephole::merge_tails]: loop body 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop_body]
@@ -65770,8 +65928,10 @@ def mach.peephole.merge_tails_loop0
 @[rust_loop_body]
 def mach.peephole.merge_tails_loop1_loop0.body
   (ops : Slice mach.MachOp) (target : Target)
-  (canon : (Std.Usize × Std.Usize)) (lcp : Std.Usize) :
-  Result (ControlFlow Std.Usize ((Std.Usize × Std.Usize) × Std.Usize))
+  (canon : (Std.Usize × Std.Usize)) (t : (Std.Usize × Std.Usize))
+  (lcp : Std.Usize) :
+  Result (ControlFlow Std.Usize ((Std.Usize × Std.Usize) × (Std.Usize ×
+    Std.Usize) × Std.Usize))
   := do
   if lcp >= 2#usize
   then
@@ -65780,21 +65940,36 @@ def mach.peephole.merge_tails_loop1_loop0.body
     let i2 ← i1 - lcp
     let b ← mach.peephole.suffix_flags_self_contained ops i2 i target
     if b
-    then ok (done (canon, lcp))
+    then
+      let i3 ← i1 - lcp
+      let b1 ← mach.peephole.splits_call_check ops i3
+      if b1
+      then let lcp1 ← lcp - 1#usize
+           ok (cont lcp1)
+      else
+        let (_, i4) := t
+        let i5 ← i4 + 1#usize
+        let i6 ← i5 - lcp
+        let b2 ← mach.peephole.splits_call_check ops i6
+        if b2
+        then let lcp1 ← lcp - 1#usize
+             ok (cont lcp1)
+        else ok (done (canon, t, lcp))
     else let lcp1 ← lcp - 1#usize
          ok (cont lcp1)
-  else ok (done (canon, lcp))
+  else ok (done (canon, t, lcp))
 
 /-- [beamc_core::mach::peephole::merge_tails]: loop 2:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop]
 def mach.peephole.merge_tails_loop1_loop0
   (ops : Slice mach.MachOp) (target : Target)
-  (canon : (Std.Usize × Std.Usize)) (lcp : Std.Usize) :
-  Result ((Std.Usize × Std.Usize) × Std.Usize)
+  (canon : (Std.Usize × Std.Usize)) (t : (Std.Usize × Std.Usize))
+  (lcp : Std.Usize) :
+  Result ((Std.Usize × Std.Usize) × (Std.Usize × Std.Usize) × Std.Usize)
   := do
   loop
-    (fun lcp1 => mach.peephole.merge_tails_loop1_loop0.body ops target canon
+    (fun lcp1 => mach.peephole.merge_tails_loop1_loop0.body ops target canon t
       lcp1)
     lcp
 
@@ -65821,14 +65996,14 @@ def mach.peephole.merge_tails_loop1.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize ×
         Std.Usize)) tails k
     let lcp ← mach.peephole.common_suffix_len ops canon t
-    let (canon1, lcp1) ←
-      mach.peephole.merge_tails_loop1_loop0 ops target canon lcp
+    let (canon1, t1, lcp1) ←
+      mach.peephole.merge_tails_loop1_loop0 ops target canon t lcp
     if lcp1 >= 2#usize
     then
       let (_, i1) := canon1
       let i2 ← i1 + 1#usize
       let canon_pos ← i2 - lcp1
-      let (_, i3) := t
+      let (_, i3) := t1
       let i4 ← i3 + 1#usize
       let rep_start ← i4 - lcp1
       let s := alloc.vec.Vec.deref is_dispatch
@@ -65879,11 +66054,11 @@ def mach.peephole.merge_tails_loop1.body
             canon1, k1))
         else
           let k1 ← k + 1#usize
-          ok (cont (next_label, label_at_pos, rep_end, rep_lbl, changed, t,
+          ok (cont (next_label, label_at_pos, rep_end, rep_lbl, changed, t1,
             k1))
     else
       let k1 ← k + 1#usize
-      ok (cont (next_label, label_at_pos, rep_end, rep_lbl, changed, t, k1))
+      ok (cont (next_label, label_at_pos, rep_end, rep_lbl, changed, t1, k1))
   else ok (done (next_label, label_at_pos, rep_end, rep_lbl, changed))
 
 /-- [beamc_core::mach::peephole::merge_tails]: loop 1:
@@ -69358,7 +69533,26 @@ def mach.hot_path.sel_prim_branch
     let b1 ←
       ssa.PrimOp.Insts.CoreCmpPartialEqPrimOp.eq op ssa.PrimOp.HasMapFields
     if b1
-    then mach.flatmap.select_branch s args fail1 yes no next
+    then
+      if s.no_tables
+      then
+        let b2 ← mach.hot_path.can_inline_heap_bs_bool op args
+        if b2
+        then mach.hot_path.sel_heap_bs_branch s op args fail1 yes no next
+        else
+          let (r, s1) ← mach.store_xargs s args
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let i := Slice.len args
+            let nargs ← mach.hot_path.prim_nargs s1 op i fail1
+            mach.sel_prim_branch_staged s1 op nargs yes no
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r1, s1)
+      else mach.flatmap.select_branch s args fail1 yes no next
     else
       let b2 ← mach.hot_path.can_inline_heap_bs_bool op args
       if b2

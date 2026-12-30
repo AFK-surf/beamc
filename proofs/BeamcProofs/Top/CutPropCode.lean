@@ -116,7 +116,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
   have hg := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
   have em : (W g).mf = mf := (A.mf g hg).trans (Option.some.inj ((A.acc g hg).mf.symm.trans hmf))
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g hg
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
   -- the producer's check
@@ -139,7 +139,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       obtain ⟨f0, hf0⟩ := packed_ok
       rw [hf0]
       exact congrArg ok (UScalar.eq_of_val_eq (by have := packed_val hf0; omega))
-  rcases callFunc_inv hq (by rw [deref_val]; exact ho) with h1 | h1 | ⟨v, hv, h1⟩ | h1
+  rcases callFunc_inv hq ho with h1 | h1 | ⟨v, hv, h1⟩ | h1
   · exact .inl h1
   · obtain ⟨⟨f', n', ho', hb⟩, hl⟩ := returnedAsIs_inv h1
     rw [deref_val] at ho' hl
@@ -331,11 +331,11 @@ theorem send_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
   obtain ⟨mf, hmf, ho⟩ := codeOf (p := p) (t := t) (D := D) (W := W) (rd := rd) L g pc _ hop
   have hg := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain ⟨lf, mf', labels, _, _, hlf, hmf', hlab, hall⟩ := C.checked g hg
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
   obtain ⟨em, l, K⟩ := checkAt_of st A C hlf hmf hlab (fun _ _ => exc_nonValue ho (.inr ⟨n, rfl⟩))
-    (send_inv hq (by rw [deref_val]; exact ho))
+    (send_inv hq ho)
   rw [← em] at ho
   obtain ⟨imm, o1, hv⟩ := check_val_send K ho
   obtain ⟨pcs, h1, h2, h3, -⟩ := code_of_check F K o1 (.inl hv)

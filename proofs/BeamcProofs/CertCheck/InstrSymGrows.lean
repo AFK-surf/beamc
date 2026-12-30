@@ -510,15 +510,25 @@ theorem instrSym_grows {ar ar' : XA} {f : BeamcCore.Opt.ssa.SsaFunction}
         exact Grows.refl _
     | Prim ds op pa fl =>
       -- an admitted primitive names its results with no node
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases b with
-      | false => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+      obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
       | true =>
-        obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Result.ok_injective h
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨-, rfl⟩ := e
-        exact Grows.refl _
+        simp only [↓reduceIte] at h
+        obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b2 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl⟩ := e
+          exact Grows.refl _
     | _ => exact instrSymExt_grows (f := f) (ins := x) (args := args) (by rw [hx]; exact h)
   | some d =>
     obtain ⟨defs, -, h⟩ := (bind_eq_ok _ _ _).mp h

@@ -605,9 +605,15 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, hkey, hpb,
-    -⟩ :=
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, hbn⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
+  obtain ⟨key, psp, arp, rr, w1p, hkey, hpb⟩ :
+      ∃ key psp arp rr w1p,
+        certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
+        certcheck_mach.path_check.pair_barrier arb f px ps key w = ok (some rr, arp, psp, w1p) := by
+    rcases hbn with ⟨-, key, psp, arp, rr, w1p, -, -, hkey, hpb, -⟩ |
+      ⟨-, key, psp, arp, rr, w1p, -, hkey, hpb, -⟩ <;>
+      exact ⟨key, psp, arp, rr, w1p, hkey, hpb⟩
   obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
@@ -626,28 +632,121 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     ps'.step.val = ps.step.val ∧ (Paired px ps → Paired px ps') := by
   obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, tk, -⟩ := src_row_taken h
-  rcases tk with tk | tk
+  rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact ⟨rfl, fun hp => hp.keep rfl rfl rfl⟩
-  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
-  have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
-  obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
-  obtain ⟨n, rfl⟩ := exc_decide_shape hex
-  refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
-  obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
-  have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
-  have e0 := hp.1
-  refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
-  have hi' : i < ps1.next_pair.val := hi
-  show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
-    b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧ b.op ≠ certcheck_mach.path_check.B_TAIL_FUN
-  rw [eb]
-  by_cases hin : i = ps.next_pair.val
-  · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
-      by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
-  · exact hp.2 i (by omega)
+  · obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
+    obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
+    obtain ⟨n, rfl⟩ := exc_decide_shape hex
+    refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
+    obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+    have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
+    have e0 := hp.1
+    refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
+    have hi' : i < ps1.next_pair.val := hi
+    show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
+      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧ b.op ≠ certcheck_mach.path_check.B_TAIL_FUN
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
+        by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
+    · exact hp.2 i (by omega)
+  · obtain ⟨-, -, key, r, ar3, ps1, w1, hkey, hpb, -, -, hbo⟩ := tk
+    have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
+    obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
+    have hkept : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧
+        ps'.bars = ps1.bars ∧ ps'.step = ps1.step := by
+      have hclr : ∀ (p0 p1 : certcheck_mach.path_check.P) (d0 : Std.Usize),
+          certcheck_mach.path_check.clear_defs_loop p0 s3.defs.deref d0 = ok p1 →
+          p1.next_pair = p0.next_pair ∧ p1.next_bar = p0.next_bar ∧
+            p1.bars = p0.bars ∧ p1.step = p0.step := by
+        intro p0 p1 d0 hl
+        unfold certcheck_mach.path_check.clear_defs_loop at hl
+        refine loop_success _
+          (fun x : certcheck_mach.path_check.P × Std.Usize =>
+            x.1.next_pair = p0.next_pair ∧ x.1.next_bar = p0.next_bar ∧
+              x.1.bars = p0.bars ∧ x.1.step = p0.step)
+          (fun y : certcheck_mach.path_check.P =>
+            y.next_pair = p0.next_pair ∧ y.next_bar = p0.next_bar ∧
+              y.bars = p0.bars ∧ y.step = p0.step)
+          ?_ ?_ (p0, d0) p1 ⟨rfl, rfl, rfl, rfl⟩ hl
+        · rintro ⟨p, d⟩ x' inv step
+          unfold certcheck_mach.path_check.clear_defs_loop.body at step
+          dsimp only at step inv
+          split at step
+          · obtain ⟨⟨vi, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨u, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨⟨_, back⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨⟨v, v1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨d1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            cases ControlFlow.cont.inj (Result.ok_injective step)
+            exact inv
+          · cases Result.ok_injective step
+        · rintro ⟨p, d⟩ y inv step
+          unfold certcheck_mach.path_check.clear_defs_loop.body at step
+          dsimp only at step inv
+          split at step
+          · obtain ⟨⟨vi, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨u, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨⟨_, back⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨⟨v, v1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            obtain ⟨d1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            cases Result.ok_injective step
+          · cases ControlFlow.done.inj (Result.ok_injective step)
+            exact inv
+      unfold certcheck_mach.path_check.prim_bo_row at hbo
+      obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      split at hbo
+      · exact absurd (Result.ok_injective hbo) (by simp)
+      · obtain ⟨⟨zero, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        obtain ⟨⟨raised, ar2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        change (if ar2.overflow = true then _ else _) = _ at hbo
+        split at hbo
+        · exact absurd (Result.ok_injective hbo) (by simp)
+        · obtain ⟨⟨o, ps2⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨n1, hp2⟩ := next_dec_shape hnd
+          have e2 : ps2.next_pair = ps1.next_pair ∧ ps2.next_bar = ps1.next_bar ∧
+              ps2.bars = ps1.bars ∧ ps2.step = ps1.step := by
+            rw [hp2]; exact ⟨rfl, rfl, rfl, rfl⟩
+          cases o with
+          | none => exact absurd (Result.ok_injective hbo) (by simp)
+          | some x =>
+            obtain ⟨bb, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+            split at hbo
+            · obtain ⟨⟨j, ar4, w2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+              change (if ar4.overflow = true then _ else _) = _ at hbo
+              split at hbo
+              · exact absurd (Result.ok_injective hbo) (by simp)
+              · split at hbo
+                · simp only [↓reduceIte] at hbo
+                  obtain ⟨s, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                  obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                  split at hbo
+                  · obtain ⟨ps3, hcl, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                    obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj (Result.ok_injective hbo)
+                    unfold certcheck_mach.path_check.clear_defs at hcl
+                    obtain ⟨h1, h2, h3, h4⟩ := hclr ps2 ps' 0#usize hcl
+                    exact ⟨h1.trans e2.1, h2.trans e2.2.1, h3.trans e2.2.2.1, h4.trans e2.2.2.2⟩
+                  · exact absurd (Result.ok_injective hbo) (by simp)
+                · exact absurd (Result.ok_injective hbo) (by simp)
+            · exact absurd (Result.ok_injective hbo) (by simp)
+    refine ⟨by rw [hkept.2.2.2]; exact congrArg (·.2.val) hh, fun hp => ?_⟩
+    obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+    have eb : ps'.bars = ps.bars := hkept.2.2.1.trans (congrArg (·.1.1.1) hh)
+    have e0 := hp.1
+    refine ⟨by rw [hkept.2.1, hkept.1]; omega, fun i hi => ?_⟩
+    rw [hkept.1] at hi
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
+        by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
+    · exact hp.2 i (by omega)
 
 /-- **Along a block's rows** (none of them failed): the counter goes with the row index, a row that did not leave is
 not the taken failure row, the one that left is, and the pairs consumed stay named. -/
