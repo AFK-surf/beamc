@@ -3,7 +3,7 @@
 //! conversions and mixed int/float comparison.
 
 mod soft_rt;
-pub(crate) use soft_rt::{arithmetic, parse_binary, parse_list, to_binary, to_list, Operation};
+pub(crate) use soft_rt::{arithmetic, parse_binary, parse_list, to_binary, to_list, Conversion, Operation};
 
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, TermAlloc};

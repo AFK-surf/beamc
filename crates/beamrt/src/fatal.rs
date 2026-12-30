@@ -515,6 +515,8 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_add(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             let p = crate::sys::memory::map_single(layout.size());
             return if p.is_null() { failed(layout) } else { p };
         }
@@ -532,6 +534,8 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_add(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             // Fresh anonymous pages are zero.
             let p = crate::sys::memory::map_single(layout.size());
             return if p.is_null() { failed(layout) } else { p };
@@ -546,6 +550,8 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
         #[cfg(not(target_arch = "wasm32"))]
         if single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_sub(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             // SAFETY: allocated by `map_single` for this size (same rule as `alloc`).
             return unsafe { crate::sys::memory::unmap_single(ptr, layout.size()) };
         }
@@ -561,6 +567,9 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
             let new_layout =
                 unsafe { core::alloc::Layout::from_size_align_unchecked(new_size, layout.align()) };
             if single_block(layout.size(), layout.align()) && single_block(new_size, layout.align()) {
+                #[cfg(test)]
+                fail_next::MAPPED
+                    .fetch_add(new_size as i64 - layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
                 // Both sides mapped: resize the mapping (`mremap` moves pages, not bytes).
                 // SAFETY: `ptr` is a `map_single` block of `layout.size()` (same rule as `alloc`).
                 let p = unsafe { crate::sys::memory::remap_single(ptr, layout.size(), new_size) };
@@ -601,6 +610,10 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
 #[cfg(test)]
 pub(crate) mod fail_next {
     use core::cell::Cell;
+    use core::sync::atomic::AtomicI64;
+
+    /// Bytes of the blocks that are mappings of their own, which the C allocator knows nothing of.
+    pub(crate) static MAPPED: AtomicI64 = AtomicI64::new(0);
 
     std::thread_local! {
         static AT_LEAST: Cell<usize> = const { Cell::new(usize::MAX) };

@@ -218,9 +218,13 @@ fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
     }
 }
 
+fn builtin(name: &str) -> &'static BifEntry {
+    let is = |entry: &&'static BifEntry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name;
+    bif::every_entry().into_iter().find(is).unwrap_or_else(|| panic!("there is no {name}"))
+}
+
 fn named(h: &mut Proc, name: &str, args: &[Eterm]) -> Option<Eterm> {
-    let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
-    call(h, entry.expect("a builtin"), args).ok()
+    call(h, builtin(name), args).ok()
 }
 
 /// What the calls of one builtin have come to.
@@ -467,8 +471,7 @@ fn what_is_the_programs_alone_is_refused() {
     owner(move |h| {
         let entry = body(move |h| {
             for name in names {
-                let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
-                let entry = entry.unwrap_or_else(|| panic!("there is no {name}"));
+                let entry = builtin(name);
                 let answer = call(h, entry, &vec![Eterm::NIL; entry.arity as usize]);
                 assert!(answer.is_err_and(|e| e.reason == crate::atom::atom("notsup")), "{name}");
             }
@@ -544,12 +547,30 @@ fn no_builtin_does_harm_whatever_it_is_called_with() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Bytes this process has from the C allocator.
+/// Whether nothing else runs in this process, which has a single arena: the test `name` is run again
+/// in one like that, or else what [`allocated`] tells is of everybody, or not of all.
+#[cfg(target_env = "gnu")]
+fn alone(name: &str) -> bool {
+    const ALONE: &str = "BEAMRT_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", &format!("scope::hostile::{name}"), "--nocapture"]).env(ALONE, "1").env("MALLOC_ARENA_MAX", "1");
+    // What a thread's own bins keep counts as taken.
+    command.env("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    false
+}
+
+/// Bytes this process has from the global allocator, if it is [`alone`]: what heap blocks and small
+/// binaries are cut from is not.
 #[cfg(target_env = "gnu")]
 fn allocated() -> i64 {
     // SAFETY: it only reads the allocator's own counts.
     let info = unsafe { libc::mallinfo2() };
-    (info.uordblks + info.hblkhd) as i64
+    (info.uordblks + info.hblkhd) as i64 + crate::fatal::fail_next::MAPPED.load(Ordering::Relaxed)
 }
 
 /// Arguments that `entry` answers for, each by its place on the roots of `h`.
@@ -637,11 +658,7 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
 #[test]
 #[cfg(target_env = "gnu")]
 fn what_a_builtin_keeps_is_charged() {
-    const NAME: &str = "scope::hostile::what_a_builtin_keeps_is_charged";
-    if std::env::var_os("BEAMRT_KEEPS").is_none() {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        let out = command.args(["--exact", NAME, "--nocapture"]).env("BEAMRT_KEEPS", "1").output().unwrap();
-        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if !alone("what_a_builtin_keeps_is_charged") {
         return;
     }
     let free = Arc::new(Mutex::new(Vec::new()));
@@ -696,4 +713,195 @@ fn what_a_builtin_keeps_is_charged() {
         assert!(tried.iter().any(|tried| tried == name), "{name} was not tried");
     }
     assert!(free.is_empty(), "{}", free.join("\n"));
+}
+
+/// What becomes of a scope of `limit` bytes that runs `f`.
+fn ends(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
+    let told = Arc::new(Mutex::new(String::new()));
+    let tell = told.clone();
+    owner(move |h| {
+        let entry = body(move |h| {
+            f(h);
+            h.yield_now();
+        });
+        let (s, scope) = started(h, limit, entry, Eterm::NIL);
+        *tell.lock().unwrap() = super::runner::tests::outcome(h, &s, &scope);
+    });
+    let told = told.lock().unwrap().clone();
+    told
+}
+
+/// Tables take memory for places no object is in: for those of objects that are gone, for shards,
+/// and for readers.
+#[test]
+#[cfg(target_env = "gnu")]
+fn what_a_table_takes_is_charged() {
+    if !alone("what_a_table_takes_is_charged") {
+        return;
+    }
+    /// A table of `objects` objects `{I}`, or all `{1}`: its place on the roots.
+    fn filled(h: &mut Proc, kind: &str, objects: i64) -> usize {
+        let options = h.list(&[atom(kind)]);
+        let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        let table = h.push_root(table);
+        let insert = builtin("ets:insert/2");
+        for i in 0..objects {
+            let object = h.tuple(&[Eterm::small(if kind == "duplicate_bag" { 1 } else { i })]);
+            assert!(call(h, insert, &[h.root(table), object]).is_ok());
+            h.gc_if_needed();
+        }
+        table
+    }
+    let ways: [(&str, usize, fn(&mut Proc)); 6] = [
+        ("empty", 40, |h| {
+            let on = |h: &mut Proc, name| h.tuple(&[atom(name), Eterm::TRUE]);
+            let options = [on(h, "write_concurrency"), on(h, "read_concurrency")];
+            let options = h.list(&options);
+            named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        }),
+        ("full", 1, |h| {
+            filled(h, "set", 70_000);
+        }),
+        ("ordered", 1, |h| {
+            filled(h, "ordered_set", 70_000);
+        }),
+        ("one key's", 1, |h| {
+            filled(h, "duplicate_bag", 70_000);
+        }),
+        ("emptied", 3, |h| {
+            let table = filled(h, "set", 70_000);
+            let delete = builtin("ets:delete/2");
+            for i in 0..70_000 {
+                assert!(call(h, delete, &[h.root(table), Eterm::small(i)]).is_ok());
+            }
+            let object = h.tuple(&[Eterm::small(-1)]);
+            named(h, "ets:insert/2", &[h.root(table), object]);
+        }),
+        ("all but one of one key's", 3, |h| {
+            let table = filled(h, "duplicate_bag", 70_000);
+            let kept = h.tuple(&[Eterm::small(1), Eterm::NIL]);
+            named(h, "ets:insert/2", &[h.root(table), kept]);
+            let gone = h.tuple(&[Eterm::small(1)]);
+            named(h, "ets:delete_object/2", &[h.root(table), gone]);
+        }),
+    ];
+    // A thread keeps memory to use again, for terms among others ([`crate::nif::heap::SPARE_WORDS`]).
+    // A table of any of these ways takes many times that, all of them together if it is empty.
+    const KEPT: i64 = 128 << 10;
+    for (name, times, way) in ways {
+        let outcome = ends(256 * MB, move |h| {
+            let settle = |h: &mut Proc| {
+                h.gc(true);
+                for _ in 0..8 {
+                    h.bump_reds(4000);
+                    h.yield_now();
+                }
+                (allocated(), current().account().other())
+            };
+            let (taken, charged) = settle(h);
+            for _ in 0..times {
+                way(h);
+            }
+            let (taken_then, charged_then) = settle(h);
+            let (taken, charged) = (taken_then - taken, charged_then - charged);
+            assert!(taken < charged + charged / 4 + KEPT, "{name} tables take {taken} bytes and are charged {charged}");
+        });
+        assert_eq!(outcome, "{returned,normal}", "{name}");
+    }
+}
+
+/// What a builtin takes for itself while it runs counts, too.
+#[test]
+fn a_builtin_takes_no_more_than_there_is_room_for() {
+    let ways: [(&str, fn(&mut Proc)); 3] = [
+        ("a record's fields", |h| {
+            // As many fields as the bytes could be of, which they are not.
+            const FIELDS: usize = 340_000;
+            let mut bytes = vec![131, crate::dist::etf::RECORD_EXT];
+            bytes.extend_from_slice(&(FIELDS as u32).to_be_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(b"w\x01aw\x01a");
+            bytes.extend_from_slice(&b"w\x01a".repeat(FIELDS));
+            let bytes = h.binary(&bytes);
+            named(h, "erlang:binary_to_term/1", &[bytes]);
+        }),
+        ("a match specification's terms", |h| {
+            let vars: Vec<_> = (0..200).map(|i| atom(&format!("${i}"))).collect();
+            let head = h.tuple(&vars);
+            let all = atom("$$");
+            let length = h.tuple(&[atom("length"), all]);
+            let guard = h.tuple(&[atom(">"), length, Eterm::small(0)]);
+            let guards = h.list(&vec![guard; 3000]);
+            let result = h.list(&[Eterm::TRUE]);
+            let clause = h.tuple(&[head, guards, result]);
+            let spec = h.list(&[clause]);
+            let object = h.tuple(&vec![Eterm::NIL; 200]);
+            let options = h.list(&[atom("set")]);
+            let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+            named(h, "ets:insert/2", &[table, object]).expect("an object");
+            named(h, "ets:select/2", &[table, spec]);
+        }),
+        ("bytes between bytes", |h| {
+            let bytes = h.binary(&vec![b'0'; 5 << 20]);
+            let bytes = heap::make_sub_binary(h.process(), bytes, 4, 8 * ((5 << 20) - 1));
+            named(h, "erts_internal:binary_to_integer/2", &[bytes, Eterm::small(10)]);
+        }),
+    ];
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends(8 * MB, way))).collect();
+    assert!(ends.iter().all(|(_, end)| end == "memory_exceeded"), "{ends:?}");
+}
+
+/// Text is read a part at a time, each of which counts as work.
+#[test]
+fn reading_a_long_number_is_work() {
+    let outcome = ends(256 * MB, |h| {
+        let text = h.list(&vec![Eterm::small(i64::from(b'0')); 1 << 20]);
+        for (name, args) in [
+            ("string:list_to_float/1", vec![text]),
+            ("erts_internal:list_to_integer/2", vec![text, Eterm::small(10)]),
+        ] {
+            h.process().ctx.reds_left = 4000;
+            let _ = bif::call_entry(h.process(), builtin(name), &args);
+            assert!(h.process().ctx.reds_left < 4000 - (1 << 20) / 100, "{name}");
+            h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// Ports stay where they are, another node's too.
+#[test]
+fn no_port_crosses() {
+    owner(|h| {
+        let entry = body(|h| {
+            h.receive_any(None);
+        });
+        let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
+        let node = "other@host";
+        let port = crate::term::make_ext_port(h.process(), atom(node), 5, 1);
+        assert_eq!(named(h, "erlang:send/2", &[s.entry, port]), None);
+        assert!(named(h, "erlang:send/2", &[s.entry, Eterm::NIL]).is_some());
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
+/// Loading modules is the program's: also where its hooks have the resolver answer those calls.
+#[test]
+fn no_scope_answers_for_a_module() {
+    crate::on_load::world(true);
+    let outcome = ends(32 * MB, |h| {
+        for (name, args) in [
+            ("has_prepared_code_on_load", vec![Eterm::NIL]),
+            ("call_on_load_function", vec![atom("lists")]),
+            ("finish_after_on_load", vec![atom("lists"), Eterm::TRUE]),
+        ] {
+            let p = h.process();
+            for (i, &arg) in args.iter().enumerate() {
+                p.set_x(i, arg);
+            }
+            let to = crate::exports::resolve_mfa_by_name(&mut p.ctx, atom("erlang").0, atom(name).0, args.len() as u64);
+            assert_eq!((to, Eterm(p.ctx.exc_reason)), (0, atom("notsup")), "{name}");
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
 }

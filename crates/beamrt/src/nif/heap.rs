@@ -8,6 +8,7 @@
 
 use super::atom;
 use super::resource::ResourceHdr;
+use crate::account::Held;
 use crate::binary;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::map;
@@ -147,6 +148,8 @@ fn as_terms(s: &[Eterm]) -> &[Term] {
 // ---------------------------------------------------------------------------
 
 const CHUNK_WORDS: usize = 1024;
+/// A single chunk up to this size is not charged for: a thread keeps one to use again.
+pub(crate) const SPARE_WORDS: usize = 4096;
 
 /// Bump-allocated term heap with stable addresses (chunks never move) plus an
 /// off-heap ("MSO") list of canonical `HDR_REFC_BIN` / `HDR_RESOURCE_BIN` header pointers.
@@ -154,6 +157,7 @@ pub struct HeapArena {
     chunks: Vec<Box<[MaybeUninit<u64>]>>,
     top: usize,
     mso: Vec<*mut u64>,
+    held: Held,
 }
 
 // SAFETY: a heap exclusively owns its chunks; off-heap objects are refcounted atomically.
@@ -184,6 +188,7 @@ impl HeapArena {
             chunks: Vec::new(),
             top: 0,
             mso: Vec::new(),
+            held: Held::uncharged(),
         }
     }
 
@@ -196,6 +201,9 @@ impl HeapArena {
             .is_some_and(|c| c.len() - self.top >= words);
         if !fits {
             let size = words.max(CHUNK_WORDS);
+            if size > SPARE_WORDS || !self.chunks.is_empty() {
+                self.held.add(size * size_of::<u64>());
+            }
             self.chunks.push(Box::new_uninit_slice(size));
             self.top = 0;
         }
@@ -215,6 +223,7 @@ impl HeapArena {
         if self.chunks.len() > 1 {
             let keep = self.chunks.swap_remove(0);
             self.chunks.clear();
+            self.held = Held::uncharged();
             if keep.len() == CHUNK_WORDS {
                 self.chunks.push(keep);
             }
@@ -226,6 +235,10 @@ impl HeapArena {
     fn absorb(&mut self, mut other: Self) {
         let mut chunks = core::mem::take(&mut other.chunks);
         let mut mso = core::mem::take(&mut other.mso);
+        let held = core::mem::replace(&mut other.held, Held::uncharged()).bytes();
+        if held != 0 {
+            self.held.add(held);
+        }
         match self.chunks.pop() {
             Some(last) => {
                 // Keep our partially-filled chunk last so `top` stays meaningful.

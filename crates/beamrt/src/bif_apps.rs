@@ -6,7 +6,7 @@
 
 use crate::atom;
 use crate::bif::{BifResult, Exc};
-use crate::bignum::Int;
+use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
 use crate::map;
@@ -231,14 +231,24 @@ pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
             return Ok(heap::make_int_i128(p, v));
         }
     }
-    let (Some(t), Some(from), Some(to)) =
-        (Int::from_term(x[0]), unit_ticks(x[1]), unit_ticks(x[2]))
-    else {
-        return Err(Exc::badarg());
-    };
     // No shortcut for equal units: OTP multiplies first, so `To * Time` past the limit is
     // `badarg` even then.
-    convert(&t, &from, &to)?.to_term_checked(p).map_err(|_| Exc::badarg())
+    converted(p, || Some((Int::from_term(x[0])?, unit_ticks(x[1])?, unit_ticks(x[2])?)))
+}
+
+/// [`convert`] of what `operands` answers, in slices if it is long; `badarg` without a result.
+fn converted(p: &mut Process, operands: impl FnOnce() -> Option<(Int, Int, Int)>) -> BifResult {
+    let job = match crate::bif::take_trap::<Conversion>(p, crate::bif::BIF_CONVERT_TIME_UNIT) {
+        Some(job) => *job,
+        None => {
+            let (t, from, to) = operands().ok_or_else(Exc::badarg)?;
+            if !Conversion::long(&t, &from, &to) || crate::bignum::product_exceeds_limit(t.mag.len(), to.mag.len()) {
+                return convert(&t, &from, &to)?.to_term_checked(p).map_err(|_| Exc::badarg());
+            }
+            Conversion::new(t, from, to)
+        }
+    };
+    job.resume(p)?.ok_or_else(Exc::badarg)
 }
 
 fn now_ns() -> i128 {
@@ -249,15 +259,11 @@ fn now_ns() -> i128 {
 pub fn time_offset(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mono = scheduler::runtime().start.elapsed().as_nanos() as i128;
     let off = now_ns() - mono;
-    let to = match x.first() {
-        Some(&u) => unit_ticks(u).ok_or_else(Exc::badarg)?,
-        None => return Ok(heap::make_int_i128(p, off)),
+    let Some(&unit) = x.first() else {
+        return Ok(heap::make_int_i128(p, off));
     };
     // As OTP, a unit so large that the result is past `BIG_ARITY_MAX` limbs is `badarg`.
-    let t = Int::from_i64(off as i64);
-    convert(&t, &Int::from_i64(1_000_000_000), &to)?
-        .to_term_checked(p)
-        .map_err(|_| Exc::badarg())
+    converted(p, || Some((Int::from_i64(off as i64), Int::from_i64(1_000_000_000), unit_ticks(unit)?)))
 }
 
 /// Proleptic Gregorian civil date of a day count since 1970-01-01.
@@ -518,15 +524,34 @@ fn take_sign(list: &mut Eterm, out: &mut String) {
     }
 }
 
+/// Moves past the bytes `list` begins with that `is` holds for, as long as the scope goes on.
+fn skip_bytes(list: &mut Eterm, mut is: impl FnMut(u8) -> bool) {
+    loop {
+        for _ in 0..DIGITS_ASKED {
+            if !ascii_head(*list).is_some_and(&mut is) {
+                return;
+            }
+            *list = list.tail();
+        }
+        if !crate::scope::pass(DIGITS_ASKED) {
+            return;
+        }
+    }
+}
+
+/// After how many digits the scope is asked whether to go on.
+const DIGITS_ASKED: usize = 1 << 14;
+
 fn take_digits(list: &mut Eterm, radix: u32, out: &mut String) -> bool {
     let start = out.len();
-    while let Some(digit) = ascii_head(*list)
-        .map(char::from)
-        .filter(|d| d.is_digit(radix))
-    {
-        out.push(digit);
-        *list = list.tail();
-    }
+    skip_bytes(list, |byte| {
+        let digit = char::from(byte);
+        let is = digit.is_digit(radix);
+        if is {
+            out.push(digit);
+        }
+        is
+    });
     out.len() != start
 }
 
@@ -562,6 +587,7 @@ pub fn binary_to_integer_small(_: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(Eterm::BADARG);
     }
     let digits = &digits[digits.iter().take_while(|&&byte| byte == b'0').count()..];
+    crate::scope::pass_wide((bytes.len() - digits.len()) / 64);
     if digits.len() > max {
         return Ok(a("big"));
     }
@@ -590,11 +616,8 @@ pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
     if matches!(ascii_head(rest), Some(b'-' | b'+')) {
         rest = rest.tail();
     }
-    let mut leading_zeroes = false;
-    while ascii_head(rest) == Some(b'0') {
-        leading_zeroes = true;
-        rest = rest.tail();
-    }
+    let leading_zeroes = ascii_head(rest) == Some(b'0');
+    skip_bytes(&mut rest, |byte| byte == b'0');
     let mut count = 0;
     let mut value = 0;
     while let Some(digit) = ascii_head(rest).and_then(|b| char::from(b).to_digit(radix)) {
@@ -1948,5 +1971,40 @@ mod tests {
         assert_eq!(c(7, 3, 2), 4);
         assert_eq!(c(-7, 3, 2), -5);
         assert_eq!(c(1, 1_000_000_000, 1_000_000), 0);
+    }
+
+    /// A long conversion takes turns, and comes to the same as at once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_long_conversion_takes_turns() {
+        let run = |h: &mut crate::process::Proc| {
+            let mut n = 1u64;
+            let mut number = |limbs: usize, neg: bool| {
+                let mag = (0..limbs).map(|_| { n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11).rotate_left(23); n | 1 });
+                Int { neg, mag: mag.collect() }
+            };
+            let sizes = [(300, 200, 100), (3000, 1, 5), (1, 900, 700), (2, 9000, 1), (400, 400, 1), (65_000, 1, 535), (65_000, 1, 536)];
+            for (i, (t, from, to)) in sizes.into_iter().flat_map(|size| [(false, size), (true, size)]).map(|(neg, (t, from, to))| {
+                (number(t, neg), number(from, false), number(to, false))
+            }).enumerate() {
+                assert!(Conversion::long(&t, &from, &to), "{i}");
+                let work = t.mag.len() * from.mag.len() + (t.mag.len() + from.mag.len()) * to.mag.len();
+                let once = convert(&t, &from, &to).ok().filter(|r| crate::bignum::fits(&r.mag));
+                let (mut slices, mut job) = (0, Conversion::new(t, from, to));
+                let answer = loop {
+                    slices += 1;
+                    h.process().ctx.reds_left = 5;
+                    match job.resume(h.process()) {
+                        Err(e) => assert!(e.is_trap()),
+                        Ok(answer) => break answer,
+                    }
+                    job = *crate::bif::take_trap(h.process(), crate::bif::BIF_CONVERT_TIME_UNIT).unwrap();
+                };
+                assert!(slices > 1 || work < 50_000, "{i}");
+                assert_eq!(answer.map(|t| Int::from_term(t).unwrap().mag), once.map(|r| r.mag), "{i}");
+                h.gc_if_needed();
+            }
+        };
+        assert_eq!(scheduler::spawn_and_wait(run, Default::default()).term, Eterm::NORMAL);
     }
 }

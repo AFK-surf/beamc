@@ -157,7 +157,7 @@ impl Drop for Scratch {
         unsafe {
             let s = &*self.slot;
             let h = &mut *s.heap.get();
-            if h.capacity_words() > 4096 {
+            if h.capacity_words() > nh::SPARE_WORDS {
                 *h = NHeap::new();
             } else {
                 h.clear();
