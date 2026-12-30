@@ -561,6 +561,9 @@ pub(crate) mod tests {
                     }
                     // (The scope's queue has its first block from the first time on.)
                     let (bytes, blocks) = *before.get_or_insert_with(live);
+                    // (This function reads it itself, as one does into which the allocator is inlined.)
+                    let own = account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
+                    assert!(own, "another scope's thread");
                     assert_eq!(live(), (bytes, blocks), "with what it held");
                     held.reserve_exact(black_box(2 * SIZE - held.len()));
                     assert_eq!(live(), (bytes + SIZE as i64, blocks), "with what grew");
