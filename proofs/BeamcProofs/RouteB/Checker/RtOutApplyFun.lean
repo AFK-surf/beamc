@@ -265,7 +265,7 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
       ArgsRepr (heapView (P.X g).arch (P.X g).prog σt) ((List.range args.val.length).map (funWord P.arch mabi σt))
         (vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, resTy, reads⟩ | ⟨e, -⟩ |
-      ⟨e, -⟩ | ⟨e, -, own, b, sb, fn, us, vf, vs, fRow, repr⟩
+      ⟨e, -⟩ | ⟨e, -, own, b, sb, fn, us, vf, vs, fRow, repr⟩ | ⟨e, -⟩
     · rcases which with ⟨e, -⟩ | ⟨e, ws, hr⟩
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailFun_code)))
           (barrier_key_ne_tailFun r.hkey)
@@ -286,6 +286,11 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
       · refine absurd (e'.symm.trans (hopE.symm.trans e)) ?_
         unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_TAIL_FUN
         decide
+    · rcases isF with rfl | rfl <;>
+        exact absurd (hopE.symm.trans e) (by
+          simp only [mach_verify.segprod.B_CALL_FUN, mach_verify.segprod.B_TAIL_FUN,
+            certcheck_mach.path_check.B_CALL_APPLY]
+          decide)
   rw [hlen, eA, eP] at repr
   obtain ⟨rf, rv⟩ := funWord_split repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by

@@ -20,7 +20,7 @@ namespace BeamcProofs.RouteB.Checker.RtOutCallApply
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.BifReturn (BifBack)
-open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow bar_pair)
+open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow CallBifApplyRow bar_pair)
 open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
@@ -29,7 +29,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (entered)
 open BeamcProofs.CertCheck.WorldAhead (Ahead EffectAhead argsRepr_functional effect_of_call effect_of_quiet)
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc slot)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.RouteB.Checker.ApplyMfaPreRun
 open BeamcProofs.RouteB.Checker.ApplyMfaRaise
@@ -71,8 +71,11 @@ open BeamcProofs.RouteB.Checker.Walk (WState)
 open BeamcProofs.RouteB.Checker.WalkStateAt (iter_grow good_of_event)
 open BeamcProofs.RouteB.Checker.WholeStep
 open BeamcProofs.RouteB.Cut.Word (sil_det)
+open BeamcProofs.Spec.FullSsa.Frame (tprepend_prepend)
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+open BeamcProofs.Spec.FullSsa.Frame (tprepend_prepend)
 open BeamcProofs.Sim.F0.CertBridge (MfIn)
+open BeamcProofs.Spec.FullSsa.Frame (tprepend_prepend)
 open BeamcProofs.Sim.MachEv (Arch ArgsRepr ctxWord heapView xWord xWord_lt)
 open BeamcProofs.Ssa (deref_val)
 open BeamcProofs.SsaSym (Sigs)
@@ -80,9 +83,130 @@ open BeamcProofs.SsaSym.Ext (ResVia Quiet AtBarrier ProcKeep)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
+open BeamcProofs.Spec.FullSsa.Frame (tprepend_prepend)
 open BeamcProofs.Sim
 
 variable {World : Type} {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
+
+section ExtHelpers
+variable {World : Type} {X : CutCtx World} {σ : State World} {vm vf : FullVal} {vs : List FullVal}
+
+private def ExtStep (X : CutCtx World) (σ : State World) (vm vf : FullVal) (vs : List FullVal)
+    (mode : CallMode) : Prop :=
+  ApplyStep X σ vm vf vs mode ∨
+    ∃ m f, vm = .atom m ∧ vf = .atom f ∧
+      FullSsa.step X.runtime X.code σ = callExt X.runtime X.code.exports X.code.funs σ m f vs mode
+
+private theorem ext_unwrapped {a f : Nat} {mode : CallMode} (step : ExtStep X σ (.atom a) (.atom f) vs mode) :
+    ∃ trs, eraseInternalEvents trs = [] ∧
+      FullSsa.step X.runtime X.code σ =
+        TracedStep.prepend trs (BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run
+          X.runtime X.code.exports X.code.funs (σ.charge X.runtime 1).2 mode
+          (unwrapApply X.runtime a f vs)) := by
+  rcases step with h | ⟨m', f', hm, hf, h⟩
+  · exact BeamcProofs.RouteB.Checker.ApplyUnwrapRow.applyStep_unwrapped h
+  · cases hm; cases hf
+    refine ⟨(σ.charge X.runtime 1).1 ++ (unwrapApply X.runtime a f vs).events, ?_, ?_⟩
+    · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, BeamcProofs.CertCheck.TailVals.charge_erase σ 1,
+        BeamcProofs.RouteB.Checker.ApplyUnwrapRow.erase_unwrap (unwrapApply_events X.runtime a f vs)]
+      rfl
+    · rw [h]; unfold callExt; dsimp only
+      rw [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped]
+      cases BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run X.runtime X.code.exports X.code.funs
+          (σ.charge X.runtime 1).2 mode (unwrapApply X.runtime a f vs) <;>
+        simp only [TracedStep.prepend, List.append_assoc]
+
+private theorem ext_badarg {mode : CallMode} (step : ExtStep X σ vm vf vs mode)
+    (clear : σ.frame.handlers = []) (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs badarg { σ with process := pr } := by
+  rcases step with h | ⟨m, f, rfl, rfl, -⟩
+  · exact apply_badarg h clear bad
+  · exact absurd ⟨rfl, rfl⟩ (bad m f)
+
+private theorem ext_ends_from {a f : Nat} {mode : CallMode} (step : ExtStep X σ (.atom a) (.atom f) vs mode)
+    (clear : σ.frame.handlers = []) {e : Exception} (raises : ∀ s : State World,
+      BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run X.runtime X.code.exports X.code.funs s mode
+        (unwrapApply X.runtime a f vs) = s.raise e) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  obtain ⟨trs, her, h0⟩ := ext_unwrapped step
+  refine ⟨trs, (σ.charge X.runtime 1).2.process, her, ⟨c1, c2, c3, rfl, id, fun _ => id⟩,
+    BeamcProofs.RouteB.Checker.RaiseFrom.low_of_unwind ?_ clear⟩
+  rw [h0, raises]
+  simp [State.raise, State.charge, TracedStep.prepend]
+
+private theorem ext_raised_from {m₀ f₀ a f c : Nat} {xs : List FullVal} {evs : Trace} {mode : CallMode}
+    (step : ExtStep X σ (.atom m₀) (.atom f₀) vs mode) (clear : σ.frame.handlers = [])
+    (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs c)
+    (builtin : X.code.exports a f xs.length = .builtin) (plain : ∀ address, FullVal.matchCtx address ∉ xs)
+    {e : Exception} (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .raised e) :
+    ∃ trs pr, eraseInternalEvents trs =
+        eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } ∧
+      pr = { (σ.charge X.runtime 1).2.process with world := (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.1 } := by
+  obtain ⟨c1, -, -, -⟩ := charge_keeps σ X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f xs with ⟨o, w, tb⟩
+  rw [hb] at raised; simp only at raised; subst raised
+  have hcb : X.runtime.callBif (σ.charge X.runtime 1).2.process σ.currentModule a f xs =
+      (.raised e, { (σ.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif; rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  obtain ⟨trs, her, h0⟩ := ext_unwrapped step
+  refine ⟨trs ++ tb, { (σ.charge X.runtime 1).2.process with world := w },
+    by simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, her],
+    BeamcProofs.RouteB.Checker.RaiseFrom.low_of_unwind ?_ clear, rfl⟩
+  rw [h0, unwraps]
+  simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, builtin,
+    show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
+  exact tprepend_prepend _ _ _
+
+private theorem ext_ends {a f : Nat} {mode : CallMode} (step : ExtStep X σ (.atom a) (.atom f) vs mode)
+    (hn : NoHandlers σ) {e : Exception} (raises : ∀ s : State World,
+      BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run X.runtime X.code.exports X.code.funs s mode
+        (unwrapApply X.runtime a f vs) = s.raise e) :
+    ∃ trs, eraseInternalEvents trs = [] ∧
+      FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
+  obtain ⟨trs, her, h0⟩ := ext_unwrapped step
+  refine ⟨trs, her, ?_⟩
+  rw [h0, raises, raise_charged hn]; rfl
+
+private theorem ext_raised_same {m₀ f₀ a f c : Nat} {xs : List FullVal} {evs : Trace} {mode : CallMode}
+    (step : ExtStep X σ (.atom m₀) (.atom f₀) vs mode) (md : σ.currentModule = X.m)
+    (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs c)
+    (builtin : X.code.exports a f xs.length = .builtin) (hn : NoHandlers σ)
+    {σt : MachEv.State World}
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm a f xs.length)
+    (ahead : BeamcProofs.CertCheck.WorldAhead.Ahead X.runtime X.arch X.prog σ σt)
+    (hmod : X.prog.modAtom σt.func = X.m) {ws : List (BitVec 64)}
+    (same : ArgsRepr (heapView X.arch X.prog σt) ws xs) {e : Exception} {w₁ : World} {ev : Trace}
+    (hst : X.runtime.bifStep σt.proc.world (X.prog.modAtom σt.func) a f xs = (.raised e, w₁, ev)) :
+    ∃ trs, eraseInternalEvents trs = eraseInternalEvents ev ∧
+      FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
+  rcases step with h | ⟨m', f', hm, hf, h⟩
+  · exact apply_raised_same h md unwraps builtin hn fa adm ahead hmod same hst
+  · obtain ⟨-, msgs, apart, -⟩ := ahead
+    rw [hmod, ← md] at hst
+    have o := fa.builtin σ.currentModule a f _ adm apart
+    have t := X.runtime.bifStep_trace_of_outcome o
+    rw [hst] at o t
+    cases hm; cases hf
+    obtain ⟨c1, -, -, -⟩ := charge_keeps σ X.runtime 1
+    rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f xs with ⟨o', w', tb'⟩
+    have hcb : X.runtime.callBif (σ.charge X.runtime 1).2.process σ.currentModule a f xs =
+        (.raised e, { (σ.charge X.runtime 1).2.process with world := w' }, tb') := by
+      unfold Runtime.callBif
+      rw [Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx same), c1, hb]
+      rw [hb] at o; simp only at o; rw [o]
+    obtain ⟨trs, her, h0⟩ := ext_unwrapped (.inr ⟨m₀, f₀, rfl, rfl, h⟩)
+    refine ⟨trs ++ tb', by simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, her, hb] at t ⊢; exact congrArg eraseInternalEvents t.symm, ?_⟩
+    rw [h0, unwraps]
+    simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, builtin,
+      show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb, raise_charged hn]
+    simp only [State.raise, State.charge, BeamcProofs.RouteB.Checker.CutUnwindEntry.unwind_noHandler _ _ hn.1 hn.2,
+      TracedStep.prepend, List.append_assoc]
+
+end ExtHelpers
 
 set_option maxHeartbeats 1000000 in
 /-- **What a dynamic apply's call did where it is no tail call** (`StepFacts.out` there): the resolver ran a builtin,
@@ -148,7 +272,140 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     simp [MachEv.AbiTable.calleeAt, hopP]
   -- both sides at the call
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
-  obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, j, sb, dst, m, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
+  obtain ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, h_hb, h_pc, h_ty, h_free, h_nt, h_src, h_ins, h_hk⟩ :
+      ∃ op imm args roots ws,
+        cl.r = .Ok (.Step (.Barrier op imm args roots) ws) ∧
+        ∃ b j sb dst,
+          (P.X g).f.blocks.val[b]? = some sb ∧
+          σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + j ∧
+          (P.X g).f.val_types.val[dst.val]? = some .Term ∧
+          σ1.frame.caught = none ∧
+          ¬ AtTail (P.X g) σ1 ∧
+          ExtStep (P.X g) σ1 vm vf vs (.keep (slot (P.X g).entry dst)) ∧
+          (∃ ins, sb.instrs.val[j]? = some ins ∧
+            BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [dst] ∧
+            (∀ d a x, ins ≠ .Prim d .GetException a x) ∧
+            (∀ d a x, ins ≠ .Prim d .MapGetElements a x)) ∧
+          (∀ {tr0 : Trace} {s' : MachEv.State World},
+            AtResolver P (movePc (R.T.st k.1) cl.pos.val) →
+            RaiseLand.StackLand P.code σ1 →
+            P.tbl.calleeAt P.prog (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc =
+              some (.rt .ApplyMfa) →
+            MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row (.rt .ApplyMfa))
+              (movePc (R.T.st k.1) cl.pos.val) tr0 s' →
+            s'.m.regs P.arch.retReg = 0 →
+            ResolverSite P abiReal (movePc (R.T.st k.1) cl.pos.val) σ1) := by
+    have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
+    rcases X.src.resolve_left (fun h => nT h.1) with
+      ⟨⟨op, imm, args, roots, ws, hr⟩, b, j, sb, dst, m, fn, us, cRow⟩ |
+      ⟨⟨op, imm, args, roots, ws, hr⟩, b, j, sb, dst, m, fn, bargs, hvm, hvf, bRow⟩
+    · have free : σ1.frame.caught = none := by
+        obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
+        have at_ : (P.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rq := by
+          rw [← e5, X.md, cRow.pc]; exact h1
+        have erq : rq = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry m)
+            (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn)
+            (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
+            (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
+          simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+        rw [erq] at at_
+        refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
+          first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
+      exact ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, cRow.hb, cRow.pc, cRow.ty, free,
+        not_atTail cRow.hb cRow.hk cRow.pc, .inl (callApplyRow_step cRow X.md),
+        ⟨_, cRow.hk, rfl, by nofun, by nofun⟩,
+        fun atR hn hcalS sat hz => apply_raised_site S hg BL K AL A.call hcop
+          (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
+          (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h))
+          atR X (callApplyRow_step cRow X.md) hn hcalS sat hz⟩
+    · have free : σ1.frame.caught = none := by
+        obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at bRow.code bRow.hb bRow.hk
+        have at_ : (P.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rq := by
+          rw [← e5, X.md, bRow.pc]; exact h1
+        have erq : rq = .control (.callImport m.val fn.val
+            (bargs.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
+            (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
+          simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+        rw [erq] at at_
+        refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
+          first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
+      have srcE : ExtStep (P.X g) σ1 vm vf vs (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst)) :=
+        .inr ⟨m.val, fn.val, hvm, hvf, callBifApplyRow_step bRow X.md⟩
+      refine ⟨op, imm, args, roots, ws, hr, b, j, sb, dst, bRow.hb, bRow.pc, bRow.ty, free,
+        not_atTail bRow.hb bRow.hk bRow.pc, srcE,
+        ⟨_, bRow.hk, rfl, by nofun, by nofun⟩,
+        fun atR hn hcalS sat hz => ?_⟩
+      obtain ⟨w₁, hh⟩ := terms_holds K sat
+      refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
+      · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl A.call n hcop
+        exact ⟨ops, pcs, ⟨h1, by rw [ft]; exact h2, by rw [ft]; exact h3, by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4,
+          stack.1.2, callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)⟩, h5,
+          by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h6⟩
+      obtain rfl : cal = .rt .ApplyMfa := Option.some.inj (h.symm.trans hcalS)
+      have zero := fun (m₀ f₀ : Nat) (ea : vm = .atom m₀) (ef : vf = .atom f₀) =>
+        terms_zero hh (ea ▸ X.mod) (ef ▸ X.func) X.arity X.small X.args BL.xret0 AL.nonzero AL.code0 hz
+      have eU : ∀ m' f', unwrapApply (P.X g).runtime m' f' vs = unwrapApplyBy P.prog.isApply m' f' vs := fun m' f' => by
+        rw [e4]; exact AL.unwraps m' f' vs
+      have shown := fun (m₀ f₀ : Nat) => unwrapped_shown P.prog.isApply m₀ f₀ (shown_of_args X.args)
+      refine rowRaises_terms K.terms X.mod X.func X.arity X.small X.args (fun bad => ?_) ?_ ?_ ?_ ?_
+      · obtain ⟨trs, pr, t1, pk', t2⟩ := ext_badarg srcE hn.frame bad
+        rw [e4, e5] at t2
+        exact ⟨trs, _, t1, t2⟩
+      · rintro m₀ f₀ ea ef a f xs evs c hu adm outcome w₂ tr' hst
+        obtain ⟨e, hstep⟩ := (zero m₀ f₀ ea ef).1 _ _ _ _ _ hu adm
+        have same3 := hstep.symm.trans hst
+        have ho : BifOutcome.raised e = outcome := congrArg (fun q => q.1) same3
+        have hev := congrArg (fun q => q.2.2) same3
+        have sh := shown m₀ f₀; rw [hu] at sh
+        obtain ⟨argWord, same⟩ := words_of_shown sh
+        obtain ⟨-, buX, flX, ahX, modX, hmod, sameX⟩ :=
+          own_ctx S hg BL (hpid k.1 hin) (s := movePc (R.T.st k.1) cl.pos.val) X.md A.pos.1 X.ahead adm rfl same
+        obtain ⟨-, msgs, apart, -⟩ := ahX
+        have hstX := hstep
+        rw [← e4, hmod] at hstX
+        have o := flX.1.builtin σ1.currentModule a f _ flX.2 apart
+        have trX := (P.X g).runtime.bifStep_trace_of_outcome o
+        rw [hstX] at o trX
+        have src0 : ExtStep (P.X g) σ1 (.atom m₀) (.atom f₀) vs (.keep (slot (P.X g).entry dst)) := by
+          rw [← ea, ← ef]; exact srcE
+        obtain ⟨trs, pr, t1, t2, -⟩ := ext_raised_from src0 hn.frame ((eU _ _).trans hu) buX
+          (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX) (e := e) o.symm
+        rw [e4, e5] at t2
+        exact ⟨e, trs, _, ho.symm, (t1.trans (congrArg eraseInternalEvents trX.symm)).trans (by exact congrArg (fun q => eraseInternalEvents q.2.2) same3), t2⟩
+      · rintro m₀ f₀ ea ef a f xs evs c hu adm
+        obtain ⟨none, notFirst⟩ := (zero m₀ f₀ ea ef).2.1 _ _ _ _ _ hu adm
+        have src0 : ExtStep (P.X g) σ1 (.atom m₀) (.atom f₀) vs (.keep (slot (P.X g).entry dst)) := by
+          rw [← ea, ← ef]; exact srcE
+        obtain ⟨trs, pr, t1, -, t2⟩ := ext_ends_from src0 hn.frame (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
+          rw [eU, hu]; exact run_undefined (by rw [e5]; exact AL.missing a f _ adm none notFirst) s (.keep _)
+        rw [e4, e5] at t2
+        exact ⟨none, trs, _, t1, t2⟩
+      · rintro m₀ f₀ ea ef fv m' index n' caps xs evs c hu
+        have ne : n' ≠ xs.length := by
+          intro hn'
+          have big := (zero m₀ f₀ ea ef).2.2 _ _ _ _ _ _ _ _ hu hn'
+          have sh := shown m₀ f₀; rw [hu] at sh
+          obtain ⟨e, sh, -⟩ := sh; rw [e] at sh
+          obtain ⟨code, hlam⟩ := lambda_of_shown sh
+          have few := (AL.lambda _ _ _ _ _ hlam).1
+          have e256 : abiReal.xMax = 256 := by simp [abiReal]
+          omega
+        have src0 : ExtStep (P.X g) σ1 (.atom m₀) (.atom f₀) vs (.keep (slot (P.X g).entry dst)) := by
+          rw [← ea, ← ef]; exact srcE
+        obtain ⟨trs, pr, t1, -, t2⟩ := ext_ends_from src0 hn.frame
+          (e := ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩) fun s => by
+          rw [eU, hu]; exact run_badarity ne s (.keep _)
+        rw [e4, e5] at t2
+        exact ⟨ne, trs, _, t1, t2⟩
+      · rintro m₀ f₀ ea ef e evs c hu
+        have src0 : ExtStep (P.X g) σ1 (.atom m₀) (.atom f₀) vs (.keep (slot (P.X g).entry dst)) := by
+          rw [← ea, ← ef]; exact srcE
+        obtain ⟨trs, pr, t1, -, t2⟩ := ext_ends_from src0 hn.frame (e := e) fun s => by
+          rw [eU, hu]; rfl
+        rw [e4, e5] at t2
+        exact ⟨trs, _, t1, t2⟩
   have hereS := X.here
   have md := X.md
   have hm := r.mem k.1 hin
@@ -158,21 +415,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, -, -⟩ := apply_pair R0 S hg G H hcop al8 hnc
-  have free : σ1.frame.caught = none := by
-    have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
-    obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at cRow.code cRow.hb cRow.hk
-    have at_ : (P.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rq := by
-      rw [← e5, md, cRow.pc]
-      exact h1
-    have erq : rq = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry m)
-        (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn)
-        (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
-        (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
-      simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
-    rw [erq] at at_
-    refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
-      first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
+  have free : σ1.frame.caught = none := h_free
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
@@ -194,7 +437,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat0
     rw [K.terms] at hh
     have hn : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
-    have src := callApplyRow_step cRow X.md
+    have src := h_src
     have eU : ∀ m f, unwrapApply (P.X g).runtime m f vs = unwrapApplyBy P.prog.isApply m f vs := fun m f => by
       rw [e4]
       exact AL.unwraps m f vs
@@ -213,8 +456,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       have u3 := cs.run.depth.callInd _ _ _ _ ((opP _).trans o3)
       have u2 := (cs.run.depth.next _ _ _ ((opP _).trans o2) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u3
       exact (cs.run.depth.next _ _ _ ((opP _).trans o1) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u2
-    refine .resolver (apply_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)) atR X src hn hcalS sat hz)
+    refine .resolver (h_hk atR hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧
@@ -247,7 +489,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
                 (.raised e, w₁, R.T.ev i) := by
               rw [e4, ← hmod]
               exact hstep
-            obtain ⟨trs, pr, -, rz, hpr⟩ := apply_raised_from src hn.1 ((eU _ _).trans hu) buX
+            obtain ⟨trs, pr, -, rz, hpr⟩ := ext_raised_from src hn.1 ((eU _ _).trans hu) buX
               (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX) (e := e) (by
                 have o := flX.1.builtin σ1.currentModule a f _ flX.2 apart
                 rw [hstX] at o
@@ -266,7 +508,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
               obtain ⟨o2, -, hs2, -⟩ := u
               exact effect_of_call pk called ⟨xs, o2, rfl, Or.inl adm, sameW, hs2⟩ adm hmod sameW⟩
           · obtain ⟨none, notFirst⟩ := (zero m₀ f₀ rfl rfl).2.1 _ _ _ _ _ hu adm
-            obtain ⟨trs, pr, -, keep, rz⟩ := apply_ends_from src hn.1 (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
+            obtain ⟨trs, pr, -, keep, rz⟩ := ext_ends_from src hn.1 (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
               rw [eU, hu]
               exact run_undefined (by rw [e5]; exact AL.missing a f _ adm none notFirst) s (.keep _)
             rw [e4, e5] at rz
@@ -288,7 +530,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
             have few := (AL.lambda _ _ _ _ _ hlam).1
             have e256 : abiReal.xMax = 256 := by simp [abiReal]
             omega
-          obtain ⟨trs, pr, -, keep, rz⟩ := apply_ends_from src hn.1
+          obtain ⟨trs, pr, -, keep, rz⟩ := ext_ends_from src hn.1
             (e := ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩) fun s => by
               rw [eU, hu]
               exact run_badarity ne s (.keep _)
@@ -301,7 +543,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
             rw [ite_eq_right ne] at u
             exact u.2.1)⟩
         | raise e evs c =>
-          obtain ⟨trs, pr, -, keep, rz⟩ := apply_ends_from src hn.1 (e := e) fun s => by
+          obtain ⟨trs, pr, -, keep, rz⟩ := ext_ends_from src hn.1 (e := e) fun s => by
             rw [eU, hu]
             rfl
           rw [e4, e5] at rz
@@ -310,7 +552,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
             rw [hu] at u
             exact u.2.1)⟩
       · have no : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f) := fun a f h => atoms ⟨a, f, h⟩
-        obtain ⟨trs, pr, -, keep, rz⟩ := apply_badarg src hn.1 no
+        obtain ⟨trs, pr, -, keep, rz⟩ := ext_badarg src hn.1 no
         rw [e4, e5] at rz
         exact ⟨trs, pr, badarg, rfl, rz, fun w₂ h => effect_of_quiet (pk.trans keep) (by
           simp only [MachEv.RowSem.holds] at h
@@ -442,42 +684,70 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       (R.T.ev j1) w₁ argWord (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) a f xs'.length xs' v := by
     rw [eA, eP, e4]
     exact back
-  obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1⟩ :=
-    callApplyRow_both cRow X.md X.safe (by rw [e4]; exact hu) buX backX flX.1 flX.2 ahX modX sameX
+  obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1⟩ :
+      ∃ tr' σ', FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr' σ' ∧
+        (∃ ins, sb.instrs.val[j]? = some ins ∧
+          BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [dst] ∧
+          SrcRet (P.X g).runtime (P.X g).code (P.X g).entry ins σ1 σ') ∧
+        Called (P.X g).runtime σ1 σ' a f xs' ∧
+        σ'.frame.regs (slot (P.X g).entry dst) = some v ∧
+        eraseInternalEvents tr' = eraseInternalEvents (R.T.ev j1) ∧
+        σ'.stack = σ1.stack ∧ σ'.frame.handlers = σ1.frame.handlers := by
+    obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ1 (P.X g).runtime 1
+    obtain ⟨-, _, apart, -⟩ := ahX
+    obtain ⟨-, ansX⟩ := backX.answer flX.1 flX.2 apart (modX.trans X.md.symm) sameX
+    obtain ⟨trs, her, h0⟩ := ext_unwrapped h_src
+    have huX := hu; rw [← e4] at huX
+    rcases hb : (P.X g).runtime.bifStep σ1.process.world σ1.currentModule a f xs' with ⟨o, w, tb⟩
+    rw [hb] at ansX; simp only at ansX; subst ansX
+    have tans : R.T.ev j1 = tb := by
+      have o0 := flX.1.builtin ((P.X g).prog.modAtom (movePc (R.T.st k.1) ↑cl.pos).func) a f xs'
+        (by rw [backX.len]; exact flX.2) apart
+      have t0 := (P.X g).runtime.bifStep_trace_of_outcome o0
+      rw [backX.step, modX.trans X.md.symm, hb] at t0
+      exact t0
+    have hcb : (P.X g).runtime.callBif (σ1.charge (P.X g).runtime 1).2.process σ1.currentModule a f xs' =
+        (.returned v, { (σ1.charge (P.X g).runtime 1).2.process with world := w }, tb) := by
+      unfold Runtime.callBif; rw [Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX), c1, hb]
+    have hs : FullSsa.step (P.X g).runtime (P.X g).code σ1 =
+        .next (trs ++ tb)
+          (({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
+            (σ1.frame.regs.write (slot (P.X g).entry dst) v)) := by
+      rw [h0, huX]
+      simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX,
+        show (σ1.charge (P.X g).runtime 1).2.currentModule = σ1.currentModule from rfl, hcb]
+      show TracedStep.prepend trs (TracedStep.prepend tb (.next [] _)) = _
+      simp [TracedStep.prepend, returnCall, State.charge]
+    obtain ⟨ins, hins, hone, hne, hnm⟩ := h_ins
+    refine ⟨trs ++ tb, _, hs, ⟨ins, hins, hone, ?_⟩, ⟨by rw [hb]; rfl, c2, c3⟩, ?_, ?_, rfl, rfl⟩
+    · refine {
+        md := rfl
+        pc := rfl
+        none' := fun h => by rw [hone] at h; cases h
+        val := fun d hd => by
+          rw [hone] at hd
+          obtain rfl : dst = d := by simpa using hd
+          exact ⟨v, by simp [State.withRegs, RegFile.write]⟩
+        safe := BeamcProofs.SsaSym.Ext.safeFrom_next X.safe (BeamcProofs.Top.resumeStep_next hs)
+        one := hne
+        noMap := hnm
+      }
+    · simp [State.withRegs, RegFile.write]
+    · simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, her, tans]
+  obtain ⟨ins1, hins1, hone1, land_ret⟩ := land1
   rw [e4] at called
   have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ' := by
-    refine Or.inl ⟨not_atTail cRow.hb cRow.hk cRow.pc,
-      ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩, ?_⟩
-    have free : σ1.frame.caught = none := by
-      have pos := pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
-      obtain ⟨blk, rws, hb', hbe, hcode⟩ := cRow.code
-      obtain rfl : sb = blk := Option.some.inj (cRow.hb.symm.trans hb')
-      obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
-      obtain ⟨rw', hrw, lowered⟩ := fwd j _ cRow.hk
-      have er : rw' = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry m)
-          (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn)
-          (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
-          (.keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot (P.X g).entry dst))) := by
-        simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-          BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
-      have e : (P.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rw' := by
-        rw [← e5, X.md, cRow.pc]; exact hcode j rw' hrw
-      rw [er] at e
-      exact pos.none_at_row e (by intro h; cases h) (by intro _ _ h; cases h) (by intro _ h; cases h)
+    refine Or.inl ⟨h_nt, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩, ?_⟩
     have eqC : σ'.frame.caught = σ1.frame.caught := by
       obtain ⟨-, _, apart, -⟩ := ahX
       obtain ⟨-, ansX⟩ := backX.answer flX.1 flX.2 apart (modX.trans X.md.symm) sameX
       have hs' := hs1
-      obtain ⟨trs, -, h0⟩ :=
-        BeamcProofs.RouteB.Checker.ApplyUnwrapRow.applyStep_unwrapped (callApplyRow_step cRow X.md)
-      have huX := hu
-      rw [← e4] at huX
+      obtain ⟨trs, -, h0⟩ := ext_unwrapped h_src
+      have huX := hu; rw [← e4] at huX
       rw [h0, huX] at hs'
       obtain ⟨c1, -, -, -⟩ := charge_keeps σ1 (P.X g).runtime 1
       rcases hb : (P.X g).runtime.bifStep σ1.process.world σ1.currentModule a f xs' with ⟨o, w, tb⟩
-      rw [hb] at ansX
-      simp only at ansX
-      subst ansX
+      rw [hb] at ansX; simp only at ansX; subst ansX
       simp only [BeamcProofs.RouteB.Checker.ApplyUnwrapRow.run, invokeResolved, buX, Runtime.callBif,
         Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
         show (σ1.charge (P.X g).runtime 1).2.currentModule = σ1.currentModule from rfl, c1, hb,
@@ -494,7 +764,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     exact effect_of_call pk called ⟨_, .returned v', b'.len, b'.adm, b'.repr, b'.step⟩ adm hmod b'.repr
   exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
     S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ
-    (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
-      lane), hreg⟩) tgt) ent
+    (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row h_hb h_pc hins1 hone1 h_ty held land_ret
+      ⟨v, lane, by rw [eA, eP]; exact hv⟩ (fun d a t => land_ret.noMap d a (some t))), hreg⟩) tgt) ent
 
 end BeamcProofs.RouteB.Checker.RtOutCallApply

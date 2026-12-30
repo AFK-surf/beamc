@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.CutUnwind
+import BeamcProofs.RouteB.E2.ApplyMfaProd
 import BeamcProofs.Sim.FullReprFacts
 
 /-!
@@ -110,9 +111,21 @@ def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
 
-/-- **The state calls the packed resolver**, whose target is a builtin the producer admitted. -/
+/-- **The state calls the packed resolver**, whose target is a builtin the producer admitted (`B_CALL_BIF` or a tail call,
+never a non-tail export call `B_CALL_APPLY`). -/
 def AtPacked (P : WProg World) (s : MachEv.State World) : Prop :=
-  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked)
+  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked) ∧
+    ∃ (a1 : U8) (k : U64) (m f n : U32) (pos : Usize),
+      pos.val = s.m.pc ∧
+      (P.W s.func).p0.ri.args.val[1]? = some a1 ∧
+      BeamcCore.CertCheck.mach_verify.segprod.const_before (P.W s.func).mf pos a1 = ok (some k) ∧
+      BeamcProofs.RouteB.E2.MfaDecode k m f n ∧
+      ∃ sm sf dm df,
+        Slice.index_usize (P.W s.func).atoms (UScalar.cast .Usize m) = ok sm ∧
+        Slice.index_usize (P.W s.func).atoms (UScalar.cast .Usize f) = ok sf ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+        BeamcCore.CertCheck.mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true
 
 /-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
 `own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the

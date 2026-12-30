@@ -61796,6 +61796,258 @@ def certcheck_mach.path_check.results_named
   then certcheck_mach.path_check.all_fresh ar res
   else certcheck_mach.path_check.results_are_dsts ar defs res
 
+/-- [beamc_core::certcheck_mach::path_check::call_bif_apply_row]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.call_bif_apply_row_loop.body
+  (f : BeamcCore.Opt.ssa.SsaFunction) (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Bool)
+  (l : certcheck_word.Lits)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v3 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v4 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
+  (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
+  (v5 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v7 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v8 : alloc.vec.Vec (Std.U32 × Bool)) (v9 : alloc.vec.Vec Std.U32)
+  (v10 : alloc.vec.Vec Std.U32) (i8 : Std.I64) (i9 : Std.I64)
+  (v11 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v13 : alloc.vec.Vec certcheck_mach.Past)
+  (v14 : alloc.vec.Vec (Std.U32 × Std.U32)) (bargs : Slice BeamcCore.Opt.ssa.ValId)
+  (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (ok1 : Bool)
+  (i10 : Std.Usize) :
+  Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool × Std.Usize)
+    (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool))
+  := do
+  let i11 := Slice.len bargs
+  if i10 < i11
+  then
+    if ok1
+    then
+      let vi ← Slice.index_usize bargs i10
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          certcheck_mach.path_check.Bar) v4 i
+      let i12 ← i10 + 2#usize
+      let i13 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          b.args i12
+      let (ok2, ar1, work1) ←
+        certcheck_mach.path_check.arg_ok ar f
+          {
+            env := v,
+            readable := v1,
+            lits := l,
+            lit_at := v2,
+            lits_ep := v3,
+            bars := v4,
+            next_bar := i,
+            next_pair := i1,
+            next_dec := i2,
+            step := i3,
+            epoch := i4,
+            bifs := v5,
+            mem := v6,
+            heap := i5,
+            heap0 := i6,
+            room := i7,
+            bar_res := v7,
+            decided := v8,
+            term_res := v9,
+            gc_epochs := v10,
+            stack_lo := i8,
+            stack_hi := i9,
+            alive := v11,
+            moved := v12,
+            past := v13,
+            seed := v14
+          } vi epoch i13 work
+      let i14 ← i10 + 1#usize
+      ok (cont (ar1, work1, ok2, i14))
+    else ok (done (ar, work, ok1))
+  else ok (done (ar, work, ok1))
+
+/-- [beamc_core::certcheck_mach::path_check::call_bif_apply_row]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.call_bif_apply_row_loop
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
+  (v3 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool))))
+  (v4 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
+  (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
+  (v5 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)) (i5 : Std.U32)
+  (i6 : Std.U32) (i7 : Std.I64)
+  (v7 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v8 : alloc.vec.Vec (Std.U32 × Bool)) (v9 : alloc.vec.Vec Std.U32)
+  (v10 : alloc.vec.Vec Std.U32) (i8 : Std.I64) (i9 : Std.I64)
+  (v11 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
+  (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
+  (v13 : alloc.vec.Vec certcheck_mach.Past)
+  (v14 : alloc.vec.Vec (Std.U32 × Std.U32)) (bargs : Slice BeamcCore.Opt.ssa.ValId)
+  (work : Std.U64) (epoch : Std.U32) (ok1 : Bool) (i10 : Std.Usize) :
+  Result (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool)
+  := do
+  loop
+    (fun (ar1, work1, ok2, i11) =>
+      certcheck_mach.path_check.call_bif_apply_row_loop.body f v v1 l v2 v3 v4
+      i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14 bargs
+      epoch ar1 work1 ok2 i11)
+    (ar, work, ok1, i10)
+
+/-- [beamc_core::certcheck_mach::path_check::call_bif_apply_row]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.call_bif_apply_row
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
+  (ps : certcheck_mach.path_check.P) (dst : BeamcCore.Opt.ssa.ValId) (mod_atom : Std.U32)
+  (fun_atom : Std.U32) (bargs : Slice BeamcCore.Opt.ssa.ValId) (args : Slice Std.U32)
+  (ins : BeamcCore.Opt.ssa.SsaInstr) (takes : Bool) (work : Std.U64) :
+  Result (certcheck_mach.path_check.RowOut × BeamcCore.Opt.ssa_sym.sym.Arena ×
+    certcheck_mach.path_check.P × Std.U64)
+  := do
+  let i := alloc.vec.Vec.len px.pairs
+  if ps.next_pair >= i
+  then
+    ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar, ps, work)
+  else
+    let i1 := alloc.vec.Vec.len ps.bars
+    if ps.next_bar >= i1
+    then
+      ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar, ps, work)
+    else
+      let (ts, ss) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) px.pairs ps.next_pair
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          certcheck_mach.path_check.Bar) ps.bars ps.next_bar
+      let imm_empty ← alloc.vec.Vec.is_empty b.imm
+      let bar_args_len := alloc.vec.Vec.len b.args
+      if ts != b.step
+      then
+        ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar, ps,
+          work)
+      else
+        if ss != ps.step
+        then
+          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar, ps,
+            work)
+        else
+          if b.op != certcheck_mach.path_check.B_CALL_APPLY
+          then
+            ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar, ps,
+              work)
+          else
+            if imm_empty
+            then
+              let i2 := Slice.len bargs
+              let i3 ← i2 + 2#usize
+              if bar_args_len != i3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar,
+                  ps, work)
+              else
+                let i4 ← abi.encode_atom mod_atom
+                let (m_want, ar1) ← ssa_sym.sym.Arena.imm ar i4
+                let i5 ← abi.encode_atom fun_atom
+                let (f_want, ar2) ← ssa_sym.sym.Arena.imm ar1 i5
+                if ar2.overflow
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad
+                    opt_verify.REJECT_SIZE, ar2, ps, work)
+                else
+                  let m_got ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U32) b.args 0#usize
+                  let f_got ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U32) b.args 1#usize
+                  if m_got != m_want
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC,
+                      ar2, ps, work)
+                  else
+                    if f_got != f_want
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar2, ps, work)
+                    else
+                      let (ar3, work1, ok1) ←
+                        certcheck_mach.path_check.call_bif_apply_row_loop ar2 f
+                          ps.env ps.readable ps.lits ps.lit_at ps.lits_ep
+                          ps.bars ps.next_bar ps.next_pair ps.next_dec
+                          ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0
+                          ps.room ps.bar_res ps.decided ps.term_res
+                          ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive
+                          ps.moved ps.past ps.seed bargs work b.epoch true
+                          0#usize
+                      if ok1
+                      then
+                        let b1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            certcheck_mach.path_check.Bar) ps.bars ps.next_bar
+                        let res ←
+                          alloc.vec.CloneVec.clone core.clone.CloneU32
+                            b1.results
+                        let i6 ← ps.next_bar + 1#usize
+                        let i7 ← ps.next_pair + 1#usize
+                        let (s, ar4) ←
+                          certcheck_mach.path_check.instr_sym ar3 f ins args
+                        if ar4.overflow
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            opt_verify.REJECT_SIZE, ar4,
+                            { ps with next_bar := i6, next_pair := i7 }, work1)
+                        else
+                          let i8 := alloc.vec.Vec.len s.defs
+                          let i9 := alloc.vec.Vec.len res
+                          if i8 != i9
+                          then
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar4,
+                              { ps with next_bar := i6, next_pair := i7 },
+                              work1)
+                          else
+                            let s1 := alloc.vec.Vec.deref s.defs
+                            let s2 := alloc.vec.Vec.deref res
+                            let b2 ←
+                              certcheck_mach.path_check.results_named ar4 s1 s2
+                                takes
+                            if b2
+                            then
+                              let i10 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.U32) res 0#usize
+                              let i11 ← lift (UScalar.cast .Usize dst)
+                              let (_, index_mut_back) ←
+                                alloc.vec.Vec.index_mut
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.U32) ps.env i11
+                              let v := index_mut_back i10
+                              ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                {
+                                  ps
+                                    with
+                                    env := v, next_bar := i6, next_pair := i7
+                                }, work1)
+                            else
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_SYNC, ar4,
+                                { ps with next_bar := i6, next_pair := i7 },
+                                work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_SYNC, ar3, ps, work1)
+            else
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar,
+                ps, work)
+
 /-- [beamc_core::certcheck_mach::path_check::clear_defs]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -64666,6 +64918,240 @@ def certcheck_mach.path_check.src_row_loop63
   := do
   loop
     (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop63.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 64:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop64.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 64:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop64
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop64.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 65:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop65.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 65:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop65
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop65.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 66:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop66.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 66:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop66
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop66.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 67:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop67.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 67:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop67
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop67.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 68:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop68.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 68:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop68
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop68.body v res ps1
+      d1)
+    (ps, d)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop body 69:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_row_loop69.body
+  (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)) (res : alloc.vec.Vec Std.U32)
+  (ps : certcheck_mach.path_check.P) (d : Std.Usize) :
+  Result (ControlFlow (certcheck_mach.path_check.P × Std.Usize)
+    certcheck_mach.path_check.P)
+  := do
+  let i := alloc.vec.Vec.len v
+  if d < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) res d
+    let (vi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+        Std.U32)) v d
+    let i2 ← lift (UScalar.cast .Usize vi)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        ps.env i2
+    let d1 ← d + 1#usize
+    let v1 := index_mut_back i1
+    ok (cont ({ ps with env := v1 }, d1))
+  else ok (done ps)
+
+/-- [beamc_core::certcheck_mach::path_check::src_row]: loop 69:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_row_loop69
+  (ps : certcheck_mach.path_check.P) (v : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32))
+  (res : alloc.vec.Vec Std.U32) (d : Std.Usize) :
+  Result certcheck_mach.path_check.P
+  := do
+  loop
+    (fun (ps1, d1) => certcheck_mach.path_check.src_row_loop69.body v res ps1
       d1)
     (ps, d)
 
@@ -69678,1068 +70164,1194 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.CallBif _ mod_atom fun_atom bargs _ =>
-        let s2 := alloc.vec.Vec.deref ps.bifs
-        let i := alloc.vec.Vec.len bargs
-        let b2 ← certcheck_mach.path_check.has_key s2 (mod_atom, fun_atom, i)
-        if b2
+      | BeamcCore.Opt.ssa.SsaInstr.CallBif dst mod_atom fun_atom bargs exc =>
+        if takes
         then
-          let b3 ← certcheck_mach.path_check.handler_edge_unrelated f ins
-          if b3
+          let s2 := alloc.vec.Vec.deref ps.bifs
+          let i := alloc.vec.Vec.len bargs
+          let b2 ←
+            certcheck_mach.path_check.has_key s2 (mod_atom, fun_atom, i)
+          if b2
           then
-            ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1,
-              ps, work)
-          else
-            let s3 := alloc.vec.Vec.deref args
-            let (s4, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s3
-            if ar2.overflow
+            let b3 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+            if b3
             then
-              ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
-                ar2, ps, work)
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1,
+                ps, work)
             else
-              let k1 ← certcheck_mach.path_check.arith_kind ps px ins s4
-              match k1 with
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
-                if takes
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
+              let s3 := alloc.vec.Vec.deref args
+              let (s4, ar2) ←
+                certcheck_mach.path_check.instr_sym ar1 f ins s3
+              if ar2.overflow
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad
+                  opt_verify.REJECT_SIZE, ar2, ps, work)
+              else
+                let k1 ← certcheck_mach.path_check.arith_kind ps px ins s4
+                match k1 with
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+                  if takes
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar2, ps, work)
+                  else
+                    let i1 := alloc.vec.Vec.len s4.defs
+                    if i1 != 1#usize
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_UNDEF, ar2, ps, work)
+                    else
+                      let (vi, i2) ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
+                          Std.U32)) s4.defs 0#usize
+                      if i2 = ssa_sym.sym.NONE
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      else
+                        let i3 ← lift (UScalar.cast .Usize vi)
+                        let (_, index_mut_back) ←
+                          alloc.vec.Vec.index_mut
+                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                            ps.env i3
+                        let v := index_mut_back i2
+                        ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                          { ps with env := v }, work)
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
                   let i1 := alloc.vec.Vec.len s4.defs
                   if i1 != 1#usize
                   then
                     ok (certcheck_mach.path_check.RowOut.Bad
                       certcheck.CC_UNDEF, ar2, ps, work)
                   else
-                    let (vi, i2) ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId ×
-                        Std.U32)) s4.defs 0#usize
-                    if i2 = ssa_sym.sym.NONE
+                    if s4.fails = ssa_sym.sym.NONE
                     then
                       ok (certcheck_mach.path_check.RowOut.Bad
                         certcheck.CC_UNDEF, ar2, ps, work)
                     else
-                      let i3 ← lift (UScalar.cast .Usize vi)
-                      let (_, index_mut_back) ←
-                        alloc.vec.Vec.index_mut
-                          (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          ps.env i3
-                      let v := index_mut_back i2
-                      ok (certcheck_mach.path_check.RowOut.Next, ar2,
-                        { ps with env := v }, work)
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
-                let i1 := alloc.vec.Vec.len s4.defs
-                if i1 != 1#usize
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  if s4.fails = ssa_sym.sym.NONE
+                      let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
+                      match o with
+                      | none =>
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_DECIDE, ar2, ps1, work)
+                      | some d =>
+                        let (justified, ar3, work1) ←
+                          certcheck_mach.path_check.justifies ar2 ps1 px d
+                            s4.fails takes work
+                        if ar3.overflow
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                        else
+                          if justified
+                          then
+                            let v ←
+                              alloc.vec.Vec.push ps1.decided (s4.fails, takes)
+                            if takes
+                            then
+                              match s4.exit with
+                              | none =>
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_END, ar3,
+                                  { ps1 with decided := v }, work1)
+                              | some t =>
+                                ok (certcheck_mach.path_check.RowOut.Left t
+                                  (alloc.vec.Vec.new Std.U32), ar3,
+                                  { ps1 with decided := v }, work1)
+                            else
+                              let (vi, i2) ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  (BeamcCore.Opt.ssa.ValId × Std.U32)) s4.defs 0#usize
+                              let i3 ← lift (UScalar.cast .Usize vi)
+                              let (_, index_mut_back) ←
+                                alloc.vec.Vec.index_mut
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.U32) ps1.env i3
+                              let v1 := index_mut_back i2
+                              ok (certcheck_mach.path_check.RowOut.Next, ar3,
+                                { ps1 with env := v1, decided := v }, work1)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_DECIDE, ar3, ps1, work1)
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+                  let handler ← certcheck_mach.path_check.exit_block s4.exit
+                  let b4 ←
+                    certcheck_mach.path_check.takes_without_edge takes handler
+                  if b4
                   then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
+                    ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END,
+                      ar2, ps, work)
                   else
-                    let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
+                    let o ← certcheck_mach.path_check.barrier_key ins
                     match o with
                     | none =>
                       ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_DECIDE, ar2, ps1, work)
-                    | some d =>
-                      let (justified, ar3, work1) ←
-                        certcheck_mach.path_check.justifies ar2 ps1 px d
-                          s4.fails takes work
+                        certcheck.CC_UNDEF, ar2, ps, work)
+                    | some x =>
+                      let (paired, ar3, ps1, work1) ←
+                        certcheck_mach.path_check.pair_barrier ar2 f px ps x
+                          work
                       if ar3.overflow
                       then
                         ok (certcheck_mach.path_check.RowOut.Bad
                           opt_verify.REJECT_SIZE, ar3, ps1, work1)
                       else
-                        if justified
-                        then
-                          let v ←
-                            alloc.vec.Vec.push ps1.decided (s4.fails, takes)
-                          if takes
+                        match paired with
+                        | none =>
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        | some r =>
+                          let (i1, _, _) := x
+                          let b5 ←
+                            certcheck_mach.path_check.is_prim_branch_only i1
+                              handler
+                          if b5
                           then
-                            match s4.exit with
-                            | none =>
-                              ok (certcheck_mach.path_check.RowOut.Bad
-                                certcheck.CC_END, ar3,
-                                { ps1 with decided := v }, work1)
-                            | some t =>
-                              ok (certcheck_mach.path_check.RowOut.Left t
-                                (alloc.vec.Vec.new Std.U32), ar3,
-                                { ps1 with decided := v }, work1)
+                            let s5 := alloc.vec.Vec.deref s4.defs
+                            let s6 := alloc.vec.Vec.deref r
+                            certcheck_mach.path_check.prim_bo_row ar3 ps1 px s5
+                              s6 handler takes work1
                           else
-                            let (vi, i2) ←
+                            let i2 := alloc.vec.Vec.len s4.defs
+                            let i3 := alloc.vec.Vec.len r
+                            if i2 != i3
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_SYNC, ar3, ps1, work1)
+                            else
+                              let s5 := alloc.vec.Vec.deref s4.defs
+                              let s6 := alloc.vec.Vec.deref r
+                              let b6 ←
+                                certcheck_mach.path_check.results_named ar3 s5
+                                  s6 takes
+                              if b6
+                              then
+                                let s7 := alloc.vec.Vec.deref r
+                                let (ex, ar4, ps2, work2) ←
+                                  certcheck_mach.path_check.exc_decide ar3 ps1
+                                    px s7 handler takes work1
+                                if ex = certcheck_mach.path_check.EXC_RAISED
+                                then
+                                  let s8 := alloc.vec.Vec.deref s4.defs
+                                  let ps3 ←
+                                    certcheck_mach.path_check.clear_defs ps2 s8
+                                  ok (certcheck_mach.path_check.RowOut.Left
+                                    handler (alloc.vec.Vec.new Std.U32), ar4,
+                                    ps3, work2)
+                                else
+                                  if ex != opt_verify.VALID
+                                  then
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      ex, ar4, ps2, work2)
+                                  else
+                                    let ps3 ←
+                                      certcheck_mach.path_check.src_row_loop38
+                                        ps2 s4.defs r 0#usize
+                                    ok (certcheck_mach.path_check.RowOut.Next,
+                                      ar4, ps3, work2)
+                              else
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+                  let handler ← certcheck_mach.path_check.exit_block s4.exit
+                  let b4 ←
+                    certcheck_mach.path_check.takes_without_edge takes handler
+                  if b4
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END,
+                      ar2, ps, work)
+                  else
+                    let o ← certcheck_mach.path_check.barrier_key ins
+                    match o with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_UNDEF, ar2, ps, work)
+                    | some x =>
+                      let (paired, ar3, ps1, work1) ←
+                        certcheck_mach.path_check.pair_barrier ar2 f px ps x
+                          work
+                      if ar3.overflow
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                      else
+                        match paired with
+                        | none =>
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        | some r =>
+                          let (i1, _, _) := x
+                          let b5 ←
+                            certcheck_mach.path_check.is_prim_branch_only i1
+                              handler
+                          if b5
+                          then
+                            let s5 := alloc.vec.Vec.deref s4.defs
+                            let s6 := alloc.vec.Vec.deref r
+                            certcheck_mach.path_check.prim_bo_row ar3 ps1 px s5
+                              s6 handler takes work1
+                          else
+                            let i2 := alloc.vec.Vec.len s4.defs
+                            let i3 := alloc.vec.Vec.len r
+                            if i2 != i3
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_SYNC, ar3, ps1, work1)
+                            else
+                              let s5 := alloc.vec.Vec.deref s4.defs
+                              let s6 := alloc.vec.Vec.deref r
+                              let b6 ←
+                                certcheck_mach.path_check.results_named ar3 s5
+                                  s6 takes
+                              if b6
+                              then
+                                let s7 := alloc.vec.Vec.deref r
+                                let (ex, ar4, ps2, work2) ←
+                                  certcheck_mach.path_check.exc_decide ar3 ps1
+                                    px s7 handler takes work1
+                                if ex = certcheck_mach.path_check.EXC_RAISED
+                                then
+                                  let s8 := alloc.vec.Vec.deref s4.defs
+                                  let ps3 ←
+                                    certcheck_mach.path_check.clear_defs ps2 s8
+                                  ok (certcheck_mach.path_check.RowOut.Left
+                                    handler (alloc.vec.Vec.new Std.U32), ar4,
+                                    ps3, work2)
+                                else
+                                  if ex != opt_verify.VALID
+                                  then
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      ex, ar4, ps2, work2)
+                                  else
+                                    let ps3 ←
+                                      certcheck_mach.path_check.src_row_loop39
+                                        ps2 s4.defs r 0#usize
+                                    ok (certcheck_mach.path_check.RowOut.Next,
+                                      ar4, ps3, work2)
+                              else
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+                  if takes
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_FORMAT, ar2, ps, work)
+                  else
+                    ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
+                | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+          else
+            ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1,
+              ps, work)
+        else
+          let i := alloc.vec.Vec.len ps.bars
+          if ps.next_bar < i
+          then
+            let b2 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                certcheck_mach.path_check.Bar) ps.bars ps.next_bar
+            if b2.op = certcheck_mach.path_check.B_CALL_APPLY
+            then
+              let i1 ← certcheck_mach.path_check.exit_block exc
+              if i1 = ssa_sym.sym.NONE
+              then
+                let s2 := alloc.vec.Vec.deref bargs
+                let s3 := alloc.vec.Vec.deref args
+                certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst
+                  mod_atom fun_atom s2 s3 ins takes work
+              else
+                let s2 := alloc.vec.Vec.deref ps.bifs
+                let i2 := alloc.vec.Vec.len bargs
+                let b3 ←
+                  certcheck_mach.path_check.has_key s2 (mod_atom, fun_atom, i2)
+                if b3
+                then
+                  let b4 ←
+                    certcheck_mach.path_check.handler_edge_unrelated f ins
+                  if b4
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar1, ps, work)
+                  else
+                    let s3 := alloc.vec.Vec.deref args
+                    let (s4, ar2) ←
+                      certcheck_mach.path_check.instr_sym ar1 f ins s3
+                    if ar2.overflow
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        opt_verify.REJECT_SIZE, ar2, ps, work)
+                    else
+                      let k1 ←
+                        certcheck_mach.path_check.arith_kind ps px ins s4
+                      match k1 with
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+                        if takes
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        else
+                          let i3 := alloc.vec.Vec.len s4.defs
+                          if i3 != 1#usize
+                          then
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_UNDEF, ar2, ps, work)
+                          else
+                            let (vi, i4) ←
                               alloc.vec.Vec.index
                                 (core.slice.index.SliceIndexUsizeSlice
                                 (BeamcCore.Opt.ssa.ValId × Std.U32)) s4.defs 0#usize
-                            let i3 ← lift (UScalar.cast .Usize vi)
+                            if i4 = ssa_sym.sym.NONE
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_UNDEF, ar2, ps, work)
+                            else
+                              let i5 ← lift (UScalar.cast .Usize vi)
+                              let (_, index_mut_back) ←
+                                alloc.vec.Vec.index_mut
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  Std.U32) ps.env i5
+                              let v := index_mut_back i4
+                              ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                                { ps with env := v }, work)
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+                        let i3 := alloc.vec.Vec.len s4.defs
+                        if i3 != 1#usize
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        else
+                          if s4.fails = ssa_sym.sym.NONE
+                          then
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_UNDEF, ar2, ps, work)
+                          else
+                            let (o, ps1) ←
+                              certcheck_mach.path_check.next_dec ps px
+                            match o with
+                            | none =>
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_DECIDE, ar2, ps1, work)
+                            | some d =>
+                              let (justified, ar3, work1) ←
+                                certcheck_mach.path_check.justifies ar2 ps1 px
+                                  d s4.fails takes work
+                              if ar3.overflow
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                              else
+                                if justified
+                                then
+                                  let v ←
+                                    alloc.vec.Vec.push ps1.decided (s4.fails,
+                                      takes)
+                                  if takes
+                                  then
+                                    match s4.exit with
+                                    | none =>
+                                      ok (certcheck_mach.path_check.RowOut.Bad
+                                        certcheck.CC_END, ar3,
+                                        { ps1 with decided := v }, work1)
+                                    | some t =>
+                                      ok (certcheck_mach.path_check.RowOut.Left
+                                        t (alloc.vec.Vec.new Std.U32), ar3,
+                                        { ps1 with decided := v }, work1)
+                                  else
+                                    let (vi, i4) ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        (BeamcCore.Opt.ssa.ValId × Std.U32)) s4.defs 0#usize
+                                    let i5 ← lift (UScalar.cast .Usize vi)
+                                    let (_, index_mut_back) ←
+                                      alloc.vec.Vec.index_mut
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        Std.U32) ps1.env i5
+                                    let v1 := index_mut_back i4
+                                    ok (certcheck_mach.path_check.RowOut.Next,
+                                      ar3,
+                                      { ps1 with env := v1, decided := v },
+                                      work1)
+                                else
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_DECIDE, ar3, ps1, work1)
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+                        let handler ←
+                          certcheck_mach.path_check.exit_block s4.exit
+                        let b5 ←
+                          certcheck_mach.path_check.takes_without_edge takes
+                            handler
+                        if b5
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_END, ar2, ps, work)
+                        else
+                          let o ← certcheck_mach.path_check.barrier_key ins
+                          match o with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_UNDEF, ar2, ps, work)
+                          | some x =>
+                            let (paired, ar3, ps1, work1) ←
+                              certcheck_mach.path_check.pair_barrier ar2 f px
+                                ps x work
+                            if ar3.overflow
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                            else
+                              match paired with
+                              | none =>
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                              | some r =>
+                                let (i3, _, _) := x
+                                let b6 ←
+                                  certcheck_mach.path_check.is_prim_branch_only
+                                    i3 handler
+                                if b6
+                                then
+                                  let s5 := alloc.vec.Vec.deref s4.defs
+                                  let s6 := alloc.vec.Vec.deref r
+                                  certcheck_mach.path_check.prim_bo_row ar3 ps1
+                                    px s5 s6 handler takes work1
+                                else
+                                  let i4 := alloc.vec.Vec.len s4.defs
+                                  let i5 := alloc.vec.Vec.len r
+                                  if i4 != i5
+                                  then
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      certcheck.CC_SYNC, ar3, ps1, work1)
+                                  else
+                                    let s5 := alloc.vec.Vec.deref s4.defs
+                                    let s6 := alloc.vec.Vec.deref r
+                                    let b7 ←
+                                      certcheck_mach.path_check.results_named
+                                        ar3 s5 s6 takes
+                                    if b7
+                                    then
+                                      let s7 := alloc.vec.Vec.deref r
+                                      let (ex, ar4, ps2, work2) ←
+                                        certcheck_mach.path_check.exc_decide
+                                          ar3 ps1 px s7 handler takes work1
+                                      if ex =
+                                        certcheck_mach.path_check.EXC_RAISED
+                                      then
+                                        let s8 := alloc.vec.Vec.deref s4.defs
+                                        let ps3 ←
+                                          certcheck_mach.path_check.clear_defs
+                                            ps2 s8
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Left
+                                          handler (alloc.vec.Vec.new Std.U32),
+                                          ar4, ps3, work2)
+                                      else
+                                        if ex != opt_verify.VALID
+                                        then
+                                          ok
+                                            (certcheck_mach.path_check.RowOut.Bad
+                                            ex, ar4, ps2, work2)
+                                        else
+                                          let ps3 ←
+                                            certcheck_mach.path_check.src_row_loop40
+                                              ps2 s4.defs r 0#usize
+                                          ok
+                                            (certcheck_mach.path_check.RowOut.Next,
+                                            ar4, ps3, work2)
+                                    else
+                                      ok (certcheck_mach.path_check.RowOut.Bad
+                                        certcheck.CC_SYNC, ar3, ps1, work1)
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+                        let handler ←
+                          certcheck_mach.path_check.exit_block s4.exit
+                        let b5 ←
+                          certcheck_mach.path_check.takes_without_edge takes
+                            handler
+                        if b5
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_END, ar2, ps, work)
+                        else
+                          let o ← certcheck_mach.path_check.barrier_key ins
+                          match o with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_UNDEF, ar2, ps, work)
+                          | some x =>
+                            let (paired, ar3, ps1, work1) ←
+                              certcheck_mach.path_check.pair_barrier ar2 f px
+                                ps x work
+                            if ar3.overflow
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                            else
+                              match paired with
+                              | none =>
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                              | some r =>
+                                let (i3, _, _) := x
+                                let b6 ←
+                                  certcheck_mach.path_check.is_prim_branch_only
+                                    i3 handler
+                                if b6
+                                then
+                                  let s5 := alloc.vec.Vec.deref s4.defs
+                                  let s6 := alloc.vec.Vec.deref r
+                                  certcheck_mach.path_check.prim_bo_row ar3 ps1
+                                    px s5 s6 handler takes work1
+                                else
+                                  let i4 := alloc.vec.Vec.len s4.defs
+                                  let i5 := alloc.vec.Vec.len r
+                                  if i4 != i5
+                                  then
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      certcheck.CC_SYNC, ar3, ps1, work1)
+                                  else
+                                    let s5 := alloc.vec.Vec.deref s4.defs
+                                    let s6 := alloc.vec.Vec.deref r
+                                    let b7 ←
+                                      certcheck_mach.path_check.results_named
+                                        ar3 s5 s6 takes
+                                    if b7
+                                    then
+                                      let s7 := alloc.vec.Vec.deref r
+                                      let (ex, ar4, ps2, work2) ←
+                                        certcheck_mach.path_check.exc_decide
+                                          ar3 ps1 px s7 handler takes work1
+                                      if ex =
+                                        certcheck_mach.path_check.EXC_RAISED
+                                      then
+                                        let s8 := alloc.vec.Vec.deref s4.defs
+                                        let ps3 ←
+                                          certcheck_mach.path_check.clear_defs
+                                            ps2 s8
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Left
+                                          handler (alloc.vec.Vec.new Std.U32),
+                                          ar4, ps3, work2)
+                                      else
+                                        if ex != opt_verify.VALID
+                                        then
+                                          ok
+                                            (certcheck_mach.path_check.RowOut.Bad
+                                            ex, ar4, ps2, work2)
+                                        else
+                                          let ps3 ←
+                                            certcheck_mach.path_check.src_row_loop41
+                                              ps2 s4.defs r 0#usize
+                                          ok
+                                            (certcheck_mach.path_check.RowOut.Next,
+                                            ar4, ps3, work2)
+                                    else
+                                      ok (certcheck_mach.path_check.RowOut.Bad
+                                        certcheck.CC_SYNC, ar3, ps1, work1)
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+                        if takes
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_FORMAT, ar2, ps, work)
+                        else
+                          ok (certcheck_mach.path_check.RowOut.Next, ar2, ps,
+                            work)
+                      | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                else
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar1, ps, work)
+            else
+              let s2 := alloc.vec.Vec.deref ps.bifs
+              let i1 := alloc.vec.Vec.len bargs
+              let b3 ←
+                certcheck_mach.path_check.has_key s2 (mod_atom, fun_atom, i1)
+              if b3
+              then
+                let b4 ←
+                  certcheck_mach.path_check.handler_edge_unrelated f ins
+                if b4
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar1, ps, work)
+                else
+                  let s3 := alloc.vec.Vec.deref args
+                  let (s4, ar2) ←
+                    certcheck_mach.path_check.instr_sym ar1 f ins s3
+                  if ar2.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar2, ps, work)
+                  else
+                    let k1 ←
+                      certcheck_mach.path_check.arith_kind ps px ins s4
+                    match k1 with
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+                      if takes
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      else
+                        let i2 := alloc.vec.Vec.len s4.defs
+                        if i2 != 1#usize
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        else
+                          let (vi, i3) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
+                              × Std.U32)) s4.defs 0#usize
+                          if i3 = ssa_sym.sym.NONE
+                          then
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_UNDEF, ar2, ps, work)
+                          else
+                            let i4 ← lift (UScalar.cast .Usize vi)
                             let (_, index_mut_back) ←
                               alloc.vec.Vec.index_mut
                                 (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                                ps1.env i3
-                            let v1 := index_mut_back i2
-                            ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                              { ps1 with env := v1, decided := v }, work1)
-                        else
+                                ps.env i4
+                            let v := index_mut_back i3
+                            ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                              { ps with env := v }, work)
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+                      let i2 := alloc.vec.Vec.len s4.defs
+                      if i2 != 1#usize
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      else
+                        if s4.fails = ssa_sym.sym.NONE
+                        then
                           ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_DECIDE, ar3, ps1, work1)
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-                let handler ← certcheck_mach.path_check.exit_block s4.exit
-                let b4 ←
-                  certcheck_mach.path_check.takes_without_edge takes handler
-                if b4
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END,
-                    ar2, ps, work)
-                else
-                  let o ← certcheck_mach.path_check.barrier_key ins
-                  match o with
-                  | none =>
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
-                  | some x =>
-                    let (paired, ar3, ps1, work1) ←
-                      certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                    if ar3.overflow
-                    then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                    else
-                      match paired with
-                      | none =>
-                        ok (certcheck_mach.path_check.RowOut.Bad
-                          certcheck.CC_SYNC, ar3, ps1, work1)
-                      | some r =>
-                        let (i1, _, _) := x
-                        let b5 ←
-                          certcheck_mach.path_check.is_prim_branch_only i1
-                            handler
-                        if b5
-                        then
-                          let s5 := alloc.vec.Vec.deref s4.defs
-                          let s6 := alloc.vec.Vec.deref r
-                          certcheck_mach.path_check.prim_bo_row ar3 ps1 px s5
-                            s6 handler takes work1
+                            certcheck.CC_UNDEF, ar2, ps, work)
                         else
-                          let i2 := alloc.vec.Vec.len s4.defs
-                          let i3 := alloc.vec.Vec.len r
-                          if i2 != i3
+                          let (o, ps1) ←
+                            certcheck_mach.path_check.next_dec ps px
+                          match o with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_DECIDE, ar2, ps1, work)
+                          | some d =>
+                            let (justified, ar3, work1) ←
+                              certcheck_mach.path_check.justifies ar2 ps1 px d
+                                s4.fails takes work
+                            if ar3.overflow
+                            then
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                            else
+                              if justified
+                              then
+                                let v ←
+                                  alloc.vec.Vec.push ps1.decided (s4.fails,
+                                    takes)
+                                if takes
+                                then
+                                  match s4.exit with
+                                  | none =>
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      certcheck.CC_END, ar3,
+                                      { ps1 with decided := v }, work1)
+                                  | some t =>
+                                    ok (certcheck_mach.path_check.RowOut.Left t
+                                      (alloc.vec.Vec.new Std.U32), ar3,
+                                      { ps1 with decided := v }, work1)
+                                else
+                                  let (vi, i3) ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s4.defs 0#usize
+                                  let i4 ← lift (UScalar.cast .Usize vi)
+                                  let (_, index_mut_back) ←
+                                    alloc.vec.Vec.index_mut
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      Std.U32) ps1.env i4
+                                  let v1 := index_mut_back i3
+                                  ok (certcheck_mach.path_check.RowOut.Next,
+                                    ar3, { ps1 with env := v1, decided := v },
+                                    work1)
+                              else
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_DECIDE, ar3, ps1, work1)
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+                      let handler ←
+                        certcheck_mach.path_check.exit_block s4.exit
+                      let b5 ←
+                        certcheck_mach.path_check.takes_without_edge takes
+                          handler
+                      if b5
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_END, ar2, ps, work)
+                      else
+                        let o ← certcheck_mach.path_check.barrier_key ins
+                        match o with
+                        | none =>
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        | some x =>
+                          let (paired, ar3, ps1, work1) ←
+                            certcheck_mach.path_check.pair_barrier ar2 f px ps
+                              x work
+                          if ar3.overflow
                           then
                             ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
+                              opt_verify.REJECT_SIZE, ar3, ps1, work1)
                           else
-                            let s5 := alloc.vec.Vec.deref s4.defs
-                            let s6 := alloc.vec.Vec.deref r
-                            let b6 ←
-                              certcheck_mach.path_check.results_named ar3 s5 s6
-                                takes
-                            if b6
-                            then
-                              let s7 := alloc.vec.Vec.deref r
-                              let (ex, ar4, ps2, work2) ←
-                                certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                  s7 handler takes work1
-                              if ex = certcheck_mach.path_check.EXC_RAISED
-                              then
-                                let s8 := alloc.vec.Vec.deref s4.defs
-                                let ps3 ←
-                                  certcheck_mach.path_check.clear_defs ps2 s8
-                                ok (certcheck_mach.path_check.RowOut.Left
-                                  handler (alloc.vec.Vec.new Std.U32), ar4,
-                                  ps3, work2)
-                              else
-                                if ex != opt_verify.VALID
-                                then
-                                  ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                    ar4, ps2, work2)
-                                else
-                                  let ps3 ←
-                                    certcheck_mach.path_check.src_row_loop38
-                                      ps2 s4.defs r 0#usize
-                                  ok (certcheck_mach.path_check.RowOut.Next,
-                                    ar4, ps3, work2)
-                            else
+                            match paired with
+                            | none =>
                               ok (certcheck_mach.path_check.RowOut.Bad
                                 certcheck.CC_SYNC, ar3, ps1, work1)
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-                let handler ← certcheck_mach.path_check.exit_block s4.exit
-                let b4 ←
-                  certcheck_mach.path_check.takes_without_edge takes handler
-                if b4
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END,
-                    ar2, ps, work)
-                else
-                  let o ← certcheck_mach.path_check.barrier_key ins
-                  match o with
-                  | none =>
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
-                  | some x =>
-                    let (paired, ar3, ps1, work1) ←
-                      certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                    if ar3.overflow
-                    then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                    else
-                      match paired with
-                      | none =>
+                            | some r =>
+                              let (i2, _, _) := x
+                              let b6 ←
+                                certcheck_mach.path_check.is_prim_branch_only
+                                  i2 handler
+                              if b6
+                              then
+                                let s5 := alloc.vec.Vec.deref s4.defs
+                                let s6 := alloc.vec.Vec.deref r
+                                certcheck_mach.path_check.prim_bo_row ar3 ps1
+                                  px s5 s6 handler takes work1
+                              else
+                                let i3 := alloc.vec.Vec.len s4.defs
+                                let i4 := alloc.vec.Vec.len r
+                                if i3 != i4
+                                then
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_SYNC, ar3, ps1, work1)
+                                else
+                                  let s5 := alloc.vec.Vec.deref s4.defs
+                                  let s6 := alloc.vec.Vec.deref r
+                                  let b7 ←
+                                    certcheck_mach.path_check.results_named ar3
+                                      s5 s6 takes
+                                  if b7
+                                  then
+                                    let s7 := alloc.vec.Vec.deref r
+                                    let (ex, ar4, ps2, work2) ←
+                                      certcheck_mach.path_check.exc_decide ar3
+                                        ps1 px s7 handler takes work1
+                                    if ex =
+                                      certcheck_mach.path_check.EXC_RAISED
+                                    then
+                                      let s8 := alloc.vec.Vec.deref s4.defs
+                                      let ps3 ←
+                                        certcheck_mach.path_check.clear_defs
+                                          ps2 s8
+                                      ok (certcheck_mach.path_check.RowOut.Left
+                                        handler (alloc.vec.Vec.new Std.U32),
+                                        ar4, ps3, work2)
+                                    else
+                                      if ex != opt_verify.VALID
+                                      then
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Bad
+                                          ex, ar4, ps2, work2)
+                                      else
+                                        let ps3 ←
+                                          certcheck_mach.path_check.src_row_loop42
+                                            ps2 s4.defs r 0#usize
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Next,
+                                          ar4, ps3, work2)
+                                  else
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      certcheck.CC_SYNC, ar3, ps1, work1)
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+                      let handler ←
+                        certcheck_mach.path_check.exit_block s4.exit
+                      let b5 ←
+                        certcheck_mach.path_check.takes_without_edge takes
+                          handler
+                      if b5
+                      then
                         ok (certcheck_mach.path_check.RowOut.Bad
-                          certcheck.CC_SYNC, ar3, ps1, work1)
-                      | some r =>
-                        let (i1, _, _) := x
-                        let b5 ←
-                          certcheck_mach.path_check.is_prim_branch_only i1
-                            handler
-                        if b5
-                        then
-                          let s5 := alloc.vec.Vec.deref s4.defs
-                          let s6 := alloc.vec.Vec.deref r
-                          certcheck_mach.path_check.prim_bo_row ar3 ps1 px s5
-                            s6 handler takes work1
-                        else
-                          let i2 := alloc.vec.Vec.len s4.defs
-                          let i3 := alloc.vec.Vec.len r
-                          if i2 != i3
+                          certcheck.CC_END, ar2, ps, work)
+                      else
+                        let o ← certcheck_mach.path_check.barrier_key ins
+                        match o with
+                        | none =>
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        | some x =>
+                          let (paired, ar3, ps1, work1) ←
+                            certcheck_mach.path_check.pair_barrier ar2 f px ps
+                              x work
+                          if ar3.overflow
                           then
                             ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
+                              opt_verify.REJECT_SIZE, ar3, ps1, work1)
                           else
-                            let s5 := alloc.vec.Vec.deref s4.defs
-                            let s6 := alloc.vec.Vec.deref r
-                            let b6 ←
-                              certcheck_mach.path_check.results_named ar3 s5 s6
-                                takes
-                            if b6
-                            then
-                              let s7 := alloc.vec.Vec.deref r
-                              let (ex, ar4, ps2, work2) ←
-                                certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                  s7 handler takes work1
-                              if ex = certcheck_mach.path_check.EXC_RAISED
-                              then
-                                let s8 := alloc.vec.Vec.deref s4.defs
-                                let ps3 ←
-                                  certcheck_mach.path_check.clear_defs ps2 s8
-                                ok (certcheck_mach.path_check.RowOut.Left
-                                  handler (alloc.vec.Vec.new Std.U32), ar4,
-                                  ps3, work2)
-                              else
-                                if ex != opt_verify.VALID
-                                then
-                                  ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                    ar4, ps2, work2)
-                                else
-                                  let ps3 ←
-                                    certcheck_mach.path_check.src_row_loop39
-                                      ps2 s4.defs r 0#usize
-                                  ok (certcheck_mach.path_check.RowOut.Next,
-                                    ar4, ps3, work2)
-                            else
+                            match paired with
+                            | none =>
                               ok (certcheck_mach.path_check.RowOut.Bad
                                 certcheck.CC_SYNC, ar3, ps1, work1)
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
-                if takes
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
-                    ar2, ps, work)
-                else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
-              | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+                            | some r =>
+                              let (i2, _, _) := x
+                              let b6 ←
+                                certcheck_mach.path_check.is_prim_branch_only
+                                  i2 handler
+                              if b6
+                              then
+                                let s5 := alloc.vec.Vec.deref s4.defs
+                                let s6 := alloc.vec.Vec.deref r
+                                certcheck_mach.path_check.prim_bo_row ar3 ps1
+                                  px s5 s6 handler takes work1
+                              else
+                                let i3 := alloc.vec.Vec.len s4.defs
+                                let i4 := alloc.vec.Vec.len r
+                                if i3 != i4
+                                then
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_SYNC, ar3, ps1, work1)
+                                else
+                                  let s5 := alloc.vec.Vec.deref s4.defs
+                                  let s6 := alloc.vec.Vec.deref r
+                                  let b7 ←
+                                    certcheck_mach.path_check.results_named ar3
+                                      s5 s6 takes
+                                  if b7
+                                  then
+                                    let s7 := alloc.vec.Vec.deref r
+                                    let (ex, ar4, ps2, work2) ←
+                                      certcheck_mach.path_check.exc_decide ar3
+                                        ps1 px s7 handler takes work1
+                                    if ex =
+                                      certcheck_mach.path_check.EXC_RAISED
+                                    then
+                                      let s8 := alloc.vec.Vec.deref s4.defs
+                                      let ps3 ←
+                                        certcheck_mach.path_check.clear_defs
+                                          ps2 s8
+                                      ok (certcheck_mach.path_check.RowOut.Left
+                                        handler (alloc.vec.Vec.new Std.U32),
+                                        ar4, ps3, work2)
+                                    else
+                                      if ex != opt_verify.VALID
+                                      then
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Bad
+                                          ex, ar4, ps2, work2)
+                                      else
+                                        let ps3 ←
+                                          certcheck_mach.path_check.src_row_loop43
+                                            ps2 s4.defs r 0#usize
+                                        ok
+                                          (certcheck_mach.path_check.RowOut.Next,
+                                          ar4, ps3, work2)
+                                  else
+                                    ok (certcheck_mach.path_check.RowOut.Bad
+                                      certcheck.CC_SYNC, ar3, ps1, work1)
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+                      if takes
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_FORMAT, ar2, ps, work)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Next, ar2, ps,
+                          work)
+                    | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_UNDEF, ar2, ps, work)
+              else
                 ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-        else
-          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
-            work)
+                  ar1, ps, work)
+          else
+            let s2 := alloc.vec.Vec.deref ps.bifs
+            let i1 := alloc.vec.Vec.len bargs
+            let b2 ←
+              certcheck_mach.path_check.has_key s2 (mod_atom, fun_atom, i1)
+            if b2
+            then
+              let b3 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar1, ps, work)
+              else
+                let s3 := alloc.vec.Vec.deref args
+                let (s4, ar2) ←
+                  certcheck_mach.path_check.instr_sym ar1 f ins s3
+                if ar2.overflow
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad
+                    opt_verify.REJECT_SIZE, ar2, ps, work)
+                else
+                  let k1 ← certcheck_mach.path_check.arith_kind ps px ins s4
+                  match k1 with
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+                    if takes
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_UNDEF, ar2, ps, work)
+                    else
+                      let i2 := alloc.vec.Vec.len s4.defs
+                      if i2 != 1#usize
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      else
+                        let (vi, i3) ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
+                            × Std.U32)) s4.defs 0#usize
+                        if i3 = ssa_sym.sym.NONE
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_UNDEF, ar2, ps, work)
+                        else
+                          let i4 ← lift (UScalar.cast .Usize vi)
+                          let (_, index_mut_back) ←
+                            alloc.vec.Vec.index_mut
+                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                              ps.env i4
+                          let v := index_mut_back i3
+                          ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                            { ps with env := v }, work)
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+                    let i2 := alloc.vec.Vec.len s4.defs
+                    if i2 != 1#usize
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_UNDEF, ar2, ps, work)
+                    else
+                      if s4.fails = ssa_sym.sym.NONE
+                      then
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      else
+                        let (o, ps1) ←
+                          certcheck_mach.path_check.next_dec ps px
+                        match o with
+                        | none =>
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_DECIDE, ar2, ps1, work)
+                        | some d =>
+                          let (justified, ar3, work1) ←
+                            certcheck_mach.path_check.justifies ar2 ps1 px d
+                              s4.fails takes work
+                          if ar3.overflow
+                          then
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                          else
+                            if justified
+                            then
+                              let v ←
+                                alloc.vec.Vec.push ps1.decided (s4.fails,
+                                  takes)
+                              if takes
+                              then
+                                match s4.exit with
+                                | none =>
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_END, ar3,
+                                    { ps1 with decided := v }, work1)
+                                | some t =>
+                                  ok (certcheck_mach.path_check.RowOut.Left t
+                                    (alloc.vec.Vec.new Std.U32), ar3,
+                                    { ps1 with decided := v }, work1)
+                              else
+                                let (vi, i3) ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    (BeamcCore.Opt.ssa.ValId × Std.U32)) s4.defs 0#usize
+                                let i4 ← lift (UScalar.cast .Usize vi)
+                                let (_, index_mut_back) ←
+                                  alloc.vec.Vec.index_mut
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    Std.U32) ps1.env i4
+                                let v1 := index_mut_back i3
+                                ok (certcheck_mach.path_check.RowOut.Next, ar3,
+                                  { ps1 with env := v1, decided := v }, work1)
+                            else
+                              ok (certcheck_mach.path_check.RowOut.Bad
+                                certcheck.CC_DECIDE, ar3, ps1, work1)
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+                    let handler ←
+                      certcheck_mach.path_check.exit_block s4.exit
+                    let b4 ←
+                      certcheck_mach.path_check.takes_without_edge takes
+                        handler
+                    if b4
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_END, ar2, ps, work)
+                    else
+                      let o ← certcheck_mach.path_check.barrier_key ins
+                      match o with
+                      | none =>
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      | some x =>
+                        let (paired, ar3, ps1, work1) ←
+                          certcheck_mach.path_check.pair_barrier ar2 f px ps x
+                            work
+                        if ar3.overflow
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                        else
+                          match paired with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+                          | some r =>
+                            let (i2, _, _) := x
+                            let b5 ←
+                              certcheck_mach.path_check.is_prim_branch_only i2
+                                handler
+                            if b5
+                            then
+                              let s5 := alloc.vec.Vec.deref s4.defs
+                              let s6 := alloc.vec.Vec.deref r
+                              certcheck_mach.path_check.prim_bo_row ar3 ps1 px
+                                s5 s6 handler takes work1
+                            else
+                              let i3 := alloc.vec.Vec.len s4.defs
+                              let i4 := alloc.vec.Vec.len r
+                              if i3 != i4
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                              else
+                                let s5 := alloc.vec.Vec.deref s4.defs
+                                let s6 := alloc.vec.Vec.deref r
+                                let b6 ←
+                                  certcheck_mach.path_check.results_named ar3
+                                    s5 s6 takes
+                                if b6
+                                then
+                                  let s7 := alloc.vec.Vec.deref r
+                                  let (ex, ar4, ps2, work2) ←
+                                    certcheck_mach.path_check.exc_decide ar3
+                                      ps1 px s7 handler takes work1
+                                  if ex = certcheck_mach.path_check.EXC_RAISED
+                                  then
+                                    let s8 := alloc.vec.Vec.deref s4.defs
+                                    let ps3 ←
+                                      certcheck_mach.path_check.clear_defs ps2
+                                        s8
+                                    ok (certcheck_mach.path_check.RowOut.Left
+                                      handler (alloc.vec.Vec.new Std.U32), ar4,
+                                      ps3, work2)
+                                  else
+                                    if ex != opt_verify.VALID
+                                    then
+                                      ok (certcheck_mach.path_check.RowOut.Bad
+                                        ex, ar4, ps2, work2)
+                                    else
+                                      let ps3 ←
+                                        certcheck_mach.path_check.src_row_loop44
+                                          ps2 s4.defs r 0#usize
+                                      ok
+                                        (certcheck_mach.path_check.RowOut.Next,
+                                        ar4, ps3, work2)
+                                else
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_SYNC, ar3, ps1, work1)
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+                    let handler ←
+                      certcheck_mach.path_check.exit_block s4.exit
+                    let b4 ←
+                      certcheck_mach.path_check.takes_without_edge takes
+                        handler
+                    if b4
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_END, ar2, ps, work)
+                    else
+                      let o ← certcheck_mach.path_check.barrier_key ins
+                      match o with
+                      | none =>
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_UNDEF, ar2, ps, work)
+                      | some x =>
+                        let (paired, ar3, ps1, work1) ←
+                          certcheck_mach.path_check.pair_barrier ar2 f px ps x
+                            work
+                        if ar3.overflow
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                        else
+                          match paired with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+                          | some r =>
+                            let (i2, _, _) := x
+                            let b5 ←
+                              certcheck_mach.path_check.is_prim_branch_only i2
+                                handler
+                            if b5
+                            then
+                              let s5 := alloc.vec.Vec.deref s4.defs
+                              let s6 := alloc.vec.Vec.deref r
+                              certcheck_mach.path_check.prim_bo_row ar3 ps1 px
+                                s5 s6 handler takes work1
+                            else
+                              let i3 := alloc.vec.Vec.len s4.defs
+                              let i4 := alloc.vec.Vec.len r
+                              if i3 != i4
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad
+                                  certcheck.CC_SYNC, ar3, ps1, work1)
+                              else
+                                let s5 := alloc.vec.Vec.deref s4.defs
+                                let s6 := alloc.vec.Vec.deref r
+                                let b6 ←
+                                  certcheck_mach.path_check.results_named ar3
+                                    s5 s6 takes
+                                if b6
+                                then
+                                  let s7 := alloc.vec.Vec.deref r
+                                  let (ex, ar4, ps2, work2) ←
+                                    certcheck_mach.path_check.exc_decide ar3
+                                      ps1 px s7 handler takes work1
+                                  if ex = certcheck_mach.path_check.EXC_RAISED
+                                  then
+                                    let s8 := alloc.vec.Vec.deref s4.defs
+                                    let ps3 ←
+                                      certcheck_mach.path_check.clear_defs ps2
+                                        s8
+                                    ok (certcheck_mach.path_check.RowOut.Left
+                                      handler (alloc.vec.Vec.new Std.U32), ar4,
+                                      ps3, work2)
+                                  else
+                                    if ex != opt_verify.VALID
+                                    then
+                                      ok (certcheck_mach.path_check.RowOut.Bad
+                                        ex, ar4, ps2, work2)
+                                    else
+                                      let ps3 ←
+                                        certcheck_mach.path_check.src_row_loop45
+                                          ps2 s4.defs r 0#usize
+                                      ok
+                                        (certcheck_mach.path_check.RowOut.Next,
+                                        ar4, ps3, work2)
+                                else
+                                  ok (certcheck_mach.path_check.RowOut.Bad
+                                    certcheck.CC_SYNC, ar3, ps1, work1)
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+                    if takes
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_FORMAT, ar2, ps, work)
+                    else
+                      ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
+                  | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar2, ps, work)
+            else
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1,
+                ps, work)
       | BeamcCore.Opt.ssa.SsaInstr.CallApply _ _ _ _ _ =>
-        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
-        if b2
-        then
-          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
-            work)
-        else
-          let s2 := alloc.vec.Vec.deref args
-          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
-          if ar2.overflow
-          then
-            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
-              ar2, ps, work)
-          else
-            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
-            match k1 with
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                let i := alloc.vec.Vec.len s3.defs
-                if i != 1#usize
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (vi, i1) ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
-                  if i1 = ssa_sym.sym.NONE
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
-                  else
-                    let i2 ← lift (UScalar.cast .Usize vi)
-                    let (_, index_mut_back) ←
-                      alloc.vec.Vec.index_mut
-                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                        ps.env i2
-                    let v := index_mut_back i1
-                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
-                      { ps with env := v }, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
-              let i := alloc.vec.Vec.len s3.defs
-              if i != 1#usize
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                if s3.fails = ssa_sym.sym.NONE
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
-                  match o with
-                  | none =>
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_DECIDE, ar2, ps1, work)
-                  | some d =>
-                    let (justified, ar3, work1) ←
-                      certcheck_mach.path_check.justifies ar2 ps1 px d
-                        s3.fails takes work
-                    if ar3.overflow
-                    then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                    else
-                      if justified
-                      then
-                        let v ←
-                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
-                        if takes
-                        then
-                          match s3.exit with
-                          | none =>
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_END, ar3, { ps1 with decided := v },
-                              work1)
-                          | some t =>
-                            ok (certcheck_mach.path_check.RowOut.Left t
-                              (alloc.vec.Vec.new Std.U32), ar3,
-                              { ps1 with decided := v }, work1)
-                        else
-                          let (vi, i1) ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
-                              × Std.U32)) s3.defs 0#usize
-                          let i2 ← lift (UScalar.cast .Usize vi)
-                          let (_, index_mut_back) ←
-                            alloc.vec.Vec.index_mut
-                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              ps1.env i2
-                          let v1 := index_mut_back i1
-                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                            { ps1 with env := v1, decided := v }, work1)
-                      else
-                        ok (certcheck_mach.path_check.RowOut.Bad
-                          certcheck.CC_DECIDE, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop40 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop41 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
-                  ar2, ps, work)
-              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
-              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
-                ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ =>
-        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
-        if b2
-        then
-          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
-            work)
-        else
-          let s2 := alloc.vec.Vec.deref args
-          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
-          if ar2.overflow
-          then
-            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
-              ar2, ps, work)
-          else
-            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
-            match k1 with
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                let i := alloc.vec.Vec.len s3.defs
-                if i != 1#usize
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (vi, i1) ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
-                  if i1 = ssa_sym.sym.NONE
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
-                  else
-                    let i2 ← lift (UScalar.cast .Usize vi)
-                    let (_, index_mut_back) ←
-                      alloc.vec.Vec.index_mut
-                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                        ps.env i2
-                    let v := index_mut_back i1
-                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
-                      { ps with env := v }, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
-              let i := alloc.vec.Vec.len s3.defs
-              if i != 1#usize
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                if s3.fails = ssa_sym.sym.NONE
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
-                  match o with
-                  | none =>
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_DECIDE, ar2, ps1, work)
-                  | some d =>
-                    let (justified, ar3, work1) ←
-                      certcheck_mach.path_check.justifies ar2 ps1 px d
-                        s3.fails takes work
-                    if ar3.overflow
-                    then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                    else
-                      if justified
-                      then
-                        let v ←
-                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
-                        if takes
-                        then
-                          match s3.exit with
-                          | none =>
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_END, ar3, { ps1 with decided := v },
-                              work1)
-                          | some t =>
-                            ok (certcheck_mach.path_check.RowOut.Left t
-                              (alloc.vec.Vec.new Std.U32), ar3,
-                              { ps1 with decided := v }, work1)
-                        else
-                          let (vi, i1) ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
-                              × Std.U32)) s3.defs 0#usize
-                          let i2 ← lift (UScalar.cast .Usize vi)
-                          let (_, index_mut_back) ←
-                            alloc.vec.Vec.index_mut
-                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              ps1.env i2
-                          let v1 := index_mut_back i1
-                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                            { ps1 with env := v1, decided := v }, work1)
-                      else
-                        ok (certcheck_mach.path_check.RowOut.Bad
-                          certcheck.CC_DECIDE, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop42 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop43 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
-                  ar2, ps, work)
-              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
-              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
-                ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ =>
-        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
-        if b2
-        then
-          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
-            work)
-        else
-          let s2 := alloc.vec.Vec.deref args
-          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
-          if ar2.overflow
-          then
-            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
-              ar2, ps, work)
-          else
-            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
-            match k1 with
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                let i := alloc.vec.Vec.len s3.defs
-                if i != 1#usize
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (vi, i1) ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
-                  if i1 = ssa_sym.sym.NONE
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_UNDEF, ar2, ps, work)
-                  else
-                    let i2 ← lift (UScalar.cast .Usize vi)
-                    let (_, index_mut_back) ←
-                      alloc.vec.Vec.index_mut
-                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                        ps.env i2
-                    let v := index_mut_back i1
-                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
-                      { ps with env := v }, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
-              let i := alloc.vec.Vec.len s3.defs
-              if i != 1#usize
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                  ar2, ps, work)
-              else
-                if s3.fails = ssa_sym.sym.NONE
-                then
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                else
-                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
-                  match o with
-                  | none =>
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      certcheck.CC_DECIDE, ar2, ps1, work)
-                  | some d =>
-                    let (justified, ar3, work1) ←
-                      certcheck_mach.path_check.justifies ar2 ps1 px d
-                        s3.fails takes work
-                    if ar3.overflow
-                    then
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                    else
-                      if justified
-                      then
-                        let v ←
-                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
-                        if takes
-                        then
-                          match s3.exit with
-                          | none =>
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_END, ar3, { ps1 with decided := v },
-                              work1)
-                          | some t =>
-                            ok (certcheck_mach.path_check.RowOut.Left t
-                              (alloc.vec.Vec.new Std.U32), ar3,
-                              { ps1 with decided := v }, work1)
-                        else
-                          let (vi, i1) ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
-                              × Std.U32)) s3.defs 0#usize
-                          let i2 ← lift (UScalar.cast .Usize vi)
-                          let (_, index_mut_back) ←
-                            alloc.vec.Vec.index_mut
-                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                              ps1.env i2
-                          let v1 := index_mut_back i1
-                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
-                            { ps1 with env := v1, decided := v }, work1)
-                      else
-                        ok (certcheck_mach.path_check.RowOut.Bad
-                          certcheck.CC_DECIDE, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop44 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
-              let handler ← certcheck_mach.path_check.exit_block s3.exit
-              let b3 ←
-                certcheck_mach.path_check.takes_without_edge takes handler
-              if b3
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
-                  ps, work)
-              else
-                let o ← certcheck_mach.path_check.barrier_key ins
-                match o with
-                | none =>
-                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
-                    ar2, ps, work)
-                | some x =>
-                  let (paired, ar3, ps1, work1) ←
-                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
-                  if ar3.overflow
-                  then
-                    ok (certcheck_mach.path_check.RowOut.Bad
-                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
-                  else
-                    match paired with
-                    | none =>
-                      ok (certcheck_mach.path_check.RowOut.Bad
-                        certcheck.CC_SYNC, ar3, ps1, work1)
-                    | some r =>
-                      let (i, _, _) := x
-                      let b4 ←
-                        certcheck_mach.path_check.is_prim_branch_only i handler
-                      if b4
-                      then
-                        let s4 := alloc.vec.Vec.deref s3.defs
-                        let s5 := alloc.vec.Vec.deref r
-                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
-                          handler takes work1
-                      else
-                        let i1 := alloc.vec.Vec.len s3.defs
-                        let i2 := alloc.vec.Vec.len r
-                        if i1 != i2
-                        then
-                          ok (certcheck_mach.path_check.RowOut.Bad
-                            certcheck.CC_SYNC, ar3, ps1, work1)
-                        else
-                          let s4 := alloc.vec.Vec.deref s3.defs
-                          let s5 := alloc.vec.Vec.deref r
-                          let b5 ←
-                            certcheck_mach.path_check.results_named ar3 s4 s5
-                              takes
-                          if b5
-                          then
-                            let s6 := alloc.vec.Vec.deref r
-                            let (ex, ar4, ps2, work2) ←
-                              certcheck_mach.path_check.exc_decide ar3 ps1 px
-                                s6 handler takes work1
-                            if ex = certcheck_mach.path_check.EXC_RAISED
-                            then
-                              let s7 := alloc.vec.Vec.deref s3.defs
-                              let ps3 ←
-                                certcheck_mach.path_check.clear_defs ps2 s7
-                              ok (certcheck_mach.path_check.RowOut.Left handler
-                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
-                            else
-                              if ex != opt_verify.VALID
-                              then
-                                ok (certcheck_mach.path_check.RowOut.Bad ex,
-                                  ar4, ps2, work2)
-                              else
-                                let ps3 ←
-                                  certcheck_mach.path_check.src_row_loop45 ps2
-                                    s3.defs r 0#usize
-                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
-                                  ps3, work2)
-                          else
-                            ok (certcheck_mach.path_check.RowOut.Bad
-                              certcheck.CC_SYNC, ar3, ps1, work1)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
-              if takes
-              then
-                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
-                  ar2, ps, work)
-              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
-            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
-              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
-                ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -71001,27 +71613,21 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove =>
-        let b2 ←
-          certcheck_mach.path_check.handler_edge_unrelated f
-            BeamcCore.Opt.ssa.SsaInstr.RecvRemove
+      | BeamcCore.Opt.ssa.SsaInstr.Send _ _ _ _ =>
+        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
         else
           let s2 := alloc.vec.Vec.deref args
-          let (s3, ar2) ←
-            certcheck_mach.path_check.instr_sym ar1 f BeamcCore.Opt.ssa.SsaInstr.RecvRemove
-              s2
+          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
           if ar2.overflow
           then
             ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
               ar2, ps, work)
           else
-            let k1 ←
-              certcheck_mach.path_check.arith_kind ps px
-                BeamcCore.Opt.ssa.SsaInstr.RecvRemove s3
+            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
             match k1 with
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
               if takes
@@ -71117,8 +71723,7 @@ def certcheck_mach.path_check.src_row
                 ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
                   ps, work)
               else
-                let o ←
-                  certcheck_mach.path_check.barrier_key BeamcCore.Opt.ssa.SsaInstr.RecvRemove
+                let o ← certcheck_mach.path_check.barrier_key ins
                 match o with
                 | none =>
                   ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
@@ -71194,8 +71799,7 @@ def certcheck_mach.path_check.src_row
                 ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
                   ps, work)
               else
-                let o ←
-                  certcheck_mach.path_check.barrier_key BeamcCore.Opt.ssa.SsaInstr.RecvRemove
+                let o ← certcheck_mach.path_check.barrier_key ins
                 match o with
                 | none =>
                   ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
@@ -71271,7 +71875,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.RecvPeek _ _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -71533,7 +72137,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.RecvWait _ _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -71795,21 +72399,27 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.Line _ =>
-        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+      | BeamcCore.Opt.ssa.SsaInstr.RecvRemove =>
+        let b2 ←
+          certcheck_mach.path_check.handler_edge_unrelated f
+            BeamcCore.Opt.ssa.SsaInstr.RecvRemove
         if b2
         then
           ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
             work)
         else
           let s2 := alloc.vec.Vec.deref args
-          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
+          let (s3, ar2) ←
+            certcheck_mach.path_check.instr_sym ar1 f BeamcCore.Opt.ssa.SsaInstr.RecvRemove
+              s2
           if ar2.overflow
           then
             ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
               ar2, ps, work)
           else
-            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+            let k1 ←
+              certcheck_mach.path_check.arith_kind ps px
+                BeamcCore.Opt.ssa.SsaInstr.RecvRemove s3
             match k1 with
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
               if takes
@@ -71905,7 +72515,8 @@ def certcheck_mach.path_check.src_row
                 ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
                   ps, work)
               else
-                let o ← certcheck_mach.path_check.barrier_key ins
+                let o ←
+                  certcheck_mach.path_check.barrier_key BeamcCore.Opt.ssa.SsaInstr.RecvRemove
                 match o with
                 | none =>
                   ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
@@ -71981,7 +72592,8 @@ def certcheck_mach.path_check.src_row
                 ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
                   ps, work)
               else
-                let o ← certcheck_mach.path_check.barrier_key ins
+                let o ←
+                  certcheck_mach.path_check.barrier_key BeamcCore.Opt.ssa.SsaInstr.RecvRemove
                 match o with
                 | none =>
                   ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
@@ -72057,7 +72669,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.RedsCheck _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -72319,7 +72931,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.HeapCheck _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -72581,7 +73193,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.Line _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -72843,7 +73455,7 @@ def certcheck_mach.path_check.src_row
             | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
               ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
                 ps, work)
-      | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ =>
+      | BeamcCore.Opt.ssa.SsaInstr.ConstLiteral _ _ =>
         let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
         if b2
         then
@@ -73090,6 +73702,792 @@ def certcheck_mach.path_check.src_row
                               else
                                 let ps3 ←
                                   certcheck_mach.path_check.src_row_loop63 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
+                  ar2, ps, work)
+              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
+                ps, work)
+      | BeamcCore.Opt.ssa.SsaInstr.MakeFun _ _ _ =>
+        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+        if b2
+        then
+          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
+            work)
+        else
+          let s2 := alloc.vec.Vec.deref args
+          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
+          if ar2.overflow
+          then
+            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
+              ar2, ps, work)
+          else
+            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+            match k1 with
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                let i := alloc.vec.Vec.len s3.defs
+                if i != 1#usize
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (vi, i1) ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
+                  if i1 = ssa_sym.sym.NONE
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar2, ps, work)
+                  else
+                    let i2 ← lift (UScalar.cast .Usize vi)
+                    let (_, index_mut_back) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        ps.env i2
+                    let v := index_mut_back i1
+                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                      { ps with env := v }, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+              let i := alloc.vec.Vec.len s3.defs
+              if i != 1#usize
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                if s3.fails = ssa_sym.sym.NONE
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
+                  match o with
+                  | none =>
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_DECIDE, ar2, ps1, work)
+                  | some d =>
+                    let (justified, ar3, work1) ←
+                      certcheck_mach.path_check.justifies ar2 ps1 px d
+                        s3.fails takes work
+                    if ar3.overflow
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                    else
+                      if justified
+                      then
+                        let v ←
+                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
+                        if takes
+                        then
+                          match s3.exit with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_END, ar3, { ps1 with decided := v },
+                              work1)
+                          | some t =>
+                            ok (certcheck_mach.path_check.RowOut.Left t
+                              (alloc.vec.Vec.new Std.U32), ar3,
+                              { ps1 with decided := v }, work1)
+                        else
+                          let (vi, i1) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
+                              × Std.U32)) s3.defs 0#usize
+                          let i2 ← lift (UScalar.cast .Usize vi)
+                          let (_, index_mut_back) ←
+                            alloc.vec.Vec.index_mut
+                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                              ps1.env i2
+                          let v1 := index_mut_back i1
+                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
+                            { ps1 with env := v1, decided := v }, work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_DECIDE, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop64 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop65 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
+                  ar2, ps, work)
+              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
+                ps, work)
+      | BeamcCore.Opt.ssa.SsaInstr.CallFun _ _ _ _ =>
+        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+        if b2
+        then
+          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
+            work)
+        else
+          let s2 := alloc.vec.Vec.deref args
+          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
+          if ar2.overflow
+          then
+            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
+              ar2, ps, work)
+          else
+            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+            match k1 with
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                let i := alloc.vec.Vec.len s3.defs
+                if i != 1#usize
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (vi, i1) ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
+                  if i1 = ssa_sym.sym.NONE
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar2, ps, work)
+                  else
+                    let i2 ← lift (UScalar.cast .Usize vi)
+                    let (_, index_mut_back) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        ps.env i2
+                    let v := index_mut_back i1
+                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                      { ps with env := v }, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+              let i := alloc.vec.Vec.len s3.defs
+              if i != 1#usize
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                if s3.fails = ssa_sym.sym.NONE
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
+                  match o with
+                  | none =>
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_DECIDE, ar2, ps1, work)
+                  | some d =>
+                    let (justified, ar3, work1) ←
+                      certcheck_mach.path_check.justifies ar2 ps1 px d
+                        s3.fails takes work
+                    if ar3.overflow
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                    else
+                      if justified
+                      then
+                        let v ←
+                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
+                        if takes
+                        then
+                          match s3.exit with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_END, ar3, { ps1 with decided := v },
+                              work1)
+                          | some t =>
+                            ok (certcheck_mach.path_check.RowOut.Left t
+                              (alloc.vec.Vec.new Std.U32), ar3,
+                              { ps1 with decided := v }, work1)
+                        else
+                          let (vi, i1) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
+                              × Std.U32)) s3.defs 0#usize
+                          let i2 ← lift (UScalar.cast .Usize vi)
+                          let (_, index_mut_back) ←
+                            alloc.vec.Vec.index_mut
+                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                              ps1.env i2
+                          let v1 := index_mut_back i1
+                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
+                            { ps1 with env := v1, decided := v }, work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_DECIDE, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop66 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop67 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Marker =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_FORMAT,
+                  ar2, ps, work)
+              else ok (certcheck_mach.path_check.RowOut.Next, ar2, ps, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported =>
+              ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2,
+                ps, work)
+      | BeamcCore.Opt.ssa.SsaInstr.Prim _ _ _ _ =>
+        let b2 ← certcheck_mach.path_check.handler_edge_unrelated f ins
+        if b2
+        then
+          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar1, ps,
+            work)
+        else
+          let s2 := alloc.vec.Vec.deref args
+          let (s3, ar2) ← certcheck_mach.path_check.instr_sym ar1 f ins s2
+          if ar2.overflow
+          then
+            ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
+              ar2, ps, work)
+          else
+            let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+            match k1 with
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
+              if takes
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                let i := alloc.vec.Vec.len s3.defs
+                if i != 1#usize
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (vi, i1) ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      (BeamcCore.Opt.ssa.ValId × Std.U32)) s3.defs 0#usize
+                  if i1 = ssa_sym.sym.NONE
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_UNDEF, ar2, ps, work)
+                  else
+                    let i2 ← lift (UScalar.cast .Usize vi)
+                    let (_, index_mut_back) ←
+                      alloc.vec.Vec.index_mut
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                        ps.env i2
+                    let v := index_mut_back i1
+                    ok (certcheck_mach.path_check.RowOut.Next, ar2,
+                      { ps with env := v }, work)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Fallible =>
+              let i := alloc.vec.Vec.len s3.defs
+              if i != 1#usize
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                  ar2, ps, work)
+              else
+                if s3.fails = ssa_sym.sym.NONE
+                then
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                else
+                  let (o, ps1) ← certcheck_mach.path_check.next_dec ps px
+                  match o with
+                  | none =>
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      certcheck.CC_DECIDE, ar2, ps1, work)
+                  | some d =>
+                    let (justified, ar3, work1) ←
+                      certcheck_mach.path_check.justifies ar2 ps1 px d
+                        s3.fails takes work
+                    if ar3.overflow
+                    then
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                    else
+                      if justified
+                      then
+                        let v ←
+                          alloc.vec.Vec.push ps1.decided (s3.fails, takes)
+                        if takes
+                        then
+                          match s3.exit with
+                          | none =>
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_END, ar3, { ps1 with decided := v },
+                              work1)
+                          | some t =>
+                            ok (certcheck_mach.path_check.RowOut.Left t
+                              (alloc.vec.Vec.new Std.U32), ar3,
+                              { ps1 with decided := v }, work1)
+                        else
+                          let (vi, i1) ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice (BeamcCore.Opt.ssa.ValId
+                              × Std.U32)) s3.defs 0#usize
+                          let i2 ← lift (UScalar.cast .Usize vi)
+                          let (_, index_mut_back) ←
+                            alloc.vec.Vec.index_mut
+                              (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                              ps1.env i2
+                          let v1 := index_mut_back i1
+                          ok (certcheck_mach.path_check.RowOut.Next, ar3,
+                            { ps1 with env := v1, decided := v }, work1)
+                      else
+                        ok (certcheck_mach.path_check.RowOut.Bad
+                          certcheck.CC_DECIDE, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Raising =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop68 ps2
+                                    s3.defs r 0#usize
+                                ok (certcheck_mach.path_check.RowOut.Next, ar4,
+                                  ps3, work2)
+                          else
+                            ok (certcheck_mach.path_check.RowOut.Bad
+                              certcheck.CC_SYNC, ar3, ps1, work1)
+            | BeamcCore.Opt.ssa_sym.ssa.Kind.Effect =>
+              let handler ← certcheck_mach.path_check.exit_block s3.exit
+              let b3 ←
+                certcheck_mach.path_check.takes_without_edge takes handler
+              if b3
+              then
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2,
+                  ps, work)
+              else
+                let o ← certcheck_mach.path_check.barrier_key ins
+                match o with
+                | none =>
+                  ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF,
+                    ar2, ps, work)
+                | some x =>
+                  let (paired, ar3, ps1, work1) ←
+                    certcheck_mach.path_check.pair_barrier ar2 f px ps x work
+                  if ar3.overflow
+                  then
+                    ok (certcheck_mach.path_check.RowOut.Bad
+                      opt_verify.REJECT_SIZE, ar3, ps1, work1)
+                  else
+                    match paired with
+                    | none =>
+                      ok (certcheck_mach.path_check.RowOut.Bad
+                        certcheck.CC_SYNC, ar3, ps1, work1)
+                    | some r =>
+                      let (i, _, _) := x
+                      let b4 ←
+                        certcheck_mach.path_check.is_prim_branch_only i handler
+                      if b4
+                      then
+                        let s4 := alloc.vec.Vec.deref s3.defs
+                        let s5 := alloc.vec.Vec.deref r
+                        certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5
+                          handler takes work1
+                      else
+                        let i1 := alloc.vec.Vec.len s3.defs
+                        let i2 := alloc.vec.Vec.len r
+                        if i1 != i2
+                        then
+                          ok (certcheck_mach.path_check.RowOut.Bad
+                            certcheck.CC_SYNC, ar3, ps1, work1)
+                        else
+                          let s4 := alloc.vec.Vec.deref s3.defs
+                          let s5 := alloc.vec.Vec.deref r
+                          let b5 ←
+                            certcheck_mach.path_check.results_named ar3 s4 s5
+                              takes
+                          if b5
+                          then
+                            let s6 := alloc.vec.Vec.deref r
+                            let (ex, ar4, ps2, work2) ←
+                              certcheck_mach.path_check.exc_decide ar3 ps1 px
+                                s6 handler takes work1
+                            if ex = certcheck_mach.path_check.EXC_RAISED
+                            then
+                              let s7 := alloc.vec.Vec.deref s3.defs
+                              let ps3 ←
+                                certcheck_mach.path_check.clear_defs ps2 s7
+                              ok (certcheck_mach.path_check.RowOut.Left handler
+                                (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                            else
+                              if ex != opt_verify.VALID
+                              then
+                                ok (certcheck_mach.path_check.RowOut.Bad ex,
+                                  ar4, ps2, work2)
+                              else
+                                let ps3 ←
+                                  certcheck_mach.path_check.src_row_loop69 ps2
                                     s3.defs r 0#usize
                                 ok (certcheck_mach.path_check.RowOut.Next, ar4,
                                   ps3, work2)
@@ -86806,6 +88204,335 @@ def mach_verify.segprod.apply_call
       else
         ok (core.result.Result.Err mach_verify.segprod.ERR_APPLY_ROOTS, p, ar)
 
+/-- [beamc_core::mach_verify::segprod::is_erlang_apply]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.is_erlang_apply
+  (module : Str) (function : Str) (n : Std.U32) : Result Bool := do
+  if n = 2#u32
+  then
+    let s ← core.str.Str.as_bytes module
+    let s1 ←
+      lift (Array.to_slice
+        (Array.make 6#usize [ 101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8 ]))
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes function
+      let s3 ←
+        lift (Array.to_slice
+          (Array.make 5#usize [ 97#u8, 112#u8, 112#u8, 108#u8, 121#u8 ]))
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else
+    if n = 3#u32
+    then
+      let s ← core.str.Str.as_bytes module
+      let s1 ←
+        lift (Array.to_slice
+          (Array.make 6#usize [
+            101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8
+            ]))
+      let i ← beam.keys.cmp_bytes s s1
+      if i = 0#i32
+      then
+        let s2 ← core.str.Str.as_bytes function
+        let s3 ←
+          lift (Array.to_slice
+            (Array.make 5#usize [ 97#u8, 112#u8, 112#u8, 108#u8, 121#u8 ]))
+        let i1 ← beam.keys.cmp_bytes s2 s3
+        ok (i1 = 0#i32)
+      else ok false
+    else ok false
+
+/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA_NONTAIL]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_PACKED_MFA_NONTAIL : Std.U16 := 24#u16
+
+/-- [beamc_core::mach_verify::segprod::B_CALL_APPLY]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.B_CALL_APPLY : Std.U32 := 3#u32
+
+/-- [beamc_core::mach_verify::linear::table::ARG_ADMITTED]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ARG_ADMITTED
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted 8#usize :=
+  Array.make 8#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "finish_loading"),
+       arity := 1#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Nil,
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Any
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "trap_exit"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "priority"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "max")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "priority"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "high")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "message_queue_data"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "off_heap")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "async_dist"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "monitor_nodes"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "process_flag"),
+       arity := 2#usize,
+       pats :=
+         (Array.make 2#usize [
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Pair (toStr "monitor_nodes"),
+           BeamcCore.MachVerify.mach_verify.linear.table.ArgPat.Atom (toStr "true")
+           ])
+     } : BeamcCore.MachVerify.mach_verify.linear.table.ArgAdmitted)
+    ]
+
+/-- [beamc_core::mach_verify::linear::table::arg_admitted_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+def mach_verify.linear.table.arg_admitted_at
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
+  Result Bool
+  := do
+  let aa ← Array.index_usize mach_verify.linear.table.ARG_ADMITTED index
+  if aa.arity = arity
+  then
+    let s ← core.str.Str.as_bytes aa.module
+    let s1 ← core.str.Str.as_bytes module
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes aa.function
+      let s3 ← core.str.Str.as_bytes function
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::linear::table::ARG_ADMITTED_COUNT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ARG_ADMITTED_COUNT : Std.Usize := 8#usize
+
+/-- [beamc_core::mach_verify::linear::table::arg_row_from]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach_verify.linear.table.arg_row_from_loop.body
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option Std.Usize))
+  := do
+  if i >= mach_verify.linear.table.ARG_ADMITTED_COUNT
+  then ok (done none)
+  else
+    let b ← mach_verify.linear.table.arg_admitted_at i module function arity
+    if b
+    then ok (done (some i))
+    else let i1 ← i + 1#usize
+         ok (cont i1)
+
+/-- [beamc_core::mach_verify::linear::table::arg_row_from]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.arg_row_from_loop
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun i1 => mach_verify.linear.table.arg_row_from_loop.body module function
+      arity i1)
+    i
+
+/-- [beamc_core::mach_verify::linear::table::arg_row_from]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[reducible]
+def mach_verify.linear.table.arg_row_from
+  (module : Str) (function : Str) (arity : Std.Usize) (start : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  mach_verify.linear.table.arg_row_from_loop module function arity start
+
+/-- [beamc_core::mach_verify::segprod::packed_export_call]: loop body 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop_body]
+def mach_verify.segprod.packed_export_call_loop.body
+  (xs : alloc.vec.Vec Std.U32) (args : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len xs
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) xs i
+    let args1 ← alloc.vec.Vec.push args i2
+    let i3 ← i + 1#usize
+    ok (cont (args1, i3))
+  else ok (done args)
+
+/-- [beamc_core::mach_verify::segprod::packed_export_call]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+@[rust_loop]
+def mach_verify.segprod.packed_export_call_loop
+  (args : alloc.vec.Vec Std.U32) (xs : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (args1, i1) => mach_verify.segprod.packed_export_call_loop.body xs
+      args1 i1)
+    (args, i)
+
+/-- [beamc_core::mach_verify::segprod::packed_export_call]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.packed_export_call
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pos : Std.Usize) (s : Std.I64)
+  (atoms : Slice String) (m : Std.U32) (f : Std.U32) (n : Std.U32) :
+  Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
+    mach_verify.segprod.Prod × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let i ← lift (UScalar.cast .Usize m)
+  let i1 := Slice.len atoms
+  if i >= i1
+  then
+    ok (core.result.Result.Err mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, p,
+      ar)
+  else
+    let i2 ← lift (UScalar.cast .Usize f)
+    let i3 := Slice.len atoms
+    if i2 >= i3
+    then
+      ok (core.result.Result.Err mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, p,
+        ar)
+    else
+      let i4 ← lift (UScalar.cast .Usize m)
+      let s1 ← Slice.index_usize atoms i4
+      let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+      let i5 ← lift (UScalar.cast .Usize f)
+      let s3 ← Slice.index_usize atoms i5
+      let s4 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s3
+      let b ← mach_verify.segprod.is_erlang_apply s2 s4 n
+      if b
+      then
+        ok (core.result.Result.Err mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
+          p, ar)
+      else
+        let i6 ← lift (UScalar.cast .Usize m)
+        let s5 ← Slice.index_usize atoms i6
+        let s6 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s5
+        let i7 ← lift (UScalar.cast .Usize f)
+        let s7 ← Slice.index_usize atoms i7
+        let s8 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s7
+        let i8 ← lift (UScalar.cast .Usize n)
+        let o ← mach_verify.linear.table.arg_row_from s6 s8 i8 0#usize
+        let b1 := core.option.Option.is_some o
+        if b1
+        then
+          ok (core.result.Result.Err
+            mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, p, ar)
+        else
+          let i9 ← mach_verify.segprod.call_safepoint mf pos
+          let i10 ← pos + 3#usize
+          let i11 ← mach_verify.segprod.call_safepoint mf i10
+          let b2 ← mach_verify.segprod.same_safepoint mf i9 i11
+          if b2
+          then
+            let i12 ← abi.encode_atom m
+            let (i13, ar1) ← ssa_sym.sym.Arena.imm ar i12
+            let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) i13
+            let i14 ← abi.encode_atom f
+            let (i15, ar2) ← ssa_sym.sym.Arena.imm ar1 i14
+            let args1 ← alloc.vec.Vec.push args i15
+            let (r, ar3) ← mach_verify.segprod.xreg_words ar2 n
+            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val =>
+              let args2 ←
+                mach_verify.segprod.packed_export_call_loop args1 val 0#usize
+              let i16 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U8) p.ri.rets 0#usize
+              let r0 ← lift (UScalar.cast .U32 i16)
+              let s9 ← lift (Array.to_slice (Array.make 1#usize [ r0 ]))
+              let (ws, ar4) ← mach_verify.segprod.call_clobbers p ar3 s9
+              let (roots, ar5) ←
+                mach_verify.segprod.call_roots p mf ar4 pos s
+              ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                (opt_verify.seg.StepKind.Barrier
+                mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64)
+                args2 roots) ws), p, ar5)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r1 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  mach_verify.segprod.Op (core.convert.FromSame Std.U16)
+                  residual
+              ok (r1, p, ar3)
+          else
+            ok (core.result.Result.Err mach_verify.segprod.ERR_APPLY_ROOTS, p,
+              ar)
+
 /-- [beamc_core::mach_verify::segprod::own_frame_exit]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.own_frame_exit
@@ -87750,12 +89477,6 @@ def mach_verify.segprod.ERR_RAISE_TAIL : Std.U16 := 27#u16
 @[global_simps, irreducible]
 def mach_verify.segprod.ERR_PACKED_MFA_TAIL : Std.U16 := 26#u16
 
-/-- [beamc_core::mach_verify::segprod::ERR_PACKED_MFA_NONTAIL]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.ERR_PACKED_MFA_NONTAIL : Std.U16 := 24#u16
-
 /-- [beamc_core::mach_verify::segprod::ERR_BIFCMP_EXACT]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
@@ -87825,12 +89546,6 @@ def mach_verify.segprod.B_TAIL_APPLY : Std.U32 := 8#u32
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def mach_verify.segprod.B_SEND : Std.U32 := 4#u32
-
-/-- [beamc_core::mach_verify::segprod::B_CALL_APPLY]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def mach_verify.segprod.B_CALL_APPLY : Std.U32 := 3#u32
 
 /-- [beamc_core::mach_verify::segprod::B_CALL_DIRECT]
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -89170,10 +90885,11 @@ def mach_verify.segprod.one_op
                     { p with resolved := (some (m, f, n)), resolver_pos := pos
                     }, ar1, sp, on_path, first, prev, sub)
               else
-                ok (core.result.Result.Err
-                  mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
-                  { p with resolved := (some (m, f, n)), resolver_pos := pos },
-                  ar, sp, on_path, first, prev, sub)
+                let (r, p1, ar1) ←
+                  mach_verify.segprod.packed_export_call
+                    { p with resolved := (some (m, f, n)), resolver_pos := pos
+                    } mf ar pos sp atoms m f n
+                ok (r, p1, ar1, sp, on_path, first, prev, sub)
             else
               ok (core.result.Result.Err
                 mach_verify.segprod.ERR_CALLIND_UNRESOLVED,

@@ -936,8 +936,42 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         have hk1v : k1.val = k.val + 1 := by
           have := UScalar.add_equiv k 1#usize
           rw [hk1] at this; simp at this; simpa using this.2.1
-        obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hbn⟩ :=
-          BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+        obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, hbr⟩ :=
+          BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
+        rcases hbr with ⟨-, s3, arb, hsym, novb, hbn⟩ |
+          ⟨dst, m, fn, bargs, exc, b2, hins', -, -, he, -⟩
+        swap
+        · exfalso
+          rw [h2.hbu, h2.hsb] at hb; cases hb
+          obtain ⟨key, hkey⟩ : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
+            rw [hins']
+            unfold certcheck_mach.path_check.barrier_key
+            simp only [he, Std.bind_ok, ne_eq, bne_self_eq_false]
+            obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn false = ok v := by
+              unfold mach_verify.segprod.bif_imm mach_verify.segprod.two
+              have hmax : 1 < Usize.max := by
+                rcases System.Platform.numBits_eq with h | h <;>
+                  simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
+              have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
+                simp only [alloc.vec.Vec.new, List.length_nil]
+                exact Nat.lt_trans Nat.zero_lt_one hmax
+              obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+                (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
+              have hlen1 : v1.val.length < Usize.max := by
+                rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]; exact hmax
+              obtain ⟨v2, hv2, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+                (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
+              exact ⟨v2, by
+                simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
+                rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+            rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
+            exact ⟨_, rfl⟩
+          obtain ⟨rfl, rfl⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey (by rw [hins']; rfl))
+          obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
+            (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hMpc.symm.trans at1.pc)
+          have hbad := hMk.symm.trans hins
+          rw [hins'] at hbad
+          cases hbad
         rw [h2.hbu, h2.hsb] at hb; cases hb
         have hkey_any : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
           rcases hbn with ⟨-, key, -, -, -, -, -, -, hkey, -⟩ | ⟨-, key, -, -, -, -, -, hkey, -⟩ <;>
@@ -1879,9 +1913,11 @@ theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path first prev sub =
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', on', first', prev', sub')) :
     ∃ r0, p.ri.rets.val[0]? = some r0 ∧ BarRetReg.OnlyRets [UScalar.cast .U32 r0] ws.val := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -, -⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
-  exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, hbr⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf h
+  rcases hbr with ⟨-, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -⟩ | ⟨-, -, -, -, -, ⟨r0, _, rs, _, hr0, hrs, hcc⟩⟩
+  · exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
+  · exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
 
 /-- **A tail resolver's barrier step** gives a value to the first return register only (`tail_barrier`, P4). -/
 theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std.U32 × Std.U32)}

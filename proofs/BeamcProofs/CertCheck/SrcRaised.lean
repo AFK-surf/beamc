@@ -418,8 +418,51 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq hn at1 logZ curZ preZ okZ'
-    obtain ⟨blk, ins, uses, argsv, ara, hb, hins, -, hsy, -, -, -, s3, arb, hsym, -, hbn⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
-        (fun e => by rw [e] at hq; omega)
+    obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nov1, hnn, hbr⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
+    rcases hbr with ⟨hedge, s3, arb, hsym, nov2, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins', hb2, hop, he, hcall⟩
+    swap
+    · exfalso
+      rw [h2.hbu, h2.hsb] at hb
+      cases hb
+      obtain ⟨_, _, b3, _, hb3, -, -, hop3, -⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
+      have hbz : ps.bars.val[ps.next_bar.val]? =
+          some { step, op, imm, args, results := res, epoch := st.epoch } := by
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
+      rw [hbz] at hb3
+      cases hb3
+      obtain ⟨key, hkey⟩ : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
+        rw [hins']
+        unfold certcheck_mach.path_check.barrier_key
+        simp only [he, Std.bind_ok, ne_eq, bne_self_eq_false]
+        obtain ⟨imm0, himm0⟩ : ∃ v, mach_verify.segprod.bif_imm m fn false = ok v := by
+          unfold mach_verify.segprod.bif_imm mach_verify.segprod.two
+          have hmax : 1 < Usize.max := by
+            rcases System.Platform.numBits_eq with h | h <;>
+              simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
+          have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
+            simp only [alloc.vec.Vec.new, List.length_nil]
+            exact Nat.lt_trans Nat.zero_lt_one hmax
+          obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
+          have hlen1 : v1.val.length < Usize.max := by
+            rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]; exact hmax
+          obtain ⟨v2, hv2, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
+          exact ⟨v2, by
+            simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]
+            rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+        rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
+        exact ⟨_, rfl⟩
+      obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey (by rw [hins']; rfl))
+      obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1.symm.trans at1.pc)
+      have hins0 := hins
+      rw [hse, hke, hi1] at hins0
+      obtain rfl := Option.some.inj hins0
+      cases hins'
+      simp [certcheck_mach.path_check.exit_block] at he
+      exact tne he
     rcases hbn with ⟨-, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, hbind⟩ |
       ⟨-, key, psp, arp, rr, w1p, handler, hkey, hpb, novp, -, his, -⟩
     swap

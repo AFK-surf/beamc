@@ -966,7 +966,7 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
     exact (congrArg (·.results) (Option.some.inj r1)).symm
   have hrRes : r ∈ res.val := by
     rw [← hresEq]; rw [← hbarEq] at hr; exact hr
-  obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, -, -, -, -, -, -, -, -⟩ :=
+  obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, -, -, -, -, -, -, -, -, -⟩ :=
     BeamcProofs.CertCheck.BifVals.pair_at R gcG hA ht hpc hsg hi hte coh zin mvi al src fa nnv lk lf stat hreg al8 hnc
       hres nn words hs
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
@@ -1040,6 +1040,15 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
     simp only at hq fF hbz logZ p3
     obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+        (fun b2 hb2 hop => by
+          rw [hbz] at hb2
+          cases hb2
+          dsimp only at hop
+          rw [hop] at ia
+          unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith
+            mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+            certcheck_mach.path_check.B_CALL_APPLY at ia
+          simp at ia)
     rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
       ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
     swap
@@ -2401,6 +2410,15 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
     simp only at hq fF at1 fin hopOf
     obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+        (fun b2 hb2 hop => by
+          rw [hbz] at hb2
+          cases hb2
+          dsimp only at hop
+          rw [hop] at ia
+          unfold BeamcProofs.CertCheck.BarrierRow.IsArith
+            mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+            certcheck_mach.path_check.B_CALL_APPLY at ia
+          simp at ia)
     rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
       ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
     swap

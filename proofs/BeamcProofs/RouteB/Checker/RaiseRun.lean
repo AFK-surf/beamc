@@ -478,7 +478,7 @@ theorem init (w : W) : MachEv.Init Arch.x86 abiReal prog 1 (H w 0) := by
   · rw [hs]; show LO.toNat + abiReal.stackGuard + 16 ≤ LIM.toNat; decide
   · rw [hs]; show LIM.toNat ≤ SP.toNat; decide
   · refine ⟨?_, .inr ?_, fun f hf => ?_, by show YOUNG.toNat ≤ YOUNG.toNat; exact le_rfl,
-      by rw [hl]; decide⟩
+      by rw [hl]; exact ⟨by decide, fun _ _ _ => rfl⟩⟩
     · rw [hl]; show YOUNG.toNat ≤ HLIM.toNat; decide
     · rw [hl]; show HLIM.toNat ≤ LO.toNat; decide
     · have h := ctx f hf

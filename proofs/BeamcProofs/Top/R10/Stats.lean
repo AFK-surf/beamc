@@ -43,7 +43,7 @@ open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
 open BeamcProofs.Top.F0.CutStats (Stats rtAdmitted rt_of_all noMakeFun
-  no_makeFun noPrim no_prim)
+  no_makeFun noPrim no_prim noCallInd)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
@@ -220,6 +220,10 @@ theorem noPrim_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noPrim op = true :
   show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noPrim op = true
   decide +kernel
 
+theorem noCallInd_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noCallInd op = true := by
+  show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noCallInd op = true
+  decide +kernel
+
 /-! ## The witness -/
 
 section
@@ -309,8 +313,21 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
-      ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
+    (RtOutApplyMfa.applyOk_of_none
+      (fun _ _ _ => ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩)
+      (fun g pc ⟨hg, ci, j, cl, f, n, op, imm, xs, roots, ws, _, hpos, hop, hf, hr, hopE⟩ => by
+        have e := cl.eq
+        rw [hr, hop] at e
+        obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hopE
+        obtain ⟨_, _, -, -, hci⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hres
+        have hfuncs : linkR.funcs[g]? = some ((wholeR D W).W g).mf.ops.val := by
+          show (machR.functions.val.map (·.ops.val))[g]? = some _
+          rw [List.getElem?_map, (A.acc g hg).mf]
+          exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+        have hbad := noCallInd_r10 _ (List.mem_of_getElem? hfuncs) _
+          (List.mem_of_getElem? (by simpa [wholeR, hpos] using hci))
+        simp [noCallInd] at hbad)) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_r10 A g hg).raw) s0 σ0 b
     (runtimeR_apart σ0.process.pid)
@@ -428,7 +445,7 @@ theorem together_r10 :
         ∀ fr : MachFrame, fr.func = 0 → fr.retOp = 12 →
           ∃ L ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L fr := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
-    (fun g pc s sp hop => by rcases rt_of_all rt_r10 g pc s sp hop with h | h | h | h | h | h | h | h | h | h <;> simp [h])
+    (fun g pc s sp hop => by rcases rt_of_all rt_r10 g pc s sp hop with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
   have stats := stats_of_data accepted_r10 A
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
     call_checked rfl rfl stats.callers⟩
