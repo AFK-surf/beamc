@@ -11,7 +11,7 @@
 //! return no more than the row says. A function that the program does not have either is a
 //! built-in of `beamrt` or does not return.
 
-use super::ty::*;
+use super::types::*;
 use crate::ssa::bifs::bif_first;
 use crate::ssa::SsaProgram;
 use alloc::string::String;
@@ -419,10 +419,7 @@ impl Bifs {
             k += 1;
         }
         rows.sort_unstable();
-        let monitor = match atom_named(&sorted, atoms, "monitor") {
-            Some(a) => a,
-            None => u32::MAX,
-        };
+        let monitor = atom_named(&sorted, atoms, "monitor").unwrap_or(u32::MAX);
         let mut b = Bifs { rows, functions: Vec::new(), monitor };
         b.functions.resize(ROWS.len(), u32::MAX);
         k = 0;
@@ -556,13 +553,10 @@ pub fn sum(t: &mut Types, a: Ty, b: Ty, minus: bool) -> Ty {
     }
     let (lo, hi) = if minus { (negative(b.hi), negative(b.lo)) } else { (b.lo, b.hi) };
     let (lo, hi) = (plus(a.lo, lo), plus(a.hi, hi));
-    // What counts has no bound: there would be no end to finding it.
-    t.ints(if lo < -MAX_COUNT { LEAST } else { lo }, if hi > MAX_COUNT { MOST } else { hi })
+    t.ints(if lo == MOST { LEAST } else { lo }, if hi == LEAST { MOST } else { hi })
 }
 
-const MAX_COUNT: i32 = 8;
-
-fn negative(x: i32) -> i32 {
+fn negative(x: i64) -> i64 {
     if x == LEAST {
         MOST
     } else if x == MOST {
@@ -572,8 +566,8 @@ fn negative(x: i32) -> i32 {
     }
 }
 
-/// The sum of two bounds on the same side: none if either is none.
-fn plus(a: i32, b: i32) -> i32 {
+/// The sum of two bounds on the same side: none if either is none, or if it is past all bounds.
+fn plus(a: i64, b: i64) -> i64 {
     if a == LEAST || a == MOST {
         a
     } else if b == LEAST || b == MOST {

@@ -1,12 +1,12 @@
-//! `beamc_core::safety` against code no compiler of Erlang makes, and against an oracle that lies.
+//! `facts::safe` against code no compiler of Erlang makes, and against an oracle that lies.
 
 use beamc_core::beam::{self, BeamProgram};
-use beamc_core::safety::bifs::Bifs;
-use beamc_core::safety::flow::Calls;
-use beamc_core::safety::ty::{Types, ANY};
-use beamc_core::safety::{self};
+use beamc_core::opt::facts::bifs::Bifs;
+use beamc_core::opt::facts::fine::{self, Calls, Claims, Program, Shape};
+use beamc_core::opt::facts::safe;
+use beamc_core::opt::facts::types::{Types, ANY, NONE};
 use beamc_core::ssa::{self, SsaProgram};
-use beamc_oracle::safety::{prove, solve};
+use beamc_oracle::type_infer::fine::{prove, solve};
 
 fn lifted(code: &[u8]) -> SsaProgram {
     let m = beam::decode_module(code).expect("decode");
@@ -32,11 +32,11 @@ fn name(p: &SsaProgram, f: usize) -> &str {
 
 /// Every function the check refuses.
 fn refused(p: &SsaProgram, claims: &[Calls], types: &Types) -> Vec<String> {
-    let (bifs, root) = (Bifs::new(p), safety::roots(p));
+    let (bifs, root) = (Bifs::new(p), safe::roots(p));
     let mut types = types.clone();
     let mut out = Vec::new();
     for f in 0..p.functions.len() {
-        if safety::check(p, &bifs, &root, claims, &mut types, f, f + 1).is_err() {
+        if safe::check(p, &bifs, &root, claims, &mut types, f, f + 1).is_err() {
             out.push(name(p, f).to_string());
         }
     }
@@ -47,7 +47,7 @@ fn refused(p: &SsaProgram, claims: &[Calls], types: &Types) -> Vec<String> {
 fn exactly_the_unsafe_functions_are_refused() {
     let (mut bad, mut found_bad) = (Vec::new(), Vec::new());
     for p in [hostile(), lists(), maps()] {
-        let found = solve(&p, &Bifs::new(&p), &safety::roots(&p));
+        let found = solve(&p, &Bifs::new(&p), &safe::roots(&p));
         bad.extend(
             (0..p.functions.len()).map(|f| name(&p, f).to_string()).filter(|n| n.split('_').any(|w| w == "bad")),
         );
@@ -69,7 +69,7 @@ fn the_error_names_the_first_unsafe_function() {
 #[test]
 fn a_lying_oracle_is_not_believed() {
     let p = hostile();
-    let found = solve(&p, &Bifs::new(&p), &safety::roots(&p));
+    let found = solve(&p, &Bifs::new(&p), &safe::roots(&p));
     let at = |n: &str| (0..p.functions.len()).find(|f| name(&p, *f) == n).unwrap();
     let (callee, caller) = (at("private_bad_second_of_pair"), at("calls_second_of_pair"));
 
@@ -77,7 +77,9 @@ fn a_lying_oracle_is_not_believed() {
     let mut types = found.types.clone();
     let pair = types.tuple(vec![ANY, ANY]);
     let mut claims = found.claims.clone();
-    claims[callee].general.as_mut().unwrap().params = vec![pair];
+    let lie = claims[callee].general.as_mut().unwrap();
+    lie.params = vec![pair];
+    lie.local.vals[p.functions[callee].blocks[0].params[0].0 as usize] = pair;
     let now = refused(&p, &claims, &types);
     assert!(!now.contains(&name(&p, callee).to_string()));
     assert!(now.contains(&name(&p, caller).to_string()));
@@ -100,13 +102,55 @@ fn a_lying_oracle_is_not_believed() {
     assert!(now.contains(&name(&p, maybe).to_string()));
 }
 
+/// Whatever is left out of what is claimed inside a function is missed.
+#[test]
+fn a_certificate_says_no_less_than_is_true() {
+    let p = hostile();
+    let bifs = Bifs::new(&p);
+    let mut found = solve(&p, &bifs, &safe::roots(&p));
+    let rows = safe::proved_rows(&p, &bifs, &found.claims, &mut found.types);
+    let program = Program { ssa: &p, bifs: &bifs, claims: &found.claims, rows: &rows, room: 0 };
+    let (t, lits) = (&mut found.types, &mut Vec::new());
+    let mut lies = 0;
+    for f in 0..p.functions.len() {
+        let Some(claims) = &found.claims[f].general else { continue };
+        let shape = Shape::new(&p.functions[f]);
+        if fine::check(&program, t, lits, f, &shape, claims).violation.is_some() {
+            continue;
+        }
+        let mut missed = |lie: &Claims, what: String| {
+            lies += 1;
+            assert!(fine::check(&program, t, lits, f, &shape, lie).violation.is_some(), "{} {what}", name(&p, f));
+        };
+        for v in 0..claims.local.vals.len() {
+            if claims.local.vals[v] != NONE {
+                let mut lie = claims.clone();
+                lie.local.vals[v] = NONE;
+                missed(&lie, format!("value {v}"));
+            }
+        }
+        for b in 0..claims.local.known.len() {
+            let Some(known) = &claims.local.known[b] else { continue };
+            let mut lie = claims.clone();
+            lie.local.known[b] = None;
+            missed(&lie, format!("block {b}"));
+            for k in 0..known.len() {
+                let mut lie = claims.clone();
+                lie.local.known[b].as_mut().unwrap()[k].1 = NONE;
+                missed(&lie, format!("block {b}, known {k}"));
+            }
+        }
+    }
+    assert!(lies > 200, "{lies}");
+}
+
 /// What is known of a function by its name has to be shown of the code there is by that name.
 #[test]
 fn a_false_module_is_not_believed() {
     for (p, proved) in [(lists(), "append"), (maps(), "filter")] {
         let bifs = Bifs::new(&p);
-        let mut found = solve(&p, &bifs, &safety::roots(&p));
-        let rows = safety::proved_rows(&p, &bifs, &found.claims, &mut found.types);
+        let mut found = solve(&p, &bifs, &safe::roots(&p));
+        let rows = safe::proved_rows(&p, &bifs, &found.claims, &mut found.types);
         let proved_of: Vec<_> = (0..rows.len()).filter(|&f| rows[f] != u32::MAX).map(|f| name(&p, f)).collect();
         assert_eq!(proved_of, [proved]);
     }

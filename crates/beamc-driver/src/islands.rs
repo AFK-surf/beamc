@@ -142,7 +142,7 @@ pub fn check(ssa: &SsaProgram, islands: &Islands) -> Result<(), CompileError> {
     Err(CompileError::new("islands", errors.join("\n  ")))
 }
 
-/// Proves a program with Islands memory safe (`beamc_core::safety`), every module of it alike, while
+/// Proves a program with Islands memory safe (`facts::safe`), every module of it alike, while
 /// the build goes on; the build joins the result before it gives out any code. A program without
 /// Islands runs no code that is not trusted, so there is nothing to prove of it.
 pub(crate) fn prove_safe(ssa: &Arc<SsaProgram>, islands: &Islands) -> Option<JoinOnDrop<Result<(), CompileError>>> {
@@ -153,7 +153,7 @@ pub(crate) fn prove_safe(ssa: &Arc<SsaProgram>, islands: &Islands) -> Option<Joi
     Some(JoinOnDrop::new(std::thread::spawn(move || {
         // What the proof takes for granted of the code.
         wf_check_par(&ssa)?;
-        beamc_oracle::safety::prove(&ssa, worker_threads())
+        beamc_oracle::type_infer::fine::prove(&ssa, worker_threads())
     })))
 }
 

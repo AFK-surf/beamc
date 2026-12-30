@@ -145,8 +145,17 @@ def main():
     if not targets:
         print("aeneas-probe: no changed beamc-core functions")
         return 0
-    everything = [name for path in sorted(SRC.rglob("*.rs")) for name, _, _ in functions(path)]
-    opaque = sorted(set(everything) - set(targets))
+    # Only what the targets name can be reached: naming every function of the crate makes an argument
+    # longer than the system takes.
+    everything, words = set(), {"clone", "default", "drop", "eq", "from", "ne"}
+    for path in sorted(SRC.rglob("*.rs")):
+        lines = None
+        for name, lo, hi in functions(path):
+            everything.add(name)
+            if name in targets:
+                lines = lines or blank(path.read_text()).split("\n")
+                words.update(re.findall(r"\w+", "\n".join(lines[lo - 1:hi])))
+    opaque = sorted(name for name in everything - set(targets) if name.rsplit("::", 1)[1] in words)
 
     channel = re.search(r'channel = "(.*)"', (DEPS / "rust-toolchain").read_text())[1]
     env = dict(os.environ, RUSTUP_TOOLCHAIN=channel,

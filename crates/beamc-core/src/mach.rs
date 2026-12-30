@@ -5912,7 +5912,8 @@ fn is_known_float_here(
     let mut cur = cur_b;
     let mut cur_v = v;
     let mut steps = 0;
-    while steps < 32 && cur < npred.len() && npred[cur] == 1 {
+    // Block 0 is also entered by every call of the function.
+    while steps < 32 && cur != 0 && cur < npred.len() && npred[cur] == 1 {
         let pred = last_pred[cur];
         if pred >= blocks.len() || pred == cur {
             break;
@@ -8384,10 +8385,10 @@ fn bs_moves_web(webs: &BsWebs, w: u32, ins: &SsaInstr) -> bool {
 
 /// A true `bs_ensure_at_least` leading to this block certifies a lower
 /// bound on remaining bits. Each predecessor can supply at most one
-/// bound, to its unique then-edge successor.
+/// bound, to its unique then-edge successor. Block 0 is also entered by every call of the function.
 fn entry_bs_bound(s: &Sel, b: usize) -> Option<(u32, u64)> {
     let pred = s.plan.last_pred[b];
-    if s.webs.count == 0 || s.plan.npred[b] != 1 || pred == b {
+    if b == 0 || s.webs.count == 0 || s.plan.npred[b] != 1 || pred == b {
         return None;
     }
     let block = &s.f.blocks[pred];
@@ -14487,5 +14488,44 @@ mod backend_predicate_tests {
                 assert_eq!(validate_regalloc(&f_f64, &lv, t, &w).is_ok(), mach_ok);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod entry_block_tests {
+    use super::*;
+
+    /// A block that tests its parameter for a float and goes to `then_bb` with it.
+    fn tested(id: u32, v: u32, then_bb: u32, else_bb: u32) -> SsaBlock {
+        SsaBlock {
+            id: BlockId(id),
+            params: alloc::vec![ValId(v)],
+            instrs: alloc::vec![SsaInstr::Prim {
+                dsts: alloc::vec![ValId(v + 1)],
+                op: PrimOp::TypeTest(crate::ssa::TypeTest::Float),
+                args: alloc::vec![ValId(v)],
+                fail: None,
+            }],
+            term: SsaTerm::Branch {
+                cond: ValId(v + 1),
+                then_bb: BlockId(then_bb),
+                then_args: alloc::vec![ValId(v)],
+                else_bb: BlockId(else_bb),
+                else_args: alloc::vec![],
+            },
+        }
+    }
+
+    fn leaf(id: u32, v: u32) -> SsaBlock {
+        SsaBlock { id: BlockId(id), params: alloc::vec![ValId(v)], instrs: alloc::vec![], term: SsaTerm::Return(alloc::vec![ValId(v)]) }
+    }
+
+    /// The one edge into a block says what its parameter is, but not of the function's arguments.
+    #[test]
+    fn an_edge_says_nothing_of_a_call() {
+        let blocks = [tested(0, 0, 1, 2), leaf(1, 4), leaf(2, 6)];
+        assert!(is_known_float_here(&blocks, &[], &[0, 1, 1], &[usize::MAX, 0, 0], 1, 0, ValId(4)));
+        let blocks = [leaf(0, 4), tested(1, 0, 0, 2), leaf(2, 6)];
+        assert!(!is_known_float_here(&blocks, &[], &[1, 0, 1], &[1, usize::MAX, 1], 0, 0, ValId(4)));
     }
 }

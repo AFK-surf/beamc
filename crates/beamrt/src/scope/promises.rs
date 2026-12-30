@@ -1,9 +1,9 @@
-//! Whether an answer of a builtin is what the compiler takes it to be (`beamc_core::safety::bifs`):
+//! Whether an answer of a builtin is what the compiler takes it to be (`beamc_core::opt::facts::bifs`):
 //! code is compiled to read it without looking.
 
 use crate::term::Eterm;
-use beamc_core::safety::bifs::{self, Ret, Row, ROWS};
-use beamc_core::safety::ty::*;
+use beamc_core::opt::facts::bifs::{self, Ret, Row, ROWS};
+use beamc_core::opt::facts::types::*;
 
 /// How many elements of a list or a map are looked at.
 const MOST_ELEMENTS: usize = 2000;
@@ -131,7 +131,7 @@ fn holds(t: &Types, ty: Ty, term: Eterm) -> bool {
         n.bits & ATOM != 0 && (n.atoms.is_empty() || n.atoms.contains(&term.atom_id()))
     } else if term.is_integer() {
         let within = match term.as_small() {
-            Some(x) => (n.lo == LEAST || x >= n.lo as i64) && (n.hi == MOST || x <= n.hi as i64),
+            Some(x) => (n.lo..=n.hi).contains(&x),
             None => n.lo == LEAST || n.hi == MOST,
         };
         n.bits & INT != 0 && within

@@ -1,4 +1,6 @@
-//! The types of the memory-safety check: what a value may be, as far as reading it goes.
+//! The types of facts: what a value may be. `ValFact` is the part of them that fits in two words
+//! ([`Types::of`], [`Types::view`]), which is all that is asked for unless a program is to be proved
+//! memory safe.
 //!
 //! A type is a set of values, written as the union of what it says about each kind of term. The
 //! kinds an ordinary term can have are `ANY_BITS`; `ANY` is all of them. The other kinds are the
@@ -12,6 +14,9 @@
 //! kept: whatever is beyond is forgotten, never guessed. So the lattice has no infinite
 //! ascending chain, and recursion over the structure of a type is bounded by `MAX_DEPTH`.
 
+use super::{FIX_MAX, FIX_MIN};
+use crate::abi::{ATOM_FALSE, ATOM_TRUE};
+use crate::witness::ValFact;
 use alloc::vec::Vec;
 
 /// A type: the index of its node in a `Types` table.
@@ -61,8 +66,8 @@ pub const MAX_DEPTH: u32 = 5;
 const MAX_ATOMS: usize = 12;
 const MAX_TUPLES: usize = 16;
 const MAX_ELEMS: usize = 32;
-pub const LEAST: i32 = i32::MIN;
-pub const MOST: i32 = i32::MAX;
+pub const LEAST: i64 = i64::MIN;
+pub const MOST: i64 = i64::MAX;
 
 /// One shape of tuple: `size` elements, or at least `size` if not `exact`; the types of the
 /// first `elems.len()` of them (the others are `ANY`).
@@ -81,8 +86,8 @@ pub struct Node {
     /// `ATOM`: the atoms it may be, ascending; empty for any atom.
     pub atoms: Vec<u32>,
     /// `INT`: the least and the greatest it may be, `LEAST` and `MOST` for no bound.
-    pub lo: i32,
-    pub hi: i32,
+    pub lo: i64,
+    pub hi: i64,
     /// `CONS`: the join of the elements, and what the last tail may be: never a cons cell, so
     /// without `CONS` unless it is `ANY`, which says nothing.
     pub elem: Ty,
@@ -185,7 +190,7 @@ fn mix_all(h: u64, v: &[u32]) -> u64 {
 fn hash_node(n: &Node) -> u64 {
     let mut h = mix(0, n.bits as u64);
     h = mix_all(h, &n.atoms);
-    h = mix(h, ((n.lo as u32 as u64) << 32) | n.hi as u32 as u64);
+    h = mix(mix(h, n.lo as u64), n.hi as u64);
     h = mix(h, n.elem as u64);
     h = mix(h, n.term as u64);
     h = mix(h, n.key as u64);
@@ -583,6 +588,80 @@ impl Types {
 
     // ---- Making types ----
 
+    /// The values of which `f` holds.
+    pub fn of(&mut self, f: ValFact) -> Ty {
+        match f {
+            ValFact::Any => ANY,
+            ValFact::SmallInt { lo, hi } => self.ints(lo, hi),
+            ValFact::Atom { id } => self.atom(id),
+            ValFact::Boolean => self.atoms(ATOM_TRUE, ATOM_FALSE),
+            ValFact::Nil => self.kinds(NIL),
+            ValFact::Tuple { arity } => self.tuple_of_size(arity, true),
+            ValFact::Float => self.kinds(FLOAT),
+        }
+    }
+
+    /// What a value of type `t` is if `f` holds of it as well. `ValFact::Any` holds of all there is,
+    /// also of what is no term.
+    pub fn both(&mut self, t: Ty, f: ValFact) -> Ty {
+        if f == ValFact::Any {
+            return t;
+        }
+        let of = self.of(f);
+        self.meet(t, of)
+    }
+
+    /// The least `ValFact` that holds of every value of `t`.
+    pub fn view(&self, t: Ty) -> ValFact {
+        let n = &self.nodes[t as usize];
+        if n.bits == INT && n.lo >= FIX_MIN && n.hi <= FIX_MAX {
+            ValFact::SmallInt { lo: n.lo, hi: n.hi }
+        } else if n.bits == ATOM && n.atoms.len() == 1 {
+            ValFact::Atom { id: n.atoms[0] }
+        } else if n.bits == ATOM && n.atoms.len() == 2 && has_atom(&n.atoms, ATOM_TRUE) && has_atom(&n.atoms, ATOM_FALSE) {
+            ValFact::Boolean
+        } else if n.bits == NIL {
+            ValFact::Nil
+        } else if n.bits == FLOAT {
+            ValFact::Float
+        } else if n.bits == TUPLE && !n.tuples.is_empty() {
+            let size = n.tuples[0].size;
+            let mut one = true;
+            let mut k = 0;
+            while k < n.tuples.len() {
+                one &= n.tuples[k].exact && n.tuples[k].size == size;
+                k += 1;
+            }
+            if one {
+                ValFact::Tuple { arity: size }
+            } else {
+                ValFact::Any
+            }
+        } else {
+            ValFact::Any
+        }
+    }
+
+    /// The one integer that a `t` is.
+    pub fn constant(&self, t: Ty) -> Option<i64> {
+        let n = &self.nodes[t as usize];
+        if n.bits == INT && n.lo == n.hi {
+            Some(n.lo)
+        } else {
+            None
+        }
+    }
+
+    /// The one atom that a `t` is.
+    pub fn one_atom(&self, t: Ty) -> Option<u32> {
+        let n = &self.nodes[t as usize];
+        if n.bits == ATOM && n.atoms.len() == 1 {
+            Some(n.atoms[0])
+        } else {
+            None
+        }
+    }
+
     /// Every value of the kinds in `bits`.
     pub fn kinds(&mut self, bits: u32) -> Ty {
         let mut n = Node::empty();
@@ -607,7 +686,7 @@ impl Types {
     }
 
     /// The integers from `lo` to `hi`.
-    pub fn ints(&mut self, lo: i32, hi: i32) -> Ty {
+    pub fn ints(&mut self, lo: i64, hi: i64) -> Ty {
         let mut n = Node::empty();
         n.bits = INT;
         n.lo = lo;
@@ -617,13 +696,6 @@ impl Types {
 
     /// The integer `x`.
     pub fn int(&mut self, x: i64) -> Ty {
-        let x = if x < LEAST as i64 {
-            LEAST
-        } else if x > MOST as i64 {
-            MOST
-        } else {
-            x as i32
-        };
         self.ints(x, x)
     }
 
@@ -775,14 +847,25 @@ impl Types {
         self.make(n)
     }
 
-    /// `t` where it is an integer without its bounds.
-    pub fn unbounded(&mut self, t: Ty) -> Ty {
-        let mut n = self.nodes[t as usize].clone();
-        if n.bits & INT == 0 {
-            return t;
+    /// `now`, which `was` has grown to, with the bounds that grew at the next of a few places.
+    pub fn widened(&mut self, was: Ty, now: Ty) -> Ty {
+        let (lo, hi) = (self.nodes[was as usize].lo, self.nodes[was as usize].hi);
+        let mut n = self.nodes[now as usize].clone();
+        if self.nodes[was as usize].bits & n.bits & INT == 0 {
+            return now;
         }
-        n.lo = LEAST;
-        n.hi = MOST;
+        if n.lo < lo {
+            n.lo = if n.lo >= 0 {
+                0
+            } else if n.lo >= FIX_MIN {
+                FIX_MIN
+            } else {
+                LEAST
+            };
+        }
+        if n.hi > hi {
+            n.hi = if n.hi <= FIX_MAX { FIX_MAX } else { MOST };
+        }
         self.make(n)
     }
 
@@ -920,15 +1003,15 @@ impl Types {
     }
 
     /// What a shape is tagged with, if its first element is one atom or one integer.
-    fn tag_of(&self, s: &Shape) -> (u32, u32) {
+    fn tag_of(&self, s: &Shape) -> (u32, u64) {
         if s.elems.is_empty() {
             return (0, 0);
         }
         let n = &self.nodes[s.elems[0] as usize];
         if n.bits == ATOM && n.atoms.len() == 1 {
-            (ATOM, n.atoms[0])
+            (ATOM, n.atoms[0] as u64)
         } else if n.bits == INT && n.lo == n.hi {
-            (INT, n.lo as u32)
+            (INT, n.lo as u64)
         } else {
             (0, 0)
         }
@@ -977,7 +1060,7 @@ impl Types {
         alloc::vec![one]
     }
 
-    fn shape_key(&self, s: &Shape) -> (u32, bool, (u32, u32)) {
+    fn shape_key(&self, s: &Shape) -> (u32, bool, (u32, u64)) {
         (s.size, s.exact, self.tag_of(s))
     }
 
@@ -1323,5 +1406,40 @@ impl Types {
             k += 1;
         }
         self.make(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{join, leq};
+    use super::*;
+
+    /// Facts and the types they are views of say the same of each other.
+    #[test]
+    fn facts_are_views_of_types() {
+        let mut facts = alloc::vec![ValFact::Any, ValFact::Boolean, ValFact::Nil, ValFact::Float];
+        for id in [ATOM_TRUE, ATOM_FALSE, 77] {
+            facts.push(ValFact::Atom { id });
+        }
+        for (lo, hi) in [(FIX_MIN, FIX_MAX), (0, 0), (-5, 9), (9, FIX_MAX)] {
+            facts.push(ValFact::SmallInt { lo, hi });
+        }
+        for arity in [0, 1, 2, 255, 70_000] {
+            facts.push(ValFact::Tuple { arity });
+        }
+        let mut t = Types::new();
+        for a in &facts {
+            let x = t.of(*a);
+            assert_eq!(t.view(x), *a);
+            for b in &facts {
+                let y = t.of(*b);
+                assert_eq!(t.leq(x, y), leq(*a, *b), "{a:?} {b:?}");
+                let both = t.join(x, y);
+                assert!(leq(t.view(both), join(*a, *b)), "{a:?} {b:?}");
+                let least = t.of(join(*a, *b));
+                assert!(t.leq(both, least), "{a:?} {b:?}");
+            }
+        }
+        assert_eq!(t.view(NONE), ValFact::Any);
     }
 }

@@ -11,7 +11,7 @@ use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
 use crate::process::Proc;
 use crate::term::Eterm;
-use beamc_core::safety::bifs::{Ret, Row, ROWS};
+use beamc_core::opt::facts::bifs::{Ret, Row, ROWS};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

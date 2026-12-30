@@ -4,9 +4,9 @@
 //!
 //! Every `.beam` file named or below a directory is part of one program, or with `--each` a
 //! program of its own. Prints a line for every function refused, and a summary.
-use beamc_core::safety::{self, bifs::Bifs};
-use beamc_oracle::safety::text;
+use beamc_core::opt::facts::{bifs::Bifs, safe};
 use beamc_core::{beam, ssa};
+use beamc_oracle::type_infer::fine::{solve, text};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -62,8 +62,8 @@ fn one(modules: Vec<beam::BeamModule>, sums: &mut Sums) {
     };
     let t = Instant::now();
     let bifs = Bifs::new(&program);
-    let root = safety::roots(&program);
-    let found = beamc_oracle::safety::solve(&program, &bifs, &root);
+    let root = safe::roots(&program);
+    let found = solve(&program, &bifs, &root);
     sums.solve += t.elapsed();
     let t = Instant::now();
     let mut types = found.types.clone();
@@ -81,9 +81,6 @@ fn one(modules: Vec<beam::BeamModule>, sums: &mut Sums) {
         for p in &c.params {
             println!("param {}", text(&found.types, *p, &program.atom_table));
         }
-        for (v, ty) in &c.loops {
-            println!("loop {v}: {}", text(&found.types, *ty, &program.atom_table));
-        }
         for a in &c.answers {
             let of: Vec<_> = a.params.iter().map(|p| text(&found.types, *p, &program.atom_table)).collect();
             println!("ret {} OF {}", text(&found.types, a.ret, &program.atom_table), of.join(", "));
@@ -97,7 +94,7 @@ fn one(modules: Vec<beam::BeamModule>, sums: &mut Sums) {
             println!("  {}", named(&program, format!("{:?}", b.term)));
         }
     }
-    while let Err(e) = safety::check(&program, &bifs, &root, &found.claims, &mut types, at, n) {
+    while let Err(e) = safe::check(&program, &bifs, &root, &found.claims, &mut types, at, n) {
         println!("REFUSED {} GOT {}", named(&program, e.message), text(&types, e.ty, &program.atom_table));
         sums.refused += 1;
         at = e.function + 1;
