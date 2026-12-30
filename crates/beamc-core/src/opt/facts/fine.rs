@@ -20,7 +20,7 @@ use super::bifs::{self, Bifs, Ret};
 use super::types::*;
 use super::Facts;
 use crate::abi::{ATOM_BADARG, ATOM_ERROR, ATOM_EXIT, ATOM_FALSE, ATOM_THROW, ATOM_TRUE};
-use crate::opt::cfg::{self, Cfg, DefSite, SegCfg};
+use crate::opt::cfg::{self, DefSite, SegCfg};
 use crate::opt::ir;
 use crate::opt::util::BitSet;
 use crate::ssa::bifs::Predicate;
@@ -135,7 +135,10 @@ pub struct Outcome {
 
 /// What is known of a function whatever the types.
 pub struct Shape {
-    cfg: Cfg,
+    /// The blocks, each after one that leads to it.
+    rpo: Vec<u32>,
+    /// Whether the function jumps to its first block.
+    entered: bool,
     /// Where each value is there: not where its block was left before it was defined.
     seg: SegCfg,
     defs: Vec<DefSite>,
@@ -153,14 +156,14 @@ const MAX_WAYS: u32 = 16;
 
 impl Shape {
     pub fn new(f: &SsaFunction) -> Shape {
-        let cfg = cfg::build(f);
-        let canon = canonical(f, &cfg);
+        let (rpo, entered) = cfg::rpo_and_entry(f);
+        let canon = canonical(f, &rpo);
         let mut ways = Vec::new();
         ways.resize(f.blocks.len(), 0);
         let mut way = 0;
         let mut r = 0;
-        while r < cfg.rpo.len() {
-            let b = cfg.rpo[r] as usize;
+        while r < rpo.len() {
+            let b = rpo[r] as usize;
             if returns(&f.blocks[b].term) {
                 ways[b] = way;
                 if way + 1 < MAX_WAYS {
@@ -169,12 +172,12 @@ impl Shape {
             }
             r += 1;
         }
-        let (reads_start, reads) = reads(f, &cfg, &canon);
-        Shape { reads_start, reads, seg: cfg::build_seg(f), cfg, canon, defs: cfg::def_sites(f), ways }
+        let (reads_start, reads) = reads(f, &rpo, &canon);
+        Shape { reads_start, reads, seg: cfg::build_seg(f), rpo, entered, canon, defs: cfg::def_sites(f), ways }
     }
 }
 
-fn reads(f: &SsaFunction, cfg: &Cfg, canon: &[u32]) -> (Vec<u32>, Vec<(u32, u32)>) {
+fn reads(f: &SsaFunction, rpo: &[u32], canon: &[u32]) -> (Vec<u32>, Vec<(u32, u32)>) {
     let mut start: Vec<u32> = Vec::new();
     start.resize(canon.len() + 1, 0);
     let mut out: Vec<(u32, u32)> = Vec::new();
@@ -182,8 +185,8 @@ fn reads(f: &SsaFunction, cfg: &Cfg, canon: &[u32]) -> (Vec<u32>, Vec<(u32, u32)
     let mut round = 0;
     while round < 2 {
         let mut r = 0;
-        while r < cfg.rpo.len() {
-            let is = &f.blocks[cfg.rpo[r] as usize].instrs;
+        while r < rpo.len() {
+            let is = &f.blocks[rpo[r] as usize].instrs;
             let mut k = 0;
             while k < is.len() {
                 if let SsaInstr::TupleGet { dst, tuple, idx } = &is[k] {
@@ -234,7 +237,7 @@ const MAX_ROUNDS: usize = 64;
 ///
 /// The edges are those of the terminators: a side exit brings no values, for `opt::wf`, which
 /// the program has passed, refuses one to a block with parameters.
-fn canonical(f: &SsaFunction, cfg: &Cfg) -> Vec<u32> {
+fn canonical(f: &SsaFunction, rpo: &[u32]) -> Vec<u32> {
     let mut canon = own_names(f);
     // The edges `(from, arm)` into each block, by block.
     let nb = f.blocks.len();
@@ -242,9 +245,9 @@ fn canonical(f: &SsaFunction, cfg: &Cfg) -> Vec<u32> {
     start.resize(nb + 1, 0);
     let mut arms = Vec::new();
     let mut r = 0;
-    while r < cfg.rpo.len() {
+    while r < rpo.len() {
         arms.clear();
-        ir::term_arms(&f.blocks[cfg.rpo[r] as usize].term, &mut arms);
+        ir::term_arms(&f.blocks[rpo[r] as usize].term, &mut arms);
         let mut a = 0;
         while a < arms.len() {
             start[arms[a].1 .0 as usize + 1] += 1;
@@ -261,8 +264,8 @@ fn canonical(f: &SsaFunction, cfg: &Cfg) -> Vec<u32> {
     let mut edges: Vec<(u32, u32)> = Vec::new();
     edges.resize(start[nb] as usize, (0, 0));
     r = 0;
-    while r < cfg.rpo.len() {
-        let from = cfg.rpo[r];
+    while r < rpo.len() {
+        let from = rpo[r];
         arms.clear();
         ir::term_arms(&f.blocks[from as usize].term, &mut arms);
         let mut a = 0;
@@ -275,8 +278,8 @@ fn canonical(f: &SsaFunction, cfg: &Cfg) -> Vec<u32> {
         r += 1;
     }
     r = 1;
-    while r < cfg.rpo.len() {
-        let ps = &f.blocks[cfg.rpo[r] as usize].params;
+    while r < rpo.len() {
+        let ps = &f.blocks[rpo[r] as usize].params;
         let mut k = 0;
         while k < ps.len() {
             canon[ps[k].0 as usize] = UNSEEN;
@@ -290,8 +293,8 @@ fn canonical(f: &SsaFunction, cfg: &Cfg) -> Vec<u32> {
         changed = false;
         rounds += 1;
         r = 1;
-        while r < cfg.rpo.len() {
-            let b = cfg.rpo[r] as usize;
+        while r < rpo.len() {
+            let b = rpo[r] as usize;
             let mut k = 0;
             while k < f.blocks[b].params.len() {
                 let p = f.blocks[b].params[k].0;
@@ -505,8 +508,8 @@ impl<'a> Fine<'a> {
             k += 1;
         }
         let mut r = 0;
-        while r < self.s.cfg.rpo.len() {
-            let b = self.s.cfg.rpo[r] as usize;
+        while r < self.s.rpo.len() {
+            let b = self.s.rpo[r] as usize;
             if self.enter(b) {
                 self.block(b);
                 self.back(0);
@@ -1800,7 +1803,7 @@ impl<'a> Fine<'a> {
     /// Whether the parameters of the first block are what the function was called with wherever they
     /// are looked at: not if it jumps there.
     fn keeps_arguments(&self) -> bool {
-        self.s.cfg.preds[0].is_empty()
+        !self.s.entered
     }
 
     /// Which of the function's arguments `v` is, or `NEW`.
