@@ -12,24 +12,19 @@
 
 use super::types::*;
 use crate::abi_names::{bif_family, ERL_INIT_ON_LOADS, PRIM_TTY_NIF_MODULE};
-use crate::ssa::bifs::{bif_first, choose_target, CallResolution, BUILTIN_SIGNATURES};
-pub use crate::ssa::bifs::{Ret, Row};
+use crate::ssa::bifs::{bif_first, choose_target, CallResolution};
+pub use crate::ssa::bifs::{Ret, Row, ROWS};
 use crate::ssa::bifs::{CONSP, LISTP, NUM};
 use crate::ssa::SsaProgram;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Signature constraints, plus the summaries checked against Erlang function bodies.
-pub const ROWS: &[Row] = crate::ssa::bifs::TYPE_FACT_ROWS;
-
 /// The rows by the atoms of one program: `(module atom, function atom, arity, row)`, ascending.
 #[derive(Debug, Clone, Default)]
 pub struct Bifs {
     rows: Vec<(u32, u32, u32, u32)>,
-    /// The program export of each signature, if it takes precedence over a builtin.
+    /// The program's own function of the name of each row that says something, if a call goes to it.
     pub functions: Vec<u32>,
-    /// The runtime registry including its unconstrained entries, by the program's atoms.
-    registered: Vec<(u32, u32, u32)>,
     /// Modules that may supply an export or preloaded NIF at runtime, indexed by atom.
     modules: Vec<bool>,
     /// The atom `monitor`, or `u32::MAX`.
@@ -136,17 +131,7 @@ impl Bifs {
             }
             k += 1;
         }
-        let mut registered = Vec::new();
-        k = 0;
-        while k < BUILTIN_SIGNATURES.len() {
-            let r = &BUILTIN_SIGNATURES[k];
-            if let (Some(m), Some(f)) = (atom_named(&sorted, atoms, r.module), atom_named(&sorted, atoms, r.function)) {
-                registered.push((m, f, r.arity as u32));
-            }
-            k += 1;
-        }
-        registered.sort_unstable();
-        let mut b = Bifs { rows, functions: Vec::new(), registered, modules, monitor };
+        let mut b = Bifs { rows, functions: Vec::new(), modules, monitor };
         b.functions.resize(ROWS.len(), u32::MAX);
         k = 0;
         while k < ssa.exports.len() {
@@ -154,7 +139,7 @@ impl Bifs {
             b.modules[m as usize] = true;
             if let Some(r) = b.index(m, f, arity as usize) {
                 // As the call is resolved: the module of these has no more than a stub of them.
-                if !bif_first(ROWS[r].module, ROWS[r].function, arity) {
+                if ROWS[r].says_something() && !bif_first(ROWS[r].module, ROWS[r].function, arity) {
                     b.functions[r] = id.0;
                 }
             }
@@ -170,10 +155,11 @@ impl Bifs {
         n.bits == CONS && n.elem == monitor
     }
 
-    /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has.
+    /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has,
+    /// or if there is nothing to tell.
     pub fn built_in(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
         match self.index(module, function, arity) {
-            Some(r) if ROWS[r].runtime && self.functions[r] == u32::MAX => Some(r),
+            Some(r) if ROWS[r].runtime && ROWS[r].says_something() && self.functions[r] == u32::MAX => Some(r),
             _ => None,
         }
     }
@@ -184,8 +170,10 @@ impl Bifs {
         if self.modules.get(module as usize).copied().unwrap_or(true) {
             return false;
         }
-        let key = (module, function, arity as u32);
-        let bif = self.registered.binary_search(&key).ok();
+        let bif = match self.index(module, function, arity) {
+            Some(r) if ROWS[r].runtime => Some(r),
+            _ => None,
+        };
         matches!(choose_target(bif, false, None), CallResolution::Missing)
     }
 

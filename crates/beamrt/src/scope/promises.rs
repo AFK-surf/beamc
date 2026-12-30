@@ -21,10 +21,14 @@ pub(super) struct Given {
     must_fail: Option<usize>,
 }
 
+/// The row that says something of this builtin.
+pub(super) fn row(module: &str, name: &str, arity: u8) -> Option<&'static Row> {
+    ROWS.iter().find(|row| (row.module, row.function, row.arity) == (module, name, arity) && row.says_something())
+}
+
 impl Promise {
     pub(super) fn of(module: &str, name: &str, arity: u8) -> Option<Self> {
-        let row = ROWS.iter().find(|row| (row.module, row.function, row.arity) == (module, name, arity))?;
-        Some(Self { row, types: Types::new() })
+        Some(Self { row: row(module, name, arity)?, types: Types::new() })
     }
 
     /// Whether the builtin may return with `arg` as argument `k`.
