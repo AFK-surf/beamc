@@ -39,45 +39,30 @@ fn pair(t: Eterm) -> Option<(Eterm, Eterm)> {
     (t.is_tuple() && t.tuple_elems().len() == 2).then(|| (t.tuple_elems()[0], t.tuple_elems()[1]))
 }
 
-/// Bytes of iodata (binaries, bytes, nested lists); `badarg` otherwise.
-fn iodata(t: Eterm) -> Result<std::borrow::Cow<'static, [u8]>, Exc> {
-    if t.is_bitstring() {
-        return crate::binary::as_bytes(t)
-            .map(Into::into)
-            .ok_or_else(Exc::badarg);
-    }
-    let mut out = Vec::new();
-    crate::binary::flatten_iolist(t, &mut out).map_err(|_| Exc::badarg())?;
-    Ok(out.into())
-}
-
 // ------------------------------------------------------------------------------------------
 // Floats
 // ------------------------------------------------------------------------------------------
 
 /// Parses a `float_to_list/2` option list (`do_float_to_charbuf`: later options win).
-fn float_format(opts: Eterm) -> Result<FloatFormat, Exc> {
-    let (mut fmt, mut compact, mut decimals) = (0u8, false, 0i32);
-    let mut cur = opts;
-    while cur.is_cons() {
-        let o = cur.head();
-        if o == a("compact") {
-            compact = true;
-        } else if o == a("short") {
-            fmt = 1;
+fn float_format(p: &mut Process, opts: Eterm) -> Result<FloatFormat, Exc> {
+    let ((fmt, compact, decimals), end) = crate::bif::fold_list(p, opts, (0u8, false, 0i32), |(fmt, compact, decimals), o| {
+        if o == crate::atom!("compact") {
+            *compact = true;
+        } else if o == crate::atom!("short") {
+            *fmt = 1;
         } else {
             match pair(o) {
-                Some((k, v)) if v.is_small() && (k == a("decimals") || k == a("scientific")) => {
+                Some((k, v)) if v.is_small() && (k == crate::atom!("decimals") || k == crate::atom!("scientific")) => {
                     // ERTS keeps the option in a C `int`.
-                    decimals = v.small_value() as i32;
-                    fmt = if k == a("decimals") { 2 } else { 3 };
+                    *decimals = v.small_value() as i32;
+                    *fmt = if k == crate::atom!("decimals") { 2 } else { 3 };
                 }
                 _ => return Err(Exc::badarg()),
             }
         }
-        cur = cur.tail();
-    }
-    if !cur.is_nil() {
+        Ok(())
+    })?;
+    if !end.is_nil() {
         return Err(Exc::badarg());
     }
     Ok(match fmt {
@@ -88,12 +73,12 @@ fn float_format(opts: Eterm) -> Result<FloatFormat, Exc> {
     })
 }
 
-fn float_text<'a>(x: &[Eterm], buffer: &'a mut [u8; float_fmt::FBUF]) -> Result<&'a [u8], Exc> {
+fn float_text<'a>(p: &mut Process, x: &[Eterm], buffer: &'a mut [u8; float_fmt::FBUF]) -> Result<&'a [u8], Exc> {
     if !x[0].is_float() {
         return Err(Exc::badarg());
     }
     let fmt = match x.get(1) {
-        Some(&o) => float_format(o)?,
+        Some(&o) => float_format(p, o)?,
         None => FloatFormat::Legacy,
     };
     float_fmt::format(x[0].float_value(), fmt, buffer).ok_or_else(Exc::badarg)
@@ -102,14 +87,14 @@ fn float_text<'a>(x: &[Eterm], buffer: &'a mut [u8; float_fmt::FBUF]) -> Result<
 /// `erlang:float_to_list/1,2`.
 pub fn float_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut buffer = [0; float_fmt::FBUF];
-    let bytes = float_text(x, &mut buffer)?;
+    let bytes = float_text(p, x, &mut buffer)?;
     Ok(heap::make_bytelist(p, bytes))
 }
 
 /// `erlang:float_to_binary/1,2`.
 pub fn float_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
     let mut buffer = [0; float_fmt::FBUF];
-    let bytes = float_text(x, &mut buffer)?;
+    let bytes = float_text(p, x, &mut buffer)?;
     Ok(heap::make_binary(p, bytes))
 }
 
@@ -865,6 +850,8 @@ enum Digest {
     Crc32(u32),
     Adler32(u32),
     Md5(crate::dist::md5::Context),
+    /// The same, to go on with later.
+    Md5Part(crate::dist::md5::Context),
 }
 
 impl Digest {
@@ -872,7 +859,7 @@ impl Digest {
         match self {
             Self::Crc32(value) => *value = crc32_update(*value, bytes),
             Self::Adler32(value) => *value = adler32_update(*value, bytes),
-            Self::Md5(ctx) => ctx.update(bytes),
+            Self::Md5(ctx) | Self::Md5Part(ctx) => ctx.update(bytes),
         }
     }
 
@@ -880,6 +867,7 @@ impl Digest {
         match self {
             Self::Crc32(value) | Self::Adler32(value) => Eterm::small(i64::from(value)),
             Self::Md5(ctx) => heap::make_binary(p, &ctx.finish()),
+            Self::Md5Part(ctx) => heap::make_binary(p, &ctx.encode()),
         }
     }
 }
@@ -1034,19 +1022,23 @@ pub fn md5_init(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 fn md5_context(arg: Eterm) -> Result<crate::dist::md5::Context, Exc> {
-    if !arg.is_binary() {
+    // One of another size is none, and not looked at.
+    if !arg.is_binary() || crate::binary::byte_size(arg) as usize != crate::dist::md5::Context::SIZE {
         return Err(Exc::badarg());
     }
-    let bytes = crate::binary::to_bytes(arg);
-    crate::dist::md5::Context::decode(&bytes).ok_or_else(Exc::badarg)
+    crate::dist::md5::Context::decode(&crate::binary::borrow_or_pack(arg)).ok_or_else(Exc::badarg)
 }
 
 pub fn md5_update(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut state = md5_context(x[0])?;
-    let bytes = iodata(x[1])?;
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    state.update(&bytes);
-    Ok(heap::make_binary(p, &state.encode()))
+    let mut context = md5_context(x[0])?;
+    // What takes no turn of its own is not walked through.
+    match crate::binary::as_bytes(x[1]) {
+        Some(bytes) if bytes.len() <= IODATA_BYTES_PER_RED => {
+            context.update(bytes);
+            Ok(heap::make_binary(p, &context.encode()))
+        }
+        _ => checksum(p, x[1], Digest::Md5Part(context)),
+    }
 }
 
 pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {

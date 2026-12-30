@@ -74,6 +74,7 @@ impl Int {
             return Some(Self::from_i64(v));
         }
         if t.is_bignum() {
+            crate::scope::pass_wide(t.payload().len());
             return Some(Int {
                 neg: t.subtag() == abi::HDR_BIGNUM_NEG,
                 mag: t.payload().to_vec(),

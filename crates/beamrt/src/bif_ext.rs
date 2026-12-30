@@ -1496,18 +1496,19 @@ struct SearchOpts {
     insert_at: Vec<usize>,
 }
 
-fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
-    let mut o = SearchOpts {
+/// The options `t`, all of which `takes` holds for, for a binary of `n` bytes; and how the list ends.
+fn search_opts(p: &mut Process, t: Eterm, n: usize, takes: impl Fn(Eterm) -> bool) -> Result<(SearchOpts, Eterm), Exc> {
+    let first = SearchOpts {
         global: false,
         trim: false,
         trim_all: false,
         scope: (0, n),
         insert_at: Vec::new(),
     };
-    let Some(t) = t else {
-        return Ok(o);
-    };
-    for opt in t.list_iter() {
+    crate::bif::fold_list(p, t, first, |o, opt| {
+        if !takes(opt) {
+            return Err(Exc::badarg());
+        }
         if opt == crate::atom!("global") {
             o.global = true;
         } else if opt == crate::atom!("trim") {
@@ -1533,8 +1534,8 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
         } else {
             return Err(Exc::badarg());
         }
-    }
-    Ok(o)
+        Ok(())
+    })
 }
 
 pub fn binary_part(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1585,17 +1586,19 @@ fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
 /// demand, so the "compiled" form only carries the validated source pattern.
 pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
     let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
-    let valid_pattern = |term| binary::exact_byte_len(term).is_some_and(|len| len != 0);
+    // Whole bytes, and at least one: what is no bitstring has no bits.
+    let valid_pattern = |term| {
+        let bits = binary::bit_size(term);
+        bits != 0 && bits.is_multiple_of(8)
+    };
     let n = if valid_pattern(src) {
         1
     } else {
-        let mut cur = src;
-        let mut count = 0;
-        while cur.is_cons() && valid_pattern(cur.head()) {
-            count += 1;
-            cur = cur.tail();
-        }
-        if count == 0 || !cur.is_nil() {
+        let (count, end) = crate::bif::fold_list(p, src, 0usize, |count, pattern| {
+            *count += 1;
+            if valid_pattern(pattern) { Ok(()) } else { Err(Exc::badarg()) }
+        })?;
+        if count == 0 || !end.is_nil() {
             return Err(Exc::badarg());
         }
         count

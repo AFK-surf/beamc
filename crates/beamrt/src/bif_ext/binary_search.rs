@@ -19,12 +19,12 @@ enum Kind {
 impl Kind {
     /// Whether the function has the option `opt`, one [`search_opts`] knows.
     fn takes(self, opt: Eterm) -> bool {
-        let insert = opt.is_tuple() && opt.tuple_elems().first() == Some(&crate::atom!("insert_replaced"));
-        let trim = opt == crate::atom!("trim") || opt == crate::atom!("trim_all");
+        let insert = || opt.is_tuple() && opt.tuple_elems().first() == Some(&crate::atom!("insert_replaced"));
+        let trim = || opt == crate::atom!("trim") || opt == crate::atom!("trim_all");
         match self {
-            Kind::Match | Kind::Matches => opt.is_tuple() && !insert,
-            Kind::Split => !insert,
-            Kind::Replace => !trim,
+            Kind::Match | Kind::Matches => opt.is_tuple() && !insert(),
+            Kind::Split => !insert(),
+            Kind::Replace => !trim(),
         }
     }
 }
@@ -310,18 +310,18 @@ struct Search {
 }
 
 impl Search {
-    fn new(args: &[Eterm], kind: Kind) -> Result<Self, Exc> {
+    fn new(p: &mut Process, args: &[Eterm], kind: Kind) -> Result<Self, Exc> {
         let hay = Bytes::new(args[0])?;
         let pending = compiled_pattern_source(args[1]).unwrap_or(args[1]);
-        let opts_arg = args.get(if kind == Kind::Replace { 3 } else { 2 }).copied();
-        if let Some(opts) = opts_arg {
-            // Only `replace` minds the tail of an improper list, as in OTP.
-            let list = if kind == Kind::Replace { opts.proper_list_len().is_some() } else { opts.is_list() };
-            if !list || !opts.list_iter().all(|opt| kind.takes(opt)) {
-                return Err(Exc::badarg());
-            }
+        let opts = args.get(if kind == Kind::Replace { 3 } else { 2 }).copied().unwrap_or(Eterm::NIL);
+        if !opts.is_list() {
+            return Err(Exc::badarg());
         }
-        let mut opts = search_opts(opts_arg, hay.len)?;
+        let (mut opts, end) = search_opts(p, opts, hay.len, |opt| kind.takes(opt))?;
+        // Only `replace` minds the tail of an improper list, as in OTP.
+        if kind == Kind::Replace && !end.is_nil() {
+            return Err(Exc::badarg());
+        }
         let output = match kind {
             Kind::Match => Output::Match,
             Kind::Matches => {
@@ -746,10 +746,11 @@ fn search(p: &mut Process, args: &[Eterm], kind: Kind) -> BifResult {
     let mut state = if let Some(state) = take_trap::<Search>(p, BIF_BINARY_SEARCH) {
         *state
     } else {
+        // One that goes on with its options has too many for this.
         if let Some(result) = short_search(p, args, kind) {
             return result;
         }
-        Search::new(args, kind)?
+        Search::new(p, args, kind)?
     };
     loop {
         let result = state.step(p)?;
@@ -793,7 +794,7 @@ mod tests {
     }
 
     fn slow_result(p: &mut Process, args: &[Eterm], kind: Kind) -> Eterm {
-        let mut state = Search::new(args, kind).unwrap();
+        let mut state = Search::new(p, args, kind).unwrap();
         loop {
             let result = state.step(p).unwrap();
             charge(p, 1);
@@ -835,7 +836,7 @@ mod tests {
                         let args = [hay, pattern, opts];
                         if !opts.list_iter().all(|opt| kind.takes(opt)) {
                             assert!(short_search(&mut p, &args, kind).is_none());
-                            assert!(Search::new(&args, kind).is_err());
+                            assert!(Search::new(&mut p, &args, kind).is_err());
                             continue;
                         }
                         p.ctx.reds_left = 100;

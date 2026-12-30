@@ -386,6 +386,7 @@ fn charlist_to_string(t: Eterm) -> Option<String> {
         s.push(char::from_u32(u32::try_from(c).ok()?)?);
         cur = cur.tail();
     }
+    crate::scope::pass_wide(s.len());
     if cur.is_nil() {
         Some(s)
     } else {
@@ -418,6 +419,141 @@ pub(crate) fn as_usize(t: Eterm) -> Result<usize, Exc> {
     t.as_small()
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(Exc::badarg)
+}
+
+/// The text of a float that is longer than [`SMALL_INT_TEXT`], or whose bytes do not lie as bytes,
+/// read a byte at a time.
+struct FloatScan {
+    /// How many bytes were read.
+    at: usize,
+    /// What is left of a list.
+    rest: Eterm,
+    /// The sign and the digits that count, up to [`FloatScan::DIGITS`] of them.
+    text: String,
+    digits: usize,
+    /// The power of ten that the digits are multiplied by, but for the exponent in the text.
+    scale: i64,
+    exponent: i64,
+    shrinks: bool,
+    /// Whether a digit that is not in `text` is none of `0`.
+    more: bool,
+    part: FloatPart,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FloatPart {
+    Begin,
+    Sign,
+    Whole,
+    Dot,
+    Fraction,
+    E,
+    ExponentSign,
+    Exponent,
+}
+
+impl FloatScan {
+    /// No two floats next to each other have a middle with more digits (767).
+    const DIGITS: usize = 800;
+    /// Far beyond what any number of digits makes up for.
+    const FAR: i64 = 1 << 56;
+
+    fn new(rest: Eterm) -> Self {
+        Self { at: 0, rest, text: String::new(), digits: 0, scale: 0, exponent: 0, shrinks: false, more: false, part: FloatPart::Begin }
+    }
+
+    /// Reads one more byte; `None` if no float goes on with it.
+    fn step(&mut self, byte: u8) -> Option<()> {
+        use FloatPart::*;
+        self.part = match (self.part, byte) {
+            (Begin, b'+') => Sign,
+            (Begin, b'-') => {
+                self.text.push('-');
+                Sign
+            }
+            (Begin | Sign | Whole, b'0'..=b'9') => Whole,
+            (Whole, b'.') => Dot,
+            (Dot | Fraction, b'0'..=b'9') => Fraction,
+            (Fraction, b'e' | b'E') => E,
+            (E, b'+') => ExponentSign,
+            (E, b'-') => {
+                self.shrinks = true;
+                ExponentSign
+            }
+            (E | ExponentSign | Exponent, b'0'..=b'9') => {
+                self.exponent = (10 * self.exponent + i64::from(byte - b'0')).min(Self::FAR);
+                Exponent
+            }
+            _ => return None,
+        };
+        if matches!(self.part, Whole | Fraction) && byte.is_ascii_digit() {
+            let kept = self.digits < Self::DIGITS;
+            if kept && (self.digits != 0 || byte != b'0') {
+                self.text.push(char::from(byte));
+                self.digits += 1;
+            }
+            self.more |= !kept && byte != b'0';
+            self.scale += i64::from(!kept) - i64::from(self.part == Fraction);
+        }
+        Some(())
+    }
+
+    fn finish(mut self) -> Option<f64> {
+        if !matches!(self.part, FloatPart::Fraction | FloatPart::Exponent) {
+            return None;
+        }
+        if self.digits == 0 {
+            self.text.push('0');
+        }
+        if self.more {
+            // More than nothing beyond the last digit is as good as any more.
+            self.text.push('1');
+            self.scale -= 1;
+        }
+        let exponent = if self.shrinks { -self.exponent } else { self.exponent };
+        let text = format!("{}e{}", self.text, self.scale + exponent);
+        text.parse::<f64>().ok().filter(|f| f.is_finite())
+    }
+}
+
+/// [`parse_float_text`] of all that `next` gives, in turns: `Ok(None)` is the end.
+fn parse_long_float(
+    p: &mut Process,
+    term: Eterm,
+    next: fn(&mut FloatScan) -> Result<Option<u8>, Exc>,
+) -> BifResult {
+    let mut scan = take_trap::<FloatScan>(p, BIF_FLOAT_PARSE).map_or_else(|| FloatScan::new(term), |scan| *scan);
+    let mut steps = 0;
+    while let Some(byte) = next(&mut scan)? {
+        scan.step(byte).ok_or_else(Exc::badarg)?;
+        scan.at += 1;
+        if budget_chunk(p, &mut steps) {
+            return Err(set_trap(p, BIF_FLOAT_PARSE, scan));
+        }
+    }
+    let f = scan.finish().ok_or_else(Exc::badarg)?;
+    Ok(heap::make_float(p, f))
+}
+
+fn next_of_list(scan: &mut FloatScan) -> Result<Option<u8>, Exc> {
+    if scan.rest.is_nil() {
+        return Ok(None);
+    }
+    let byte = list_byte(scan.rest).ok_or_else(Exc::badarg)?;
+    scan.rest = scan.rest.tail();
+    Ok(Some(byte))
+}
+
+fn next_of_binary(scan: &mut FloatScan) -> Result<Option<u8>, Exc> {
+    Ok(crate::binary::read_byte_at(scan.rest, scan.at))
+}
+
+/// The byte a list begins with.
+fn list_byte(list: Eterm) -> Option<u8> {
+    if !list.is_cons() {
+        return None;
+    }
+    u8::try_from(list.head().as_small()?).ok()
 }
 
 fn parse_float_text(s: &str) -> Option<f64> {
@@ -982,6 +1118,8 @@ pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
 pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
 const BIF_SPLICE_TUPLE: usize = 51;
+const BIF_FOLD_LIST: usize = 52;
+const BIF_FLOAT_PARSE: usize = 53;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -997,7 +1135,8 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
-    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE,
+    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE, BIF_FOLD_LIST,
+    BIF_FLOAT_PARSE,
 ];
 
 struct SuspendTrap {
@@ -1070,6 +1209,42 @@ pub(crate) fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
         return p.ctx.reds_left <= 0;
     }
     false
+}
+
+struct ListFold<S> {
+    rest: Eterm,
+    made: S,
+}
+
+/// Goes through `list` with `step`, giving up the turn whenever it is over: what `step` has made of
+/// `first`, and how the list ends. For a list there is no bound on, of options for one. The builtin
+/// begins anew after each turn, so it has to come here again without having done anything.
+#[inline]
+pub(crate) fn fold_list<S: std::any::Any + Send>(
+    p: &mut Process,
+    list: Eterm,
+    first: S,
+    step: impl Fn(&mut S, Eterm) -> Result<(), Exc>,
+) -> Result<(S, Eterm), Exc> {
+    let ListFold { mut rest, mut made } = if p.trap.is_none() {
+        ListFold { rest: list, made: first }
+    } else {
+        take_trap(p, BIF_FOLD_LIST).map_or(ListFold { rest: list, made: first }, |fold| *fold)
+    };
+    let mut left = ELEMS_PER_RED;
+    while rest.is_cons() {
+        step(&mut made, rest.head())?;
+        rest = rest.tail();
+        left -= 1;
+        if left == 0 {
+            charge(p, 1);
+            if p.ctx.reds_left <= 0 && rest.is_cons() {
+                return Err(set_trap(p, BIF_FOLD_LIST, ListFold { rest, made }));
+            }
+            left = ELEMS_PER_RED;
+        }
+    }
+    Ok((made, rest))
 }
 
 fn b_length(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1354,57 +1529,81 @@ fn b_atom_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
         .collect::<Result<Vec<u8>, Exc>>()?;
     Ok(heap::make_binary(p, &bytes))
 }
-fn to_atom(t: Eterm, existing: bool) -> BifResult {
-    to_atom_enc(t, existing, false)
-}
-fn to_atom_enc(t: Eterm, existing: bool, latin1: bool) -> BifResult {
-    let bytes;
-    let text;
-    let name = if t.is_binary() && latin1 {
-        // latin1: each byte is the character of that code point.
-        text = crate::binary::borrow_or_pack(t).iter().map(|&b| char::from(b)).collect::<String>();
-        &text
-    } else if t.is_binary() {
-        bytes = crate::binary::borrow_or_pack(t);
-        std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?
-    } else {
-        text = charlist_to_string(t).ok_or_else(Exc::badarg)?;
-        &text
-    };
-    if existing {
-        return atom::lookup_existing(name)
-            .map(Eterm::from_atom)
-            .ok_or_else(Exc::badarg);
+/// The characters of a charlist, of which an atom has no more than [`atom::MAX_ATOM_CHARS`]: beyond
+/// them nothing is looked at, and it is a `system_limit` whatever is there.
+fn atom_text(t: Eterm) -> Result<String, Exc> {
+    let mut s = String::with_capacity(SMALL_INT_TEXT);
+    let mut cur = t;
+    for _ in 0..atom::MAX_ATOM_CHARS {
+        if !cur.is_cons() {
+            break;
+        }
+        let c = cur.head().as_small().and_then(|c| char::from_u32(u32::try_from(c).ok()?));
+        s.push(c.ok_or_else(Exc::badarg)?);
+        cur = cur.tail();
     }
-    atom::try_intern(name)
-        .map(Eterm::from_atom)
-        .map_err(|_| Exc::system_limit())
+    if cur.is_cons() {
+        return Err(Exc::system_limit());
+    }
+    if cur.is_nil() { Ok(s) } else { Err(Exc::badarg()) }
+}
+/// The bytes of a binary, if there are no more than `most`; `badarg` for anything else, `long`
+/// for a longer one.
+#[inline]
+fn bytes_within(t: Eterm, most: usize, long: Exc) -> Result<std::borrow::Cow<'static, [u8]>, Exc> {
+    match crate::binary::as_bytes(t) {
+        Some(bytes) if bytes.len() <= most => Ok(bytes.into()),
+        _ => other_bytes_within(t, most, long),
+    }
+}
+#[cold]
+#[inline(never)]
+fn other_bytes_within(t: Eterm, most: usize, long: Exc) -> Result<std::borrow::Cow<'static, [u8]>, Exc> {
+    if !t.is_binary() {
+        Err(Exc::badarg())
+    } else if crate::binary::byte_size(t) as usize > most {
+        Err(long)
+    } else {
+        Ok(crate::binary::to_bytes(t).into())
+    }
+}
+/// What is wrong with a name that is no UTF-8 from byte `valid` on.
+fn atom_fault(bytes: &[u8], valid: usize) -> Exc {
+    let chars = String::from_utf8_lossy(&bytes[..valid]).chars().count();
+    if chars < atom::MAX_ATOM_CHARS { Exc::badarg() } else { Exc::system_limit() }
+}
+/// The atom called `name`. What cannot be an atom is none that exists: that is always `badarg`.
+#[inline]
+fn to_atom(name: Result<&str, Exc>, existing: bool) -> BifResult {
+    if existing {
+        return name.ok().and_then(atom::lookup_existing).map(Eterm::from_atom).ok_or_else(Exc::badarg);
+    }
+    atom::try_intern(name?).map(Eterm::from_atom).map_err(|_| Exc::system_limit())
+}
+/// The same of the text of a binary. One that is too long for an atom in any case is not looked at.
+fn atom_of_binary(t: Eterm, latin1: bool, existing: bool) -> BifResult {
+    let widest = if latin1 { 1 } else { char::MAX.len_utf8() };
+    let bytes = match bytes_within(t, widest * atom::MAX_ATOM_CHARS, Exc::system_limit()) {
+        Ok(bytes) => bytes,
+        Err(e) => return to_atom(Err(e), existing),
+    };
+    if latin1 {
+        // Each byte is the character of that code point.
+        return to_atom(Ok(&bytes.iter().map(|&b| char::from(b)).collect::<String>()), existing);
+    }
+    to_atom(std::str::from_utf8(&bytes).map_err(|e| atom_fault(&bytes, e.valid_up_to())), existing)
 }
 fn b_list_to_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    to_atom(a[0], false)
+    to_atom(atom_text(a[0]).as_deref().map_err(|&e| e), false)
 }
 fn b_list_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    to_atom(a[0], true)
+    to_atom(atom_text(a[0]).as_deref().map_err(|&e| e), true)
 }
 fn b_binary_to_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
-    let latin1 = latin1_arg(a)?;
-    if !a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    to_atom_enc(a[0], false, latin1)
+    atom_of_binary(a[0], latin1_arg(a)?, false)
 }
 fn b_binary_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
-    let latin1 = latin1_arg(a)?;
-    if !a[0].is_binary() {
-        return Err(Exc::badarg());
-    }
-    to_atom_enc(a[0], true, latin1)
+    atom_of_binary(a[0], latin1_arg(a)?, true)
 }
 fn radix_arg(a: &[Eterm]) -> Result<u32, Exc> {
     if a.len() < 2 {
@@ -1564,18 +1763,32 @@ fn parse_unaligned_binary_int(p: &mut Process, bin: Eterm, r: u32) -> BifResult 
     crate::bignum::parse_binary(p, bin, r)
 }
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
-    let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
+    let mut buf = [0; SMALL_INT_TEXT];
+    let (mut len, mut rest) = (0, a[0]);
+    while len < buf.len() && rest.is_cons() {
+        buf[len] = list_byte(rest).ok_or_else(Exc::badarg)?;
+        len += 1;
+        rest = rest.tail();
+    }
+    if rest.is_cons() {
+        return parse_long_float(p, a[0], next_of_list);
+    }
+    if !rest.is_nil() {
+        return Err(Exc::badarg());
+    }
+    short_float(p, &buf[..len])
+}
+#[inline]
+fn short_float(p: &mut Process, text: &[u8]) -> BifResult {
+    let f = std::str::from_utf8(text).ok().and_then(parse_float_text).ok_or_else(Exc::badarg)?;
     Ok(heap::make_float(p, f))
 }
 fn b_binary_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_binary() {
-        return Err(Exc::badarg());
+    match crate::binary::as_bytes(a[0]) {
+        Some(bytes) if bytes.len() <= SMALL_INT_TEXT => short_float(p, bytes),
+        _ if !a[0].is_binary() => Err(Exc::badarg()),
+        _ => parse_long_float(p, a[0], next_of_binary),
     }
-    let bytes = crate::binary::borrow_or_pack(a[0]);
-    let s = std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?;
-    let f = parse_float_text(s).ok_or_else(Exc::badarg)?;
-    Ok(heap::make_float(p, f))
 }
 // ---- binaries ----
 fn b_byte_size(_: &mut Process, a: &[Eterm]) -> BifResult {
@@ -2759,7 +2972,7 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let target = a[0];
-    let priority = optional_priority(a, 1)?;
+    let priority = optional_priority(p, a, 1)?;
     if !p.trap_exit
         && ((target.is_local_pid() && !scheduler::is_alive(target))
             || (target.is_local_port() && !crate::port::is_open(target)))
@@ -2773,17 +2986,13 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
 }
 
-fn optional_priority(args: &[Eterm], index: usize) -> Result<bool, Exc> {
-    let mut options = args.get(index).copied().unwrap_or(Eterm::NIL);
-    let mut priority = false;
-    while options.is_cons() {
-        if options.head() != crate::atom!("priority") {
-            return Err(Exc::badarg());
-        }
-        priority = true;
-        options = options.tail();
-    }
-    if options.is_nil() {
+fn optional_priority(p: &mut Process, args: &[Eterm], index: usize) -> Result<bool, Exc> {
+    let options = args.get(index).copied().unwrap_or(Eterm::NIL);
+    let (priority, end) = fold_list(p, options, false, |priority, option| {
+        *priority = option == crate::atom!("priority");
+        if *priority { Ok(()) } else { Err(Exc::badarg()) }
+    })?;
+    if end.is_nil() {
         Ok(priority)
     } else {
         Err(Exc::badarg())
@@ -2865,7 +3074,7 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     if !target.is_pid() && !target.is_local_port() && !target.is_ref() {
         return Err(Exc::badarg());
     }
-    let priority = optional_priority(args, 2)?;
+    let priority = optional_priority(p, args, 2)?;
     if !scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy) {
         return Err(Exc::badarg());
     }
@@ -5488,6 +5697,101 @@ mod tests {
                     (resolved.module, resolved.name, resolved.arity),
                     (module, name, arity)
                 );
+            }
+        }
+    }
+
+    /// The errors of OTP 29.1.2 for what is too long, malformed or both.
+    #[test]
+    fn what_is_wrong_with_an_atom_is_what_comes_first() {
+        let guard = crate::scheduler::TestProcGuard::register(990_904);
+        let p = unsafe { guard.cell.proc_mut() };
+        let (badarg, limit) = (Exc::badarg(), Exc::system_limit());
+        let a = |n: usize| vec![i64::from(b'a'); n];
+        let x = crate::atom!("true");
+        for (chars, tail, expected) in [
+            (a(255), Eterm::NIL, None),
+            (vec![0x1f600; 255], Eterm::NIL, None),
+            (a(256), Eterm::NIL, Some(limit)),
+            (a(254), x, Some(badarg)),
+            (a(255), x, Some(badarg)),
+            (a(256), x, Some(limit)),
+            ([a(254), vec![-1]].concat(), Eterm::NIL, Some(badarg)),
+            ([a(254), vec![0xd800], a(50)].concat(), Eterm::NIL, Some(badarg)),
+            ([a(255), vec![0xd800]].concat(), Eterm::NIL, Some(limit)),
+            ([a(255), vec![0x11_0000]].concat(), x, Some(limit)),
+        ] {
+            let cells: Vec<_> = chars.iter().map(|&c| Eterm::small(c)).collect();
+            let list = heap::make_list_with_tail(p, &cells, tail);
+            assert_eq!(b_list_to_atom(p, &[list]).err(), expected, "{} characters, then {tail:?}", chars.len());
+            if expected.is_some() {
+                assert_eq!(b_list_to_existing_atom(p, &[list]), Err(badarg));
+            }
+        }
+        let b = |n: usize| vec![b'a'; n];
+        let wide = |n: usize| "\u{4e2d}".repeat(n).into_bytes();
+        for (bytes, utf8, latin1) in [
+            (b(255), None, None),
+            (b(256), Some(limit), Some(limit)),
+            ([b(254), vec![255]].concat(), Some(badarg), None),
+            ([b(255), vec![255]].concat(), Some(limit), Some(limit)),
+            ([b(100), vec![255], b(800)].concat(), Some(badarg), Some(limit)),
+            ([vec![255], b(2000)].concat(), Some(limit), Some(limit)),
+            (wide(255), None, Some(limit)),
+            (wide(256), Some(limit), Some(limit)),
+            ([wide(255), vec![0xe4]].concat(), Some(limit), Some(limit)),
+        ] {
+            let binary = heap::make_binary(p, &bytes);
+            for (encoding, expected) in [("utf8", utf8), ("latin1", latin1)] {
+                let encoding = crate::atom::atom(encoding);
+                assert_eq!(b_binary_to_atom(p, &[binary, encoding]).err(), expected, "{} bytes, {encoding:?}", bytes.len());
+                if expected.is_some() {
+                    assert_eq!(b_binary_to_existing_atom(p, &[binary, encoding]), Err(badarg));
+                }
+            }
+        }
+    }
+
+    /// What is read in turns is the float that Rust reads at once, whatever the text is.
+    #[test]
+    fn a_long_float_is_the_one_a_short_text_would_be() {
+        let guard = crate::scheduler::TestProcGuard::register(990_905);
+        let p = unsafe { guard.cell.proc_mut() };
+        let mut texts: Vec<String> = [
+            "1.5", "+1.5", "-1.5", "-0.0", "0.0e9", "1.5E3", "1.5e+3", "1.5e-3", "1.5e", "1.5e+", "1.", ".5", "", "-", "1.e3", "1,5", "1e5",
+            "1.5.5", "1.5e3.0", " 1.5", "1.5 ", "--1.5", "inf", "1.5e400", "1.5e-400", "1.5e99999999999999999999999", "0.0e99999999999999999999999",
+            "9007199254740993.0", "1.7976931348623157e308", "1.7976931348623159e308", "5.0e-324", "2.4e-324", "123456789.987654321e-20",
+        ]
+        .map(String::from)
+        .into();
+        for n in [70, 799, 800, 801, 5000] {
+            let (zeros, ones) = ("0".repeat(n), "1".repeat(n));
+            texts.extend([
+                format!("{zeros}1.5"), format!("1.5{zeros}"), format!("1.5{zeros}x"), format!("0.{zeros}15e{n}"), format!("{ones}.5"),
+                format!("{ones}.5e-{n}"), format!("1.5e{zeros}2"), format!("1{zeros}.0e-{n}"), format!("-{ones}{zeros}.{ones}e-{}", 2 * n),
+                // Halfway between two floats, and a little more.
+                format!("9007199254740993.{zeros}"), format!("9007199254740993.{zeros}1"),
+            ]);
+        }
+        for text in texts {
+            let expected = parse_float_text(&text).map(f64::to_bits);
+            let bytes = heap::make_binary(p, text.as_bytes());
+            let list = heap::make_charlist(p, &text);
+            type Next = fn(&mut FloatScan) -> Result<Option<u8>, Exc>;
+            let ways: [(Eterm, Next); 2] = [(bytes, next_of_binary), (list, next_of_list)];
+            for (term, next) in ways {
+                let read = loop {
+                    p.ctx.reds_left = 7;
+                    match parse_long_float(p, term, next) {
+                        Err(e) if e.is_trap() => {}
+                        read => break read,
+                    }
+                };
+                assert_eq!(read.ok().map(|f| f.float_value().to_bits()), expected, "{text}");
+            }
+            p.ctx.reds_left = 4000;
+            for read in [b_binary_to_float(p, &[bytes]), b_list_to_float(p, &[list])] {
+                assert_eq!(read.map(|f| f.float_value().to_bits()), expected.ok_or_else(Exc::badarg), "{text}");
             }
         }
     }

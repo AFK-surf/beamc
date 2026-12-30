@@ -77,8 +77,11 @@ impl Context {
 
     /// OTP 29 stores 4 state words, 2 length words and a 64-byte buffer in a binary.
     /// The host representation is little-endian on all three beamc targets.
-    pub fn encode(&self) -> [u8; 96] {
-        let mut bytes = [0; 96];
+    /// Bytes of [`Context::encode`].
+    pub const SIZE: usize = 96;
+
+    pub fn encode(&self) -> [u8; Self::SIZE] {
+        let mut bytes = [0; Self::SIZE];
         for (field, word) in bytes[..16]
             .as_chunks_mut::<4>()
             .0
@@ -94,7 +97,7 @@ impl Context {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let bytes: &[u8; 96] = bytes.try_into().ok()?;
+        let bytes: &[u8; Self::SIZE] = bytes.try_into().ok()?;
         let mut state = Self::new();
         for (word, field) in state.words.iter_mut().zip(bytes[..16].as_chunks::<4>().0) {
             *word = u32::from_le_bytes(*field);
