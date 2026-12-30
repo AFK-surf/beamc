@@ -506,15 +506,6 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let r = rest_of(t, args[a as usize]);
             t.tuple(alloc::vec![l, r])
         }
-        Ret::Search(a) => {
-            let no = t.atom(crate::abi::ATOM_FALSE);
-            let e = t.in_list(args[a as usize]);
-            if e == NONE {
-                return no;
-            }
-            let found = t.tuple(alloc::vec![ANY, e]);
-            t.join(found, no)
-        }
         Ret::Repeat => t.list(args[1]),
         Ret::Zip => {
             let (a, b) = (t.in_list(args[0]), t.in_list(args[1]));
@@ -667,7 +658,7 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty
             args[0] = t.any_list_of(pair);
             only_cells(t, &mut args, k, 0);
         }
-        Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) if k == 0 => {
+        Ret::Some(a) | Ret::Partition(a) if k == 0 => {
             args[a as usize] = t.any_list_of(e);
         }
         Ret::All(a) if k <= 1 => {
@@ -743,7 +734,7 @@ fn sets(t: &mut Types, r: &Row, k: u32, args: &[Ty]) -> (Ty, Ty) {
             let e = t.in_list(args[0]);
             pair_of(t, e)
         }
-        Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) | Ret::All(a) => (t.in_list(args[a as usize]), NONE),
+        Ret::Some(a) | Ret::Partition(a) | Ret::All(a) => (t.in_list(args[a as usize]), NONE),
         Ret::Subtract => (t.in_list(args[0]), NONE),
         Ret::Repeat => (args[1], NONE),
         Ret::Zip => (t.in_list(args[0]), t.in_list(args[1])),

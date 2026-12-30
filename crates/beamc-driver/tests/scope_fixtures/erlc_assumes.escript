@@ -15,7 +15,7 @@ main([File]) ->
 
 lines(M, F, A) ->
     Known = if A > 4 -> [any]; true -> [any | known()] end,
-    [io_lib:format("~s:~s(~s) -> ~s~n", [M, F, lists:join(", ", [text(X) || X <- As]), text(R)]) ||
+    [io_lib:format("~s:~s/~w(~s) -> ~s~n", [M, F, A, lists:join(", ", [text(X) || X <- As]), text(R)]) ||
         As <- all(A, Known), R <- [returns(M, F, As)], R =/= any, R =/= none,
         lists:all(fun(K) -> lists:nth(K, As) =:= any orelse returns(M, F, forget(K, As)) =/= R end, lists:seq(1, A))].
 

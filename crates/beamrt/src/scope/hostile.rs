@@ -6,7 +6,7 @@
 
 use super::promises::{self, Promise};
 use super::runner::tests::{body, owner, started, MB};
-use super::current;
+use super::{current, ScopeRef};
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
 use crate::process::Proc;
@@ -192,15 +192,15 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
     }
 }
 
-/// The pids in `answer` that are neither the scope's own nor `parent`.
-fn not_given(answer: Eterm, parent: Eterm) -> Vec<Eterm> {
+/// The pids in `answer` that are neither `scope`'s own nor `parent`.
+fn not_given(scope: ScopeRef, answer: Eterm, parent: Eterm) -> Vec<Eterm> {
     let (mut found, mut stack, mut looked) = (Vec::new(), vec![answer], 0);
     while let Some(term) = stack.pop() {
         looked += 1;
         if looked > 100_000 {
             break;
         }
-        if term.is_local_pid() && term != parent && current().is_foreign(term.pid_id()) {
+        if term.is_local_pid() && term != parent && scope.is_foreign(term.pid_id()) {
             found.push(term);
         } else if !term.is_immed() {
             heap::for_each_child(term, |child| stack.push(child));
@@ -263,6 +263,9 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
     }
     let known = h.process().roots.len();
     assert!(known <= POOL);
+    // Not `current()`: a call may give up its turn and go on on another thread, and a function that
+    // does so may keep the address of what was the thread's own.
+    let scope = h.process().scope;
     let entry = calls.entry;
     let arity = entry.arity as usize;
     let mut promise = Promise::of(entry.module, entry.name, entry.arity);
@@ -318,7 +321,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             calls.answered.fetch_add(1, Ordering::Relaxed);
             // What ends early for want of room answers anything: nobody is left to read it.
             let broken = promise.as_mut().zip(given.as_ref()).and_then(|(promise, given)| promise.broken(given, *term));
-            if let Some(broken) = broken.filter(|_| !current().is_ending()) {
+            if let Some(broken) = broken.filter(|_| !scope.is_ending()) {
                 let last = calls.last.lock().unwrap();
                 calls.wrong.lock().unwrap().push(format!("{} (call {n}, of {last:?}) {broken}", calls.name));
             }
@@ -332,8 +335,8 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             Err(e) if e.class <= beamc_core::abi::EXC_EXIT => e.reason,
             Err(_) => Eterm::NIL,
         };
-        if !current().is_ending() {
-            for pid in not_given(term, parent) {
+        if !scope.is_ending() {
+            for pid in not_given(scope, term, parent) {
                 calls.wrong.lock().unwrap().push(format!("{} (call {n}) tells of {pid}", calls.name));
             }
         }
@@ -633,12 +636,13 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
             h.bump_reds(4000);
             h.yield_now();
         }
-        (allocated(), current().account().used())
+        (allocated(), h.process().scope.account().used())
     };
     let (taken, charged) = settle(h);
-    let limit = current().limit() as i64;
+    let scope = h.process().scope;
+    let limit = scope.limit() as i64;
     let mut calls = 0;
-    while calls < CALLS as i64 && current().account().used() < limit / 2 {
+    while calls < CALLS as i64 && scope.account().used() < limit / 2 {
         let mut args: Vec<_> = args.iter().map(|&at| h.root(at)).collect();
         // The same number twice is often the same thing.
         if let Some(first) = args.first_mut().filter(|first| first.is_small()) {
@@ -798,7 +802,7 @@ fn what_a_table_takes_is_charged() {
                     h.bump_reds(4000);
                     h.yield_now();
                 }
-                (allocated(), current().account().other())
+                (allocated(), h.process().scope.account().other())
             };
             let (taken, charged) = settle(h);
             for _ in 0..times {
