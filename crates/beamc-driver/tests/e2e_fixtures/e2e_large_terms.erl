@@ -1,7 +1,7 @@
 %% Comparisons of large terms, and maps with large keys, as compiled code does them itself: in a guard, for
 %% a value, in a pattern, in a map expression. What the caller has besides is there after each.
 -module(e2e_large_terms).
--export([main/0, calls/0, made/1, maps_with/1, short/1]).
+-export([main/0, calls/0, up_to/3, maps_with/1, short/1]).
 
 main() ->
     show([{Large, Terms, Name, Call} || {Large, Terms} <- terms(), {Name, Call} <- calls()], 1).

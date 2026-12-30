@@ -20,7 +20,7 @@ ticks() -> ets:lookup_element(ticks, n, 2).
 %% All that is needed is made before, and the call begins with a turn of its own: with one scheduler others only run
 %% before it returns if it gives that up.
 turns(Call) ->
-    [A, B | _] = e2e_large_terms:made(400000),
+    [A, B] = [e2e_large_terms:up_to(400000, [last], 1) || _ <- [a, b]],
     Maps = e2e_large_terms:maps_with(A),
     erlang:yield(),
     Before = ticks(),
