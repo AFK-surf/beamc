@@ -3442,7 +3442,12 @@ pub fn spawn_rust_ex(
 fn copy_args(p: &mut Process, args: &[Eterm]) {
     for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
         p.live_x = i;
-        let need = heap::size_of_term(*a);
+        let Some(need) = heap::copy_words(*a) else {
+            // A refused copy is not an immediate or a literal.
+            let t = heap::stub(*a, p);
+            p.set_x(i, t);
+            continue;
+        };
         if p.heap_free() < need {
             crate::gc::collect(p, need, false);
             if p.pending_exit.is_some() {
@@ -3450,7 +3455,7 @@ fn copy_args(p: &mut Process, args: &[Eterm]) {
                 return;
             }
         }
-        let t = heap::copy_term(*a, p);
+        let t = heap::copy_sized_arg(*a, p, need);
         p.set_x(i, t);
     }
     p.live_x = abi::CTX_X_REG_COUNT;

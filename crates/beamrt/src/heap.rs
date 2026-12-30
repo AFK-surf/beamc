@@ -3947,6 +3947,7 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
     t: Eterm,
     a: &mut A,
     lits: &LiteralSnapshot,
+    words: impl FnOnce() -> usize,
 ) -> Eterm {
     if !t.is_cons() && !t.is_boxed() {
         return t;
@@ -3962,7 +3963,16 @@ fn copy_term_with_lits<A: TermAlloc + ?Sized>(
         debug_assert_eq!(cursor, unsafe { base.add(words) });
         return Eterm(copied);
     }
-    copy_sized_term_with(t, a, size_term_from(t, 0, lits), lits)
+    copy_sized_term_with(t, a, words(), lits)
+}
+
+/// The child's heap was sized by `copy_words`. Keep the flat copy path,
+/// but never walk a compound argument a second time to size it.
+pub(crate) fn copy_sized_arg(t: Eterm, a: &mut impl TermAlloc, words: usize) -> Eterm {
+    if words == 0 {
+        return t;
+    }
+    copy_term_with_lits(t, a, &LiteralSnapshot::capture(), || words)
 }
 
 /// Deep-copies `t` into `a`. The allocator must hand out one contiguous region for the
@@ -3973,7 +3983,7 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
         return t;
     }
     let lits = LiteralSnapshot::capture();
-    copy_term_with_lits(t, a, &lits)
+    copy_term_with_lits(t, a, &lits, || size_term_from(t, 0, &lits))
 }
 
 /// Copies a slice/iterator of terms into a newly constructed proper list in `a` under a single
@@ -3989,7 +3999,7 @@ pub(crate) fn copy_term_list<A: TermAlloc + ?Sized>(
     let lits = LiteralSnapshot::capture();
     let mut list = Eterm::NIL;
     for t in terms.rev() {
-        let copied = copy_term_with_lits(t, a, &lits);
+        let copied = copy_term_with_lits(t, a, &lits, || size_term_from(t, 0, &lits));
         list = make_cons(a, copied, list);
     }
     list
