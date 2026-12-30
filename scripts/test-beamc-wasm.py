@@ -111,6 +111,9 @@ E2E_CASES = [
     e2e("e2e_wide_tuples_are_copied_in_turns_from_any_call", "e2e_wide_tuples",
         invocations=(Invocation(expected=E2E / "e2e_wide_tuples.expected"),),
         modes=("normal", "stack", "min-budget", "cps")),
+    # The fixture builds tens of thousands of binaries and checks delivery and cancellation.
+    e2e("cooperative_copy_publishes_to_the_current_name_and_preserves_spawn_replies",
+        "cooperative_copy", ("cooperative_copy.erl",), modes=("normal", "cps")),
     e2e("e2e_ets_arguments_answer_as_otp", "e2e_ets_arguments",
         invocations=(Invocation(expected=E2E / "e2e_ets_arguments.expected"),)),
     e2e("e2e_process_bifs_answer_as_otp", "e2e_process_bifs",
@@ -832,6 +835,18 @@ def main():
     totals = Counter()
     with TemporaryDirectory(prefix="beamc-wasm-corpus-") as temp:
         scratch = Path(temp)
+        for index, case in enumerate(cases):
+            if not any(path.suffix == ".erl" for path in case.beams):
+                continue
+            compiled = scratch / f"fixture-{index}"
+            compiled.mkdir()
+            beams = []
+            for path in case.beams:
+                if path.suffix == ".erl":
+                    checked([args.erlc, "+deterministic", "-o", compiled, path])
+                    path = compiled / path.with_suffix(".beam").name
+                beams.append(path)
+            cases[index] = replace(case, beams=tuple(beams))
         abi = generate_abi(scratch, target_dir / args.profile)
         if deep:
             cases.append(deep_fixture(scratch, args.erlc))

@@ -110,6 +110,9 @@ pub const Y_DIRTY: u64 = 4;
 pub const Y_DIRTY_DONE: u64 = 5;
 pub const Y_HIBERNATE: u64 = 6;
 
+pub(crate) const WORK_LITERAL_SWEEP: u8 = 1;
+pub(crate) const WORK_COPY_CLEANUP: u8 = 1 << 1;
+
 // asm-visible extension offsets.
 pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
 pub const OFF_YIELD_REASON: usize = offset_of!(Process, yield_reason);
@@ -307,6 +310,10 @@ pub const YOUNG_GROW_GCS_PER_SLICE: u32 = 2;
 
 /// Generational per-process heap.
 pub struct ProcHeap {
+    /// A prepared spawn argument already fits in the private heap. Regular
+    /// call safepoints leave it in place until the child's first collection.
+    /// Cooperative GC will make this special case unnecessary.
+    pub(crate) bootstrap_fragment: bool,
     pub young: Block,
     /// Address below which young objects have survived one GC (promoted on the next minor).
     pub high_water: usize,
@@ -392,10 +399,21 @@ impl ProcHeap {
         self.frag_chunks += added_chunks;
     }
 
+    /// Installs a fresh process's unshared argument fragment and its already measured
+    /// binary footprint. The MSO vector moves without traversing its entries.
+    pub(crate) fn install_spawn_fragment(&mut self, mut frag: HeapFrag, binaries: usize) {
+        debug_assert!(self.overflow.is_empty() && self.mso.is_empty());
+        self.bin_vheap_words = binaries;
+        self.mso = frag.take_spawn_mso();
+        self.bootstrap_fragment = true;
+        self.overflow.absorb(frag);
+    }
+
     pub fn new(min_heap: usize) -> Self {
         let young = Block::new(min_heap);
         let hw = young.start() as usize;
         ProcHeap {
+            bootstrap_fragment: false,
             young,
             high_water: hw,
             old: None,
@@ -727,6 +745,11 @@ impl Process {
         if crate::scope::current().is_ending() {
             self.drop_trap();
         }
+        self.take_exit_trap(id)
+    }
+
+    /// Takes an owned continuation for cleanup even after its scope starts ending.
+    pub(crate) fn take_exit_trap<T: 'static>(&mut self, id: usize) -> Option<Box<T>> {
         let trap = self.trap.take()?;
         if trap.bif != id {
             // The slot is empty after `take`: forgetting the `None` it held drops nothing.
@@ -785,6 +808,7 @@ pub struct Process {
     /// into a trapping/blocking BIF, so resume does not re-parse mutated `x_regs` as `apply`.
     /// Any yield that rewrites `entry` (such as `Y_HIBERNATE`) must leave this `None`.
     pub(crate) apply_resume: Option<(Eterm, Eterm, u64)>,
+    pub(crate) copy_cleanup: Vec<crate::heap::FragmentCleanup>,
     pub id: u64,
     /// Where the process runs: all it can name is looked up from here.
     pub(crate) scope: crate::scope::ScopeRef,
@@ -856,7 +880,7 @@ pub struct Process {
     pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
     pub(crate) long_message_queue: Option<u64>,
     pub(crate) literal_borrower: bool,
-    pub(crate) literal_sweep_requested: bool,
+    pub(crate) pending_work: u8,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
@@ -1041,6 +1065,7 @@ impl Process {
             #[cfg(not(target_arch = "wasm32"))]
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
             apply_resume: None,
+            copy_cleanup: Vec::new(),
             id,
             scope,
             heap,
@@ -1094,7 +1119,7 @@ impl Process {
             seq_trace: None,
             long_message_queue: None,
             literal_borrower: false,
-            literal_sweep_requested: false,
+            pending_work: 0,
             #[cfg(not(target_os = "wasi"))]
             inet_cache: [(0, None), (0, None)],
         }

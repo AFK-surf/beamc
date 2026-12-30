@@ -14,6 +14,11 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::{spawn_boot, step};
 
+mod copy;
+pub(crate) use copy::{charge_copy, charge_short_copy, copy_budget, resume_send, send_compiled, send_with_options, CopyProgress, SendOptions};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use copy::send_fresh;
+
 use crate::account::{self, allocations::make_lock};
 use crate::asm_ctx::{self, BLOCK};
 #[cfg(not(target_arch = "wasm32"))]
@@ -579,7 +584,9 @@ pub(crate) fn wake_literal_readers(scope: ScopeRef, generation: u64, caller: Opt
         }
     }
     if let Some(p) = caller {
-        p.literal_sweep_requested |= p.shared().literal_generation.load(Ordering::Acquire) < generation;
+        if p.shared().literal_generation.load(Ordering::Acquire) < generation {
+            p.pending_work |= WORK_LITERAL_SWEEP;
+        }
     }
 }
 
@@ -2455,8 +2462,17 @@ impl Scheduler {
         cell.sh.home.store(self.id, Ordering::Relaxed);
         let p = unsafe { cell.proc_mut() };
         fetch_signals(p);
-        if p.literal_sweep_requested && p.pending_exit.is_none() {
-            crate::gc::sweep_at_suspend(p);
+        if p.pending_work != 0 && p.pending_exit.is_none() {
+            if p.pending_work & WORK_COPY_CLEANUP != 0 && !p.scope.is_ending() {
+                let mut work = EXIT_WORK_PER_SLICE;
+                if !p.drain_copy_cleanup(&mut work) {
+                    requeue(pr);
+                    return None;
+                }
+            }
+            if p.pending_work & WORK_LITERAL_SWEEP != 0 {
+                crate::gc::sweep_at_suspend(p);
+            }
         }
         if p.pending_exit.is_some() && !p.ends_by_itself() {
             let r = p.pending_exit.take().expect("pending exit");
@@ -2632,7 +2648,7 @@ impl Scheduler {
             || busy_poll
             || p.gc_wanted()
             || p.pending_exit.is_some()
-            || p.literal_sweep_requested
+            || p.pending_work != 0
             || !p.suspended_by.is_empty()
             || !p.system_tasks.is_empty()
             || !cell.sh.inbound.is_empty()
@@ -2721,8 +2737,14 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             // `receive` has taken the signals, the request for a sweep among them: with an empty queue nothing
             // would bring the process back to `prepare_slice`, and what it borrowed would stay for as long as it waits.
             // (Inside a trap, a dirty call or a NIF nothing can be swept: the flag stays, for when it next runs.)
-            if p.literal_sweep_requested && p.pending_exit.is_none() {
-                crate::gc::sweep_at_suspend(p);
+            if p.pending_work != 0 && p.pending_exit.is_none() {
+                if p.pending_work & WORK_COPY_CLEANUP != 0 {
+                    requeue(pr);
+                    return;
+                }
+                if p.pending_work & WORK_LITERAL_SWEEP != 0 {
+                    crate::gc::sweep_at_suspend(p);
+                }
             }
             // Nor would anything bring it back for a system task that `receive` took, or that came while a call was
             // suspended which has returned since: whoever asked for it would wait for the answer for ever.
@@ -2757,7 +2779,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
         Y_HIBERNATE => {
             reset_hibernating_process(p);
             run_system_tasks(p);
-            let runnable = !p.mbox.is_empty() || p.pending_exit.is_some();
+            let runnable = !p.mbox.is_empty()
+                || p.pending_exit.is_some() || p.pending_work & WORK_COPY_CLEANUP != 0;
             park_process(pr, runnable, None);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -3277,6 +3300,18 @@ pub(crate) fn make_process_on(
     parent: Option<&mut Process>,
     stack: asm_ctx::Stack,
 ) -> (ProcRef, Option<Eterm>) {
+    make_process_on_with(entry, opts, parent, stack, |_| {})
+}
+
+/// The initializer runs while the process cell is still private. Linking,
+/// monitoring, registration and enqueue must observe only prepared arguments.
+fn make_process_on_with(
+    entry: Entry,
+    opts: &SpawnOpts,
+    parent: Option<&mut Process>,
+    stack: asm_ctx::Stack,
+    prepare: impl FnOnce(&mut Process),
+) -> (ProcRef, Option<Eterm>) {
     let rt = runtime();
     let scope = scope::current();
     let id = scope.new_pid();
@@ -3338,6 +3373,7 @@ pub(crate) fn make_process_on(
     if let Some(max_heap_raw) = opts.max_heap_raw {
         p.max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
     }
+    prepare(p);
     crate::trace::procs::inherit(parent.as_deref().map(|parent| parent.shared()), &cell.sh);
     let mut mon = None;
     if let Some(parent) = parent {
@@ -3470,7 +3506,7 @@ pub fn spawn_compiled(
     parent: Option<&mut Process>,
 ) -> Spawned {
     let stack = asm_ctx::alloc_stack(opts.stack_reserve);
-    start_compiled(entry, args, opts, parent, stack, |_, _| {})
+    start_compiled(entry, args, opts, parent, stack, |child| copy_args(child, args))
 }
 
 /// The stack of a process a spawn from Erlang code makes: `None` when its address-space
@@ -3478,7 +3514,7 @@ pub fn spawn_compiled(
 /// limit: it raises `system_limit` and the instance runs on, as OTP's at its process limit
 /// (`erl_create_process`), which logs `Too many processes` to the caller's group leader. A
 /// spawn the runtime makes itself still ends the instance there (`asm_ctx::alloc_stack`).
-fn spawn_stack(opts: &SpawnOpts, caller: Option<&mut Process>) -> Option<asm_ctx::Stack> {
+pub(crate) fn spawn_stack(opts: &SpawnOpts, caller: Option<&mut Process>) -> Option<asm_ctx::Stack> {
     let stack = asm_ctx::try_alloc_stack(opts.stack_reserve);
     if stack.is_none() {
         if let Some(caller) = caller {
@@ -3488,36 +3524,22 @@ fn spawn_stack(opts: &SpawnOpts, caller: Option<&mut Process>) -> Option<asm_ctx
     stack
 }
 
-/// [`spawn_compiled`] for a spawn from Erlang code: `None` (the caller raises `system_limit`)
-/// at the process limit ([`spawn_stack`]).
-pub(crate) fn try_spawn_compiled(
-    entry: usize,
-    args: &[Eterm],
-    opts: SpawnOpts,
-    mut parent: Option<&mut Process>,
-) -> Option<Spawned> {
-    let stack = spawn_stack(&opts, parent.as_deref_mut())?;
-    Some(start_compiled(entry, args, opts, parent, stack, |_, _| {}))
-}
-
 fn start_compiled(
     entry: usize,
     args: &[Eterm],
     opts: SpawnOpts,
-    mut parent: Option<&mut Process>,
+    parent: Option<&mut Process>,
     stack: asm_ctx::Stack,
-    before_enqueue: impl FnOnce(Option<&mut Process>, &Spawned),
+    initialize: impl FnOnce(&mut Process),
 ) -> Spawned {
-    let (cell, monitor) =
-        make_process_on(Entry::Compiled(entry), &opts, parent.as_deref_mut(), stack);
-    copy_args(unsafe { cell.proc_mut() }, args);
+    let parent_pid = parent.as_deref().map_or(Eterm::UNDEFINED, Process::pid);
+    let parent_sh = parent.as_deref().map(Process::shared);
+    let (cell, monitor) = make_process_on_with(Entry::Compiled(entry), &opts, parent, stack, initialize);
     let spawned = Spawned {
         pid: cell.pid(),
         monitor,
     };
-    let parent_sh = parent.as_deref().map(|parent| parent.shared());
     if crate::trace::procs::spawn_traced(parent_sh, &cell.sh) {
-        let parent_pid = parent.as_deref().map_or(Eterm::UNDEFINED, |parent| parent.pid());
         let child = unsafe { cell.proc_mut() };
         crate::trace::procs::spawned(parent_sh, parent_pid, &cell.sh, spawned.pid, child.initial_call, args);
         if opts.link {
@@ -3527,9 +3549,24 @@ fn start_compiled(
             crate::trace::procs::procs(&cell.sh, spawned.pid, "getting_linked", parent_pid);
         }
     }
-    before_enqueue(parent, &spawned);
     enqueue(cell);
     spawned
+}
+
+pub(crate) fn spawn_short(
+    entry: usize,
+    target: Option<(Eterm, usize)>,
+    opts: SpawnOpts,
+    p: &mut Process,
+) -> Option<Spawned> {
+    let stack = spawn_stack(&opts, Some(p))?;
+    let arg = target.map(|(term, _)| term);
+    let child = start_compiled(entry, arg.as_slice(), opts, Some(p), stack, |child| {
+        if let Some((term, words)) = target {
+            install_short_spawn_arg(child, term, words);
+        }
+    });
+    Some(child)
 }
 
 /// Starts compiled code for a spawn request of a process of another node
@@ -3558,51 +3595,139 @@ pub(crate) fn spawn_compiled_remote(
     Some(pid)
 }
 
-pub(crate) fn spawn_compiled_request(
-    entry: usize,
-    arg: Eterm,
-    opts: SpawnOpts,
-    caller: &mut Process,
-    reply_tag: Option<Eterm>,
-    error_tag: Option<Eterm>,
-) -> Eterm {
-    let Some(stack) = spawn_stack(&opts, Some(&mut *caller)) else {
-        // OTP: the request's reference, and `{Tag, Ref, error, system_limit}` if errors are
-        // replied to (`erl_create_process` failing a `spawn_request`).
-        let reference = heap::make_ref(caller, new_ref_id(), 0);
-        if let Some(tag) = error_tag {
-            send_spawn_reply(caller, tag, reference, Err(crate::atom!("system_limit")));
-        }
-        return reference;
-    };
-    let mut reference = Eterm::NIL;
-    start_compiled(entry, &[arg], opts, Some(caller), stack, |caller, spawned| {
-        let caller = caller.expect("a spawn request always has a caller");
-        reference = spawned
-            .monitor
-            .unwrap_or_else(|| heap::make_ref(caller, new_ref_id(), 0));
-        if let Some(tag) = reply_tag {
-            send_spawn_reply(caller, tag, reference, Ok(spawned.pid));
-        }
-    });
-    reference
+/// Argument preparation done by the caller. A short argument still uses
+/// the old direct copy. Large private fragments transfer in constant time.
+pub(crate) enum SpawnArgument {
+    Direct(Eterm, usize),
+    Owned(OwnedTerm, usize),
 }
 
-pub(crate) fn send_spawn_reply(
-    caller: &Process,
-    tag: Eterm,
-    reference: Eterm,
-    result: Result<Eterm, Eterm>,
-) {
+impl SpawnArgument {
+    pub(crate) fn term(&self) -> Eterm {
+        match self {
+            Self::Direct(term, _) => *term,
+            Self::Owned(term, _) => term.term,
+        }
+    }
+
+    pub(crate) fn take_fragment(self) -> Option<HeapFrag> {
+        match self {
+            Self::Owned(term, _) => Some(term.frag),
+            Self::Direct(..) => None,
+        }
+    }
+}
+
+#[inline]
+fn install_short_spawn_arg(child: &mut Process, term: Eterm, words: usize) {
+    child.live_x = 0;
+    if child.heap_free() < words {
+        crate::gc::collect(child, words, false);
+        if child.pending_exit.is_some() {
+            return;
+        }
+    }
+    let term = heap::copy_sized_arg(term, child, words);
+    child.set_x(0, term);
+    child.live_x = abi::CTX_X_REG_COUNT;
+}
+
+fn install_spawn_arg(child: &mut Process, arg: SpawnArgument) -> Option<HeapFrag> {
+    match arg {
+        SpawnArgument::Direct(term, words) => install_short_spawn_arg(child, term, words),
+        SpawnArgument::Owned(term, binaries) => {
+            child.live_x = 0;
+            let words = term.frag.used_words();
+            // Match the initial space check of copy_args before installing a
+            // large argument. The first collection itself belongs to the child.
+            if child.heap_free() < words && child.max_heap.size() != 0
+                && !child.max_heap.allow_collection(child, crate::process::next_heap_size(words.max(child.heap.min_heap)))
+            {
+                return Some(term.frag);
+            }
+            child.set_x(0, term.term);
+            child.heap.install_spawn_fragment(term.frag, binaries);
+            child.live_x = abi::CTX_X_REG_COUNT;
+        }
+    }
+    None
+}
+
+pub(crate) struct PreparedSpawn {
+    pub(crate) stack: asm_ctx::Stack,
+    pub(crate) arg: Option<SpawnArgument>,
+    /// The parent and child trace events, respectively.
+    pub(crate) traces: [Option<OwnedTerm>; 2],
+    pub(crate) reply: Option<OwnedTerm>,
+}
+
+pub(crate) fn publish_spawn(
+    entry: usize,
+    opts: SpawnOpts,
+    p: &mut Process,
+    prepared: PreparedSpawn,
+    request: bool,
+) -> Spawned {
+    let PreparedSpawn { stack, arg, traces, reply } = prepared;
+    let short = matches!(arg, Some(SpawnArgument::Direct(..)) | None);
+    let target = arg.as_ref().map(SpawnArgument::term);
+    let mut rejected = None;
+    let (cell, monitor) = make_process_on_with(
+        Entry::Compiled(entry), &opts, Some(p), stack, |child| {
+            if let Some(arg) = arg {
+                rejected = install_spawn_arg(child, arg);
+            }
+        },
+    );
+    if let Some(rejected) = rejected {
+        p.discard_copy(rejected);
+    }
+    let pid = cell.pid();
+    let parent_pid = p.pid();
+    let mut traces = traces;
+    if crate::trace::procs::spawn_traced(Some(p.shared()), &cell.sh) {
+        if short {
+            let args = target.as_slice();
+            let child = unsafe { cell.proc_mut() };
+            crate::trace::procs::spawned(Some(p.shared()), parent_pid, &cell.sh, pid, child.initial_call, args);
+        } else {
+            crate::trace::procs::spawned_copied(p, &cell.sh, pid, &mut traces);
+        }
+        if opts.link {
+            crate::trace::procs::procs(p.shared(), parent_pid, "link", pid);
+            crate::trace::procs::procs(&cell.sh, pid, "getting_linked", parent_pid);
+        }
+    }
+    for trace in traces.into_iter().flatten() {
+        p.discard_copy(trace.frag);
+    }
+    let monitor = if request {
+        let reference = monitor.unwrap_or_else(|| heap::make_ref(p, new_ref_id(), 0));
+        if let Some(tag) = reply {
+            send_spawn_reply_copied(p, tag, reference, Ok(pid));
+        }
+        Some(reference)
+    } else {
+        monitor
+    };
+    enqueue(cell);
+    Spawned { pid, monitor }
+}
+
+/// Wraps a prepared tag without traversing it. The child is enqueued only after this reply.
+pub(crate) fn send_spawn_reply_copied(p: &mut Process, tag: OwnedTerm, reference: Eterm, result: Result<Eterm, Eterm>) {
     let (status, value) = match result {
         Ok(pid) => (Eterm::OK, pid),
         Err(reason) => (Eterm::ERROR, reason),
     };
-    send_external(caller.pid(), |heap| {
-        let tag = heap::copy_term(tag, heap);
-        let reference = heap::copy_term(reference, heap);
-        heap::make_tuple(heap, &[tag, reference, status, value])
+    let mut reply = OwnedTerm::build(|frag| {
+        let reference = heap::copy_term(reference, frag);
+        heap::make_tuple(frag, &[tag.term, reference, status, value])
     });
+    reply.frag.absorb(tag.frag);
+    if let Err(Signal::Msg(reply)) = deliver_to_pid(p.scope, p.id, Signal::Msg(reply), false) {
+        p.discard_copy(reply.frag);
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -4229,18 +4354,14 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::SystemTask(task) => p.system_tasks.push(task),
-        Signal::LiteralSweep => p.literal_sweep_requested = true,
+        Signal::LiteralSweep => p.pending_work |= WORK_LITERAL_SWEEP,
         Signal::RequestComplete => {}
         // The process has ended for whoever sent a signal after the one that ends it, though it may still
         // look at the messages it has: no message, and no change that the message would have told of.
-        Signal::Msg(_)
-        | Signal::InlineMsg(_)
-        | Signal::MsgBatch { .. }
-        | Signal::AliasMsg { .. }
-        | Signal::PrioMsg { .. }
-        | Signal::Foreign { .. }
-        | Signal::MonitorDown { .. }
-        | Signal::Exit { .. }
+        Signal::Msg(msg) | Signal::AliasMsg { msg, .. } | Signal::PrioMsg { msg, .. }
+        | Signal::Foreign { msg, .. } if p.pending_exit.is_some() => p.discard_copy(msg.frag),
+        Signal::MsgBatch { frag, .. } if p.pending_exit.is_some() => p.discard_copy(frag),
+        Signal::InlineMsg(_) | Signal::MonitorDown { .. } | Signal::Exit { .. }
             if p.pending_exit.is_some() => {}
         Signal::Msg(mut m) => {
             if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
@@ -4286,6 +4407,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
                 p.enqueue_msg(msg, false);
                 alias_replied(p, alias);
+            } else {
+                p.discard_copy(msg.frag);
             }
         }
         Signal::PrioMsg { alias, mut msg } => {
@@ -4297,6 +4420,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
                 p.enqueue_msg(msg, alias_priority);
                 alias_replied(p, alias);
+            } else {
+                p.discard_copy(msg.frag);
             }
         }
         Signal::Foreign { alias: None, msg, .. } => p.enqueue_foreign(msg, false),
@@ -4304,6 +4429,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias.get()) {
                 p.enqueue_foreign(msg, priority && alias_priority);
                 alias_replied(p, alias.get());
+            } else {
+                p.discard_copy(msg.frag);
             }
         }
         Signal::Exit { from, reason, kind } => handle_exit(p, from, reason, kind),
@@ -5082,6 +5209,8 @@ const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
 pub(crate) struct ExitState {
     pub(crate) reason: OwnedTerm,
     table: Option<crate::ets::TableDrain>,
+    send_copy: Option<Box<copy::SendCopy>>,
+    spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
     #[cfg(not(target_os = "wasi"))]
     cancel_monitor: usize,
@@ -5154,11 +5283,15 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         crate::stdio::service_exited(me, reason.term);
     }
     crate::ets::forget_super_user(me.0);
-    let table = crate::bif::take_trap::<crate::bif_ext::EtsDrain>(p, crate::bif::BIF_ETS_DRAIN)
+    let send_copy = p.take_exit_trap(crate::bif::BIF_SEND_COPY);
+    let spawn_copy = p.take_exit_trap(crate::bif::BIF_SPAWN_COPY);
+    let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
         .map(|drain| drain.store);
     p.exit_state = Some(Box::new(ExitState {
         reason,
         table,
+        send_copy,
+        spawn_copy,
         ets_done: false,
         #[cfg(not(target_os = "wasi"))]
         cancel_monitor: 0,
@@ -5198,6 +5331,21 @@ fn charge_returned(budget: &mut usize, bytes: usize) {
 
 impl ExitState {
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
+        if let Some(copy) = &mut self.send_copy {
+            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.send_copy = None;
+        }
+        if let Some(copy) = &mut self.spawn_copy {
+            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.spawn_copy = None;
+        }
+        if !p.drain_copy_cleanup(budget) {
+            return false;
+        }
         let me = p.pid();
         let reason = self.reason.term;
         // Cancel pending driver operations before watchers can receive DOWN.
@@ -5274,8 +5422,18 @@ impl ExitState {
                 crate::process_request::release_suspension(me, target);
             } else if let Some(task) = p.system_tasks.pop() {
                 task.run(None);
+            } else if !p.copy_cleanup.is_empty() {
+                if !p.drain_copy_cleanup(budget) {
+                    return false;
+                }
+                continue;
             } else if let Some(signals) = &mut self.signals {
-                if signals.step(|signal| answer_dead_signal(p.id, signal, Some(reason))) {
+                if signals.step(|signal| match signal {
+                    Signal::Msg(msg) | Signal::AliasMsg { msg, .. } | Signal::PrioMsg { msg, .. }
+                    | Signal::Foreign { msg, .. } => p.discard_copy(msg.frag),
+                    Signal::MsgBatch { frag, .. } => p.discard_copy(frag),
+                    signal => answer_dead_signal(p.id, signal, Some(reason)),
+                }) {
                     self.signals = None;
                 }
             } else if !shared.inbound.is_empty() {
@@ -5286,7 +5444,7 @@ impl ExitState {
             } else if self.cleanup_step(p, budget) {
                 return true;
             }
-            *budget -= 1;
+            *budget = budget.saturating_sub(1);
         }
         false
     }
@@ -6125,12 +6283,12 @@ mod tests {
                 sp.add(2).write(0);
             }
             assert_eq!(recv_wait_body(p, -1), BLOCK);
-            assert!(p.literal_sweep_requested && pr.sh.inbound.is_empty());
+            assert!(p.pending_work & WORK_LITERAL_SWEEP != 0 && pr.sh.inbound.is_empty());
             after_switch_out(pr.clone(), false, 0);
 
             assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
             let p = unsafe { pr.proc_mut() };
-            assert!(!p.literal_sweep_requested, "own {own}: what it borrowed stays while it waits");
+            assert!(p.pending_work & WORK_LITERAL_SWEEP == 0, "own {own}: what it borrowed stays while it waits");
             assert!(pr.sh.literal_generation.load(Ordering::Acquire) > before);
             let kept = Eterm(unsafe { sp.read() });
             assert!(kept != borrowed && kept.tuple_elems() == [Eterm::small(7), Eterm::small(8)]);
@@ -6571,29 +6729,13 @@ mod tests {
             |proc| {
                 let p = proc.process();
                 asm_ctx::REFUSE_STACKS.with(|refuse| refuse.set(true));
-                extern "C" fn quit(_: *mut ProcessCtx) -> u64 {
-                    Eterm::NORMAL.0
-                }
-                let entry = quit as *const () as usize;
-                let mfa = heap::make_tuple(
-                    p,
-                    &[crate::atom!("erlang"), crate::atom!("self"), Eterm::NIL],
-                );
-                assert!(try_spawn_compiled(entry, &[mfa], SpawnOpts::default(), Some(p)).is_none());
                 let spawn = crate::bif::lookup(crate::atom!("erlang"), crate::atom!("spawn"), 3)
                     .expect("erlang:spawn/3");
                 let args = [crate::atom!("erlang"), crate::atom!("self"), Eterm::NIL];
                 let refused = crate::bif::call(p, spawn, &args);
                 assert_eq!(refused, Err(crate::bif::Exc::system_limit()));
                 let tag = crate::atom!("spawn_reply");
-                let reference = spawn_compiled_request(
-                    entry,
-                    mfa,
-                    SpawnOpts::default(),
-                    p,
-                    Some(tag),
-                    Some(tag),
-                );
+                let reference = crate::exports::erlang_spawn_request(p, &[args[0], args[1], args[2], Eterm::NIL]).unwrap();
                 assert!(reference.is_ref());
                 // Cleared before `receive`, which may switch this process out.
                 asm_ctx::REFUSE_STACKS.with(|refuse| refuse.set(false));
@@ -6608,8 +6750,7 @@ mod tests {
                 assert!(crate::term::eq_exact(reply[1], reference));
                 assert_eq!(reply[2], Eterm::ERROR);
                 assert_eq!(reply[3], crate::atom!("system_limit"));
-                assert!(try_spawn_compiled(entry, &[mfa], SpawnOpts::default(), Some(proc.process()))
-                    .is_some());
+                assert!(crate::bif::call(proc.process(), spawn, &args).unwrap().is_local_pid());
             },
             SpawnOpts::default(),
         );
@@ -8031,7 +8172,7 @@ mod tests {
             save_calls: p.call_history.as_ref().map(|h| h.size),
             suspended_by: p.suspended_by.iter().map(|o| o.pid_id()).collect(),
             system_tasks: p.system_tasks.len(),
-            literal_sweep: p.literal_sweep_requested,
+            literal_sweep: p.pending_work & WORK_LITERAL_SWEEP != 0,
             links,
             monitors,
             late_downs: p.late_downs.len(),
@@ -8777,6 +8918,8 @@ mod tests {
         {
             let p = unsafe { dead.cell.proc_mut() };
             fetch_signals(p);
+            let mut budget = EXIT_WORK_PER_SLICE;
+            assert!(p.drain_copy_cleanup(&mut budget));
             assert!(p.mbox.peek().is_none());
         }
         assert_eq!(
@@ -8830,9 +8973,9 @@ mod tests {
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
 
         // 7. Literal sweep requested.
-        p.literal_sweep_requested = true;
+        p.pending_work |= WORK_LITERAL_SWEEP;
         assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
-        p.literal_sweep_requested = false;
+        p.pending_work &= !WORK_LITERAL_SWEEP;
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
 
         // 8. Suspended.

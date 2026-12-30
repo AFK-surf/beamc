@@ -1214,6 +1214,8 @@ pub(crate) const BIF_LEADING_ZEROS: usize = 65;
 pub(crate) const BIF_INFO_ITEMS: usize = 69;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
+pub(crate) const BIF_SEND_COPY: usize = 72;
+pub(crate) const BIF_SPAWN_COPY: usize = 73;
 pub(crate) const BIF_MAP_LINKS: usize = 76;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
@@ -1235,7 +1237,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
-    BIF_IS_7BIT, BIF_MAP_LINKS,
+    BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_MAP_LINKS,
 ];
 
 struct SuspendTrap {
@@ -3533,19 +3535,25 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &pids))
 }
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let options = a.get(2).copied().unwrap_or(Eterm::NIL);
-    let [prio, nosuspend, noconnect] = option_flags(
-        p,
-        options,
-        [crate::atom!("priority"), crate::atom!("nosuspend"), crate::atom!("noconnect")],
-    )?;
-    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend, !noconnect)
-        .map_err(|_| Exc::badarg())?;
-    Ok(match (a.len(), sent) {
-        (3, scheduler::Sent::Yes) => Eterm::OK,
-        (3, scheduler::Sent::Busy) => crate::atom!("nosuspend"),
-        (3, scheduler::Sent::NoConnect) => crate::atom!("noconnect"),
-        _ => a[1],
+    if let [dest, msg] = *a {
+        scheduler::send_compiled(p, dest, msg)?;
+        return Ok(msg);
+    }
+    let sent = if let Some(sent) = scheduler::resume_send(p, a[0], a[1]) {
+        sent?
+    } else {
+        let [priority, nosuspend, noconnect] = option_flags(
+            p,
+            a[2],
+            [crate::atom!("priority"), crate::atom!("nosuspend"), crate::atom!("noconnect")],
+        )?;
+        let options = scheduler::SendOptions { priority, nosuspend, connect: !noconnect };
+        scheduler::send_with_options(p, a[0], a[1], options)?
+    };
+    Ok(match sent {
+        scheduler::Sent::Yes => Eterm::OK,
+        scheduler::Sent::Busy => crate::atom!("nosuspend"),
+        scheduler::Sent::NoConnect => crate::atom!("noconnect"),
     })
 }
 /// What the options of `erlang:alias/1` say: of `reply` and `explicit_unalias`, the last one holds.

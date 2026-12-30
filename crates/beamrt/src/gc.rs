@@ -1300,6 +1300,7 @@ fn sweep_old_mso(
 
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
+    p.heap.bootstrap_fragment = false;
     if crate::trace::system::gc_enabled() {
         crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0, false));
         return;
@@ -1342,7 +1343,7 @@ pub(crate) fn collect_wanted_at_call(p: &mut Process, live_x: usize) {
 pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
     // state the collector does not scan: the resolver is being re-entered to finish it.
-    if !mapped_stack(p) {
+    if p.heap.bootstrap_fragment || !mapped_stack(p) {
         return false;
     }
     let saved = p.live_x;
@@ -1492,7 +1493,7 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
     if !p.literal_borrower
         || p.shared().literal_generation.load(Ordering::Acquire) >= p.scope.terms.generation()
     {
-        p.literal_sweep_requested = false;
+        p.pending_work &= !crate::process::WORK_LITERAL_SWEEP;
         return;
     }
     collect_at_suspend(p, true);
@@ -2054,7 +2055,7 @@ fn collect_inner(
     if let Some(retired) = c.retired {
         let generation = retired.sweep.generation;
         p.shared().literal_generation.store(generation, Ordering::Release);
-        p.literal_sweep_requested = false;
+        p.pending_work &= !crate::process::WORK_LITERAL_SWEEP;
         p.scope.terms.request_reap();
     }
 

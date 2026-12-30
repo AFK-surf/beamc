@@ -779,6 +779,56 @@ mod allocation_tests {
     }
 
     #[test]
+    fn cooperative_copy_refusal_and_capacity_settle_the_account() {
+        use crate::heap::{self, HeapFrag};
+        use crate::heap::copy::{CopyStep, TermCopy};
+
+        let mut source = HeapFrag::new();
+        let item = heap::make_tuple(&mut source, &[Eterm::TRUE; 8192]);
+        let root = heap::make_list(&mut source, &[item; 32]);
+        let words = heap::copy_words(root).unwrap();
+        let mut unfolded = root;
+        for _ in 0..16 {
+            unfolded = heap::make_tuple(&mut source, &[unfolded, unfolded]);
+        }
+
+        for (term, fill, refuse) in [(root, false, false), (root, true, true), (unfolded, false, true)] {
+            let scope = Scope::limited(0, 3 << 20);
+            let _in = enter(ScopeRef::new(&scope));
+            let (initial_bytes, initial_blocks, _) = scope.account().live_allocations();
+            let filler = fill.then(|| heap::Block::new((2 << 20) / size_of::<u64>()));
+            let mut cursor = unsafe { TermCopy::new(term, false) };
+            let measured = loop {
+                let step = cursor.count(&mut 4_000);
+                if step != CopyStep::Pending {
+                    break step;
+                }
+            };
+            if term == unfolded {
+                assert_eq!(measured, CopyStep::Refused);
+            } else {
+                assert_eq!(measured, CopyStep::Ready);
+                assert_eq!(cursor.words(), words);
+                let output = loop {
+                    let step = cursor.step(&mut 4_000);
+                    if step != CopyStep::Pending {
+                        break step;
+                    }
+                };
+                assert_eq!(output, if refuse { CopyStep::Refused } else { CopyStep::Ready });
+            }
+            while !cursor.abort_step(&mut 17, 64) {}
+            drop(cursor);
+            drop(filler);
+            let (bytes, blocks, _) = scope.account().live_allocations();
+            assert_eq!((bytes, blocks), (initial_bytes, initial_blocks));
+            assert!(scope.close());
+            scope.dissolve();
+            assert_eq!(scope.account().used(), 0);
+        }
+    }
+
+    #[test]
     fn repeated_allocations_and_reallocations_settle_in_their_scope() {
         let scope = Scope::limited(0, 8 << 20);
         let _in = enter(ScopeRef::new(&scope));

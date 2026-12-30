@@ -19,7 +19,7 @@ const OWN: &[Control] = &[
     ("late_downs", |p, _| p.late_downs.push((1, false)), |p| p.late_downs.clear()),
     ("aliases", |p, _| p.aliases.push((1, false)), |p| p.aliases.clear()),
     ("suspensions", |p, other| p.suspensions.push((other, 1)), |p| p.suspensions.clear()),
-    ("system_tasks", |p, _| p.literal_sweep_requested = true, |p| p.literal_sweep_requested = false),
+    ("system_tasks", |p, _| p.pending_work |= crate::process::WORK_LITERAL_SWEEP, |p| p.pending_work &= !crate::process::WORK_LITERAL_SWEEP),
     ("flags", |p, _| p.trap_exit = true, |p| p.trap_exit = false),
     ("exit", |p, _| p.exit_reason = Some(OwnedTerm::immediate(Eterm::NIL)), |p| p.exit_reason = None),
     ("name", |p, _| p.name = Some(Eterm::OK), |p| p.name = None),

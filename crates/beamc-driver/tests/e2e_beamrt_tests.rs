@@ -4994,3 +4994,23 @@ fn e2e_int_bitwise_unbox_spec_and_edge_cases() {
         "unexpected bitwise e2e output: {out_lines:?}"
     );
 }
+
+#[test]
+fn cooperative_copy_publishes_to_the_current_name_and_preserves_spawn_replies() {
+    let Some(bin) = common::otp29::bin() else { return };
+    let dir = TempDir::new("cooperative-copy-erlang");
+    let compiled = Command::new(bin.join("erlc"))
+        .args(["+debug_info", "-o"])
+        .arg(dir.path())
+        .arg(e2e_fixture("cooperative_copy.erl"))
+        .output().unwrap();
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let exe = build_exe(
+        "cooperative-copy",
+        &[dir.join("cooperative_copy.beam")],
+        "cooperative_copy",
+        true,
+    );
+    let output = run_exe(exe.path(), &[("BEAMRT_SCHEDULERS", "1")]);
+    assert_eq!(output.trim(), "cooperative_copy_ok");
+}
