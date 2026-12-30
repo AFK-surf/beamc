@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -525,9 +525,30 @@ bif_direct_rows19() ->
     PU = erts_internal:perf_counter_unit(),
     {bif_direct_rows19, MS, MF, MC, ML, ML2, ML10, ME, MP, BP2, FB1, FB2, FL2, BF1, LF1, TU, PU}.
 
+bif_direct_rows20() ->
+    IB1 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000))) end),
+    IB2 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000), 7)) end),
+    AB2 = erlang:atom_to_binary(id(ok), id(utf8)),
+    EU1 = binary:encode_unsigned(id(258)),
+    EU2 = binary:encode_unsigned(id(258), id(little)),
+    DU1 = binary:decode_unsigned(id(<<1, 2>>)),
+    DU2 = binary:decode_unsigned(id(<<2, 1>>), id(little)),
+    RBS = binary:referenced_byte_size(id(<<"abcd">>)),
+    B7 = unicode:bin_is_7bit(id(<<"abc">>)),
+    BA2 = erlang:binary_to_atom(id(<<"ok">>), id(utf8)),
+    BEA = erlang:binary_to_existing_atom(id(<<"ok">>), id(utf8)),
+    LEA = erlang:list_to_existing_atom(id("ok")),
+    ST0 = is_integer(erlang:system_time()),
+    ST1 = is_integer(erlang:system_time(id(second))),
+    OST = is_integer(os:system_time()),
+    TS0 = is_tuple(erlang:timestamp()),
+    {bif_direct_rows20, IB1, IB2, AB2, EU1, EU2, DU1, DU2, RBS, B7, BA2, BEA, LEA, ST0, ST1, OST, TS0}.
+
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
 integer_to_list_tail(I, B) -> integer_to_list(I, B).
+integer_to_binary_tail(I) -> erlang:integer_to_binary(I).
+integer_to_binary_tail(I, B) -> erlang:integer_to_binary(I, B).
 keys_tail(M) -> maps:keys(M).
 from_list_tail(L) -> maps:from_list(L).
 keysearch_tail(K, N, L) -> lists:keysearch(K, N, L).

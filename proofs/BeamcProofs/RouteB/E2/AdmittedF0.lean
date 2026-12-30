@@ -32,16 +32,53 @@ theorem str_cmp_zero {s t : String} {a b : Slice U8} (ha : a.val = beamc_core.ut
 def Row (e : BeamcCore.MachVerify.mach_verify.linear.table.Admitted) (t : String × String × Nat) : Prop :=
   e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧ e.arity.val = t.2.2
 
+private theorem f0Builtins_length : f0Builtins.length = 170 := by decide +kernel
+
+private theorem admitted_count_val :
+    mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
+  rw [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins_length]
+  rfl
+
+private def checkRow :
+    List BeamcCore.MachVerify.mach_verify.linear.table.Admitted → List (String × String × Nat) → Bool
+  | [], [] => true
+  | e :: es, t :: ts =>
+    decide (e.module.val = beamc_core.utf8Bytes t.1) &&
+    decide (e.function.val = beamc_core.utf8Bytes t.2.1) &&
+    decide (e.arity.val = t.2.2) &&
+    checkRow es ts
+  | _, _ => false
+
+private theorem checkRow_forall2 :
+    ∀ {es ts}, checkRow es ts = true → List.Forall₂ Row es ts
+  | [], [], _ => .nil
+  | e :: es, t :: ts, h => by
+    simp only [checkRow, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact .cons ⟨h.1.1.1, h.1.1.2, h.1.2⟩ (checkRow_forall2 h.2)
+  | [], _ :: _, h => by simp [checkRow] at h
+  | _ :: _, [], h => by simp [checkRow] at h
+
+private theorem admitted_forall2 :
+    List.Forall₂ Row mach_verify.linear.table.ADMITTED.val f0Builtins :=
+  checkRow_forall2 (by rw [mach_verify.linear.table.ADMITTED]; decide +kernel)
+
+private theorem forall₂_getElem? {α β} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    (h : List.Forall₂ R l₁ l₂) (k : Nat) (hk : k < l₂.length) :
+    ∃ a b, l₁[k]? = some a ∧ l₂[k]? = some b ∧ R a b := by
+  induction h generalizing k with
+  | nil => simp at hk
+  | cons hab htl ih =>
+    cases k with
+    | zero => exact ⟨_, _, rfl, rfl, hab⟩
+    | succ k' => exact ih k' (by simpa using hk)
+
 /-- **The extracted `ADMITTED` is `f0Builtins`, row for row.** -/
 theorem admitted_index {i : Usize} (hi : i.val < f0Builtins.length) :
     ∃ e, Array.index_usize mach_verify.linear.table.ADMITTED i = ok e ∧
       ∃ t, f0Builtins[i.val]? = some t ∧ Row e t := by
-  simp only [Array.index_usize, Array.getElem?_Usize_eq, mach_verify.linear.table.ADMITTED, Array.make_val]
-  generalize i.val = k at hi ⊢
-  simp only [f0Builtins, List.length_cons, List.length_nil] at hi
-  interval_cases k <;>
-    exact ⟨_, rfl, _, rfl, by
-      refine ⟨?_, ?_, rfl⟩ <;> first | rfl | decide +kernel⟩
+  obtain ⟨e, t, he, ht, hrow⟩ := forall₂_getElem? admitted_forall2 i.val hi
+  refine ⟨e, ?_, t, ht, hrow⟩
+  simp [Array.index_usize, Array.getElem?_Usize_eq, he]
 
 /-- A row that answers `true` is the name asked. -/
 theorem admitted_row_true {e : BeamcCore.MachVerify.mach_verify.linear.table.Admitted} {t : String × String × Nat}
@@ -84,8 +121,8 @@ theorem f0_builtin_row {s1 s3 : Str} {n : Usize} (h : mach_verify.linear.table.f
   split at hb
   · simp at hb
   · rename_i hi
-    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
-      simp [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins]
+    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length :=
+      admitted_count_val
     have lt : i.val < f0Builtins.length := by
       rw [← hc]
       exact Nat.lt_of_not_le fun c => hi (by

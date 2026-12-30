@@ -82,7 +82,16 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "float_to_binary", 1), ("erlang", "float_to_binary", 2),
     ("erlang", "float_to_list", 2),
     ("erlang", "binary_to_float", 1), ("erlang", "list_to_float", 1),
-    ("erts_internal", "time_unit", 0), ("erts_internal", "perf_counter_unit", 0)]
+    ("erts_internal", "time_unit", 0), ("erts_internal", "perf_counter_unit", 0),
+    ("erlang", "integer_to_binary", 1), ("erlang", "integer_to_binary", 2),
+    ("erlang", "atom_to_binary", 2),
+    ("binary", "encode_unsigned", 1), ("binary", "encode_unsigned", 2),
+    ("binary", "decode_unsigned", 1), ("binary", "decode_unsigned", 2),
+    ("binary", "referenced_byte_size", 1), ("unicode", "bin_is_7bit", 1),
+    ("erlang", "binary_to_atom", 2), ("erlang", "binary_to_existing_atom", 2),
+    ("erlang", "list_to_existing_atom", 1),
+    ("erlang", "system_time", 0), ("erlang", "system_time", 1),
+    ("os", "system_time", 0), ("erlang", "timestamp", 0)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis :=

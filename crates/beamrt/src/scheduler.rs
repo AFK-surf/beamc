@@ -8022,6 +8022,12 @@ mod tests {
             _ => same_answer(a, b),
         }
     }
+    fn same_clock_tuple(a: &crate::bif::BifResult, b: &crate::bif::BifResult) -> bool {
+        match (a, b) {
+            (Ok(x), Ok(y)) => x.is_tuple() && y.is_tuple(),
+            _ => same_answer(a, b),
+        }
+    }
 
     /// `fetch_local_differential` with the comparison of the two answers given.
     fn fetch_local_differential_by(
@@ -8179,6 +8185,19 @@ mod tests {
                 ("float_to_binary" | "binary_to_float" | "list_to_float", 1) => vec![Eterm::OK],
                 ("float_to_binary" | "float_to_list", 2) => vec![Eterm::OK, Eterm::NIL],
                 ("time_unit" | "perf_counter_unit", 0) => vec![],
+                ("integer_to_binary", 1) => vec![Eterm::small(42)],
+                ("integer_to_binary", 2) => vec![Eterm::small(255), Eterm::small(16)],
+                ("atom_to_binary", 2) => vec![Eterm::OK, crate::atom::atom("utf8")],
+                ("encode_unsigned", 1) => vec![Eterm::small(258)],
+                ("encode_unsigned", 2) => vec![Eterm::small(258), crate::atom::atom("little")],
+                ("decode_unsigned", 1) => vec![Eterm::OK],
+                ("decode_unsigned", 2) => vec![Eterm::OK, crate::atom::atom("little")],
+                ("referenced_byte_size", 1) => vec![Eterm::OK],
+                ("bin_is_7bit", 1) => vec![Eterm::OK],
+                ("binary_to_atom" | "binary_to_existing_atom", 2) => vec![Eterm::OK, crate::atom::atom("utf8")],
+                ("list_to_existing_atom", 1) => vec![Eterm::NIL],
+                ("system_time", 0) => vec![],
+                ("timestamp", 0) => vec![],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
@@ -8188,8 +8207,10 @@ mod tests {
             for trap_exit in [true, false] {
                 let same = if ["alias", "make_ref", "new"].contains(&row.function) {
                     same_fresh_ref
-                } else if (row.function, row.arity) == ("monotonic_time", 0) {
+                } else if matches!((row.function, row.arity), ("monotonic_time", 0) | ("system_time", 0) | ("system_time", 1)) {
                     same_clock_int
+                } else if (row.function, row.arity) == ("timestamp", 0) {
+                    same_clock_tuple
                 } else {
                     same_answer
                 };
