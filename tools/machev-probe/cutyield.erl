@@ -1,7 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through what they are given, under --cut-switch:
 %% `++`/2, `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2,
 %% list_to_binary/1, iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1, float_to_list/2, float_to_binary/2,
-%% ets:new/2, alias/1, error/3 (which raises, to the same function) and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 options, or
+%% ets:new/2, alias/1, error/3 (which raises, to the same function) and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 options (of error/3 2,048), or
 %% a text of 8,192; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
 %% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
 %% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
@@ -50,8 +50,7 @@ aliases2(M) -> L = app(M, M), run(alias, L, late).
 infos(X) -> L = pair(X), infos1(X, L).
 infos1(X, L) -> M = maps:from_list(L), infos(X, M).
 infos(X, M) -> L = byte({error_info, M}), infos2(X, L).
-infos2(X, L) -> M = x4096(L), infos3(X, M).
-infos3(X, M) -> L = app(M, M), run(error, X, L).
+infos2(X, L) -> M = x2048(L), run(error, X, M).
 digits() -> L = byte($7), digits(L).
 digits(L) -> M = x4096(L), digits2(M).
 digits2(M) -> L = app(M, M), text([$1, $. | L]).
