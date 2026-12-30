@@ -4,7 +4,7 @@
 //! function returns, its memory runs out, its owner ends, or it is told to.
 
 use super::border::{self, Request, REASON_BYTES};
-use super::cross::Packed;
+use super::cross::{Packed, Refused};
 use super::{enter, Scope, ScopeRef, REG_SHARDS};
 use crate::bif::Exc;
 use crate::heap::{self, OwnedTerm};
@@ -353,13 +353,18 @@ impl Runner {
         used.max(took) as i64
     }
 
-    /// The scope's outcome, once there is one.
-    fn outcome(&mut self) -> Option<Outcome> {
+    /// The outcome of a scope that is ended from outside: by its owner, or for its memory.
+    fn cut_short(&self) -> Option<Outcome> {
         if self.scope.island().is_stopping() {
             return Some(Outcome::Stopped);
         }
-        if self.scope.account().is_over() {
-            return Some(Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded"))));
+        self.scope.account().is_over().then(out_of_memory)
+    }
+
+    /// The scope's outcome, once there is one.
+    fn outcome(&mut self) -> Option<Outcome> {
+        if let Some(outcome) = self.cut_short() {
+            return Some(outcome);
         }
         if self.entry.as_ref()?.sh.state.load(Ordering::Relaxed) != ST_EXITED {
             return None;
@@ -370,8 +375,11 @@ impl Runner {
         let reason = p.exit_state.as_ref().map_or(Eterm::NORMAL, |state| state.reason.term);
         let returned = reason == Eterm::NORMAL && p.ret_val != abi::TERM_THE_NON_VALUE;
         if returned {
-            if let Some(outcome) = report(crate::atom!("returned"), Eterm(p.ret_val), None) {
-                return Some(outcome);
+            match report(crate::atom!("returned"), Eterm(p.ret_val), None) {
+                // The scope pays for the copy that leaves it.
+                Ok(outcome) if !self.scope.account().is_over() => return Some(outcome),
+                Ok(_) | Err(Refused::Memory) => return Some(self.cut_short().unwrap_or_else(out_of_memory)),
+                Err(Refused::Term) => {}
             }
             // What the function returned cannot leave the scope: it is shown in the reason.
             let shown = OwnedTerm::build(|f| {
@@ -404,13 +412,17 @@ impl Runner {
     }
 }
 
-/// `{Tag, Term}` for the owner, made in the root scope; `None` if `term` cannot leave its scope,
-/// or not as a report of `limit` bytes.
-fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Option<Outcome> {
-    let packed = Packed::new(term, limit).ok()?;
+fn out_of_memory() -> Outcome {
+    Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded")))
+}
+
+/// `{Tag, Term}` for the owner, made in the root scope; or why `term` cannot leave its scope, or
+/// not as a report of `limit` bytes.
+fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Result<Outcome, Refused> {
+    let packed = Packed::new(term, limit)?;
     let _in = enter(runtime().root());
-    let term = packed.unpack().ok()?;
-    Some(Outcome::Known(OwnedTerm::build(|f| {
+    let term = packed.unpack().map_err(|_| Refused::Term)?;
+    Ok(Outcome::Known(OwnedTerm::build(|f| {
         let term = heap::copy_term(term.term, f);
         heap::make_tuple(f, &[tag, term])
     })))
@@ -418,7 +430,7 @@ fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Option<Outcome> {
 
 fn crashed(reason: Eterm) -> Outcome {
     let tag = crate::atom!("crashed");
-    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|| {
+    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|_| {
         let _in = enter(runtime().root());
         Outcome::Known(OwnedTerm::build(|f| heap::make_tuple(f, &[tag, tag])))
     })

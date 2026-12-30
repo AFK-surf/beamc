@@ -1,7 +1,7 @@
 %% The module of the Island `plugins' that the scopes of `scope_main' run.
 -module(plugin).
 -export([answer/1, sorts/1, crash/1, grow/1, spin/1, others/1, names/1, files/1, pids/1, prints/1,
-         forges/1, calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1, records/1, folds/1, randoms/1]).
+         forges/1, calls/1, serve/1, otp/1, makes_fun/1, makes_atom/1, nests/1, records/1, folds/1, randoms/1, repeats/1]).
 -compile(nowarn_deprecated_catch).
 -behaviour(gen_server).
 -export([init/1, handle_call/3, handle_cast/2]).
@@ -11,6 +11,9 @@
 -record #shown{a = 1}.
 
 answer(X) -> plugin_util:double(X) + 2.
+
+%% Takes a multiple of its room when it is copied.
+repeats(N) -> L = lists:seq(1, N), [L, L, L, L, L, L, L, L].
 
 sorts(L) -> lists:map(fun(X) -> X * 2 end, lists:sort(L)).
 
