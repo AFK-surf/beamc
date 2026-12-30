@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -506,8 +506,27 @@ bif_direct_rows18() ->
     CT2 = erts_internal:cmp_term(id(1), id(2)),
     {bif_direct_rows18, IF2, IR2, IR3, II3, PL1, FD2, BP3, IE3, DE2, MG2, BF1, BL1, BA2, BPT2, BPT3, CT2}.
 
-%% setelement/3, insert_element/3 and delete_element/2 of a wide tuple, in the way of bif_direct_rows8
 bif_direct_rows19() ->
+    MS = math:sqrt(id(4)),
+    MF = math:floor(id(3.7)),
+    MC = math:ceil(id(3.2)),
+    ML = math:log(id(1)),
+    ML2 = math:log2(id(4)),
+    ML10 = math:log10(id(100)),
+    ME = math:exp(id(0)),
+    MP = math:pow(id(2), id(3)),
+    BP2 = erlang:binary_part(id(<<"abcd">>), id({1, 2})),
+    FB1 = erlang:float_to_binary(id(1.5)),
+    FB2 = erlang:float_to_binary(id(1.5), id([{decimals, 1}])),
+    FL2 = erlang:float_to_list(id(1.5), id([{decimals, 1}])),
+    BF1 = erlang:binary_to_float(id(<<"1.5">>)),
+    LF1 = erlang:list_to_float(id("1.5")),
+    TU = erts_internal:time_unit(),
+    PU = erts_internal:perf_counter_unit(),
+    {bif_direct_rows19, MS, MF, MC, ML, ML2, ML10, ME, MP, BP2, FB1, FB2, FL2, BF1, LF1, TU, PU}.
+
+%% setelement/3, insert_element/3 and delete_element/2 of a wide tuple, in the way of bif_direct_rows8
+bif_direct_rows20() ->
     L = mk(3000, []), T = list_to_tuple(L), Rest = tl(L),
     Fs = [fun() -> tuple_to_list(setelement_tail(id(1), T, id({x}))) =:= [{x} | Rest] end, fun() -> setelement_tail(id(3001), T, id(x)) end,
           fun() -> tuple_to_list(insert_element_tail(id(1), T, id({x}))) =:= [{x} | L] end, fun() -> insert_element_tail(id(3002), T, id(x)) end,
@@ -517,10 +536,11 @@ bif_direct_rows19() ->
     {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
     Bothered = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
-    {bif_direct_rows19, Alone, Bothered =:= Alone, bothered(0)}.
+    {bif_direct_rows20, Alone, Bothered =:= Alone, bothered(0)}.
 setelement_tail(I, T, X) -> setelement(I, T, X).
 insert_element_tail(I, T, X) -> erlang:insert_element(I, T, X).
 delete_element_tail(I, T) -> erlang:delete_element(I, T).
+
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
 integer_to_list_tail(I, B) -> integer_to_list(I, B).

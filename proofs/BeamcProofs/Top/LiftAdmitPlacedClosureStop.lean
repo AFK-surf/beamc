@@ -317,20 +317,30 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
   have immediates := pi.immediates runtime core real lifted folded s t setting tailBif site
   have linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
     ⟨immediates.1, immediates.2, site.lifted.pushed⟩
-  cases f with
-  | XReg r =>
+  have xBranch : ∀ r (fnX : f = .XReg r ∨ ∃ ty, f = .TypedReg r false ty),
+      LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s) := by
+    intro r fnX
     have srcEq : src = .reg r.val := by
-      simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
-      split at srcOk
-      · simpa using srcOk.symm
-      · simp [Frontend.immediate] at srcOk
+      rcases fnX with rfl | ⟨ty, rfl⟩
+      · simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
+        split at srcOk
+        · simpa using srcOk.symm
+        · simp [Frontend.immediate] at srcOk
+      · simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
+        split at srcOk
+        · simpa using srcOk.symm
+        · simp [Frontend.immediate] at srcOk
     subst srcEq
     have rBelow : r.val < site.state.lay.nx.val := by
-      simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
-        stop stopAt within found (.XReg r) (by simp [args])
+      have fMem : f ∈ ins.args.val := by simp [args]
+      rcases fnX with rfl | ⟨ty, rfl⟩
+      · simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
+          stop stopAt within found (.XReg r) fMem
+      · simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site
+          stop stopAt within found (.TypedReg r false ty) fMem
     have target := LiftClosureFaultStop.closure2_target site setting.links (pi.inputs.uniqueIds core real)
       (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) stopAt within found opcode16
-      args byte rBelow
+      args fnX byte rBelow
       (fun ids xRun => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting
         found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [args]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
@@ -338,6 +348,12 @@ theorem placedStop_callFun2 : PlacedStop LiftAdmit.specCallFun2 := by
       clear caught (by simpa [FullBeam.Src.read] using fnRead) valuesRead
     exact closure_call_stop setting classes reverse agree site found (.inr op) clear caught
       img fetched fnRead valuesRead target noNext notStuck
+  cases f with
+  | XReg r => exact xBranch r (.inl rfl)
+  | TypedReg r isY ty =>
+    have hfalse : isY = false := by simpa [LiftAdmit.F0FunSrc] using f0Src
+    subst hfalse
+    exact xBranch r (.inr ⟨ty, rfl⟩)
   | Atom a =>
     exact closure2_const_stop setting classes reverse agree site found op args byte (.inl ⟨a, rfl⟩) linked
       clear caught srcOk img fetched fnRead valuesRead (const_read_not_fn (.inl ⟨a, rfl⟩) srcOk fnRead) noNext

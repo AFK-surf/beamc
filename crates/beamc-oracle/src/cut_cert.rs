@@ -1336,6 +1336,9 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     // Failed target paths: (through an exception check's taken arm, code or `None` = no SSA path).
     let mut failures: Vec<(bool, Option<u8>, bool)> = Vec::new();
     for (ci, &l) in cut_labels.iter().enumerate() {
+        // Start each target path at the last matching candidate for the same target cut:
+        // O(1) retries on both many-to-one (1 try) and 1-to-1 switch dispatches (2 tries).
+        let mut cand_hints: std::collections::HashMap<Option<u32>, usize> = std::collections::HashMap::new();
         for tp in &tps_all[ci] {
             let want = match segs[ci].ends.iter().find(|e| e.0 == tp.end).map(|e| &e.1) {
                 Some(SegEnd::Edge { block, .. }) => match block_of_cut(*block) {
@@ -1405,9 +1408,13 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
             // The near options of every candidate first, so that a wrong candidate does not use up the
             // tries before the right one; then all options, with one budget for the target path.
             let mut open = vec![true; cands.len()];
+            let hint = cand_hints.get(&want).copied().unwrap_or(0) % cands.len();
             let mut far_tries = 0usize;
             'pass: for far in [false, true] {
-                for (sp, open) in cands.iter().zip(&mut open) {
+                for off in 0..cands.len() {
+                    let cand_i = (hint + off) % cands.len();
+                    let sp = &cands[cand_i];
+                    let open = &mut open[cand_i];
                     if !*open || far_tries > MAX_TRIES {
                         continue;
                     }
@@ -1454,6 +1461,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                         }
                     };
                     if code == VALID {
+                        cand_hints.insert(want, cand_i);
                         found = Some((cert.cut.paths.remove(0), cert.paths.remove(0)));
                         break 'pass;
                     }
@@ -1470,7 +1478,12 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     all_px.push(px);
                 }
                 None => {
-                    failures.push((exc_path, Some(first_code.unwrap_or(CC_DECIDE)), false));
+                    let code = first_code.unwrap_or(CC_DECIDE);
+                    // A non-exception path failure with a checker code always wins the final error.
+                    if !exc_path {
+                        return Err(format!("check_mach:{}", code_name(code)));
+                    }
+                    failures.push((exc_path, Some(code), false));
                 }
             }
         }

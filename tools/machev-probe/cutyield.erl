@@ -1,7 +1,7 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through what they are given, under --cut-switch: `++`/2,
 %% `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2, list_to_binary/1,
-%% iolist_to_binary/1, binary_to_list/1 and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of
-%% 2,049 pairs or 8,192 bytes; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
+%% iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1 and maps:from_list/1, each called 64 times from a frame that
+%% holds its arguments, on a list of 2,049 pairs or 8,192 bytes; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
 %% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
 %% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
 %% (cutrt.py asks for it, SWITCHED); one list that long would be past what the probe decodes (PROBE_DECODE_LIMIT), and nothing said
@@ -31,7 +31,13 @@ run(keys, M, N) -> x64(keys, M, N), run(merge, M, N);
 run(merge, M, N) -> x64(merge, M, N), bytes();
 run(bin, L, B) -> x64(bin, L, B), run(iobin, L, B);
 run(iobin, L, B) -> x64(iobin, L, B), run(list, L, B);
-run(list, L, B) -> x64(list, L, B), erlang:halt(0, []).
+run(list, L, B) -> x64(list, L, B), digits();
+run(float, L, B) -> x64(float, L, B), run(float2, L, B);
+run(float2, L, B) -> x64(float2, L, B), erlang:halt(0, []).
+digits() -> L = byte($7), digits(L).
+digits(L) -> M = x4096(L), digits2(M).
+digits2(M) -> L = app(M, M), text([$1, $. | L]).
+text(L) -> B = erlang:list_to_binary(L), run(float, L, B).
 wide() -> T = two(a), wide(T).
 wide(T) -> U = grow256(T), wide2(U).
 wide2(T) -> U = grow32(T), run(set, U, b).
@@ -57,7 +63,9 @@ do(set, A, B) -> do_set(A, B);
 do(insert, A, B) -> do_insert(A, B);
 do(delete, A, B) -> do_delete(A, B);
 do(keys, A, B) -> do_keys(A, B);
-do(merge, A, B) -> do_merge(A, B).
+do(merge, A, B) -> do_merge(A, B);
+do(float, A, B) -> do_float(A, B);
+do(float2, A, B) -> do_float2(A, B).
 do_app(L, B) -> R = L ++ B, front(R).
 do_sub(L, B) -> R = L -- B, front(R).
 do_len(L, _) -> R = length(L), two049(R).
@@ -75,6 +83,8 @@ do_insert(T, X) -> R = erlang:insert_element(1, T, X), begins(R, X).
 do_delete(T, _) -> R = erlang:delete_element(1, T), begins(R, a).
 do_keys(M, _) -> R = maps:keys(M), two048(R).
 do_merge(M, N) -> R = maps:merge(M, N), some(R).
+do_float(L, _) -> R = erlang:list_to_float(L), a_float(R).
+do_float2(_, B) -> R = erlang:binary_to_float(B), a_float(R).
 front([{a, _}, {a, _} | _]) -> ok.
 two049(2049) -> ok.
 yes(true) -> ok.
@@ -83,6 +93,7 @@ found({value, {b, _}}) -> ok.
 turned([{b, _}, {a, _} | _]) -> ok.
 binary(B) when is_binary(B) -> ok.
 chars([$a, $a | _]) -> ok.
+a_float(F) when is_float(F) -> ok.
 some(M) -> N = map_size(M), many(N).
 many(2) -> ok;
 many(2048) -> ok.

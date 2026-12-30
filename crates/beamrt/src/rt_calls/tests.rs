@@ -1518,7 +1518,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 221] = [
+        let cases: [Case; 251] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1742,6 +1742,36 @@ fn builtins_answer_through_the_thunks() {
             ("binary", "part", vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)], Ok("<<\"bc\">>")),
             ("binary", "part", vec![bytes, Eterm::small(99), Eterm::small(1)], Err((error, "badarg"))),
             ("erts_internal", "cmp_term", vec![Eterm::small(1), Eterm::small(2)], Ok("-1")),
+            ("math", "sqrt", vec![Eterm::small(4)], Ok("2.000000e+00")),
+            ("math", "sqrt", vec![Eterm::small(-1)], Err((error, "badarith"))),
+            ("math", "floor", vec![heap::make_float(p, 3.7)], Ok("3.000000e+00")),
+            ("math", "floor", vec![Eterm::OK], Err((error, "badarg"))),
+            ("math", "ceil", vec![heap::make_float(p, 3.2)], Ok("4.000000e+00")),
+            ("math", "ceil", vec![Eterm::OK], Err((error, "badarg"))),
+            ("math", "log", vec![Eterm::small(1)], Ok("0.000000e+00")),
+            ("math", "log", vec![Eterm::small(0)], Err((error, "badarith"))),
+            ("math", "log2", vec![Eterm::small(4)], Ok("2.000000e+00")),
+            ("math", "log2", vec![Eterm::small(0)], Err((error, "badarith"))),
+            ("math", "log10", vec![Eterm::small(100)], Ok("2.000000e+00")),
+            ("math", "log10", vec![Eterm::small(0)], Err((error, "badarith"))),
+            ("math", "exp", vec![Eterm::small(0)], Ok("1.000000e+00")),
+            ("math", "exp", vec![Eterm::OK], Err((error, "badarg"))),
+            ("math", "pow", vec![Eterm::small(2), Eterm::small(3)], Ok("8.000000e+00")),
+            ("math", "pow", vec![Eterm::OK, Eterm::small(2)], Err((error, "badarg"))),
+            ("erlang", "binary_part", vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("<<\"bc\">>")),
+            ("erlang", "binary_part", vec![bytes, heap::make_tuple(p, &[Eterm::small(99), Eterm::small(1)])], Err((error, "badarg"))),
+            ("erlang", "float_to_binary", vec![float], Ok("<<\"1.50000000000000000000e+00\">>")),
+            ("erlang", "float_to_binary", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "float_to_binary", vec![float, { let d = heap::make_tuple(p, &[crate::atom!("decimals"), Eterm::small(1)]); heap::make_list(p, &[d]) }], Ok("<<\"1.5\">>")),
+            ("erlang", "float_to_binary", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "float_to_list", vec![float, { let d = heap::make_tuple(p, &[crate::atom!("decimals"), Eterm::small(1)]); heap::make_list(p, &[d]) }], Ok("\"1.5\"")),
+            ("erlang", "float_to_list", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "binary_to_float", vec![heap::make_binary(p, b"1.5")], Ok("1.500000e+00")),
+            ("erlang", "binary_to_float", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "list_to_float", vec![heap::make_charlist(p, "1.5")], Ok("1.500000e+00")),
+            ("erlang", "list_to_float", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erts_internal", "time_unit", vec![], Ok("1000000000")),
+            ("erts_internal", "perf_counter_unit", vec![], Ok("1000000000")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3188,6 +3218,36 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(1), Eterm::small(2)]),
     ("binary", "part", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(99), Eterm::small(1)]),
     ("erts_internal", "cmp_term", |_| vec![Eterm::small(1), Eterm::small(2)]),
+    ("math", "sqrt", |_| vec![Eterm::small(4)]),
+    ("math", "sqrt", |_| vec![Eterm::small(-1)]),
+    ("math", "floor", |p| vec![heap::make_float(p, 3.7)]),
+    ("math", "floor", |_| vec![Eterm::OK]),
+    ("math", "ceil", |p| vec![heap::make_float(p, 3.2)]),
+    ("math", "ceil", |_| vec![Eterm::OK]),
+    ("math", "log", |_| vec![Eterm::small(1)]),
+    ("math", "log", |_| vec![Eterm::small(0)]),
+    ("math", "log2", |_| vec![Eterm::small(4)]),
+    ("math", "log2", |_| vec![Eterm::small(0)]),
+    ("math", "log10", |_| vec![Eterm::small(100)]),
+    ("math", "log10", |_| vec![Eterm::small(0)]),
+    ("math", "exp", |_| vec![Eterm::small(0)]),
+    ("math", "exp", |_| vec![Eterm::OK]),
+    ("math", "pow", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("math", "pow", |_| vec![Eterm::OK, Eterm::small(2)]),
+    ("erlang", "binary_part", |p| vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
+    ("erlang", "binary_part", |p| vec![heap::make_binary(p, b"abcd"), heap::make_tuple(p, &[Eterm::small(99), Eterm::small(1)])]),
+    ("erlang", "float_to_binary", |p| vec![heap::make_float(p, 1.5)]),
+    ("erlang", "float_to_binary", |_| vec![Eterm::OK]),
+    ("erlang", "float_to_binary", |p| { let d = heap::make_tuple(p, &[crate::atom!("decimals"), Eterm::small(1)]); vec![heap::make_float(p, 1.5), heap::make_list(p, &[d])] }),
+    ("erlang", "float_to_binary", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "float_to_list", |p| { let d = heap::make_tuple(p, &[crate::atom!("decimals"), Eterm::small(1)]); vec![heap::make_float(p, 1.5), heap::make_list(p, &[d])] }),
+    ("erlang", "float_to_list", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, b"1.5")]),
+    ("erlang", "binary_to_float", |_| vec![Eterm::OK]),
+    ("erlang", "list_to_float", |p| vec![heap::make_charlist(p, "1.5")]),
+    ("erlang", "list_to_float", |_| vec![Eterm::OK]),
+    ("erts_internal", "time_unit", |_| vec![]),
+    ("erts_internal", "perf_counter_unit", |_| vec![]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3212,7 +3272,8 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erlang", "is_float", "1"), ("erlang", "is_function", "1"), ("erlang", "is_integer", "1"),
       ("erlang", "is_list", "1"), ("erlang", "is_map", "1"), ("erlang", "is_number", "1"),
       ("erlang", "is_pid", "1"), ("erlang", "is_port", "1"), ("erlang", "is_reference", "1"),
-      ("erlang", "is_tuple", "1"), ("erts_internal", "cmp_term", "2")];
+      ("erlang", "is_tuple", "1"), ("erts_internal", "cmp_term", "2"),
+      ("erts_internal", "time_unit", "0"), ("erts_internal", "perf_counter_unit", "0")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -3757,6 +3818,12 @@ fn sevens(p: &mut Process, tail: Eterm) -> Eterm {
     (0..LONG).fold(tail, |list, _| heap::make_cons(p, Eterm::small(i64::from(b'7')), list))
 }
 
+/// `"1.77..7"` before `tail`.
+fn one_and_sevens(p: &mut Process, tail: Eterm) -> Eterm {
+    let sevens = sevens(p, tail);
+    b"1.".iter().rev().fold(sevens, |list, byte| heap::make_cons(p, Eterm::small(i64::from(*byte)), list))
+}
+
 /// Every admitted builtin that may yield, by arguments that make it yield twice or more: where it returns, and, but for those that raise
 /// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`, the tuples), where it raises after that.
 const YIELDING: &[(&str, &str, Arguments)] = &[
@@ -3821,6 +3888,10 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "delete_element", |p| vec![Eterm::small(1), wide(p)]),
     ("erlang", "delete_element", |p| vec![Eterm::small(LONG / 2), wide(p)]),
     ("erlang", "delete_element", |p| vec![Eterm::small(LONG), wide(p)]),
+    ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..]].concat())]),
+    ("erlang", "binary_to_float", |p| vec![heap::make_binary(p, &[b"1.", &[b'7'; 600_000][..], b"x"].concat())]),
+    ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::NIL)]),
+    ("erlang", "list_to_float", |p| vec![one_and_sevens(p, Eterm::OK)]),
 ];
 
 /// The two thunks compiled code calls a builtin through.

@@ -198,6 +198,22 @@ s({binary, at}, [B, I]) -> R = binary:at(B, I), id(R);
 s({binary, part}, [B, P]) -> R = binary:part(B, P), id(R);
 s({binary, part}, [B, S, L]) -> R = binary:part(B, S, L), id(R);
 s({erts_internal, cmp_term}, [A, B]) -> R = erts_internal:cmp_term(A, B), id(R);
+s({math, sqrt}, [X]) -> R = math:sqrt(X), id(R);
+s({math, floor}, [X]) -> R = math:floor(X), id(R);
+s({math, ceil}, [X]) -> R = math:ceil(X), id(R);
+s({math, log}, [X]) -> R = math:log(X), id(R);
+s({math, log2}, [X]) -> R = math:log2(X), id(R);
+s({math, log10}, [X]) -> R = math:log10(X), id(R);
+s({math, exp}, [X]) -> R = math:exp(X), id(R);
+s({math, pow}, [X, Y]) -> R = math:pow(X, Y), id(R);
+s({erlang, binary_part}, [B, P]) -> R = erlang:binary_part(B, P), id(R);
+s({erlang, float_to_binary}, [F]) -> R = erlang:float_to_binary(F), id(R);
+s({erlang, float_to_binary}, [F, O]) -> R = erlang:float_to_binary(F, O), id(R);
+s({erlang, float_to_list}, [F, O]) -> R = erlang:float_to_list(F, O), id(R);
+s({erlang, binary_to_float}, [B]) -> R = erlang:binary_to_float(B), id(R);
+s({erlang, list_to_float}, [L]) -> R = erlang:list_to_float(L), id(R);
+s({erts_internal, time_unit}, []) -> R = erts_internal:time_unit(), id(R);
+s({erts_internal, perf_counter_unit}, []) -> R = erts_internal:perf_counter_unit(), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -338,6 +354,22 @@ t({binary, at}, [B, I]) -> binary:at(B, I);
 t({binary, part}, [B, P]) -> binary:part(B, P);
 t({binary, part}, [B, S, L]) -> binary:part(B, S, L);
 t({erts_internal, cmp_term}, [A, B]) -> erts_internal:cmp_term(A, B);
+t({math, sqrt}, [X]) -> math:sqrt(X);
+t({math, floor}, [X]) -> math:floor(X);
+t({math, ceil}, [X]) -> math:ceil(X);
+t({math, log}, [X]) -> math:log(X);
+t({math, log2}, [X]) -> math:log2(X);
+t({math, log10}, [X]) -> math:log10(X);
+t({math, exp}, [X]) -> math:exp(X);
+t({math, pow}, [X, Y]) -> math:pow(X, Y);
+t({erlang, binary_part}, [B, P]) -> erlang:binary_part(B, P);
+t({erlang, float_to_binary}, [F]) -> erlang:float_to_binary(F);
+t({erlang, float_to_binary}, [F, O]) -> erlang:float_to_binary(F, O);
+t({erlang, float_to_list}, [F, O]) -> erlang:float_to_list(F, O);
+t({erlang, binary_to_float}, [B]) -> erlang:binary_to_float(B);
+t({erlang, list_to_float}, [L]) -> erlang:list_to_float(L);
+t({erts_internal, time_unit}, []) -> erts_internal:time_unit();
+t({erts_internal, perf_counter_unit}, []) -> erts_internal:perf_counter_unit();
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1195,7 +1227,23 @@ batch14_cases() ->
     bifs("binary:at/2", {binary, at}, [{ok, [<<"ab">>, 1]}, {oob, [<<"ab">>, 99]}, {bad, [ok, 0]}]),
     bifs("binary:part/2", {binary, part}, [{ok, [<<"abcd">>, {1, 2}]}, {bad, [<<"abcd">>, {99, 1}]}]),
     bifs("binary:part/3", {binary, part}, [{ok, [<<"abcd">>, 1, 2]}, {neg, [<<"abcd">>, 3, -2]}, {bad, [<<"abcd">>, 99, 1]}]),
-    bifs("erts_internal:cmp_term/2", {erts_internal, cmp_term}, [{lt, [1, 2]}, {eq, [1, 1.0]}, {gt, [a, 1]}]).
+    bifs("erts_internal:cmp_term/2", {erts_internal, cmp_term}, [{lt, [1, 2]}, {eq, [1, 1.0]}, {gt, [a, 1]}]),
+    bifs("math:sqrt/1", {math, sqrt}, [{ok, [4]}, {neg, [-1]}, {bad, [ok]}]),
+    bifs("math:floor/1", {math, floor}, [{pos, [3.7]}, {neg, [-3.7]}, {bad, [ok]}]),
+    bifs("math:ceil/1", {math, ceil}, [{pos, [3.2]}, {neg, [-3.2]}, {bad, [ok]}]),
+    bifs("math:log/1", {math, log}, [{one, [1]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:log2/1", {math, log2}, [{ok, [4]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:log10/1", {math, log10}, [{ok, [100]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:exp/1", {math, exp}, [{zero, [0]}, {bad, [ok]}]),
+    bifs("math:pow/2", {math, pow}, [{ok, [2, 3]}, {bad, [ok, 2]}]),
+    bifs("erlang:binary_part/2", {erlang, binary_part}, [{ok, [<<"abcd">>, {1, 2}]}, {bad, [<<"abcd">>, {99, 1}]}]),
+    bifs("erlang:float_to_binary/1", {erlang, float_to_binary}, [{ok, [1.5]}, {bad, [ok]}]),
+    bifs("erlang:float_to_binary/2", {erlang, float_to_binary}, [{ok, [1.5, [{decimals, 1}]]}, {bad, [ok, []]}]),
+    bifs("erlang:float_to_list/2", {erlang, float_to_list}, [{ok, [1.5, [{decimals, 1}]]}, {bad, [ok, []]}]),
+    bifs("erlang:binary_to_float/1", {erlang, binary_to_float}, [{ok, [<<"1.5">>]}, {bad, [ok]}]),
+    bifs("erlang:list_to_float/1", {erlang, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]),
+    bifs("erts_internal:time_unit/0", {erts_internal, time_unit}, [{ok, []}]),
+    bifs("erts_internal:perf_counter_unit/0", {erts_internal, perf_counter_unit}, [{ok, []}]).
 
 %% ---- send
 
