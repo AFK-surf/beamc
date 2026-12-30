@@ -4,7 +4,7 @@
 //! scope gives everything back, no answer holds a pid nobody gave the scope, no process outside is
 //! harmed, and a call stops when its scope does.
 
-use super::promises::Promise;
+use super::promises::{self, Promise};
 use super::runner::tests::{body, owner, started, MB};
 use super::current;
 use crate::bif::{self, BifEntry, BifResult};
@@ -12,7 +12,7 @@ use crate::heap;
 use crate::process::Proc;
 use crate::term::Eterm;
 use beamc_core::abi_names::direct_bif;
-use beamc_core::opt::facts::bifs::{Ret, Row, ROWS};
+use beamc_core::opt::facts::bifs::{Ret, Row};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -446,7 +446,7 @@ fn try_each(total: usize, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
 }
 
 fn row(entry: &BifEntry) -> Option<&'static Row> {
-    ROWS.iter().find(|row| (row.module, row.function, row.arity) == (entry.module, entry.name, entry.arity))
+    promises::row(entry.module, entry.name, entry.arity)
 }
 
 /// Every builtin the compiler knows the answers of, with enough calls that each gives some.

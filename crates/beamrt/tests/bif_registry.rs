@@ -37,7 +37,7 @@ fn every_bif_first_name_is_registered() {
 
 #[test]
 fn every_registered_builtin_has_exactly_one_type_declaration() {
-    use beamc_core::ssa::bifs::BUILTIN_SIGNATURES;
+    use beamc_core::ssa::bifs::ROWS;
 
     beamrt::bif::link_all_bif_families();
     let mut registered: BTreeSet<_> = beamrt::bif::registered()
@@ -49,10 +49,14 @@ fn every_registered_builtin_has_exactly_one_type_declaration() {
         beamc_wasm_abi::WASM_CRYPTO_BIFS.iter().map(|&(name, arity)| ("crypto", name, arity)),
     );
 
+    let mut names = BTreeSet::new();
     let mut declared = BTreeSet::new();
-    for row in BUILTIN_SIGNATURES {
+    for row in ROWS {
         let mfa = (row.module, row.function, row.arity);
-        assert!(declared.insert(mfa), "duplicate builtin type declaration: {mfa:?}");
+        assert!(names.insert(mfa), "duplicate type declaration: {mfa:?}");
+        if row.runtime {
+            declared.insert(mfa);
+        }
     }
     declared.retain(|&(m, f, a)| !unwrapped_by_resolver(m, f, a));
     let missing: Vec<_> = registered.difference(&declared).collect();

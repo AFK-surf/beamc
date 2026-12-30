@@ -135,7 +135,14 @@ pub struct Row {
     pub ret: Ret,
     pub args: [u32; 3],
     /// Whether beamrt provides an implementation, irrespective of the program's exports.
-    pub(crate) runtime: bool,
+    pub runtime: bool,
+}
+
+impl Row {
+    /// Whether it says anything of the arguments or the result.
+    pub const fn says_something(&self) -> bool {
+        !matches!(self.ret, Ret::Any) || self.args[0] | self.args[1] | self.args[2] != 0
+    }
 }
 
 pub(crate) const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3], runtime: bool) -> Row {
@@ -167,8 +174,7 @@ pub struct BifEntry {
 
 const BIF_COUNT: usize = 559;
 
-// Keep the two OTP lookup tables in their extracted shape. The compiler's type analysis
-// indexes only the rows with explicit constraints. `Any` says every argument and result
+// Keep the two OTP lookup tables in their extracted shape. `Any` says every argument and result
 // may be any Erlang term, and supplies no fact to the analysis.
 macro_rules! bif_entries {
     (
@@ -188,15 +194,11 @@ macro_rules! bif_entries {
             $(BifEntry { module: $module, function: $function, arity: $arity }),+
         ];
 
-        /// Declared signatures for the OTP BIFs and the additional beamrt registry entries.
-        pub const BUILTIN_SIGNATURES: &[Row] = &[
+        /// What is declared of the OTP BIFs, of what else beamrt registers, and of functions
+        /// written in Erlang: each name once.
+        pub const ROWS: &[Row] = &[
             $(bif_entries!(@row $module, $function, $arity, $kind $(($ret, $args))?),)+
             $(bif_entries!(@row $rt_module, $rt_function, $rt_arity, $rt_kind $(($rt_ret, $rt_args))?),)*
-        ];
-
-        pub(crate) const TYPE_FACT_ROWS: &[Row] = &[
-            $($(row($module, $function, $arity, $ret, $args, true),)?)+
-            $($(row($rt_module, $rt_function, $rt_arity, $rt_ret, $rt_args, true),)?)*
             $(row($lib_module, $lib_function, $lib_arity, $lib_ret, $lib_args, false),)*
         ];
     };
