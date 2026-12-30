@@ -8,11 +8,11 @@
 //! Of a function written in Erlang a row says how its result follows from its arguments, which
 //! what is found in its code cannot say for all callers at once. That is only believed if it is
 //! proved: with sets nothing is known of in place of the arguments (`arguments`) its code must
-//! return no more than the row says. A function that the program does not have either is a
-//! built-in of `beamrt` or does not return.
+//! return no more than the row says. Only entries that beamrt implements can describe a builtin call.
 
 use super::types::*;
-use crate::ssa::bifs::bif_first;
+use crate::abi_names::{bif_family, ERL_INIT_ON_LOADS, PRIM_TTY_NIF_MODULE};
+use crate::ssa::bifs::{bif_first, choose_target, CallResolution, BUILTIN_SIGNATURES};
 pub use crate::ssa::bifs::{Ret, Row};
 use crate::ssa::bifs::{CONSP, LISTP, NUM};
 use crate::ssa::SsaProgram;
@@ -26,9 +26,12 @@ pub const ROWS: &[Row] = crate::ssa::bifs::TYPE_FACT_ROWS;
 #[derive(Debug, Clone, Default)]
 pub struct Bifs {
     rows: Vec<(u32, u32, u32, u32)>,
-    /// The function of the program that is meant by each of `ROWS`, or `u32::MAX` if a call of that
-    /// name is one of `beamrt`'s built-in.
+    /// The program export of each signature, if it takes precedence over a builtin.
     pub functions: Vec<u32>,
+    /// The runtime registry including its unconstrained entries, by the program's atoms.
+    registered: Vec<(u32, u32, u32)>,
+    /// Modules that may supply an export or preloaded NIF at runtime, indexed by atom.
+    modules: Vec<bool>,
     /// The atom `monitor`, or `u32::MAX`.
     monitor: u32,
 }
@@ -106,11 +109,49 @@ impl Bifs {
         }
         rows.sort_unstable();
         let monitor = atom_named(&sorted, atoms, "monitor").unwrap_or(u32::MAX);
-        let mut b = Bifs { rows, functions: Vec::new(), monitor };
+        let mut modules = Vec::new();
+        modules.resize(atoms.len(), false);
+        k = 0;
+        while k < ssa.functions.len() {
+            modules[ssa.functions[k].mod_atom as usize] = true;
+            k += 1;
+        }
+        k = 0;
+        while k < ERL_INIT_ON_LOADS.len() {
+            if let Some(m) = atom_named(&sorted, atoms, ERL_INIT_ON_LOADS[k]) {
+                modules[m as usize] = true;
+            }
+            k += 1;
+        }
+        if let Some(m) = atom_named(&sorted, atoms, PRIM_TTY_NIF_MODULE) {
+            modules[m as usize] = true;
+        }
+        k = 0;
+        while k < bif_family::FAMILIES.len() {
+            let family = &bif_family::FAMILIES[k];
+            if family.preloaded_nif {
+                if let Some(m) = atom_named(&sorted, atoms, family.module) {
+                    modules[m as usize] = true;
+                }
+            }
+            k += 1;
+        }
+        let mut registered = Vec::new();
+        k = 0;
+        while k < BUILTIN_SIGNATURES.len() {
+            let r = &BUILTIN_SIGNATURES[k];
+            if let (Some(m), Some(f)) = (atom_named(&sorted, atoms, r.module), atom_named(&sorted, atoms, r.function)) {
+                registered.push((m, f, r.arity as u32));
+            }
+            k += 1;
+        }
+        registered.sort_unstable();
+        let mut b = Bifs { rows, functions: Vec::new(), registered, modules, monitor };
         b.functions.resize(ROWS.len(), u32::MAX);
         k = 0;
         while k < ssa.exports.len() {
             let (m, f, arity, id) = ssa.exports[k];
+            b.modules[m as usize] = true;
             if let Some(r) = b.index(m, f, arity as usize) {
                 // As the call is resolved: the module of these has no more than a stub of them.
                 if !bif_first(ROWS[r].module, ROWS[r].function, arity) {
@@ -132,9 +173,20 @@ impl Bifs {
     /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has.
     pub fn built_in(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
         match self.index(module, function, arity) {
-            Some(r) if self.functions[r] == u32::MAX => Some(r),
+            Some(r) if ROWS[r].runtime && self.functions[r] == u32::MAX => Some(r),
             _ => None,
         }
+    }
+
+    /// The runtime has neither an export nor a builtin for this statically known name.
+    /// A present or preloaded module may install an export whose definition is not here.
+    pub fn missing(&self, module: u32, function: u32, arity: usize) -> bool {
+        if self.modules.get(module as usize).copied().unwrap_or(true) {
+            return false;
+        }
+        let key = (module, function, arity as u32);
+        let bif = self.registered.binary_search(&key).ok();
+        matches!(choose_target(bif, false, None), CallResolution::Missing)
     }
 
     /// Which of `ROWS` is of this name.
@@ -510,14 +562,10 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let v = t.join(v, new);
             t.map(k, if k == NONE { NONE } else { v })
         }
-        Ret::MapSome(a) | Ret::MapOther(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
+        Ret::MapSome(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
         Ret::MapSome(a) => {
             let (k, v) = (t.get(args[a as usize]).key, t.get(args[a as usize]).val);
             t.map(k, v)
-        }
-        Ret::MapOther(a) => {
-            let k = t.get(args[a as usize]).key;
-            t.map(k, if k == NONE { NONE } else { ANY })
         }
         Ret::KeyFind => {
             let no = t.atom(crate::abi::ATOM_FALSE);

@@ -32,6 +32,7 @@ use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     CodeExportEntry, CompactExportEntry, CompactExportModule, ExportTableEntry,
 };
+use beamc_core::ssa::bifs::{choose_target, CallResolution};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -336,14 +337,6 @@ struct CachedExport {
 }
 
 const _: () = assert!(core::mem::size_of::<CachedExport>() == 32);
-
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum CallResolution {
-    Missing = 0,
-    Export(usize),
-    Bif(usize),
-}
 
 impl CachedExport {
     const EMPTY: Self = Self {
@@ -713,17 +706,6 @@ fn lookup_target_miss<const WITH_BIFS: bool>(
     let (generation, code) = snapshot_export(key, generation);
     let code = code.filter(|_| crate::program::is_callable(key.0));
     (generation, choose_target(bif, false, code))
-}
-
-/// The resolver's choice for a name with registered builtin `bif` and program export `export`:
-/// the builtin when the name is `bif_first`, else the export, else the builtin as a fallback.
-fn choose_target(bif: Option<usize>, bif_first: bool, export: Option<usize>) -> CallResolution {
-    match (bif, export) {
-        (Some(idx), _) if bif_first => CallResolution::Bif(idx),
-        (_, Some(code)) => CallResolution::Export(code),
-        (Some(idx), None) => CallResolution::Bif(idx),
-        (None, None) => CallResolution::Missing,
-    }
 }
 
 /// `beamc_core::ssa::bifs::bif_first` on the names of an export key (the resolver's miss path).

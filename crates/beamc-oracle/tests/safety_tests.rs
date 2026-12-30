@@ -174,3 +174,28 @@ fn a_false_module_is_not_believed() {
         assert_eq!(proved_of, [proved]);
     }
 }
+
+#[test]
+fn a_library_summary_does_not_supply_an_absent_runtime_function() {
+    let (mut p, _) = hostile();
+    let mut atom = |value: &str| {
+        if let Some(at) = p.atom_table.iter().position(|name| name == value) {
+            return at as u32;
+        }
+        let at = p.atom_table.len() as u32;
+        p.atom_table.push(value.into());
+        at
+    };
+    let lists = atom("lists");
+    let map = atom("map");
+    let hostile = atom("hostile");
+    let tty = atom("prim_tty");
+    let erlang = atom("erlang");
+    let is_builtin = atom("is_builtin");
+    let bifs = Bifs::new(&p);
+    assert_eq!(bifs.built_in(lists, map, 2), None);
+    assert!(bifs.missing(lists, map, 2));
+    assert!(!bifs.missing(hostile, map, 2));
+    assert!(!bifs.missing(tty, map, 2));
+    assert!(!bifs.missing(erlang, is_builtin, 3));
+}

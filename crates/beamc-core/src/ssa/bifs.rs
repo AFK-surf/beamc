@@ -113,7 +113,6 @@ pub enum Ret {
     /// The map that is this argument, or part of it; or with other values. The map of an iterator
     /// if it is one.
     MapSome(u8),
-    MapOther(u8),
     /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
     KeyFind,
 }
@@ -131,10 +130,12 @@ pub struct Row {
     pub arity: u8,
     pub ret: Ret,
     pub args: [u32; 3],
+    /// Whether beamrt provides an implementation, irrespective of the program's exports.
+    pub(crate) runtime: bool,
 }
 
-pub(crate) const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3]) -> Row {
-    Row { module, function, arity, ret, args }
+pub(crate) const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3], runtime: bool) -> Row {
+    Row { module, function, arity, ret, args, runtime }
 }
 
 /// What the result of a boolean BIF says about its arguments.
@@ -190,16 +191,16 @@ macro_rules! bif_entries {
         ];
 
         pub(crate) const TYPE_FACT_ROWS: &[Row] = &[
-            $($(row($module, $function, $arity, $ret, $args),)?)+
-            $($(row($rt_module, $rt_function, $rt_arity, $rt_ret, $rt_args),)?)*
-            $(row($lib_module, $lib_function, $lib_arity, $lib_ret, $lib_args),)*
+            $($(row($module, $function, $arity, $ret, $args, true),)?)+
+            $($(row($rt_module, $rt_function, $rt_arity, $rt_ret, $rt_args, true),)?)*
+            $(row($lib_module, $lib_function, $lib_arity, $lib_ret, $lib_args, false),)*
         ];
     };
     (@row $module:literal, $function:literal, $arity:literal, Any) => {
-        row($module, $function, $arity, Ret::Any, [0; 3])
+        row($module, $function, $arity, Ret::Any, [0; 3], true)
     };
     (@row $module:literal, $function:literal, $arity:literal, Typed($ret:expr, $args:expr)) => {
-        row($module, $function, $arity, $ret, $args)
+        row($module, $function, $arity, $ret, $args, true)
     };
 }
 
@@ -886,27 +887,21 @@ bif_entries! {
     }
     // Summaries that the type checker must verify against the Erlang function body.
     erlang {
-        ("lists", "all", 2) => (Ret::Bool, [0, NIL | CONS, 0]),
-        ("lists", "any", 2) => (Ret::Bool, [0, NIL | CONS, 0]),
-        ("lists", "append", 1) => (Ret::Any, [LISTP, 0, 0]),
         ("lists", "append", 2) => (Ret::Append, [LISTP, 0, 0]),
         ("lists", "droplast", 1) => (Ret::Some(0), [LISTP, 0, 0]),
         ("lists", "dropwhile", 2) => (Ret::Rest(1), [0, NIL | CONS, 0]),
         ("lists", "duplicate", 2) => (Ret::Repeat, [INT, 0, 0]),
         ("lists", "filter", 2) => (Ret::Some(1), [0, LISTP, 0]),
-        ("lists", "flatten", 1) => (Ret::List, [LISTP, 0, 0]),
         ("lists", "foldl", 3) => (Ret::Fold, [0, 0, LISTP]),
         ("lists", "foldr", 3) => (Ret::Fold, [0, 0, LISTP]),
         ("lists", "map", 2) => (Ret::Mapped, [0, LISTP, 0]),
         ("lists", "mapfoldl", 3) => (Ret::MapFold, [0, 0, LISTP]),
         ("lists", "mapfoldr", 3) => (Ret::MapFold, [0, 0, LISTP]),
         ("lists", "partition", 2) => (Ret::Partition(1), [0, LISTP, 0]),
-        ("lists", "prefix", 2) => (Ret::Bool, [NIL | CONS, NIL | CONS, 0]),
         ("lists", "search", 2) => (Ret::Search(1), [0, NIL | CONS, 0]),
         ("lists", "sort", 1) => (Ret::All(0), [LISTP, 0, 0]),
         ("lists", "splitwith", 2) => (Ret::Split(1), [0, NIL | CONS, 0]),
         ("lists", "subtract", 2) => (Ret::Subtract, [LISTP, LISTP, 0]),
-        ("lists", "suffix", 2) => (Ret::Bool, [NIL | CONS, NIL | CONS, 0]),
         ("lists", "takewhile", 2) => (Ret::Some(1), [0, NIL | CONS, 0]),
         ("lists", "unzip", 1) => (Ret::Unzip, [LISTP, 0, 0]),
         ("lists", "usort", 1) => (Ret::All(0), [LISTP, 0, 0]),
@@ -914,7 +909,6 @@ bif_entries! {
         ("lists", "zipwith", 3) => (Ret::Mapped, [0, LISTP, LISTP]),
         ("maps", "filter", 2) => (Ret::MapSome(1), [0, ITER, 0]),
         ("maps", "fold", 3) => (Ret::Fold, [0, 0, ITER]),
-        ("maps", "map", 2) => (Ret::MapOther(1), [0, ITER, 0]),
         ("maps", "update_with", 3) => (Ret::MapAnswer, [0, FUN, MAP]),
         ("maps", "with", 2) => (Ret::MapSome(1), [LISTP, MAP, 0]),
         ("maps", "without", 2) => (Ret::MapSome(1), [LISTP, MAP, 0]),
@@ -1068,6 +1062,27 @@ pub fn export_shadowed_mode(mode: u64, m: &str, f: &str, a: u32) -> bool {
         crate::abi_names::is_certified_shadowed(m, f, a)
     } else {
         false
+    }
+}
+
+/// The runtime resolution of an MFA after any early resolver entries.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum CallResolution {
+    Missing = 0,
+    Export(usize),
+    Bif(usize),
+}
+
+/// The resolver's choice for a name with registered builtin `bif` and program export `export`:
+/// the builtin when the name is `bif_first`, else the export, else the builtin as a fallback.
+#[inline]
+pub fn choose_target(bif: Option<usize>, bif_first: bool, export: Option<usize>) -> CallResolution {
+    match (bif, export) {
+        (Some(idx), _) if bif_first => CallResolution::Bif(idx),
+        (_, Some(code)) => CallResolution::Export(code),
+        (Some(idx), None) => CallResolution::Bif(idx),
+        (None, None) => CallResolution::Missing,
     }
 }
 

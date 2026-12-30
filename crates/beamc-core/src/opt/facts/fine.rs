@@ -1504,6 +1504,9 @@ impl<'a> Fine<'a> {
             Some(r) => &bifs::ROWS[r],
             None => {
                 self.terms(args);
+                if self.p.bifs.missing(m, f, args.len()) {
+                    return NONE;
+                }
                 return ANY;
             }
         };
