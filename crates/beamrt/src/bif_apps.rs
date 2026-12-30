@@ -541,14 +541,14 @@ fn small_integer_radix(term: Eterm) -> Option<(u32, usize)> {
 }
 
 /// How far the zeros that a number begins with were gone by, in a list or a binary.
-struct LeadingZeros {
-    rest: Eterm,
-    at: usize,
+pub(crate) struct LeadingZeros {
+    pub(crate) rest: Eterm,
+    pub(crate) at: usize,
 }
 
 /// Goes by the zeros that a number begins with, of which there may be any number, in turns. `next` goes
 /// by one, if there is one.
-fn skip_zeros(p: &mut Process, first: LeadingZeros, next: fn(&mut LeadingZeros) -> bool) -> Result<LeadingZeros, Exc> {
+pub(crate) fn skip_zeros(p: &mut Process, first: LeadingZeros, next: fn(&mut LeadingZeros) -> bool) -> Result<LeadingZeros, Exc> {
     use crate::bif::{budget_chunk, set_trap, take_trap, BIF_LEADING_ZEROS};
     let mut zeros = take_trap::<LeadingZeros>(p, BIF_LEADING_ZEROS).map_or(first, |zeros| *zeros);
     let mut steps = 0;

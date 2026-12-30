@@ -2217,6 +2217,8 @@ fn rt_entries_invariants() {
         ("erlang", "list_to_float", 1),
         ("erlang", "integer_to_binary", 1),
         ("erlang", "integer_to_binary", 2),
+        ("binary", "decode_unsigned", 1),
+        ("binary", "decode_unsigned", 2),
         ("unicode", "bin_is_7bit", 1),
         ("erlang", "system_time", 1),
     ];

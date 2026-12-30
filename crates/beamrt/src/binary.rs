@@ -966,10 +966,7 @@ pub(crate) fn read_bytes_range_into(t: Eterm, start: usize, out: &mut [u8]) {
     let (base, off, size) = parts(t);
     assert!(size.is_multiple_of(8));
     assert!(start.saturating_add(out.len()) <= (size >> 3) as usize);
-    let base_bit = off + (start as u64) * 8;
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = read_bits(base, base_bit + (i as u64) * 8, 8) as u8;
-    }
+    write_bits(out, base, off + 8 * start as u64, 8 * out.len() as u64);
 }
 
 /// Reads `n <= 64` bits MSB-first starting at absolute bit `off`.
@@ -1086,6 +1083,11 @@ impl Pair {
 
     #[inline]
     pub(crate) fn order(&self) -> Ordering {
+        if (self.a.1 | self.a.2 | self.b.1 | self.b.2).is_multiple_of(8) {
+            // SAFETY: live binaries have these bytes.
+            let [a, b] = [self.a, self.b].map(|(base, off, bits)| unsafe { bytes_at(base, off, bits) });
+            return a.cmp(b);
+        }
         self.order_of(0, self.common()).then_with(|| self.sizes())
     }
 

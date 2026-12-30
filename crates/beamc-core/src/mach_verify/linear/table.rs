@@ -484,7 +484,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "perf_counter_unit", arity: 0, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    // Integer/atom/binary conversions, unsigned codecs, bin_is_7bit, and clock reads (twentieth batch; the text of an integer, a unit and a binary that is looked through may be long):
+    // Integer/atom/binary conversions, unsigned codecs, bin_is_7bit, and clock reads (twentieth batch; the text of an integer, a unit, the zeros of a number and a binary that is looked through may be long):
     Admitted { module: "erlang", function: "integer_to_binary", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "integer_to_binary", arity: 2, footprint: 0,
@@ -496,9 +496,9 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "binary", function: "encode_unsigned", arity: 2, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "decode_unsigned", arity: 1, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "decode_unsigned", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "referenced_byte_size", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "unicode", function: "bin_is_7bit", arity: 1, footprint: 0,

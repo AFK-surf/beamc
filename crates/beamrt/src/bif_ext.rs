@@ -28,7 +28,6 @@ use crate::scope;
 use crate::process::Process;
 use crate::term::Eterm;
 use beamc_core::abi;
-use std::borrow::Cow;
 use std::mem::MaybeUninit;
 use std::sync::{Arc, OnceLock};
 
@@ -1664,11 +1663,6 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
 // binary
 // ------------------------------------------------------------------------------------------
 
-#[inline]
-fn bin_bytes(t: Eterm) -> Result<Cow<'static, [u8]>, Exc> {
-    binary::borrow_binary(t).ok_or_else(Exc::badarg)
-}
-
 mod binary_search;
 pub use binary_search::{binary_match, binary_matches, binary_replace, binary_split};
 
@@ -1839,9 +1833,33 @@ pub fn binary_encode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
+    use crate::bif_apps::{skip_zeros, LeadingZeros};
+    const MOST: usize = 8 * crate::bignum::BIG_ARITY_MAX;
     let little = endianness(x.get(1))?;
-    let bytes = bin_bytes(x[0])?;
-    let mut le = bytes.into_owned();
+    let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
+    let zeros = if n <= MOST {
+        0
+    } else {
+        let (first, next): (_, fn(&mut LeadingZeros) -> bool) = if little {
+            (n, |zeros| {
+                let is = zeros.at != 0 && binary::read_byte_at(zeros.rest, zeros.at - 1) == Some(0);
+                zeros.at -= usize::from(is);
+                is
+            })
+        } else {
+            (0, |zeros| {
+                let is = binary::read_byte_at(zeros.rest, zeros.at) == Some(0);
+                zeros.at += usize::from(is);
+                is
+            })
+        };
+        skip_zeros(p, LeadingZeros { rest: x[0], at: first }, next)?.at.abs_diff(first)
+    };
+    if n - zeros > MOST {
+        return Err(Exc::system_limit());
+    }
+    let mut le = vec![0; n - zeros];
+    binary::read_bytes_range_into(x[0], if little { 0 } else { zeros }, &mut le);
     if !little {
         le.reverse();
     }
@@ -3486,6 +3504,26 @@ mod tests {
             Eterm::small(0x0201)
         );
         assert_eq!(binary_decode_unsigned(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+        // More zeros than the largest integer has digits are gone by in turns; without them it may be too large.
+        let zeros = 8 * crate::bignum::BIG_ARITY_MAX;
+        for (little, more) in [(false, 1), (true, 1), (false, 100_000), (true, 100_000)] {
+            for (digits, is) in [(&[1u8, 2][..], if little { Some(0x0201) } else { Some(0x0102) }), (&[], Some(0)), (&vec![1; zeros + 1], None)] {
+                let zeros = vec![0; zeros + more];
+                let bytes = if little { [digits, &zeros].concat() } else { [&zeros, digits].concat() };
+                let args = [heap::make_binary(&mut p, &bytes), a(if little { "little" } else { "big" })];
+                let mut turns = 0;
+                let got = loop {
+                    turns += 1;
+                    p.ctx.reds_left = 4000;
+                    match binary_decode_unsigned(&mut p, &args) {
+                        Err(e) if e.is_trap() => assert!(p.ctx.reds_left > -8),
+                        got => break got,
+                    }
+                };
+                assert!(turns >= 8);
+                assert_eq!(got, is.map(Eterm::small).ok_or_else(Exc::system_limit));
+            }
+        }
 
         // 9. binary:bin_to_list/1,2,3 (small stack path + large >64B range path)
         let bl = binary_bin_to_list(&mut p, &[u_bin]).unwrap();

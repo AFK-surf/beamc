@@ -2401,7 +2401,7 @@ const UNREAD: &[(&str, &[&str])] = &[
     ),
     (
         "there is a limit to its length, and nothing is read beyond",
-        &["erlang:list_to_atom/1 1"],
+        &["erlang:list_to_atom/1 1", "binary:decode_unsigned/1 1", "binary:decode_unsigned/2 1"],
     ),
     (
         "nothing but one or a few small terms is taken, and all others are refused or ignored for what they are",
