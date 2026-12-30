@@ -77,7 +77,7 @@ impl Request {
         .map(atom)
         .into();
         let items = OwnedTerm::build(|heap| heap::make_list(heap, &items));
-        let keys = InfoKeys::parse(Some(items.term())).expect("items");
+        let keys = InfoKeys::parse(Some(items.term()), Eterm::NIL).expect("items");
         Self::new(move |target| {
             let answer = info_of(&keys, target).expect("an answer");
             scheduler::send_external(asker, |heap| heap::copy_term(answer.term(), heap));
@@ -735,6 +735,22 @@ fn group_leader_in<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut
 /// Reductions a process is charged for answering a process_info request.
 const PROCESS_INFO_REDS: u64 = 10;
 
+/// Every item of `process_info/2` but `{dictionary, Key}`: what [`info_value`] knows.
+const INFO_ITEMS: [&str; 37] = [
+    "registered_name", "current_stacktrace", "current_function", "initial_call", "status", "messages",
+    "message_queue_len", "binary", "backtrace", "current_location", "message_queue_data", "links", "dictionary",
+    "label", "parent", "priority_messages", "sequential_trace_token", "async_dist", "trap_exit", "monitors",
+    "monitored_by", "error_handler", "priority", "group_leader", "memory", "total_heap_size", "last_calls",
+    "heap_size", "min_bin_vheap_size", "stack_size", "reductions", "max_heap_size", "garbage_collection",
+    "garbage_collection_info", "min_heap_size", "fullsweep_after", "suspending",
+];
+
+/// Where an item is among [`INFO_ITEMS`].
+fn info_item(item: Eterm) -> Option<usize> {
+    let name = item.is_atom().then(|| crate::atom::name(item.atom_id()))??;
+    INFO_ITEMS.iter().position(|known| *known == name)
+}
+
 struct InfoKeys {
     /// Atoms, or `{dictionary, Key}` tuples living in `_owned`.
     keys: Vec<Eterm>,
@@ -760,7 +776,8 @@ fn is_info_item(item: Eterm) -> bool {
 }
 
 impl InfoKeys {
-    fn parse(options: Option<Eterm>) -> Result<Self, Exc> {
+    /// `end` is where a list ends that has no more than [`FEW_ITEMS`].
+    fn parse(options: Option<Eterm>, end: Eterm) -> Result<Self, Exc> {
         let Some(options) = options else {
             return Ok(Self {
                 keys: PROCESS_INFO_KEYS.iter().map(|key| atom(key)).collect(),
@@ -771,7 +788,7 @@ impl InfoKeys {
         };
         let single = if is_info_item(options) {
             true
-        } else if options.proper_list_len().is_some() && options.list_iter().all(is_info_item) {
+        } else if end.is_nil() && options.list_iter().all(is_info_item) {
             false
         } else {
             return Err(Exc::badarg());
@@ -899,7 +916,11 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
     if !target.is_local_pid() {
         return Err(Exc::badarg());
     }
-    let keys = InfoKeys::parse(args.get(1).copied())?;
+    let end = args.get(1).map_or(Eterm::NIL, |&items| after_few(items));
+    if end.is_cons() {
+        return info_of_many(process, target, args[1]);
+    }
+    let keys = InfoKeys::parse(args.get(1).copied(), end)?;
     if target == process.pid() {
         scheduler::fetch_signals(process);
         let owned = keys.collect_owned(process, true)?;
@@ -918,11 +939,131 @@ pub(crate) fn process_info(process: &mut Process, args: &[Eterm]) -> BifResult {
 
 /// What `process_info/1,2` has the target run.
 fn info_of(keys: &InfoKeys, target: Option<&mut Process>) -> Result<OwnedTerm, Exc> {
-    target.map_or(Ok(OwnedTerm::immediate(Eterm::UNDEFINED)), |target| {
-        // Handling the request costs the target reductions, as in ERTS.
-        target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
-        keys.collect_owned(target, false)
-    })
+    let Some(target) = target else {
+        // What is no item is `badarg` of any process.
+        let known = keys.keys.iter().all(|&key| dictionary_item_key(key).is_some() || info_item(key).is_some());
+        return if known { Ok(OwnedTerm::immediate(Eterm::UNDEFINED)) } else { Err(Exc::badarg()) };
+    };
+    // Handling the request costs the target reductions, as in ERTS.
+    target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
+    keys.collect_owned(target, false)
+}
+
+/// As many items at most are told of one after the other, all in one turn. There are fewer that differ, but for
+/// the keys of the dictionary.
+const FEW_ITEMS: usize = 64;
+
+/// What `items` goes on with after [`FEW_ITEMS`], or ends with before.
+fn after_few(mut items: Eterm) -> Eterm {
+    for _ in 0..FEW_ITEMS {
+        if !items.is_cons() {
+            break;
+        }
+        items = items.tail();
+    }
+    items
+}
+
+/// Which of [`INFO_ITEMS`] a list has, a bit each, and one more if it has any `{dictionary, Key}`.
+#[derive(Clone, Copy)]
+struct Wanted(u64);
+
+impl crate::bif::Fold for Wanted {
+    const ID: usize = crate::bif::BIF_INFO_ITEMS;
+}
+
+impl Wanted {
+    const ENTRIES: usize = INFO_ITEMS.len();
+
+    fn add(&mut self, item: Eterm) -> Result<(), Exc> {
+        let entry = dictionary_item_key(item).map(|_| Self::ENTRIES);
+        self.0 |= 1 << entry.or_else(|| info_item(item)).ok_or_else(Exc::badarg)?;
+        Ok(())
+    }
+
+    /// The values, each in its place in a tuple, all of one moment; the dictionary as a map in the last.
+    fn values(self, target: Option<&mut Process>, inspecting_self: bool) -> Result<OwnedTerm, Exc> {
+        let Some(target) = target else {
+            return Ok(OwnedTerm::immediate(Eterm::UNDEFINED));
+        };
+        if !inspecting_self {
+            target.reductions = target.reductions.saturating_add(PROCESS_INFO_REDS);
+        }
+        let mut told = true;
+        let values = OwnedTerm::build(|out| {
+            let mut values = [Eterm::NIL; Self::ENTRIES + 1];
+            for (i, item) in INFO_ITEMS.iter().enumerate().filter(|(i, _)| self.0 >> i & 1 != 0) {
+                match info_value(target, out, item, inspecting_self) {
+                    Some(value) => values[i] = value,
+                    None => {
+                        told = false;
+                        return Eterm::NIL;
+                    }
+                }
+            }
+            if self.0 >> Self::ENTRIES != 0 {
+                let entries = if target.sensitive { Vec::new() } else { target.dict.sorted_entries() };
+                let entries: Vec<_> = entries.into_iter().map(|(key, value)| (heap::copy_term(key, out), heap::copy_term(value, out))).collect();
+                values[Self::ENTRIES] = crate::map::from_pairs(out, &entries);
+            }
+            heap::make_tuple(out, &values)
+        });
+        if told { Ok(values) } else { Err(Exc::badarg()) }
+    }
+}
+
+/// The answer to a long list of items, as far as it is made.
+struct Told {
+    rest: Eterm,
+    values: Eterm,
+    list: heap::ListBuilder,
+}
+
+/// `process_info/2` for more than [`FEW_ITEMS`]: the items are read in turns, the process is asked once for each that
+/// there is, and the answer has them in turns as they were asked for, again where they were asked for again.
+#[cold]
+#[inline(never)]
+fn info_of_many(process: &mut Process, target: Eterm, items: Eterm) -> BifResult {
+    use crate::bif::{budget_chunk, fold_options, set_trap, take_trap, BIF_INFO_ANSWER, BIF_PROCESS_INFO};
+    let mut told = if let Some(told) = take_trap::<Told>(process, BIF_INFO_ANSWER) {
+        *told
+    } else {
+        let values = if process.trap.as_ref().is_some_and(waits_for_answer) {
+            wait_for(process, BIF_PROCESS_INFO, |_| {})?
+        } else {
+            let wanted = fold_options(process, items, Wanted(0), |wanted, item, _| wanted.add(item))?;
+            if target == process.pid() {
+                scheduler::fetch_signals(process);
+                let values = wanted.values(Some(process), true)?;
+                heap::copy_term(values.term(), process)
+            } else {
+                refuse_foreign(target)?;
+                wait_for(process, BIF_PROCESS_INFO, move |complete| {
+                    send(target, Request::new(move |target| complete.finish(wanted.values(target, false))));
+                })?
+            }
+        };
+        if values == Eterm::UNDEFINED {
+            return Ok(values);
+        }
+        Told { rest: items, values, list: heap::ListBuilder::new() }
+    };
+    let mut steps = 0;
+    while told.rest.is_cons() {
+        let item = told.rest.head();
+        let values = told.values.tuple_elems();
+        let value = match dictionary_item_key(item) {
+            Some(key) => crate::map::get(values[Wanted::ENTRIES], key).unwrap_or(Eterm::UNDEFINED),
+            None => values[info_item(item).ok_or_else(Exc::badarg)?],
+        };
+        let pair = heap::make_tuple(process, &[item, value]);
+        told.list.push(process, pair);
+        told.rest = told.rest.tail();
+        if budget_chunk(process, &mut steps) {
+            return Err(set_trap(process, BIF_INFO_ANSWER, told));
+        }
+    }
+    Ok(told.list.finish(Eterm::NIL))
 }
 
 #[derive(Default)]

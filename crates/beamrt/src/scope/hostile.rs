@@ -1567,6 +1567,73 @@ fn what_is_made_of_many_options_is_made_at_the_end() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// Items of `process_info/2`, of which there may be any number, are answered in their order, those that come again
+/// again, with what they are in a short list. What is no item is `badarg` of any process.
+#[test]
+fn many_items_are_told_of_in_their_order() {
+    let outcome = ends(256 * MB, |h| {
+        let furnish = |h: &mut Proc| {
+            let keys = [Eterm::small(1), h.binary(b"key"), heap::make_float(h.process(), 1.0)];
+            for (&key, value) in keys[..2].iter().zip([5, 6]) {
+                named(h, "erlang:put/2", &[key, Eterm::small(value)]).expect("is put");
+            }
+            keys
+        };
+        let keys = furnish(h);
+        let mut asked = ["trap_exit", "memory", "messages", "dictionary", "registered_name", "reductions", "links"].map(atom).to_vec();
+        asked.extend(keys.map(|key| h.tuple(&[atom("dictionary"), key])));
+        let short = h.list(&asked);
+        let all: Vec<_> = (0..LARGE).map(|n| (n * n + n / 7) % asked.len()).collect();
+        let items: Vec<_> = all.iter().map(|&i| asked[i]).collect();
+        let (long, improper) = (h.list(&items), heap::make_list_with_tail(h.process(), &items, Eterm::OK));
+        let wrong = h.list(&[&items[..], &[atom("undefined")]].concat());
+        let me = h.pid();
+        let other = h.spawn(move |h| {
+            furnish(h);
+            h.send(me, Eterm::OK);
+            h.receive_any(None);
+        });
+        h.receive_any(None).expect("is furnished");
+        let gone = h.spawn(|_| {});
+        while crate::scheduler::is_alive(gone) {
+            h.yield_now();
+        }
+        for target in [me, other] {
+            let expected: Vec<_> = named(h, "erlang:process_info/2", &[target, short]).unwrap().list_iter().collect();
+            assert!(expected.iter().zip(&asked).all(|(told, &item)| crate::term::eq_exact(told.tuple_elems()[0], item)));
+            assert!(crate::term::eq_exact(expected[8].tuple_elems()[1], Eterm::small(6)) && expected[9].tuple_elems()[1] == Eterm::UNDEFINED);
+            let answer = if target == me {
+                let (answer, turns) = in_turns(h, "erlang:process_info/2", &[me, long], 10);
+                assert!(turns > 10, "{turns} turns");
+                answer.ok()
+            } else {
+                named(h, "erlang:process_info/2", &[target, long])
+            };
+            let told: Vec<_> = answer.unwrap().list_iter().collect();
+            assert_eq!(told.len(), all.len());
+            for (&told, &i) in told.iter().zip(&all) {
+                // (Its memory and its reductions are other ones by now.)
+                let same = told.tuple_elems()[0] == asked[i] && [1, 5].contains(&i);
+                assert!(same || crate::term::eq_exact(told, expected[i]), "{told} and not {}", expected[i]);
+            }
+            for i in [1, 5] {
+                let mut of_one = told.iter().zip(&all).filter(|(_, &at)| at == i).map(|(told, _)| told.tuple_elems()[1]);
+                let first = of_one.next().unwrap();
+                assert!(of_one.all(|value| crate::term::eq_exact(value, first)));
+            }
+        }
+        assert_eq!(named(h, "erlang:process_info/2", &[gone, long]), Some(Eterm::UNDEFINED));
+        let few = h.list(&[atom("links"), atom("undefined")]);
+        for target in [me, other, gone] {
+            for items in [wrong, improper, few] {
+                assert_eq!(named(h, "erlang:process_info/2", &[target, items]), None);
+            }
+        }
+        h.send(other, Eterm::OK);
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// One that is stopped while it reads its options leaves nothing.
 #[test]
 fn what_is_not_made_yet_goes_with_its_scope() {
