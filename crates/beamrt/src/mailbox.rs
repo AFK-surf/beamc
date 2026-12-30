@@ -1135,6 +1135,27 @@ impl MsgQueue {
         }
     }
 
+    /// Goes on through one lane, by `some` messages at most, whatever there is in the other, to one that `is` holds of,
+    /// which is the peeked one then; whether there is one.
+    #[inline]
+    pub(crate) fn seek_in(&mut self, priority: bool, some: usize, is: impl Fn(Eterm) -> bool) -> bool {
+        let (cursor, lane) = if priority {
+            (&mut self.cur_prio, Peeked::Priority)
+        } else {
+            (&mut self.cur_ord, Peeked::Ordinary)
+        };
+        for _ in 0..some {
+            let Some((term, next)) = Self::first_msg(&self.nodes, cursor) else { break };
+            if is(term) {
+                self.peeked = lane;
+                self.peeked_next = next;
+                return true;
+            }
+            *cursor = next;
+        }
+        false
+    }
+
     /// Marks the peeked message as examined (not matched).
     #[inline]
     pub fn advance(&mut self) {

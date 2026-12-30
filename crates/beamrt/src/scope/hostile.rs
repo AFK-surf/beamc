@@ -11,6 +11,7 @@ use super::{alone, ScopeRef};
 use super::alone_with;
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
+use crate::mailbox::Signal;
 use crate::process::Proc;
 use crate::term::Eterm;
 use beamc_core::abi_names::direct_bif;
@@ -1372,16 +1373,41 @@ fn a_long_mailbox_is_flushed_in_turns() {
         }
         assert_eq!(h.process().mbox.len(), 2 * LARGE + 2);
 
-        // What comes between two turns: of a message in each lane, the first that is met is taken.
-        h.process().ctx.reds_left = 1;
-        assert!(bif::call_entry(h.process(), builtin("erlang:demonitor/2"), &[gone, options]).is_err_and(|e| e.is_trap()));
-        let message = down(h, gone);
-        put(h, message, false);
-        put(h, message, true);
-        let (answer, turns) = in_turns(h, "erlang:demonitor/2", &[gone, options], 1000);
-        assert!(answer == Ok(Eterm::FALSE) && turns > 2, "{answer:?} in {turns} turns");
-        assert_eq!((h.process().mbox.prio_len(), h.process().mbox.len()), (LARGE + 1, 2 * LARGE + 3));
-        assert_eq!(in_turns(h, "erlang:demonitor/2", &[gone, options], 1000).0, Ok(Eterm::FALSE));
+        // What comes between two turns is not looked at, however much it is, and one that was there is taken though
+        // others come before its lane all the time.
+        for found in [false, true] {
+            if found {
+                let message = down(h, gone);
+                put(h, message, false);
+            }
+            let (there, mut turns) = (h.process().mbox.len(), 0);
+            let answer = loop {
+                h.process().ctx.reds_left = 100;
+                turns += 1;
+                match bif::call_entry(h.process(), builtin("erlang:demonitor/2"), &[gone, options]) {
+                    Err(e) if e.is_trap() => {}
+                    answer => break answer,
+                }
+                for lane in [false, true] {
+                    let message = down(h, gone);
+                    put(h, message, lane);
+                    (0..2000).for_each(|_| put(h, small(-1), lane));
+                }
+            };
+            // (Each turn goes through 1,600, and 4,002 come.)
+            assert!(answer == Ok(Eterm::FALSE) && turns > 2 && turns < there / 1600 + 3, "{answer:?} in {turns} turns");
+            assert_eq!(h.process().mbox.len(), there - usize::from(found) + 4002 * (turns - 1));
+            // The later ones are as they came.
+            let later: Vec<_> = h.process().mbox.terms().filter(|m| m.is_tuple() || *m == small(-1)).collect();
+            assert_eq!(later.len(), 4002 * (turns - 1));
+            for (i, message) in later.iter().enumerate() {
+                assert_eq!(message.is_tuple(), i % 2001 == 0);
+            }
+            h.process().mbox = Default::default();
+            for lane in [true, false] {
+                (0..LARGE as i64).map(small).chain([atom("ok")]).for_each(|message| put(h, message, lane));
+            }
+        }
 
         // All others are there, in their order.
         for _ in [true, false] {
@@ -1393,6 +1419,76 @@ fn a_long_mailbox_is_flushed_in_turns() {
         named(h, "erlang:send/2", &[other, Eterm::OK]).expect("is sent");
     });
     assert_eq!(outcome, "{returned,normal}");
+}
+
+/// A `'DOWN'` that was sent before the monitor went, and that the process has not taken yet, finds no monitor: it does
+/// not get into the mailbox, neither while that is flushed nor after it.
+#[test]
+fn a_down_on_its_way_is_flushed_too() {
+    owner(|h| {
+        let small = Eterm::small;
+        for i in 0..LARGE as i64 {
+            h.process().mbox.push(heap::OwnedTerm::immediate(small(i)), false);
+        }
+        let other = crate::scheduler::spawn_rust(
+            |by| {
+                by.receive_any(None);
+            },
+            Default::default(),
+            None,
+        );
+        let monitor = named(h, "erlang:monitor/2", &[atom("process"), other]).expect("a monitor");
+        assert_eq!(h.process().shared().inbound.pending(), 0);
+        // What the end of `other` sends.
+        let me = crate::scheduler::lookup(h.pid().pid_id()).expect("is there");
+        let gone = Signal::MonitorDown { ref_id: monitor.word(0), reason: heap::OwnedTerm::immediate(atom("normal")) };
+        crate::scheduler::push_signal(&me, gone, false);
+        assert_eq!(h.process().shared().inbound.pending(), 1);
+        let options = h.list(&[atom("flush"), atom("info")]);
+        let (answer, turns) = in_turns(h, "erlang:demonitor/2", &[monitor, options], 1000);
+        assert!(answer == Ok(Eterm::TRUE) && turns > 2, "{answer:?} in {turns} turns");
+        crate::scheduler::fetch_signals(h.process());
+        assert_eq!(h.process().shared().inbound.pending(), 0);
+        assert!(h.process().mbox.terms().eq((0..LARGE as i64).map(small)));
+    });
+}
+
+/// Each lane of the mailbox is gone through as far as it went when the monitor was cancelled: what comes later in one
+/// takes nothing of what is due to the other.
+#[test]
+fn what_comes_in_one_lane_takes_no_turn_of_the_other() {
+    owner(|h| {
+        let small = Eterm::small;
+        let me = h.pid();
+        let options = h.list(&[atom("flush"), atom("info")]);
+        for empty in [true, false] {
+            let put = |h: &mut Proc, message: Eterm, priority: bool| h.process().mbox.push(heap::OwnedTerm::copy_of(message), priority);
+            h.process().mbox = Default::default();
+            let gone = named(h, "erlang:monitor/2", &[atom("process"), me]).expect("a monitor");
+            named(h, "erlang:demonitor/1", &[gone]).expect("is gone");
+            let down = h.tuple(&[atom("DOWN"), gone, atom("process"), me, atom("noproc")]);
+            // One lane has nothing, the other has the `'DOWN'` as its last.
+            (0..LARGE as i64).for_each(|i| put(h, small(i), !empty));
+            put(h, down, !empty);
+            let mut turns = 0;
+            let answer = loop {
+                h.process().ctx.reds_left = 100;
+                turns += 1;
+                match bif::call_entry(h.process(), builtin("erlang:demonitor/2"), &[gone, options]) {
+                    Err(e) if e.is_trap() => {}
+                    answer => break answer,
+                }
+                put(h, down, empty);
+                (0..2000).for_each(|_| put(h, small(-1), empty));
+            };
+            assert!(answer == Ok(Eterm::FALSE) && turns > 2, "{answer:?} in {turns} turns");
+            let left: Vec<_> = h.process().mbox.terms().collect();
+            let (old, new): (Vec<_>, Vec<_>) = left.into_iter().partition(|m| m.as_small().is_some_and(|i| i >= 0));
+            assert!(old.into_iter().eq((0..LARGE as i64).map(small)));
+            assert_eq!(new.len(), (turns - 1) * 2001);
+            assert!(new.iter().enumerate().all(|(i, m)| m.is_tuple() == (i % 2001 == 0)));
+        }
+    });
 }
 
 /// The iterator of a map that a program has made may have any number of links.

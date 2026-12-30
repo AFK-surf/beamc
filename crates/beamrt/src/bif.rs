@@ -3288,17 +3288,23 @@ fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
 /// A `demonitor` that has only the messages left to go through; so far there was no `'DOWN'`.
 struct Flushing {
     answer: Eterm,
+    /// How many are left of the priority messages, and of the others, that were there when the monitor went.
+    left: [usize; 2],
 }
 
-/// `erlang:demonitor/1,2`. With `info` the answer is whether the monitor was still there. The monitor
-/// goes in the first turn; with `flush`, the messages are gone through in as many as that takes. How
-/// far that is, the cursors of the mailbox know, which what comes meanwhile does not move.
+/// `erlang:demonitor/1,2`. With `info` the answer is whether the monitor was still there. The monitor goes in the
+/// first turn. With `flush`, the messages there are at that moment are gone through in as many turns as that takes,
+/// and none that comes later: a `'DOWN'` still on its way finds no monitor, and is dropped (`handle_signal`).
+///
+/// OTP 29.1.2 has a `receive {_, Ref, _, _, _} -> .. after 0 -> .. end` there
+/// (`erts_internal:flush_monitor_messages/3`), which looks at what comes meanwhile too. The runtime sends none that it
+/// could find; it would take a message of that form that a process has made itself, which here stays in the mailbox.
 fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     let monitor = a[0];
     if !monitor.is_ref() || term::node_of(monitor) != term::local_node() {
         return Err(Exc::badarg());
     }
-    let flushing = match take_trap::<Flushing>(p, BIF_FLUSH) {
+    let mut flushing = match take_trap::<Flushing>(p, BIF_FLUSH) {
         Some(flushing) => *flushing,
         None => {
             let options = a.get(1).copied().unwrap_or(Eterm::NIL);
@@ -3308,24 +3314,27 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
             if !flush || outcome == scheduler::DemonitorOutcome::RemovedLivePort || !monitor.is_local_ref() {
                 return Ok(answer);
             }
-            Flushing { answer }
+            let priority = p.mbox.prio_len();
+            Flushing { answer, left: [priority, p.mbox.len() - priority] }
         }
     };
     // Drop a pending DOWN for this monitor.
     let rid = monitor.word(0);
-    let mut steps = 0;
-    while let Some(m) = p.mbox.peek() {
-        if m.is_tuple()
-            && m.tuple_elems().len() == 5
-            && m.tuple_elems()[1].is_local_ref()
-            && m.tuple_elems()[1].word(0) == rid
-        {
-            scheduler::recv_remove(p);
-            break;
-        }
-        p.mbox.advance();
-        if budget_chunk(p, &mut steps) {
-            return Err(set_trap(p, BIF_FLUSH, flushing));
+    let is_down = |m: Eterm| {
+        m.is_tuple() && m.tuple_elems().len() == 5 && m.tuple_elems()[1].is_local_ref() && m.tuple_elems()[1].word(0) == rid
+    };
+    'lanes: for lane in 0..2 {
+        while flushing.left[lane] != 0 {
+            let some = flushing.left[lane].min(ELEMS_PER_RED);
+            if p.mbox.seek_in(lane == 0, some, is_down) {
+                scheduler::recv_remove(p);
+                break 'lanes;
+            }
+            flushing.left[lane] -= some;
+            charge(p, (some / ELEMS_PER_RED) as i64);
+            if some == ELEMS_PER_RED && p.ctx.reds_left <= 0 {
+                return Err(set_trap(p, BIF_FLUSH, flushing));
+            }
         }
     }
     p.mbox.reset();

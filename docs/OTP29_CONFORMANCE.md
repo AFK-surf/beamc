@@ -264,6 +264,14 @@ Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` an
 
 Matching OTP's order for large maps would need OTP's map hash and HAMT shape, a change of the `HDR_MAP` layout. Matching it for small maps would need OTP's atom numbering. Neither is planned while no user depends on OTP's bytes.
 
+## `demonitor/2` with `flush`
+
+OTP 29.1.2 runs `receive {_, Ref, _, _, _} -> ... after 0 -> ... end` (`erts_internal:flush_monitor_messages/3`), which
+also looks at the messages that come while it goes through the mailbox. beamrt looks at those that are there when the
+monitor is removed, and at no others, so that it ends however fast messages come. A `'DOWN'` that is still on its way then
+is dropped by both, for want of a monitor. The one difference: a message of that form that a process has made itself and
+that comes while the mailbox is gone through stays there, and OTP removes it.
+
 ## Runtime-provided I/O servers
 
 A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started. They keep an executable alive only while they have work: it ends once they have written what they were sent.
