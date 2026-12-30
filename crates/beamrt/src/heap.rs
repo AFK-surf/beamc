@@ -828,6 +828,12 @@ impl SharedBlockPool {
         block
     }
 
+    fn put(&mut self, block: BlockAllocation) {
+        self.words += block.words;
+        crate::account::allocations::shared(|| self.blocks.push_back((Instant::now(), block)));
+        SHARED_BLOCKS_COUNT.store(self.blocks.len(), Ordering::Release);
+    }
+
     fn pop_oldest(&mut self) -> Option<BlockAllocation> {
         let (_, block) = self.blocks.pop_front()?;
         self.words -= block.words;
@@ -876,9 +882,7 @@ fn cache_shared_block(block: BlockAllocation) {
         }
         *slot = shared.pop_oldest();
     }
-    shared.words += block.words;
-    crate::account::allocations::shared(|| shared.blocks.push_back((Instant::now(), block)));
-    SHARED_BLOCKS_COUNT.store(shared.blocks.len(), Ordering::Release);
+    shared.put(block);
 }
 
 /// `(small, large)` pools of this thread.
@@ -1052,42 +1056,86 @@ impl Block {
     /// steady-state GC and high-churn workers.
     pub(crate) fn release_large_in_place(&mut self) {
         if self.words() > LOCAL_MAX_BLOCK_WORDS {
-            // SAFETY: `words` is zeroed before dropping so `Block::drop` becomes a no-op
-            // and never double-frees this allocation.
-            let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
-            crate::account::block_drop(allocation.words * 8);
-            self.allocation = ManuallyDrop::new(BlockAllocation::NONE);
-            drop(allocation);
+            drop(self.take_allocation());
         }
     }
 
-    /// Gives back a part of a block that nothing refers to any more; whether it is all gone. A
+    /// What takes the place of a block that is given back: it has no memory.
+    pub(crate) const fn released() -> Self {
+        Block { allocation: ManuallyDrop::new(BlockAllocation::NONE) }
+    }
+
+    /// Whether the block is large enough to be a mapping of its own.
+    pub(crate) fn is_mapping(&self) -> bool {
+        self.words() >= POOL_MIN_WORDS
+    }
+
+    /// Leaves the block to a pool that has room for it without another having to go; whether one
+    /// had. Its pages stay mapped, so this takes the same time whatever its size.
+    pub(crate) fn give_to_pool(&mut self) -> bool {
+        let words = self.words();
+        if words <= LOCAL_MAX_BLOCK_WORDS && crate::scheduler::on_normal_scheduler() {
+            let taken = BLOCK_POOL.try_with(|p| {
+                let Ok(mut pools) = p.try_borrow_mut() else { return false };
+                let pool = &mut pools.1;
+                let same = pool.blocks.iter().filter(|cached| cached.words == words).count();
+                let room = same < LOCAL_SIZE_COPIES
+                    && pool.blocks.len() < POOL_MAX_BLOCKS
+                    && pool.words + words <= POOL_MAX_WORDS;
+                if room {
+                    pool.put(self.take_allocation(), POOL_MAX_BLOCKS, POOL_MAX_WORDS);
+                }
+                room
+            });
+            if taken == Ok(true) {
+                return true;
+            }
+        }
+        let mut shared = SHARED_BLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let same = || shared.blocks.iter().filter(|(_, cached)| cached.words == words).count();
+        let room = shared.blocks.len() < SHARED_MAX_BLOCKS
+            && shared.words + words <= SHARED_MAX_WORDS
+            && (words > LOCAL_MAX_BLOCK_WORDS || same() < LOCAL_SIZE_COPIES);
+        if room {
+            shared.put(self.take_allocation());
+        }
+        room
+    }
+
+    /// Takes the memory out of the block, which is no longer on the account then.
+    fn take_allocation(&mut self) -> BlockAllocation {
+        // SAFETY: what is put in its place has no words, which `Block::drop` leaves alone.
+        let allocation = unsafe { ManuallyDrop::take(&mut self.allocation) };
+        self.allocation = ManuallyDrop::new(BlockAllocation::NONE);
+        crate::account::block_drop(allocation.words * 8);
+        allocation
+    }
+
+    /// Gives back a part of a block that nothing refers to any more, about `most` bytes of it. A
     /// block that is dropped after some steps gives back what is left.
     ///
-    /// The kernel takes time for each page it takes back, so a mapping of more than `STEP`
-    /// beyond the pooled sizes loses `STEP` bytes of its end, page for page, and stays a mapping
-    /// larger than the pooled ones: the last step gives back what is left as a whole. Where
-    /// a mapping cannot shrink (Wasm: the allocator, which takes no time for the pages), the
-    /// first step does.
-    pub(crate) fn release_step(&mut self) -> bool {
-        /// 0.06 to 0.2 ms on Linux; a multiple of every page size.
-        const STEP: usize = (1 << 20) / 8;
+    /// The kernel takes time for each page it takes back, so a mapping loses pages at its end,
+    /// and stays of a size that is a mapping of its own: the last step gives back what is left.
+    /// Where a mapping cannot shrink (Wasm: the allocator, which takes no time for the pages),
+    /// the first step does.
+    pub(crate) fn release_step(&mut self, most: usize) -> Returned {
+        /// A multiple of every page size, so that each step gives something back.
+        const LEAST: usize = 64 * 1024;
         let words = self.words();
-        if words <= LOCAL_MAX_BLOCK_WORDS {
-            drop(core::mem::replace(self, Block { allocation: ManuallyDrop::new(BlockAllocation::NONE) }));
-            return true;
+        if !self.is_mapping() {
+            drop(core::mem::replace(self, Block::released()));
+            return Returned { done: true, bytes: 0 };
         }
-        let kept = words - STEP;
+        let step = (most.clamp(LEAST, 1 << 20) & !(LEAST - 1)) / 8;
+        let kept = words.saturating_sub(step);
         // SAFETY: nothing refers to the block, whose mapping this uniquely owns.
-        if kept > LOCAL_MAX_BLOCK_WORDS
-            && unsafe { memory::shrink_block(self.start(), words * 8, kept * 8) }
-        {
-            crate::alloc_info::block_resized(-((STEP * 8) as i64), true);
+        if kept >= POOL_MIN_WORDS && unsafe { memory::shrink_block(self.start(), words * 8, kept * 8) } {
+            crate::alloc_info::block_resized(-((step * 8) as i64), true);
             self.allocation.words = kept;
-            return false;
+            return Returned { done: false, bytes: step * 8 };
         }
-        self.release_large_in_place();
-        true
+        drop(self.take_allocation());
+        Returned { done: true, bytes: if cfg!(target_arch = "wasm32") { 0 } else { words * 8 } }
     }
 
     /// Drops the block without parking oversized mappings (`> LOCAL_MAX_BLOCK_WORDS`)
@@ -2154,6 +2202,15 @@ impl HeapFrag {
     }
 }
 
+/// What a step of giving dead memory back came to.
+pub(crate) struct Returned {
+    /// Nothing is left.
+    pub(crate) done: bool,
+    /// What went back to the system, which takes time for each page: 0.06 to 0.2 ms for 1 MiB on
+    /// Linux.
+    pub(crate) bytes: usize,
+}
+
 /// Releases a dead fragment in two passes so MSO pointers may still refer
 /// to headers in earlier chunks while the first pass is running.
 pub(crate) struct FragmentCleanup {
@@ -2176,9 +2233,13 @@ impl FragmentCleanup {
         Self { fragment, scan, chunk: None }
     }
 
-    pub(crate) fn step(&mut self) -> bool {
+    /// Releases one reference, or gives back one chunk or about `most` bytes of a large one.
+    pub(crate) fn step(&mut self, most: usize) -> Returned {
+        let mut bytes = 0;
         if let Some(chunk) = &mut self.chunk {
-            if chunk.release_step() {
+            let returned = chunk.release_step(most);
+            bytes = returned.bytes;
+            if returned.done {
                 self.chunk = None;
             }
         } else if !self.scan.is_null() {
@@ -2192,7 +2253,7 @@ impl FragmentCleanup {
                 }
             }
         } else if !self.fragment.tail.is_null() {
-            unsafe {
+            let allocation = unsafe {
                 let tail = self.fragment.tail;
                 let head = (*tail).next;
                 if head == tail {
@@ -2200,18 +2261,16 @@ impl FragmentCleanup {
                 } else {
                     (*tail).next = (*head).next;
                 }
-                let allocation = MbufHeader::into_block_allocation(head);
-                let mut chunk = Block {
-                    allocation: ManuallyDrop::new(allocation),
-                };
-                if !chunk.release_step() {
-                    self.chunk = Some(chunk);
-                }
+                MbufHeader::into_block_allocation(head)
+            };
+            let mut chunk = Block { allocation: ManuallyDrop::new(allocation) };
+            if chunk.is_mapping() && !chunk.give_to_pool() {
+                self.chunk = Some(chunk);
             }
         } else {
-            return true;
+            return Returned { done: true, bytes: 0 };
         }
-        false
+        Returned { done: false, bytes }
     }
 }
 
@@ -5047,9 +5106,19 @@ mod tests {
                         let mut block = Block::new(words);
                         let words = block.words();
                         let mut steps = 1;
-                        while !block.release_step() {
+                        let mut given = 0;
+                        // More than a page of any system, never more than asked for or 1 MiB.
+                        let ask = [1, 200_000, 9 << 20];
+                        loop {
+                            let ask = ask[steps % 3];
+                            let returned = block.release_step(ask);
+                            if returned.done {
+                                break;
+                            }
+                            assert!(returned.bytes >= 65_536 && returned.bytes <= ask.clamp(65_536, 1 << 20));
+                            given += returned.bytes;
                             let left = block.words();
-                            assert_eq!(words - left, steps * (MB as usize / 8));
+                            assert_eq!((words - left) * 8, given);
                             assert_eq!(account.used() - before, left as i64 * 8);
                             // What is left is still there.
                             unsafe { block.end().sub(1).write(7) };
@@ -5058,7 +5127,7 @@ mod tests {
                                 break;
                             }
                         }
-                        assert!(steps > words * 8 / (3 * MB as usize) || dropped_early, "{words}: {steps}");
+                        assert!(steps > words * 8 / MB as usize || dropped_early, "{words}: {steps}");
                         drop(block);
                         assert_eq!(account.used(), before, "{words}");
                     }
@@ -5071,7 +5140,7 @@ mod tests {
 
     #[test]
     fn a_dead_fragment_with_a_large_chunk_goes_in_steps() {
-        use super::{FragmentCleanup, HeapFrag, TermAlloc};
+        use super::{FragmentCleanup, HeapFrag, TermAlloc, POOL_MIN_WORDS};
         let mut frag = HeapFrag::with_capacity(9_000_000);
         frag.alloc_words(9_000_000);
         let binary = make_binary(&mut frag, &[7; 200]);
@@ -5079,11 +5148,18 @@ mod tests {
         unsafe { RcBinary::inc(rc) };
         assert_eq!(frag.chunk_count(), 2);
         let mut cleanup = FragmentCleanup::new(frag);
-        let mut steps = 0;
-        while !cleanup.step() {
+        let (mut steps, mut given) = (0, 0);
+        loop {
+            let returned = cleanup.step(1 << 20);
+            if returned.done {
+                break;
+            }
+            assert!(returned.bytes < (1 << 20) + POOL_MIN_WORDS * 8);
+            given += returned.bytes;
             steps += 1;
         }
-        assert!(steps > 9_000_000 * 8 / (1 << 20), "{steps}");
+        // The chunk is larger than what the pools hold, and is given back whole.
+        assert!(steps > 9_000_000 * 8 / (1 << 20) && given >= 9_000_000 * 8, "{steps} {given}");
         assert_eq!(unsafe { RcBinary::refcount(rc) }, 1);
         unsafe { RcBinary::dec(rc) };
     }

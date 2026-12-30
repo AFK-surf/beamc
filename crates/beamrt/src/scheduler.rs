@@ -5073,6 +5073,9 @@ fn leave_process_stack(p: &mut Process) -> ! {
 
 const EXIT_WORK_PER_SLICE: usize = 256;
 const EXIT_REDS_PER_WORK: u64 = 16;
+/// Memory given back to the system for one work, 4 us of a turn: 1 MiB, which takes Linux up to
+/// 0.2 ms, is what an island's process may do in a turn.
+const EXIT_BYTES_PER_WORK: usize = 16 * 1024;
 
 /// Releases everything a process owns and notifies links/monitors. Runs on a scheduler
 /// thread after the process switched out for the last time (or was killed while queued).
@@ -5086,6 +5089,8 @@ pub(crate) struct ExitState {
     monitor: usize,
     port: usize,
     fragment: Option<heap::FragmentCleanup>,
+    /// A large block of the heap that is given back in steps.
+    block: Option<heap::Block>,
     signals: Option<crate::mailbox::SignalCleanup>,
     cleanup: bool,
 }
@@ -5161,6 +5166,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         monitor: 0,
         port: 0,
         fragment: None,
+        block: None,
         signals: None,
         cleanup: false,
     }));
@@ -5183,6 +5189,11 @@ fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
         enqueue(pr);
     }
     initial - budget
+}
+
+/// Charges memory given back to the system, except for the one work each step costs anyway.
+fn charge_returned(budget: &mut usize, bytes: usize) {
+    *budget -= (bytes / EXIT_BYTES_PER_WORK).min(*budget - 1);
 }
 
 impl ExitState {
@@ -5272,7 +5283,7 @@ impl ExitState {
             } else if let Some(&port) = p.ports.get(self.port) {
                 crate::port::owner_exited(Eterm::from_port(port), me, reason);
                 self.port += 1;
-            } else if self.cleanup_step(p) {
+            } else if self.cleanup_step(p, budget) {
                 return true;
             }
             *budget -= 1;
@@ -5280,7 +5291,9 @@ impl ExitState {
         false
     }
 
-    fn cleanup_step(&mut self, p: &mut Process) -> bool {
+    /// One step of releasing what the process owned; whether nothing is left. The caller charges
+    /// one work for it, and this what the memory it gave back comes to besides.
+    fn cleanup_step(&mut self, p: &mut Process, budget: &mut usize) -> bool {
         if !self.cleanup {
             // Drop opaque continuations before releasing their inputs and
             // fragments. They are never resumed once the process is dead.
@@ -5295,9 +5308,11 @@ impl ExitState {
             return false;
         }
         if let Some(frag) = &mut self.fragment {
-            if frag.step() {
+            let returned = frag.step(*budget * EXIT_BYTES_PER_WORK);
+            if returned.done {
                 self.fragment = None;
             }
+            charge_returned(budget, returned.bytes);
             return false;
         }
         let frag = if !p.heap.frags.is_empty() {
@@ -5311,6 +5326,26 @@ impl ExitState {
         };
         if let Some(frag) = frag {
             self.fragment = Some(heap::FragmentCleanup::new(frag));
+            return false;
+        }
+        if let Some(block) = &mut self.block {
+            let returned = block.release_step(*budget * EXIT_BYTES_PER_WORK);
+            if returned.done {
+                self.block = None;
+            }
+            charge_returned(budget, returned.bytes);
+            return false;
+        }
+        // Nothing reads the heap any more: what was in it has been released above.
+        let large = if p.heap.young.is_mapping() {
+            Some(core::mem::replace(&mut p.heap.young, heap::Block::released()))
+        } else {
+            p.heap.old.take_if(|old| old.is_mapping())
+        };
+        if let Some(mut block) = large {
+            if !block.give_to_pool() {
+                self.block = Some(block);
+            }
             return false;
         }
         #[cfg(target_arch = "wasm32")]
