@@ -282,29 +282,33 @@ fn begin(src: &[u8], flags: Flags) -> Result<Compiling, CompileError> {
     Compiling::new(src, flags.pcre_options()).map_err(|e| (e.msg, e.offset))
 }
 
-fn finish_pattern(src: &[u8], flags: Flags, engine: Engine, pattern: Pattern) -> Arc<Compiled> {
+impl Compiled {
+    fn new(src: &[u8], mut flags: Flags, engine: Engine, pattern: Pattern) -> Arc<Self> {
+        // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
+        flags.unicode = pattern.opts.unicode;
+        let mut names: Vec<_> = pattern.names.into_iter().map(|(name, group)| (name.into_bytes(), group)).collect();
+        names.sort();
+        Arc::new(Self {
+            engine,
+            flags,
+            newline: pattern.opts.newline,
+            groups: pattern.groups,
+            names,
+            src: src.to_vec(),
+        })
+    }
+}
+
+/// Has `c`, which was compiled from `src` with `flags`, found again; the one that is, if there was one.
+fn keep_pattern(src: &[u8], flags: Flags, c: Arc<Compiled>) -> Arc<Compiled> {
     let bucket = usize::from(flags.bits());
-    let key = flags;
-    let mut flags = flags;
-    // `(*UTF)` switches the pattern (and its subjects) to UTF-8.
-    flags.unicode = pattern.opts.unicode;
-    let mut names: Vec<_> = pattern.names.into_iter().map(|(name, group)| (name.into_bytes(), group)).collect();
-    names.sort();
-    let c = Arc::new(Compiled {
-        engine,
-        flags,
-        newline: pattern.opts.newline,
-        groups: pattern.groups,
-        names,
-        src: src.to_vec(),
-    });
     let scope = scope::current();
     let mut g = scope.patterns.lock();
     // Another scheduler may have compiled the same pattern while we built it.
     if let Some(existing) = g.buckets[bucket]
         .as_ref()
         .and_then(|patterns| patterns.get(src))
-        .and_then(|v| v.iter().find(|(f, _)| *f == key))
+        .and_then(|v| v.iter().find(|(f, _)| *f == flags))
     {
         return Arc::clone(&existing.1);
     }
@@ -317,7 +321,7 @@ fn finish_pattern(src: &[u8], flags: Flags, engine: Engine, pattern: Pattern) ->
         .get_or_insert_with(HashMap::new)
         .entry(src.to_vec())
         .or_default()
-        .push((key, Arc::clone(&c)));
+        .push((flags, Arc::clone(&c)));
     g.len += 1;
     scope.patterns.weight.fetch_add(c.size() + src.len(), Ordering::Relaxed);
     c
@@ -629,7 +633,10 @@ impl CompileRun {
                     let made = compiling.go_on(&mut left);
                     charge_steps(p, had, left);
                     match made {
-                        Some(Ok((engine, pattern))) => return Ok(Ok(finish_pattern(&self.src, self.flags, engine, pattern))),
+                        Some(Ok((engine, pattern))) => {
+                            let made = Compiled::new(&self.src, self.flags, engine, pattern);
+                            return Ok(Ok(keep_pattern(&self.src, self.flags, made)));
+                        }
                         Some(Err(e)) => return Ok(Err((e.msg, e.offset))),
                         None => {}
                     }
