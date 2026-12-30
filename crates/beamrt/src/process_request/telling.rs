@@ -40,6 +40,8 @@ enum Part {
 pub(crate) struct Copies {
     pub(super) out: HeapFrag,
     long: CopyProgress,
+    /// One of them is too large for any fragment: there will be no copy of it.
+    pub(super) is_refused: bool,
 }
 
 impl Copies {
@@ -62,14 +64,21 @@ impl Copies {
         if *budget == 0 {
             return None;
         }
-        let (copy, _) = self.long.step(term, budget).ok()?;
-        self.out.absorb(copy.frag);
-        Some(copy.term)
+        match self.long.step(term, budget) {
+            Ok((copy, _)) => {
+                self.out.absorb(copy.frag);
+                Some(copy.term)
+            }
+            Err(e) => {
+                self.is_refused |= !e.is_trap();
+                None
+            }
+        }
     }
 
     /// Gives back what there is; whether that is all.
     pub(crate) fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
-        let Self { out, long } = self;
+        let Self { out, long, .. } = self;
         long.abort_step(budget, bytes_per_work, || (!out.is_empty()).then(|| std::mem::take(out)))
     }
 }
@@ -416,8 +425,10 @@ impl Telling {
 /// `p` goes on with the first answer it owes; whether that is done. If not, only this may be done with `p` next.
 pub(crate) fn tell(p: &mut Process, budget: &mut usize) -> bool {
     let Some(mut telling) = p.tellings.pop_front() else { return true };
-    let told = if p.scope.is_ending() {
-        telling.abort_step(budget, BYTES_PER_WORK).then(|| Err(Exc::badarg()))
+    let is_refused = telling.answer.as_ref().is_some_and(|answer| answer.copies.is_refused);
+    let told = if is_refused || p.scope.is_ending() {
+        let error = if is_refused { Exc::system_limit() } else { Exc::badarg() };
+        telling.abort_step(budget, BYTES_PER_WORK).then_some(Err(error))
     } else {
         let self_asks = telling.complete.id == p.id;
         let answer = telling.answer.get_or_insert_with(|| Box::new(Answer::new()));

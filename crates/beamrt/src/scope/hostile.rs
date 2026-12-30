@@ -2462,6 +2462,40 @@ fn what_is_not_made_yet_goes_with_its_scope() {
     });
 }
 
+/// One that is stopped while it reads for which keys it asks, or answers them, leaves nothing either.
+#[test]
+fn the_keys_of_a_question_go_with_their_scope() {
+    const KEYS: i64 = 40_000;
+    for turns in [1, 10, 40, 160, 200, 240] {
+        owner(move |h| {
+            let begun = Arc::new(AtomicBool::new(false));
+            let tell = begun.clone();
+            let entry = body(move |h| {
+                let items: Vec<_> = (0..KEYS).map(|i| h.tuple(&[atom("dictionary"), Eterm::small(i)])).collect();
+                let args = [h.pid(), h.list(&items)];
+                for turn in 0..turns {
+                    h.process().ctx.reds_left = 100;
+                    let answer = bif::call_entry(h.process(), builtin("erlang:process_info/2"), &args);
+                    assert!(answer.is_err_and(|e| e.is_trap()), "{turn}");
+                    // (It may be the process itself that tells.)
+                    h.yield_now();
+                }
+                tell.store(true, Ordering::Release);
+                loop {
+                    h.yield_now();
+                }
+            });
+            let (s, scope) = started(h, 256 * MB, entry, Eterm::NIL);
+            while !begun.load(Ordering::Acquire) {
+                h.yield_now();
+            }
+            scope.island().stop();
+            assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{stopped,0}", "{turns}");
+            assert_eq!(scope.account().used(), 0, "{turns}");
+        });
+    }
+}
+
 /// `erlang:memory` adds up what the tables take in turns, however many there are.
 #[test]
 fn the_memory_of_many_tables_is_added_up_in_turns() {

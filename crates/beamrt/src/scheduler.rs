@@ -5398,7 +5398,7 @@ pub(crate) struct ExitState {
     table: Option<crate::ets::TableDrain>,
     insertion: Option<Box<crate::ets::Batch>>,
     update: Option<Box<crate::bif_ext::ElementUpdate>>,
-    asked: Option<crate::process_request::Copies>,
+    asked: Option<crate::process_request::Left>,
     send_copy: Option<Box<copy::SendCopy>>,
     spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
@@ -5525,8 +5525,8 @@ fn charge_returned(budget: &mut usize, bytes: usize) {
 
 impl ExitState {
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
-        if let Some(copies) = &mut self.asked {
-            if !copies.abort_step(budget, EXIT_BYTES_PER_WORK) {
+        if let Some(left) = &mut self.asked {
+            if !left.abort_step(budget, EXIT_BYTES_PER_WORK) {
                 return false;
             }
             self.asked = None;

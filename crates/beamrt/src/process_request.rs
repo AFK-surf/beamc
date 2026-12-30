@@ -621,17 +621,34 @@ fn keep(process: &mut Process, told: OwnedTerm) -> Eterm {
     })
 }
 
-/// What a process that ends leaves of a `process_info`, which may be of any size: an answer that came, or the copies
-/// it is given back.
+/// What a process that ends in the midst of reading or answering a `process_info` of its own had for that.
+pub(crate) struct Left {
+    seen: ProcDict,
+    copies: Copies,
+}
+
+impl Left {
+    /// Gives some of it back; whether all is.
+    pub(crate) fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        give_back(&mut self.seen, budget, bytes_per_work) && self.copies.abort_step(budget, bytes_per_work)
+    }
+}
+
+/// What a process that ends leaves of a `process_info`, which may be of any size: an answer that came, or what it is
+/// to give back.
 #[cold]
 #[inline(never)]
-pub(crate) fn leave_question(process: &mut Process) -> Option<Copies> {
+pub(crate) fn leave_question(process: &mut Process) -> Option<Left> {
     let response = process.take_exit_trap::<Response>(crate::bif::BIF_PROCESS_INFO);
     let told = response.and_then(|response| response.lock().unwrap_or_else(|e| e.into_inner()).take());
     if let Some(Ok(told)) = told {
         process.discard_copy(told.frag);
     }
-    process.take_exit_trap::<Asking>(crate::bif::BIF_INFO_ITEMS).map(|asking| asking.copies)
+    if let Some(asking) = process.take_exit_trap::<Asking>(crate::bif::BIF_INFO_ITEMS) {
+        return Some(Left { seen: asking.seen, copies: asking.copies });
+    }
+    let told = process.take_exit_trap::<Told>(crate::bif::BIF_INFO_ANSWER)?;
+    Some(Left { seen: told.seen, copies: Copies::default() })
 }
 
 pub(crate) fn wait_for(
@@ -787,15 +804,17 @@ fn has_room(process: &mut Process, seen: &mut ProcDict) -> bool {
 
 /// Gives `seen` back, whether all of it.
 fn is_given_back(process: &mut Process, seen: &mut ProcDict) -> bool {
-    with_copy_budget(process, |budget| {
-        while let Some(returned) = seen.release_step(budget.saturating_mul(scheduler::COPY_BYTES_PER_WORK)) {
-            *budget = budget.saturating_sub(returned.bytes / scheduler::COPY_BYTES_PER_WORK);
-            if *budget == 0 {
-                return false;
-            }
+    with_copy_budget(process, |budget| give_back(seen, budget, scheduler::COPY_BYTES_PER_WORK))
+}
+
+fn give_back(seen: &mut ProcDict, budget: &mut usize, bytes_per_work: usize) -> bool {
+    while let Some(returned) = seen.release_step(budget.saturating_mul(bytes_per_work)) {
+        *budget = budget.saturating_sub(returned.bytes / bytes_per_work);
+        if *budget == 0 {
+            return false;
         }
-        true
-    })
+    }
+    true
 }
 
 fn with_copy_budget<T>(process: &mut Process, run: impl FnOnce(&mut usize) -> T) -> T {
@@ -812,6 +831,11 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
     use crate::bif::{budget_chunk, set_trap, take_trap, BIF_INFO_ITEMS};
     let begun = take_trap::<Asking>(process, BIF_INFO_ITEMS);
     let mut asking = begun.map_or_else(|| Asking::new(items), |asking| *asking);
+    if asking.copies.is_refused {
+        let all = is_given_back(process, &mut asking.seen)
+            && with_copy_budget(process, |budget| asking.copies.abort_step(budget, scheduler::COPY_BYTES_PER_WORK));
+        return Err(if all { Exc::system_limit() } else { set_trap(process, BIF_INFO_ITEMS, asking) });
+    }
     let mut steps = 0;
     let end = loop {
         let (item, rest) = if asking.rest.is_cons() {
