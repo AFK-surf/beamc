@@ -1395,6 +1395,24 @@ fn a_long_mailbox_is_flushed_in_turns() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// The iterator of a map that a program has made may have any number of links.
+#[test]
+fn a_long_iterator_is_looked_at_in_turns() {
+    let outcome = ends(256 * MB, |h| {
+        let key = Eterm::small(1);
+        let keys = h.list(&[key]);
+        let map = named(h, "maps:from_keys/2", &[keys, key]).expect("a map");
+        let rest = heap::make_cons(h.process(), Eterm::small(0), map);
+        for (end, valid) in [(atom("none"), true), (rest, true), (atom("ok"), false), (Eterm::NIL, false)] {
+            let iterator = (0..LARGE).fold(end, |next, _| h.tuple(&[key, key, next]));
+            let (answer, turns) = in_turns(h, "erts_internal:mc_iterator/1", &[iterator], 1000);
+            assert_eq!(answer, Ok(if valid { iterator } else { Eterm::NIL }));
+            assert!(turns > 2, "{turns} turns");
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// Options and digits, of which there may be any number, are gone through in turns, and none is lost
 /// between them: neither the first, nor the last.
 #[test]

@@ -5,7 +5,7 @@
 //! `dist.c`, `erlang.erl`, `erts_internal.erl`) including its `badarg` cases.
 
 use crate::atom;
-use crate::bif::{fold_options, option_flags, option_switches, BifResult, Exc, Fold, BIF_IS_7BIT};
+use crate::bif::{fold_options, option_flags, option_switches, BifResult, Exc, Fold, BIF_IS_7BIT, BIF_MAP_LINKS};
 use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
@@ -1793,13 +1793,14 @@ pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
                 .unwrap_or(Eterm::NIL),
         );
     }
-    // `{K, V, Iter}` chains end in `[Path | Map]` or `none`.
-    let (mut it, mut links) = (t, 0);
+    // `{K, V, Iter}` chains end in `[Path | Map]` or `none`, and may be of any length.
+    let (mut it, mut links) = (crate::bif::take_trap::<Eterm>(p, BIF_MAP_LINKS).map_or(t, |it| *it), 0);
     while it.is_tuple() && it.tuple_elems().len() == 3 {
         it = it.tuple_elems()[2];
-        links += 1;
+        if crate::bif::budget_chunk(p, &mut links) {
+            return Err(crate::bif::set_trap(p, BIF_MAP_LINKS, it));
+        }
     }
-    crate::scope::pass_wide(links);
     let valid = it == a("none")
         || (it.is_cons()
             && crate::bif_ext::erts_internal_map_next(p, &[it.head(), it.tail(), a("iterator")])

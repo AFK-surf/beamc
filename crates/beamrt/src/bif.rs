@@ -1214,6 +1214,7 @@ pub(crate) const BIF_BIGNUM_PARSE_BINARY: usize = 64;
 pub(crate) const BIF_LEADING_ZEROS: usize = 65;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
+pub(crate) const BIF_MAP_LINKS: usize = 76;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1234,7 +1235,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
-    BIF_IS_7BIT,
+    BIF_IS_7BIT, BIF_MAP_LINKS,
 ];
 
 struct SuspendTrap {
