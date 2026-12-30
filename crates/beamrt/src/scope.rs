@@ -738,11 +738,6 @@ mod allocation_tests {
         use crate::heap::OwnedTerm;
         use crate::nif::heap::{local_pid, small, Heap};
 
-        // Timers go to the schedulers in turn, those of other tests too: alone, each has had some
-        // before the account is looked at.
-        if !alone("scope::allocation_tests::tables_timers_and_binaries_leave_only_the_warmed_caches") {
-            return;
-        }
         let scope = Scope::limited(0, 8 << 20);
         let _in = enter(ScopeRef::new(&scope));
         let account = scope.account();
@@ -759,20 +754,22 @@ mod allocation_tests {
             let msg = OwnedTerm::build(|f| crate::heap::make_tuple(f, &[Eterm::OK]));
             let timer = scheduler::send_after(60_000, Eterm::NIL, msg);
             assert!(scheduler::cancel_timer(timer).is_some());
-            let before = account.used();
+            let before = account.live_allocations().0;
             let binary = RcBinary::from_vec(black_box(vec![3; 1024]));
-            assert_eq!(account.used() - before, 1024 + size_of::<RcBinary>() as i64);
+            assert_eq!(account.live_allocations().0 - before, 1024 + size_of::<RcBinary>() as i64);
             // SAFETY: the constructor returned one reference, held only here.
             unsafe { RcBinary::dec(binary) };
         };
         for _ in 0..64 {
             cycle();
         }
-        let before = account.used();
+        let (live, count, _) = account.live_allocations();
         for _ in 0..10_000 {
             cycle();
         }
-        assert_eq!(account.used(), before);
+        let (still, still_count, storage) = account.live_allocations();
+        assert_eq!((still, still_count), (live, count));
+        assert_eq!(account.used(), live + storage as i64);
         drop(heap);
         assert!(scope.close());
         scope.dissolve();
