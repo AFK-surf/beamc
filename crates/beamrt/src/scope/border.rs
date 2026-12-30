@@ -296,6 +296,32 @@ mod tests {
     }
 
     #[test]
+    fn a_report_has_no_more_bytes_than_it_may() {
+        owner(|h| {
+            // With its tag and length.
+            for (bytes, len) in [(REASON_BYTES - 5, Ok(REASON_BYTES)), (REASON_BYTES - 4, Err(Refused::Memory))] {
+                let reason = h.binary(&vec![0; bytes]);
+                assert_eq!(Packed::new(reason, Some(REASON_BYTES)).map(|packed| packed.len()), len);
+            }
+        });
+    }
+
+    #[test]
+    fn a_scope_without_room_still_tells_how_its_processes_ended() {
+        owner(|h| {
+            let entry = body(|h| {
+                let scope = h.process().scope;
+                account::other(4 * MB as i64);
+                let told = Packed::new(Eterm::KILLED, Some(REASON_BYTES)).is_ok();
+                assert!(told && scope.room() == 0 && scope.is_ending());
+                account::other(-4 * MB as i64);
+            });
+            let (s, scope) = started(h, 2 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "memory_exceeded");
+        });
+    }
+
+    #[test]
     fn a_message_arrives_as_a_copy_with_the_receivers_atoms() {
         owner(|h| {
             crate::atom::intern("only the program's own atom");

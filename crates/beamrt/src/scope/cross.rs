@@ -42,6 +42,10 @@ impl Packed {
         let mut encoder = EncodeState::crossing(term.0, report.is_some());
         loop {
             let (_, done) = encoder.run::<true>(STEPS, &mut bytes).map_err(|_| Refused::Term)?;
+            if bytes.len() > report.unwrap_or(usize::MAX) {
+                return Err(Refused::Memory);
+            }
+            // Of a scope that ends, or has no room any more, what is complete is still told.
             if done {
                 return Ok(Self { bytes, known_atoms: scope.island.is_some() });
             }
