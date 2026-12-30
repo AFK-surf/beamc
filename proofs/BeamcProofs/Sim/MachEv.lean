@@ -1131,7 +1131,7 @@ takes it over with R2c-a, #1773). Its clauses in the resolver's order:
   no successor here. `RowSem.applyMfa .terms` unwraps it before it reads this (`resolveUnwrapped`),
   as `RowSem.applyFun` does for an export fun;
 * the `on_load` control calls (`:1668-1723`) are not told apart: they fall into the arms below,
-  which a certified image never returns through (`gate_on_load_control` fail-stops first,
+  which a certified image never returns through (`bif::gate_by_name` fail-stops first,
   `Halts`);
 * then an admitted builtin before the exports: one admitted by name (`F0Builtin`) or one with
   argument rows (`F0ArgBuiltin`, `ARG_ADMITTED`, #1772), called with arguments the gate admits

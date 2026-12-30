@@ -3701,15 +3701,8 @@ fn send_untraced(
     Err(BadDest)
 }
 
-/// Whether the current scope reaches other nodes: they are the network, which only the program
-/// itself has, and not on wasm. What is sent to them is dropped otherwise, as by OTP's undistributed
-/// node, and a link or a monitor finds `noconnection`.
-pub(crate) fn reaches_nodes() -> bool {
-    cfg!(not(target_arch = "wasm32")) && scope::current().is_root()
-}
-
 fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm, connect: bool) -> Result<Sent, BadDest> {
-    if !reaches_nodes() {
+    if !scope::current().reaches_nodes() {
         if dest.is_pid() || dest.is_ref() || dest.is_tuple() && dest.tuple_elems()[1].is_atom() {
             return Ok(if connect { Sent::Yes } else { Sent::NoConnect });
         }
@@ -4020,7 +4013,7 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) -> bool {
         } else {
             crate::port::exit_signal(to, from, reason);
         }
-    } else if to.is_pid() && reaches_nodes() {
+    } else if to.is_pid() && scope::current().reaches_nodes() {
         // A process of another node: a link exit or an `exit/2` signal over the connection.
         crate::dist::control::exit(from, to, reason, matches!(kind, ExitKind::Link));
     }
@@ -4537,7 +4530,7 @@ pub(crate) fn link_with_priority(p: &mut Process, target: Eterm, priority: bool)
     } else if target.is_local_port() {
         crate::port::link(target, p.pid());
     } else if target.is_pid() {
-        let linked = if reaches_nodes() {
+        let linked = if scope::current().reaches_nodes() {
             crate::dist::control::link(p.pid(), target)
         } else {
             Err(crate::atom!("noconnection"))
@@ -4560,7 +4553,7 @@ pub fn unlink(p: &mut Process, target: Eterm) {
         }
     } else if target.is_local_port() {
         crate::port::unlink(target, p.pid());
-    } else if target.is_pid() && linked && reaches_nodes() {
+    } else if target.is_pid() && linked && scope::current().reaches_nodes() {
         crate::dist::control::unlink(p.pid(), target);
     }
 }
@@ -4595,7 +4588,7 @@ fn is_remote_monitor_target(target: Eterm) -> bool {
 
 /// Ends monitor `ref_id` of `watcher` on a target of another node (`DEMONITOR_P`).
 fn demonitor_remote(watcher: Eterm, ref_id: u64, target: Eterm) {
-    if reaches_nodes() {
+    if scope::current().reaches_nodes() {
         crate::dist::control::demonitor(watcher, ref_id, target);
     }
 }
@@ -4640,7 +4633,7 @@ pub(crate) fn monitor_as(p: &mut Process, rid: u64, target: Eterm, priority: boo
         priority,
     });
     let failure = if is_remote_monitor_target(resolved) {
-        if reaches_nodes() {
+        if scope::current().reaches_nodes() {
             crate::dist::control::monitor(p.pid(), rid, resolved).err()
         } else {
             Some(crate::atom!("noconnection"))

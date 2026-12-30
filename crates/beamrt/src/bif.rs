@@ -25,6 +25,45 @@ use std::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
+/// Has the calling builtin refuse a call that is not for the caller's scope. This is where a right is
+/// asked for, and nothing but the tables ([`right!`], [`by_item!`]) does it.
+macro_rules! permitted {
+    (any $p:ident) => {};
+    (root $p:ident) => {
+        if !$p.scope.is_root() {
+            return refused();
+        }
+    };
+}
+
+/// Names, and whether each is for the root scope alone.
+type Items = &'static [(&'static str, bool)];
+
+/// A builtin that does different things for the name it is given, with a right for each. Which they
+/// are is in the table.
+macro_rules! by_item {
+    (
+        $(#[$doc:meta])*
+        fn $f:ident($p:ident, $a:ident), $table:ident: $item:expr;
+        $( $( $name:literal )|+ => $right:ident $body:expr, )*
+        _ => $other:expr $(,)?
+    ) => {
+        $(#[$doc])*
+        fn $f($p: &mut Process, $a: &[Eterm]) -> BifResult {
+            let item = $item;
+            $(
+                if $( item == crate::atom!($name) )||+ {
+                    permitted!($right $p);
+                    return $body;
+                }
+            )*
+            $other
+        }
+
+        const $table: Items = &[$( $( ($name, same_name(stringify!($right), "root")), )+ )*];
+    };
+}
+
 /// Internal exception class used to request a trap (never visible to Erlang code).
 pub const EXC_TRAP: u64 = 0x7F;
 pub const EXC_HIBERNATE: u64 = 0x7E;
@@ -35,6 +74,8 @@ pub(crate) const EXC_KILL: u64 = 0x7B;
 /// Returned only by [`gated_bif`], the stand-in of a builtin a certified image does not admit;
 /// [`call_entry`] ends the instance on it, naming the builtin (R-RT-BIF-GATE).
 const EXC_GATED: u64 = 0x7A;
+/// Not an exception: the call goes on in compiled code ([`Exc::enter`]).
+pub(crate) const EXC_ENTER: u64 = 0x79;
 
 const _: () = {
     assert!(EXC_TRAP != EXC_HIBERNATE);
@@ -51,6 +92,8 @@ const _: () = {
     assert!(EXC_GATED != EXC_FALLBACK && EXC_GATED != 0x7B);
     assert!(EXC_GATED != abi::EXC_NONE && EXC_GATED != abi::EXC_THROW);
     assert!(EXC_GATED != abi::EXC_ERROR && EXC_GATED != abi::EXC_EXIT);
+    // Below all of the above and above what Erlang code sees.
+    assert!(EXC_ENTER < EXC_GATED && EXC_ENTER > abi::EXC_EXIT);
 };
 
 /// A raised exception (`class` is `abi::EXC_*`).
@@ -114,6 +157,11 @@ impl Exc {
             class: EXC_FALLBACK,
             reason: Eterm::NIL,
         }
+    }
+    /// The call is one of the compiled function at `code`, without arguments. As
+    /// [`fallback`](Self::fallback), it is for the builtins of calls that the resolver makes.
+    pub(crate) fn enter(code: usize) -> Exc {
+        Exc { class: EXC_ENTER, reason: Eterm(code as u64) }
     }
     #[inline]
     pub(crate) fn is_fallback(&self) -> bool {
@@ -2785,59 +2833,35 @@ fn b_error(_: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::throw(a[0]))
 }
-fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let flag = a[0];
-    if flag == crate::atom!("monitor_nodes") {
-        if !p.scope.is_root() {
-            return refused();
-        }
-        return crate::dist::control::monitor_nodes(p, a[1], Eterm::NIL);
-    }
-    if flag.is_tuple() {
-        if let [kind, options] = flag.tuple_elems() {
-            if *kind == crate::atom!("monitor_nodes") {
-                if !p.scope.is_root() {
-                    return refused();
-                }
-                return crate::dist::control::monitor_nodes(p, a[1], *options);
-            }
-        }
-    }
-    if flag == crate::atom!("async_dist") {
-        let new = bool_arg(a[1])?;
-        return Ok(Eterm::from_bool(std::mem::replace(&mut p.async_dist, new)));
-    }
-    if flag == crate::atom!("sensitive") {
-        let new = bool_arg(a[1])?;
-        return Ok(Eterm::from_bool(std::mem::replace(&mut p.sensitive, new)));
-    }
-    if flag == crate::atom!("error_handler") {
+by_item! {
+/// `process_flag/2`. [`b_process_flag_of`] is what is left to set of another process.
+fn b_process_flag(p, a), PROCESS_FLAGS: a[0];
+    "async_dist" => any Ok(Eterm::from_bool(std::mem::replace(&mut p.async_dist, bool_arg(a[1])?))),
+    "sensitive" => any Ok(Eterm::from_bool(std::mem::replace(&mut p.sensitive, bool_arg(a[1])?))),
+    "error_handler" => any {
         if !a[1].is_atom() {
             return Err(Exc::badarg());
         }
-        return Ok(std::mem::replace(&mut p.error_handler, a[1]));
-    }
-    if flag == crate::atom!("trap_exit") {
-        let new = bool_arg(a[1])?;
-        return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
-    }
-    if flag == crate::atom!("message_queue_data") {
+        Ok(std::mem::replace(&mut p.error_handler, a[1]))
+    },
+    "trap_exit" => any Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, bool_arg(a[1])?))),
+    "message_queue_data" => any {
         let data = crate::mailbox::MessageQueueData::from_atom(a[1]).ok_or_else(Exc::badarg)?;
-        return Ok(p.mbox.set_data(data).atom());
-    }
-    if flag == crate::atom!("priority") {
+        Ok(p.mbox.set_data(data).atom())
+    },
+    "priority" => any {
         let pr = crate::process::Priority::from_atom(a[1]).ok_or_else(Exc::badarg)?;
-        return Ok(p.set_priority(pr).atom());
-    }
-    if flag == crate::atom!("fullsweep_after") {
+        Ok(p.set_priority(pr).atom())
+    },
+    "fullsweep_after" => any {
         let n = a[1].as_small().filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
         let old = std::mem::replace(&mut p.heap.fullsweep_after, u32::try_from(n).unwrap_or(u32::MAX));
-        return Ok(heap::make_uint(p, u64::from(old)));
-    }
-    if flag == crate::atom!("max_heap_size") {
-        return crate::max_heap::process_flag(p, a[1]);
-    }
-    if flag == crate::atom!("min_heap_size") {
+        Ok(heap::make_uint(p, u64::from(old)))
+    },
+    "max_heap_size" => any {
+        crate::max_heap::process_flag(p, a[1])
+    },
+    "min_heap_size" => any {
         let n = as_usize(a[1])?;
         let new_min = crate::process::min_heap_floor(n).ok_or_else(Exc::badarg)?;
         if !crate::scope::has_room(8 * new_min) {
@@ -2850,26 +2874,53 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         if p.heap.young_target < new_min {
             p.heap.young_target = new_min;
         }
-        return Ok(heap::make_uint(p, old as u64));
-    }
-    if flag == crate::atom!("min_bin_vheap_size") {
+        Ok(heap::make_uint(p, old as u64))
+    },
+    "min_bin_vheap_size" => any {
         let min = crate::process::binary_heap_floor(as_usize(a[1])?);
         let old = p.heap.set_binary_heap_floor(min);
         if p.heap.binary_gc_due() {
             p.ctx.set_heap_limit(p.ctx.heap_top());
         }
-        return Ok(heap::make_uint(p, old as u64));
-    }
-    process_flag_shared(p, flag, a[1])
+        Ok(heap::make_uint(p, old as u64))
+    },
+    "save_calls" => root save_calls(p, a[1]),
+    "monitor_nodes" => root crate::dist::control::monitor_nodes(p, a[1], Eterm::NIL),
+    _ => match *flag_or_item(a[0]) {
+        [flag, options] => process_flag_with(p, &[flag, options, a[1]]),
+        _ => Err(Exc::badarg()),
+    },
 }
 
+by_item! {
+/// `process_flag({Flag, Options}, Value)`, given `Flag`, `Options` and `Value`.
+fn process_flag_with(p, a), PROCESS_FLAGS_WITH: a[0];
+    "monitor_nodes" => root crate::dist::control::monitor_nodes(p, a[2], a[1]),
+    _ => Err(Exc::badarg()),
+}
+
+by_item! {
+/// `erts_internal:process_flag(Pid, Flag, Value)`.
+fn b_process_flag_of(p, a), PROCESS_FLAGS_OF: a[1];
+    "save_calls" => root crate::process_request::process_flag(p, a),
+    // It says what is wrong with the pid, before the flag.
+    _ => crate::process_request::process_flag(p, a),
+}
+
+/// The elements of a flag or an item with options.
+fn flag_or_item(t: Eterm) -> &'static [Eterm] {
+    if t.is_tuple() { t.tuple_elems() } else { &[] }
+}
+
+/// What a process may set of another one: `save_calls`.
 pub(crate) fn process_flag_shared(p: &mut Process, flag: Eterm, value: Eterm) -> BifResult {
     if flag != crate::atom!("save_calls") {
         return Err(Exc::badarg());
     }
-    if !p.scope.is_root() {
-        return refused();
-    }
+    save_calls(p, value)
+}
+
+fn save_calls(p: &mut Process, value: Eterm) -> BifResult {
     let size = value
         .as_small()
         .filter(|&value| (0..=10_000).contains(&value))
@@ -3632,6 +3683,11 @@ pub(crate) fn logical_cpus() -> usize {
     1
 }
 
+#[cfg(target_arch = "wasm32")]
+fn check_io(_: &mut Process) -> Eterm {
+    Eterm::NIL
+}
+
 /// The runtime uses one shared kernel poll set.
 #[cfg(not(target_arch = "wasm32"))]
 fn check_io(p: &mut Process) -> Eterm {
@@ -3789,160 +3845,52 @@ fn b_memory1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
-/// Whether `system_info/1` tells a process of an island of `item`: what the program was built for
-/// and may do, and what the process's own scope has. The rest is about the instance and the machine.
-pub(crate) fn may_ask_system_info(item: Eterm) -> Result<(), Exc> {
-    if item.is_tuple() {
-        return match item.tuple_elems().first() == Some(&crate::atom!("wordsize")) {
-            true => Ok(()),
-            false => Err(Exc::badarg()),
-        };
-    }
-    let name = if item.is_atom() { atom::name(item.atom_id()).unwrap_or("") } else { "" };
-    let told = matches!(
-        name,
-        "atom_count" | "atom_limit" | "build_type" | "creation" | "debug_compiled" | "dirty_cpu_schedulers"
-            | "dirty_cpu_schedulers_online" | "dirty_io_schedulers" | "dynamic_trace" | "emu_flavor" | "endian"
-            | "ets_always_compress" | "ets_count" | "ets_limit" | "fullsweep_after" | "heap_type" | "lock_checking"
-            | "lock_counting" | "logical_processors" | "logical_processors_available" | "logical_processors_online"
-            | "machine" | "max_heap_size" | "message_queue_data" | "min_bin_vheap_size" | "min_heap_size"
-            | "nif_version" | "os_type" | "otp_release" | "port_count" | "port_limit" | "process_count"
-            | "process_limit" | "scheduler_id" | "schedulers" | "schedulers_online" | "smp_support" | "start_time"
-            | "system_architecture" | "system_version" | "thread_pool_size" | "threads" | "time_correction"
-            | "time_warp_mode" | "version" | "wordsize"
-    );
-    if told { Ok(()) } else { Err(Exc::badarg()) }
+/// A figure that is told as a small integer.
+fn number(n: usize) -> Eterm {
+    Eterm::small(n as i64)
 }
 
-fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let item = a[0];
-    if let Some(confined) = crate::scope::confined() {
-        (confined.system_info)(item)?;
-    }
-    if item == crate::atom!("system_logger") {
-        return Ok(crate::system_logger::get());
-    }
-    if item == crate::atom!("message_queue_data") {
-        return Ok(crate::mailbox::MessageQueueData::default().atom());
-    }
-    if item == crate::atom!("dist_ctrl") {
-        return Ok(crate::dist::control::dist_ctrl(p));
-    }
-    let rt = scheduler::runtime();
-    let n = |v: usize| Eterm::small(v as i64);
-    if item == crate::atom!("sequential_tracer") {
-        return crate::trace::seq_tracer_info(p, item);
-    }
-    if item == crate::atom!("dynamic_trace") {
-        return Ok(crate::atom!("none"));
-    }
-    if item == crate::atom!("schedulers") || item == crate::atom!("schedulers_online") {
-        return Ok(n(rt.schedulers.len()));
-    }
-    if item == crate::atom!("logical_processors")
-        || item == crate::atom!("logical_processors_available")
-        || item == crate::atom!("logical_processors_online")
-    {
-        return Ok(n(logical_cpus()));
-    }
-    if item == crate::atom!("wordsize") {
-        return Ok(n(8));
-    }
-    if item.is_tuple()
-        && item.tuple_elems().len() == 2
-        && item.tuple_elems()[0] == crate::atom!("wordsize")
-    {
-        let which = item.tuple_elems()[1];
-        if which == crate::atom!("internal") || which == crate::atom!("external") {
-            return Ok(n(8));
-        }
-        return Err(Exc::badarg());
-    }
-    if item.is_tuple() {
-        if let &[tag, reference, opts] = item.tuple_elems() {
-            if tag == crate::atom!("memory_internal") {
-                if !reference.is_ref() || opts.proper_list_len().is_none() {
-                    return Err(Exc::badarg());
-                }
-                let mut allocs = Vec::new();
-                for opt in opts.list_iter() {
-                    let Some(name) = atom::name(opt.atom_id()).filter(|_| opt.is_atom()) else {
-                        return Err(Exc::badarg());
-                    };
-                    if !matches!(
-                        name,
-                        "temp_alloc"
-                            | "eheap_alloc"
-                            | "binary_alloc"
-                            | "ets_alloc"
-                            | "driver_alloc"
-                            | "sl_alloc"
-                            | "ll_alloc"
-                            | "fix_alloc"
-                            | "std_alloc"
-                            | "sys_alloc"
-                            | "mseg_alloc"
-                            | "literal_alloc"
-                            | "test_alloc"
-                            | "exec_alloc"
-                    ) {
-                        return Err(Exc::badarg());
-                    }
-                    allocs.push(opt);
-                }
-                // erlang:memory/0,1 (stock erlang.erl) folds the replies of every aux
-                // work thread: the first carries beamrt's memory snapshot as alloc_util
-                // block sizes, the others nothing (`no_aux_work_threads() - 1` replies).
-                let snap = MemorySnapshot::collect(p);
-                let replies = rt.schedulers.len();
-                for id in 1..=replies {
-                    let msg = OwnedTerm::build(|f| {
-                        let ref_copy = heap::copy_term(reference, f);
-                        let mut entries = Vec::with_capacity(allocs.len());
-                        if id == 1 {
-                            for &alloc in &allocs {
-                                let size =
-                                    snap.alloc_bytes(atom::name(alloc.atom_id()).unwrap_or(""));
-                                let sz = heap::make_int_i128(f, i128::from(size));
-                                let size_t = heap::make_tuple(f, &[crate::atom!("size"), sz]);
-                                let sizes = heap::make_list(f, &[size_t]);
-                                let block = heap::make_tuple(f, &[alloc, sizes]);
-                                let blocks_l = heap::make_list(f, &[block]);
-                                let blocks =
-                                    heap::make_tuple(f, &[crate::atom!("blocks"), blocks_l]);
-                                let mbcs_l = heap::make_list(f, &[blocks]);
-                                let mbcs = heap::make_tuple(f, &[crate::atom!("mbcs"), mbcs_l]);
-                                let data = heap::make_list(f, &[mbcs]);
-                                entries.push(heap::make_tuple(f, &[alloc, Eterm::small(0), data]));
-                            }
-                        }
-                        let info = heap::make_list(f, &entries);
-                        heap::make_tuple(f, &[ref_copy, Eterm::small(id as i64), info])
-                    });
-                    p.enqueue_msg(msg, false);
-                }
-                return Ok(Eterm::TRUE);
-            }
-        }
-    }
-    if item == crate::atom!("max_heap_size") {
-        return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
-    }
-    if item.is_tuple() {
-        if let &[tag, alloc] = item.tuple_elems() {
-            if tag == crate::atom!("allocator") {
-                let snap = MemorySnapshot::collect(p);
-                let other = (snap.ets, snap.sl_bytes(), snap.literal);
-                return crate::alloc_info::info(p, alloc, other)
-                    .ok_or_else(Exc::badarg);
-            }
-        }
-    }
-    if item == crate::atom!("alloc_util_allocators") {
+by_item! {
+/// `system_info/1`. A process of an island is told what the program was built for and may do, and
+/// what its own scope has. The rest is about the instance and the machine.
+fn b_system_info(p, a), SYSTEM_INFO: a[0];
+    "schedulers" | "schedulers_online" => any Ok(number(scheduler::runtime().schedulers.len())),
+    "logical_processors" | "logical_processors_available" | "logical_processors_online" => any Ok(number(logical_cpus())),
+    "wordsize" => any Ok(number(8)),
+    "message_queue_data" => any Ok(crate::mailbox::MessageQueueData::default().atom()),
+    "dynamic_trace" => any Ok(crate::atom!("none")),
+    "otp_release" => any Ok(heap::make_charlist(p, "29")),
+    "system_version" => any Ok(heap::make_charlist(p, "Erlang/OTP 29 [beamc-aot]\n")),
+    "version" => any Ok(heap::make_charlist(p, "beamrt")),
+    "machine" => any Ok(heap::make_charlist(p, "BEAM")),
+    "system_architecture" => any {
+        let arch = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
+        Ok(heap::make_charlist(p, &arch))
+    },
+    "process_count" => any Ok(number(p.scope.process_count())),
+    "atom_count" => any Ok(number(atom::count())),
+    "dirty_cpu_schedulers" | "dirty_cpu_schedulers_online" => any {
+        Ok(number(crate::nif::dirty_scheduler_count(
+            crate::nif::DirtyKind::Cpu,
+        )))
+    },
+    "dirty_io_schedulers" => any {
+        Ok(number(crate::nif::dirty_scheduler_count(
+            crate::nif::DirtyKind::Io,
+        )))
+    },
+    "thread_pool_size" => any Ok(number(0)),
+    "emu_flavor" => any Ok(crate::atom!("aot")),
+    "os_type" => any crate::bif_ext::os_type(p, &[]),
+    "max_heap_size" => any Ok(crate::max_heap::MaxHeap::current_default().as_map(p)),
+    "system_logger" => root Ok(crate::system_logger::get()),
+    "dist_ctrl" => root Ok(crate::dist::control::dist_ctrl(p)),
+    "sequential_tracer" => root crate::trace::seq_tracer_info(p, a[0]),
+    "alloc_util_allocators" => root {
         let names: Vec<Eterm> = ALLOC_UTIL_ALLOCATORS.iter().map(|n| atom::atom(n)).collect();
-        return Ok(heap::make_list(p, &names));
-    }
-    if item == crate::atom!("allocated_areas") {
+        Ok(heap::make_list(p, &names))
+    },
+    "allocated_areas" => root {
         // The areas erlang:memory/0 reads beside the allocators: atoms and code.
         let snap = MemorySnapshot::collect(p);
         let atom_used = heap::make_int_i128(p, i128::from(snap.atom_used));
@@ -3950,9 +3898,9 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
         let code = heap::make_int_i128(p, i128::from(snap.code));
         let a = heap::make_tuple(p, &[crate::atom!("atom_space"), atom_all, atom_used]);
         let c = heap::make_tuple(p, &[crate::atom!("loaded_code"), code]);
-        return Ok(heap::make_list(p, &[a, c]));
-    }
-    if item == crate::atom!("ethread_info") {
+        Ok(heap::make_list(p, &[a, c]))
+    },
+    "ethread_info" => root {
         let mk_str = |p: &mut Process, s: &str| heap::make_charlist(p, s);
         let mk_3 = |p: &mut Process, k: &str, v: &str, ops: &[&str]| {
             let ks = mk_str(p, k);
@@ -4010,108 +3958,120 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             mk_2(p, "Native spinlocks", "ethread"),
             mk_2(p, "Native rw-spinlocks", "ethread"),
         ];
-        return Ok(heap::make_list(p, &items));
-    }
-    if item == crate::atom!("otp_release") {
-        return Ok(heap::make_charlist(p, "29"));
-    }
-    if item == crate::atom!("system_version") {
-        return Ok(heap::make_charlist(p, "Erlang/OTP 29 [beamc-aot]\n"));
-    }
-    if item == crate::atom!("version") {
-        return Ok(heap::make_charlist(p, "beamrt"));
-    }
-    if item == crate::atom!("machine") {
-        return Ok(heap::make_charlist(p, "BEAM"));
-    }
-    if item == crate::atom!("system_architecture") {
-        let arch = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
-        return Ok(heap::make_charlist(p, &arch));
-    }
-    if item == crate::atom!("process_count") {
-        return Ok(n(p.scope.process_count()));
-    }
-    if item == crate::atom!("atom_count") {
-        return Ok(n(atom::count()));
-    }
-    if item == crate::atom!("dirty_cpu_schedulers")
-        || item == crate::atom!("dirty_cpu_schedulers_online")
-    {
-        return Ok(n(crate::nif::dirty_scheduler_count(
-            crate::nif::DirtyKind::Cpu,
-        )));
-    }
-    if item == crate::atom!("dirty_io_schedulers") {
-        return Ok(n(crate::nif::dirty_scheduler_count(
-            crate::nif::DirtyKind::Io,
-        )));
-    }
-    if item == crate::atom!("thread_pool_size") {
-        return Ok(n(0));
-    }
-    if item == crate::atom!("emu_flavor") {
-        return Ok(crate::atom!("aot"));
-    }
-    // Track 11A (P1-2): compiled-in OTP code asks for these (`os:type/0` is
-    // `erlang:system_info(os_type)`, used by `filename`, `code`, `io_lib`, ...).
-    if item == crate::atom!("os_type") {
-        return crate::bif_ext::os_type(p, &[]);
-    }
-    if let Some(name) = atom::name(item.atom_id()).filter(|_| item.is_atom()) {
-        let atom = |s: &str| Ok(atom::atom(s));
-        match name {
-            "endian" => {
-                return atom(if cfg!(target_endian = "big") {
-                    "big"
-                } else {
-                    "little"
-                })
-            }
-            "smp_support" | "threads" => return Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
-            "debug_compiled" | "lock_checking" | "lock_counting" | "ets_always_compress" => {
-                return Ok(Eterm::FALSE)
-            }
-            "build_type" => return atom("opt"),
-            "heap_type" => return atom("private"),
-            "kernel_poll" => return Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
-            #[cfg(not(target_arch = "wasm32"))]
-            "check_io" => return Ok(check_io(p)),
-            #[cfg(target_arch = "wasm32")]
-            "check_io" => return Ok(Eterm::NIL),
-            "nif_version" => return Ok(heap::make_charlist(p, "2.18")),
-            "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
-            "os_version" => {
-                let (maj, min, patch) = os_version_tuple();
-                return Ok(heap::make_tuple(p, &[n(maj), n(min), n(patch)]));
-            }
-            "process_limit" => return Ok(n(crate::exports::process_limit())),
-            "port_limit" => return Ok(n(1 << 16)),
-            "atom_limit" => return Ok(n(1 << 20)),
-            "ets_limit" => return Ok(n(1 << 26)),
-            "port_count" => return Ok(n(0)),
-            "ets_count" => return Ok(n(crate::ets::all_tables().len())),
-            "scheduler_id" => return Ok(n(scheduler::scheduler_id(p))),
-            "time_warp_mode" => return atom("no_time_warp"),
-            "time_correction" => return Ok(Eterm::TRUE),
-            "start_time" => return Ok(n(0)),
-            "creation" => return Ok(n(0)),
-            "fullsweep_after" => {
-                let v = n(p.heap.fullsweep_after as usize);
-                return Ok(heap::make_tuple(p, &[crate::atom!("fullsweep_after"), v]));
-            }
-            "min_heap_size" => {
-                let v = n(crate::process::MIN_HEAP_SIZE);
-                return Ok(heap::make_tuple(p, &[crate::atom!("min_heap_size"), v]));
-            }
-            "min_bin_vheap_size" => {
-                let v = n(crate::process::MIN_BIN_VHEAP_SIZE);
-                return Ok(heap::make_tuple(p, &[crate::atom!("min_bin_vheap_size"), v]));
-            }
-            _ => {}
-        }
-    }
-    Err(Exc::badarg())
+        Ok(heap::make_list(p, &items))
+    },
+    "endian" => any Ok(atom::atom(if cfg!(target_endian = "big") { "big" } else { "little" })),
+    "smp_support" | "threads" => any Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
+    "debug_compiled" | "lock_checking" | "lock_counting" | "ets_always_compress" => any Ok(Eterm::FALSE),
+    "build_type" => any Ok(crate::atom!("opt")),
+    "heap_type" => any Ok(crate::atom!("private")),
+    "nif_version" => any Ok(heap::make_charlist(p, "2.18")),
+    "process_limit" => any Ok(number(crate::exports::process_limit())),
+    "port_limit" => any Ok(number(1 << 16)),
+    "atom_limit" => any Ok(number(1 << 20)),
+    "ets_limit" => any Ok(number(1 << 26)),
+    "port_count" | "start_time" | "creation" => any Ok(number(0)),
+    "ets_count" => any Ok(number(crate::ets::all_tables().len())),
+    "scheduler_id" => any Ok(number(scheduler::scheduler_id(p))),
+    "time_warp_mode" => any Ok(crate::atom!("no_time_warp")),
+    "time_correction" => any Ok(Eterm::TRUE),
+    "fullsweep_after" => any Ok(heap::make_tuple(p, &[a[0], number(p.heap.fullsweep_after as usize)])),
+    "min_heap_size" => any Ok(heap::make_tuple(p, &[a[0], number(crate::process::MIN_HEAP_SIZE)])),
+    "min_bin_vheap_size" => any Ok(heap::make_tuple(p, &[a[0], number(crate::process::MIN_BIN_VHEAP_SIZE)])),
+    "kernel_poll" => root Ok(Eterm::from_bool(!cfg!(target_arch = "wasm32"))),
+    "check_io" => root Ok(check_io(p)),
+    "driver_version" => root Ok(heap::make_charlist(p, "3.3")),
+    "os_version" => root {
+        let (major, minor, patch) = os_version_tuple();
+        Ok(heap::make_tuple(p, &[number(major), number(minor), number(patch)]))
+    },
+    _ => match *flag_or_item(a[0]) {
+        [item, first] => system_info_of(p, &[item, first]),
+        [item, first, second] => system_info_of(p, &[item, first, second]),
+        _ => Err(Exc::badarg()),
+    },
 }
+
+by_item! {
+/// `system_info/1` of a tuple, given its elements.
+fn system_info_of(p, a), SYSTEM_INFO_OF: a[0];
+    "wordsize" => any match a[1..] {
+        [which] if which == crate::atom!("internal") || which == crate::atom!("external") => Ok(number(8)),
+        _ => Err(Exc::badarg()),
+    },
+    "allocator" => root {
+        let [_, alloc] = *a else { return Err(Exc::badarg()) };
+        let snap = MemorySnapshot::collect(p);
+        let other = (snap.ets, snap.sl_bytes(), snap.literal);
+        crate::alloc_info::info(p, alloc, other).ok_or_else(Exc::badarg)
+    },
+    "memory_internal" => root {
+        let [_, reference, opts] = *a else { return Err(Exc::badarg()) };
+        if !reference.is_ref() || opts.proper_list_len().is_none() {
+            return Err(Exc::badarg());
+        }
+        let mut allocs = Vec::new();
+        for opt in opts.list_iter() {
+            let Some(name) = atom::name(opt.atom_id()).filter(|_| opt.is_atom()) else {
+                return Err(Exc::badarg());
+            };
+            if !matches!(
+                name,
+                "temp_alloc"
+                    | "eheap_alloc"
+                    | "binary_alloc"
+                    | "ets_alloc"
+                    | "driver_alloc"
+                    | "sl_alloc"
+                    | "ll_alloc"
+                    | "fix_alloc"
+                    | "std_alloc"
+                    | "sys_alloc"
+                    | "mseg_alloc"
+                    | "literal_alloc"
+                    | "test_alloc"
+                    | "exec_alloc"
+            ) {
+                return Err(Exc::badarg());
+            }
+            allocs.push(opt);
+        }
+        // erlang:memory/0,1 (stock erlang.erl) folds the replies of every aux
+        // work thread: the first carries beamrt's memory snapshot as alloc_util
+        // block sizes, the others nothing (`no_aux_work_threads() - 1` replies).
+        let snap = MemorySnapshot::collect(p);
+        let replies = scheduler::runtime().schedulers.len();
+        for id in 1..=replies {
+            let msg = OwnedTerm::build(|f| {
+                let ref_copy = heap::copy_term(reference, f);
+                let mut entries = Vec::with_capacity(allocs.len());
+                if id == 1 {
+                    for &alloc in &allocs {
+                        let size =
+                            snap.alloc_bytes(atom::name(alloc.atom_id()).unwrap_or(""));
+                        let sz = heap::make_int_i128(f, i128::from(size));
+                        let size_t = heap::make_tuple(f, &[crate::atom!("size"), sz]);
+                        let sizes = heap::make_list(f, &[size_t]);
+                        let block = heap::make_tuple(f, &[alloc, sizes]);
+                        let blocks_l = heap::make_list(f, &[block]);
+                        let blocks =
+                            heap::make_tuple(f, &[crate::atom!("blocks"), blocks_l]);
+                        let mbcs_l = heap::make_list(f, &[blocks]);
+                        let mbcs = heap::make_tuple(f, &[crate::atom!("mbcs"), mbcs_l]);
+                        let data = heap::make_list(f, &[mbcs]);
+                        entries.push(heap::make_tuple(f, &[alloc, Eterm::small(0), data]));
+                    }
+                }
+                let info = heap::make_list(f, &entries);
+                heap::make_tuple(f, &[ref_copy, Eterm::small(id as i64), info])
+            });
+            p.enqueue_msg(msg, false);
+        }
+        Ok(Eterm::TRUE)
+    },
+    _ => Err(Exc::badarg()),
+}
+
 /// `erlang:raise(Class, Reason, Stacktrace)`: raises (`badarg` for an invalid class).
 fn b_raise(_: &mut Process, a: &[Eterm]) -> BifResult {
     let class = if a[0] == Eterm::from_atom(abi::ATOM_ERROR) {
@@ -4245,6 +4205,9 @@ pub struct BifEntry {
     /// through the registry (see [`resolve_family_direct`]).
     pub family: bool,
     pub f: BifFn,
+    /// It is for the root scope alone: what [`right!`] made `f` say.
+    #[cfg(test)]
+    pub(crate) root: bool,
 }
 
 /// The BIFs and preloaded NIF that an executable links only when its program can call them
@@ -4262,15 +4225,15 @@ pub struct BifFamily {
 /// at the caller's scope first, whichever way the call came; nothing else does. A builtin is `any`
 /// only if hostile arguments get no more from it than an error and time and memory in proportion
 /// to what the scope may hold, and if it names nothing outside the caller's scope.
+///
+/// Where the right depends on what a builtin is asked for, it has a table of its own ([`by_item!`]).
 macro_rules! right {
     (any $f:path) => {
         $f
     };
     (root $f:path) => {{
         fn checked(p: &mut Process, args: &[Eterm]) -> BifResult {
-            if !p.scope.is_root() {
-                return refused();
-            }
+            permitted!(root p);
             $f(p, args)
         }
         checked
@@ -4291,7 +4254,7 @@ macro_rules! bif_family {
             module: $module,
             preloaded_nif: $preloaded,
             entries: &[
-                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: right!($right $f) }, )*
+                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: right!($right $f), #[cfg(test)] root: same_name(stringify!($right), "root") }, )*
             ],
         };
     };
@@ -4412,7 +4375,7 @@ macro_rules! control_families {
                 module: "erlang",
                 preloaded_nif: None,
                 entries: &[
-                    $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!(root $f) }, )+
+                    $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!(root $f), #[cfg(test)] root: true }, )+
                 ],
             };
         )+
@@ -4469,6 +4432,21 @@ const _: () = {
         i += 1;
     }
 };
+
+/// The names that a builtin has a right for each of, how it is given one, and which are the root
+/// scope's alone.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) const ITEMS: &[(&str, Given, Items)] = &[
+    ("erlang:process_flag/2", |h, item| vec![item, h.tuple(&[item])], PROCESS_FLAGS),
+    ("erlang:process_flag/2", |h, item| vec![h.tuple(&[item, Eterm::NIL]), Eterm::TRUE], PROCESS_FLAGS_WITH),
+    ("erts_internal:process_flag/3", |h, item| vec![h.pid(), item, Eterm::NIL], PROCESS_FLAGS_OF),
+    ("erlang:system_info/1", |_, item| vec![item], SYSTEM_INFO),
+    ("erlang:system_info/1", |h, item| vec![h.tuple(&[item, Eterm::NIL])], SYSTEM_INFO_OF),
+];
+
+/// The arguments with which a builtin is given a name.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+type Given = fn(&mut crate::process::Proc, Eterm) -> Vec<Eterm>;
 
 /// Every builtin there is, linked or not.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -4588,6 +4566,8 @@ const fn crypto_bif(name: &'static str, arity: u8, f: BifFn) -> BifEntry {
         arity,
         family: false,
         f,
+        #[cfg(test)]
+        root: false,
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -4604,8 +4584,8 @@ macro_rules! bifs {
         $( $om:literal : $on:literal / $oa:literal => $or:ident $of:path ),* $(,)?
     ) => {
         pub static BIFS: &[BifEntry] = &[
-            $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!($right $f) }, )*
-            $( BifEntry { module: $om, name: $on, arity: $oa, family: false, f: right!($or $of) }, )*
+            $( BifEntry { module: $m, name: $n, arity: $a, family: false, f: right!($right $f), #[cfg(test)] root: same_name(stringify!($right), "root") }, )*
+            $( BifEntry { module: $om, name: $on, arity: $oa, family: false, f: right!($or $of), #[cfg(test)] root: same_name(stringify!($or), "root") }, )*
         ];
     };
 }
@@ -4842,7 +4822,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erts_internal":"group_leader"/2 => any crate::process_request::group_leader,
     "erts_internal":"group_leader"/3 => any crate::process_request::group_leader,
     "erts_internal":"is_process_alive"/2 => any crate::process_request::is_process_alive,
-    "erts_internal":"process_flag"/3 => any crate::process_request::process_flag,
+    "erts_internal":"process_flag"/3 => any b_process_flag_of,
     "erts_internal":"process_display"/2 => root crate::process_request::process_display,
     "erts_internal":"is_system_process"/1 => root crate::scheduler::is_system_process,
     "erts_internal":"is_process_executing_dirty"/1 => root crate::scheduler::is_process_executing_dirty,
@@ -4880,9 +4860,9 @@ beamc_core::closed_world_overrides! { bifs,
     "erl_debugger":"xregs_count"/1 => root crate::closed_world_bifs::debugger_disabled,
     "erl_debugger":"peek_xreg"/3 => root crate::closed_world_bifs::debugger_disabled,
     "erlang":"check_old_code"/1 => root crate::closed_world_bifs::no_old_code,
-    "erlang":"has_prepared_code_on_load"/1 => root crate::closed_world_bifs::badarg,
-    "erlang":"call_on_load_function"/1 => root crate::closed_world_bifs::badarg,
-    "erlang":"finish_after_on_load"/2 => root crate::closed_world_bifs::badarg,
+    "erlang":"has_prepared_code_on_load"/1 => root crate::on_load::has_prepared,
+    "erlang":"call_on_load_function"/1 => root crate::on_load::call,
+    "erlang":"finish_after_on_load"/2 => root crate::on_load::finish,
     "erlang":"delete_module"/1 => root crate::closed_world_bifs::no_old_code,
     "erlang":"finish_loading"/1 => root crate::closed_world_bifs::finish_loading,
     "erts_internal":"prepare_loading"/2 => root crate::closed_world_bifs::prepare_loading,
@@ -5027,9 +5007,11 @@ fn build_index() -> &'static BifIndex {
     index
 }
 
-/// The names of the registered builtins and of their modules.
+/// The names of the registered builtins, of their modules and of what [`by_item!`] tells apart.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
-    index().entries.iter().flat_map(|b| [b.module, b.name])
+    let items = [PROCESS_FLAGS, PROCESS_FLAGS_WITH, PROCESS_FLAGS_OF, SYSTEM_INFO, SYSTEM_INFO_OF];
+    let builtins = index().entries.iter().flat_map(|b| [b.module, b.name]);
+    builtins.chain(items.into_iter().flatten().map(|&(name, _)| name))
 }
 
 /// Rebuilds a built index (a certified image's, gated: `certified::enable`). An index not
@@ -5143,6 +5125,8 @@ pub(crate) static DIRECT_BIFS: [BifEntry; beamc_core::abi_names::direct_bif::MFA
                     arity,
                     family: true,
                     f: family_not_linked,
+                    #[cfg(test)]
+                    root: false,
                 }
             }
         };

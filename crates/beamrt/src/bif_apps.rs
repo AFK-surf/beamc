@@ -1192,9 +1192,7 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
             heap::make_list(p, &env)
         }
         Some("pid") => match local {
-            // OTP 29: local funs report the init process. It is not one another scope's may name.
-            Some(_) if !p.scope.is_root() => p.scope.nobody(),
-            Some(_) => Eterm::from_pid(0),
+            Some(_) => p.scope.init(),
             None => Eterm::UNDEFINED,
         },
         Some("index") => match local {

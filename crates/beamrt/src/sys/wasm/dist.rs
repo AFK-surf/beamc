@@ -41,7 +41,7 @@ pub(crate) mod control {
     pub(crate) use self::unsupported as setnode;
     pub(crate) use self::unsupported as spawn_request;
 
-    // What the processes of another node are sent. None can be reached (`scheduler::reaches_nodes`).
+    // What the processes of another node are sent. None can be reached (`Scope::reaches_nodes`).
 
     pub(crate) fn link(_from: Eterm, _to: Eterm) -> Result<(), Eterm> {
         Err(crate::atom!("noconnection"))

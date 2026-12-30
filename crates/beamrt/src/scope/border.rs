@@ -573,7 +573,10 @@ mod tests {
         // Of one that is not of the scope this tells what it does of one that is not there.
         for flag in [crate::atom!("save_calls"), crate::atom!("priority")] {
             let answer = h.call_bif("erts_internal", "process_flag", &[pid, flag, Eterm::small(10)]);
-            assert_eq!(answer.ok(), Some(crate::atom!("badtype")));
+            match flag == crate::atom!("save_calls") && !h.process().scope.is_root() {
+                true => assert_eq!(answer.unwrap_err().reason, crate::atom!("notsup")),
+                false => assert_eq!(answer.ok(), Some(crate::atom!("badtype"))),
+            }
         }
         assert!(h.process().links.is_empty() && h.process().call_history.is_none());
     }

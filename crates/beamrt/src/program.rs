@@ -975,7 +975,7 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
 /// The `uniq` to write a fun of `fe` out with. Its last half may be where the code is, which is
 /// nobody's business but the program's own; what another scope writes is never read back as a fun.
 pub(crate) fn written_uniq(fe: &'static FunEntry) -> [u8; 16] {
-    if crate::scope::current().is_root() {
+    if crate::scope::current().sees_addresses() {
         return register_fun_entry(fe);
     }
     let mut uniq = fun_entry_uniq16(fe);

@@ -291,6 +291,37 @@ impl Scope {
         Eterm::from_pid(self.island().segments.lock().unwrap_or_else(|e| e.into_inner())[0])
     }
 
+    /// The process that OTP 29 says made every local fun: `init`. Another scope has none, nor may
+    /// its processes name the root's.
+    pub(crate) fn init(&self) -> Eterm {
+        if self.is_root() { Eterm::from_pid(0) } else { self.nobody() }
+    }
+
+    /// Whether its processes reach other nodes: they are the network, which only the program itself
+    /// has, and not on wasm. What is sent to them is dropped otherwise, as by OTP's undistributed
+    /// node, and a link or a monitor finds `noconnection`.
+    pub(crate) fn reaches_nodes(&self) -> bool {
+        cfg!(not(target_arch = "wasm32")) && self.is_root()
+    }
+
+    /// Whether its processes are told where in memory something is: that is the program's own
+    /// business.
+    pub(crate) fn sees_addresses(&self) -> bool {
+        self.is_root()
+    }
+
+    /// Whether its processes may make a pid, a port, a reference or a closure out of bytes. Those of
+    /// another scope have the ones they were given.
+    pub(crate) fn makes_identities(&self) -> bool {
+        self.is_root()
+    }
+
+    /// Whether its processes may be told of `pid`. A process of another scope that watches one of
+    /// this or that started it is not to be reached for that alone.
+    pub(crate) fn may_name(&self, pid: Eterm) -> bool {
+        self.is_root() || refuse_foreign(pid).is_ok()
+    }
+
     fn table_count(&self) -> usize {
         self.tables.read().unwrap_or_else(|e| e.into_inner()).len()
     }

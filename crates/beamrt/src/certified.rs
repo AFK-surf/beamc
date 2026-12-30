@@ -103,24 +103,6 @@ pub(crate) fn admitted_call(module: &str, function: &str, caller: Eterm, args: &
     admitted(module, function, args.len()) || arg_admitted(module, function, caller, args)
 }
 
-/// `resolve_call` answers `erlang:call_on_load_function/1`, `has_prepared_code_on_load/1` and
-/// `finish_after_on_load/2` itself, without the BIF index: in a certified image they end the
-/// instance. They stay gated with `erlang:load_nif/2` admitted (N-CLOSED): a certified image has no
-/// `on_load` hook (`gate_on_load_hooks`), so no certified run asks for them.
-#[cold]
-pub(crate) fn gate_on_load_control(m: Eterm, f: Eterm, arity: u64) {
-    if m != crate::atom!("erlang") {
-        return;
-    }
-    let control = (f == crate::atom!("call_on_load_function") && arity == 1)
-        || (f == crate::atom!("has_prepared_code_on_load") && arity == 1)
-        || (f == crate::atom!("finish_after_on_load") && arity == 2);
-    if control {
-        let name = crate::atom::name(f.atom_id()).unwrap_or("");
-        crate::fatal::gated("on_load control", "erlang", name, Some(arity as u32));
-    }
-}
-
 /// `resolve_call` unwraps `erlang:apply/2,3` itself, without the BIF index: compiled code's dynamic call of
 /// it ends a certified instance when `m` or `f` is outside the linked atom table, as `bif::gate_by_name`.
 pub(crate) fn gate_unlinked_apply(m: Eterm, f: Eterm, arity: u64) {
@@ -625,13 +607,11 @@ mod tests {
     #[test]
     fn on_load_control_calls_end_a_certified_instance() {
         let out = in_child("certified::tests::on_load_control_calls_end_a_certified_instance", || {
-            let erlang = atom::atom("erlang");
-            // Not a control call: no effect.
-            super::gate_on_load_control(erlang, atom::atom("display"), 1);
-            super::gate_on_load_control(erlang, atom::atom("finish_after_on_load"), 2);
+            let (m, f) = (atom::atom("erlang"), atom::atom("finish_after_on_load"));
+            crate::bif::gate_by_name(crate::bif::lookup(m, f, 2).unwrap(), m, f);
             panic!("returned")
         });
-        assert_gated(&out, "on_load control erlang:finish_after_on_load/2");
+        assert_gated(&out, "builtin erlang:finish_after_on_load/2");
     }
 
     #[test]

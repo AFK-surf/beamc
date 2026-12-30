@@ -1661,7 +1661,7 @@ impl DecodeJob {
                     let mut decoder = Decoder::new(data, heap);
                     decoder.pos = self.pos;
                     decoder.safe = self.safe;
-                    decoder.data_only = !scope::current().is_root();
+                    decoder.data_only = !scope::current().makes_identities();
                     let (used, term) = decoder.term_step(0, &mut self.state, budget)?;
                     budget = budget.saturating_sub(used.max(1));
                     self.pos = decoder.pos;

@@ -11,6 +11,7 @@ use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
 use crate::process::Proc;
 use crate::term::Eterm;
+use beamc_core::abi_names::direct_bif;
 use beamc_core::opt::facts::bifs::{Ret, Row, ROWS};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -549,7 +550,6 @@ fn no_builtin_does_harm_whatever_it_is_called_with() {
 
 /// Whether nothing else runs in this process, which has a single arena: the test `name` is run again
 /// in one like that, or else what [`allocated`] tells is of everybody, or not of all.
-#[cfg(target_env = "gnu")]
 fn alone(name: &str) -> bool {
     const ALONE: &str = "BEAMRT_ALONE";
     if std::env::var_os(ALONE).is_some() {
@@ -752,7 +752,8 @@ fn what_a_table_takes_is_charged() {
         }
         table
     }
-    let ways: [(&str, usize, fn(&mut Proc)); 6] = [
+    type Way = (&'static str, usize, fn(&mut Proc));
+    let ways: [Way; 6] = [
         ("empty", 40, |h| {
             let on = |h: &mut Proc, name| h.tuple(&[atom(name), Eterm::TRUE]);
             let options = [on(h, "write_concurrency"), on(h, "read_concurrency")];
@@ -813,7 +814,8 @@ fn what_a_table_takes_is_charged() {
 /// What a builtin takes for itself while it runs counts, too.
 #[test]
 fn a_builtin_takes_no_more_than_there_is_room_for() {
-    let ways: [(&str, fn(&mut Proc)); 3] = [
+    type Way = (&'static str, fn(&mut Proc));
+    let ways: [Way; 3] = [
         ("a record's fields", |h| {
             // As many fields as the bytes could be of, which they are not.
             const FIELDS: usize = 340_000;
@@ -885,22 +887,93 @@ fn no_port_crosses() {
     });
 }
 
-/// Loading modules is the program's: also where its hooks have the resolver answer those calls.
+/// However a builtin is called by its name, its right is asked for: whoever answers a call without
+/// having looked into the table makes this fail.
 #[test]
-fn no_scope_answers_for_a_module() {
+fn no_call_by_name_goes_round_the_table() {
+    // It tells the instance that there are hooks, and other tests export functions of these names.
+    if !alone("no_call_by_name_goes_round_the_table") {
+        return;
+    }
+    use crate::exports::{resolve_fun_impl, resolve_mfa_by_name, resolve_mfa_impl};
+    type Way = fn(&mut Proc, [Eterm; 2], u8) -> u64;
+    fn give(h: &mut Proc, args: &[Eterm]) -> *mut crate::ProcessCtx {
+        let p = h.process();
+        for (i, &arg) in args.iter().enumerate() {
+            p.set_x(i, arg);
+        }
+        &mut p.ctx
+    }
+    let ways: [(&str, Way); 7] = [
+        ("a call", |h, [m, f], n| resolve_mfa_impl(give(h, &vec![Eterm::NIL; n.into()]), m.0, f.0, n.into())),
+        ("a call by name", |h, [m, f], n| resolve_mfa_by_name(give(h, &vec![Eterm::NIL; n.into()]), m.0, f.0, n.into())),
+        ("apply/3", |h, [m, f], n| {
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            resolve_mfa_by_name(give(h, &[m, f, args]), atom("erlang").0, atom("apply").0, 3)
+        }),
+        ("apply/2", |h, [m, f], n| {
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            let fun = heap::make_export(h.process(), m, f, n.into());
+            resolve_mfa_by_name(give(h, &[fun, args]), atom("erlang").0, atom("apply").0, 2)
+        }),
+        ("a fun", |h, [m, f], n| {
+            let fun = heap::make_export(h.process(), m, f, n.into());
+            resolve_fun_impl(give(h, &vec![Eterm::NIL; n.into()]), fun.0, n.into())
+        }),
+        ("a call that waited", |h, [m, f], n| {
+            let ctx = give(h, &vec![Eterm::NIL; n.into()]);
+            h.process().apply_resume = Some((m, f, n.into()));
+            resolve_mfa_by_name(ctx, m.0, f.0, n.into())
+        }),
+        ("a direct call", |h, [m, f], n| {
+            let is = |&(module, name, arity): &(&str, &str, u8)| (atom(module), atom(name), arity) == (m, f, n);
+            let Some(id) = direct_bif::MFAS.iter().position(is) else {
+                h.process().ctx.exc_reason = atom("notsup").0;
+                return 0;
+            };
+            let key = m.atom_id() | (id as u32) << direct_bif::MODULE_LIMIT.trailing_zeros();
+            crate::bif_fast::call_direct(&mut h.process().ctx, key, Eterm::NIL.0, Eterm::NIL.0, Eterm::NIL.0)
+        }),
+    ];
+    bif::link_all_bif_families();
+    // As in a program whose modules have hooks: there the resolver has more to do.
     crate::on_load::world(true);
-    let outcome = ends(32 * MB, |h| {
-        for (name, args) in [
-            ("has_prepared_code_on_load", vec![Eterm::NIL]),
-            ("call_on_load_function", vec![atom("lists")]),
-            ("finish_after_on_load", vec![atom("lists"), Eterm::TRUE]),
-        ] {
-            let p = h.process();
-            for (i, &arg) in args.iter().enumerate() {
-                p.set_x(i, arg);
+    let entries: Vec<_> = bif::every_entry().into_iter().filter(|entry| entry.root).collect();
+    assert!(entries.len() > 100, "{}", entries.len());
+    let outcome = ends(32 * MB, move |h| {
+        for entry in entries {
+            let (mf, n) = ([atom(entry.module), atom(entry.name)], entry.arity);
+            let name = format!("{}:{}/{n}", entry.module, entry.name);
+            for (what, way) in &ways {
+                h.process().ctx.exc_reason = 0;
+                let to = way(h, mf, n);
+                assert!([0, beamc_core::abi::TERM_THE_NON_VALUE].contains(&to), "{name} by {what}: {to:#x}");
+                assert_eq!(Eterm(h.process().ctx.exc_reason), atom("notsup"), "{name} by {what}");
             }
-            let to = crate::exports::resolve_mfa_by_name(&mut p.ctx, atom("erlang").0, atom(name).0, args.len() as u64);
-            assert_eq!((to, Eterm(p.ctx.exc_reason)), (0, atom("notsup")), "{name}");
+            h.process().ctx.exc_class = 0;
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            let spawned = named(h, "erlang:spawn_monitor/3", &[mf[0], mf[1], args]).expect("a process");
+            let down = h.receive_any(None).expect("a message");
+            let (monitor, reason) = (down.tuple_elems()[1], down.tuple_elems()[4]);
+            assert!(crate::term::eq(monitor, spawned.tuple_elems()[1]));
+            assert_eq!(reason.tuple_elems()[0], atom("notsup"), "{name} by spawn/3");
+            h.process().roots.clear();
+            h.gc_if_needed();
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// The names that a builtin has a right for each of.
+#[test]
+fn what_a_builtin_is_asked_for_is_in_its_table() {
+    let outcome = ends(32 * MB, |h| {
+        for &(name, args, items) in bif::ITEMS {
+            for &(item, root) in items {
+                let args = args(h, atom(item));
+                let refused = call(h, builtin(name), &args).is_err_and(|e| e.reason == atom("notsup"));
+                assert_eq!(refused, root, "{name}, {item}");
+            }
         }
     });
     assert_eq!(outcome, "{returned,normal}");
