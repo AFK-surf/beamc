@@ -586,9 +586,15 @@ theorem map_fields_source_step (runtime : Runtime World) (source : LiftGuard.Sou
   rw [step]
   cases m with
   | map entries =>
-    cases found : keys.mapM (mapGet entries) <;>
+    cases found : keys.mapM (mapGet entries) with
+    | some _ =>
       simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue, found,
         RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
+    | none =>
+      simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue, found,
+        RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
+      cases List.find? (fun k => (mapGet entries k).isNone) keys <;>
+        simp [nilPrepend]
   | _ =>
     simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue,
       RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
@@ -600,8 +606,12 @@ theorem map_fields_eval (runtime : Runtime World) (caller : Nat) (process : Proc
       .values [.bool (mapFieldsValue m keys)] process [] := by
   cases m with
   | map entries =>
-    cases found : keys.mapM (mapGet entries) <;>
+    cases found : keys.mapM (mapGet entries) with
+    | some _ =>
       simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue, found]
+    | none =>
+      simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue, found]
+      cases List.find? (fun k => (mapGet entries k).isNone) keys <;> rfl
   | _ => simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue]
 
 /-- **`has_map_fields` (157), the dispatch.** The lifter reads the subject, then the key list, and

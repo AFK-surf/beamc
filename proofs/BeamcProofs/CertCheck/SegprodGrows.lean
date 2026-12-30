@@ -747,6 +747,29 @@ theorem prim_query_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
         | (cases Result.ok_injective hx
            try have g1 := xreg_words_grows_x (by assumption)
            first | exact Grows.refl _ | exact g1)
+  | XRegsTail =>
+    cases r with
+    | Ok o =>
+      obtain ⟨-, -, -, -, nr, -, args, ar1, hx1, ws0, ar2, ws, ar3, roots, hcc, hxr, hcr, -⟩ :=
+        BeamcProofs.RouteB.E2.prim_query_call_tail_ok hres hx
+      have g1 := xreg_words_grows_x hx1
+      have g2 : Grows ar1 ar2 := by
+        split at hcc <;> exact call_clobbers_grows hcc
+      have g3 := xreg_results_grows_x hxr
+      have g4 := call_roots_grows_x hcr
+      exact g1.trans (g2.trans (g3.trans g4))
+    | Err e =>
+      unfold mach_verify.segprod.prim_query_call at hx
+      rw [hres] at hx; dsimp only at hx
+      repeat' (first
+        | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+        | (split at hx)
+        | (simp only [uncurry_eq] at hx))
+      all_goals first
+        | (simp at hx; done)
+        | (cases Result.ok_injective hx
+           try have g1 := xreg_words_grows_x (by assumption)
+           first | exact Grows.refl _ | exact g1)
   | Query =>
     unfold mach_verify.segprod.prim_query_call at hx
     rw [hres] at hx; dsimp only at hx

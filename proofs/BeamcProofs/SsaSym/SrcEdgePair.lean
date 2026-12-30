@@ -83,7 +83,7 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    case true => exact absurd h prim_bo_row_not_left
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -110,7 +110,7 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact absurd (prim_bo_impossible ho hq (by rwa [← es.2.2.1]) hb4bo) id
+    case true => exact absurd h prim_bo_row_not_left
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -162,6 +162,88 @@ theorem src_row_not_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   obtain ⟨_, _, _, h⟩ := src_row_tail_left h
   exact srcTail_not_left h
 
+/-- `prim_bo_row` returning `RowOut.Left` keeps `next_pair`, `next_bar`, and `RowHeld`. -/
+private theorem prim_bo_row_left_held {ar ar' : ssa_sym.sym.Arena}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (ssa.ValId × U32)} {res : Slice U32} {handler t : U32} {a : alloc.vec.Vec U32}
+    {work w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar ps px defs res handler true work =
+      ok (.Left t a, ar', ps', w')) :
+    ps'.next_pair = ps.next_pair ∧ ps'.next_bar = ps.next_bar ∧ RowHeld ps' = RowHeld ps := by
+  have hclr : ∀ (p0 p1 : BeamcCore.CertCheck.certcheck_mach.path_check.P) (d0 : Usize),
+      BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop p0 defs d0 = ok p1 →
+      p1.next_pair = p0.next_pair ∧ p1.next_bar = p0.next_bar ∧ RowHeld p1 = RowHeld p0 := by
+    intro p0 p1 d0 hl
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun x : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize =>
+        x.1.next_pair = p0.next_pair ∧ x.1.next_bar = p0.next_bar ∧ RowHeld x.1 = RowHeld p0)
+      (fun y : BeamcCore.CertCheck.certcheck_mach.path_check.P =>
+        y.next_pair = p0.next_pair ∧ y.next_bar = p0.next_bar ∧ RowHeld y = RowHeld p0)
+      ?_ ?_ (p0, d0) p1 ⟨rfl, rfl, rfl⟩ hl
+    · rintro ⟨p, d⟩ x' inv step
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at step
+      dsimp only at step inv
+      split at step
+      · obtain ⟨⟨vi, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨u, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, back⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨v, v1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨d1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases ControlFlow.cont.inj (Result.ok_injective step)
+        exact inv
+      · cases Result.ok_injective step
+    · rintro ⟨p, d⟩ y inv step
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at step
+      dsimp only at step inv
+      split at step
+      · obtain ⟨⟨vi, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨u, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, back⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨v, v1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨d1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · cases ControlFlow.done.inj (Result.ok_injective step)
+        exact inv
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row at h
+  obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  · obtain ⟨⟨zero, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨raised, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · exact absurd (Result.ok_injective h) (by simp)
+    · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n1, hp1⟩ := next_dec_shape hnd
+      have e1 : ps1.next_pair = ps.next_pair ∧ ps1.next_bar = ps.next_bar ∧ RowHeld ps1 = RowHeld ps := by
+        rw [hp1]; exact ⟨rfl, rfl, rfl⟩
+      cases o with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · exact absurd (Result.ok_injective h) (by simp)
+          · split at h
+            · simp only [↓reduceIte] at h
+              obtain ⟨s, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              split at h
+              · obtain ⟨ps2, hcl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                have e := Result.ok_injective h
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl, -⟩ := e
+                obtain ⟨ha, hb, hc⟩ := hclr ps1 ps2 0#usize hcl
+                exact ⟨ha.trans e1.1, hb.trans e1.2.1, hc.trans e1.2.2⟩
+              · exact absurd (Result.ok_injective h) (by simp)
+            · exact absurd (Result.ok_injective h) (by simp)
+        · exact absurd (Result.ok_injective h) (by simp)
+
 /-- **The taken failure row consumes no pair**, or it is a `CallBif` whose exception check decided it
 raised (U1), which consumes one. -/
 theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -171,7 +253,7 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     Kept ps ps' ∨ (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
       RowHeld ps' = RowHeld ps) := by
   obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
-  rcases tk with tk | tk
+  rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact .inl rfl
@@ -180,6 +262,11 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
     obtain ⟨n, rfl⟩ := exc_decide_shape hex
     exact .inr ⟨h1, h2, h3⟩
+  · obtain ⟨-, -, key, r, ar3, ps1, w1, -, hp, -, -, hbo⟩ := tk
+    obtain ⟨h2a, h2b, h2c⟩ := prim_bo_row_left_held hbo
+    obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
+    have h3c := pair_barrier_next hp
+    exact .inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a, h2c.trans h3b⟩
 
 /-- The taken row, as the pairing cursors see it: like any row, they stay or both move by one. -/
 theorem src_taken_cursors {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

@@ -239,8 +239,9 @@ theorem inArena_event (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} 
     rcases l1.2.2.2 x hx with hin | hnew
     · rcases hv with h0 | ⟨e, hee, -, rfl⟩
       · rw [h0] at hin; cases hin
-      · obtain ⟨k, hk⟩ := rv e hee x hin
-        exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 hl
+      · rcases rv e hee x hin with ⟨k, hk⟩ | ⟨j, hj⟩
+        · exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 hl
+        · exact lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hj).1 hl
     · exact (hnew no1).2
   have regs := loop2_lt hl2 srtA
     (fun r y ⟨e, he, _, hy⟩ => by rw [← hy]; exact bA.reg e he)

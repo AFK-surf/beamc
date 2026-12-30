@@ -35,6 +35,27 @@ variable {World : Type}
 
 /-- **The walk's value map is the source's**: over the source walk's arena, which holds the target walk's, each value
 node means its source value (`ValLinkV`), and that arena and those values are typed. Both cases of `SrcPart`. -/
+theorem vals_linked_dead (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0)
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : BeamcProofs.CertCheck.PendPin.Rets} {ep : Nat}
+    {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
+    ∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : Env), y.1.nodes.val <+: arS.nodes.val ∧
+      BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧ EnvTyped X.f Es ∧ ValLinkV arS arS vn Es ∧
+      ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+        ∀ u, arS.nodes.val[i]? ≠ some (.Val u) := by
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
+  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, _, -, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, hnd, -⟩ |
+    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, typed, -, -, envT, -, ⟨link, -⟩, hnd, -⟩
+  · exact ⟨arS, Es, pre0.trans (src_sync_arena hA hs sy h0).2.1,
+      typed_of_accepted hA _ _ _ hs _ _ _ _ sy, envT, link, fun i t v hd hv => (hnd i t v hd hv).2⟩
+  · exact ⟨arS, Es, pre0.trans preS, typed, envT, link, fun i t v hd hv => (hnd i t v hd hv).2⟩
+
+/-- **The walk's value map is the source's**: 6-field projection of `vals_linked_dead` for callers that do not need
+the `DeadRaw` side condition. -/
 theorem vals_linked (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0)
@@ -43,14 +64,8 @@ theorem vals_linked (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
     ∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Es : Env), y.1.nodes.val <+: arS.nodes.val ∧
       BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧ EnvTyped X.f Es ∧ ValLinkV arS arS vn Es := by
-  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
-  have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, _, -, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
-    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, typed, -, -, envT, -, ⟨link, -⟩, -⟩
-  · exact ⟨arS, Es, pre0.trans (src_sync_arena hA hs sy h0).2.1,
-      typed_of_accepted hA _ _ _ hs _ _ _ _ sy, envT, link⟩
-  · exact ⟨arS, Es, pre0.trans preS, typed, envT, link⟩
+  obtain ⟨arS, Es, pre, typed, envT, link, -⟩ := vals_linked_dead R gcG hA ht hy src
+  exact ⟨arS, Es, pre, typed, envT, link⟩
 
 /-- **The leaf of a `Term`-typed value has a `Term` meaning** in the walk's value map: it is the source value
 (`ValLinkV`), whose lane is its type's (`EnvTyped`). -/
@@ -62,14 +77,15 @@ theorem termLeaf_lane (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) (lane : VnLane vn) {t : Nat}
     {u : Std.U32} (hu : y.1.nodes.val[t]? = some (.Val u)) (hty : X.f.val_types.val[u.val]? = some .Term)
     {l : BeamcCore.Opt.ssa.ValType} {v : FullVal} (hvn : vn t = some (l, v)) : l = .Term := by
-  obtain ⟨arS, Es, pre, -, envT, link⟩ := vals_linked R gcG hA ht hy src
+  obtain ⟨arS, Es, pre, -, envT, link, hnd⟩ := vals_linked_dead R gcG hA ht hy src
   have hn := prefix_getElem? pre hu
-  have hd := link t l v (List.getElem?_eq_some_iff.mp hn).1 hvn
-  have ha : (absArena arS)[t]? = some (absNode (.Val u)) := by
-    simp only [absArena, List.getElem?_map, hn, Option.map_some]
-  unfold denote at hd
-  rw [ha] at hd
-  simp only [absNode] at hd
+  have hd : Es.val u.val = some v := by
+    have h0 := link t l v (List.getElem?_eq_some_iff.mp hn).1 hvn
+    have ha : (absArena arS)[t]? = some (absNode (.Val u)) := by
+      simp only [absArena, List.getElem?_map, hn, Option.map_some]
+    rw [denote.eq_def, ha] at h0
+    simp only [absNode] at h0
+    exact h0.resolve_right fun hdr => hnd t l v hdr hvn u hn
   exact (lane t l v hvn).trans (envT.1 _ .Term v hty hd).1
 
 /-- **A term of the walk's state represents a value** in the epoch's view, of which the state's facts are true: a

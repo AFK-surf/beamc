@@ -153,7 +153,8 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
     (hom : HomesInv ar0 (y.1, y.2.1)) (no : y.1.overflow = false)
     (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1))
     (pf : BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1))
-    (pendVal : ∀ x, Pend psT x → ∃ v, y.1.nodes.val[x]? = some (.Val v))
+    (pendVal : ∀ x, Pend psT x → (∃ v, y.1.nodes.val[x]? = some (.Val v)) ∨
+      ∃ j, y.1.nodes.val[x]? = some (.Fresh j))
     (lb : ∀ p ∈ psT.lits.v.val, p.1.val < y.1.nodes.val.length) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < y.1.nodes.val.length ∧
       MachTree (wArena y.1) ad.val ∧ isFlagsLeaf ((wArena y.1)[ad.val]?) = false)

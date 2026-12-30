@@ -70,19 +70,19 @@ structure PrimCall (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sig
     mach_verify.segprod.count_before (P.W g).mf cl.pos r2 = ok (some k) →
     ∃ j : Nat, j < cl.pos.val ∧ Straight (P.W g).mf.ops.val j cl.pos.val ∧
       ∀ (ms : Nat → MState), LineRun (P.W g).mf.ops.val ms j cl.pos.val → P.arch.arg (ms cl.pos.val) 2 = k.bv
-  prop : ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), P.prog.funcs[g]? = some ops ∧ pcs.length ∈ P.ulens ∧
+  prop : (∃ (l : U32) (imm : I32), BeamcProofs.RouteB.Checker.RetSiteOf.CheckAt (P.W g).p0 (P.W g).mf cl.pos l ∧
+      (P.W g).mf.ops.val[cl.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧ imm.bv.signExtend 64 = 0) →
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), P.prog.funcs[g]? = some ops ∧ pcs.length ∈ P.ulens ∧
     PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
     ∃ r imm, ops[cl.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
 
 /-- **The image's primitives are the producer's** (named premise, of the program): `PrimCall` at every `Prim` call the
-producer accepted, of the code whose key its barrier has, with the check against `0` it asked after the call. -/
+producer accepted, of the code whose key its barrier has. -/
 def PrimOk (P : WProg World) : Prop :=
   ∀ g, g < P.nfun → ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl →
     ∀ n0, cl.op = .CallRt .Prim n0 → ∀ (code : U32) (key : alloc.vec.Vec U64) (r1 : U8),
       (P.W g).p0.ri.args.val[1]? = some r1 →
       mach_verify.segprod.prim_desc_before (P.W g).mf cl.pos r1 = ok (some (code, key)) →
-      (∃ (l : U32) (imm : I32), BeamcProofs.RouteB.Checker.RetSiteOf.CheckAt (P.W g).p0 (P.W g).mf cl.pos l ∧
-        (P.W g).mf.ops.val[cl.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧ imm.bv.signExtend 64 = 0) →
       PrimCall P g cl code
 
 /-! ## The source's row -/
@@ -192,8 +192,7 @@ structure SrcPrim (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (σ1 : State W
   dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs (P.X g).f
 
-/-- **Both sides at a primitive's call** (SAME-REQUEST), where the walk's invariant holds: the barrier's step, and the
-source at its row of the same primitive, with as many operands. -/
+/-- **Both sides at an exception primitive's call** (18/22, SAME-REQUEST), where the walk's invariant holds. -/
 theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hA : Accepted (P.X g) pi ci ar0 w0) (ht : TgtAt (P.X g) pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length)
@@ -209,13 +208,14 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
     {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
-    ∃ (a : SymStep) (code nr n : U32) (immB : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
-      (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World) (tr1 : Trace) (b k : Nat)
+      σt.proc.ctxAddrs a = false)
+    {a : SymStep} {code nr n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (ha : ((P.X g).segs.val[ci.val]'hs).steps.val[y.2.2.1.step.val]? = some a)
+    (B : PrimStep (P.W g) cl a code nr n immB xs ro) :
+    ∃ (σ1 : State World) (tr1 : Trace) (b k : Nat)
       (sb : BeamcCore.Opt.ssa.SsaBlock) (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (pop : BeamcCore.Opt.ssa.PrimOp)
       (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
-      ((P.X g).segs.val[ci.val]'hs).steps.val[y.2.2.1.step.val]? = some a ∧
-      PrimStep (P.W g) cl a code nr n immB xs ro ∧
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 ∧ ProcKeep σs σ1 ∧
       AtBarrier (P.X g).f (P.X g).base σ1 ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
@@ -229,8 +229,6 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         ResNamed ar psT ps' step := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
-  obtain ⟨-, a, ha⟩ := barrier_at hi
-  obtain ⟨code, nr, n, immB, xs, ro, B⟩ := prim_step (F.table.inv ci hs) (F.table.noErr ci hs) hc hop ha
   obtain ⟨ar1, hxw, gr⟩ := B.words
   have hxl := (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw).1
   obtain ⟨hopE, hii, hres, nn⟩ := iter_args hi ha B.kind
@@ -242,6 +240,15 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   have hctx : pin.ctx = σt.proc.ctxAddr := by
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id hb
     exact h
+  -- one key, so one code (and not MapGetElements = 11)
+  obtain ⟨r1, -, hdesc⟩ := B.desc
+  obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+  have notMap : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64 := by
+    intro _ h11
+    have h1 := prim_key_head hpk'
+    rw [← hii, h11] at h1
+    have ec11 : code = 11#u32 := cast64_inj (Option.some.inj h1).symm
+    rcases B.row with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] at ec11 <;> cases ec11
   obtain ⟨σ1, tr1, run, -, pk, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows hA ht hpc hs hi hte
       (by
@@ -257,12 +264,12 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
-  obtain ⟨ds, pop, us, code', rfl, hkus, hpk, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
+  obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, hfl, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   -- one key, so one code
   obtain ⟨r1, -, hdesc⟩ := B.desc
   obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
@@ -272,9 +279,27 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     rw [← hbimm, hii, h2] at h1
     exact cast64_inj (Option.some.inj h1).symm
   subst ec
+  have cc := BeamcProofs.SsaSym.Ext.prim_key_exc hpk
+  have h18_22 : pop = .GetException ∨ pop = .ReRaise := by
+    rcases B.row with ⟨h, -⟩ | ⟨h, -⟩
+    · exact .inl (cc.1 h)
+    · exact .inr (cc.2 h)
+  have hfl0 : fl = none := by
+    rcases hfl with h | ⟨e, -⟩
+    · exact h
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+  subst hfl0
+  have hexc : (pop = .GetException ∧ ds.val.length = 3) ∨ (pop = .ReRaise ∧ ds.val.length = 0) := by
+    rcases hcase with ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | h | h
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · exact .inl h
+    · exact .inr h
   have dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term := by
     intro d hd
-    rcases hcase with ⟨e, -⟩ | ⟨-, l⟩
+    rcases hexc with ⟨e, -⟩ | ⟨-, l⟩
     · have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
         (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
       rw [e] at ty
@@ -282,38 +307,231 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       exact h.2 d hd
     · rw [List.length_eq_zero_iff.mp l] at hd
       cases hd
-  refine ⟨a, code', nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, ha, B, run, pk, stop, safe,
+  refine ⟨σ1, tr1, b, k, sb, ds, pop, us, run, pk, stop, safe,
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, dty, r.uniq⟩,
     by rw [← hkus, ← klen]; exact hlen, ?_,
-    fun tr ct no => ⟨resTy dty (F.fwd ci hs) tr ct no, nmd (F.fwd ci hs) tr ct no⟩⟩
-  · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
+    fun tr ct no =>
+      have notMapMG : ∀ ds' pa' tf',
+          BeamcCore.Opt.ssa.SsaInstr.Prim ds pop us none ≠ .Prim ds' .MapGetElements pa' (some tf') := by
+        rintro _ _ _ h
+        cases h
+      ⟨resTy notMapMG (T := .Term) dty (F.fwd ci hs) tr ct no, nmd notMapMG (F.fwd ci hs) tr ct no⟩⟩
+  · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
   · -- the code is the primitive's
-    have cc := BeamcProofs.SsaSym.Ext.prim_key_exc hpk
     rcases B.row with ⟨h, -⟩ | ⟨h, -⟩
     · refine .inl ⟨h, cc.1 h, ?_⟩
-      rcases hcase with ⟨-, l⟩ | ⟨e, -⟩
+      rcases hexc with ⟨-, l⟩ | ⟨e, -⟩
       · exact l
       · cases (cc.1 h).symm.trans e
     · refine .inr ⟨h, cc.2 h, ?_⟩
-      rcases hcase with ⟨e, -⟩ | ⟨-, l⟩
+      rcases hexc with ⟨e, -⟩ | ⟨-, l⟩
       · cases (cc.2 h).symm.trans e
       · exact l
 
-/-- **Both sides at a primitive's call** (SAME-REQUEST): the barrier's step, and the source at its row of the same
-primitive, with as many operands. -/
+/-- **The source at a map primitive's row**, `σ1` (allowing a failure edge `fl` for `MapGetElements`). -/
+structure SrcMapPrim (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (σ1 : State World) (σt : MachEv.State World)
+    (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+    (pop : BeamcCore.Opt.ssa.PrimOp) (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+    (fl : Option BeamcCore.Opt.ssa.BlockId) : Prop where
+  rows : RowsAt (P.X g).names (P.X g).code (P.X g).m (P.X g).f (P.X g).base (P.X g).entry (P.X g).link b
+  hb : (P.X g).f.blocks.val[b]? = some sb
+  hk : sb.instrs.val[k]? = some (.Prim ds pop us fl)
+  md : σ1.currentModule = (P.X g).m
+  pc : σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + k
+  raw : BeamcProofs.SsaSym.Ext.RawFlow (P.X g).f
+  words : ∀ vs, BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term →
+    (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs →
+    ∀ (j : Nat) u v, us.val[j]? = some u → vs[j]? = some v →
+      WordIs (P.X g) u (heapView (P.X g).arch (P.X g).prog σt) (xWord mabi σt j) v
+  uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs (P.X g).f
+  nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge (P.X g).f (P.X g).base (.Prim ds pop us fl)
+
+/-- **Both sides at a map primitive's call** (8/11/12/13, SAME-REQUEST). -/
+theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
+    (hA : Accepted (P.X g) pi ci ar0 w0) (ht : TgtAt (P.X g) pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length)
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter (P.X g).segs.val[ci.val]
+      (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar (P.X g).segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
+    (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs σt pi ci ar0 w0 y psT)
+    (seenA : seen (P.X g) (P.W g) ci σt y = σt) (fa : Facts ar)
+    (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
+    (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
+    {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false)
+    {a : SymStep} {code n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (ha : ((P.X g).segs.val[ci.val]'hs).steps.val[y.2.2.1.step.val]? = some a)
+    (B : MapPrimStep (P.W g) cl a code n immB xs ro) :
+    ∃ (σ1 : State World) (tr1 : Trace) (b k : Nat)
+      (sb : BeamcCore.Opt.ssa.SsaBlock) (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (pop : BeamcCore.Opt.ssa.PrimOp)
+      (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (fl : Option BeamcCore.Opt.ssa.BlockId),
+      ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 ∧ ProcKeep σs σ1 ∧
+      AtBarrier (P.X g).f (P.X g).base σ1 ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
+      SrcMapPrim P mabi g σ1 σt b k sb ds pop us fl ∧ us.val.length = n.val ∧
+      ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
+        (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
+        (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
+        (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+      (fl = none ∨ (pop = .MapGetElements ∧ ∃ h, fl = some h)) ∧
+      (BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
+        ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) ∧
+        (pop = .HasMapFields → ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Bool)) ∧
+      ((code = 8#u32 ∨ code = 12#u32 ∨ code = 13#u32 ∨ (code = 11#u32 ∧ fl = none)) →
+        ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+          ar.nodes.val[q.val]? = some (.Val u) →
+            (P.X g).f.val_types.val[u.val]? = some (if code = 8#u32 then .Bool else .Term)) ∧
+        ResNamed ar psT ps' step) ∧
+      (pop = .MapGetElements → ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+        bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+        (fl.isSome = true →
+          ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
+            ∃ (ss : Std.U32) (b0 k0 : Std.Usize),
+              (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
+                px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
+              certcheck_mach.path_check.src_row_at (P.X g).f (P.X g).cert.cut.paths.val[pi.val] ss =
+                ok (some (b0, k0, false))) ∨
+          (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = []))) ∧
+      (∀ px ss b0 k0,
+        (P.X g).cert.paths.val[pi.val]? = some px →
+        px.pairs.val[psT.bars.val.length]? = some (step, ss) →
+        certcheck_mach.path_check.src_row_at (P.X g).f (P.X g).cert.cut.paths.val[pi.val] ss =
+          ok (some (b0, k0, false)) →
+        b0.val = b ∧ k0.val = k) := by
+  have F := S.fn g hg
+  obtain ⟨eA, -⟩ := S.shared g hg
+  obtain ⟨ar1, hxw, gr⟩ := B.words
+  have hxl := (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw).1
+  obtain ⟨hopE, hii, hres, nn⟩ := iter_args hi ha B.kind
+  have hlen : args.val.length = n.val := by
+    have h := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
+    rw [deref_val] at h
+    exact h.trans hxl
+  have pre := (F.grow i pi ci ar0 w0 y psT lits hA ht).trans (iter_grow hi (good_of_event hte)).1
+  have hctx : pin.ctx = σt.proc.ctxAddr := by
+    obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id hb
+    exact h
+  obtain ⟨r1, -, hdesc⟩ := B.desc
+  obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+  obtain ⟨σ1, tr1, run, -, pk, md, stop, safe, arms⟩ :=
+    bar_pair R0 CutStepGlue.gcGrows hA ht hpc hs hi hte
+      (by
+        rw [hopE]
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith
+          mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
+      (by
+        rw [hopE]
+        unfold mach_verify.segprod.B_MUL
+        decide)
+      hb seenA fa nnv
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8)
+      (by rw [eA]; exact hnc) hres nn
+      (argWord := fun j => xWord mabi σt j)
+      (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
+        (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen, pairRow⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rotate_left
+  · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
+  · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
+  obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, hfl, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
+  have ec : code' = code := by
+    have h1 := prim_key_head hpk
+    have h2 := prim_key_head hpk'
+    rw [← hbimm, hii, h2] at h1
+    exact cast64_inj (Option.some.inj h1).symm
+  subst ec
+  have cc := BeamcProofs.SsaSym.Ext.prim_key_admitted hpk
+  have hmap : (code' = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
+      (code' = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
+      (code' = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
+      (code' = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1) := by
+    rcases B.row with rfl | rfl | rfl | rfl
+    · have ep := cc.1 rfl
+      rcases hcase with ⟨-, l⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+      · exact .inl ⟨rfl, ep, l⟩
+      all_goals cases ep.symm.trans e
+    · have ep := cc.2.1 rfl
+      rcases hcase with ⟨e, -⟩ | ⟨-, l1, l2⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+      · cases ep.symm.trans e
+      · exact .inr (.inl ⟨rfl, ep, l1, l2⟩)
+      all_goals cases ep.symm.trans e
+    · have ep := cc.2.2.1 rfl
+      rcases hcase with ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, l⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+      · cases ep.symm.trans e
+      · cases ep.symm.trans e
+      · exact .inr (.inr (.inl ⟨rfl, ep, l⟩))
+      all_goals cases ep.symm.trans e
+    · have ep := cc.2.2.2.1 rfl
+      rcases hcase with ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, l⟩ | ⟨e, -⟩ | ⟨e, -⟩
+      · cases ep.symm.trans e
+      · cases ep.symm.trans e
+      · cases ep.symm.trans e
+      · exact .inr (.inr (.inr ⟨rfl, ep, l⟩))
+      all_goals cases ep.symm.trans e
+  refine ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, run, pk, stop, safe,
+    ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq, r.mapNc ds pop us fl rfl⟩,
+    by rw [← hkus, ← klen]; exact hlen, hmap, hfl,
+    r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp]), ?_⟩
+  · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
+    rw [hkus] at h
+    exact h
+  · refine ⟨fun hc81213 => ?_, fun hpop tr ct no bar hbT => ?_, pairRow⟩
+    · have notMapMG : ∀ ds' pa' tf',
+          BeamcCore.Opt.ssa.SsaInstr.Prim ds pop us fl ≠ .Prim ds' .MapGetElements pa' (some tf') := by
+        rintro ds' pa' tf' h
+        cases h
+        rcases hc81213 with rfl | rfl | rfl | ⟨rfl, hflN⟩
+        · have ep := cc.1 rfl; cases ep
+        · have ep := cc.2.2.1 rfl; cases ep
+        · have ep := cc.2.2.2.1 rfl; cases ep
+        · cases hflN
+      have hmapOk := r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp])
+      have dty : ∀ d ∈ ds.val,
+          (P.X g).f.val_types.val[d.val]? = some (if code' = 8#u32 then .Bool else .Term) := by
+        intro d hd
+        have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
+          (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
+        rcases hc81213 with rfl | rfl | rfl | ⟨rfl, -⟩
+        · rw [if_pos rfl]; exact hmapOk.2.2 (cc.1 rfl) d hd
+        · have ep := cc.2.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (12#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+        · have ep := cc.2.2.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (13#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+        · have ep := cc.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+      exact fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
+        nmd notMapMG (F.fwd ci hs) tr ct no⟩
+    · subst hpop
+      exact resLen ds us fl rfl (F.fwd ci hs) tr ct no bar hbT
+
+/-- **Both sides at an exception primitive's call** (SAME-REQUEST): the barrier's step, and the source at its row of
+the same primitive, with as many operands. -/
 theorem prim_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
-    ∃ (a : SymStep) (code nr n : U32) (immB : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
-      (ro : alloc.vec.Vec opt_verify.seg.Loc) (σ1 : State World) (tr1 : Trace) (b k : Nat)
+      σt.proc.ctxAddrs a = false)
+    {a : SymStep} {code nr n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a)
+    (B : PrimStep (P.W g) cl a code nr n immB xs ro) :
+    ∃ (σ1 : State World) (tr1 : Trace) (b k : Nat)
       (sb : BeamcCore.Opt.ssa.SsaBlock) (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (pop : BeamcCore.Opt.ssa.PrimOp)
       (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
-      ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a ∧
-      PrimStep (P.W g) cl a code nr n immB xs ro ∧
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 ∧
       AtBarrier (P.X g).f (P.X g).base σ1 ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
@@ -323,10 +541,11 @@ theorem prim_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
           ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
         ResNamed ar psT ps' step := by
-  obtain ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, -, h4, h5, h6, h7, h8, h9⟩ :=
+  obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, h1, -, h2, h3, h4, h5, h6, h7⟩ :=
     prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call hop al8 hnc
-  exact ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, h4, h5, h6, h7, h8,
-    h9 _ H.path.2.2.1 H.facts2.2.2.1⟩
+      ha B
+  exact ⟨σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, h4, h5, h6,
+    h7 _ H.path.2.2.1 H.facts2.2.2.1⟩
 
 /-- **At a `ReRaise` the source reads a raw stack trace and a reason**, and the first two x registers hold that trace's
 tuple and the reason. -/
@@ -396,8 +615,13 @@ theorem reRaise_raises (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : S
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat
   rw [sem] at hh
   unfold MachEv.RowSem.holds at hh
-  obtain ⟨htr, -, ⟨h, -⟩ | ⟨-, -, cls', reason', ⟨rest', -, r0⟩, r1, hret, exc⟩⟩ := hh
+  obtain ⟨htr, -, ⟨h, -⟩ | ⟨-, -, cls', reason', ⟨rest', -, r0⟩, r1, hret, exc⟩ |
+      ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := hh
   · exact absurd (named.symm.trans h) (by simp [MachEv.primGetException])
+  case inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primHasMapFields])
+  case inr.inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primMapGetElements])
+  case inr.inr.inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primMapPutAssoc])
+  case inr.inr.inr.inr.inr => exact absurd (named.symm.trans h) (by simp [MachEv.primMapPutExact])
   have e0 := FullRepr.functional r0 f0
   simp only [FullVal.tuple.injEq, List.cons.injEq, FullVal.atom.injEq] at e0
   obtain rfl := classAtom_inj e0.2.1
@@ -498,8 +722,21 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Prim n0) :
     (PrimSite P abiReal R (movePc (R.T.st k.1) cl.pos.val) σ1 ∧ σ1.frame.caught = none ∧
         ∃ e, RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 ∧ e.stacktrace = .nil) ∨
-      ∃ b kb sb ds us, SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds .GetException us ∧
-        ds.val.length = 3 := by
+      (∃ b kb sb ds us, SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds .GetException us ∧
+        ds.val.length = 3) ∨
+      ∃ (a : SymStep) (code n : U32) (immB : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
+        (ro : alloc.vec.Vec opt_verify.seg.Loc) (b kb : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
+        (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (pop : BeamcCore.Opt.ssa.PrimOp)
+        (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (fl : Option BeamcCore.Opt.ssa.BlockId),
+        MapPrimStep (P.W g) cl a code n immB xs ro ∧
+        SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl ∧ us.val.length = n.val ∧
+        ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
+          (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
+          (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
+          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+        (fl = none ∨ (pop = .MapGetElements ∧ ∃ h, fl = some h)) ∧
+        BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
+        (pop = .HasMapFields → ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Bool) := by
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
@@ -518,25 +755,38 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   -- both sides at the call
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨a, code, nr, n, immB, xs, ro, σ1', tr1', b, kb, sb, ds, pop, us, -, B, run', stop', safe, Q, -, hcase,
-    -⟩ :=
-    prim_pair R0 S hg H hcop (r.mem k.1 hin).al8
-      (by
+  obtain ⟨_, a, ha⟩ := barrier_at H.iter
+  rcases prim_step (F.table.inv ci0 H.hs) (F.table.noErr ci0 H.hs) H.call hcop ha with
+    ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, B⟩
+  swap
+  · -- map primitive (8/11/12/13)
+    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, hfl, hmapOk, -⟩ :=
+      map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
+        hcop (r.mem k.1 hin).al8 (by
         have hm := r.mem k.1 hin
-        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))
+        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha B
+    obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
+    rw [eσ] at Q
+    have Q : SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl :=
+      ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.uniq, Q.nc⟩
+    exact .inr (.inr ⟨a, code, n, immB, xs, ro, b, kb, sb, ds, pop, us, fl, B, Q, hlen, hmap, hfl, hmapOk.1, hmapOk.2.2⟩)
+  obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, run', stop', safe, Q, -, hcase, -⟩ :=
+    prim_pair R0 S hg H hcop (r.mem k.1 hin).al8 (by
+        have hm := r.mem k.1 hin
+        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha B
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at safe Q
   have Q : SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us :=
     ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.dty, Q.uniq⟩
   rcases hcase with ⟨-, rfl, h3⟩ | ⟨rfl, rfl, -⟩
-  · exact .inr ⟨b, kb, sb, ds, us, Q, h3⟩
+  · exact .inr (.inl ⟨b, kb, sb, ds, us, Q, h3⟩)
   -- a `ReRaise`
   have nh1 : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
   refine .inl ⟨?_, reRaise_source S hg Q safe nh1.frame (pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)⟩
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
   have hz : imm.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
-  have C := PO g hg ci _ cl A.call n0 hcop 22#u32 immB r1 hr1 hdesc ⟨l, imm, K, o1, hz⟩
+  have C := PO g hg ci _ cl A.call n0 hcop 22#u32 immB r1 hr1 hdesc
   have named : P.prog.primOf (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1).toNat = some 22 := by
     obtain ⟨j0, hj0, str, main⟩ := C.desc
     obtain ⟨ms, lr, hm, henv⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := R.T.st) (ev := R.T.ev) (K := j)
@@ -568,7 +818,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     rw [e, hopS] at ho'
     cases ho'
     rcases hs.2.2.2.2.2 _ _ rfl with h | h <;> cases h
-  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := C.prop
+  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := C.prop ⟨l, imm, K, o1, hz⟩
     refine ⟨ops, pcs, ⟨h2, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
     · show P.prog.funcs[(R.T.st k.1).func]? = some ops
       rw [fk]

@@ -79,6 +79,10 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (g : Fr arE arF) (fF : EndFacts X.f X.linked arF)
     {Es : Env} (envT : EnvTyped X.f Es) (hlit : Es.literal = X.link.literal) (hnames : X.SrcNames Es)
     (link : ValLinkV arE arE vn Es) (vin : VnIn arE vn)
+    (noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+      BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+      (BeamcProofs.SsaSym.Ext.envOf psF)[u.val]? ≠ some i ∧
+        psF.readable.val[u.val]? ≠ some true)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
@@ -135,7 +139,27 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (srcStart_seed hs) coh4 fa0 pre0 fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k)
     (fun E h n => congrFun h.1.2.2.2.2.1 n) envT hnames.2.1
-    (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
+    (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h)
+    (fun i u t v hu hv hd => by
+      have hi : i < arE.nodes.val.length := vin i _ hv
+      have huE : arE.nodes.val[i]? = some (.Val u) := by
+        have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? preE (List.getElem?_eq_getElem hi)
+        rw [h0] at hu
+        rw [List.getElem?_eq_getElem hi, Option.some.inj hu]
+      have hdE : BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v := by
+        obtain ⟨ht, hw, ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
+        · have hl : arE.nodes.val[i]? = some (.Val u') := by
+            have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? preE (List.getElem?_eq_getElem hi)
+            rw [h0] at hu'
+            rw [List.getElem?_eq_getElem hi, Option.some.inj hu']
+          exact ⟨ht, hw, .inl ⟨u', hl, hnl⟩⟩
+        · have hl : arE.nodes.val[i]? = some (.Fresh k') := by
+            have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? preE (List.getElem?_eq_getElem hi)
+            rw [h0] at hk'
+            rw [List.getElem?_eq_getElem hi, Option.some.inj hk']
+          exact ⟨ht, hw, .inr ⟨k', hl, hfn⟩⟩
+      exact noDead i u t v huE hv hdE)
+    hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
     (fun hn a h1 h2 => by
       rw [hreg' hn] at h2
@@ -205,14 +229,14 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
-  obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
+  obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, hnd, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk (fun _ h => by cases h)
-    rfl g fF envT hlit hnames link vin hreg hret al8 hnc
+    rfl g fF envT hlit hnames link vin hnd hreg hret al8 hnc
   exact ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, st1, er1, pk1, hstep, safe, frT, finE, g.2 fF.1.2.2.1 bdF, sound,
     ety, er, ev, ec, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep
       ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws⟩

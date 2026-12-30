@@ -163,5 +163,179 @@ def PairedNamed (ar : Arena) (st' : MState) (terms : Slice U32) (y : Nat) : Prop
     (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∧
     ((∃ r, RegHolds st' r y) ∨ ∃ t ∈ terms.val, t.val = y)
 
+/-- **Re-pinning an unreferenced `.Fresh` node already in `ar`** (e.g. the paired `flag` of a
+branch-only `MapGetElements { fail: Some(_) }`): updates `ρ` at `x` and `E.fresh` at its key `k`
+to `w` without affecting any live, state, literal, or pinned node. -/
+theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar : Arena} {st : MState}
+    (c : CohAtP P Zn R hv cm ma vn pin lits (ar, st))
+    {x : Nat} {k : U32} {w : BitVec 64}
+    (hfr : (wArena ar)[x]? = some (.Fresh k))
+    (fu : FreshUnique (wArena ar))
+    (hns : ¬ BeamcProofs.CertCheck.Live.StateNode st x)
+    (hnoc : ∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd → ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x)
+    (hnl : ∀ p ∈ lits.v.val, p.1.val ≠ x)
+    (hnhw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x)
+    (hntw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) :
+    CohAtP P Zn R hv cm ma vn (Function.update pin x (some w)) lits (ar, st) := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
+  let E' : WEnv := { E with fresh := Function.update E.fresh k.val (some w) }
+  let ρ' : Nat → BitVec 64 := Function.update ρ x w
+  have hne_val : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
+      isValueNode nd = true → i ≠ x := by
+    rintro i nd hnd hv rfl
+    rw [hfr] at hnd; cases hnd; simp [isValueNode] at hv
+  have hne_k : ∀ {i : Nat} {k' : U32}, (wArena ar)[i]? = some (.Fresh k') → i ≠ x → k'.val ≠ k.val := by
+    intro i k' hi hne heq
+    have hk' : k' = k := UScalar.eq_of_val_eq heq
+    subst hk'
+    exact hne (fu i x k' hi hfr)
+  have hne_imm : ∀ {i : Nat} {c0 : U64}, (wArena ar)[i]? = some (.Imm c0) → i ≠ x := by
+    rintro i c0 hi rfl; rw [hfr] at hi; cases hi
+  have hne_eq : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
+      (∀ kk, nd ≠ .Fresh kk) → i ≠ x := by
+    rintro i nd hi hne rfl; rw [hfr] at hi; cases hi; exact hne k rfl
+  have hρ_ne : ∀ {j : Nat}, j ≠ x → ρ' j = ρ j := fun h => Function.update_of_ne h _ _
+  have hch : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
+      ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ρ' (u ch) = ρ (u ch) := fun {i} {_} hi ch hmem =>
+    hρ_ne (hnoc i _ hi ch hmem)
+  have hρ_reg : ∀ r y, RegHolds st r y → ρ' y = ρ y := fun r y hr =>
+    hρ_ne (fun he => hns (.inl ⟨_, hr.choose_spec.1, hr.choose_spec.2.2.trans he⟩))
+  have haw : ∀ M (l : List (U32 × U8 × U32)), (∀ e ∈ l, e.1.val ≠ x ∧ e.2.2.val ≠ x) →
+      applyWrites ρ' M l = applyWrites ρ M l := by
+    intro M l
+    induction l generalizing M with
+    | nil => intro _; rfl
+    | cons hd tl ih =>
+      intro hall
+      have h1 := hall hd (by simp)
+      unfold applyWrites
+      simp only [List.foldl_cons, ρ', Function.update_of_ne h1.1, Function.update_of_ne h1.2]
+      exact ih _ fun e he => hall e (by simp [he])
+  have hc' : Coh Zn R ar st E' ρ' φ := by
+    refine ⟨?_, ?_, ?_, hc.noOvf, hc.small, hc.mem8, ?_⟩
+    · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · intro i hl hv
+        obtain ⟨nd, hnd⟩ : ∃ nd, (wArena ar)[i]? = some nd := by
+          cases h : (wArena ar)[i]? <;> simp_all
+        have hvn : isValueNode nd = true := by simpa [hnd] using hv
+        rw [hρ_ne (hne_val hnd hvn)]
+        exact hc.pv.value i hl hv
+      · intro i c0 hi
+        rw [hρ_ne (hne_imm hi)]; exact hc.pv.imm i c0 hi
+      · intro i k' hi
+        by_cases hix : i = x
+        · subst hix; rw [hfr] at hi; cases hi
+          show Function.update E.fresh k.val (some w) k.val = some (Function.update ρ i w i)
+          simp
+        · show Function.update E.fresh k.val (some w) k'.val = some (Function.update ρ x w i)
+          rw [Function.update_of_ne (hne_k hi hix), Function.update_of_ne hix]
+          exact hc.pv.fresh i k' hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.spEntry i hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.ctx i hi
+      · intro i k' hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.csr i k' hi
+      · intro i c0 k' hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.callRet i c0 k' hi
+      · intro i c0 hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.callExc i c0 hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.literal i n hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.xentry i n hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.xret i hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.primDesc i n hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.add i a b hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.sub i a b hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.band i a b hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.bor i a b hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.bxor i a b hi
+      · intro i a b hi
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.mul i a b hi
+      · intro i s a k' op hi hs
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.shift i s a k' op hi hs
+      · intro i a e m hi hm
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.load i a e m hi hm
+      · intro i c0 a b cond r hi hc0 hr
+        rw [hρ_ne (hne_eq hi (by simp))]
+        rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at hr
+        exact hc.pv.setCC i c0 a b cond r hi hc0 hr
+      · intro i k' a b w0 hi ho
+        rw [hρ_ne (hne_eq hi (by simp))]
+        rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at ho
+        exact hc.pv.opaqueOp i k' a b w0 hi ho
+      · intro i k' a ei c0 m hi h1 h2 hei hm
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.pv.loadNarrow i k' a ei c0 m hi h1 h2 hei hm
+    · refine ⟨?_, ?_, ?_, ?_⟩
+      · intro fl p q hi
+        rw [hch hi p (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi q (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.fv.sub fl p q hi
+      · intro fl p q hi
+        rw [hch hi p (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi q (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.fv.add fl p q hi
+      · intro fl p q hi
+        rw [hch hi p (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+          hch hi q (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        exact hc.fv.mul fl p q hi
+      · intro i k' ci0 fl c0 cond hi hk hci hle hcond
+        rw [hρ_ne (hne_eq hi (by simp))]
+        exact hc.fv.cond i k' ci0 fl c0 cond hi hk hci hle hcond
+    · refine ⟨?_, hc.hm.flags, ?_, ⟨hc.hm.facts.1, ?_⟩, hc.hm.view⟩
+      · intro r y hr; rw [hρ_reg r y hr]; exact hc.hm.regs r y hr
+      · obtain ⟨M, hM, hr⟩ := hc.hm.mem
+        refine ⟨M, hM, hr.trans (haw M st.mem.val fun e he => ⟨?_, ?_⟩).symm⟩
+        · exact fun heq => hns (.inr (.inl ⟨e, he, .inl heq⟩))
+        · exact fun heq => hns (.inr (.inl ⟨e, he, .inr heq⟩))
+      · intro M hM j hj hlt
+        have he := List.getElem_mem hj
+        rw [hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inl heq⟩))),
+          hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inr heq⟩)))]
+        exact hc.hm.facts.2 M hM j hj hlt
+    · refine ⟨hc.region.stack, hc.region.ctx, ?_, ?_, hc.region.no_cursor⟩
+      · intro b o sz hpos hhw
+        rw [hρ_ne (hnhw b o sz hpos hhw)]; exact hc.region.alloc b o sz hpos hhw
+      · intro b o sz hpos htw
+        rw [hρ_ne (hntw b o sz hpos htw)]; exact hc.region.term b o sz hpos htw
+  refine ⟨ba, bm, rb, lb, E', ρ', φ, hc', opq, cv, ?_, ll, vw, ?_, ecm, ema, evn, ?_, ?_⟩
+  · intro p hp
+    unfold LitTrue
+    rw [hρ_ne (hnl p hp)]; exact lt p hp
+  · refine ⟨?_, ci.2⟩
+    intro i k' a b e n x0 hi hk hx0 he hn
+    rw [hρ_ne (hne_eq hi (by simp)),
+      hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+      hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+    exact ci.1 i k' a b e n x0 hi hk hx0 he hn
+  · intro y wy hy
+    by_cases hyx : y = x
+    · subst hyx
+      simp only [Function.update_self, Option.some.injEq] at hy
+      subst hy
+      have hlt_x : y < (wArena ar).length := (List.getElem?_eq_some_iff.mp hfr).1
+      simp only [wArena, List.length_map] at hlt_x
+      exact ⟨hlt_x, by simp [ρ']⟩
+    · simp only [Function.update_of_ne hyx] at hy
+      obtain ⟨hlt, hw⟩ := pn y wy hy
+      exact ⟨hlt, by rw [hρ_ne hyx]; exact hw⟩
+  · exact hP E E' ⟨⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩,
+      rfl, rfl, rfl, fun _ h => h⟩ hp
 
 end BeamcProofs.CertCheck.FinishBarrierWalk

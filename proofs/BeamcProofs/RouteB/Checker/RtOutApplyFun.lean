@@ -273,7 +273,7 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
           r.callFun (hbop.symm.trans (hopE.trans (e.trans callFun_code))) F.edge.wf md
             (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
         exact ⟨vf, vs, .inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, fn, us, cRow⟩,
-          resTy (fun d hd => by
+          resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
             obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
             exact cRow.ty)
             (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1,
@@ -825,9 +825,18 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V (noFail_op ho (by nofun)) hv
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
-      obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
+      obtain ⟨a, op0, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         fun_pair R0 S hg G H hcop al8 hnc
-      exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
+      have hne : op0 ≠ certcheck_mach.path_check.B_PRIM := by
+        obtain ⟨first, -⟩ := bar_at H
+        obtain ⟨op1, _, _, _, _, _, _, which, -, -, -, -, hk, -⟩ :=
+          applyFun_step (F.table.inv _ H.hs) (F.table.noErr _ H.hs) H.call hcop ha first
+        have hop_eq : op0 = op1 := (opt_verify.seg.StepKind.Barrier.inj (BS.kind.symm.trans hk)).1
+        rw [hop_eq]
+        rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
+        · unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_PRIM; decide
+        · unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_PRIM; decide
+      exact ⟨a, op0, immB, xs, ro, ha, BS, hne, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br
         hs tpc sT spR ctxR hT ret, ?_⟩
@@ -887,7 +896,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
           rw [isXret, S.xret] at at_
           cases at_), tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_tailBif fRow.hb fRow.pc held gone)) tgt) ent
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_tailBif fRow.hb fRow.pc held gone), hreg⟩) tgt) ent
   · obtain ⟨evs, her, hstep⟩ := funRow_entered fRow md notLegacy (a := (P.X h).m) (pc := (P.X h).base) (ys := ys)
       fun s mode => by
         rw [eU, e4, e5]
@@ -910,8 +919,8 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂),
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res _ =>
-        .inl (callBack_left fRow.hb fRow.pc X.safe (.inr ⟨_, _, _, _, hstep⟩))) tgt) ent
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res _ hreg =>
+        .inl ⟨.inl (callBack_left fRow.hb fRow.pc X.safe (.inr ⟨_, _, _, _, hstep⟩)), hreg⟩) tgt) ent
 
 set_option maxHeartbeats 1000000 in
 /-- **What a dynamic fun call did where it is no tail call** (`StepFacts.out` there). -/
@@ -1216,9 +1225,18 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
     arm stack A he ra hereS hcal next coll (.inr ⟨_, hcop⟩) named up V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
-      obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
+      obtain ⟨a, op0, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         fun_pair R0 S hg G H hcop al8 hnc
-      exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
+      have hne : op0 ≠ certcheck_mach.path_check.B_PRIM := by
+        obtain ⟨first, -⟩ := bar_at H
+        obtain ⟨op1, _, _, _, _, _, _, which, -, -, -, -, hk, -⟩ :=
+          applyFun_step (F.table.inv _ H.hs) (F.table.noErr _ H.hs) H.call hcop ha first
+        have hop_eq : op0 = op1 := (opt_verify.seg.StepKind.Barrier.inj (BS.kind.symm.trans hk)).1
+        rw [hop_eq]
+        rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
+        · unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_PRIM; decide
+        · unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_PRIM; decide
+      exact ⟨a, op0, immB, xs, ro, ha, BS, hne, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg
         (by rw [x86]; exact BeamcProofs.Sim.F0.archOk_x86) (by rw [x86]; decide) S.ret.rh
@@ -1268,8 +1286,8 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     cases hu.symm.trans hu'
     exact effect_of_call pk called ⟨_, .returned v', b'.len, b'.adm, b'.repr, b'.step⟩ adm hmod b'.repr
   exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
-      lane)) tgt) ent
+    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
+      lane), hreg⟩) tgt) ent
 
 /-! ## The caller's resume and entry -/
 
@@ -1346,7 +1364,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
   have land : BeamcProofs.CertCheck.CutWalk.SrcRet (P.X g).runtime (P.X g).code (P.X g).entry
       (.CallFun dst fn us none) σ1 σs' := by
     refine ⟨congrArg (fun f => f.point.modAtom) hframe, congrArg (fun f => f.point.pc) hframe, fun h => ?_,
-      fun d hd => ?_, by rw [e4, e5]; exact safe, by intro _ _ _; nofun⟩
+      fun d hd => ?_, by rw [e4, e5]; exact safe, by intro _ _ _; nofun, by intro _ _ _; nofun⟩
     · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
     · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
       exact ⟨v, congrArg (fun f => f.regs) hframe⟩
@@ -1372,9 +1390,9 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
-      .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land
-        ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl (fun R' st2 res held hreg =>
+      .inl ⟨.inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land
+        ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩), hreg⟩) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, _, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
       fun_pair R0 S hg G H hcop al8 hnc
@@ -1403,12 +1421,26 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
         Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m := by
       rw [seen_step F.table hs (F.fwd ci hs) sT ho hr]
       rfl
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨hopB, _⟩
+      obtain ⟨first, -⟩ := bar_at H
+      obtain ⟨op1, _, _, _, _, _, _, which, -, -, -, -, hk, -⟩ :=
+        applyFun_step (F.table.inv _ H.hs) (F.table.noErr _ H.hs) H.call hcop ha first
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk
+      rw [← eop] at hopB
+      rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_PRIM; decide)
+      · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_PRIM; decide)
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
       (by omega : k.1 ≤ kr) hin' trav.1 pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
       (cbV.rootsMove S.ret.row.collects) seenV
-      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy, fun bar hbar => ?_⟩
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap, fun bar hbar => ?_⟩
     rw [seenV]
-    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
     inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI runs
       (r.opens (g := g) trav.1 _ _)

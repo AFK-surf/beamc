@@ -73,6 +73,7 @@ macro "nv_leaf" : tactic => `(tactic| (
 macro "nv_crawl" : tactic => `(tactic| (
   repeat' (first
     | nv_leaf
+    | exact prim_bo_row_nv
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
     | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_bind (fun _ _ => ?_))
@@ -133,6 +134,7 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       rw [← e]; intro hc; injection hc with hx
       first | exact nv_undef hx | exact nv_unlisted hx | exact nv_format hx | exact nv_end hx
     · exact srcTail_nv _ (iteB_t hkb h)
+  case Prim => exact srcTail_nv _ h
   all_goals exact srcTail_nv _ h
 
 theorem src_switch_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

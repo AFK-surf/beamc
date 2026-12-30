@@ -264,7 +264,8 @@ theorem rule_sound_W_UNBOX {Side : SideT} (hwx : WexpandSoundThm Side) :
       have g12 := second_grows (second_opnd hwb)
       have p3 := (Wexpand.is_small_grows hs).1
       have hget' := prefix_get (p1.trans (g12.1.trans p3)) hget
-      have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+      have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
+        fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
       have hop' : op.val = 32786 := by rw [hop, c_unbox_hi]
       rw [hop'] at hcase
@@ -690,7 +691,8 @@ theorem rule_sound_W_I64_ARITH {Side : SideT} (hwx : WexpandSoundThm Side)
         · exact (Wexpand.no_ovf_grows hs).1
         · exact (Wexpand.no_ovf_mul_grows hs).1
       have hget' := prefix_get (p1.trans (g12.1.trans p3)) hget
-      have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+      have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
+        fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
       rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
     · try simp at h
@@ -1033,7 +1035,8 @@ theorem rule_sound_W_TERM_ORDER {Side : SideT} (hwx : WexpandSoundThm Side) :
     have hT := absArena_op hget' h14
     obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
     obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
-    have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+    have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
+      fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
     obtain ⟨va, hva, hcase2⟩ := denote_op_some hT hd
     rcases hcase2 with ⟨hbn, -⟩ | ⟨hbn, vb, hvb, he⟩
     · exfalso
@@ -1559,7 +1562,8 @@ theorem rule_sound_W_TERM_ADD {Side : SideT} (hwx : WexpandSoundThm Side)
       have g := (Wexpand.is_small_grows hs1).trans ((Wexpand.is_small_grows hs2).trans
         ((Wexpand.imm_grows' hf).trans ((Wexpand.add_grows h15).trans g7)))
       have hget' := prefix_get (p1.trans (g12.1.trans g.1)) hget
-      have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+      have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
+        fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
       rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
     · try simp at h

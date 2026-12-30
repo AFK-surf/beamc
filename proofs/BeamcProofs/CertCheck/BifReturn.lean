@@ -314,7 +314,7 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
   have hs := (step_callBif rows hb md pc hk).trans ex
   have hs' : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ []))
       (({ σ with process } : State World).advance.withRegs (σ.frame.regs.write (slot X.entry dst) v)) := hs
-  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, (by intros; simp)⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl, rfl⟩
+  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, (by intros; simp), (by intros; simp)⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨v, rfl⟩

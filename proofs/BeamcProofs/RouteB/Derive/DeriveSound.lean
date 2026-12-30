@@ -195,7 +195,7 @@ theorem derive_decision_sound {Side : Word.SideT} (hwx : Word.WexpandSoundThm Si
   refine Word.condIs_of hv ?_
   by_cases hn : ∃ o a b, T.nodes.val[cond.val]? = some (.Fails o a b)
   · obtain ⟨b, rfl, hb⟩ := hF hn
-    rw [key.2 b hb]
-  · exact key.1 v (hD hn)
+    rw [key.2.1 b hb]
+  · exact key.1 v ((hD hn).resolve_right (key.2.2 _ _))
 
 end BeamcProofs.RouteB.Derive

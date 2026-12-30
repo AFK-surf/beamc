@@ -55,7 +55,8 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     (pf : PendFree psT psT.lits (ar, st)) {cret : Std.U32}
     (onlyR : ∀ stp, X.segs.val[ci.val].steps.val[step.val]? = some stp → BarRetReg.OnlyRets [cret] stp.writes.val)
     {R' : Reads} {ret : BitVec 64} (hret : R'.reg cret.val = ret) {bar : certcheck_mach.path_check.Bar}
-    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) :
+    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar)
+    (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j)) :
     ∀ r, bar.results.val = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret := by
   obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   rw [hb] at hbar
@@ -84,8 +85,12 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
       (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
     have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
+    have hval : ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by
+      rcases resV e he t hin with hV | ⟨j, hj⟩
+      · exact hV
+      · exact absurd hj (noF e he hes t hin j)
     exact ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes), t, hin, rfl⟩,
-      resV e he t hin⟩
+      hval⟩
   have new : ∀ r ∈ res.val, r.val < ar1.nodes.val.length ∧ ∀ q, ¬ RegHolds st q r.val := by
     intro r hr
     rcases l1.2.2.2 r hr with hin | hnew
@@ -126,7 +131,12 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
-      obtain ⟨_, _, _, _, _, h⟩ := ho; cases h),
+      rcases ho with ⟨_, _, _, _, _, h⟩; cases h),
+    (fun b' k' sb' ds pa t hb' hins pc' => by
+      obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+      have := Option.some.inj (hk.symm.trans hins)
+      cases this),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -139,7 +149,7 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
     · cases tys
       cases repr
       obtain rfl : σ1.frame.regs = regs := by simpa [RegFile.writeMany] using hw
-      exact .inl ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe, by intros; simp⟩, fun d r h => by cases h⟩
+      exact .inl ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe, by intros; simp, by intros; simp⟩, fun d r h => by cases h⟩
     · cases tys with
       | @cons _ t _ _ ht hn =>
         cases hn
@@ -147,7 +157,7 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
         | @cons _ v _ _ hv hn =>
           cases hn
           obtain rfl : σ1.frame.regs.write (slot X.entry d) v = regs := by simpa [RegFile.writeMany] using hw
-          refine .inl ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe, by intros; simp⟩, fun d' r h hr q hq => ?_⟩
+          refine .inl ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe, by intros; simp, by intros; simp⟩, fun d' r h hr q hq => ?_⟩
           · rw [vd] at h
             cases h
             exact ⟨v, hregs⟩

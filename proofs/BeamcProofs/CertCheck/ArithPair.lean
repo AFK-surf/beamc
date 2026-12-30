@@ -60,6 +60,7 @@ def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi : Usize) (arS0 : Beam
     EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
     (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
+    DeadIsMapGet arS psS ps' vn Es ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS ps' vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
@@ -140,7 +141,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, Es, h1, h2, h5, hn, st1, er1, pk, at1, ⟨envT, hlit, hnames⟩,
-    ⟨link, vin⟩, pend, fin⟩ :=
+    ⟨link, vin⟩, hnd, pend, fin⟩ :=
     pair_at R gcG hA ht hpc hsg hi hte coh zin mvi al src fa nnv lk lf stat hreg al8 hnc hres nn words hs
   have S := stat Es envT hlit hnames
   have ns := safeFrom_now at1.safe
@@ -187,13 +188,22 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
         decide)
   · -- nor a raised builtin's
     exfalso
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
-    obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
-    obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ := tk
-    have e := hopOf hpb
-    rw [e] at ia
-    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+    rcases raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+      obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · have e := hopOf hpb; rw [e] at ia
+        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
   -- an SSA row
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
@@ -204,7 +214,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     omega
   have after := fun (σ' σ0 : State World) sil0 => srcPart_barrier_row (c := c) R gcG hA ht hpc hsg sf ct hi hte fa2.2.2.1
     (pw := pw) (npin := npin) hs S hnames (hpx := hpx) (σ' := σ') (σ0 := σ0) sil0 h1 h2 hstep hl
-    hq hn at1 link vin pend
+    hq hn at1 link vin hnd pend
   have hleft := h2.left
   have hsb := h2.hsb
   have hbu := h2.hbu
@@ -219,9 +229,27 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
   simp only at hq fF at1 fin after hopOf
-  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-    rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
+  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hresB⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+  rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
+    ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+  swap
+  · exfalso
+    have hop := hopOf hpb
+    have ia' : IsAnyArith key.1 := hop ▸ ia
+    rcases ia' with (hadd | hsub) | hmul
+    · rw [hadd] at hisbo
+      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+        mach_verify.segprod.B_ADD at hisbo
+      simp at hisbo
+    · rw [hsub] at hisbo
+      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+        mach_verify.segprod.B_SUB at hisbo
+      simp at hisbo
+    · rw [hmul] at hisbo
+      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+        mach_verify.segprod.B_MUL at hisbo
+      simp at hisbo
   rw [hbu, hsb] at hbk
   cases hbk
   have hop := hopOf hpb
