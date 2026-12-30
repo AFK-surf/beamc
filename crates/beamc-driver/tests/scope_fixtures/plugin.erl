@@ -62,7 +62,8 @@ forges(Parent) ->
     end),
     receive {'DOWN', Forger, process, _, normal} -> ok end,
     Printer ! {print, Parent, <<"last">>},
-    ok.
+    Parent ! {forged, self()},
+    receive return -> ok end.
 
 printer(Leader) ->
     case process_info(Leader, monitors) of
