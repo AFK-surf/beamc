@@ -1615,6 +1615,30 @@ fn is_tail_body_op(op: &MachOp) -> bool {
     )
 }
 
+/// Returns `true` if splitting right before `pos` would separate a call from its immediately
+/// following exception check (`CmpRI ..; Jcc Eq ..`), which `segprod::p_prop` expects adjacent.
+fn splits_call_check(ops: &[MachOp], pos: usize) -> bool {
+    if pos == 0 || pos + 1 >= ops.len() {
+        return false;
+    }
+    let after_call = match &ops[pos - 1] {
+        MachOp::CallFunc { .. } | MachOp::CallInd { .. } | MachOp::CallRt { .. } => true,
+        _ => false,
+    };
+    let is_cmp = match &ops[pos] {
+        MachOp::CmpRI { .. } => true,
+        _ => false,
+    };
+    let is_jcc_eq = match &ops[pos + 1] {
+        MachOp::Jcc { cond, .. } => match cond {
+            Cond::Eq => true,
+            _ => false,
+        },
+        _ => false,
+    };
+    after_call && is_cmp && is_jcc_eq
+}
+
 /// Returns `true` if `ops[start..=end]` does not depend on CPU flags set before `start`.
 fn suffix_flags_self_contained(ops: &[MachOp], start: usize, end: usize, target: Target) -> bool {
     let mut flags_defined = false;
@@ -1933,7 +1957,11 @@ fn merge_tails(
     while k < tails.len() {
         let t = tails[k];
         let mut lcp = common_suffix_len(ops, canon, t);
-        while lcp >= 2 && !suffix_flags_self_contained(ops, canon.1 + 1 - lcp, canon.1, target) {
+        while lcp >= 2
+            && (!suffix_flags_self_contained(ops, canon.1 + 1 - lcp, canon.1, target)
+                || splits_call_check(ops, canon.1 + 1 - lcp)
+                || splits_call_check(ops, t.1 + 1 - lcp))
+        {
             lcp -= 1;
         }
         if lcp >= 2 {
@@ -2847,5 +2875,39 @@ mod tests {
         assert!(!out.iter().any(|op| matches!(op, MachOp::Jmp { .. })));
         assert!(out.iter().any(|op| matches!(op, MachOp::Ret)));
         assert!(out.iter().any(|op| matches!(op, MachOp::Trap)));
+    }
+
+    #[test]
+    fn merge_tails_keeps_call_exc_check_adjacent() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let ops = vec![
+            MachOp::CallFunc { func: 1, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 19 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 42 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::CallFunc { func: 2, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 19 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 42 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.rets[0], imm: 19 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 3;
+        let (out, _changed) = merge_tails(&ops, &tables, &mut nl, Target::LinuxX86_64);
+        for (i, op) in out.iter().enumerate() {
+            if matches!(op, MachOp::CallFunc { .. }) {
+                assert!(
+                    matches!(out.get(i + 1), Some(MachOp::CmpRI { imm: 19, .. })),
+                    "call at {i} was split from its exception check: {:?}",
+                    out.get(i + 1)
+                );
+            }
+        }
+        let _ = &mut tables;
     }
 }
