@@ -1119,14 +1119,12 @@ impl Block {
     /// Where a mapping cannot shrink (Wasm: the allocator, which takes no time for the pages),
     /// the first step does.
     pub(crate) fn release_step(&mut self, most: usize) -> Returned {
-        /// A multiple of every page size, so that each step gives something back.
-        const LEAST: usize = 64 * 1024;
         let words = self.words();
         if !self.is_mapping() {
             drop(core::mem::replace(self, Block::released()));
             return Returned { done: true, bytes: 0 };
         }
-        let step = (most.clamp(LEAST, 1 << 20) & !(LEAST - 1)) / 8;
+        let step = return_step(most) / 8;
         let kept = words.saturating_sub(step);
         // SAFETY: nothing refers to the block, whose mapping this uniquely owns.
         if kept >= POOL_MIN_WORDS && unsafe { memory::shrink_block(self.start(), words * 8, kept * 8) } {
@@ -2209,6 +2207,31 @@ pub(crate) struct Returned {
     /// What went back to the system, which takes time for each page: 0.06 to 0.2 ms for 1 MiB on
     /// Linux.
     pub(crate) bytes: usize,
+}
+
+/// The bytes that a step asked for about `most` gives back: a multiple of every page size, so that
+/// each step gives something back, and at most 1 MiB.
+fn return_step(most: usize) -> usize {
+    const LEAST: usize = 64 * 1024;
+    most.clamp(LEAST, 1 << 20) & !(LEAST - 1)
+}
+
+/// [`Block::release_step`] for the memory of a `Vec` whose elements are gone already.
+///
+/// The system allocators shrink a large allocation where it is (glibc and musl: `mremap`), and
+/// the account follows the allocation's size. Only what is left at the end, at most a step, may
+/// be moved or be freed as a whole.
+#[allow(dead_code)] // Its first users come with the commits after this one.
+pub(crate) fn release_vec_step<T>(vec: &mut Vec<T>, most: usize) -> Returned {
+    assert!(vec.is_empty(), "a vec is given back with elements in it");
+    let capacity = vec.capacity();
+    let step = return_step(most) / size_of::<T>().max(1);
+    if size_of::<T>() == 0 || capacity <= step {
+        *vec = Vec::new();
+        return Returned { done: true, bytes: capacity * size_of::<T>() };
+    }
+    vec.shrink_to(capacity - step);
+    Returned { done: false, bytes: (capacity - vec.capacity()) * size_of::<T>() }
 }
 
 /// Releases a dead fragment in two passes so MSO pointers may still refer
@@ -5089,6 +5112,28 @@ mod tests {
         drop(imp_frag);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn a_large_vec_is_given_back_in_steps() {
+        for most in [1, 200_000, 9 << 20] {
+            let step = super::return_step(most) / 24;
+            let mut vec: Vec<[u64; 3]> = vec![[1; 3]; 5 * step + 7];
+            vec.clear();
+            let (all, mut given, mut steps) = (vec.capacity() * 24, 0, 0);
+            loop {
+                let returned = release_vec_step(&mut vec, most);
+                given += returned.bytes;
+                steps += 1;
+                assert_eq!(vec.capacity() * 24, all - given);
+                if returned.done {
+                    break;
+                }
+                assert_eq!(returned.bytes, step * 24);
+            }
+            assert_eq!((steps, given), (6, all));
+        }
+        assert!(release_vec_step(&mut Vec::<()>::new(), 1).done);
     }
 
     #[test]
