@@ -405,9 +405,10 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {tag : beam.BeamArg} {n : U64} {r : U32}
+    {ins : beam.BeamInstr} {tag fnArg : beam.BeamArg} {n : U64} {r : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
-    (args : ins.args.val = [tag, .Unsigned n, .XReg r]) (byte : n.val ≤ 255)
+    (args : ins.args.val = [tag, .Unsigned n, fnArg])
+    (fnX : fnArg = .XReg r ∨ ∃ ty, fnArg = .TypedReg r false ty) (byte : n.val ≤ 255)
     (xBank : n.val ≤ site.state.lay.nx.val) (rBank : r.val < site.state.lay.nx.val)
     (sourceAt : source.fetch s.frame.point = some (.reference
       (.callFun (.reg r.val) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))))
@@ -429,10 +430,10 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
   · exact absurd bad (by decide)
   have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Unsigned n) := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok (.XReg r) := by
+  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok fnArg := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
   obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
-  obtain ⟨rfl, bound⟩ := LiftB0Test.read_x readRun
+  obtain ⟨rfl, bound⟩ := LiftB0Test.read_x_or_typed fnX readRun
   obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
   have iEq : i = n := by
     simp [BeamcCore.Lift.ssa.lift.uval] at uvalRun
@@ -868,9 +869,10 @@ theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceP
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {tag : beam.BeamArg} {n : U64} {r : U32}
+    {ins : beam.BeamInstr} {tag fnArg : beam.BeamArg} {n : U64} {r : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 178#u16)
-    (args : ins.args.val = [tag, .Unsigned n, .XReg r]) (byte : n.val ≤ 255)
+    (args : ins.args.val = [tag, .Unsigned n, fnArg])
+    (fnX : fnArg = .XReg r ∨ ∃ ty, fnArg = .TypedReg r false ty) (byte : n.val ≤ 255)
     (xBank : n.val ≤ site.state.lay.nx.val) (rBank : r.val < site.state.lay.nx.val)
     (sourceAt : source.fetch s.frame.point = some (.tailClosure (.reg r.val)
       ((List.range n.val).map FullBeam.Src.reg)))
@@ -891,10 +893,10 @@ theorem closure2_tail_site {runtime : Runtime World} {source : LiftGuard.SourceP
   · exact absurd bad (by decide)
   have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Unsigned n) := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok (.XReg r) := by
+  have closureIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok fnArg := by
     simp [Slice.index_usize, alloc.vec.Vec.deref, args]
   obtain rfl := Result.ok_injective (closureAt.symm.trans closureIs)
-  obtain ⟨rfl, bound⟩ := LiftB0Test.read_x readRun
+  obtain ⟨rfl, bound⟩ := LiftB0Test.read_x_or_typed fnX readRun
   obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
   have iEq : i = n := by
     simp [BeamcCore.Lift.ssa.lift.uval] at uvalRun
