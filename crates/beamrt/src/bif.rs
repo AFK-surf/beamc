@@ -1244,6 +1244,7 @@ const BIF_DISPLAY: usize = 88;
 pub(crate) const BIF_TERM_TEXT: usize = 89;
 const BIF_ETS_BYTES: usize = 90;
 pub(crate) const BIF_EXIT_COPY: usize = 84;
+pub(crate) const BIF_TAG_COPY: usize = 85;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1267,7 +1268,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE, BIF_TIMER_COPY,
     BIF_ENTRIES, BIF_KEYS, BIF_DICTIONARY, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
-    BIF_EXIT_COPY,
+    BIF_EXIT_COPY, BIF_TAG_COPY,
 ];
 
 struct SuspendTrap {

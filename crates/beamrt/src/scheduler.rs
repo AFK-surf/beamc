@@ -23,6 +23,9 @@ pub(crate) use copy::send_fresh;
 mod exit_copy;
 use exit_copy::{ExitCopy, LongReason, Told, SHORT_COPY};
 pub(crate) use exit_copy::resume_exit;
+mod tag_copy;
+use tag_copy::TagCopy;
+pub(crate) use tag_copy::{is_long, is_long_term, monitor_with, resume_monitor};
 
 use crate::account::{self, allocations::make_lock};
 use crate::asm_ctx::{self, BLOCK};
@@ -3809,6 +3812,8 @@ pub(crate) struct PreparedSpawn {
     /// The parent and child trace events, respectively.
     pub(crate) traces: [Option<OwnedTerm>; 2],
     pub(crate) reply: Option<OwnedTerm>,
+    /// The tag of the monitor, if it is long.
+    pub(crate) long_tag: Option<OwnedTerm>,
 }
 
 pub(crate) fn publish_spawn(
@@ -3818,7 +3823,7 @@ pub(crate) fn publish_spawn(
     prepared: PreparedSpawn,
     request: bool,
 ) -> Spawned {
-    let PreparedSpawn { stack, arg, traces, reply } = prepared;
+    let PreparedSpawn { stack, arg, traces, reply, long_tag } = prepared;
     let short = matches!(arg, Some(SpawnArgument::Direct(..)) | None);
     let target = arg.as_ref().map(SpawnArgument::term);
     let mut rejected = None;
@@ -3831,6 +3836,9 @@ pub(crate) fn publish_spawn(
     );
     if let Some(rejected) = rejected {
         p.discard_copy(rejected);
+    }
+    if let Some(tag) = long_tag {
+        p.monitors.keep_tag(monitor.expect("it has the tag").word(0), tag);
     }
     let pid = cell.pid();
     let parent_pid = p.pid();
@@ -4449,6 +4457,7 @@ fn down_msg(
     target: Eterm,
     name: Option<u32>,
     tag: Eterm,
+    long_tag: Option<OwnedTerm>,
     reason: OwnedTerm,
 ) -> OwnedTerm {
     let watcher = p.id;
@@ -4458,19 +4467,31 @@ fn down_msg(
         crate::atom!("process")
     };
     // A reference and the tuple; the tag, which is on this heap already, is used as it is.
-    if name.is_none() && target.is_immed() && reason.term.is_immed() && p.has_room_for_message(3 + 6) {
+    if long_tag.is_none()
+        && name.is_none()
+        && target.is_immed()
+        && reason.term.is_immed()
+        && p.has_room_for_message(3 + 6)
+    {
         let mref = heap::make_ref(p, ref_id, watcher);
         return OwnedTerm::on_receiver_heap(heap::make_tuple(p, &[tag, mref, kind, target, reason.term]));
     }
-    reason.wrap(|f, r| {
+    let mut msg = reason.wrap(|f, r| {
         let mref = heap::make_ref(f, ref_id, watcher);
-        let tag = heap::copy_term(tag, f);
+        let tag = match &long_tag {
+            Some(tag) => tag.term,
+            None => heap::copy_term(tag, f),
+        };
         let object = match name {
             Some(name) => heap::make_tuple(f, &[Eterm::from_atom(name), crate::term::local_node()]),
             None => heap::copy_term(target, f),
         };
         heap::make_tuple(f, &[tag, mref, kind, object, r])
-    })
+    });
+    if let Some(tag) = long_tag {
+        msg.frag.absorb(tag.frag);
+    }
+    msg
 }
 
 pub(crate) fn install_monitor_alias(
@@ -4689,7 +4710,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 ..
             }) = remove_monitor(p, ref_id)
             {
-                let msg = down_msg(p, ref_id, target, registered_name, tag, reason);
+                let long_tag = (tag == LONG_TAG).then(|| p.monitors.take_tag(ref_id));
+                let msg = down_msg(p, ref_id, target, registered_name, tag, long_tag, reason);
                 p.enqueue_msg(msg, priority);
             } else {
                 p.drop_copy(reason.frag);
@@ -4742,10 +4764,17 @@ fn handle_signal(p: &mut Process, s: Signal) {
                     crate::trace::procs::procs(p.shared(), p.pid(), "link", result);
                 }
                 if spawned && monitor {
-                    let tag = monitor_tag.map_or(crate::atom!("DOWN"), |tag| {
-                        p.attach_frag(tag.frag);
-                        tag.term
-                    });
+                    let tag = match monitor_tag {
+                        None => crate::atom!("DOWN"),
+                        Some(tag) if is_long(&tag) => {
+                            p.monitors.keep_tag(ref_id, tag);
+                            LONG_TAG
+                        }
+                        Some(tag) => {
+                            p.attach_frag(tag.frag);
+                            tag.term
+                        }
+                    };
                     p.monitors.push(MonEntry::Out {
                         ref_id,
                         target: result,
@@ -4756,6 +4785,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 } else if monitor_requested {
                     // No monitor came with the reply (an error, or the other node set none
                     // up): its tag and its alias go.
+                    if let Some(tag) = monitor_tag {
+                        p.drop_copy(tag.frag);
+                    }
                     forget_spawn_monitor(p, ref_id);
                 }
                 if let Some(tag) = tag {
@@ -5095,9 +5127,19 @@ fn has_monitor(p: &Process, rid: u64) -> bool {
 /// The monitor a spawn request of `p` asked for that no spawn will bring (it failed, or
 /// the request was abandoned): its `'DOWN'` tag and its alias go.
 pub(crate) fn forget_spawn_monitor(p: &mut Process, ref_id: u64) {
-    remove_monitor(p, ref_id);
+    if let Some(MonEntry::Out { tag: LONG_TAG, .. }) = remove_monitor(p, ref_id) {
+        discard_tag(p, ref_id);
+    }
 }
 
+/// Gives back the long tag of a monitor that was removed.
+#[cold]
+fn discard_tag(p: &mut Process, ref_id: u64) {
+    let tag = p.monitors.take_tag(ref_id);
+    p.discard_copy(tag.frag);
+}
+
+/// Removes monitor `rid`. If its entry has [`LONG_TAG`], the caller takes the tag.
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
     // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
     if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
@@ -5110,7 +5152,10 @@ fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
 }
 
 pub(crate) fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
-    if let Some(MonEntry::Out { target, .. }) = remove_monitor(p, rid) {
+    if let Some(MonEntry::Out { target, tag, .. }) = remove_monitor(p, rid) {
+        if tag == LONG_TAG {
+            discard_tag(p, rid);
+        }
         if target.is_local_port() {
             return if crate::port::demonitor(target, rid) {
                 DemonitorOutcome::RemovedLivePort
@@ -5430,6 +5475,7 @@ pub(crate) struct ExitState {
     send_copy: Option<Box<copy::SendCopy>>,
     timer_copy: Option<Box<copy::TimerCopy>>,
     exit_copy: Option<Box<ExitCopy>>,
+    tag_copy: Option<Box<TagCopy>>,
     spawn_copy: Option<Box<crate::exports::spawn_copy::SpawnCopy>>,
     ets_done: bool,
     #[cfg(not(target_os = "wasi"))]
@@ -5521,6 +5567,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
     let asked = if p.trap.is_some() { crate::process_request::leave_question(p) } else { None };
     let send_copy = p.take_exit_trap(crate::bif::BIF_SEND_COPY);
     let exit_copy = p.take_exit_trap(crate::bif::BIF_EXIT_COPY);
+    let tag_copy = p.take_exit_trap(crate::bif::BIF_TAG_COPY);
     let spawn_copy = p.take_exit_trap(crate::bif::BIF_SPAWN_COPY);
     let table = p.take_exit_trap::<crate::bif_ext::EtsDrain>(crate::bif::BIF_ETS_DRAIN)
         .map(|drain| drain.store);
@@ -5534,6 +5581,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
         send_copy,
         timer_copy: p.take_exit_trap(crate::bif::BIF_TIMER_COPY),
         exit_copy,
+        tag_copy,
         spawn_copy,
         ets_done: false,
         #[cfg(not(target_os = "wasi"))]
@@ -5608,6 +5656,12 @@ impl ExitState {
                 return false;
             }
             self.timer_copy = None;
+        }
+        if let Some(copy) = &mut self.tag_copy {
+            if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.tag_copy = None;
         }
         if let Some(copy) = &mut self.spawn_copy {
             if !copy.abort_step(budget, EXIT_BYTES_PER_WORK) {
@@ -5714,7 +5768,10 @@ impl ExitState {
                         send_monitor_down(watcher, ref_id, reason, priority);
                     }
                 }
-                MonEntry::Out { ref_id, target, .. } => {
+                MonEntry::Out { ref_id, target, tag, .. } => {
+                    if tag == LONG_TAG {
+                        discard_tag(p, ref_id);
+                    }
                     if target.is_local_port() {
                         crate::port::demonitor(target, ref_id);
                     } else if target.is_local_pid() {

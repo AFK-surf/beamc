@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::heap::OwnedTerm;
+use crate::process::LONG_TAG;
 use crate::scheduler::{CopyProgress, PreparedSpawn, SpawnArgument, Spawned};
 
 #[derive(Clone, Copy)]
@@ -84,6 +85,7 @@ enum Phase {
     Stack,
     Argument,
     Trace,
+    Tag,
     Reply,
     Publish,
 }
@@ -113,6 +115,7 @@ pub(crate) struct SpawnCopy {
     stack: ReservedStack,
     traces: [Option<OwnedTerm>; 2],
     trace_index: usize,
+    long_tag: Option<OwnedTerm>,
     reply: Option<OwnedTerm>,
     suspended: bool,
     checked_commit: bool,
@@ -136,6 +139,7 @@ impl SpawnCopy {
             stack: ReservedStack::default(),
             traces: [None, None],
             trace_index: 0,
+            long_tag: None,
             reply: None,
             suspended: false,
             checked_commit: false,
@@ -145,7 +149,7 @@ impl SpawnCopy {
 
     pub(crate) fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
         self.progress.abort_step(budget, bytes_per_work, || {
-            self.reply.take().map(|tag| tag.frag)
+            self.reply.take().or_else(|| self.long_tag.take()).map(|tag| tag.frag)
                 .or_else(|| self.traces.iter_mut().find_map(Option::take).map(|trace| trace.frag))
                 .or_else(|| self.arg.take().and_then(SpawnArgument::take_fragment))
         })
@@ -206,7 +210,7 @@ impl SpawnCopy {
                         self.error_reply = Some(crate::atom!("system_limit"));
                         self.phase = Phase::Reply;
                     } else {
-                        self.phase = if self.copy_target { Phase::Argument } else { Phase::Reply };
+                        self.phase = if self.copy_target { Phase::Argument } else { Phase::Tag };
                     }
                 }
                 Phase::Argument => {
@@ -229,6 +233,15 @@ impl SpawnCopy {
                                 self.traces[index] = Some(data);
                             }
                             self.trace_index += 1;
+                        }
+                    }
+                    self.phase = Phase::Tag;
+                }
+                Phase::Tag => {
+                    if let Some(tag) = self.opts.monitor_tag.filter(|_| self.long_tag.is_none()) {
+                        if self.progress.is_copying() || scheduler::is_long_term(tag) {
+                            self.long_tag = Some(self.progress.step(tag, budget)?.0);
+                            self.opts.monitor_tag = Some(LONG_TAG);
                         }
                     }
                     self.phase = Phase::Reply;
@@ -278,6 +291,7 @@ impl SpawnCopy {
             arg: self.arg.take(),
             traces: self.traces,
             reply: self.reply.take(),
+            long_tag: self.long_tag.take(),
         };
         SpawnResult::Child(scheduler::publish_spawn(self.entry, self.opts, p, prepared, self.request.is_some()))
     }
@@ -351,20 +365,24 @@ fn start_plain(
     let mut left = initial;
     match target.step(p, &mut opts, &mut left) {
         Ok(term) => {
-            if !copy_target {
+            let long_tag = opts.monitor_tag.is_some_and(scheduler::is_long_term);
+            if !copy_target && !long_tag {
                 scheduler::charge_short_copy(p, initial - left);
                 return scheduler::spawn_short(exit_noconnection_entry as *const () as usize, None, opts, p)
                     .map(SpawnResult::Child).ok_or_else(Exc::system_limit);
             }
-            if let Some(words) = heap::copy_words_bounded(term, left / 2) {
+            let words = heap::copy_words_bounded(term, left / 2);
+            if let Some(words) = words.filter(|_| !long_tag) {
                 scheduler::charge_short_copy(p, initial - left + 2 * words);
                 return scheduler::spawn_short(apply_entry as *const () as usize, Some((term, words)), opts, p)
                     .map(SpawnResult::Child).ok_or_else(Exc::system_limit);
             }
-            let mut state = SpawnCopy::new(&[], opts, None, true);
+            let mut state = SpawnCopy::new(&[], opts, None, copy_target);
             state.target = Target::Ready(term);
             state.phase = Phase::Stack;
-            state.progress.start(term);
+            if copy_target && words.is_none() {
+                state.progress.start(term);
+            }
             run_budget(p, state, initial, left)
         }
         Err(error) if error.class == bif::EXC_TRAP => {

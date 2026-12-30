@@ -577,7 +577,7 @@ pub enum MonEntry {
         target: Eterm,
         /// Atom id when the object of DOWN is a local registered name.
         registered_name: Option<u32>,
-        /// Held on the watcher's heap, like a boxed target.
+        /// Held on the watcher's heap, like a boxed target, or [`LONG_TAG`].
         tag: Eterm,
         priority: bool,
     },
@@ -599,6 +599,11 @@ impl MonEntry {
     }
 }
 
+/// Says that [`MonitorList`] has the tag, which is long: a copy that is the watcher's own, made in
+/// turns when the monitor was set up, and becomes a part of the `'DOWN'` as it is. It is no term, and a
+/// collection passes over it.
+pub(crate) const LONG_TAG: Eterm = Eterm(abi::TERM_THE_NON_VALUE);
+
 /// A process's monitors. Short lists are scanned; a long list keeps an index
 /// from each outgoing monitor's reference to its slot, so removing monitors
 /// one `'DOWN'` at a time stays linear in their number overall.
@@ -608,6 +613,8 @@ pub struct MonitorList {
     // Boxed: most processes never index, and `Process` stays one word larger.
     #[allow(clippy::box_collection)]
     out_index: Option<Box<std::collections::HashMap<u64, u32>>>,
+    /// The long tags by monitor, for each entry that has [`LONG_TAG`]. Boxed for the same reason.
+    long_tags: Option<Box<crate::pad::FastIdMap<u64, OwnedTerm>>>,
 }
 
 impl MonitorList {
@@ -659,6 +666,29 @@ impl MonitorList {
             }
         }
         Some(entry)
+    }
+
+    /// Has the tag of outgoing monitor `rid`, whose entry has [`LONG_TAG`].
+    #[cold]
+    pub(crate) fn keep_tag(&mut self, rid: u64, tag: OwnedTerm) {
+        self.long_tags.get_or_insert_default().insert(rid, tag);
+    }
+
+    /// Takes the tag that an entry with [`LONG_TAG`] had, once that is removed.
+    #[cold]
+    pub(crate) fn take_tag(&mut self, rid: u64) -> OwnedTerm {
+        let tags = self.long_tags.as_mut().expect("a monitor has its long tag");
+        let tag = tags.remove(&rid).expect("a monitor has its long tag");
+        if tags.is_empty() {
+            self.long_tags = None;
+        }
+        tag
+    }
+
+    /// The tag of an entry, wherever it is.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn tag(&self, rid: u64, tag: Eterm) -> Eterm {
+        if tag == LONG_TAG { self.long_tags.as_ref().unwrap()[&rid].term } else { tag }
     }
 
     /// Keeps the entries `keep` accepts.

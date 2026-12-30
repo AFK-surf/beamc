@@ -2222,7 +2222,7 @@ impl HeapFrag {
     /// - What is written into one fragment comes to no more than 32 chunks: each has room for at
     ///   least twice as much as the one before it ([`Self::alloc_words_slow`]), counted in a `u32`.
     /// - Fragments are put together ([`Self::absorb`]) in twos: a trace message and what it tells
-    ///   of, the answer to a spawn and its tag. Only `ets` joins more, one for each row: those its
+    ///   of, the answer to a spawn and its tag, the reason of a `DOWN` and its tag. Only `ets` joins more, one for each row: those its
     ///   caller has paid for in this turn (`prepend_rows`), or 128 at most (the reply of a `Batch`).
     /// - What a NIF or `dist` puts together (`nif::heap::HeapArena`) is no fragment: each
     ///   `enif_send` copies the term into a new one.

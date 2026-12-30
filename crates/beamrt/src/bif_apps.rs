@@ -1379,22 +1379,17 @@ pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}`, `{tag, Tag}` and `priority`.
 pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let time_offset = x[0] == a("time_offset") && x[1] == a("clock_service");
-    let process = x[0] == a("process") && scheduler::is_process_monitor_target(x[1]);
-    let port = x[0] == a("port") && x[1].is_local_port();
-    if !time_offset && !process && !port {
+    let process = x[0] == crate::atom!("process") && scheduler::is_process_monitor_target(x[1]);
+    let port = x[0] == crate::atom!("port") && x[1].is_local_port();
+    let time_offset = !process && !port;
+    if time_offset && (x[0] != a("time_offset") || x[1] != a("clock_service")) {
         return Err(Exc::badarg());
     }
-    let MonitorOptions { alias, tag, priority } = fold_options(p, x[2], MonitorOptions::default(), |options, o, _| options.take(o))?;
-    let mref = if time_offset {
-        scheduler::monitor_time_offset(p, tag, priority)
-    } else {
-        scheduler::monitor_tagged(p, x[1], tag, priority)
-    };
-    if let Some(mode) = alias {
-        scheduler::install_monitor_alias(p, mref.word(0), mode, priority);
+    if let Some(resumed) = scheduler::resume_monitor(p) {
+        return resumed;
     }
-    Ok(mref)
+    let options = fold_options(p, x[2], MonitorOptions::default(), |options, o, _| options.take(o))?;
+    scheduler::monitor_with(p, (!time_offset).then_some(x[1]), options)
 }
 
 /// The options of `monitor/3`.

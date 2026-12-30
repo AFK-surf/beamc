@@ -120,7 +120,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
     let monitors: Vec<_> = monitors
         .iter()
         .map(|m| match *m {
-            MonEntry::Out { ref_id, target, registered_name, tag, priority } => ("out", ref_id, show(target), registered_name, Some(show(tag)), priority),
+            MonEntry::Out { ref_id, target, registered_name, tag, priority } => ("out", ref_id, show(target), registered_name, Some(show(monitors.tag(ref_id, tag))), priority),
             MonEntry::In { ref_id, watcher, priority } => ("in", ref_id, show(watcher), None, None, priority),
         })
         .collect();
