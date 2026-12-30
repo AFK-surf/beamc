@@ -2000,6 +2000,15 @@ fn hash_compound(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
     }
 }
 
+/// The words that a look at `t` as a key goes through; not more than `most` are counted.
+pub(crate) fn key_words(t: Eterm, most: usize) -> usize {
+    let mut left = most;
+    if !t.is_immed() && most != 0 {
+        hash_walk(t, &[], 0, 0, scope::Few(&mut left));
+    }
+    most - left
+}
+
 /// [`hash_compound`] in a scope with a limit.
 pub(crate) fn hash_metered(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
     hash_walk(t, siblings, init, h, Meter::new())

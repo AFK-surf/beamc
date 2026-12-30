@@ -26,7 +26,7 @@ pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
 pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
-pub(crate) use meter::{admit, crowd, has_room, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
+pub(crate) use meter::{admit, charge_look, crowd, has_room, pass, pass_bytes, pass_wide, Few, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use runner::tests as testing;

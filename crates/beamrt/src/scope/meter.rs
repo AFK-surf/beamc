@@ -181,21 +181,49 @@ impl Walk for Meter {
     }
 
     fn object(&mut self, term: Eterm) -> bool {
-        let words = if term.is_cons() {
-            2
-        } else if term.is_boxed() {
-            let size = if term.is_bitstring() {
-                crate::binary::parts(term).2 as usize / (8 * BYTES_PER_WORD)
-            } else if term.is_map() {
-                2 * crate::map::size(term)
-            } else {
-                0
-            };
-            1 + term.arity() + size
+        self.words(object_words(term))
+    }
+}
+
+/// What a walk goes through in the object `term` points to.
+fn object_words(term: Eterm) -> usize {
+    if term.is_cons() {
+        2
+    } else if term.is_boxed() {
+        let size = if term.is_bitstring() {
+            crate::binary::parts(term).2 as usize / (8 * BYTES_PER_WORD)
+        } else if term.is_map() {
+            2 * crate::map::size(term)
         } else {
-            1
+            0
         };
-        self.words(words)
+        1 + term.arity() + size
+    } else {
+        1
+    }
+}
+
+/// Charges for a look at `key` in a table, before that, for a builtin that has any number of them. In a scope the
+/// look is charged as it goes ([`Meter::poll`]). It is worth no more than the rest of the turn.
+#[inline]
+pub(crate) fn charge_look(p: &mut crate::process::Process, key: Eterm) {
+    if !key.is_immed() && confined().is_none() {
+        let most = p.ctx.reds_left.max(0) as usize * WORDS_PER_RED;
+        crate::bif::charge(p, (crate::term::key_words(key, most) / WORDS_PER_RED) as i64);
+    }
+}
+
+/// Goes through so many words at most, and takes them off.
+pub(crate) struct Few<'a>(pub &'a mut usize);
+
+impl Walk for Few<'_> {
+    fn words(&mut self, words: usize) -> bool {
+        *self.0 = self.0.saturating_sub(words);
+        *self.0 != 0
+    }
+
+    fn object(&mut self, term: Eterm) -> bool {
+        self.words(object_words(term))
     }
 }
 

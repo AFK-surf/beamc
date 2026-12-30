@@ -281,6 +281,10 @@ impl ProcDict {
         entries
     }
 
+    pub(crate) fn keys(&self) -> impl Iterator<Item = Eterm> + '_ {
+        self.slots.iter().filter(|slot| !slot.is_empty()).map(|slot| slot.key)
+    }
+
     pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {
         for slot in self.slots.iter_mut().filter(|slot| !slot.is_empty()) {
             visit(&mut slot.key);

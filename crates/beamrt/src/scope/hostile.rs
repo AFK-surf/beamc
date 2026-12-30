@@ -1736,6 +1736,67 @@ fn many_items_are_told_of_in_their_order() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// `process_info` pays for its looks at the keys it is asked for, in a scope (where a look at the very key it has costs
+/// nothing) and in none: with one worth more than half a turn, 50 items take 25 turns at least.
+fn a_look_at_a_long_key_is_work(h: &mut Proc) {
+    let (me, key) = (h.pid(), h.list(&vec![Eterm::small(1); LARGE]));
+    let item = h.tuple(&[atom("dictionary"), key]);
+    let items = h.list(&[item; 50]);
+    let mut turns = 0;
+    let told = loop {
+        h.process().ctx.reds_left = 1000;
+        turns += 1;
+        match bif::call_entry(h.process(), builtin("erlang:process_info/2"), &[me, items]) {
+            Err(e) if e.is_trap() => {}
+            answer => break answer.expect("is told"),
+        }
+    };
+    assert!(told.list_iter().count() == 50 && turns > 25, "{turns} turns");
+}
+
+/// Of the dictionary, `process_info` copies what it is asked for, once, however often that is.
+#[test]
+fn only_the_entries_that_are_asked_for_are_copied() {
+    let outcome = ends(512 * MB, |h| {
+        // 16 MB, of the key `big`.
+        let furnish = |h: &mut Proc| {
+            let value = h.list(&vec![Eterm::small(1); 1 << 20]);
+            named(h, "erlang:put/2", &[atom("big"), value]).expect("is put");
+        };
+        furnish(h);
+        let me = h.pid();
+        let other = h.spawn(move |h| {
+            furnish(h);
+            h.send(me, Eterm::OK);
+            h.receive_any(None);
+        });
+        h.receive_any(None).expect("is furnished");
+        let [none, big] = ["none", "big"].map(|key| h.tuple(&[atom("dictionary"), atom(key)]));
+        for target in [me, other] {
+            for n in [1, 64, 65, LARGE] {
+                let items = h.list(&vec![none; n]);
+                let before = h.process().scope.account().used();
+                let told = named(h, "erlang:process_info/2", &[target, items]).expect("is told");
+                let more = h.process().scope.account().used() - before;
+                assert!(more < 8 * MB as i64, "{more} bytes for {n} items");
+                assert_eq!(told.list_iter().count(), n);
+                assert!(told.list_iter().all(|told| crate::term::eq_exact(told.tuple_elems()[0], none) && told.tuple_elems()[1] == Eterm::UNDEFINED));
+            }
+            for n in [2, 100] {
+                let items = h.list(&vec![big; n]);
+                let told: Vec<_> = named(h, "erlang:process_info/2", &[target, items]).expect("is told").list_iter().collect();
+                let value = told[0].tuple_elems()[1];
+                assert_eq!((told.len(), value.list_iter().count()), (n, 1 << 20));
+                assert!(told.iter().all(|told| told.tuple_elems()[1].0 == value.0));
+            }
+        }
+        h.send(other, Eterm::OK);
+        a_look_at_a_long_key_is_work(h);
+    });
+    assert_eq!(outcome, "{returned,normal}");
+    owner(a_look_at_a_long_key_is_work);
+}
+
 /// One that is stopped while it reads its options leaves nothing.
 #[test]
 fn what_is_not_made_yet_goes_with_its_scope() {

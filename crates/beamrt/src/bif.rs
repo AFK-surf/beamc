@@ -1207,11 +1207,11 @@ const BIF_RECORD_FIELDS: usize = 62;
 const BIF_ERROR_INFO: usize = 66;
 pub(crate) const BIF_TABLE_OPTIONS: usize = 67;
 const BIF_ALIAS_OPTIONS: usize = 68;
-pub(crate) const BIF_INFO_ITEMS: usize = 69;
 
 const BIF_RECORD_COPY: usize = 63;
 pub(crate) const BIF_BIGNUM_PARSE_BINARY: usize = 64;
 pub(crate) const BIF_LEADING_ZEROS: usize = 65;
+pub(crate) const BIF_INFO_ITEMS: usize = 69;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
 pub(crate) const BIF_MAP_LINKS: usize = 76;
