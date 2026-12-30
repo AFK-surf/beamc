@@ -4,7 +4,19 @@
 main([Seed, Count, File]) ->
     rand:seed(exsss, list_to_integer(Seed)),
     Cases = [one() || _ <- lists:seq(1, list_to_integer(Count))],
+    %% That empty matches which differ only in what is not told are one is asked for, too.
+    Once = length([Case || Case <- Cases, is_told_once(Case)]),
+    io:format("~b calls, ~b with fewer matches than with all groups~n", [length(Cases), Once]),
+    true = Once > 0,
     ok = file:write_file(File, term_to_binary(Cases, [compressed])).
+
+is_told_once({run, [Subject, Pattern, Options], {match, [[_ | _] | _] = Matches}}) ->
+    Lists = [O || O <- Options, is_tuple(O), element(1, O) =:= capture, is_list(element(2, O))],
+    case lists:member(global, Options) andalso Lists of
+        [_] -> length(Matches) < length(element(2, re:run(Subject, Pattern, one_capture([{capture, all, index} | Options]))));
+        _ -> false
+    end;
+is_told_once(_) -> false.
 
 n(N) -> rand:uniform(N).
 pick(L) -> lists:nth(n(length(L)), L).
@@ -13,16 +25,19 @@ one() ->
     Function = pick([run, run, run, split, replace]),
     Subject = subject(),
     Unicode = n(5) =:= 1,
+    %% One of `run` in eight may have empty matches at one place that differ in their groups.
+    Twice = Function =:= run andalso n(8) =:= 1,
     %% `split` and `replace` fail where a match begins before the one before it ends.
-    Pattern = case lists:flatten(pattern(3)) of
+    Pattern = case lists:flatten(if Twice -> twice(); true -> pattern(3) end) of
         Own when Function =/= run -> lists:flatten(string:replace(Own, "\\K", "", all));
         Own -> Own
     end,
     Said = case n(12) of 1 -> "(*NOTEMPTY)"; 2 -> "(*NOTEMPTY_ATSTART)"; 3 -> pick(["(*LF)(*CR)", "(*BSR_ANYCRLF)", "(*BSR_UNICODE)"]); _ -> "" end,
     %% Names that `(?J)` lets groups share are told as they are only with `dupnames`, and of two `capture`
     %% options something of the first may stay: OTP 29.1.2 is wrong there, and is not asked.
-    Dupnames = [dupnames || string:find(Pattern, "(?J)") =/= nomatch],
-    Options = Dupnames ++ [unicode || Unicode] ++ one_capture(options(n(4) - 1, Function)),
+    Dupnames = [dupnames || Twice orelse string:find(Pattern, "(?J)") =/= nomatch],
+    Options = Dupnames ++ [unicode || Unicode] ++ one_capture(
+        [O || Twice, O <- [global, {capture, captured(), pick([index, list, binary])}]] ++ options(n(4) - 1, Function)),
     Text = if Unicode -> Subject; true -> [case C of 16#e9 -> 16#e9; 16#2028 -> $b; _ -> C end || C <- Subject] end,
     Given = given(Text, Unicode),
     Args = case Function of
@@ -69,8 +84,13 @@ options(N, F) ->
     end | options(N - 1, F)].
 
 capture() ->
-    pick([all, all_but_first, first, none, all_names,
-          [pick([0, 1, 2, 3, 9, x, "y", <<"x">>, <<"z">>, 'y']) || _ <- lists:seq(1, n(6) - 1)]]).
+    pick([all, all_but_first, first, none, all_names, captured()]).
+
+captured() -> [pick([0, 1, 2, 3, 9, x, "y", <<"x">>, <<"z">>, 'y']) || _ <- lists:seq(1, n(6) - 1)].
+
+twice() ->
+    Group = fun(P) -> [pick(["(", "(?<x>", "(?<y>"]), P, ")"] end,
+    [Group(pick(["a", ".", "[ab]", pattern(1)])), pick(["", Group("")]), "\\K|", pick(["", Group(""), ["(?=", Group(pattern(0)), ")"]]), pick(["", "|(z)"])].
 
 template() -> lists:flatten([pick(["a", "&", "\\1", "\\2", "\\g1", "\\g{2}", "\\g{0}", "\\\\", "\\&", "x", "\\0", "\\", "9", "\\12"]) || _ <- lists:seq(1, n(5) - 1)]).
 

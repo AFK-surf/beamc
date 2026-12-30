@@ -38,7 +38,7 @@ use crate::bif::{charge, BifResult, Exc, BIF_RE_COMPILE, BIF_RE_REPLACE, BIF_RE_
 use crate::process::Process;
 use crate::term::Eterm;
 use crate::{binary, bulk, heap};
-use finder::{Asked, Chosen, Finder};
+use finder::{span_of, Asked, Chosen, Finder};
 use input::{bytes_of, charge_bytes, is_spent, Input, Long, Sum};
 use options::{CapSpec, CapType, Flags, Item, Options, Ret};
 use output::{Letters, Parts, Pour, Telling, Template};
@@ -47,6 +47,7 @@ pub(crate) use patterns::Patterns;
 use pcre::Named;
 use program::Text;
 use search::{Want, UNSET};
+use std::collections::BTreeSet;
 use std::ops::Bound;
 use std::sync::Arc;
 
@@ -154,6 +155,8 @@ struct Job {
     compiled: Option<Arc<Compiled>>,
     chosen: Chosen,
     want: Want,
+    /// See [`Finder`].
+    told: Option<BTreeSet<Named>>,
     /// For each name of several groups the one that is told of a match, and of which it is, plus one.
     picks: Vec<(usize, (usize, usize))>,
     /// Only there for `replace`.
@@ -165,7 +168,7 @@ struct Job {
     parts: Parts,
     /// It fails for an option: `erl_stdlib_errors` explains that only when told, as ERTS does.
     bad_option: bool,
-    /// The options say other things of newlines than the pattern, and may not.
+    /// The options say other things of newlines than the pattern, with which it cannot be searched.
     other_newlines: bool,
 }
 
@@ -212,6 +215,7 @@ impl Job {
             compiled: None,
             chosen: Chosen::From(0),
             want: Want::Groups,
+            told: None,
             picks: Vec::new(),
             replacing: None,
             subject: Eterm::NIL,
@@ -326,13 +330,15 @@ impl Job {
                             own
                         }
                     });
-                    match groups.get(groups.len() - 1) {
-                        Some(Some(Named::Group(0))) => {}
-                        Some(Some(Named::Groups(_))) if self.picks.is_empty() => {
-                            self.picks = vec![(0, UNSET); c.names.groups.len()];
-                            self.want = Want::Groups;
-                        }
-                        _ => self.want = Want::Groups,
+                    let own = groups.get(groups.len() - 1).copied().flatten();
+                    if own != Some(Named::Group(0)) {
+                        self.want = Want::Groups;
+                    }
+                    if matches!(own, Some(Named::Groups(_))) && self.picks.is_empty() {
+                        self.picks = vec![(0, UNSET); c.names.groups.len()];
+                    }
+                    if self.options.global {
+                        self.told.as_mut().expect("begun with").extend(own);
                     }
                     if crate::bif::budget_chunk(p, &mut steps) {
                         return Ok(Turn::Over);
@@ -451,12 +457,14 @@ impl Job {
             What::Run | What::Replace | What::Split => {
                 let options = &self.options;
                 // A precompiled pattern's mode cannot be switched to Unicode at run time, nor can its newline
-                // convention and \R meaning be changed. OTP compiles the pattern of `split` and with `global`
-                // first, too, so that what it says itself has to be what the options say; `split` sees that only
-                // when there is something to split.
+                // convention and \R meaning be changed. Where OTP looks for many matches it compiles the pattern
+                // first, too, so that what it says itself has to be what the options say; but it sees that only
+                // when it searches, see `search`.
                 let others = options.newline.is_some_and(|nl| nl != c.newline) || options.bsr_anycrlf.is_some_and(|b| b != c.bsr_anycrlf);
-                self.other_newlines = others && (options.global || self.what == What::Split || from_mp(p, x[1]).is_some());
-                if options.flags.unicode && !c.flags.unicode || self.other_newlines && self.what != What::Split {
+                let many = options.global || self.what == What::Split;
+                self.other_newlines = many && others;
+                let unicode = options.flags.unicode && !c.flags.unicode;
+                if unicode && self.what != What::Split || !many && others && from_mp(p, x[1]).is_some() {
                     return Err(Exc::badarg());
                 }
                 charge(p, 10);
@@ -464,6 +472,7 @@ impl Job {
                     (What::Replace, _) => Stage::Template(Input::new(x[2], c.flags.unicode)?),
                     (_, CapSpec::List(items)) if items.len() > 0 => {
                         self.want = Want::Whole;
+                        self.told = Some(BTreeSet::new());
                         Stage::Groups(Long::default(), None)
                     }
                     (_, spec) => {
@@ -478,6 +487,11 @@ impl Job {
                                 Chosen::List(Long::of(c.names.by_name.values().map(|&at| Some(c.names.named(at)))))
                             }
                             CapSpec::AllNames | CapSpec::None | CapSpec::List(_) => Chosen::None,
+                        };
+                        // All the others that are told are in a list, too.
+                        self.told = match &self.chosen {
+                            Chosen::List(groups) if options.global => Some((0..groups.len()).filter_map(|i| *groups.get(i)?).collect()),
+                            _ => None,
                         };
                         self.want = match (&self.chosen, spec) {
                             // Where the match begins has to be known.
@@ -509,7 +523,9 @@ impl Job {
     fn search(&mut self, p: &mut Process, x: &[Eterm]) -> Result<Turn, Exc> {
         let options = &self.options;
         let splits = self.what == What::Split;
-        if self.other_newlines && !bytes_of(&self.subject).is_empty() {
+        // Nothing is searched from behind the end, nor to split what is empty.
+        let (length, unicode) = (bytes_of(&self.subject).len(), options.flags.unicode && !self.compiled().flags.unicode);
+        if (self.other_newlines && options.offset <= length || unicode) && !(splits && length == 0) {
             return Err(Exc::badarg());
         }
         // As in OTP: where more matches than one are looked for, there are none after the end.
@@ -532,9 +548,8 @@ impl Job {
             want: self.want,
             most,
             splits,
-            places: self.what == What::Run && self.want == Want::Whole,
         };
-        self.finder = Some(Finder::new(Arc::clone(self.compiled()), asked));
+        self.finder = Some(Finder::new(Arc::clone(self.compiled()), asked, self.told.take()));
         self.look(p, x)
     }
 
@@ -602,8 +617,7 @@ impl Job {
                         if pick.0 != i + 1 {
                             let own = &c.names.groups[name as usize];
                             charge(p, (own.len() / ELEMS_PER_RED) as i64);
-                            let set = own.iter().map(|&group| finder.found(i, group as usize)).find(|&span| span != UNSET);
-                            *pick = (i + 1, set.unwrap_or(UNSET));
+                            *pick = (i + 1, span_of(&c.names, Named::Groups(name), finder.row(i)));
                         }
                         pick.1
                     }

@@ -107,7 +107,7 @@ pub type Id = u32;
 pub const END: u32 = u32::MAX;
 
 /// What a pattern names: a group, or all those with a name, by the place in [`Names::groups`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Named {
     Group(u32),
     Groups(u32),

@@ -2,12 +2,13 @@
 
 use super::input::{is_spent, Long, Rows};
 use super::patterns::Compiled;
-use super::pcre::Named;
+use super::pcre::{Named, Names};
 use super::program::Text;
 use super::search::{Groups, Limit, Rules, Search, Want, UNSET};
 use super::{charge_steps, steps_left};
 use crate::process::Process;
 use crate::scope;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The groups that are told.
@@ -30,8 +31,15 @@ pub(super) struct Asked {
     pub most: usize,
     /// They split the subject: of those that are empty only what leaves something between them, or a group.
     pub splits: bool,
-    /// Only where a match is will be told of it: two at one place are the same, whatever their groups are.
-    pub places: bool,
+}
+
+/// Where a group is in a match, if it is set.
+pub(super) fn span_of(names: &Names, own: Named, row: &[(usize, usize)]) -> (usize, usize) {
+    let span = |group: u32| row.get(group as usize).copied().unwrap_or(UNSET);
+    match own {
+        Named::Group(group) => span(group),
+        Named::Groups(name) => names.groups[name as usize].iter().map(|&group| span(group)).find(|&own| own != UNSET).unwrap_or(UNSET),
+    }
 }
 
 /// Looks for one match after the other, as `re:run/3` does with `global`. After an empty match it looks for one
@@ -40,6 +48,9 @@ pub(super) struct Asked {
 pub(super) struct Finder {
     pub compiled: Arc<Compiled>,
     pub asked: Asked,
+    /// What is told of a match besides where it is, if not of all groups: an empty match of which the same
+    /// is told as of the one before is not another.
+    told: Option<BTreeSet<Named>>,
     pos: usize,
     /// Where the match before is, if that was empty: the next is another at `pos`, if there is one.
     retry: Option<usize>,
@@ -62,7 +73,7 @@ pub(super) struct Finder {
 }
 
 impl Finder {
-    pub(super) fn new(compiled: Arc<Compiled>, mut asked: Asked) -> Self {
+    pub(super) fn new(compiled: Arc<Compiled>, mut asked: Asked, told: Option<BTreeSet<Named>>) -> Self {
         asked.notempty |= compiled.notempty;
         asked.notempty_atstart |= compiled.notempty_atstart;
         // Of how many groups searches tell.
@@ -71,6 +82,7 @@ impl Finder {
             compiled,
             pos: asked.offset,
             asked,
+            told,
             retry: None,
             empty: Groups::new(),
             search: None,
@@ -213,7 +225,14 @@ impl Finder {
     /// Takes the match that was found last, and says where to look for the next.
     fn take(&mut self, text: Text) {
         let (begin, end) = self.groups[0];
-        let again = self.empty.first() == self.groups.first() && (self.asked.places || self.empty == self.groups);
+        let again = self.empty.first() == self.groups.first()
+            && match &self.told {
+                None => self.empty == self.groups,
+                Some(told) => told.iter().all(|&own| {
+                    let names = &self.compiled.names;
+                    span_of(names, own, &self.empty) == span_of(names, own, &self.groups)
+                }),
+            };
         if let Some(at) = self.retry.take() {
             if !again {
                 self.empty.clear();

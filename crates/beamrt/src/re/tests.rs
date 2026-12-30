@@ -20,7 +20,7 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileError> 
 
 /// Every match there is of what is `asked` for, found in turns of `steps`.
 fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Match> {
-    let mut finder = Finder::new(Arc::clone(c), asked);
+    let mut finder = Finder::new(Arc::clone(c), asked, None);
     for _ in 0..1_000_000 {
         if finder.done {
             break;
@@ -34,7 +34,7 @@ fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Ma
 }
 
 fn asked(offset: usize, most: usize) -> Asked {
-    Asked { offset, notempty: false, notempty_atstart: false, want: Want::Groups, most, splits: false, places: false }
+    Asked { offset, notempty: false, notempty_atstart: false, want: Want::Groups, most, splits: false }
 }
 
 fn next_match(c: &Arc<Compiled>, subj: &[u8], at: usize) -> Option<Match> {
@@ -84,7 +84,7 @@ fn assert_one_answer(Ways { own, other }: &Ways, subj: &[u8]) {
                 assert_eq!(whole(&less), whole(&found), "{}", told());
                 // Where it begins has to be known for this option.
                 let any = Asked { want: if flags.firstline { Want::Whole } else { Want::Whether }, ..asked };
-                let mut finder = Finder::new(Arc::clone(own), any);
+                let mut finder = Finder::new(Arc::clone(own), any, None);
                 while !finder.done {
                     finder.steps(subj, &mut 2);
                 }
@@ -494,7 +494,7 @@ fn compiling_and_searching_take_turns() {
     fn turns(src: &str, length: usize, end: &str, found: bool) -> usize {
         let c = compile_src(src.as_bytes(), Flags::default()).unwrap();
         let text = "a".repeat(length) + end;
-        let mut finder = Finder::new(c, asked(0, 1));
+        let mut finder = Finder::new(c, asked(0, 1), None);
         let mut took = 0;
         while !finder.done {
             let mut left = TURN;
@@ -814,17 +814,21 @@ fn matches_are_told_in_turns() {
         let subject = h.binary(&vec![b'a'; MANY]);
         let [global, group] = [a("global"), a("group")];
         let [but_first, first, list] = [("capture", "all_but_first"), ("capture", "first"), ("return", "list")].map(|(key, of)| h.tuple(&[a(key), a(of)]));
-        type Call<'a> = (fn(&mut Process, &[Eterm]) -> BifResult, &'a str, &'a [Eterm], usize, &'a str);
-        // How many lists or parts there are, and what each is.
+        type Call<'a> = (fn(&mut Process, &[Eterm]) -> BifResult, &'a str, &'a [Eterm], usize, fn(Eterm, usize) -> bool);
+        // A list of what is at one place, which is an `a`.
+        fn one_place(row: Eterm, i: usize) -> bool {
+            row.is_cons() && row.tail() == Eterm::NIL && row.head().is_tuple() && *row.head().tuple_elems() == [Eterm::small(i as i64), Eterm::small(1)]
+        }
+        // How many lists or parts there are, and whether one is what it has to be at its place.
         let calls: [Call; 6] = [
-            (run, "a", &[global, but_first], MANY, "[]"),
-            (run, "a(b)?", &[global, but_first], MANY, "[]"),
-            (run, "(a)", &[global, but_first], MANY, "[{0,1}]"),
-            (run, "a", &[global, first], MANY, "[{0,1}]"),
-            (split, "a", &[], MANY + 1, "<<>>"),
-            (split, "a", &[group, list], MANY + 1, "[[]]"),
+            (run, "a", &[global, but_first], MANY, |row, _| row == Eterm::NIL),
+            (run, "a(b)?", &[global, but_first], MANY, |row, _| row == Eterm::NIL),
+            (run, "(a)", &[global, but_first], MANY, one_place),
+            (run, "a", &[global, first], MANY, one_place),
+            (split, "a", &[], MANY + 1, |part, _| part.is_binary() && bytes_of(&part).is_empty()),
+            (split, "a", &[group, list], MANY + 1, |own, _| own.is_cons() && own.head() == Eterm::NIL && own.tail() == Eterm::NIL),
         ];
-        for (f, pattern, options, count, told_first) in calls {
+        for (f, pattern, options, count, is_told) in calls {
             let args = [subject, h.binary(pattern.as_bytes()), h.list(options)];
             let mut paused = 0;
             let answer = loop {
@@ -843,10 +847,9 @@ fn matches_are_told_in_turns() {
             assert!(paused >= MANY / ELEMS_PER_RED / 4_000, "{pattern}: {paused} turns");
             let rows = if answer.is_tuple() { answer.tuple_elems()[1] } else { answer };
             assert_eq!(rows.list_iter().count(), count, "{pattern}");
-            assert_eq!(rows.head().to_string(), told_first, "{pattern}");
-            // Places in the subject have more digits later on.
-            let least = rows.list_iter().map(|row| row.to_string().len()).min();
-            assert_eq!(least, Some(told_first.len()), "{pattern}");
+            for (i, row) in rows.list_iter().enumerate() {
+                assert!(is_told(row, i), "{pattern}: {row} at {i}");
+            }
         }
     });
 }
@@ -935,7 +938,27 @@ fn a_pattern_keeps_its_newlines() {
             is(run, &[subject, pattern, all], same);
             is(split, &[subject, pattern, one], same);
             is(split, &[Eterm::NIL, pattern, one], true);
+            // Nothing is searched from behind the end.
+            let late = h.tuple(&[a("offset"), Eterm::small(4)]);
+            let (one, all) = (h.list(&[late, option]), h.list(&[late, global, option]));
+            let mut is = |f, args: &[Eterm], fits: bool| {
+                let answer = turns_of(h, f, args).1;
+                assert_eq!(answer.map(|_| ()), if fits { Ok(()) } else { Err(Exc::badarg()) }, "{src} {option} from behind the end");
+            };
+            is(run, &[subject, compiled, all], true);
+            is(run, &[subject, pattern, all], true);
+            is(split, &[subject, compiled, one], true);
+            is(run, &[subject, compiled, one], false);
         }
+        // Its mode is another matter.
+        let bytes = h.binary(b"a");
+        let compiled = turns_of(h, compile, &[bytes]).1.expect("it can be").tuple_elems()[1];
+        let late = h.tuple(&[a("offset"), Eterm::small(4)]);
+        let options = h.list(&[a("unicode"), late]);
+        assert_eq!(turns_of(h, split, &[Eterm::NIL, compiled, options]).1, Ok(Eterm::NIL));
+        assert_eq!(turns_of(h, split, &[subject, compiled, options]).1, Err(Exc::badarg()));
+        let options = h.list(&[a("unicode"), late, global]);
+        assert_eq!(turns_of(h, run, &[Eterm::NIL, compiled, options]).1, Err(Exc::badarg()));
     });
 }
 
@@ -1133,6 +1156,37 @@ fn groups_are_told_by_their_names() {
         // An empty match that is found once more, with other groups, is told if those are.
         assert_eq!(told(run, "\rab", "(?<x>(\\s\\K)?)", "global capture:first"), "{match,[[{1,0}],[{2,0}],[{3,0}]]}");
         assert_eq!(told(run, "\rab", "(?<x>(\\s\\K)?)", "global capture:all"), "{match,[[{1,0},{0,1},{0,1}],[{1,0},{1,0}],[{2,0},{2,0}],[{3,0},{3,0}]]}");
+        for (subject, pattern, options, expected) in [
+            ("aab", r"(a)\K|()", "index:0,9", "{match,[[{1,0},{-1,0}],[{2,0},{-1,0}],[{3,0},{-1,0}]]}"),
+            ("aab", r"(a)\K|()", "index:2", "{match,[[{-1,0}],[{-1,0}],[{2,0}],[{3,0}]]}"),
+            ("aab", r"(a)\K|()", "index:1", "{match,[[{0,1}],[{1,1}],[{-1,0}],[{-1,0}]]}"),
+            // Of those with a name the one that is meant counts, whichever that is.
+            ("aab", r"(a)\K(?<x>)|(?=(?<x>))", "dupnames index:x", "{match,[[{1,0}],[{2,0}],[{3,0}]]}"),
+            ("aab", r"(a)\K(?<x>)|(?=(?<x>))", "dupnames capture:all_names", "{match,[[{1,0}],[{2,0}],[{3,0}]]}"),
+            ("aab", r"(a)\K(?<x>)|(?=(?<x>))", "dupnames index:x,1", "{match,[[{1,0},{0,1}],[{2,0},{1,1}],[{2,0},{-1,0}],[{3,0},{-1,0}]]}"),
+            ("aab", r"(a)\K(?<x>)|(?=(?<x>))", "dupnames index:2", "{match,[[{1,0}],[{2,0}],[{-1,0}],[{-1,0}]]}"),
+            // Asked with every kind of groups that may be told.
+            ("ab", r"(a)\K|()|(z)", "capture:all", "{match,[[{1,0},{0,1}],[{1,0},{-1,0},{1,0}],[{2,0},{-1,0},{2,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "capture:first", "{match,[[{1,0}],[{2,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0", "{match,[[{1,0}],[{2,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0,1", "{match,[[{1,0},{0,1}],[{1,0},{-1,0}],[{2,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0,2", "{match,[[{1,0},{-1,0}],[{1,0},{1,0}],[{2,0},{2,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0,3", "{match,[[{1,0},{-1,0}],[{2,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:3", "{match,[[{-1,0}],[{-1,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0,99", "{match,[[{1,0},{-1,0}],[{2,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|()|(z)", "index:0,nosuch", "{match,[[{1,0},{-1,0}],[{2,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "capture:all", "{match,[[{1,0},{0,1}],[{1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "capture:first", "{match,[[{1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0", "{match,[[{1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0,1", "{match,[[{1,0},{0,1}],[{1,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0,2", "{match,[[{1,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0,3", "{match,[[{1,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:3", "{match,[[{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0,99", "{match,[[{1,0},{-1,0}]]}"),
+            ("ab", r"(a)\K|(?=b)|(z)", "index:0,nosuch", "{match,[[{1,0},{-1,0}]]}"),
+        ] {
+            assert_eq!(told(run, subject, pattern, &format!("global {options}")), expected, "{pattern} {options}");
+        }
         // Where OTP is mistaken: docs/OTP29_CONFORMANCE.md.
         assert_eq!(told(run, "b", "(?J)(?<n>a)|(?<n>b)", "list:n"), "{match,[\"b\"]}");
         assert_eq!(told(run, "ab", "(a)(b)", "global list:0 index:0,1,2"), "{match,[[{0,2},{0,1},{1,1}]]}");

@@ -545,6 +545,8 @@ The limits on the work of a search, `{match_limit, N}`, `{match_limit_recursion,
 
 From `{match_limit, 10}` on, OTP finds these matches, too. beamrt has one limit of its own, which these do not change: a search that backtracks gives up after 10,000,000 choices, the number that is OTP's default `match_limit`, with `nomatch`, or `{error,match_limit}` with `report_errors`.
 
+**Not supported:** `(*CASELESS_RESTRICT)` and `(*TURKISH_CASING)` at the start of a pattern, which OTP 29.1.2 takes (the second only with `unicode`). They change which characters are the same with `caseless`; beamrt answers `badarg`, and `re:compile/1,2` with an error, as for any `(*...)` it does not know.
+
 A program that beamrt compiles a pattern to has room for 131072 instructions. Whatever OTP compiles fits (`what_otp_has_room_for_there_is_room_for`), and so do some patterns that OTP refuses as too large.
 
 ## Exit signals of ports
