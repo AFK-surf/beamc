@@ -132,11 +132,12 @@ impl OutBuf {
     fn seal(&mut self, additional: usize) -> Result<(), Exc> {
         let next = exact_vec(OUT_CHUNK.max(additional))?;
         let full = core::mem::replace(&mut self.head, next);
-        let chunks = self.chunks.get_or_insert_with(Box::default);
-        if !full.is_empty() {
-            chunks.sealed_len += full.len();
-            chunks.sealed.push(full);
+        if full.is_empty() {
+            return Ok(());
         }
+        let chunks = self.chunks.get_or_insert_with(Box::default);
+        chunks.sealed_len += full.len();
+        chunks.sealed.push(full);
         Ok(())
     }
 
