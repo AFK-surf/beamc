@@ -1,14 +1,20 @@
-import json, os, re, struct, subprocess, sys, collections
+"""Read atom names from a beamc ELF image."""
+
+import struct
+import subprocess
+import sys
+import zlib
+
+
 def atom_names(exe):
     """`beamc_atom_table` of the image, in the three layouts `beamrt::program::read_atoms` reads."""
-    import struct, zlib
     tab = None
     for l in subprocess.run(["nm", "-S", exe], capture_output=True, text=True).stdout.splitlines():
         p = l.split()
         if len(p) == 4 and p[3] == "beamc_atom_table":
             tab = (int(p[0], 16), int(p[1], 16))
     if tab is None:
-        sys.exit("b3: no beamc_atom_table in the image")
+        sys.exit("no beamc_atom_table in the image")
     t = None
     for l in subprocess.run(["readelf", "-lW", exe], capture_output=True, text=True).stdout.splitlines():
         p = l.split()

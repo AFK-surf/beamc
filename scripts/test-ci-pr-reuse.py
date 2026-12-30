@@ -129,6 +129,43 @@ def verified_job(
     return make_job(spec.job_name, step_map)
 
 
+class TestRequiredStepParity(unittest.TestCase):
+    def test_ready_pr_and_main_require_the_same_tests(self) -> None:
+        for mode, (_, targets) in pr.MODE_TARGETS.items():
+            _, main_specs = main_mod.MODE_SPECS[mode]
+            self.assertEqual(set(main_specs), {target.output_key for target in targets})
+            for target in targets:
+                with self.subTest(job=target.job_name):
+                    spec = main_specs[target.output_key]
+                    self.assertEqual(spec["job_name"], target.job_name)
+                    self.assertEqual(
+                        spec["required_steps"],
+                        (main_mod.EXACT_TREE_STEP, *target.required_steps),
+                    )
+
+    def test_both_reject_an_otherwise_successful_job_missing_a_test(self) -> None:
+        cases = (
+            ("ci", "skip_check", "CUT-SWITCH is set only by --certified --cut-switch"),
+            ("machev", "skip", "applyMfaPacked past x15 probe and check (C25, sfxx)"),
+            ("machev", "skip", "Crossings between compiled code and the runtime (U-RT-EVENTS)"),
+            ("linkrest", "skip", "Crossings between compiled code and the runtime"),
+        )
+        for mode, key, missing in cases:
+            with self.subTest(missing=missing):
+                target = next(t for t in pr.MODE_TARGETS[mode][1] if t.output_key == key)
+                main_steps = main_mod.MODE_SPECS[mode][1][key]["required_steps"]
+                digest_step = pr.verified_digest_step(target.job_key, D_CHECK)
+                pr_steps = (digest_step, *target.required_steps)
+                steps = dict.fromkeys((*main_steps, *pr_steps, missing), "success")
+                complete = [make_job(target.job_name, steps)]
+                for required in (main_steps, pr_steps):
+                    self.assertTrue(main_mod.job_verified(complete, target.job_name, required))
+                del steps[missing]
+                incomplete = [make_job(target.job_name, steps)]
+                self.assertFalse(main_mod.job_verified(incomplete, target.job_name, pr_steps))
+                self.assertFalse(main_mod.job_verified(incomplete, target.job_name, main_steps))
+
+
 class FakeClock:
     def __init__(self, start: float = 0.0) -> None:
         self.now = start
@@ -288,16 +325,20 @@ class TestInputDigests(unittest.TestCase):
                 self.assertNotEqual(cur["check"], cur["check_aarch64"], rel)
 
     def test_reuse_scripts_are_never_excluded_from_any_digest(self) -> None:
-        for script_path in ("scripts/ci-pr-reuse.py", "scripts/test-ci-pr-reuse.py"):
+        for script_path in (
+            "scripts/ci-main-reuse.py",
+            "scripts/ci-pr-reuse.py",
+            "scripts/test-ci-pr-reuse.py",
+        ):
             self.assertFalse(pr.outside_check(script_path), script_path)
             self.assertFalse(pr.outside_wasm(script_path), script_path)
             self.assertFalse(pr.outside_machev(script_path), script_path)
             self.assertFalse(pr.outside_linkrest(script_path), script_path)
-        baseline = self._digests()
-        sha = self._commit_change("scripts/ci-pr-reuse.py", "# changed\n")
-        cur = self._digests(ref=sha, base_ref=self.base_sha)
-        for key in pr.VALID_JOB_KEYS:
-            self.assertNotEqual(cur[key], baseline[key], key)
+            sha = self._commit_change(script_path, "# changed\n")
+            before = self._digests(ref=f"{sha}^1", base_ref=self.base_sha)
+            after = self._digests(ref=sha, base_ref=self.base_sha)
+            for key in pr.VALID_JOB_KEYS:
+                self.assertNotEqual(after[key], before[key], (script_path, key))
 
     def test_machev_exclusion_rules_match_workflow(self) -> None:
         for excluded in (
@@ -588,7 +629,7 @@ class TestPRReusePlanner(unittest.TestCase):
                     "total_count": 2,
                     "jobs": [
                         verified_job(bx, D_BENCH),
-                        verified_job(ba, D_BENCH, overrides={pr.BENCH_REQUIRED_STEPS[-1]: "failure"}),
+                        verified_job(ba, D_BENCH, overrides={ba.required_steps[-1]: "failure"}),
                     ],
                 }
             )
@@ -1117,7 +1158,7 @@ class TestWorkflowContracts(unittest.TestCase):
         assert entries is not None
         for _, _, path_bytes in entries:
             path_str = path_bytes.decode("utf-8")
-            expected = path_str == "scripts/ci-pr-reuse.py" or wfpaths.matches(path_str, patterns)
+            expected = path_str in pr.REUSE_SCRIPT_FILES or wfpaths.matches(path_str, patterns)
             self.assertEqual(include(path_str), expected, path_str)
 
 

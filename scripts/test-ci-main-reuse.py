@@ -593,7 +593,7 @@ class TestLandedPR(unittest.TestCase):
         self.assertEqual(mod.plan_reuse("linkrest", REPO, TREE_A, api_skip), {"skip": False})
 
         # Push path skip compares against the newest completed push: main run that
-        # actually ran LINKREST_RUN_STEP (not event.before), so concurrency-cancelled
+        # actually passed all required tests (not event.before), so concurrency-cancelled
         # intermediate pushes are never skipped.
         pr_list = "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs?event=pull_request&status=success&per_page=50"
         push_list = "/repos/AFK-surf/beamc/actions/workflows/linkrest-a64.yml/runs?branch=main&event=push&status=success&per_page=20"
@@ -605,7 +605,10 @@ class TestLandedPR(unittest.TestCase):
             return {"id": run_id, "event": event, "head_branch": branch, "status": "completed",
                     "conclusion": "success", "head_sha": sha}
 
-        push_ok_job = make_job(spec["job_name"], {mod.LINKREST_RUN_STEP: "success"})
+        push_ok_job = make_job(
+            spec["job_name"], dict.fromkeys(mod.job_test_steps("linkrest", "skip"), "success")
+        )
+        push_incomplete_job = make_job(spec["job_name"], {mod.LINKREST_RUN_STEP: "success"})
         push_skipped_job = make_job(spec["job_name"], {mod.LINKREST_RUN_STEP: "skipped"})
 
         def plan_push(runs, jobs_by_id, diff, *, head=c3):
@@ -632,6 +635,11 @@ class TestLandedPR(unittest.TestCase):
                       {802: push_skipped_job, 800: push_ok_job},
                       compare_payload("proofs/BeamcCore/extract-inputs.json")),
             {"skip": True},
+        )
+        # Passing the link alone cannot anchor a path skip.
+        self.assertEqual(
+            plan_push([push_run(800, c0)], {800: push_incomplete_job}, compare_payload("proofs/a.md")),
+            {"skip": False},
         )
         # Fail-open on rename from crates/, truncated compare, diverged, missing anchor, invalid head, error.
         for bad_diff in (
