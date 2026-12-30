@@ -500,6 +500,7 @@ impl TermCopy {
 
     /// Counts only. A caller that completes the count in its first slice can
     /// use the resulting size to follow its short-copy path.
+    #[inline(never)]
     pub(crate) fn count(&mut self, budget: &mut usize) -> CopyStep {
         assert!(self.cleanup.is_none());
         if self.refused {
@@ -580,7 +581,18 @@ impl TermCopy {
                     references += 1;
                     binary_words = binary_words.saturating_add(unsafe { offheap_binary_words(cur.boxed_ptr()) });
                 }
-                if let Some((&first, rest)) = boxed_children(cur, header).split_first() {
+                let children = boxed_children(cur, header);
+                // Immediate fields have no descendants. Charge for all of
+                // them before advancing to the next sibling.
+                let immediate = match children {
+                    [a, b] => Eterm(a & b).is_immed(),
+                    [a, b, c] => Eterm(a & b & c).is_immed(),
+                    [a, b, c, d] => Eterm(a & b & c & d).is_immed(),
+                    _ => false,
+                };
+                if immediate && left >= children.len() {
+                    left -= children.len();
+                } else if let Some((&first, rest)) = children.split_first() {
                     if !rest.is_empty() {
                         if !siblings.is_empty() {
                             stack.push(SizeFrame::Children(siblings));
@@ -778,6 +790,35 @@ mod tests {
         drop(src);
         assert_eq!(out.term.tail(), Eterm::small(7));
         assert_eq!(out.term.head().tuple_elems(), &[Eterm::small(5); 193]);
+    }
+
+    #[test]
+    fn cooperative_copy_charges_short_immediate_ranges_at_every_budget() {
+        let mut source = HeapFrag::new();
+        let pair = make_tuple(&mut source, &[Eterm::TRUE; 2]);
+        let triple = make_tuple(&mut source, &[Eterm::FALSE; 3]);
+        let quad = make_tuple(&mut source, &[Eterm::NIL; 4]);
+        let root = make_tuple(&mut source, &[pair, triple, quad]);
+        let words = size_of_term(root);
+        let visits = 1 + (1 + 2) + (1 + 3) + (1 + 4);
+
+        for allowance in 1..=6 {
+            let mut copy = unsafe { TermCopy::new(root, false) };
+            let mut visited = 0;
+            loop {
+                let mut budget = allowance;
+                let result = copy.count(&mut budget);
+                visited += allowance - budget;
+                if result == CopyStep::Ready {
+                    break;
+                }
+                assert_eq!(result, CopyStep::Pending);
+                assert_eq!(budget, 0);
+                assert!(visited < visits);
+            }
+            assert_eq!(visited, visits);
+            assert_eq!(copy.words(), words);
+        }
     }
 
     #[test]
