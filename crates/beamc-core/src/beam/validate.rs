@@ -29,19 +29,7 @@ fn is_reg(a: &BeamArg) -> bool {
 }
 
 fn is_source(a: &BeamArg) -> bool {
-    matches!(
-        a,
-        BeamArg::XReg(_)
-            | BeamArg::YReg(_)
-            | BeamArg::TypedReg { .. }
-            | BeamArg::Atom(_)
-            | BeamArg::Nil
-            | BeamArg::LiteralInt(_)
-            | BeamArg::BigInt(_)
-            | BeamArg::LiteralRef(_)
-            | BeamArg::FloatBits(_)
-            | BeamArg::Char(_)
-    )
+    super::is_source_arg(a)
 }
 
 fn unsigned_below(a: &BeamArg, bound: u64) -> bool {

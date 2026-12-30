@@ -1,8 +1,41 @@
 //! Closed-world call graph: address-taken set and recursion (SCC) detection.
 
 use super::util::{BitSet, Stack};
-use crate::ssa::{PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm};
+use crate::ssa::{self, PrimOp, SsaFunction, SsaInstr, SsaProgram};
 use alloc::vec::Vec;
+
+/// Extract in-range `MakeFun` targets and direct call edges (`CallDirect` / `TailCallDirect`)
+/// of one function in a single pass, filtering to `< nf` in place.
+pub fn scan_function_refs(f: &SsaFunction, nf: usize) -> (Vec<u32>, Vec<u32>) {
+    let mut made = Vec::new();
+    let mut callees = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            let (direct, fun_ref) = ssa::instr_func_refs(&blk.instrs[i]);
+            if let Some(m) = fun_ref {
+                if (m as usize) < nf {
+                    made.push(m);
+                }
+            }
+            if let Some(c) = direct {
+                if (c as usize) < nf {
+                    callees.push(c);
+                }
+            }
+            i += 1;
+        }
+        if let Some(c) = ssa::term_direct_callee(&blk.term) {
+            if (c as usize) < nf {
+                callees.push(c);
+            }
+        }
+        b += 1;
+    }
+    (made, callees)
+}
 
 /// Functions reachable other than through `CallDirect`/`TailCallDirect`: exported
 /// functions (also apply targets), `-on_load` functions and every `MakeFun` closure
@@ -31,9 +64,15 @@ pub fn address_taken(p: &SsaProgram) -> BitSet {
         let f = &p.functions[fi];
         let mut b = 0;
         while b < f.blocks.len() {
+            let instrs = &f.blocks[b].instrs;
             let mut i = 0;
-            while i < f.blocks[b].instrs.len() {
-                mark_closure_target(&f.blocks[b].instrs[i], nf, &mut s);
+            while i < instrs.len() {
+                let (_, fun_ref) = ssa::instr_func_refs(&instrs[i]);
+                if let Some(m) = fun_ref {
+                    if (m as usize) < nf {
+                        s.insert(m as usize);
+                    }
+                }
                 i += 1;
             }
             b += 1;
@@ -41,14 +80,6 @@ pub fn address_taken(p: &SsaProgram) -> BitSet {
         fi += 1;
     }
     s
-}
-
-fn mark_closure_target(instr: &SsaInstr, nf: usize, targets: &mut BitSet) {
-    if let SsaInstr::MakeFun { callee, .. } = instr {
-        if (callee.0 as usize) < nf {
-            targets.insert(callee.0 as usize);
-        }
-    }
 }
 
 /// A `-nifs` stub: a loaded NIF may replace the body at `PrimOp::NifStart`, so core never
@@ -85,35 +116,25 @@ fn function_callees(f: &SsaFunction, nf: usize) -> Vec<u32> {
     let mut cs = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        append_block_callees(&f.blocks[b], nf, &mut cs);
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            let (direct, _) = ssa::instr_func_refs(&blk.instrs[i]);
+            if let Some(c) = direct {
+                if (c as usize) < nf {
+                    cs.push(c);
+                }
+            }
+            i += 1;
+        }
+        if let Some(c) = ssa::term_direct_callee(&blk.term) {
+            if (c as usize) < nf {
+                cs.push(c);
+            }
+        }
         b += 1;
     }
     cs
-}
-
-fn append_block_callees(blk: &crate::ssa::SsaBlock, nf: usize, out: &mut Vec<u32>) {
-    let mut i = 0;
-    while i < blk.instrs.len() {
-        push_instr_callee(&blk.instrs[i], nf, out);
-        i += 1;
-    }
-    push_tail_callee(&blk.term, nf, out);
-}
-
-fn push_instr_callee(instr: &SsaInstr, nf: usize, out: &mut Vec<u32>) {
-    if let SsaInstr::CallDirect { callee, .. } = instr {
-        if (callee.0 as usize) < nf {
-            out.push(callee.0);
-        }
-    }
-}
-
-fn push_tail_callee(term: &SsaTerm, nf: usize, out: &mut Vec<u32>) {
-    if let SsaTerm::TailCallDirect { callee, .. } = term {
-        if (callee.0 as usize) < nf {
-            out.push(callee.0);
-        }
-    }
 }
 
 /// Read-only view of a dense `0..node_count()` directed call graph for Aeneas-clean

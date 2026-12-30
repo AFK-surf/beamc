@@ -12,7 +12,8 @@
 //!    failure edge). Dominance is computed on this segment graph (Cooper-Harvey-Kennedy) and
 //!    queried in O(1) with DFS pre/post intervals of the dominator tree;
 //! 5. `Branch` conditions are `Bool`;
-//! 6. **soft real-time**: every CFG cycle passes through a block containing `RedsCheck`.
+//! 6. **soft real-time**: every CFG cycle executes a charging `RedsCheck` (`cost > 0`)
+//!    before leaving along an uncharged edge.
 
 use super::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, ValId, ValType};
 use crate::CompileError;
@@ -31,21 +32,7 @@ fn verr(f: &SsaFunction, msg: &str) -> CompileError {
 
 /// Mid-block edge carried by an instruction (failure / exception / overflow / timeout).
 pub fn instr_edge(ins: &SsaInstr) -> Option<BlockId> {
-    match ins {
-        SsaInstr::UnboxI64 { fail, .. }
-        | SsaInstr::IntDiv { fail, .. }
-        | SsaInstr::IntRem { fail, .. } => Some(*fail),
-        SsaInstr::Add { overflow, .. }
-        | SsaInstr::Sub { overflow, .. }
-        | SsaInstr::Mul { overflow, .. } => *overflow,
-        SsaInstr::CallDirect { exc, .. }
-        | SsaInstr::CallBif { exc, .. }
-        | SsaInstr::CallApply { exc, .. }
-        | SsaInstr::CallFun { exc, .. } => *exc,
-        SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
-        SsaInstr::Prim { fail, .. } => *fail,
-        _ => None,
-    }
+    super::ssa_instr_side_exit_body!(ins)
 }
 
 fn set_instr_edge(ins: &mut SsaInstr, map: &[u32]) {
@@ -84,188 +71,28 @@ fn set_instr_edge(ins: &mut SsaInstr, map: &[u32]) {
     }
 }
 
+fn extend_vals(out: &mut Vec<ValId>, vs: &[ValId]) {
+    out.extend_from_slice(vs);
+}
+
 /// Values defined by an instruction.
 pub fn instr_defs(ins: &SsaInstr, out: &mut Vec<ValId>) {
-    match ins {
-        SsaInstr::ConstSmall { dst, .. }
-        | SsaInstr::ConstAtom { dst, .. }
-        | SsaInstr::ConstNil { dst }
-        | SsaInstr::ConstFloatBits { dst, .. }
-        | SsaInstr::BoxI64 { dst, .. }
-        | SsaInstr::UnboxI64 { dst, .. }
-        | SsaInstr::Add { dst, .. }
-        | SsaInstr::Sub { dst, .. }
-        | SsaInstr::Mul { dst, .. }
-        | SsaInstr::IntDiv { dst, .. }
-        | SsaInstr::IntRem { dst, .. }
-        | SsaInstr::CmpEq { dst, .. }
-        | SsaInstr::CmpLt { dst, .. }
-        | SsaInstr::MakeTuple { dst, .. }
-        | SsaInstr::TupleGet { dst, .. }
-        | SsaInstr::MakeCons { dst, .. }
-        | SsaInstr::ConsHead { dst, .. }
-        | SsaInstr::ConsTail { dst, .. }
-        | SsaInstr::CallBif { dst, .. }
-        | SsaInstr::CallApply { dst, .. }
-        | SsaInstr::Send { dst, .. }
-        | SsaInstr::ConstLiteral { dst, .. }
-        | SsaInstr::MakeFun { dst, .. }
-        | SsaInstr::CallFun { dst, .. } => out.push(*dst),
-        SsaInstr::RecvPeek { dst, has_msg } => {
-            out.push(*dst);
-            out.push(*has_msg);
-        }
-        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => {
-            out.extend_from_slice(dsts)
-        }
-        SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-    }
+    super::ssa_instr_defs_body!(ins, out, extend_vals);
 }
 
 /// Values used by an instruction.
 pub fn instr_uses(ins: &SsaInstr, out: &mut Vec<ValId>) {
-    match ins {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::ConstLiteral { .. }
-        | SsaInstr::RecvPeek { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-        SsaInstr::BoxI64 { src, .. } | SsaInstr::UnboxI64 { src, .. } => out.push(*src),
-        SsaInstr::Add { lhs, rhs, .. }
-        | SsaInstr::Sub { lhs, rhs, .. }
-        | SsaInstr::Mul { lhs, rhs, .. }
-        | SsaInstr::IntDiv { lhs, rhs, .. }
-        | SsaInstr::IntRem { lhs, rhs, .. }
-        | SsaInstr::CmpEq { lhs, rhs, .. }
-        | SsaInstr::CmpLt { lhs, rhs, .. } => {
-            out.push(*lhs);
-            out.push(*rhs);
-        }
-        SsaInstr::MakeTuple { elems, .. } => out.extend_from_slice(elems),
-        SsaInstr::TupleGet { tuple, .. } => out.push(*tuple),
-        SsaInstr::MakeCons { head, tail, .. } => {
-            out.push(*head);
-            out.push(*tail);
-        }
-        SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => out.push(*list),
-        SsaInstr::CallDirect { args, .. }
-        | SsaInstr::CallBif { args, .. }
-        | SsaInstr::Prim { args, .. } => out.extend_from_slice(args),
-        SsaInstr::CallApply {
-            mod_val,
-            fun_val,
-            args,
-            ..
-        } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            out.extend_from_slice(args);
-        }
-        SsaInstr::CallFun { fun_val, args, .. } => {
-            out.push(*fun_val);
-            out.extend_from_slice(args);
-        }
-        SsaInstr::Send { pid, msg, .. } => {
-            out.push(*pid);
-            out.push(*msg);
-        }
-        SsaInstr::RecvWait { timeout, .. } => {
-            if let Some(t) = timeout {
-                out.push(*t);
-            }
-        }
-        SsaInstr::MakeFun { free, .. } => out.extend_from_slice(free),
-    }
+    super::ssa_instr_uses_body!(ins, out, extend_vals);
 }
 
 /// Values used by a terminator (including edge arguments).
 pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
-    match t {
-        SsaTerm::Return(v) => out.extend_from_slice(v),
-        SsaTerm::Jump { args, .. } => out.extend_from_slice(args),
-        SsaTerm::Branch {
-            cond,
-            then_args,
-            else_args,
-            ..
-        } => {
-            out.push(*cond);
-            out.extend_from_slice(then_args);
-            out.extend_from_slice(else_args);
-        }
-        SsaTerm::TailCallDirect { args, .. } | SsaTerm::TailCallBif { args, .. } => {
-            out.extend_from_slice(args)
-        }
-        SsaTerm::Raise { reason, .. } => out.push(*reason),
-        SsaTerm::Unreachable => {}
-        SsaTerm::Switch {
-            val,
-            cases,
-            default_args,
-            ..
-        } => {
-            out.push(*val);
-            let mut k = 0;
-            while k < cases.len() {
-                out.extend_from_slice(&cases[k].args);
-                k += 1;
-            }
-            out.extend_from_slice(default_args);
-        }
-        SsaTerm::TailCallApply {
-            mod_val,
-            fun_val,
-            args,
-        } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            out.extend_from_slice(args);
-        }
-        SsaTerm::TailCallFun { fun_val, args } => {
-            out.push(*fun_val);
-            out.extend_from_slice(args);
-        }
-    }
+    super::ssa_term_uses_body!(t, out, extend_vals);
 }
 
 /// Terminator successors with their argument lists.
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<(BlockId, usize)>) {
-    match t {
-        SsaTerm::Jump { target, args } => out.push((*target, args.len())),
-        SsaTerm::Branch {
-            then_bb,
-            then_args,
-            else_bb,
-            else_args,
-            ..
-        } => {
-            out.push((*then_bb, then_args.len()));
-            out.push((*else_bb, else_args.len()));
-        }
-        SsaTerm::Switch {
-            cases,
-            default,
-            default_args,
-            ..
-        } => {
-            let mut k = 0;
-            while k < cases.len() {
-                out.push((cases[k].target, cases[k].args.len()));
-                k += 1;
-            }
-            out.push((*default, default_args.len()));
-        }
-        _ => {}
-    }
+    super::ssa_match_term_succs!(t, |target, args, _arm| out.push((target, args.len())));
 }
 
 fn remap_term(t: &mut SsaTerm, map: &[u32]) {
@@ -473,12 +300,12 @@ fn compact_and_mark_loops_core(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, C
 }
 
 /// Segment graph (Track 11B-2: flat arrays, CSR successor / predecessor lists).
-struct SegGraph {
+pub(crate) struct SegGraph {
     /// First segment node of each block.
-    base: Vec<u32>,
+    pub(crate) base: Vec<u32>,
     /// `seg[ibase[b] + i]`: segment index (within its block) of instruction `i` of block `b`.
-    ibase: Vec<u32>,
-    seg: Vec<u32>,
+    pub(crate) ibase: Vec<u32>,
+    pub(crate) seg: Vec<u32>,
     /// `slist[sstart[v]..sstart[v + 1]]`: successors of node `v` (same for predecessors).
     sstart: Vec<u32>,
     slist: Vec<u32>,
@@ -491,7 +318,7 @@ impl SegGraph {
         self.seg[self.ibase[b] as usize + i]
     }
 
-    fn nodes(&self) -> usize {
+    pub(crate) fn nodes(&self) -> usize {
         self.sstart.len() - 1
     }
 }
@@ -504,7 +331,7 @@ fn edge_count(ins: &SsaInstr) -> u32 {
     }
 }
 
-fn build_segments(f: &SsaFunction) -> SegGraph {
+pub(crate) fn build_segments(f: &SsaFunction) -> SegGraph {
     let nb = f.blocks.len();
     let mut base = Vec::with_capacity(nb);
     let mut ibase = Vec::with_capacity(nb + 1);
@@ -606,7 +433,7 @@ fn build_segments(f: &SsaFunction) -> SegGraph {
 
 /// Immediate dominators (Cooper-Harvey-Kennedy) over the segment graph; root = node 0.
 /// Returns (`idom`, reverse-postorder index); unreachable nodes have `idom == NONE`.
-fn dominators(g: &SegGraph) -> (Vec<u32>, Vec<u32>) {
+pub(crate) fn dominators(g: &SegGraph) -> (Vec<u32>, Vec<u32>) {
     let n = g.nodes();
     let mut rpo_idx: Vec<u32> = Vec::new();
     rpo_idx.resize(n, NONE);
@@ -691,7 +518,7 @@ fn intersect(idom: &[u32], rpo_idx: &[u32], a: u32, b: u32) -> u32 {
 }
 
 /// DFS pre/post numbering of the dominator tree for O(1) dominance queries.
-fn dom_intervals(idom: &[u32]) -> (Vec<u32>, Vec<u32>) {
+pub(crate) fn dom_intervals(idom: &[u32]) -> (Vec<u32>, Vec<u32>) {
     let n = idom.len();
     let mut first_child: Vec<u32> = Vec::new();
     first_child.resize(n, NONE);
@@ -867,14 +694,7 @@ fn check_dom_certificate(g: &SegGraph, idom: &[u32], pre: &[u32], post: &[u32]) 
 /// `a == b` on value types, without the derived `PartialEq` (its Aeneas translation lives
 /// in the `ValType` namespace, where the `ValType::Bool` constructor shadows Lean's `Bool`).
 fn same_type(a: ValType, b: ValType) -> bool {
-    matches!(
-        (a, b),
-        (ValType::Term, ValType::Term)
-            | (ValType::I64, ValType::I64)
-            | (ValType::F64, ValType::F64)
-            | (ValType::Bool, ValType::Bool)
-            | (ValType::RawHeapPtr, ValType::RawHeapPtr)
-    )
+    super::same_val_type(a, b)
 }
 
 // ---- Error codes of the core checker (`verify_code`). `VERIFY_OK` = accepted; every other
@@ -1299,36 +1119,18 @@ fn check_header(f: &SsaFunction) -> u8 {
     if f.blocks.is_empty() {
         return VERIFY_NO_BLOCKS;
     }
-    let mut e = VERIFY_OK;
-    let mut b = 0;
-    while b < f.blocks.len() {
-        if f.blocks[b].id.0 as usize != b {
-            e = VERIFY_BLOCK_ID;
-        }
-        b += 1;
+    if !super::has_dense_block_ids(f) {
+        return VERIFY_BLOCK_ID;
     }
-    if e != VERIFY_OK {
-        return e;
-    }
-    let params = &f.blocks[0].params;
-    if params.len() != f.arity as usize || f.param_types.len() != f.arity as usize {
+    if f.param_types.len() != f.arity as usize {
         return VERIFY_ENTRY_ARITY;
     }
-    check_entry_types(&f.val_types, &f.param_types, params)
-}
-
-/// Entry block parameter `k` has type `param_types[k]`.
-fn check_entry_types(val_types: &[ValType], param_types: &[ValType], params: &[ValId]) -> u8 {
-    let mut e = VERIFY_OK;
-    let mut k = 0;
-    while k < params.len() {
-        let v = params[k].0 as usize;
-        if v >= val_types.len() || !same_type(val_types[v], param_types[k]) {
-            e = VERIFY_ENTRY_TYPE;
-        }
-        k += 1;
+    match super::check_entry_structure(f) {
+        super::ENTRY_OK => VERIFY_OK,
+        super::ENTRY_NO_BLOCKS => VERIFY_NO_BLOCKS,
+        super::ENTRY_PARAM_ARITY => VERIFY_ENTRY_ARITY,
+        _ => VERIFY_ENTRY_TYPE,
     }
-    e
 }
 
 fn check_all_uses(f: &SsaFunction, g: &SegGraph, d: &DomInfo) -> u8 {
@@ -1381,6 +1183,12 @@ pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
     } else {
         Err(verr(f, verify_message(e)))
     }
+}
+
+/// Whether `f` contains a CFG cycle that executes no charging `RedsCheck` (`cost > 0`)
+/// before leaving along any edge of the cycle (the strict per-edge soft-RT check).
+pub(crate) fn has_uncharged_cycle(f: &SsaFunction) -> bool {
+    check_reductions(f) != VERIFY_OK
 }
 
 // Helpers for the translation validators (`opt_verify`), kept after every extracted item so

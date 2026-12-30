@@ -1253,68 +1253,11 @@ fn compile_beams_deferred(
 }
 
 /// Extract `MakeFun` targets (address-taken) and direct call edges per function in a single
-/// parallel pass. Must stay aligned with `beamc_core::opt::callgraph::{address_taken, callees}`.
-///
-/// Matches `SsaInstr` exhaustively (no wildcard `_`) so adding any new instruction carrying a
-/// `FuncId` callee fails to compile until explicitly classified here.
+/// parallel pass, delegating to `beamc_core::opt::callgraph::scan_function_refs`.
 fn scan_function_reachability(prog: &SsaProgram) -> Vec<(Vec<u32>, Vec<u32>)> {
-    use beamc_core::ssa::{SsaInstr, SsaTerm};
     let nf = prog.functions.len();
     pipeline::par_map(&prog.functions, |_, fun| {
-        let mut made: Vec<u32> = Vec::new();
-        let mut callees: Vec<u32> = Vec::new();
-        for block in &fun.blocks {
-            for instr in &block.instrs {
-                match instr {
-                    SsaInstr::MakeFun { callee, .. } => {
-                        if (callee.0 as usize) < nf {
-                            made.push(callee.0);
-                        }
-                    }
-                    SsaInstr::CallDirect { callee, .. } => {
-                        if (callee.0 as usize) < nf {
-                            callees.push(callee.0);
-                        }
-                    }
-                    SsaInstr::ConstSmall { .. }
-                    | SsaInstr::ConstAtom { .. }
-                    | SsaInstr::ConstNil { .. }
-                    | SsaInstr::ConstFloatBits { .. }
-                    | SsaInstr::BoxI64 { .. }
-                    | SsaInstr::UnboxI64 { .. }
-                    | SsaInstr::Add { .. }
-                    | SsaInstr::Sub { .. }
-                    | SsaInstr::Mul { .. }
-                    | SsaInstr::IntDiv { .. }
-                    | SsaInstr::IntRem { .. }
-                    | SsaInstr::CmpEq { .. }
-                    | SsaInstr::CmpLt { .. }
-                    | SsaInstr::MakeTuple { .. }
-                    | SsaInstr::TupleGet { .. }
-                    | SsaInstr::MakeCons { .. }
-                    | SsaInstr::ConsHead { .. }
-                    | SsaInstr::ConsTail { .. }
-                    | SsaInstr::CallBif { .. }
-                    | SsaInstr::CallApply { .. }
-                    | SsaInstr::Send { .. }
-                    | SsaInstr::RecvPeek { .. }
-                    | SsaInstr::RecvWait { .. }
-                    | SsaInstr::RecvRemove
-                    | SsaInstr::RedsCheck { .. }
-                    | SsaInstr::HeapCheck { .. }
-                    | SsaInstr::Line { .. }
-                    | SsaInstr::ConstLiteral { .. }
-                    | SsaInstr::CallFun { .. }
-                    | SsaInstr::Prim { .. } => {}
-                }
-            }
-            if let SsaTerm::TailCallDirect { callee, .. } = &block.term {
-                if (callee.0 as usize) < nf {
-                    callees.push(callee.0);
-                }
-            }
-        }
-        (made, callees)
+        beamc_core::opt::callgraph::scan_function_refs(fun, nf)
     })
 }
 

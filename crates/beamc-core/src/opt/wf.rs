@@ -673,7 +673,7 @@ fn check_block(
     block: &crate::ssa::SsaBlock,
     index: usize,
 ) -> Result<(), CompileError> {
-    if block.id.0 as usize != index {
+    if !crate::ssa::block_id_matches_index(block, index) {
         return Err(err("block id does not match its index", fid));
     }
     check_instructions(p, f, fid, &block.instrs)?;
@@ -734,14 +734,15 @@ pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
     if f.id.0 != fid {
         return Err(err("function id does not match its index", fid));
     }
-    if f.blocks.is_empty() {
-        return Err(err("function has no blocks", fid));
+    match crate::ssa::check_entry_structure(f) {
+        crate::ssa::ENTRY_OK => {}
+        crate::ssa::ENTRY_NO_BLOCKS => return Err(err("function has no blocks", fid)),
+        crate::ssa::ENTRY_PARAM_ARITY => {
+            return Err(err("entry block params do not match param_types", fid));
+        }
+        crate::ssa::ENTRY_PARAM_RANGE => return Err(err("value id out of range", fid)),
+        _ => return Err(err("entry param type mismatch", fid)),
     }
-    let entry = &f.blocks[0];
-    if entry.params.len() != f.param_types.len() {
-        return Err(err("entry block params do not match param_types", fid));
-    }
-    (Ctx { p, f, fid }).want_types(&entry.params, &f.param_types, "entry param type mismatch")?;
     check_blocks(p, f, fid)?;
     // Single definition + dominance of every use.
     let defs = cfg::def_sites(f);

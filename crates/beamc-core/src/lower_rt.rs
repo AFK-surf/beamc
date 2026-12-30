@@ -110,197 +110,26 @@ fn push_all(out: &mut Vec<ValId>, vs: &[ValId]) {
 
 /// Values defined by an instruction.
 pub fn instr_defs(i: &SsaInstr, out: &mut Vec<ValId>) {
-    match i {
-        SsaInstr::ConstSmall { dst, .. }
-        | SsaInstr::ConstAtom { dst, .. }
-        | SsaInstr::ConstNil { dst }
-        | SsaInstr::ConstFloatBits { dst, .. }
-        | SsaInstr::BoxI64 { dst, .. }
-        | SsaInstr::UnboxI64 { dst, .. }
-        | SsaInstr::Add { dst, .. }
-        | SsaInstr::Sub { dst, .. }
-        | SsaInstr::Mul { dst, .. }
-        | SsaInstr::IntDiv { dst, .. }
-        | SsaInstr::IntRem { dst, .. }
-        | SsaInstr::CmpEq { dst, .. }
-        | SsaInstr::CmpLt { dst, .. }
-        | SsaInstr::MakeTuple { dst, .. }
-        | SsaInstr::TupleGet { dst, .. }
-        | SsaInstr::MakeCons { dst, .. }
-        | SsaInstr::ConsHead { dst, .. }
-        | SsaInstr::ConsTail { dst, .. }
-        | SsaInstr::CallBif { dst, .. }
-        | SsaInstr::CallApply { dst, .. }
-        | SsaInstr::Send { dst, .. } => out.push(*dst),
-        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => push_all(out, dsts),
-        SsaInstr::ConstLiteral { dst, .. }
-        | SsaInstr::MakeFun { dst, .. }
-        | SsaInstr::CallFun { dst, .. } => out.push(*dst),
-        SsaInstr::RecvPeek { dst, has_msg } => {
-            out.push(*dst);
-            out.push(*has_msg);
-        }
-        SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-    }
+    crate::ssa::ssa_instr_defs_body!(i, out, push_all);
 }
 
 /// Values read by an instruction.
 pub fn instr_uses(i: &SsaInstr, out: &mut Vec<ValId>) {
-    match i {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::RecvPeek { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-        SsaInstr::BoxI64 { src, .. } | SsaInstr::UnboxI64 { src, .. } => out.push(*src),
-        SsaInstr::Add { lhs, rhs, .. }
-        | SsaInstr::Sub { lhs, rhs, .. }
-        | SsaInstr::Mul { lhs, rhs, .. }
-        | SsaInstr::IntDiv { lhs, rhs, .. }
-        | SsaInstr::IntRem { lhs, rhs, .. }
-        | SsaInstr::CmpEq { lhs, rhs, .. }
-        | SsaInstr::CmpLt { lhs, rhs, .. } => {
-            out.push(*lhs);
-            out.push(*rhs);
-        }
-        SsaInstr::MakeTuple { elems, .. } => push_all(out, elems),
-        SsaInstr::TupleGet { tuple, .. } => out.push(*tuple),
-        SsaInstr::MakeCons { head, tail, .. } => {
-            out.push(*head);
-            out.push(*tail);
-        }
-        SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => out.push(*list),
-        SsaInstr::CallDirect { args, .. } | SsaInstr::CallBif { args, .. } => push_all(out, args),
-        SsaInstr::CallApply {
-            mod_val,
-            fun_val,
-            args,
-            ..
-        } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            push_all(out, args);
-        }
-        SsaInstr::Send { pid, msg, .. } => {
-            out.push(*pid);
-            out.push(*msg);
-        }
-        SsaInstr::RecvWait { timeout, .. } => {
-            if let Some(t) = timeout {
-                out.push(*t);
-            }
-        }
-        SsaInstr::ConstLiteral { .. } => {}
-        SsaInstr::MakeFun { free, .. } => push_all(out, free),
-        SsaInstr::CallFun { fun_val, args, .. } => {
-            out.push(*fun_val);
-            push_all(out, args);
-        }
-        SsaInstr::Prim { args, .. } => push_all(out, args),
-    }
+    crate::ssa::ssa_instr_uses_body!(i, out, push_all);
 }
 
 /// Mid-block control-flow edge (failure / overflow / exception / timeout) of an instruction.
 /// Targets of such edges must have zero block parameters.
 pub fn instr_side_exit(i: &SsaInstr) -> Option<BlockId> {
-    match i {
-        SsaInstr::UnboxI64 { fail, .. } => Some(*fail),
-        SsaInstr::Add { overflow, .. }
-        | SsaInstr::Sub { overflow, .. }
-        | SsaInstr::Mul { overflow, .. } => *overflow,
-        SsaInstr::IntDiv { fail, .. } | SsaInstr::IntRem { fail, .. } => Some(*fail),
-        SsaInstr::CallDirect { exc, .. }
-        | SsaInstr::CallBif { exc, .. }
-        | SsaInstr::CallApply { exc, .. }
-        | SsaInstr::CallFun { exc, .. } => *exc,
-        SsaInstr::Prim { fail, .. } => *fail,
-        SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
-        _ => None,
-    }
+    crate::ssa::ssa_instr_side_exit_body!(i)
 }
 
 pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
-    match t {
-        SsaTerm::Return(vs) => push_all(out, vs),
-        SsaTerm::Jump { args, .. } => push_all(out, args),
-        SsaTerm::Branch {
-            cond,
-            then_args,
-            else_args,
-            ..
-        } => {
-            out.push(*cond);
-            push_all(out, then_args);
-            push_all(out, else_args);
-        }
-        SsaTerm::TailCallDirect { args, .. } | SsaTerm::TailCallBif { args, .. } => {
-            push_all(out, args)
-        }
-        SsaTerm::Raise { reason, .. } => out.push(*reason),
-        SsaTerm::Unreachable => {}
-        SsaTerm::Switch {
-            val,
-            cases,
-            default_args,
-            ..
-        } => {
-            out.push(*val);
-            let mut c = 0;
-            while c < cases.len() {
-                push_all(out, &cases[c].args);
-                c += 1;
-            }
-            push_all(out, default_args);
-        }
-        SsaTerm::TailCallApply {
-            mod_val,
-            fun_val,
-            args,
-        } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            push_all(out, args);
-        }
-        SsaTerm::TailCallFun { fun_val, args } => {
-            out.push(*fun_val);
-            push_all(out, args);
-        }
-    }
+    crate::ssa::ssa_term_uses_body!(t, out, push_all);
 }
 
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
-    match t {
-        SsaTerm::Jump { target, .. } => out.push(*target),
-        SsaTerm::Branch {
-            then_bb, else_bb, ..
-        } => {
-            out.push(*then_bb);
-            out.push(*else_bb);
-        }
-        SsaTerm::Switch { cases, default, .. } => {
-            let mut c = 0;
-            while c < cases.len() {
-                out.push(cases[c].target);
-                c += 1;
-            }
-            out.push(*default);
-        }
-        SsaTerm::Return(_)
-        | SsaTerm::TailCallDirect { .. }
-        | SsaTerm::Raise { .. }
-        | SsaTerm::Unreachable
-        | SsaTerm::TailCallApply { .. }
-        | SsaTerm::TailCallFun { .. }
-        | SsaTerm::TailCallBif { .. } => {}
-    }
+    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| out.push(target));
 }
 
 /// Does a Term-typed arithmetic / comparison use the generic (runtime BIF) slow path?
@@ -2070,7 +1899,7 @@ fn check_edge(f: &SsaFunction, target: BlockId, nargs: usize) -> bool {
 
 fn verify_block_shape(f: &SsaFunction, b: usize, def_count: &mut [u8]) -> Result<(), CompileError> {
     let blk = &f.blocks[b];
-    if blk.id.0 as usize != b {
+    if !crate::ssa::ssa_block_id_matches_index_body!(blk, b) {
         return Err(err("block id does not match its index"));
     }
     if !check_vals(f, &blk.params) {
@@ -2158,13 +1987,24 @@ fn verify_block_shape(f: &SsaFunction, b: usize, def_count: &mut [u8]) -> Result
     Ok(())
 }
 
+fn entry_param_type_ok(f: &SsaFunction, v: ValId, want: ValType) -> bool {
+    val_type(f, v) == want
+}
+
+fn check_entry_header(f: &SsaFunction) -> u8 {
+    crate::ssa::ssa_check_entry_header_body!(f)
+}
+
+fn check_entry_param_types(f: &SsaFunction) -> u8 {
+    crate::ssa::ssa_check_entry_param_types_body!(f, entry_param_type_ok)
+}
+
 /// Structural well-formedness of a function (O(N)).
 pub fn verify_function_shape(f: &SsaFunction) -> Result<(), CompileError> {
-    if f.blocks.is_empty() {
-        return Err(err("function has no blocks"));
-    }
-    if f.blocks[0].params.len() != f.param_types.len() {
-        return Err(err("entry block parameters do not match param_types"));
+    match check_entry_header(f) {
+        crate::ssa::ENTRY_OK => {}
+        crate::ssa::ENTRY_NO_BLOCKS => return Err(err("function has no blocks")),
+        _ => return Err(err("entry block parameters do not match param_types")),
     }
     let mut def_count: Vec<u8> = Vec::new();
     def_count.resize(f.val_types.len(), 0);
@@ -2173,18 +2013,11 @@ pub fn verify_function_shape(f: &SsaFunction) -> Result<(), CompileError> {
         verify_block_shape(f, b, &mut def_count)?;
         b += 1;
     }
-    let mut p = 0;
-    let mut ok = true;
-    while p < f.param_types.len() {
-        if val_type(f, f.blocks[0].params[p]) != f.param_types[p] {
-            ok = false;
-        }
-        p += 1;
-    }
-    if !ok {
+    if check_entry_param_types(f) != crate::ssa::ENTRY_OK {
         return Err(err("entry parameter type mismatch"));
     }
     let mut v = 0;
+    let mut ok = true;
     while v < def_count.len() {
         if def_count[v] > 1 {
             ok = false;

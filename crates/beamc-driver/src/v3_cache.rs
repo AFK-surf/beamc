@@ -36,7 +36,7 @@
 //! `META-V3-SER` (the serializer is injective), `META-V3-RUNNER` (the runner reads only its
 //! context; residual: the shell's atom table and literal pool lengths), `META-V3-BIND`, and
 //! `META-V3-ID` (the compiler digest names `R`'s code), with `TCB-SHA256`. `V3.check_final`
-//! (`wf_check_par`, `verify_function`, `soft_rt_ok_one`) still re-checks every function of
+//! (`wf_check_par`, `verify_function`) still re-checks every function of
 //! the output, cached or not, before the backend sees it.
 
 use std::borrow::Cow;

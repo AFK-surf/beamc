@@ -1035,3 +1035,522 @@ pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
 pub fn lift_program_mode(prog: &BeamProgram, mode: u64) -> Result<SsaProgram, CompileError> {
     program::lift_program_mode(prog, mode)
 }
+
+/// Single-source match over instruction definitions (`single`, `pair`, `slice`, `none`).
+/// Instantiated both for `Vec<ValId>` collection and allocation-free membership queries,
+/// preserving per-slice Aeneas extraction names and loop structures.
+macro_rules! ssa_match_instr_defs {
+    (
+        $ins:expr,
+        single($single_dst:ident) => $on_single:expr,
+        pair($pair_dst:ident, $pair_has_msg:ident) => $on_pair:expr,
+        slice($slice_dsts:ident) => $on_slice:expr,
+        none => $on_none:expr $(,)?
+    ) => {
+        match $ins {
+            $crate::ssa::SsaInstr::ConstSmall { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::ConstAtom { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::ConstNil { dst: $single_dst }
+            | $crate::ssa::SsaInstr::ConstFloatBits { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::ConstLiteral { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::BoxI64 { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::UnboxI64 { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::Add { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::Sub { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::Mul { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::IntDiv { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::IntRem { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::CmpEq { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::CmpLt { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::MakeTuple { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::TupleGet { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::MakeCons { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::ConsHead { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::ConsTail { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::CallBif { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::CallApply { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::MakeFun { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::CallFun { dst: $single_dst, .. }
+            | $crate::ssa::SsaInstr::Send { dst: $single_dst, .. } => $on_single,
+            $crate::ssa::SsaInstr::RecvPeek {
+                dst: $pair_dst,
+                has_msg: $pair_has_msg,
+            } => $on_pair,
+            $crate::ssa::SsaInstr::CallDirect { dsts: $slice_dsts, .. }
+            | $crate::ssa::SsaInstr::Prim { dsts: $slice_dsts, .. } => $on_slice,
+            $crate::ssa::SsaInstr::RecvWait { .. }
+            | $crate::ssa::SsaInstr::RecvRemove
+            | $crate::ssa::SsaInstr::RedsCheck { .. }
+            | $crate::ssa::SsaInstr::HeapCheck { .. }
+            | $crate::ssa::SsaInstr::Line { .. } => $on_none,
+        }
+    };
+}
+pub(crate) use ssa_match_instr_defs;
+
+macro_rules! ssa_instr_defs_body {
+    ($ins:expr, $out:expr, $push_slice:ident) => {
+        $crate::ssa::ssa_match_instr_defs!(
+            $ins,
+            single(dst) => $out.push(*dst),
+            pair(dst, has_msg) => {
+                $out.push(*dst);
+                $out.push(*has_msg);
+            },
+            slice(dsts) => $push_slice($out, dsts),
+            none => {},
+        )
+    };
+}
+pub(crate) use ssa_instr_defs_body;
+
+macro_rules! ssa_instr_uses_body {
+    ($ins:expr, $out:expr, $push_slice:ident) => {
+        match $ins {
+            $crate::ssa::SsaInstr::ConstSmall { .. }
+            | $crate::ssa::SsaInstr::ConstAtom { .. }
+            | $crate::ssa::SsaInstr::ConstNil { .. }
+            | $crate::ssa::SsaInstr::ConstFloatBits { .. }
+            | $crate::ssa::SsaInstr::ConstLiteral { .. }
+            | $crate::ssa::SsaInstr::RecvPeek { .. }
+            | $crate::ssa::SsaInstr::RecvRemove
+            | $crate::ssa::SsaInstr::RedsCheck { .. }
+            | $crate::ssa::SsaInstr::HeapCheck { .. }
+            | $crate::ssa::SsaInstr::Line { .. } => {}
+            $crate::ssa::SsaInstr::BoxI64 { src, .. }
+            | $crate::ssa::SsaInstr::UnboxI64 { src, .. } => $out.push(*src),
+            $crate::ssa::SsaInstr::Add { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::Sub { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::Mul { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::IntDiv { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::IntRem { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::CmpEq { lhs, rhs, .. }
+            | $crate::ssa::SsaInstr::CmpLt { lhs, rhs, .. } => {
+                $out.push(*lhs);
+                $out.push(*rhs);
+            }
+            $crate::ssa::SsaInstr::MakeTuple { elems, .. } => $push_slice($out, elems),
+            $crate::ssa::SsaInstr::TupleGet { tuple, .. } => $out.push(*tuple),
+            $crate::ssa::SsaInstr::MakeCons { head, tail, .. } => {
+                $out.push(*head);
+                $out.push(*tail);
+            }
+            $crate::ssa::SsaInstr::ConsHead { list, .. }
+            | $crate::ssa::SsaInstr::ConsTail { list, .. } => $out.push(*list),
+            $crate::ssa::SsaInstr::CallDirect { args, .. }
+            | $crate::ssa::SsaInstr::CallBif { args, .. }
+            | $crate::ssa::SsaInstr::Prim { args, .. } => $push_slice($out, args),
+            $crate::ssa::SsaInstr::MakeFun { free, .. } => $push_slice($out, free),
+            $crate::ssa::SsaInstr::CallFun { fun_val, args, .. } => {
+                $out.push(*fun_val);
+                $push_slice($out, args);
+            }
+            $crate::ssa::SsaInstr::CallApply {
+                mod_val,
+                fun_val,
+                args,
+                ..
+            } => {
+                $out.push(*mod_val);
+                $out.push(*fun_val);
+                $push_slice($out, args);
+            }
+            $crate::ssa::SsaInstr::Send { pid, msg, .. } => {
+                $out.push(*pid);
+                $out.push(*msg);
+            }
+            $crate::ssa::SsaInstr::RecvWait { timeout, .. } => {
+                if let Some(t) = timeout {
+                    $out.push(*t);
+                }
+            }
+        }
+    };
+}
+pub(crate) use ssa_instr_uses_body;
+
+macro_rules! ssa_instr_side_exit_body {
+    ($ins:expr) => {
+        match $ins {
+            $crate::ssa::SsaInstr::UnboxI64 { fail, .. }
+            | $crate::ssa::SsaInstr::IntDiv { fail, .. }
+            | $crate::ssa::SsaInstr::IntRem { fail, .. } => Some(*fail),
+            $crate::ssa::SsaInstr::Add { overflow, .. }
+            | $crate::ssa::SsaInstr::Sub { overflow, .. }
+            | $crate::ssa::SsaInstr::Mul { overflow, .. } => *overflow,
+            $crate::ssa::SsaInstr::CallDirect { exc, .. }
+            | $crate::ssa::SsaInstr::CallBif { exc, .. }
+            | $crate::ssa::SsaInstr::CallApply { exc, .. }
+            | $crate::ssa::SsaInstr::CallFun { exc, .. } => *exc,
+            $crate::ssa::SsaInstr::Prim { fail, .. } => *fail,
+            $crate::ssa::SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
+            _ => None,
+        }
+    };
+}
+pub(crate) use ssa_instr_side_exit_body;
+
+macro_rules! ssa_term_uses_body {
+    ($t:expr, $out:expr, $push_slice:ident) => {
+        match $t {
+            $crate::ssa::SsaTerm::Return(v) => $push_slice($out, v),
+            $crate::ssa::SsaTerm::Jump { args, .. } => $push_slice($out, args),
+            $crate::ssa::SsaTerm::Branch {
+                cond,
+                then_args,
+                else_args,
+                ..
+            } => {
+                $out.push(*cond);
+                $push_slice($out, then_args);
+                $push_slice($out, else_args);
+            }
+            $crate::ssa::SsaTerm::Switch {
+                val,
+                cases,
+                default_args,
+                ..
+            } => {
+                $out.push(*val);
+                let mut k = 0;
+                while k < cases.len() {
+                    $push_slice($out, &cases[k].args);
+                    k += 1;
+                }
+                $push_slice($out, default_args);
+            }
+            $crate::ssa::SsaTerm::TailCallDirect { args, .. }
+            | $crate::ssa::SsaTerm::TailCallBif { args, .. } => $push_slice($out, args),
+            $crate::ssa::SsaTerm::TailCallApply {
+                mod_val,
+                fun_val,
+                args,
+            } => {
+                $out.push(*mod_val);
+                $out.push(*fun_val);
+                $push_slice($out, args);
+            }
+            $crate::ssa::SsaTerm::TailCallFun { fun_val, args } => {
+                $out.push(*fun_val);
+                $push_slice($out, args);
+            }
+            $crate::ssa::SsaTerm::Raise { reason, .. } => $out.push(*reason),
+            $crate::ssa::SsaTerm::Unreachable => {}
+        }
+    };
+}
+pub(crate) use ssa_term_uses_body;
+
+/// Canonical terminator arm indices: 0 = Jump, 1 = then, 2 = else, 3 = Switch default,
+/// 4 + k = Switch case k.
+pub(crate) const TERM_ARM_JUMP: u32 = 0;
+pub(crate) const TERM_ARM_THEN: u32 = 1;
+pub(crate) const TERM_ARM_ELSE: u32 = 2;
+pub(crate) const TERM_ARM_DEFAULT: u32 = 3;
+pub(crate) const TERM_ARM_CASE0: u32 = 4;
+
+/// Single-source match over terminator normal-control successors yielding `(target, args, arm)`.
+/// Order matches `opt::ir::term_arms` and `opt::cfg::push_term_succs`: Jump target; Branch then,
+/// else; Switch cases `0..cases.len()`, default. Callers consume whichever fields they need with
+/// zero intermediate allocation.
+macro_rules! ssa_match_term_succs {
+    ($t:expr, |$target:ident, $args:ident, $arm:ident| $emit:expr) => {
+        match $t {
+            $crate::ssa::SsaTerm::Jump { target, args } => {
+                let $target = *target;
+                let $args = args;
+                let $arm: u32 = $crate::ssa::TERM_ARM_JUMP;
+                $emit;
+            }
+            $crate::ssa::SsaTerm::Branch {
+                then_bb,
+                then_args,
+                else_bb,
+                else_args,
+                ..
+            } => {
+                {
+                    let $target = *then_bb;
+                    let $args = then_args;
+                    let $arm: u32 = $crate::ssa::TERM_ARM_THEN;
+                    $emit;
+                }
+                {
+                    let $target = *else_bb;
+                    let $args = else_args;
+                    let $arm: u32 = $crate::ssa::TERM_ARM_ELSE;
+                    $emit;
+                }
+            }
+            $crate::ssa::SsaTerm::Switch {
+                cases,
+                default,
+                default_args,
+                ..
+            } => {
+                let mut k = 0;
+                while k < cases.len() {
+                    let $target = cases[k].target;
+                    let $args = &cases[k].args;
+                    let $arm: u32 = $crate::ssa::TERM_ARM_CASE0 + k as u32;
+                    $emit;
+                    k += 1;
+                }
+                {
+                    let $target = *default;
+                    let $args = default_args;
+                    let $arm: u32 = $crate::ssa::TERM_ARM_DEFAULT;
+                    $emit;
+                }
+            }
+            $crate::ssa::SsaTerm::Return(_)
+            | $crate::ssa::SsaTerm::TailCallDirect { .. }
+            | $crate::ssa::SsaTerm::Raise { .. }
+            | $crate::ssa::SsaTerm::Unreachable
+            | $crate::ssa::SsaTerm::TailCallApply { .. }
+            | $crate::ssa::SsaTerm::TailCallFun { .. }
+            | $crate::ssa::SsaTerm::TailCallBif { .. } => {}
+        }
+    };
+}
+pub(crate) use ssa_match_term_succs;
+
+fn val_in_slice(vs: &[ValId], v: ValId) -> bool {
+    let mut found = false;
+    let mut k = 0;
+    while k < vs.len() {
+        if vs[k] == v {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Whether `ins` defines value `v` (allocation-free, sharing the canonical defs match).
+pub(crate) fn instr_defines(ins: &SsaInstr, v: ValId) -> bool {
+    ssa_match_instr_defs!(
+        ins,
+        single(dst) => *dst == v,
+        pair(dst, has_msg) => *dst == v || *has_msg == v,
+        slice(dsts) => val_in_slice(dsts, v),
+        none => false,
+    )
+}
+
+/// Entry-structure check outcomes shared across CoreSSA verifier, optimizer WF checker,
+/// and lowering shape checker (`u8` codes avoid cross-slice enum collisions in Aeneas).
+pub(crate) const ENTRY_OK: u8 = 0;
+pub(crate) const ENTRY_NO_BLOCKS: u8 = 1;
+pub(crate) const ENTRY_PARAM_ARITY: u8 = 2;
+pub(crate) const ENTRY_PARAM_RANGE: u8 = 3;
+pub(crate) const ENTRY_PARAM_TYPE: u8 = 4;
+
+/// Single-block id/index consistency predicate.
+macro_rules! ssa_block_id_matches_index_body {
+    ($blk:expr, $index:expr) => {
+        $blk.id.0 as usize == $index
+    };
+}
+pub(crate) use ssa_block_id_matches_index_body;
+
+/// Shared entry-header check: non-empty blocks and entry parameter count matches `param_types`.
+macro_rules! ssa_check_entry_header_body {
+    ($f:expr) => {{
+        if $f.blocks.is_empty() {
+            $crate::ssa::ENTRY_NO_BLOCKS
+        } else if $f.blocks[0].params.len() != $f.param_types.len() {
+            $crate::ssa::ENTRY_PARAM_ARITY
+        } else {
+            $crate::ssa::ENTRY_OK
+        }
+    }};
+}
+pub(crate) use ssa_check_entry_header_body;
+
+/// Shared entry-parameter range and type check (caller supplies type equality predicate).
+macro_rules! ssa_check_entry_param_types_body {
+    ($f:expr, $type_ok:expr) => {{
+        let params = &$f.blocks[0].params;
+        let mut res = $crate::ssa::ENTRY_OK;
+        let mut k = 0;
+        while k < params.len() {
+            if res == $crate::ssa::ENTRY_OK {
+                let v = params[k].0 as usize;
+                if v >= $f.val_types.len() {
+                    res = $crate::ssa::ENTRY_PARAM_RANGE;
+                } else if !$type_ok($f, params[k], $f.param_types[k]) {
+                    res = $crate::ssa::ENTRY_PARAM_TYPE;
+                }
+            }
+            k += 1;
+        }
+        res
+    }};
+}
+pub(crate) use ssa_check_entry_param_types_body;
+
+/// Structural equality on `ValType` without trait dispatch (Aeneas-friendly).
+pub(crate) fn same_val_type(a: ValType, b: ValType) -> bool {
+    matches!(
+        (a, b),
+        (ValType::Term, ValType::Term)
+            | (ValType::I64, ValType::I64)
+            | (ValType::F64, ValType::F64)
+            | (ValType::Bool, ValType::Bool)
+            | (ValType::RawHeapPtr, ValType::RawHeapPtr)
+    )
+}
+
+/// Whether `block.id` matches its block index `index`.
+pub(crate) fn block_id_matches_index(block: &SsaBlock, index: usize) -> bool {
+    ssa_block_id_matches_index_body!(block, index)
+}
+
+/// Whether every block's `id` matches its index in `f.blocks`.
+pub(crate) fn has_dense_block_ids(f: &SsaFunction) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if !block_id_matches_index(&f.blocks[b], b) {
+            ok = false;
+        }
+        b += 1;
+    }
+    ok
+}
+
+fn entry_param_type_ok(f: &SsaFunction, v: ValId, want: ValType) -> bool {
+    same_val_type(f.val_types[v.0 as usize], want)
+}
+
+/// Shared basic entry-block check: non-empty blocks, entry parameter count matches
+/// `param_types`, and every entry parameter is in `val_types` with the declared type.
+pub(crate) fn check_entry_structure(f: &SsaFunction) -> u8 {
+    let header = ssa_check_entry_header_body!(f);
+    if header != ENTRY_OK {
+        return header;
+    }
+    ssa_check_entry_param_types_body!(f, entry_param_type_ok)
+}
+
+/// Direct call (`CallDirect`) and closure-target (`MakeFun`) references of one instruction,
+/// returned as `(direct_callee, make_fun_target)`.
+/// Matches `SsaInstr` exhaustively so any new variant carrying a `FuncId` must be classified.
+pub(crate) fn instr_func_refs(ins: &SsaInstr) -> (Option<u32>, Option<u32>) {
+    match ins {
+        SsaInstr::CallDirect { callee, .. } => (Some(callee.0), None),
+        SsaInstr::MakeFun { callee, .. } => (None, Some(callee.0)),
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::Add { .. }
+        | SsaInstr::Sub { .. }
+        | SsaInstr::Mul { .. }
+        | SsaInstr::IntDiv { .. }
+        | SsaInstr::IntRem { .. }
+        | SsaInstr::CmpEq { .. }
+        | SsaInstr::CmpLt { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::TupleGet { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::Send { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::Prim { .. } => (None, None),
+    }
+}
+
+/// Direct tail-call target of a terminator, if any.
+/// Matches `SsaTerm` exhaustively so any new variant carrying a `FuncId` must be classified.
+pub(crate) fn term_direct_callee(t: &SsaTerm) -> Option<u32> {
+    match t {
+        SsaTerm::TailCallDirect { callee, .. } => Some(callee.0),
+        SsaTerm::Return(_)
+        | SsaTerm::Jump { .. }
+        | SsaTerm::Branch { .. }
+        | SsaTerm::Raise { .. }
+        | SsaTerm::Unreachable
+        | SsaTerm::Switch { .. }
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => None,
+    }
+}
+
+/// Direct call targets (`CallDirect` / `TailCallDirect`) and `MakeFun` targets of one function,
+/// in block and instruction order (preserving duplicates and out-of-range ids).
+pub(crate) fn function_func_refs(
+    f: &SsaFunction,
+    callees: &mut Vec<u32>,
+    make_funs: &mut Vec<u32>,
+) {
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            let (direct, made) = instr_func_refs(&blk.instrs[i]);
+            if let Some(c) = direct {
+                callees.push(c);
+            }
+            if let Some(m) = made {
+                make_funs.push(m);
+            }
+            i += 1;
+        }
+        if let Some(c) = term_direct_callee(&blk.term) {
+            callees.push(c);
+        }
+        b += 1;
+    }
+}
+
+#[cfg(test)]
+mod ssa_internal_tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn instr_defines_matches_instr_defs_on_all_kinds() {
+        let samples = [
+            SsaInstr::ConstSmall { dst: ValId(1), val: 7 },
+            SsaInstr::RecvPeek { dst: ValId(2), has_msg: ValId(3) },
+            SsaInstr::CallDirect {
+                dsts: vec![ValId(4), ValId(5)],
+                callee: FuncId(0),
+                args: vec![],
+                exc: None,
+            },
+            SsaInstr::Prim {
+                dsts: vec![ValId(6)],
+                op: PrimOp::FloatBox,
+                args: vec![ValId(1)],
+                fail: None,
+            },
+            SsaInstr::RedsCheck { cost: 1 },
+            SsaInstr::RecvRemove,
+        ];
+        for ins in &samples {
+            let mut defs = Vec::new();
+            verify::instr_defs(ins, &mut defs);
+            for &v in &defs {
+                assert!(instr_defines(ins, v), "missing {v:?} on {ins:?}");
+            }
+            assert!(!instr_defines(ins, ValId(999)), "false positive on {ins:?}");
+        }
+    }
+}
