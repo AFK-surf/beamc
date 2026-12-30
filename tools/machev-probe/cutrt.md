@@ -82,7 +82,7 @@ moved. None of these was undecided. A wrong term at the end raises, and then the
 makes it not measured (exit 2); so too in the next two programs. `cutrt.py` (`gc_not_decided`) makes the program not measured (exit 2) when no call collects,
 when no root is in a stack slot, in a register or moved, or when one is undecided.
 
-**The builtins that yield part-way.** Those that `ADMITTED` marks `suspends: true` may give up the processor inside the call. A slice
+**The builtins that yield part-way.** Those of which `ADMITTED` says where they pause (`pauses`) may give up the processor inside the call. A slice
 is 4,000 reductions, so each is called at least 64 times on a list of 2,049 pairs, 8,192 bytes, a map of 2,048, a tuple of 290
 elements (256 times) or an integer of up to 1,000,000 bits, and the process is switched out in some of the calls (C11):
 

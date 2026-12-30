@@ -964,7 +964,7 @@ def admitted_fetch_local():
 
 def f1_check(suspends, fetches, switches):
     """F1 for one call of an admitted `fetch_local` builtin: None, or what is wrong. The builtin itself fetches nothing.
-    While one that yields part-way (its row says `suspends: true`) is switched out, the scheduler fetches once before each
+    While one that yields part-way (its row's `pauses` is not `Never`) is switched out, the scheduler fetches once before each
     turn it gives the process (`scheduler.rs` `prepare_slice`): at most one fetch per context switch."""
     allowed = switches if suspends else 0
     if fetches > allowed:
@@ -2382,7 +2382,7 @@ def main():
     fetch_local = admitted_fetch_local()
     # argument rows (K2 #1772, `ARG_ADMITTED`): a call matching one is held to the clauses of an
     # admitted builtin (R-RT-ROW-DATA (3) / (4)): C11 (no context switch: the row family's
-    # `suspends: false`), F1 (no fetch_signals inside: fetch_local), C9 (its arguments and result
+    # `Pauses::Never`), F1 (no fetch_signals inside: fetch_local), C9 (its arguments and result
     # FullRepr, the result apply-free); counted per row (`argrow`)
     argrows = arg_rows()
     argrow_n = collections.Counter()
@@ -2715,8 +2715,8 @@ def main():
                             stats[(e["callee"], "c9-" + kind)] += 1
         # C11 (rt-row family §6) on a result row's builtin branch (bifDirect; applyMfa returned
         # through xret or raised): the process's context-switch count is the same at the return as at
-        # the entry, unless the builtin's row says `suspends: true` (the thunk rows CallBifDirect /
-        # ApplyMfaPacked say false). Everything else §6 reads (collects, mailbox, pending exit,
+        # the entry, unless the builtin's row says where it pauses (the thunk rows CallBifDirect /
+        # ApplyMfaPacked say `suspends: false`). Everything else §6 reads (collects, mailbox, pending exit,
         # signals pushed, the process's own fields, world counters, ctx fields written, the
         # arguments' FullRepr) is per MFA, recorded in the rt-rows report (`--rt-rows`).
         r0, r1 = e["pre"].get("rt"), e["post"].get("rt")
@@ -3173,8 +3173,8 @@ def main():
     # (b) a killed compiled process's last runtime entry is a row that suspends (RT_ENTRIES
     # `suspends: true`, read from table.rs; not checked while there is no RT_ENTRIES).
     # A dispatch thunk's call suspends when its row or the builtin behind it does
-    # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin has the
-    # ADMITTED row's `suspends`, any other builtin (or one this check cannot name) has no row
+    # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin does if
+    # the ADMITTED row's `pauses` is not `Never`, any other builtin (or one this check cannot name) has no row
     # and counts as suspending.
     c12b = {"suspends": 0, "other": 0, "not_compiled": 0}
     def builtin_of(c):

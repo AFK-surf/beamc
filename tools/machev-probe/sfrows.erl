@@ -325,7 +325,7 @@ throw_tail(T) -> erlang:throw(T).
 atom_to_list_tail(A) -> erlang:atom_to_list(A).
 eqx_tail(X, Y) -> X =:= Y.
 nex_tail(X, Y) -> X =/= Y.
-%% the builtins that yield part-way (`suspends: true`): `++`/2, lists:member/2, lists:reverse/2, lists:keyfind/3, length/1
+%% the builtins that yield part-way (`pauses`): `++`/2, lists:member/2, lists:reverse/2, lists:keyfind/3, length/1
 %% and integer_to_list/1, each in a tail position and with few reductions left, so that the call is switched out; alone,
 %% then while another process sends messages and asks for collections; at last a process that calls length/1 without end
 %% is killed (check.py `yielding_missing` asks for all of it)
