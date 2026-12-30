@@ -916,36 +916,51 @@ def gcroom_check(e, stats, add_fail):
     if g["heap_top"] + 8 * g["words"] > g["heap_limit"]:
         add_fail("C23 gcAlloc room", "heap_top %#x + 8 * %d > heap_limit %#x" % (g["heap_top"], g["words"], g["heap_limit"]))
 
-def admitted_builtins():
+PAUSES = {"Never": False, "ArgumentsOnly": True, "AfterReading": True, "BeforeActing": True}
+
+def admitted_rows(src=None):
     """The admitted builtins (`mach_verify::linear::table::ADMITTED`, the runtime gate's list and
-    `f0Builtins`): `m:f/a` -> whether the BIF row says that it suspends (`pauses`)."""
+    `f0Builtins`): `m:f/a` -> its columns, `pauses` the variant's name. Fail closed (exit 2): a list
+    or a column this does not read would silently turn C11's or F1's gate off."""
     import re
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
-    src = open(p).read() if os.path.exists(p) else ""
-    # `Admitted { module, function, arity[, footprint, collects, pauses, ...] }`: the BIF row's
-    # `pauses` column (rt-row-family v2.1 §1); a row without one says false
-    rows = {}
-    for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src):
-        rows["%s:%s/%s" % m.groups()[:3]] = re.search(r"pauses: Pauses::(?!Never\b)\w", m.group(4)) is not None
-    n = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
-    # fail closed: a list this parse does not read in full would silently turn C11's gate off
-    if not rows or not n or len(rows) != int(n.group(1)):
-        print("check.py: read %d rows of ADMITTED from %s, ADMITTED_COUNT says %s" % (len(rows), p, n.group(1) if n else "nothing"))
+    if src is None:
+        src = open(p).read() if os.path.exists(p) else ""
+    def refuse(what):
+        print("check.py: ADMITTED in %s: %s" % (p, what))
         sys.exit(2)
+    columns = {"module": r'"([^"]+)"', "function": r'"([^"]+)"', "arity": r"(\d+)", "footprint": r"(\w+(?:\s*\|\s*\w+)*)",
+               "collects": r"(true|false)", "pauses": r"Pauses\s*::\s*(%s)" % "|".join(PAUSES),
+               "may_exit": r"(true|false)", "fetch_local": r"(true|false)"}
+    table = re.search(r"pub const ADMITTED: \[Admitted; ADMITTED_COUNT\] = \[(.*?)\n\];", src, re.S)
+    count = re.search(r"pub const ADMITTED_COUNT: usize = (\d+);", src)
+    if not table or not count:
+        refuse("not found")
+    rows = {}
+    # (no string of the table has `//` or a brace in it)
+    text = re.sub(r"//[^\n]*", "", table.group(1))
+    for body in re.findall(r"\bAdmitted\s*\{([^}]*)\}", text):
+        row = {}
+        for field in filter(None, map(str.strip, body.split(","))):
+            name, _, value = map(str.strip, field.partition(":"))
+            read = re.fullmatch(columns.get(name, r"(?!)"), value)
+            if not read or name in row:
+                refuse("cannot read `%s`" % field)
+            row[name] = read.group(1)
+        if set(row) != set(columns):
+            refuse("no %s in `%s`" % (", ".join(sorted(set(columns) - set(row))), " ".join(body.split())))
+        rows["%(module)s:%(function)s/%(arity)s" % row] = row
+    if len(rows) != int(count.group(1)):
+        refuse("%d rows read, ADMITTED_COUNT is %s" % (len(rows), count.group(1)))
     return rows
+
+def admitted_builtins():
+    """`m:f/a` -> whether the admitted row says that the builtin suspends (`pauses`)."""
+    return {name: PAUSES[row["pauses"]] for name, row in admitted_rows().items()}
 
 def admitted_fetch_local():
     """`m:f/a` -> the admitted row's `fetch_local` (R-RT-FETCH-LOCAL; F1 checks the true ones)."""
-    import re
-    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
-    src = open(p).read() if os.path.exists(p) else ""
-    rows = {"%s:%s/%s" % m.groups()[:3]: re.search(r"fetch_local: true", m.group(4)) is not None
-            for m in re.finditer(r'(?<![A-Za-z])Admitted \{\s*module:\s*"([^"]+)",\s*function:\s*"([^"]+)",\s*arity:\s*(\d+)([^}]*)\}', src)}
-    # fail closed, as admitted_builtins: a list read short would turn F1 off silently
-    if set(rows) != set(admitted_builtins()):
-        print("check.py: read %d ADMITTED rows for fetch_local from %s, admitted_builtins has %d" % (len(rows), p, len(admitted_builtins())))
-        sys.exit(2)
-    return rows
+    return {name: row["fetch_local"] == "true" for name, row in admitted_rows().items()}
 
 def f1_check(suspends, fetches, switches):
     """F1 for one call of an admitted `fetch_local` builtin: None, or what is wrong. The builtin itself fetches nothing.

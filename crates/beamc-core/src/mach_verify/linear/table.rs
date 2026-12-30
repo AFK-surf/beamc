@@ -60,10 +60,11 @@ pub struct Admitted {
 }
 
 /// Where an admitted builtin may give up the processor part-way and go on later (a trap: `EXC_TRAP`,
-/// reason `Y_YIELD`). At most one of its turns touches the world. What other processes do between the
-/// turns changes neither its answer nor its world, so the call is one step and the signals the
-/// scheduler takes meanwhile are the row's own (`Runtime.Fetches`). An exit among them ends the process
-/// in the call. No admitted builtin waits (`EXC_WAIT`).
+/// reason `Y_YIELD`). At most one of its turns touches the world, and the call is one step where that turn
+/// is: its answer and what it changes are those of the world as that turn finds it, whatever other
+/// processes do before and after. The signals the scheduler takes meanwhile are the row's own
+/// (`Runtime.Fetches`). An exit among them ends the process in the call. No admitted builtin waits
+/// (`EXC_WAIT`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pauses {
     /// Nowhere.

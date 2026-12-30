@@ -195,6 +195,20 @@ suspends = {m for m, s in check.admitted_builtins().items() if s}
 listed = {m for ms in cutrt.SWITCHED.values() for m in ms}
 if suspends != listed:
     print("FAIL: ADMITTED's builtins that yield part-way and cutrt.py's differ: %s" % sorted(suspends ^ listed)); bad += 1
+# the table's text: what does not change it, and what check.py cannot read
+TABLE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")).read()
+AFTER = "pauses: Pauses::AfterReading"
+for name, new, want in [("spaces", "pauses :  Pauses :: AfterReading", 0), ("a comment", AFTER + ", // pauses: Pauses::Never\n", 0),
+                        ("no pauses", "", 2), ("an unknown one", "pauses: Pauses::Sometimes", 2), ("a longer name", "pauses: Pauses::NeverMind", 2),
+                        ("two of them", AFTER + ", pauses: Pauses::Never", 2), ("another column", AFTER + ", waits: true", 2)]:
+    rows, rc = None, 0
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            rows = check.admitted_rows(TABLE.replace(AFTER, new, 1))
+        except SystemExit as e:
+            rc = e.code
+    if AFTER not in TABLE or rc != want or (rc == 0 and rows != check.admitted_rows()):
+        print("FAIL the table with %s: %r" % (name, rc)); bad += 1
 # the summary: an entry that no program calls is refused only when every function of cutnot.erl that calls it is
 HEAD = "name\tmodule_info\tnarrow\tlower_rt\tselection\tunmodeled_relocs\tthunks\n"
 SUMMARY = [("refused", ["instr"], "", "refused", 0), ("one taken, one refused", ["instr", "accept"], "", "unknown", 1), ("no function", [], "", "unknown", 1),
