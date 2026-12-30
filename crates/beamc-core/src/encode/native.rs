@@ -24,6 +24,7 @@ pub(in crate::encode) const HOT_PROTECT_HOPS: usize = 4;
 pub(super) mod cold_copies;
 pub(super) mod setup;
 pub(super) mod switch_stubs;
+pub(super) mod x64_ext;
 pub(super) mod x64_outline;
 pub(super) mod x64_setup;
 pub(super) mod x86_relax;

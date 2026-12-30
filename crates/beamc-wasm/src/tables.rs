@@ -289,13 +289,10 @@ impl Literals {
 
     pub(crate) fn emit(&self, code: &mut Code, id: u32) {
         match self.values[id as usize] {
-            Literal::Immediate(value) => {
-                code.byte(0x42);
-                code.i64(value as i64);
-            }
+            Literal::Immediate(value) => code.const_i64(value),
             Literal::Address { symbol, offset } => {
                 code.address(symbol, offset as i32);
-                code.byte(0xad); // i64.extend_i32_u
+                code.i64_extend_i32_u();
             }
         }
     }
@@ -498,7 +495,8 @@ fn command_main(object: &mut Object, descriptor: Data) {
     let main = object.global_function("__main_argc_argv", &[I32, I32], &[I32]);
     let entry = object.import(SYM_ENTRY_MAIN, &[I32, I32, I32], &[I32]);
     let mut code = Code::default();
-    code.raw(&[0x20, 0, 0x20, 1]); // local.get argc, local.get argv
+    code.get(0); // argc
+    code.get(1); // argv
     code.address(descriptor, 0);
     code.return_call(entry);
     object.define(main, &[], code);

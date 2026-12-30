@@ -3729,47 +3729,54 @@ pub fn append_entry_glue_with_bundle(
     let entry = beamc_core::abi::SYM_ENTRY_MAIN.to_string();
     match p.target {
         Target::LinuxX86_64 => {
+            use beamc_core::encode::x86_64::{X86Emitter, RDX};
             // lea rdx, [rip + beamc_program_desc]; jmp beamrt_entry_main
-            p.text.extend_from_slice(&[0x48, 0x8D, 0x15, 0, 0, 0, 0]);
+            let mut e = X86Emitter::new();
+            let desc_rel = e.lea_rip(RDX) as u32;
+            let entry_rel = e.jmp32() as u32;
+            p.text.extend_from_slice(&e.buf);
             p.relocs.push(Relocation {
-                offset: main_off + 3,
+                offset: main_off + desc_rel,
                 symbol: PROGRAM_DESC_SYMBOL.into(),
                 kind: RelocKind::X86Pc32,
                 addend: -4,
             });
-            p.text.extend_from_slice(&[0xE9, 0, 0, 0, 0]);
             p.relocs.push(Relocation {
-                offset: main_off + 8,
+                offset: main_off + entry_rel,
                 symbol: entry,
                 kind: RelocKind::X86PcRel32,
                 addend: -4,
             });
         }
         Target::LinuxAArch64 | Target::MacOSAArch64 => {
-            let words: [u32; 7] = [
-                0xA9BF_7BFD, // stp x29, x30, [sp, #-16]!
-                0x9100_03FD, // mov x29, sp
-                0x9000_0002, // adrp x2, beamc_program_desc
-                0x9100_0042, // add x2, x2, :lo12:beamc_program_desc
-                0x9400_0000, // bl beamrt_entry_main
-                0xA8C1_7BFD, // ldp x29, x30, [sp], #16
-                0xD65F_03C0, // ret
-            ];
-            for w in words {
-                p.text.extend_from_slice(&w.to_le_bytes());
-            }
+            use beamc_core::encode::aarch64::{
+                addsub_imm, adrp, bl, ldp_post, stp_pre, A64Emitter, FP, LR, RET, SP,
+            };
+            const X2: u8 = 2;
+            let mut e = A64Emitter::new();
+            e.w(stp_pre(FP, LR, SP, -16));
+            e.w(addsub_imm(false, false, FP, SP, 0, false));
+            let adrp_off = e.pos();
+            e.w(adrp(X2, 0));
+            let lo12_off = e.pos();
+            e.w(addsub_imm(false, false, X2, X2, 0, false));
+            let bl_off = e.pos();
+            e.w(bl(0));
+            e.w(ldp_post(FP, LR, SP, 16));
+            e.w(RET);
+            p.text.extend_from_slice(&e.buf);
             for (off, kind, sym) in [
                 (
-                    8,
+                    adrp_off,
                     RelocKind::AArch64AdrpPage21,
                     PROGRAM_DESC_SYMBOL.to_string(),
                 ),
                 (
-                    12,
+                    lo12_off,
                     RelocKind::AArch64AddLo12,
                     PROGRAM_DESC_SYMBOL.to_string(),
                 ),
-                (16, RelocKind::AArch64Call26, entry.clone()),
+                (bl_off, RelocKind::AArch64Call26, entry.clone()),
             ] {
                 p.relocs.push(Relocation {
                     offset: main_off + off,
