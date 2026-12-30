@@ -662,7 +662,9 @@ impl<'a> Fine<'a> {
         let mut k = 0;
         while k < known.len() {
             let (v, ty) = known[k];
-            if !self.t.leq(self.cur[v as usize], ty) {
+            if v as usize >= self.cur.len() {
+                self.fault(Fault::Claim, v, ty);
+            } else if !self.t.leq(self.cur[v as usize], ty) {
                 less = true;
                 if !self.learns {
                     self.fault(Fault::Claim, v, self.cur[v as usize]);

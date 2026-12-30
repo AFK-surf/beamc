@@ -155,6 +155,8 @@ fn a_certificate_says_no_less_than_is_true() {
                 let mut lie = claims.clone();
                 lie.local.known[b].as_mut().unwrap()[k].1 = NONE;
                 missed(&lie, format!("block {b}, known {k}"));
+                lie.local.known[b].as_mut().unwrap()[k].0 = u32::MAX;
+                missed(&lie, format!("block {b}, known {k} of no value"));
             }
         }
     }
