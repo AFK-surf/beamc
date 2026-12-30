@@ -59,10 +59,12 @@ theorem good_of_event {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_verify
   exact e.1.1
 
 /-- **Every earlier index of a walk has a running state**, and the arena only grows from it. -/
-theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
+theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} {N : Nat} {z : WState} {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 N z ps) (good : Good z) :
-    ∀ i, i < N → ∃ y psi, WalkRun s ch x0 ps0 i y psi ∧ y.2.2.2.2 = true ∧
+    (w : WalkRun s ch f bar_cont x0 ps0 N z ps) (good : Good z) :
+    ∀ i, i < N → ∃ y psi, WalkRun s ch f bar_cont x0 ps0 i y psi ∧ y.2.2.2.2 = true ∧
       Grow (y.1, y.2.1) (z.1, z.2.1) := by
   induction w with
   | refl => intro i hi; exact absurd hi (Nat.not_lt_zero i)
@@ -75,18 +77,20 @@ theorem walk_at {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 : WState}
       exact ⟨y1, psi, w1, r1, grow_trans g1 g⟩
     · obtain rfl : i = n := by omega
       exact ⟨y, ps, hw, hy, g⟩
-  | event hw ht ih =>
+  | event hw ht hp ih =>
     intro i hin
     obtain ⟨y1, psi, w1, r1, g1⟩ := ih (good_of_event ht) i hin
-    exact ⟨y1, psi, w1, r1, grow_trans g1 (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht)⟩
+    have gEv := tgt_event_grow (barGrows CutStepGlue.gcGrows) ht
+    exact ⟨y1, psi, w1, r1, grow_trans g1 (grow_trans gEv ⟨List.prefix_refl _, id⟩)⟩
 
 /-- **The walk makes one iteration per step of the trace.** -/
 theorem walk_length {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
     {x0 : WState} {ps0 : certcheck_mach.path_check.P} {N : Nat}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch x0 ps0 N (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
+    (w : WalkRun s ch f bar_cont x0 ps0 N (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr) : N = tr.length := by
   obtain ⟨n, y, rfl, hw, hi⟩ := WalkRun.stopped_inv h0 w rfl
   have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -117,7 +121,7 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
         Grow (y.1, y.2.1) e := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hsm, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
+    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, bar_cont, hsr, hal, hsm, hbc, hloop, -, -, -, hbf, hpr, htr, -⟩ :=
     path_valid_start h
   obtain ⟨hpc', hs', r⟩ := ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
@@ -129,7 +133,7 @@ theorem tgtAt_exists {X : CutCtx World} {pi ci : Std.Usize}
   have hlen := walk_length hw rfl c0
   refine ⟨(ar5, st3), fun i hi => ?_⟩
   obtain ⟨y, psi, w1', hr, g⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hsm, hbf,
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc,
     w1'⟩, hr, g⟩
 
 end BeamcProofs.RouteB.Checker.WalkStateAt

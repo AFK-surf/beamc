@@ -246,7 +246,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   have lift' := lift pi ci ar0 w0 y psT lits hci hacc ht fa hpf
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsmust, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsmust, hbf, hbc, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsmust
   have hmf_ep : stM.epoch = st.epoch := by
@@ -463,7 +463,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exact hdenote_val hnode3 (hlink w.val .Term v hlt3 hvnEw)
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', hsr', hal', hpr', htr', hsm', hbc', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -472,6 +472,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsmust] at hsm'; obtain rfl := Result.ok_injective hsm'
+  rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp, kdec⟩ := WalkRun.keep hw2
@@ -606,6 +607,6 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
   obtain ⟨Zn, vn, npin, h1, h2, h3, h4, h5, h6, h7⟩ :=
     inv0_body hC R gcG srcStartBlock sd lift tpc sr pwT smSound pi ci ar0 w0 hci hacc y psT lits ht fa huq
-  exact ⟨Zn, vn, npin, h1, h2, h3, h4, h5, .inl h6, h7⟩
+  exact ⟨Zn, vn, npin, h1, h2, ⟨h3.1, h3.2.1, h3.2.2.1, .inl h3.2.2.2.1, h3.2.2.2.2⟩, h4, h5, .inl h6, h7⟩
 
 end BeamcProofs.CertCheck.CutWalk

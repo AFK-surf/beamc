@@ -642,7 +642,7 @@ open BeamcProofs.CertCheck.CutWalk in
 theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) (h0 : TagsBelow x0.1 x0.2.1) : TagsBelow y.1 y.2.1 := by
   have back : ∀ {a b : Arena}, a.nodes.val <+: b.nodes.val → Arena.WF (wArena b) → Arena.WF (wArena a) :=
@@ -670,7 +670,7 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       intro hf k hk
       subst hk
       exact BeamcProofs.CertCheck.CutEndLabel.body_bad hi hf (hv hf k rfl)
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 hw ht hp ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -679,7 +679,9 @@ theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
     have g := tgt_event_grow (barGrows gcG) ht
-    exact (ih (.inr hb) (back g.1 wf)).next (.of_sub (tgt_event_facts R ht).1) g.1 wf
+    have htb2 := (ih (.inr hb) (back g.1 wf)).next (.of_sub (tgt_event_facts R ht).1) g.1 wf
+    have hpbf := BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp
+    exact fun e he => (hpbf.tags e he).elim (htb2 e) (fun h => h.2)
 
 /-! ## The walk's start -/
 
@@ -908,7 +910,7 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) : TagsBelow y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, -, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
   refine tagsBelow_run R gcG hw hy wf fun e he => ?_
   rcases (BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm).2.1 e he with h0 | ⟨_, hlt⟩
   · rw [(startRun_facts hsr).1.1] at h0

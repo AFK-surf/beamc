@@ -46,7 +46,7 @@ theorem vals_linked_dead (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat
       ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
         ∀ u, arS.nodes.val[i]? ≠ some (.Val u) := by
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, _, _, _, _, _, _, ⟨bar_cont, run⟩, -, preE, -, h0⟩ := tgt_rest R ht hy hs
   have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
   rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, _, -, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, hnd, -⟩ |
     ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, typed, -, -, envT, -, ⟨link, -⟩, hnd, -⟩

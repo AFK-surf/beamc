@@ -51,12 +51,18 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
         (∀ stp lit pol, (stp, lit, pol, y.2.1.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
         ∀ alv, certcheck_mach.path_check.alive_at psS y.2.1.epoch = ok alv →
           certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
+  have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
+    intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [hy] at this; cases this
+  have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠
+      ((ar, st, cur, certcheck_mach.Ev.Gc k, false), psT) := by
+    intro h; have := congrArg (·.1.2.2.2.1) h; cases this
+  obtain ⟨st3, hp3, rest⟩ := rtg_rest_event run hi hte ne1 ne2
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
-      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
-    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
-  have rest := rtg_rest hz run end_stuck
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+      X.f (alloc.vec.Vec.deref bar_cont)) (y, psT)
+      ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
+    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp3)
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)
   have hst : st.epoch.val = y.2.1.epoch.val + 1 := by
     rcases evz with ⟨-, h⟩ | ⟨h | h, -⟩
@@ -76,7 +82,11 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     have hep : ep = y.2.1.epoch := UScalar.eq_of_val_eq (by omega)
     subst hep
     obtain ⟨-, -, -, -, later⟩ := run_rec R rest (.inr (fun k hk => by cases hk)) ev1 rk1
-    rw [← he1, hst] at later
+    have hst3_ep : st3.epoch = st2.epoch := by
+      have hf := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp3).frame
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hf
+      rw [hf]
+    rw [← he1, hst3_ep, hst] at later
     refine ⟨hst, h6, fun psS hl => ⟨?_, ?_, ?_⟩⟩
     · intro now hn
       have hl' := hl.trans hlog
@@ -247,7 +257,7 @@ theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
 
 /-- The target walk from a state on only grows the arena. -/
 theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {a b : RState} (h : Relation.ReflTransGen (MStep s ch) a b) (g : Good b.1) :
+    {a b : RState} (h : Relation.ReflTransGen (MStep s ch f bar_cont) a b) (g : Good b.1) :
     a.1.1.nodes.val <+: b.1.1.nodes.val := by
   induction h with
   | refl => exact List.prefix_refl _
@@ -255,8 +265,8 @@ theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : 
     cases hs with
     | @iter y z ps hi =>
       exact (ih (.inl (iter_running hi))).trans
-        (walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (ps0 := ps) |>.iter hi) g).1
-    | @event ar st cur ev ps ar2 st2 ps1 cur2 ht =>
+        (walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (f := f) (bar_cont := bar_cont) (ps0 := ps) |>.iter hi) g).1
+    | @event ar st cur ev ps ar2 st2 st3 ps1 cur2 ht _ =>
       refine (ih (.inr fun k hk => ?_)).trans (tgt_event_grow (barGrows gcG) ht).1
       simp only at hk
       subst hk
@@ -318,7 +328,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       EpsOk X.linked X.f Es arS psS y.2.1.epoch.val → EpsOk X.linked X.f Es arS psS st2.epoch.val := by
     intro arS0 psS0 wS0 hs arS psS Es okS preS logS typedS envT hlit hnames link eps
     obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
-    obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, -⟩ := tgt_rest R ht hy hs
+    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) rfl al
@@ -333,14 +343,15 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq he
       exact cur'
   have grow : y.1.nodes.val <+: ar2.nodes.val :=
-    rtg_grow R gcG (b := ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps'))
-      ((Relation.ReflTransGen.single (.iter (ps := psT) hi)).tail (.event hte)) (.inl rfl)
+    (rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (Relation.ReflTransGen.single (MStep.iter (ps := psT) hi))
+      (.inr fun k hk => by cases hk)).trans (tgt_event_grow (barGrows gcG) hte).1
   -- a node alive after the event was alive before it, so in the arena there
   have stay : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → ∀ (arS : BeamcCore.Opt.ssa_sym.sym.Arena)
       (r : Std.U32) v, arS0.nodes.val <+: arS.nodes.val → (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) →
       AliveNode ps' st2.epoch.val r → AliveNode psT y.2.1.epoch.val r ∧ (rv r v → rv' r v) := by
     intro arS0 psS0 wS0 hs arS r v preS hf a
-    obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, -, preE, -, -⟩ := tgt_rest R ht hy hs
+    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
     have a1 : ∃ (e : Std.U32) (alv : alloc.vec.Vec Std.U32), e.val = y.2.1.epoch.val ∧

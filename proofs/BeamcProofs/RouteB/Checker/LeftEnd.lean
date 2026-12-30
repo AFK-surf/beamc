@@ -168,11 +168,13 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
     omega
 
 /-- **The walk from a running state to a later one.** -/
-theorem walkRun_from {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {x0 y : WState}
-    {ps0 ps : certcheck_mach.path_check.P} {i : Nat} (h0 : x0.2.2.2.2 = true) (w : WalkRun s ch x0 ps0 i y ps)
+theorem walkRun_from {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 y : WState}
+    {ps0 ps : certcheck_mach.path_check.P} {i : Nat} (h0 : x0.2.2.2.2 = true) (w : WalkRun s ch f bar_cont x0 ps0 i y ps)
     (hy : y.2.2.2.2 = true) : ∀ (j : Nat) (y' : WState) (ps' : certcheck_mach.path_check.P),
-      WalkRun s ch x0 ps0 (i + j) y' ps' → y'.2.2.2.2 = true →
-      Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch) (y, ps) (y', ps') := by
+      WalkRun s ch f bar_cont x0 ps0 (i + j) y' ps' → y'.2.2.2.2 = true →
+      Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont) (y, ps) (y', ps') := by
   intro j
   induction j with
   | zero =>

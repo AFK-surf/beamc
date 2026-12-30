@@ -67,14 +67,23 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     (runs : StayRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt')
     (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
     Inv X entryCsr' pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs σt' := by
-  refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
+  refine inv_step (inv_congr hI fun j hj => by unfold push; rw [ite_eq_right (by omega)]) gcG
     (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-      ⟨rfl, runs.csr pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'⟩) opens ?_
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
-  have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
-    (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
-  exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
-    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
+      ⟨rfl, runs.csr pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'⟩) opens ?_ ?_
+  · intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
+    have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
+      (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
+    exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
+      BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
+  · intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont ht hi hte _ hpost _ hb2
+    have hnb := noBarrier_of_stay hP hp hext hsrc hr hpc hs ht hi hte
+    have hnone : certcheck_mach.path_check.ev_barrier_step ev = ok ssa_sym.sym.NONE := by
+      cases ev with
+      | Barrier a b d e => exact absurd rfl (hnb a b d e)
+      | _ => rfl
+    have heq := BeamcProofs.CertCheck.SrcMustFacts.postEv_eq_of_none hnone hpost
+    subst heq
+    exact hb2
 
 end BeamcProofs.CertCheck.CallMove

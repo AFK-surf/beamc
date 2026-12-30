@@ -75,14 +75,27 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     rcases hvals with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
     obtain ⟨_, _, crun⟩ := ct
     have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
-    have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
+    have no4 : ar4.overflow = false := by
+      have g0 := walkRun_grow R0 gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+      have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+        have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+        rcases y with ⟨ay, sy, cy, ey, ry⟩
+        simp only at hy; subst hy
+        rcases hs0 : X.segs.val[ci.val].steps.val[cy.step.val]? with _ | stp0
+        · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs0
+          exact ⟨List.prefix_refl _, id⟩
+        · exact BeamcProofs.CertCheck.Walk.iter_grows_v R0 _ _ stp0 hi hs0
+            (fun _ k hk => by cases hk)
+            (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+      exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+        (BeamcProofs.CertCheck.Walk.grow_trans g0
+          (BeamcProofs.CertCheck.Walk.grow_trans gy (tgt_event_grow (barGrows gcG) hte))) fa2.2.2.1
     have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
     have hval : ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by

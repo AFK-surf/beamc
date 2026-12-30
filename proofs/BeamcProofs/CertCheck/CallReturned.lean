@@ -716,11 +716,23 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
-    have w2 := (hw.iter hi).event hte
-    have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2
-    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl)
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+    have g0 := walkRun_grow R0 gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+    have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+      have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+      rcases y with ⟨ay, sy, cy, ey, ry⟩
+      simp only at hy; subst hy
+      rcases hs0 : X.segs.val[ci.val].steps.val[cy.step.val]? with _ | stp0
+      · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs0
+        exact ⟨List.prefix_refl _, id⟩
+      · exact BeamcProofs.CertCheck.Walk.iter_grows_v R0 _ _ stp0 hi hs0
+          (fun _ k hk => by cases hk)
+          (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+    have g1 := tgt_event_grow (barGrows gcG) hte
+    have no4 : ar4.overflow = false :=
+      BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+        (BeamcProofs.CertCheck.Walk.grow_trans g0 (BeamcProofs.CertCheck.Walk.grow_trans gy g1)) no2
+    have r0 := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
       (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
@@ -729,7 +741,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
   have ht_copy := ht
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, al_t, -, -, hpr, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr_t, al_t, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
   have ht := ht_copy
   have hbr_eq : psT.bar_res = br := by
     have := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw

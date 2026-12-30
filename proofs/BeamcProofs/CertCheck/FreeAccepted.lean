@@ -26,8 +26,10 @@ variable {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.
   {lits : certcheck_word.Lits}
 
 /-- The arena only grows along the walk's steps to a state that is no rejection. -/
-theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32} {a b : RState}
-    (h : Relation.ReflTransGen (MStep s choices) a b) :
+theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {a b : RState}
+    (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) :
     WalkStateAt.Good b.1 → a.1.1.nodes.val <+: b.1.1.nodes.val := by
   induction h with
   | refl => exact fun _ => List.prefix_refl _
@@ -38,7 +40,7 @@ theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32} {a b : R
       refine (ih fun hf => ?_).trans (WalkStateAt.iter_grow hi good).1
       rw [BeamcProofs.RouteB.Checker.Walk.iter_running hi] at hf
       cases hf
-    | event ht => exact (ih (WalkStateAt.good_of_event ht)).trans (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht).1
+    | event ht _ => exact (ih (WalkStateAt.good_of_event ht)).trans (tgt_event_grow (barGrows CutStepGlue.gcGrows) ht).1
 
 /-- **A running state's arena is a prefix of the accepted path's end arena.** -/
 theorem tgtAt_prefix {a : BeamcCore.Opt.ssa_sym.sym.Arena} {w : U64}

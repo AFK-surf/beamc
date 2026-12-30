@@ -390,8 +390,10 @@ theorem aliveIn_event (R : BeamcProofs.SsaSym.W.Reads) (bgc : BarrierGcGrowsP)
 
 /-- The epoch the record is in, with its table's nodes in the arena and none pending. -/
 theorem aliveIn_walk (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
-    {choices : Slice Std.U32} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P} (w : WalkRun s choices x0 ps0 n y ps) (g : Good y)
+    {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
+    {ps : certcheck_mach.path_check.P} (w : WalkRun s choices f bar_cont x0 ps0 n y ps) (g : Good y)
     (no : y.1.overflow = false) (rv : ResVal ps0 x0.1) (dj : ResDisj ps0)
     (h0 : x0.2.2.2.2 = true) (al : AliveIn x0.1 ps0 x0.2.1.epoch) :
     ∃ ep : Std.U32, EvEp y ep.val ∧ AliveIn y.1 ps ep := by
@@ -399,11 +401,11 @@ theorem aliveIn_walk (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_v
   | refl => exact ⟨_, .inr ⟨.inl h0, rfl⟩, al⟩
   | @iter n y z ps hw hi ih =>
     have g1 : Grow (y.1, y.2.1) (z.1, z.2.1) :=
-      walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (ps0 := ps) |>.iter hi) g
+      walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (f := f) (bar_cont := bar_cont) (ps0 := ps) |>.iter hi) g
     obtain ⟨ep, he, ha⟩ := ih (.inl (iter_running hi))
       (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1 no)
     exact ⟨ep, iter_evEp R hi g he, ha.mono g1.1⟩
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 hw ht hp ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -411,18 +413,23 @@ theorem aliveIn_walk (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_v
       have e := Result.ok_injective ht
       simp only [Prod.mk.injEq] at e
       exact e.1.1
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
     have g1 : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) ht
     obtain ⟨ep, he, ha⟩ := ih (.inr hb) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g1 no)
-    refine ⟨st2.epoch, .inr ⟨.inl rfl, rfl⟩, aliveIn_event R gcG.2 ht he (resVal_run R gcG hw (.inr hb) rv)
-      ?_ no ha⟩
-    unfold ResDisj
-    rw [walkRun_barRes hw]
-    exact dj
+    have hres := aliveIn_event R gcG.2 ht he (resVal_run R gcG hw (.inr hb) rv)
+      (by unfold ResDisj; rw [walkRun_barRes hw]; exact dj) no ha
+    refine ⟨st3.epoch, .inr ⟨.inl rfl, rfl⟩, ?_⟩
+    dsimp only at hres ⊢
+    rw [hof]
+    exact hres
 
 /-- **`AliveIn` along the walk**: at every running state, for its epoch. -/
 theorem aliveIn_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
-    {choices : Slice Std.U32} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P} (w : WalkRun s choices x0 ps0 n y ps) (hr : y.2.2.2.2 = true)
+    {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : WState} {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState}
+    {ps : certcheck_mach.path_check.P} (w : WalkRun s choices f bar_cont x0 ps0 n y ps) (hr : y.2.2.2.2 = true)
     (no : y.1.overflow = false) (rv : ResVal ps0 x0.1) (dj : ResDisj ps0)
     (h0 : x0.2.2.2.2 = true) (al : AliveIn x0.1 ps0 x0.2.1.epoch) : AliveIn y.1 ps y.2.1.epoch := by
   obtain ⟨ep, he, ha⟩ := aliveIn_walk R gcG w (.inl hr) no rv dj h0 al

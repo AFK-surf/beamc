@@ -22,8 +22,9 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 
-variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {x0 : WState}
-  {ps0 : certcheck_mach.path_check.P}
+variable {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+  {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+  {x0 : WState} {ps0 : certcheck_mach.path_check.P}
 
 /-- An iteration's result is a function of the state. -/
 theorem iter_det {y z z' : WState} (h : Iter s choices y z) (h' : Iter s choices y z') : z = z' := by
@@ -32,8 +33,8 @@ theorem iter_det {y z z' : WState} (h : Iter s choices y z) (h' : Iter s choices
 
 /-- **One running state per index.** -/
 theorem walkRun_det (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y y' : WState}
-    {ps ps' : certcheck_mach.path_check.P}, WalkRun s choices x0 ps0 n y ps →
-    WalkRun s choices x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y = y' ∧ ps = ps' := by
+    {ps ps' : certcheck_mach.path_check.P}, WalkRun s choices f bar_cont x0 ps0 n y ps →
+    WalkRun s choices f bar_cont x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y = y' ∧ ps = ps' := by
   intro n
   induction n with
   | zero =>
@@ -83,8 +84,8 @@ theorem fine_of_event {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mac
 
 /-- Below a running state's index the run has running states that go on finely. -/
 theorem walkRun_pick (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y : WState}
-    {ps : certcheck_mach.path_check.P}, WalkRun s choices x0 ps0 n y ps → y.2.2.2.2 = true →
-    ∀ i < n, ∃ u qs z, WalkRun s choices x0 ps0 i u qs ∧ u.2.2.2.2 = true ∧ Iter s choices u z ∧
+    {ps : certcheck_mach.path_check.P}, WalkRun s choices f bar_cont x0 ps0 n y ps → y.2.2.2.2 = true →
+    ∀ i < n, ∃ u qs z, WalkRun s choices f bar_cont x0 ps0 i u qs ∧ u.2.2.2.2 = true ∧ Iter s choices u z ∧
       Fine z := by
   intro n
   induction n with
@@ -103,8 +104,8 @@ theorem walkRun_pick (h0 : x0.2.2.2.2 = true) : ∀ {n : Nat} {y : WState}
 theorem walkRun_next (h0 : x0.2.2.2.2 = true) {m i : Nat}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
     {stp : Std.U32} {e : opt_verify.seg.SegEnd} {ps ps' : certcheck_mach.path_check.P} {y : WState}
-    (hend : WalkRun s choices x0 ps0 m (ar, st, cur, certcheck_mach.Ev.End stp e, false) ps')
-    (hy : WalkRun s choices x0 ps0 i y ps) (hr : y.2.2.2.2 = true) :
+    (hend : WalkRun s choices f bar_cont x0 ps0 m (ar, st, cur, certcheck_mach.Ev.End stp e, false) ps')
+    (hy : WalkRun s choices f bar_cont x0 ps0 i y ps) (hr : y.2.2.2.2 = true) :
     ∃ z, Iter s choices y z ∧ Fine z := by
   obtain ⟨n, u, rfl, hu, iu⟩ := WalkRun.stopped_inv h0 hend rfl
   have ru := iter_running iu
@@ -119,7 +120,7 @@ theorem walkRun_next (h0 : x0.2.2.2.2 = true) {m i : Nat}
   · exfalso
     -- the run to `y` passes index `n + 1` in a running state, but the walk ended there
     have key : ∀ {w : WState} {qs : certcheck_mach.path_check.P},
-        WalkRun s choices x0 ps0 (n + 1) w qs → w.2.2.2.2 = true → False := by
+        WalkRun s choices f bar_cont x0 ps0 (n + 1) w qs → w.2.2.2.2 = true → False := by
       intro w qs hw rw'
       rcases WalkRun.succ_inv h0 hw with
         ⟨v, hv, iv⟩ | ⟨v, ar', st', cur', ev', qs', hv, iv, a2, s2, c2, te, -⟩ <;>
@@ -148,7 +149,7 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
         Fine z := by
   obtain ⟨ar', w', hp, -⟩ := acc
   obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, stM, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
-    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, hst, hal, hsm, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
+    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, bar_cont, hst, hal, hsm, hbc, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
   obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hst', hal', hbr', htr', hsm', hbf', hw⟩ := h

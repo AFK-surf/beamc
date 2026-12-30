@@ -399,6 +399,7 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 BeamcProofs.SsaSym.Ext.nv_sync
   pb h as tr
   pb h as stM
+  pb h as bar_cont
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   isplit h
   · ok_inj h; rename_i hne; simp [h.1] at hne

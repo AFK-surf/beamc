@@ -402,9 +402,11 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
 /-- **The target walk only grows the arena**: from its start to every state of the run that is
 running or whose stop the path accepts (a `Bad` stop's code `VALID`: none, by `cm_ne`). -/
 theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : BarGrows) {s : opt_verify.seg.Segment}
-    {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
+    {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     Grow (x0.1, x0.2.1) (y.1, y.2.1) := by
   induction h with
@@ -426,7 +428,7 @@ theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : Bar
       rcases hy with hy | hy
       · simp only at hy; rw [hy] at hf; cases hf
       · exact hy k hk
-  | @event n ar st cur ev ps ar2 st2 ps1 cur2 hw ht ih =>
+  | @event n ar st cur ev ps ar2 st2 st3 ps1 cur2 hw ht hp ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk
       subst hk
@@ -434,6 +436,12 @@ theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : Bar
       simp only at ht
       ok_inj ht
       first | exact ht.1.1 | exact ht.1
-    exact grow_trans (ih (.inr hb)) (tgt_event_grow bar ht)
+    have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hof
+    have g2 := tgt_event_grow bar ht
+    have g1 := ih (.inr hb)
+    dsimp only at g1 g2 ⊢
+    rw [hof]
+    exact grow_trans g1 g2
 
 end BeamcProofs.CertCheck.CutWalk

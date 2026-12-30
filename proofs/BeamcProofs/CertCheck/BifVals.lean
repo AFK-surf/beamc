@@ -1169,7 +1169,8 @@ theorem pair_at (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht :
     · cases hk
     · exact UScalar.eq_of_val_eq h
   have preY : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
+    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
@@ -2320,9 +2321,22 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
             have ht' := ht
             unfold TgtAt at ht'
-            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', -, -, hpr, -, hsm', -, hw⟩ := ht'
-            have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-              (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
+            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', bar_cont', -, -, hpr, -, hsm', -, -, hw⟩ := ht'
+            have no4 : ar4.overflow = false := by
+              have g0 := walkRun_grow R gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
+              have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
+                have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+                rcases y with ⟨ay, sy, cy, ey, ry⟩
+                simp only at hy; subst hy
+                rcases hs0 : X.segs.val[ci.val].steps.val[cy.step.val]? with _ | stp0
+                · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs0
+                  exact ⟨List.prefix_refl _, id⟩
+                · exact BeamcProofs.CertCheck.Walk.iter_grows_v R _ _ stp0 hi hs0
+                    (fun _ k hk => by cases hk)
+                    (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+              exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+                (BeamcProofs.CertCheck.Walk.grow_trans g0
+                  (BeamcProofs.CertCheck.Walk.grow_trans gy (tgt_event_grow (barGrows gcG) hte))) no2
             exact BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
               (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env' rd' lits bf br trs al') rfl hpr no4)
           rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV r hv with hV | ⟨j, hj⟩

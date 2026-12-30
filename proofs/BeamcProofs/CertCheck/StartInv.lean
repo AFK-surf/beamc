@@ -46,7 +46,7 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
   have hm := hma pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have no : ar4.overflow = false := fa.2.2.1
   have vals := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al)
@@ -381,8 +381,8 @@ private theorem foldl_write_regs {entry : List BeamcCore.Opt.ssa.ValId}
       | none => regs (slot entry w) :=
   foldl_write_spec pairs vals regs regs w h
 
-/-- Step invariant for `src_must_facts`'s straight-line source prefix. -/
-private def SmAt (X : CutCtx World) (rd : alloc.vec.Vec Bool) (env : alloc.vec.Vec Std.U32)
+/-- Step invariant for straight-line source prefix facts filtered by `keep`. -/
+def SmAtP (X : CutCtx World) (keep : Std.U32 → Prop)
     (Es : BeamcProofs.SsaSym.Env) (blk idx : Nat) (aliases : List (Std.U32 × Std.U32)) : Prop :=
   ∃ (σ : State World) (b : BeamcCore.Opt.ssa.SsaBlock),
     X.f.blocks.val[blk]? = some b ∧
@@ -392,54 +392,44 @@ private def SmAt (X : CutCtx World) (rd : alloc.vec.Vec Bool) (env : alloc.vec.V
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
     (∀ v ov, smResolve aliases v = ov →
       ov ≠ ssa_sym.sym.NONE →
-      rd.val[ov.val]? = some true →
-      env.val[ov.val]? = some ssa_sym.sym.NONE →
+      keep ov →
       ¬ RawId X.f ov →
       σ.frame.regs (slot X.entry v) = Es.val ov.val) ∧
     (∀ v ov, smResolve aliases v = ov →
       ov ≠ ssa_sym.sym.NONE →
       (RawId X.f v ↔ RawId X.f ov))
 
-/-- **General soundness of `src_must_facts`** from `SafeFrom`, `RowsAt`, `RawFlow`, and `StartRun`:
-no new TCB and no new premise at `Top/CutFollowedProg.lean`. -/
-theorem smSound_of_rows {X : CutCtx World} {c : Nat}
+/-- Step invariant for `src_must_facts`'s straight-line source prefix. -/
+def SmAt (X : CutCtx World) (rd : alloc.vec.Vec Bool) (env : alloc.vec.Vec Std.U32)
+    (Es : BeamcProofs.SsaSym.Env) (blk idx : Nat) (aliases : List (Std.U32 × Std.U32)) : Prop :=
+  SmAtP X (fun ov => rd.val[ov.val]? = some true ∧ env.val[ov.val]? = some ssa_sym.sym.NONE)
+    Es blk idx aliases
+
+/-- **General `PrefixSound` construction** from `RowsAt`, `RawFlow`, and any entry-value filter
+`keep` (reused by cut-start `src_must_facts` and post-barrier `src_must_facts_at`). -/
+def prefixSound_of_rows_pred {X : CutCtx World}
     (rows : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
-    (rf : RawFlow X.f)
-    (mean : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
-      BeamcProofs.CertCheck.StartWords.SimpleMean x.2)
-    (facts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = [])
-    (typed : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v,
-      BeamcProofs.CertCheck.StartCoh.Named (X.cert.contracts.val[d]).mach_locs.val v →
-        ∃ t, X.f.val_types.val[v]? = some t)
-    (named : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v,
-      BeamcProofs.CertCheck.StartCoh.Named (X.cert.contracts.val[d]).mach_locs.val v →
-        v ≠ ssa_sym.sym.NONE.val) :
-    SmSound X c := by
-  intro σs hmod hpc hsafe ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci hsr hno3 hpre henv hsmust
-  subst hci
+    (rf : RawFlow X.f) (keep : Std.U32 → Prop) [DecidablePred keep] (Es : BeamcProofs.SsaSym.Env) :
+    PrefixSound X.f (fun ov => if ov ≠ ssa_sym.sym.NONE ∧ keep ov then Es.val ov.val else none) := by
   let ev (ov : Std.U32) : Option FullVal :=
-    if ov ≠ ssa_sym.sym.NONE ∧ rd.val[ov.val]? = some true ∧
-       env.val[ov.val]? = some ssa_sym.sym.NONE
-    then Es.val ov.val
-    else none
+    if ov ≠ ssa_sym.sym.NONE ∧ keep ov then Es.val ov.val else none
   have hstep_prim_one : ∀ {blk idx : Nat} {b : BeamcCore.Opt.ssa.SsaBlock}
       {aliases : List (Std.U32 × Std.U32)} {σ : State World} {op : BeamcProofs.Spec.Prim}
       {args : List FullSsa.Operand} {dst : Std.U32},
-      SmAt X rd env Es blk idx aliases →
+      SmAtP X keep Es blk idx aliases →
       X.f.blocks.val[blk]? = some b →
       idx < b.instrs.val.length →
       σ.currentModule = X.m →
       σ.frame.point.pc = blockPc X.f X.base blk + idx →
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ →
       (∀ v ov, smResolve aliases v = ov → ov ≠ ssa_sym.sym.NONE →
-        rd.val[ov.val]? = some true → env.val[ov.val]? = some ssa_sym.sym.NONE →
-        ¬ RawId X.f ov → σ.frame.regs (slot X.entry v) = Es.val ov.val) →
+        keep ov → ¬ RawId X.f ov → σ.frame.regs (slot X.entry v) = Es.val ov.val) →
       (∀ v ov, smResolve aliases v = ov → ov ≠ ssa_sym.sym.NONE →
         (RawId X.f v ↔ RawId X.f ov)) →
       (X.code.blocks X.m)[blockPc X.f X.base blk + idx]? =
         some (.prim ⟨op, args, [slot X.entry dst], none⟩) →
       (∀ vs exc proc tr, op.eval X.runtime X.m σ.process vs ≠ .failed exc proc tr) →
-      SmAt X rd env Es blk (idx + 1) (aliases ++ [(dst, ssa_sym.sym.NONE)]) := by
+      SmAtP X keep Es blk (idx + 1) (aliases ++ [(dst, ssa_sym.sym.NONE)]) := by
     intro blk idx b aliases σ op args dst _ hb hlt hmod' hpc' hsafe' hregs' hraw' hcode hnf
     have hns : FullSsa.step X.runtime X.code σ ≠ .stuck := hsafe' 0 [] σ (.nil _)
     simp only [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim] at hns ⊢
@@ -474,14 +464,14 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
             · cases hbind
           refine ⟨{ σ with process := proc }.advance.withRegs regs', b, hb, by omega,
             hmod', by simp only [State.withRegs, State.advance, State.atPc, hpc']; omega, safeFrom_of_next hsafe' hstep, ?_, ?_⟩
-          · intro v ov hr hne hrd henv' hnr
+          · intro v ov hr hne hkp hnr
             rw [smResolve_append_none] at hr
             split at hr
             · exact absurd hr.symm hne
             · rename_i hvd
               simp only [State.withRegs, State.advance]
               rw [hreg_other (slot X.entry v) (fun h => hvd (slot_injective X.entry h))]
-              exact hregs' v ov hr hne hrd henv' hnr
+              exact hregs' v ov hr hne hkp hnr
           · intro v ov hr hne
             rw [smResolve_append_none] at hr
             split at hr
@@ -489,13 +479,13 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
             · exact hraw' v ov hr hne
   have hstep_silent : ∀ {blk idx : Nat} {b : BeamcCore.Opt.ssa.SsaBlock}
       {aliases : List (Std.U32 × Std.U32)},
-      SmAt X rd env Es blk idx aliases →
+      SmAtP X keep Es blk idx aliases →
       X.f.blocks.val[blk]? = some b →
       idx < b.instrs.val.length →
       (∃ cost, (X.code.blocks X.m)[blockPc X.f X.base blk + idx]? = some (.control (.checkReductions cost))) ∨
       (∃ op args, (X.code.blocks X.m)[blockPc X.f X.base blk + idx]? = some (.prim ⟨op, args, [], none⟩) ∧
         ∀ proc vs exc proc' tr, op.eval X.runtime X.m proc vs ≠ .failed exc proc' tr) →
-      SmAt X rd env Es blk (idx + 1) aliases := by
+      SmAtP X keep Es blk (idx + 1) aliases := by
     intro blk idx b aliases hat hb hlt hform
     obtain ⟨σ, b', hb', -, hmod', hpc', hsafe', hregs', hraw'⟩ := hat
     rw [hb] at hb'; cases hb'
@@ -508,9 +498,9 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         by simp only [State.advance, State.atPc, State.charge]; exact hmod',
         by simp only [State.advance, State.atPc, State.charge]; rw [hpc']; omega,
         safeFrom_of_next hsafe' hstep,
-        fun v ov hr hne hrd henv' hnr => by
+        fun v ov hr hne hkp hnr => by
           simp only [State.advance, State.charge]
-          exact hregs' v ov hr hne hrd henv' hnr, hraw'⟩
+          exact hregs' v ov hr hne hkp hnr, hraw'⟩
     · simp only [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim] at hns
       cases hread : args.mapM (FullSsa.Operand.read σ.frame.regs) with
       | none => simp [hread] at hns
@@ -535,11 +525,11 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
               simp [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim, hread, heval, hbind]
             exact ⟨{ σ with process := proc }.advance.withRegs σ.frame.regs, b, hb, by omega,
               hmod', by simp only [State.withRegs, State.advance, State.atPc, hpc']; omega, safeFrom_of_next hsafe' hstep,
-              fun v ov hr hne hrd henv' hnr => by
+              fun v ov hr hne hkp hnr => by
                 simp only [State.withRegs, State.advance]
-                exact hregs' v ov hr hne hrd henv' hnr, hraw'⟩
+                exact hregs' v ov hr hne hkp hnr, hraw'⟩
   let ps : PrefixSound X.f ev := {
-    At := SmAt X rd env Es
+    At := SmAtP X keep Es
     tupleGet := by
       intro blk idx b dst tuple tidx aliases ov hb hi hat hov
       have hblt : blk < X.f.blocks.val.length := (List.getElem?_eq_some_iff.mp hb).1
@@ -552,7 +542,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       refine ⟨fun val hev => ?_, ?_⟩
       · simp only [ev] at hev
         split_ifs at hev with hcond
-        obtain ⟨hne, hrd, henv'⟩ := hcond
+        obtain ⟨hne, hkp⟩ := hcond
         have hr_eq : smResolve aliases tuple = ov := by
           unfold smResolve
           cases hfind : aliases.reverse.find? (fun p => p.1 == tuple) with
@@ -562,7 +552,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           rf.row b (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hi) (by intro d a x h; cases h)
             tuple (by simp [BeamcProofs.SsaSym.Ext.symOperands, instrOperands])
         have hnr : ¬ RawId X.f ov := fun h => hnr_t ((hraw' tuple ov hr_eq hne).mpr h)
-        have hreg := hregs' tuple ov hr_eq hne hrd henv' hnr
+        have hreg := hregs' tuple ov hr_eq hne hkp hnr
         have hns : FullSsa.step X.runtime X.code σ ≠ .stuck := hsafe' 0 [] σ (.nil _)
         simp only [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim,
           List.mapM_cons, List.mapM_nil, FullSsa.Operand.read, operand, hreg, hev,
@@ -578,9 +568,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           | some _ => exact ⟨es, rfl, (List.getElem?_eq_some_iff.mp hge).1⟩
         | int x | atom x | nil | bool x | floatBits x | matchCtx x | rawStacktrace x | i64 x | f64 x
         | cons _ _ | bitstring x | map x | fn _ _ | record _ _ | pid x | port x | ref x =>
-          rw [show BeamcProofs.Spec.Prim.eval X.runtime X.m σ.process
-              (BeamcProofs.Spec.Prim.tupleGet tidx.val) [_] = .malformed from by
-                change BeamcProofs.Spec.PrimOutcome.malformed = _; rfl] at hns
+          simp only [BeamcProofs.Spec.Prim.eval] at hns
           exact absurd rfl hns
       · exact hstep_prim_one ⟨σ, b, hb, by omega, hmod', hpc', hsafe', hregs', hraw'⟩
           hb hilt hmod' hpc' hsafe' hregs' hraw' hcode
@@ -617,7 +605,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       refine ⟨fun val hev => ?_, ?_⟩
       · simp only [ev] at hev
         split_ifs at hev with hcond
-        obtain ⟨hne, hrd, henv'⟩ := hcond
+        obtain ⟨hne, hkp⟩ := hcond
         have hr_eq : smResolve aliases list = ov := by
           unfold smResolve
           cases hfind : aliases.reverse.find? (fun p => p.1 == list) with
@@ -627,7 +615,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           rf.row b (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hi) (by intro d a x h; cases h)
             list (by simp [BeamcProofs.SsaSym.Ext.symOperands, instrOperands])
         have hnr : ¬ RawId X.f ov := fun h => hnr_l ((hraw' list ov hr_eq hne).mpr h)
-        have hreg := hregs' list ov hr_eq hne hrd henv' hnr
+        have hreg := hregs' list ov hr_eq hne hkp hnr
         have hns : FullSsa.step X.runtime X.code σ ≠ .stuck := hsafe' 0 [] σ (.nil _)
         simp only [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim,
           List.mapM_cons, List.mapM_nil, FullSsa.Operand.read, operand, hreg, hev,
@@ -670,7 +658,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       refine ⟨fun val hev => ?_, ?_⟩
       · simp only [ev] at hev
         split_ifs at hev with hcond
-        obtain ⟨hne, hrd, henv'⟩ := hcond
+        obtain ⟨hne, hkp⟩ := hcond
         have hr_eq : smResolve aliases list = ov := by
           unfold smResolve
           cases hfind : aliases.reverse.find? (fun p => p.1 == list) with
@@ -680,7 +668,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           rf.row b (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hi) (by intro d a x h; cases h)
             list (by simp [BeamcProofs.SsaSym.Ext.symOperands, instrOperands])
         have hnr : ¬ RawId X.f ov := fun h => hnr_l ((hraw' list ov hr_eq hne).mpr h)
-        have hreg := hregs' list ov hr_eq hne hrd henv' hnr
+        have hreg := hregs' list ov hr_eq hne hkp hnr
         have hns : FullSsa.step X.runtime X.code σ ≠ .stuck := hsafe' 0 [] σ (.nil _)
         simp only [FullSsa.step, hmod', hpc', hcode, FullSsa.exec, FullSsa.execPrim,
           List.mapM_cons, List.mapM_nil, FullSsa.Operand.read, operand, hreg, hev,
@@ -867,14 +855,14 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
             refine ⟨σ.advance.withRegs (σ.frame.regs.write (slot X.entry d) (.cons v1 v2)),
               b, hb, by omega, hmod', by simp only [State.withRegs, State.advance, State.atPc, hpc']; omega,
               safeFrom_of_next hsafe' hstep, ?_, ?_⟩
-            · intro v ov hr hne hrd henv' hnr
+            · intro v ov hr hne hkp hnr
               rw [smResolve_append_none] at hr
               split at hr
               · exact absurd hr.symm hne
               · rename_i hvd
                 simp only [State.withRegs, State.advance, RegFile.write]
                 rw [ite_eq_right (fun h => hvd (slot_injective X.entry h).symm)]
-                exact hregs' v ov hr hne hrd henv' hnr
+                exact hregs' v ov hr hne hkp hnr
             · intro v ov hr hne
               rw [smResolve_append_none] at hr
               split at hr
@@ -955,7 +943,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
           by dsimp only [σ_j]; split_ifs <;> (simp [State.atPc, State.charge, State.withRegs]; exact hmod'),
           by simp [σ_j, State.atPc],
           safeFrom_of_next hsafe' hstep, ?_, ?_⟩
-        · intro w ov hr hne hrd henv' hnr
+        · intro w ov hr hne hkp hnr
           subst hal_eq
           have hσ_j_regs : σ_j.frame.regs = regs' := by
             dsimp only [σ_j]; split_ifs <;> simp [State.atPc, State.charge, State.withRegs]
@@ -982,7 +970,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
               obtain ⟨p, hp, h1, -⟩ := hmem_ex hadd_f2 ha'
               rw [h1]; exact hf p (List.mem_reverse.mpr hp)
             rw [smResolve_append_find_none hfa_none] at hr
-            exact hregs' w ov hr hne hrd henv' hnr
+            exact hregs' w ov hr hne hkp hnr
           | some p =>
             obtain ⟨pk, av⟩ := p
             have hpk_w : pk = w := by
@@ -1006,7 +994,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
                   · cases hfs; exact Prod.ext h0.1 h0.2
               exact hfind_ex hrev hf
             rw [smResolve_append_find_some hfa_some] at hr
-            exact hregs' av ov hr hne hrd henv' hnr
+            exact hregs' av ov hr hne hkp hnr
         · intro w ov hr hne
           subst hal_eq
           cases hf : (nb.params.val.zip args.val).reverse.find? (fun p => p.1 == w) with
@@ -1070,6 +1058,43 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
               (by rw [hterm]; exact ⟨rfl, rfl⟩) hnb q av pk haq hpq
             exact hiff.symm.trans (hraw' av ov hr hne)
   }
+  exact ps
+
+/-- Cut-start specialization of `prefixSound_of_rows_pred`. -/
+def prefixSound_of_rows {X : CutCtx World}
+    (rows : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (rf : RawFlow X.f) (rd : alloc.vec.Vec Bool) (env : alloc.vec.Vec Std.U32) (Es : BeamcProofs.SsaSym.Env) :
+    PrefixSound X.f (fun ov =>
+      if ov ≠ ssa_sym.sym.NONE ∧ rd.val[ov.val]? = some true ∧
+         env.val[ov.val]? = some ssa_sym.sym.NONE
+      then Es.val ov.val
+      else none) :=
+  prefixSound_of_rows_pred rows rf
+    (fun ov => rd.val[ov.val]? = some true ∧ env.val[ov.val]? = some ssa_sym.sym.NONE) Es
+
+/-- **General soundness of `src_must_facts`** from `SafeFrom`, `RowsAt`, `RawFlow`, and `StartRun`:
+no new TCB and no new premise at `Top/CutFollowedProg.lean`. -/
+theorem smSound_of_rows {X : CutCtx World} {c : Nat}
+    (rows : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (rf : RawFlow X.f)
+    (mean : ∀ d (hd : d < X.cert.contracts.val.length), ∀ x ∈ (X.cert.contracts.val[d]).mach_locs.val,
+      BeamcProofs.CertCheck.StartWords.SimpleMean x.2)
+    (facts : ∀ d (hd : d < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[d]).facts.val = [])
+    (typed : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named (X.cert.contracts.val[d]).mach_locs.val v →
+        ∃ t, X.f.val_types.val[v]? = some t)
+    (named : ∀ d (hd : d < X.cert.contracts.val.length), ∀ v,
+      BeamcProofs.CertCheck.StartCoh.Named (X.cert.contracts.val[d]).mach_locs.val v →
+        v ≠ ssa_sym.sym.NONE.val) :
+    SmSound X c := by
+  intro σs hmod hpc hsafe ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci hsr hno3 hpre henv hsmust
+  subst hci
+  let ev (ov : Std.U32) : Option FullVal :=
+    if ov ≠ ssa_sym.sym.NONE ∧ rd.val[ov.val]? = some true ∧
+       env.val[ov.val]? = some ssa_sym.sym.NONE
+    then Es.val ov.val
+    else none
+  let ps : PrefixSound X.f ev := prefixSound_of_rows rows rf rd env Es
   -- Handle out-of-range cut block without needing `b0`
   by_cases hcb_in : ∀ hci : ci.val < X.cert.cut.cuts.val.length,
       X.cert.cut.cuts.val[ci.val].2.val < X.f.blocks.val.length
@@ -1089,21 +1114,22 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       rw [BeamcProofs.Ssa.cast_usize i4]
       exact congrArg (fun p => p.2.val) heq4
     unfold certcheck_mach.path_check.src_must_facts at hsmust
-    unfold certcheck_mach.path_check.src_must_facts_loop0 at hsmust
+    unfold certcheck_mach.path_check.src_must_facts_at at hsmust
+    unfold certcheck_mach.path_check.src_must_facts_at_loop0 at hsmust
     have hblk_ge : ¬ (i5 < alloc.vec.Vec.len X.f.blocks) := by
       intro hlt; have : i5.val < X.f.blocks.val.length := hlt; omega
     have hst_eq : stM = st := by
       refine BeamcProofs.Opt.Escape.loop_success
         (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
             alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-          certcheck_mach.path_check.src_must_facts_loop0.body ar4 X.f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+          certcheck_mach.path_check.src_must_facts_at_loop0.body ar4 X.f x.1 x.2.1 x.2.2.1 x.2.2.2.1
             x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
         (fun x => x.1 = st ∧ x.2.1 = i5)
         (fun r => r = st)
         ?_ ?_ (st, i5, 0#usize, alloc.vec.Vec.new _, 0#usize, 0#usize, false) stM
         ⟨rfl, rfl⟩ hsmust
       · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩ ⟨rfl, rfl⟩ step
-        unfold certcheck_mach.path_check.src_must_facts_loop0.body at step
+        unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
         dsimp only at step
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at step
@@ -1115,7 +1141,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         · simp only [ite_true] at step
           cases Result.ok_injective step
       · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r ⟨rfl, rfl⟩ done
-        unfold certcheck_mach.path_check.src_must_facts_loop0.body at done
+        unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at done
         dsimp only at done
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at done
@@ -1143,7 +1169,8 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
     have hpc0 : σs.frame.point.pc = blockPc X.f X.base (cutBlock X ci.val) + 0 := by simpa using hpc
     refine ⟨σs, X.f.blocks.val[cutBlock X ci.val], List.getElem?_eq_getElem hblt0, Nat.zero_le _, hmod, hpc0, hsafe, ?_, fun v ov hr _ => by
       simp [smResolve] at hr; subst hr; rfl⟩
-    intro v ov hr hne hrd henv' hnr
+    intro v ov hr hne hkp hnr
+    obtain ⟨hrd, henv'⟩ := hkp
     simp only [smResolve, List.reverse_nil, List.find?_nil] at hr
     subst hr
     let ps0 : certcheck_mach.path_check.P :=
