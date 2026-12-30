@@ -51,10 +51,15 @@ run() ->
 %% does not, the scope ends for its memory, and not for a bad result.
 results() ->
     L = lists:seq(1, 10_000),
-    All = {ok, [L, L, L, L, L, L, L, L]},
-    Ends = [beamc_scope:run(#{memory => Limit}, fun plugin:repeats/1, 10_000) || Limit <- lists:seq(100_000, 6_100_000, 200_000)],
-    ?IS([], [End || End <- Ends, End =/= All, End =/= {error, memory_exceeded}]),
-    ?IS([true, true], [lists:member(End, Ends) || End <- [All, {error, memory_exceeded}]]).
+    ?IS({true, true}, results({ok, [L, L, L, L, L, L, L, L]}, lists:seq(100_000, 6_100_000, 200_000), false, false)).
+
+%% Whether any limit was enough, and whether any was not.
+results(_, [], Enough, Short) -> {Enough, Short};
+results(All, [Limit | Limits], Enough, Short) ->
+    case beamc_scope:run(#{memory => Limit}, fun plugin:repeats/1, 10_000) of
+        All -> results(All, Limits, true, Short);
+        {error, memory_exceeded} -> results(All, Limits, Enough, true)
+    end.
 
 %% What a scope can not reach.
 cut_off() ->
