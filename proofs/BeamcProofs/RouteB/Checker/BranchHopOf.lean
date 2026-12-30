@@ -598,10 +598,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · obtain ⟨_, hc, -⟩ := rs.1.1
       cases hc.symm.trans (h i hik hij.1).call
   · rcases Nat.lt_or_ge i k with hik | hik
-    · refine R.prop (.inl ⟨i, hik, hu, fun m a b => .inl ?_⟩)
-      rcases hall m a (by omega) with h | ⟨-, h⟩
-      · exact h
-      · omega
+    · exact R.prop (.inl ⟨i, hik, hu, fun m a b => hall m a (by omega)⟩)
     · rcases hu with hu | ⟨c, hc, -⟩
       · exact (h i hik hi).nu hu
       · rw [(h i hik hi).call] at hc

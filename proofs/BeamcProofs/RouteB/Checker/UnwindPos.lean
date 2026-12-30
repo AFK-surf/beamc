@@ -251,21 +251,17 @@ theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k)
   have run := run_code hP hA hL mid hu
   refine ⟨fun _ => ?_, fun m hm hlen => ?_⟩
   · rw [hE]
-    exact E_prop (.inl ⟨i, hi, uj, fun m a b => .inl (mid m a b)⟩)
+    exact E_prop (.inl ⟨i, hi, uj, mid⟩)
   have hin : InLen R.T.len (k + m + 1) := fun n hn => hlen n hn
   rcases Nat.lt_or_eq_of_le (show m + 1 ≤ L - j from hm) with h | h
   · have hp : InProp P R.T.st (k + m + 1) :=
-      .inl ⟨i, by omega, uj, fun m' a b => .inl ((run (m + 1) (by omega) hin).2 m' a b)⟩
+      .inl ⟨i, by omega, uj, (run (m + 1) (by omega) hin).2⟩
     exact ⟨by rw [hRB]; exact .inr (.inr (.inr (.inl hp))), fun _ => by rw [hE]; exact E_prop hp⟩
   · refine ⟨?_, fun h' => by omega⟩
-    obtain ⟨h1, h2⟩ := run m (by omega) (hin.le (by omega))
+    obtain ⟨h1, -⟩ := run m (by omega) (hin.le (by omega))
     have hr := code_last (by omega) h1
     rw [hRB]
-    refine .inr (.inr (.inr (.inl (.inl ⟨i, by omega, uj, fun m' a b => ?_⟩))))
-    rcases Nat.lt_or_ge m' (k + m) with h3 | h3
-    · exact .inl (h2 m' a h3)
-    · obtain rfl : m' = k + m := by omega
-      exact .inr ⟨hr, rfl⟩
+    exact .inr (.inr (.inr (.inr ⟨k + m, rfl, .inr ⟨.Ret, hr, trivial⟩⟩)))
 
 /-- **After a runtime call that raised** (`CutUnwindEntry.unwW_entry_bif`'s landing), whether the code checks it or
 hands the non-value on (CALL-PROP-CHECK): every position from the call on is in the code. -/

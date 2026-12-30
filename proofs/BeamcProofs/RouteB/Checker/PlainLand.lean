@@ -236,9 +236,7 @@ theorem np_dull {st : Nat → MachEv.State World} {i : Nat} (np : ¬ InProp P st
     (hop : opOf P (st i) = some op) (d : Dull op) (nu : ¬ UnwindJump P (st i)) : ¬ InProp P st (i + 1) := by
   rintro (⟨m, hm, hj, ch⟩ | ⟨m, hm, h2, hr, z⟩)
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
-    · exact np (.inl ⟨m, h, hj, fun q h1 h2 => (ch q h1 (by omega)).elim .inl fun h => by
-        have := h.2
-        omega⟩)
+    · exact np (.inl ⟨m, h, hj, fun q h1 h2 => ch q h1 (by omega)⟩)
     · rcases hj with h | ⟨c, hc, -, hs, -⟩
       · exact nu h
       · rcases hs with hs | ⟨y, n, hy, hya⟩

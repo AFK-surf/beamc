@@ -336,19 +336,16 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
   · have np : ¬ InProp P st j := by
       rintro (⟨i0, hi0, hu, hall⟩ | ⟨i0, hi0, hi2, rs0, -⟩)
       · rcases Nat.lt_trichotomy i0 i with h | rfl | h
-        · rcases hall i h (by omega) with ⟨os, hos, -, p⟩ | ⟨h3, -⟩
-          · have hop' : os[(st i).m.pc]? = some op := by
-              have h3 := hop
-              unfold opOf MachEv.Prog.opAt at h3
-              rw [hos] at h3
-              exact h3
-            rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
-            · exact (propOp_notCall p hop').2.2 _ _ rfl
-            · exact (propOp_notCall p hop').1 _ _ rfl
-            · exact (propOp_notCall p hop').1 _ _ rfl
-          · rw [hop] at h3
-            cases h3
-            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+        · obtain ⟨os, hos, -, p⟩ := hall i h (by omega)
+          have hop' : os[(st i).m.pc]? = some op := by
+            have h3 := hop
+            unfold opOf MachEv.Prog.opAt at h3
+            rw [hos] at h3
+            exact h3
+          rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
+          · exact (propOp_notCall p hop').2.2 _ _ rfl
+          · exact (propOp_notCall p hop').1 _ _ rfl
+          · exact (propOp_notCall p hop').1 _ _ rfl
         · rcases hu with (⟨_, h3, -⟩ | ⟨_, _, _, h3, -⟩) | ⟨_, hc, ne, -⟩
           · rw [hop] at h3
             cases h3

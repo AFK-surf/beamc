@@ -144,15 +144,13 @@ theorem not_bifRaised {P : WProg World} {st : Nat → MachEv.State World} {i : N
   rw [e] at hv
   exact FullRepr.not_theNonValue hv
 
-/-- **Position `j` is in propagation code the run entered by an unwinding jump** or by a builtin's call that raised,
-or just after its `Ret`: from the landing on, every step is a propagation op, the last one possibly the `Ret`; or it
-is at the check after a packed resolver whose builtin raised (it returned `0`; the check's `CmpRI` is no producer
-call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
+/-- **Position `j` is in propagation code the run entered by an unwinding jump** or by a builtin's call that raised:
+from the landing on, every step is a propagation op; or it is at the check after a packed resolver whose builtin raised
+(it returned `0`; the check's `CmpRI` is no producer call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
 def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
-    (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
+    ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
-    (opOf P (st m) = some .Ret ∧ m + 1 = j)) ∨
   ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 
 /-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the

@@ -325,19 +325,17 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
   · rintro (⟨i0, h1, hu, hall⟩ | ⟨i0, h1, h2, at_, -⟩)
     · have h1 : i0 < i + 1 := h1
       rcases Nat.lt_or_ge i0 i with h | h
-      · rcases hall i h (Nat.lt_succ_self i) with ⟨os, ho, -, p⟩ | ⟨h3, -⟩
-        · have hopi' : os[(R.T.st i).m.pc]? = some cl.op := by
-            have h3 := hopi
-            unfold opOf MachEv.Prog.opAt at h3
-            rw [ho] at h3
-            exact h3
-          obtain ⟨n1, n2, n3⟩ := propOp_notCall p hopi'
-          rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩
-          · exact n1 _ _ e
-          · exact n2 _ e
-          · exact n3 _ _ e
-        · rw [hopi] at h3
-          rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h3; cases h3)
+      · obtain ⟨os, ho, -, p⟩ := hall i h (Nat.lt_succ_self i)
+        have hopi' : os[(R.T.st i).m.pc]? = some cl.op := by
+          have h3 := hopi
+          unfold opOf MachEv.Prog.opAt at h3
+          rw [ho] at h3
+          exact h3
+        obtain ⟨n1, n2, n3⟩ := propOp_notCall p hopi'
+        rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩
+        · exact n1 _ _ e
+        · exact n2 _ e
+        · exact n3 _ _ e
       · obtain rfl : i0 = i := by omega
         rcases hu with (⟨l, h3, -⟩ | ⟨l, _, _, h3, -⟩) | h3
         · rw [hopi] at h3
