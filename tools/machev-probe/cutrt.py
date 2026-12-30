@@ -158,8 +158,8 @@ SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2"),
             "cutlate": ("erlang:length/1",)}
-# such builtins that no cutrt program calls yet, and why (cutrt.md): no admitted instruction makes a map
-NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1"}
+# such builtins that no cutrt program calls yet, and why (cutrt.md): no admitted instruction makes a map, and no admitted builtin a wide tuple
+NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2"}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"
 

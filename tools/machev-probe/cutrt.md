@@ -108,7 +108,7 @@ roots across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. In
 process was switched out and its heap collected. How often a call is switched out is this run's; that each builtin is, at least
 once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Two things are **not measured
 on a certified image**:
-- **`maps:merge/2`**, **`maps:keys/1`** and **`maps:from_list/1`**, which `ADMITTED` marks so too. `maps:merge/2` and `maps:keys/1` need a map (no admitted instruction makes one, and a literal's address is refused, below); `maps:from_list/1` is not yet in `cutyield.erl`. They are measured on the production build's image only (`sfrows`, `run.sh`).
+- **`maps:merge/2`**, **`maps:keys/1`**, **`maps:from_list/1`**, **`setelement/3`**, **`insert_element/3`** and **`delete_element/2`**, which `ADMITTED` marks so too. `maps:merge/2` and `maps:keys/1` need a map (no admitted instruction makes one, and a literal's address is refused, below); `maps:from_list/1` is not yet in `cutyield.erl`; the last three yield only on a tuple of more than 256 elements, and no admitted builtin makes one of a list. They are measured on the production build's image only (`sfrows`, `run.sh`).
 - **A signal that ends the process** while it is switched out in the call: no process here is sent one. `sfrows` has one, as above.
 
 **One that raises after the process was switched out in it.** `cutlate` calls `length/1` on 8,192 elements five times, then on

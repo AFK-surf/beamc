@@ -61,7 +61,7 @@ by_name(F, Args) -> apply(erlang, F, Args).
 %% The first, a middle and the last place, on both sides of the width above which it takes turns.
 sizes(Name, Call) ->
     [begin
-         List = lists:seq(1, Size),
+         List = up_to(Size, []),
          Tuple = list_to_tuple(List),
          [check(Name, Call, What, I, Tuple, List) || What <- [set, insert, delete], I <- [1, Size div 2, Size]],
          check(Name, Call, insert, Size + 1, Tuple, List)
@@ -85,14 +85,17 @@ check(Name, Call, What, I, Tuple, List) ->
             end
     end.
 
+up_to(0, List) -> List;
+up_to(N, List) -> up_to(N - 1, [N | List]).
+
 split(0, After, Before) -> {Before, After};
 split(N, [E | After], Before) -> split(N - 1, After, [E | Before]).
 
 %% Whether others ran during a call that begins with a turn of its own: with one scheduler they only
 %% do if it gives that up.
 turns(Call) ->
-    Small = list_to_tuple(lists:seq(1, 200)),
-    Wide = list_to_tuple(lists:seq(1, 1000000)),
+    Small = list_to_tuple(up_to(200, [])),
+    Wide = list_to_tuple(up_to(1000000, [])),
     [case Call(What, 1, Small) of
          none -> none;
          _ -> {during(Call, What, Small), during(Call, What, Wide)}
@@ -105,6 +108,6 @@ during(Call, What, Tuple) ->
     ticks() - Before > 1.
 
 catch_badarg(Call) ->
-    Wide = list_to_tuple(lists:seq(1, 300)),
+    Wide = list_to_tuple(up_to(300, [])),
     [try Call(What, I, Wide) of none -> none; T -> tuple_size(T) catch error:badarg -> badarg end
      || What <- [set, insert, delete], I <- [0, 301, 302]].
