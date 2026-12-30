@@ -178,9 +178,10 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         }
         "ets:select/3" | "ets:select_reverse/3" | "ets:match/3" | "ets:match_object/3" => {
             let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            let insert = builtin("ets:insert/2");
             for i in 0..1000 {
                 let row = h.tuple(&[small(i)]);
-                named(h, "ets:insert/2", &[table, row]);
+                let _ = call(h, insert, &[table, row]);
             }
             let row = h.tuple(&["$1"].map(atom));
             let body = h.list(&["$1"].map(atom));
