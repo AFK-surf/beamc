@@ -738,7 +738,8 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
             r.transfer(&tab, to);
             drop(r);
             let note = data.map(|data| {
-                let id = tab_id_term(&tab, &mut Heap::new()).0;
+                let mut h = Heap::new(); // has `id` until it is copied
+                let id = tab_id_term(&tab, &mut h).0;
                 OwnedTerm::from_tuple_elems(&[heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()])
             });
             return Some(ExitTable::Transfer(to, note));
