@@ -75,11 +75,11 @@ impl Context {
         }
     }
 
-    /// OTP 29 stores 4 state words, 2 length words and a 64-byte buffer in a binary.
-    /// The host representation is little-endian on all three beamc targets.
     /// Bytes of [`Context::encode`].
     pub const SIZE: usize = 96;
 
+    /// OTP 29 stores 4 state words, 2 length words and a 64-byte buffer in a binary.
+    /// The host representation is little-endian on all three beamc targets.
     pub fn encode(&self) -> [u8; Self::SIZE] {
         let mut bytes = [0; Self::SIZE];
         for (field, word) in bytes[..16]
