@@ -1530,6 +1530,21 @@ fn what_is_made_of_many_options_is_made_at_the_end() {
         let there = tables();
         assert!(in_turns(h, "ets:new/2", &args, 1000).0.is_err());
         assert!(tables() == there && crate::ets::whereis(args[0].0).is_none());
+        // `auto` is a value of one option alone, at the end of many as of few.
+        for (option, taken) in [("read_concurrency", false), ("decentralized_counters", false), ("write_concurrency", true)] {
+            let option = h.tuple(&[atom(option), atom("auto")]);
+            let few = h.list(&[option]);
+            let few = named(h, "ets:new/2", &[atom("ok"), few]);
+            let (_, args) = table(h, "ok", &[option]);
+            let there = tables();
+            let (many, turns) = in_turns(h, "ets:new/2", &args, 1000);
+            assert!(turns > 2 && few.is_some() == taken && many.is_ok() == taken, "{turns} turns");
+            assert_eq!(tables(), there + usize::from(taken));
+            for made in few.into_iter().chain(many) {
+                assert_eq!(named(h, "ets:info/2", &[made, atom("write_concurrency")]), Some(atom("auto")));
+                named(h, "ets:delete/1", &[made]).expect("is deleted");
+            }
+        }
         // The last of two heirs, whose data is the caller's until then.
         let me = h.pid();
         let data = h.list(&[Eterm::small(1), Eterm::small(2)]);

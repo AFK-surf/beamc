@@ -261,7 +261,6 @@ impl NewTable {
                 let flag = |v: Term| match heap::atom_text(v) {
                     Some("true") => Ok(true),
                     Some("false") => Ok(false),
-                    Some("auto") => Ok(true),
                     _ => Err(BadArg),
                 };
                 match heap::atom_text(*k) {
@@ -2915,6 +2914,20 @@ mod tests {
             assert_eq!(answer, if taken { Ok(()) } else { Err(BadArg) });
             let expected = if taken { WriteConcurrency::FixedLocks(locks) } else { WriteConcurrency::Off };
             assert_eq!(table.opts().write_concurrency, expected);
+        }
+        // Of the three, `auto` is a value of write_concurrency alone.
+        for (option, value, taken) in [
+            ("read_concurrency", "true", true),
+            ("read_concurrency", "false", true),
+            ("read_concurrency", "auto", false),
+            ("decentralized_counters", "true", true),
+            ("decentralized_counters", "false", true),
+            ("decentralized_counters", "auto", false),
+            ("write_concurrency", "auto", true),
+        ] {
+            let option = Eterm(h.tuple(&[crate::atom::atom(option).0, crate::atom::atom(value).0]));
+            let answer = NewTable::default().option(option);
+            assert_eq!(answer, if taken { Ok(()) } else { Err(BadArg) }, "{option:?}");
         }
         Ok(())
     }
