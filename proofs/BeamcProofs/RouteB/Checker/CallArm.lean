@@ -265,7 +265,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend' safe'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
-  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep (by simp [callCont])
+  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep (fun h => by simp [callCont] at h)
     show _ :: σ1.stack = _ :: σs.stack
     rw [pk.stack]
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
