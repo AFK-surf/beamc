@@ -2118,7 +2118,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
             // unknown target (`undef`): refused.
             if !admitted_builtin(atoms, m, f, n) {
-                return Err(ERR_PACKED_MFA_NONTAIL);
+                return packed_export_call(p, mf, ar, pos, s, atoms, m, f, n);
             }
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
@@ -2298,6 +2298,64 @@ fn apply_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s
     let e = push_end(p, SegEnd::Return { vals: one(v) })?;
     link(p, first, x, e);
     Ok(Op::Done)
+}
+
+/// A non-tail packed-MFA call whose target is not an admitted builtin: emitted as a `B_CALL_APPLY`
+/// barrier with constant encoded `[m, f]` lead words and the `n` X-register arguments, reusing
+/// `apply_call`'s `same_safepoint` invariant (`CallInd` adds no step). An atom outside `atoms` or
+/// `erlang:apply/2,3` is still refused (`ERR_PACKED_MFA_NONTAIL`, matching `MachEv.resolveMfaPre`
+/// and `xWritesX0`).
+fn is_erlang_apply(module: &str, function: &str, n: u32) -> bool {
+    (n == 2 || n == 3)
+        && crate::beam::keys::cmp_bytes(module.as_bytes(), b"erlang") == 0
+        && crate::beam::keys::cmp_bytes(function.as_bytes(), b"apply") == 0
+}
+
+fn packed_export_call(
+    p: &mut Prod,
+    mf: &PhysMachFunction,
+    ar: &mut Arena,
+    pos: usize,
+    s: i64,
+    atoms: &[String],
+    m: u32,
+    f: u32,
+    n: u32,
+) -> Result<Op, u16> {
+    if (m as usize) >= atoms.len() || (f as usize) >= atoms.len() {
+        return Err(ERR_PACKED_MFA_NONTAIL);
+    }
+    if is_erlang_apply(&atoms[m as usize], &atoms[f as usize], n) {
+        return Err(ERR_PACKED_MFA_NONTAIL);
+    }
+    // `MachEv.resolveMfa` takes the builtin branch for `F0Builtin ∨ F0ArgBuiltin`, so a non-tail
+    // `B_CALL_APPLY` export call must also exclude argument-row builtins.
+    if crate::mach_verify::linear::table::arg_row_from(
+        &atoms[m as usize],
+        &atoms[f as usize],
+        n as usize,
+        0,
+    )
+    .is_some()
+    {
+        return Err(ERR_PACKED_MFA_NONTAIL);
+    }
+    if !same_safepoint(mf, call_safepoint(mf, pos), call_safepoint(mf, pos + 3)) {
+        return Err(ERR_APPLY_ROOTS);
+    }
+    let mut args: Vec<u32> = Vec::new();
+    args.push(ar.imm(crate::abi::encode_atom(m)));
+    args.push(ar.imm(crate::abi::encode_atom(f)));
+    let xs = xreg_words(ar, n)?;
+    let mut i = 0;
+    while i < xs.len() {
+        args.push(xs[i]);
+        i += 1;
+    }
+    let r0 = p.ri.rets[0] as u32;
+    let ws = call_clobbers(p, ar, &[r0]);
+    let roots = call_roots(p, mf, ar, pos, s);
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_APPLY, imm: Vec::new(), args, roots }, ws))
 }
 
 /// `CallRt ApplyMfa` or `CallRt ApplyFun` at `pos` with the resolver's call shape (`resolver_call_at`):
@@ -4863,12 +4921,40 @@ mod tests {
         assert!(matches!(ar.get(next[0].val), Node::Sub(_, k) if k == nv));
     }
 
-    /// An export (`m:f/2`) or an atom outside the table: refused (its callee runs at the
-    /// `CallInd`, which the folded barrier does not describe).
+    /// An export (`m:f/2`) emits a `B_CALL_APPLY` barrier with constant encoded `[m, f]` lead
+    /// words when both safepoints match; a mismatched safepoint is refused with `ERR_APPLY_ROOTS`;
+    /// an atom outside the table is still refused with `ERR_PACKED_MFA_NONTAIL`.
     #[test]
-    fn packed_call_to_an_export_is_refused() {
-        assert!(matches!(run_atoms(&dyn_fn(packed_call(2, 3, 2))), Err(ERR_PACKED_MFA_NONTAIL)));
+    fn packed_call_to_an_export_is_call_apply() {
+        let mut ar = Arena::new();
+        let mut exp_fn = dyn_fn(packed_call(2, 3, 2));
+        exp_fn.safepoints.push(MachSafepoint { line: 0, roots: Vec::new() });
+        let out = produce(&mut ar, &exp_fn, Target::LinuxX86_64, 1, &[(1, 1)], &mfa_atoms()).unwrap();
+        let seg = &out.segs[0];
+        assert_eq!(barrier_ops(seg), alloc::vec![B_CALL_APPLY]);
+        let b = seg.steps.iter().find(|st| matches!(st.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { imm, args, .. } = &b.kind {
+            assert!(imm.is_empty());
+            assert_eq!(args.len(), 4);
+            assert_eq!(ar.imm_of(args[0]), Some(crate::abi::encode_atom(2)));
+            assert_eq!(ar.imm_of(args[1]), Some(crate::abi::encode_atom(3)));
+        }
         assert!(matches!(run_atoms(&dyn_fn(packed_call(9, 1, 1))), Err(ERR_PACKED_MFA_NONTAIL)));
+        let apply_atoms = alloc::vec![String::from("erlang"), String::from("apply")];
+        let mut app2 = dyn_fn(packed_call(0, 1, 2));
+        app2.safepoints.push(MachSafepoint { line: 0, roots: Vec::new() });
+        assert!(matches!(
+            produce(&mut Arena::new(), &app2, Target::LinuxX86_64, 1, &[(1, 1)], &apply_atoms),
+            Err(ERR_PACKED_MFA_NONTAIL)
+        ));
+        let mut diff_sp = exp_fn;
+        diff_sp.safepoints.push(MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: -8 }] });
+        for op in &mut diff_sp.ops {
+            if let MachOp::CallInd { safepoint, .. } = op {
+                *safepoint = 1;
+            }
+        }
+        assert!(matches!(run_atoms(&diff_sp), Err(ERR_APPLY_ROOTS)));
     }
 
     /// `MakeFun` (T14 `Fresh`): the user-arity immediate (`args[2]`) must be the callee's

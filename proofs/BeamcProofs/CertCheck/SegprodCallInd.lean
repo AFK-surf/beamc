@@ -165,6 +165,13 @@ theorem rt_row_call_kr {T : Prop} {pos0 : Usize} {p : mach_verify.segprod.Prod}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Kr T pos0 p x.2.1 := by
   rw [rt_row_call_p hx]; exact Kr.refl _
 
+theorem packed_export_call_kr {T : Prop} {pos0 : Usize} {p : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA} {pos : Usize} {s : I64}
+    {atoms : Slice String} {m f n : U32}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok x) : Kr T pos0 p x.2.1 := by
+  rw [(packed_export_call_res hx).1]; exact Kr.refl _
+
 theorem excb_kr {T : Prop} {pos : Usize} {p p' : mach_verify.segprod.Prod} {exc : Bool} {val : U32}
     (h : (if exc = true then do
         let v ← alloc.vec.Vec.push p.exc_branches val
@@ -511,6 +518,9 @@ theorem one_op_kr_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   unfold mach_verify.segprod.one_op at h
   simp only at h
   kr_auto
+  have e := ok_snd h
+  subst e
+  exact Kr.trans (Kr.resolvedPos _ _ (by assumption)) (packed_export_call_kr hx)
 
 set_option maxHeartbeats 3000000 in
 theorem one_op_kr_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

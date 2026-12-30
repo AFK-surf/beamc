@@ -103,7 +103,8 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
 theorem step_func_bar {func k : U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k) pos sp start on_path first prev sub =
       ok (.Ok (.Step (.Barrier b imm args roots) ws), p', ar', sp', on', first', prev', sub')) :
-    b = mach_verify.segprod.B_CALL_DIRECT ∨ b = mach_verify.segprod.B_CALL_BIF := by
+    b = mach_verify.segprod.B_CALL_DIRECT ∨ b = mach_verify.segprod.B_CALL_BIF ∨
+      b = mach_verify.segprod.B_CALL_APPLY := by
   by_cases hd : func.val < 4294967040
   · obtain ⟨-, -, _, _, -, _, _, -, _, -, _, _, _, _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_callFunc hd h
     exact .inl (bar_op_eq ho)
@@ -112,11 +113,13 @@ theorem step_func_bar {func k : U32}
   · obtain ⟨-, -, hc⟩ := BeamcProofs.RouteB.E2.one_op_callBifDirect hb h
     obtain ⟨_a1, _k, -, -, _m, _f, _n, -, -, _args, _ar1, -, -, _ws, _ar2, _roots, _imm, -, -, -,
       ho⟩ := BeamcProofs.RouteB.E2.call_bif_direct_ok hc
-    exact bar_op_eq ho
+    exact .inl (bar_op_eq ho)
   by_cases hm : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hb', -⟩ :=
-      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hm h
-    exact hb'
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hm h
+    rcases hbr with ⟨hb', -⟩ | ⟨hb', -⟩
+    · exact .inl hb'
+    · exact .inr hb'
   exfalso
   unfold mach_verify.segprod.one_op at h
   dsimp only at h
@@ -270,9 +273,10 @@ theorem arith_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     subst h1
     rw [hr] at e
     rcases ops with ⟨f, n, h⟩ | ⟨s, n, h⟩ <;> rw [h] at e
-    · rcases step_func_bar e with rfl | rfl
+    · rcases step_func_bar e with rfl | rfl | rfl
       · exact (direct_notArith hb).elim
       · exact (bif_notArith hb).elim
+      · exact (callApply_notArith hb).elim
     · exact ⟨c, s, n, hc, h, step_rt_arith e hb, ws, hr, same⟩
   | @inCall lo b' hb' same pre =>
     have s := same.1
@@ -312,9 +316,13 @@ theorem arith_from_any (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymS
     subst h1
     rw [hr] at e
     rcases ops with ⟨f, n, h⟩ | ⟨s, n, h⟩ <;> rw [h] at e
-    · rcases step_func_bar e with rfl | rfl
+    · rcases step_func_bar e with rfl | rfl | rfl
       · exact (direct_notAnyArith hb).elim
       · exact (bif_notAnyArith hb).elim
+      · exact absurd hb (by
+          unfold BeamcProofs.CertCheck.ArithStep.IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith
+            mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+          decide)
     · exact ⟨c, s, n, hc, h, step_rt_arith_any e hb, ws, hr, same⟩
   | @inCall lo b' hb' same pre =>
     have s := same.1

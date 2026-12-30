@@ -605,19 +605,30 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, hkey, hpb,
-    -⟩ :=
-    BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
-  obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, hbr⟩ :=
+    BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h (fun e => by rw [e] at c1; omega)
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
-  refine ⟨by omega, fun i hi => ?_⟩
-  rw [eb]
-  by_cases hin : i = ps.next_pair.val
-  · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
-      by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
-  · exact hp.2 i (by omega)
+  rcases hbr with ⟨-, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, -⟩ |
+    ⟨dst, m, fn, bargs, exc, b2, -, -, -, -, hcall⟩
+  · obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+    refine ⟨by omega, fun i hi => ?_⟩
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
+        by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
+    · exact hp.2 i (by omega)
+  · obtain ⟨ts, ss, bar, hq, hb, hts, -, hop, -⟩ :=
+      BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
+    refine ⟨by omega, fun i hi => ?_⟩
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      refine ⟨(ts, ss), bar, hq, by rw [← e0]; exact hb, hts, ?_, ?_⟩ <;>
+        (rw [hop]; simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_TAIL_APPLY,
+          certcheck_mach.path_check.B_TAIL_FUN])
+    · exact hp.2 i (by omega)
 
 /-- **A row that leaves its block along an edge** keeps the counter, and `Paired`: a fallible row's edge consumes no
 pair, a raised call's its own. -/

@@ -1434,6 +1434,86 @@ theorem one_op_lk_DivRem {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   lk_auto
 
 
+set_option maxHeartbeats 1000000 in
+/-- **`packed_export_call`** leaves the producer unchanged and emits only a `Barrier` step (`Bare`). -/
+theorem packed_export_call_res {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) :
+    p' = p ∧ ∀ k ws, r = .Ok (.Step k ws) → Bare k := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hm : i ≥ atoms.len
+  · rw [if_pos hm] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun _ _ hk => by rw [← e.1] at hk; cases hk⟩
+  rw [if_neg hm] at h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hf : i2 ≥ atoms.len
+  · rw [if_pos hf] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun _ _ hk => by rw [← e.1] at hk; cases hk⟩
+  rw [if_neg hf] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ba, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases ha : ba = true
+  · rw [if_pos ha] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun _ _ hk => by rw [← e.1] at hk; cases hk⟩
+  rw [if_neg ha] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun _ _ hk => by rw [← e.1] at hk; cases hk⟩
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  swap
+  · rw [if_neg hb] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun _ _ hk => by rw [← e.1] at hk; cases hk⟩
+  rw [if_pos hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue val =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact ⟨e.2.1.symm, fun k ws hk => by rw [← e.1] at hk; cases hk; trivial⟩
+  | Break res =>
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    refine ⟨e.2.1.symm, fun k ws hk => ?_⟩
+    rw [← e.1] at hk
+    exact absurd hk (from_residual_ne hr1 _)
+
 set_option maxHeartbeats 3000000 in
 theorem one_op_lk_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -1446,6 +1526,13 @@ theorem one_op_lk_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   unfold mach_verify.segprod.one_op at h
   simp only at h
   lk_auto
+  cases Result.ok_injective h
+  obtain ⟨hp, hb⟩ := packed_export_call_res hx
+  rw [hp]
+  exact ⟨⟨le_refl _, fun j b0 _ h => ⟨b0, h, rfl, .inl rfl⟩,
+    fun j b hj h => by have := (List.getElem?_eq_some_iff.mp h).1; dsimp only at this; omega,
+    ⟨fun _ => rfl, .inl⟩, id⟩, Or.inl rfl, ⟨[], by simp, by simp⟩,
+    fun _ _ hk => by simp [hk], hb⟩
 
 
 set_option maxHeartbeats 3000000 in

@@ -610,6 +610,12 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3p,
     rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, -, hbA, dst1⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+      (fun b2 hb2 hop => by
+        rw [hbz] at hb2
+        cases hb2
+        rw [hopE] at hop
+        unfold certcheck_mach.path_check.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT at hop
+        cases hop)
   rw [hbu, hsb] at hbk
   cases hbk
   have hres1 : rr = res := by

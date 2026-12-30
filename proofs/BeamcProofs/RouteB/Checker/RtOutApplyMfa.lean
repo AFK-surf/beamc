@@ -127,17 +127,44 @@ structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option
   rowsFun : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
     ∀ n, cl.op = .CallRt .ApplyFun n → ¬ TailRes (P.W g) cl →
       P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)
+  codePacked : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
+    ∀ f n, cl.op = .CallFunc f n → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+    ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+    op = mach_verify.segprod.B_CALL_APPLY →
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
+      PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
+      ∃ r imm', ops[cl.pos.val + 1]? = some (.CmpRI r imm') ∧ imm'.bv.signExtend 64 = 0
+  rowsPacked : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
+    ∀ f n, cl.op = .CallFunc f n → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
+    ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+    op = mach_verify.segprod.B_CALL_APPLY →
+      P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)
+
+/-- A call site where a non-tail packed MFA resolver emitted a `B_CALL_APPLY` export barrier. -/
+def PackedExportAt (P : WProg World) (g pc : Nat) : Prop :=
+  g < P.nfun ∧ ∃ ci j, ∃ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms),
+    ∃ f n op imm xs roots ws,
+      (P.W g).C ci j = some cl ∧ cl.pos.val = pc ∧ cl.op = .CallFunc f n ∧
+      mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧
+      cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) ∧
+      op = mach_verify.segprod.B_CALL_APPLY
 
 /-- `ApplyLink`, where the program has a dynamic apply (`StepsOwed.steps_owed`'s premise). -/
 def ApplyOk (P : WProg World) (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop :=
-  ∀ g pc n, P.prog.opAt g pc = some (.CallRt .ApplyMfa n) ∨ P.prog.opAt g pc = some (.CallRt .ApplyFun n) →
+  ∀ g pc n, P.prog.opAt g pc = some (.CallRt .ApplyMfa n) ∨ P.prog.opAt g pc = some (.CallRt .ApplyFun n) ∨
+      PackedExportAt P g pc →
     ApplyLink P exportOf
 
 /-- A program that has none asks nothing of its image. -/
 theorem applyOk_of_none {P : WProg World} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (no : ∀ g pc n, P.prog.opAt g pc ≠ some (.CallRt .ApplyMfa n) ∧
-      P.prog.opAt g pc ≠ some (.CallRt .ApplyFun n)) : ApplyOk P exportOf :=
-  fun g pc n h => h.elim (absurd · (no g pc n).1) (absurd · (no g pc n).2)
+      P.prog.opAt g pc ≠ some (.CallRt .ApplyFun n))
+    (noP : ∀ g pc, ¬ PackedExportAt P g pc) : ApplyOk P exportOf := by
+  intro g pc n h
+  rcases h with h | h | h
+  · exact absurd h (no g pc n).1
+  · exact absurd h (no g pc n).2
+  · exact absurd h (noP g pc)
 
 /-- The program and the source unwrap a call to the same one. -/
 theorem ApplyLink.unwraps {P : WProg World} {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (AL : ApplyLink P exportOf)
@@ -357,7 +384,10 @@ def ApplySrc (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W
     (vm vf : FullVal) (vs : List FullVal) : Prop :=
   (TailRes (P.W g) cl ∧ ∃ b sb m fn us, ApplyRow (P.X g) σ1 b sb m fn us vm vf vs) ∨
     ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
-      ∃ b j sb dst m fn us, CallApplyRow (P.X g) σ1 b j sb dst m fn us vm vf vs)
+      ∃ b j sb dst m fn us, CallApplyRow (P.X g) σ1 b j sb dst m fn us vm vf vs) ∨
+    ((∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
+      ∃ b j sb dst m fn bargs, vm = .atom m.val ∧ vf = .atom fn.val ∧
+        BeamcProofs.CertCheck.BifVals.CallBifApplyRow (P.X g) σ1 b j sb dst m fn bargs vs)
 
 /-- **Both sides at a dynamic apply's call** (SAME-REQUEST), `RtOutResolver.resolver_pair` with the module and the
 function terms: the source is at its `TailCallApply` or its `CallApply`, its operands the call's words. -/
@@ -425,13 +455,14 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       ArgsRepr (heapView (P.X g).arch (P.X g).prog σt) ((List.range args.val.length).map (applyWord P.arch mabi σt))
         (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, resTy, reads⟩ | ⟨e, -⟩ |
-      ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩ | ⟨e, -⟩
+      ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩ | ⟨e, -⟩ |
+      ⟨e, -, b, n, sb, dst, m, fn, bargs, vs, hlen_b, cRow, resTy, repr, rm0, rf0⟩
     · rcases which with ⟨e, -⟩ | ⟨e, ws, hr⟩
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨dst, m, fn, us, vm, vf, vs, cRow, rfl, -, mem, ty, rd⟩ :=
           r.callApply (hbop.symm.trans (hopE.trans (e.trans callApply_code))) F.edge.wf md
             (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
-        exact ⟨vm, vf, vs, .inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, us, cRow⟩,
+        exact ⟨vm, vf, vs, .inr (.inl ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, us, cRow⟩),
           resTy (fun d hd => by
             obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
             exact cRow.ty)
@@ -449,6 +480,23 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         first
         | exact absurd e (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
         | exact absurd e (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
+    · rcases which with ⟨e', -⟩ | ⟨-, ws, hr⟩
+      · refine absurd (e'.symm.trans (hopE.symm.trans e)) ?_
+        unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_CALL_APPLY
+        decide
+      · refine ⟨.atom m.val, .atom fn.val, vs,
+          .inr (.inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩),
+          resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_⟩
+        rw [hlen_b]
+        have hrange : (List.range (bargs.val.length + 2)).map (applyWord P.arch mabi σt) =
+            applyWord P.arch mabi σt 0 :: applyWord P.arch mabi σt 1 ::
+              (List.range bargs.val.length).map (fun j => applyWord P.arch mabi σt (2 + j)) := by
+          rw [List.range_succ_eq_map, List.map_cons, List.map_map,
+              List.range_succ_eq_map, List.map_cons, List.map_map]
+          simp only [Function.comp_def, Nat.zero_add, Nat.reduceAdd, List.map_map]
+          congr 2; apply List.map_congr_left; intro j _; congr 1; omega
+        rw [hrange]
+        exact .cons rm0 (.cons rf0 repr)
   rw [hlen, eA, eP] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
@@ -755,8 +803,10 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   -- both sides at the call
   obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨b, sb, m, fn, xs, aRow⟩ : ∃ b sb m fn us, ApplyRow (P.X g) σ1 b sb m fn us vm vf vs := by
-    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩
+    rcases X.src with ⟨-, h⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩ | ⟨⟨_, _, _, _, _, h⟩, -⟩
     · exact h
+    · rw [hT.1] at h
+      cases h
     · rw [hT.1] at h
       cases h
   have hereS := X.here

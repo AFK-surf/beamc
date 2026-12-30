@@ -1089,6 +1089,15 @@ theorem one_op_grows_DivRem {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   simp only at h
   grows_auto4
 
+set_option maxHeartbeats 1000000 in
+/-- **`packed_export_call`** grows the arena. -/
+theorem packed_export_call_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.packed_export_call at h
+  grows_auto4
+
 set_option maxHeartbeats 3000000 in
 theorem one_op_grows_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -1100,6 +1109,8 @@ theorem one_op_grows_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.
   unfold mach_verify.segprod.one_op at h
   simp only at h
   grows_auto4
+  cases Result.ok_injective h
+  exact packed_export_call_grows hx
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_Yield {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

@@ -222,6 +222,15 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
     rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+      (fun b2 hb2 hop => by
+        have hbz' : psz.bars.val[psz.next_bar.val]? = some b2 := hb2
+        rw [hbz] at hbz'
+        cases hbz'
+        dsimp only at hop
+        rw [hop] at ia
+        unfold IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+          mach_verify.segprod.B_MUL certcheck_mach.path_check.B_CALL_APPLY at ia
+        simp at ia)
   rw [hbu, hsb] at hbk
   cases hbk
   have hop := hopOf hpb

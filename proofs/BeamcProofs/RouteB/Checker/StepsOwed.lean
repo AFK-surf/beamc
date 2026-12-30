@@ -474,7 +474,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               have AL0 := AL g cl.pos.val n (.inl hopP)
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
                 ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
-                  AL0.codeFun, AL0.rowsFun⟩
+                  AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
               exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
@@ -485,10 +485,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
                 simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                 exact e ▸ cl.atOp
-              have AL0 := AL g cl.pos.val n (.inr hopP)
+              have AL0 := AL g cl.pos.val n (.inr (.inl hopP))
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
                 ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
-                  AL0.codeFun, AL0.rowsFun⟩
+                  AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
               exact RtOutApplyFun.out_applyFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
@@ -497,9 +497,34 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
               stack hs.2.1 hs.2.2 A he ra run stop pk e h
-          · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-              (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
-              stack hs.2.1 hs.2.2 A he ra run stop pk e h }
+          · by_cases hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+                op = mach_verify.segprod.B_CALL_BIF
+            · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
+                stack hs.2.1 hs.2.2 A he ra run stop pk e h hbif
+            · have ⟨op, imm, xs, roots, ws, hr, hne⟩ :
+                  ∃ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) ∧
+                    op ≠ mach_verify.segprod.B_CALL_BIF := by
+                by_contra hnone
+                exact hbif fun op imm xs roots ws hr => Classical.byContradiction fun hne =>
+                  hnone ⟨op, imm, xs, roots, ws, hr, hne⟩
+              have hexp : op = mach_verify.segprod.B_CALL_APPLY := by
+                have eop := cl.eq
+                rw [hr, e] at eop
+                obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+                  BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export h eop
+                rcases hbr with ⟨hb, -⟩ | ⟨ha, -⟩
+                · exact absurd hb hne
+                · exact ha
+              have AL0 := AL g cl.pos.val n (.inr (.inr ⟨hg, ci, _, cl, _, n, op, imm, xs, roots, ws,
+                A.call, rfl, e, h, hr, hexp⟩))
+              have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
+                  AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
+              exact RtOutApplyEnter.out_packedExport R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
+                arm stack A he ra run stop pk e h hr hexp er1 hs.2.1 hs.2.2
+                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm

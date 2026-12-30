@@ -136,11 +136,165 @@ local macro "arm_tail" : tactic => `(tactic| (
   · try dsimp only at h
     res_close))
 
+/-- **`packed_export_call`** returns either an error or a `B_CALL_APPLY` barrier with empty `imm`,
+leaving `p` unchanged and clobbering only `rets[0]`. -/
+theorem packed_export_call_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {atoms : Slice String}
+    {m f n op : Std.U32} {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar')) :
+    p' = p ∧ op = mach_verify.segprod.B_CALL_APPLY ∧ imm.val = [] ∧
+      m.val < atoms.val.length ∧ f.val < atoms.val.length ∧
+      ∃ r0 ar1 rs ar2, p.ri.rets.val[0]? = some r0 ∧ rs.val = [UScalar.cast .U32 r0] ∧
+        mach_verify.segprod.call_clobbers p ar1 rs = ok (ws, ar2) := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨im, him, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hm : im ≥ atoms.len
+  · rw [if_pos hm] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hm] at h
+  obtain ⟨ifun, hifun, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hf : ifun ≥ atoms.len
+  · rw [if_pos hf] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hf] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ba, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases ha : ba = true
+  · rw [if_pos ha] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg ha] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  swap
+  · rw [if_neg hb] at h; have e := Result.ok_injective h; simp at e
+  rw [if_pos hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr1
+    have e := Result.ok_injective h; simp at e
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws1, ar4⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨roots1, ar5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+    opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+  obtain ⟨eop, eimm, -, -, ews, ep, -⟩ := e
+  subst ews ep
+  have er := lift_eq hr0
+  have es := lift_eq hs1
+  have em := lift_eq him
+  have ef := lift_eq hifun
+  refine ⟨rfl, eop.symm, by rw [← eimm]; rfl, ?_, ?_, i11, ar1, s1, ar4, vidx_some hi11,
+    by rw [← es, ← er]; rfl, hws⟩
+  · have : im.val < atoms.val.length := by
+      simp only [ge_iff_le, not_le] at hm
+      exact hm
+    rw [← em] at this; simpa using this
+  · have : ifun.val < atoms.val.length := by
+      simp only [ge_iff_le, not_le] at hf
+      exact hf
+    rw [← ef] at this; simpa using this
+
+/-- **`packed_export_call`** never returns `Done`. -/
+theorem packed_export_call_not_done {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {atoms : Slice String}
+    {m f n : Std.U32}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n =
+      ok (.Ok .Done, p', ar')) : False := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨im, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hm : im ≥ atoms.len
+  · rw [if_pos hm] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hm] at h
+  obtain ⟨ifun, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hf : ifun ≥ atoms.len
+  · rw [if_pos hf] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hf] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ba, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases ha : ba = true
+  · rw [if_pos ha] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg ha] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  swap
+  · rw [if_neg hb] at h; have e := Result.ok_injective h; simp at e
+  rw [if_pos hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := residual_err hr1
+    have e := Result.ok_injective h; simp at e
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h; simp at e
+
 -- The heartbeats: the excluded `TailMfa` branch has one arm per `MachOp` after the barrier, each
 -- closed by the same case split.
 set_option maxHeartbeats 3000000 in
-/-- **T8, the non-tail packed-MFA resolver's barrier.** -/
-theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Vec Std.U64}
+/-- **T8, the non-tail packed-MFA resolver's barrier** (`B_CALL_BIF` for an admitted builtin or `B_CALL_APPLY` for an export). -/
+theorem one_op_applyMfaPacked_barrier_or_export {func k0 op : Std.U32} {imm : alloc.vec.Vec Std.U64}
     {args : alloc.vec.Vec Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path
@@ -153,16 +307,25 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
       p' = { p with resolved := some (m, f, n), resolver_pos := pos } ∧ sp' = sp ∧
       mach_verify.segprod.tail_mfa_at p' mf pos = ok false ∧
       mach_verify.segprod.resolver_call_at p' mf pos = ok true ∧
-      (∃ sm sf dm df,
-        Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
-        Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
-        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
-        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
-        mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) ∧
-      (∃ ar1 r0 ar2 rs, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ p.ri.rets.val[0]? = some r0 ∧
-        rs.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)) ∧
-      op = mach_verify.segprod.B_CALL_BIF ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] := by
+      ((op = mach_verify.segprod.B_CALL_BIF ∧
+        (∃ sm sf dm df,
+          Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+          Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+          mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) ∧
+        (∃ ar1 r0 ar2 rs, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ p.ri.rets.val[0]? = some r0 ∧
+          rs.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)) ∧
+        imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f])
+      ∨
+       (op = mach_verify.segprod.B_CALL_APPLY ∧
+        imm.val = [] ∧
+        m.val < atoms.val.length ∧ f.val < atoms.val.length ∧
+        mach_verify.segprod.packed_export_call p' mf ar pos sp atoms m f n =
+          ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar') ∧
+        (∃ r0 ar1 rs ar2, p.ri.rets.val[0]? = some r0 ∧
+          rs.val = [UScalar.cast .U32 r0] ∧
+          mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)))) := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -275,8 +438,18 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
   obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap
-  · have e := Result.ok_injective h
-    simp at e
+  · obtain ⟨⟨r_e, p_e, ar_e⟩, hpe, he⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective he
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨er, ep, ear, esp, -⟩ := e
+    rw [er] at hpe
+    obtain ⟨ep_eq, eop, eimm, hm_lt, hf_lt, hrets⟩ := packed_export_call_step hpe
+    subst ep ear esp
+    rw [ep_eq] at hpe
+    rw [ep_eq]
+    refine ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, rfl, rfl, hb,
+      (by rw [hb1t] at hb1; exact hb1),
+      Or.inr ⟨eop, eimm, hm_lt, hf_lt, hpe, hrets⟩⟩
   rename_i hb2t
   obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -310,10 +483,71 @@ theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Ve
   have es := lift_eq hs4
   subst e16 e17
   refine ⟨a1, k, m, f, n, vidx_some ha1, hk, const_before_sound hk, dec, rfl, rfl, hb,
-    (by rw [hb1t] at hb1; exact hb1), admitted_builtin_ok (by rw [hb2t] at hb2; exact hb2),
-    ⟨ar1, i15, ar2, s4, hx, vidx_some hi15, (by rw [← es, ← er]; rfl), hws⟩, eop.symm, ?_⟩
+    (by rw [hb1t] at hb1; exact hb1),
+    Or.inl ⟨eop.symm, admitted_builtin_ok (by rw [hb2t] at hb2; exact hb2),
+      ⟨ar1, i15, ar2, s4, hx, vidx_some hi15, (by rw [← es, ← er]; rfl), hws⟩, ?_⟩⟩
   rw [← eimm]
   exact two_val hv
+
+/-- **T8, the non-tail packed-MFA resolver's builtin (`B_CALL_BIF`) barrier.** -/
+theorem one_op_applyMfaPacked_barrier {func k0 op : Std.U32} {imm : alloc.vec.Vec Std.U64}
+    {args : alloc.vec.Vec Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path
+      first prev sub = ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', on', first',
+        prev', sub'))
+    (hbif : op = mach_verify.segprod.B_CALL_BIF) :
+    ∃ a1 k m f n, p.ri.args.val[1]? = some a1 ∧
+      mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
+      (∃ j, j < pos.val ∧ mf.ops.val[j]? = some (.MovRI a1 k) ∧ NoWriter mf a1 (j + 1) pos.val) ∧
+      MfaDecode k m f n ∧
+      p' = { p with resolved := some (m, f, n), resolver_pos := pos } ∧ sp' = sp ∧
+      mach_verify.segprod.tail_mfa_at p' mf pos = ok false ∧
+      mach_verify.segprod.resolver_call_at p' mf pos = ok true ∧
+      (∃ sm sf dm df,
+        Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+        Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+        mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true) ∧
+      (∃ ar1 r0 ar2 rs, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ p.ri.rets.val[0]? = some r0 ∧
+        rs.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)) ∧
+      op = mach_verify.segprod.B_CALL_BIF ∧
+      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] := by
+  obtain ⟨a1, k, m, f, n, h1, h2, h3, h4, h5, h6, h7, h8, hbr⟩ := one_op_applyMfaPacked_barrier_or_export hf h
+  rcases hbr with ⟨hop, hadm, hcl, himm⟩ | ⟨hop, -⟩
+  · exact ⟨a1, k, m, f, n, h1, h2, h3, h4, h5, h6, h7, h8, hadm, hcl, hop, himm⟩
+  · rw [hop] at hbif
+    unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_BIF at hbif
+    cases hbif
+
+/-- **T8, the non-tail packed-MFA resolver's export (`B_CALL_APPLY`) barrier.** -/
+theorem one_op_applyMfaPacked_export_barrier {func k0 op : Std.U32} {imm : alloc.vec.Vec Std.U64}
+    {args : alloc.vec.Vec Std.U32} {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path
+      first prev sub = ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', on', first',
+        prev', sub'))
+    (hexp : op = mach_verify.segprod.B_CALL_APPLY) :
+    ∃ a1 k m f n, p.ri.args.val[1]? = some a1 ∧
+      mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
+      (∃ j, j < pos.val ∧ mf.ops.val[j]? = some (.MovRI a1 k) ∧ NoWriter mf a1 (j + 1) pos.val) ∧
+      MfaDecode k m f n ∧
+      p' = { p with resolved := some (m, f, n), resolver_pos := pos } ∧ sp' = sp ∧
+      mach_verify.segprod.tail_mfa_at p' mf pos = ok false ∧
+      mach_verify.segprod.resolver_call_at p' mf pos = ok true ∧
+      op = mach_verify.segprod.B_CALL_APPLY ∧
+      imm.val = [] ∧
+      m.val < atoms.val.length ∧ f.val < atoms.val.length ∧
+      (∃ r0 ar1 rs ar2, p.ri.rets.val[0]? = some r0 ∧
+        rs.val = [UScalar.cast .U32 r0] ∧
+        mach_verify.segprod.call_clobbers p' ar1 rs = ok (ws, ar2)) := by
+  obtain ⟨a1, k, m, f, n, h1, h2, h3, h4, h5, h6, h7, h8, hbr⟩ := one_op_applyMfaPacked_barrier_or_export hf h
+  rcases hbr with ⟨hop, -⟩ | ⟨hop, himm, hm, hf', -, hcl⟩
+  · rw [hop] at hexp
+    unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_BIF at hexp
+    cases hexp
+  · exact ⟨a1, k, m, f, n, h1, h2, h3, h4, h5, h6, h7, h8, hop, himm, hm, hf', hcl⟩
 
 /-- **T8, the packed-MFA resolver's tail call (`TailMfa`)**: `resolver; CmpRI cret, 0; Jcc Eq;
 FrameExit; TailJmpInd cret`. The call is `Done`; it decoded `(m, f, n)` as the non-tail one does, the
@@ -419,8 +653,11 @@ theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     swap
-    · have e := Result.ok_injective h
-      simp at e
+    · obtain ⟨⟨r_e, p_e, ar_e⟩, hpe, he⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective he
+      simp only [Prod.mk.injEq] at e
+      rw [e.1] at hpe
+      exact packed_export_call_not_done hpe
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
     obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h

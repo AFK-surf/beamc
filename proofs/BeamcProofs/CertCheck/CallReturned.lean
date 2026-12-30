@@ -348,9 +348,11 @@ theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start on_path first prev sub =
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', on', first', prev', sub')) :
     ∃ r0, p.ri.rets.val[0]? = some r0 ∧ BarRetReg.OnlyRets [UScalar.cast .U32 r0] ws.val := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -, -⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
-  exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, hbr⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf h
+  rcases hbr with ⟨-, -, ⟨_, r0, _, rs, -, hr0, hrs, hcc⟩, -⟩ | ⟨-, -, -, -, -, ⟨r0, _, rs, _, hr0, hrs, hcc⟩⟩
+  · exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
+  · exact ⟨r0, hr0, hrs ▸ BarRetReg.callClobbers_onlyRets hcc⟩
 
 /-- **A tail resolver's barrier step** gives a value to the first return register only (`tail_barrier`, P4). -/
 theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (Std.U32 × Std.U32)}

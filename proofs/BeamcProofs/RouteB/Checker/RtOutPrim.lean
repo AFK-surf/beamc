@@ -257,11 +257,12 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
+  · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
   obtain ⟨ds, pop, us, code', rfl, hkus, hpk, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   -- one key, so one code
   obtain ⟨r1, -, hdesc⟩ := B.desc

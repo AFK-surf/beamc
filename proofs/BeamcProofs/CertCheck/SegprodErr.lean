@@ -304,6 +304,84 @@ theorem one_op_nz_GrowStack {n}
   simp only at h
   nz_auto
 
+/-- **`packed_export_call`** refuses with a nonzero code only. -/
+private theorem packed_export_call_nz {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) :
+    ErrNZ r := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h1 : i ≥ Slice.len atoms
+  · rw [if_pos h1] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact errNZ_err (by simp [mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, mach_verify.segprod.ERR_APPLY_ROOTS])
+  rw [if_neg h1] at h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h2 : i2 ≥ Slice.len atoms
+  · rw [if_pos h2] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact errNZ_err (by simp [mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, mach_verify.segprod.ERR_APPLY_ROOTS])
+  rw [if_neg h2] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  · rw [if_pos hb] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact errNZ_err (by simp [mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, mach_verify.segprod.ERR_APPLY_ROOTS])
+  rw [if_neg hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact errNZ_err (by simp [mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, mach_verify.segprod.ERR_APPLY_ROOTS])
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb1 : b1 = true
+  swap
+  · rw [if_neg hb1] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact errNZ_err (by simp [mach_verify.segprod.ERR_PACKED_MFA_NONTAIL, mach_verify.segprod.ERR_APPLY_ROOTS])
+  rw [if_pos hb1] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨rx, ar3x⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue val =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]; exact nofun
+  | Break residual =>
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]
+    exact (xreg_words_nz hx).residual hcf hr1
+
 set_option maxHeartbeats 3000000 in
 /-- A refused `CallFunc`. -/
 theorem one_op_nz_CallFunc {f n}
@@ -312,6 +390,9 @@ theorem one_op_nz_CallFunc {f n}
   unfold mach_verify.segprod.one_op at h
   simp only at h
   nz_auto
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    rw [← e.1]
+    exact packed_export_call_nz (p' := x.2.1) (ar' := x.2.2) hx
 
 end Ops
 

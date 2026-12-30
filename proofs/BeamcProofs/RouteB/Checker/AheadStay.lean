@@ -148,7 +148,8 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
       obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e' kind ws rfl
       by_cases hp : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
       · -- the resolver's call pushed nothing
-        obtain ⟨_, _, _, _, _, -, -, -, -, hpA, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hp e'
+        obtain ⟨_, _, _, _, _, -, -, -, -, hpA, -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hp e'
         rcases kind_cases S I with ⟨k1, ws1, h1, h2⟩ | ⟨b, lo, hb, -⟩
         · rw [hr] at h1
           cases h1
