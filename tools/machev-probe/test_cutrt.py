@@ -192,7 +192,7 @@ for name, events, want in LATES:
     if rc != want or (want and err.getvalue() != "cutrt: cutlate: not decided: no builtin raised after the process was switched out in it\n"):
         print("FAIL cutlate, %s: %d %r" % (name, rc, err.getvalue())); bad += 1
 suspends = {m for m, s in check.admitted_builtins().items() if s}
-listed = {m for ms in cutrt.SWITCHED.values() for m in ms} | cutrt.NOT_SWITCHED
+listed = {m for ms in cutrt.SWITCHED.values() for m in ms}
 if suspends != listed:
     print("FAIL: ADMITTED's builtins that yield part-way and cutrt.py's differ: %s" % sorted(suspends ^ listed)); bad += 1
 # the summary: an entry that no program calls is refused only when every function of cutnot.erl that calls it is

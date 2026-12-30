@@ -154,12 +154,11 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
 # program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against `ADMITTED`'s `suspends: true`
 SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1",
-                         "erlang:iolist_to_binary/1", "lists:keysearch/3"),
+                         "erlang:iolist_to_binary/1", "lists:keysearch/3", "maps:from_list/1", "maps:keys/1", "maps:merge/2",
+                         "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2"),
             "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1",
                        "erlang:rem/2", "erlang:*/2", "erlang:integer_to_list/2"),
             "cutlate": ("erlang:length/1",)}
-# such builtins that no cutrt program calls yet, and why (cutrt.md): no admitted instruction makes a map, and no admitted builtin a wide tuple
-NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:setelement/3", "erlang:insert_element/3", "erlang:delete_element/2"}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"
 

@@ -13,8 +13,8 @@ production build's images (`run.sh`). x86-64 only.
 
 Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51930169330 (2026-12-26), on main
 `e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
-`is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
-admits `call_ext` (`8deb9a23a`). The `cuthd`
+`is_lt` and `is_ge` (#2429); the lines of `cutalloc` and `cutint`: run 52016344428 (2026-12-26), on the change that
+admits `call_ext` (`8deb9a23a`); the lines of `cutyield`: 2026-12-30, on the change that adds maps and wide tuples to it. The `cuthd`
 lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27; the line of `cutlate`:
 run 52020937229 (2026-12-26), on the change that adds it; the lines of `cutsend`: run 52071463563 (2026-12-27), on the change that
 admits `send`. Calls are the ones compiled code makes.
@@ -24,15 +24,14 @@ admits `send`. Calls are the ones compiled code makes.
 | `GrowStack` | refused | 6 calls, 6 returns | `cutrows` (1,024 frames deep) |
 | `GrowStack` | refused | 6, 6 | `cutheap` (the same, with a list on the heap) |
 | `GcAlloc` | refused | 3, 3 | `cutalloc` (tuples and lists, until the heap is full) |
-| `GcAlloc` | refused | 2, 2 | `cutyield` (one-pair lists after long ones) |
+| `GcAlloc` | refused | 1, 1 | `cutyield` (one-pair lists after long ones) |
 | `Yield` | refused | 1, 1 | `cutrows` (over 4,000 reductions) |
-| `Yield` | refused | 1, 1 | `cutyield` (the same) |
 | `Raise` | 1, 1 | 1, 1 | `cutraise` (no clause matches) |
 | `Raise` | refused | 1, 1 | `cutheap` (the same, with a list as the argument) |
 | `CallBifDirect` | 1, 1 | 1, 1 | `cutbif` (`erlang:monotonic_time/1`) |
 | `CallBifDirect` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `CallBifDirect` | refused | 1, 1 | `cutexit` (`erlang:exit/1`, raising to a frame) |
-| `CallBifDirect` | refused | 602, 602 | `cutyield` (nine builtins on lists and bytes, returning into the middle of a function) |
+| `CallBifDirect` | refused | 2939, 2939 | `cutyield` (19 builtins on lists, bytes, maps and tuples, returning into the middle of a function) |
 | `CallBifDirect` | refused | 515, 515 | `cutint` (five builtins on large integers, the same) |
 | `CallBifDirect` | refused | 3, 3 | `cuthd` (`self/0`, `hd/1` of a list, `hd/1` of an atom, raising `badarg`) |
 | `CallBifDirect` | refused | 20, 20 | `cutlate` (`++` 14 times, `length/1` 6 times, the last raising `badarg` to a frame) |
@@ -84,31 +83,39 @@ makes it not measured (exit 2); so too in the next two programs. `cutrt.py` (`gc
 when no root is in a stack slot, in a register or moved, or when one is undecided.
 
 **The builtins that yield part-way.** Those that `ADMITTED` marks `suspends: true` may give up the processor inside the call. A slice
-is 4,000 reductions, so each is called at least 64 times on a list of 2,049 pairs, 8,192 bytes or an integer of up to 1,000,000
-bits, and the process is switched out in some of the calls (C11):
+is 4,000 reductions, so each is called at least 64 times on a list of 2,049 pairs, 8,192 bytes, a map of 2,048, a tuple of 290
+elements (256 times) or an integer of up to 1,000,000 bits, and the process is switched out in some of the calls (C11):
 
 | builtin | calls | switched out in | program |
 |---|---|---|---|
 | `++/2` | 89 | 2 | `cutyield` |
 | `--/2` | 64 | 2 | `cutyield` |
-| `length/1` | 64 | 2 | `cutyield` |
+| `length/1` | 128 | 5 | `cutyield` |
 | `lists:member/2` | 64 | 2 | `cutyield` |
 | `lists:keyfind/3` | 64 | 2 | `cutyield` |
-| `lists:keymember/3` | 64 | 1 | `cutyield` |
-| `lists:reverse/2` | 64 | 2 | `cutyield` |
+| `lists:keymember/3` | 64 | 2 | `cutyield` |
+| `lists:keysearch/3` | 64 | 2 | `cutyield` |
+| `lists:reverse/2` | 64 | 3 | `cutyield` |
 | `list_to_binary/1` | 65 | 9 | `cutyield` |
+| `iolist_to_binary/1` | 64 | 8 | `cutyield` |
 | `binary_to_list/1` | 64 | 2 | `cutyield` |
+| `maps:from_list/1` | 65 | 34 | `cutyield` |
+| `maps:keys/1` | 64 | 2 | `cutyield` |
+| `maps:merge/2` | 64 | 64 | `cutyield` |
+| `setelement/3` | 256 | 2 | `cutyield` |
+| `insert_element/3` | 544 | 1 | `cutyield` |
+| `delete_element/2` | 256 | 2 | `cutyield` |
 | `bsl/2` | 67 | 8 | `cutint` |
 | `bsr/2` | 256 | 55 | `cutint` |
 | `div/2` | 64 | 64 | `cutint` |
 | `integer_to_list/1` | 64 | 51 | `cutint` |
 
-C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 192
-roots across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. In 3 calls of `cutyield` and 20 of `cutint` the
-process was switched out and its heap collected. How often a call is switched out is this run's; that each builtin is, at least
-once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Two things are **not measured
+C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 309
+roots across one in `cutyield` and 632 in `cutint`, of which 16 and 14 moved. In 20 calls of `cutint` the process was switched out
+and its heap collected (for `cutyield` that was not counted). The 290 elements are the work of `insert_element/3`: 288 of its 544
+calls make them of a pair, one by one. How often a call is switched out is this run's; that each builtin is, at least
+once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). One thing is **not measured
 on a certified image**:
-- **`maps:merge/2`**, **`maps:keys/1`**, **`maps:from_list/1`**, **`setelement/3`**, **`insert_element/3`** and **`delete_element/2`**, which `ADMITTED` marks so too. `maps:merge/2` and `maps:keys/1` need a map (no admitted instruction makes one, and a literal's address is refused, below); `maps:from_list/1` is not yet in `cutyield.erl`; the last three yield only on a tuple of more than 256 elements, and no admitted builtin makes one of a list. They are measured on the production build's image only (`sfrows`, `run.sh`).
 - **A signal that ends the process** while it is switched out in the call: no process here is sent one. `sfrows` has one, as above.
 
 **One that raises after the process was switched out in it.** `cutlate` calls `length/1` on 8,192 elements five times, then on
@@ -124,7 +131,7 @@ in; the number of calls before it is chosen for that, so a change of what a buil
   registers, 8 of them moved; of the caller's registers in a younger frame's save slot 6 had moved, and the 3 read back from one
   were right (C10).
 - C28 compared 120 heap words at each `GrowStack` and `Raise` of `cutheap`; in `cutrows` and `cutraise` the heap is empty.
-- C31 checked 1373 off-heap binaries in `cutyield`, and none in the other programs' calls. Nothing for C36 (no message,
+- C31 checked 3080 off-heap binaries in `cutyield`, and none in the other programs' calls. Nothing for C36 (no message,
   dictionary entry, link or monitor) in any call.
 - `halt/2`, which ends `cutrows` and others, does not return, so nothing is judged on that call.
 
@@ -145,10 +152,10 @@ is not in the image's atom table. An answer that C29 leaves undecided, or one th
 (`cutrt.py`, `CMP_ANSWERS`: equal and unequal for `cutcmp`; less, equal and greater for `cutord`), makes the program not
 measured (exit 2).
 One thing is **not measured on a certified image**:
-- **A map.** Run (51928905048): `--cut-switch` refuses a function that takes a literal's address, a map's too (`cut_check`, code 73).
-  Read in the source: no instruction that makes a map is in `CERTIFIED_OPCODES`, and a map in a module's attributes is refused
-  (`reflection_etf::allowed`). Two maps, flat and hashed, equal and not, are compared on the production build's image only
-  (`sfrows`, `run.sh`).
+- **A map.** Two maps, flat and hashed, equal and not, are compared on the production build's image only (`sfrows`, `run.sh`). A
+  certified program cannot take a literal map's address (`cut_check`, code 73, run 51928905048), nor have a map in a module's
+  attributes (`reflection_etf::allowed`), nor an instruction that makes one (`CERTIFIED_OPCODES`); `maps:from_list/1` makes one, as in
+  `cutyield`, and no program here compares two of those yet.
 
 **What `ApplyMfa` is measured on.** Only a tail call `M:F(Args)` is built, and none with two or three arguments (`segprod.rs`,
 `apply_mfa_tail`: that may be `erlang:apply`, of which the model has no step) or more than 16. C26 compared the answer of all 9 calls that returned:

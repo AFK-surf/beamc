@@ -1,11 +1,13 @@
-%% cutrt.sh's program for the builtins that give up the processor part-way through a long list, under --cut-switch: `++`/2, `--`/2,
-%% length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:reverse/2, list_to_binary/1 and binary_to_list/1. Each is called
-%% 64 times from a frame that holds its arguments, on a list of 2,049 pairs or 8,192 bytes. The calls of one builtin together cost more
-%% than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them (cutrt.py asks for it,
-%% SWITCHED); one list that long would be past what the probe decodes (PROBE_DECODE_LIMIT), and nothing said of it. maps:merge/2 is
-%% admitted too and is not here: no admitted instruction makes a map, and a literal's address is refused. A wrong answer matches no
-%% clause (Raise); `_` is in the patterns since one without would be a literal. No function has two calls before its last one, as in
-%% cutheap.
+%% cutrt.sh's program for the builtins that give up the processor part-way through what they are given, under --cut-switch: `++`/2,
+%% `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2, list_to_binary/1,
+%% iolist_to_binary/1, binary_to_list/1 and maps:from_list/1, each called 64 times from a frame that holds its arguments, on a list of
+%% 2,049 pairs or 8,192 bytes; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
+%% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
+%% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
+%% (cutrt.py asks for it, SWITCHED); one list that long would be past what the probe decodes (PROBE_DECODE_LIMIT), and nothing said
+%% of it. A wrong answer matches no clause (Raise); `_` is in the patterns since one without would be a literal. No function has two
+%% calls before its last one, as in cutheap, and each builtin has one of its own (do_app/2 and so on): the build finds no certificate
+%% for one function with all of them (nomatch:exception-propagation). A builtin in a guard is outside the certified opcodes.
 -module(cutyield).
 -export([main/0]).
 -compile(no_type_opt).
@@ -20,25 +22,59 @@ run(mem, L, B) -> x64(mem, L, B), run(key, L, B);
 run(key, L, B) -> x64(key, L, B), run(keymem, L, B);
 run(keymem, L, B) -> x64(keymem, L, B), run(keysearch, L, B);
 run(keysearch, L, B) -> x64(keysearch, L, B), run(rev, L, B);
-run(rev, L, B) -> x64(rev, L, B), bytes();
+run(rev, L, B) -> x64(rev, L, B), run(from_list, L, B);
+run(from_list, L, B) -> x64(from_list, L, B), wide();
+run(set, T, X) -> x256(set, T, X), run(insert, T, X);
+run(insert, T, X) -> x256(insert, T, X), run(delete, T, X);
+run(delete, T, X) -> x256(delete, T, X), map();
+run(keys, M, N) -> x64(keys, M, N), run(merge, M, N);
+run(merge, M, N) -> x64(merge, M, N), bytes();
 run(bin, L, B) -> x64(bin, L, B), run(iobin, L, B);
 run(iobin, L, B) -> x64(iobin, L, B), run(list, L, B);
 run(list, L, B) -> x64(list, L, B), erlang:halt(0, []).
+wide() -> T = two(a), wide(T).
+wide(T) -> U = grow256(T), wide2(U).
+wide2(T) -> U = grow32(T), run(set, U, b).
+map() -> L = numbers(2048, []), map(L).
+map(L) -> M = maps:from_list(L), run(keys, M, M).
 bytes() -> L = byte($a), bytes(L).
 bytes(L) -> M = x4096(L), bytes2(M).
 bytes2(L) -> M = app(L, L), pack(M).
 pack(L) -> B = erlang:list_to_binary(L), run(bin, L, B).
-do(app, L, B) -> R = L ++ B, front(R);
-do(sub, L, B) -> R = L -- B, front(R);
-do(len, L, _) -> R = length(L), two049(R);
-do(mem, L, [X | _]) -> R = lists:member(X, L), yes(R);
-do(key, L, _) -> R = lists:keyfind(b, 1, L), back(R);
-do(keymem, L, _) -> R = lists:keymember(b, 1, L), yes(R);
-do(keysearch, L, _) -> R = lists:keysearch(b, 1, L), found(R);
-do(rev, L, B) -> R = lists:reverse(L, B), turned(R);
-do(bin, L, _) -> R = erlang:list_to_binary(L), binary(R);
-do(iobin, L, _) -> R = erlang:iolist_to_binary(L), binary(R);
-do(list, _, B) -> R = erlang:binary_to_list(B), chars(R).
+do(app, A, B) -> do_app(A, B);
+do(sub, A, B) -> do_sub(A, B);
+do(len, A, B) -> do_len(A, B);
+do(mem, A, B) -> do_mem(A, B);
+do(key, A, B) -> do_key(A, B);
+do(keymem, A, B) -> do_keymem(A, B);
+do(keysearch, A, B) -> do_keysearch(A, B);
+do(rev, A, B) -> do_rev(A, B);
+do(bin, A, B) -> do_bin(A, B);
+do(iobin, A, B) -> do_iobin(A, B);
+do(list, A, B) -> do_list(A, B);
+do(from_list, A, B) -> do_from_list(A, B);
+do(set, A, B) -> do_set(A, B);
+do(insert, A, B) -> do_insert(A, B);
+do(delete, A, B) -> do_delete(A, B);
+do(keys, A, B) -> do_keys(A, B);
+do(merge, A, B) -> do_merge(A, B).
+do_app(L, B) -> R = L ++ B, front(R).
+do_sub(L, B) -> R = L -- B, front(R).
+do_len(L, _) -> R = length(L), two049(R).
+do_mem(L, [X | _]) -> R = lists:member(X, L), yes(R).
+do_key(L, _) -> R = lists:keyfind(b, 1, L), back(R).
+do_keymem(L, _) -> R = lists:keymember(b, 1, L), yes(R).
+do_keysearch(L, _) -> R = lists:keysearch(b, 1, L), found(R).
+do_rev(L, B) -> R = lists:reverse(L, B), turned(R).
+do_bin(L, _) -> R = erlang:list_to_binary(L), binary(R).
+do_iobin(L, _) -> R = erlang:iolist_to_binary(L), binary(R).
+do_list(_, B) -> R = erlang:binary_to_list(B), chars(R).
+do_from_list(L, _) -> R = maps:from_list(L), some(R).
+do_set(T, X) -> R = setelement(1, T, X), begins(R, X).
+do_insert(T, X) -> R = erlang:insert_element(1, T, X), begins(R, X).
+do_delete(T, _) -> R = erlang:delete_element(1, T), begins(R, a).
+do_keys(M, _) -> R = maps:keys(M), two048(R).
+do_merge(M, N) -> R = maps:merge(M, N), some(R).
 front([{a, _}, {a, _} | _]) -> ok.
 two049(2049) -> ok.
 yes(true) -> ok.
@@ -47,6 +83,14 @@ found({value, {b, _}}) -> ok.
 turned([{b, _}, {a, _} | _]) -> ok.
 binary(B) when is_binary(B) -> ok.
 chars([$a, $a | _]) -> ok.
+some(M) -> N = map_size(M), many(N).
+many(2) -> ok;
+many(2048) -> ok.
+begins(T, X) -> E = element(1, T), same(E, X).
+same(X, X) -> ok.
+two048(L) -> N = length(L), many(N).
+x256(F, A, B) -> x128(F, A, B), x128(F, A, B).
+x128(F, A, B) -> x64(F, A, B), x64(F, A, B).
 x64(F, A, B) -> x32(F, A, B), x32(F, A, B).
 x32(F, A, B) -> x16(F, A, B), x16(F, A, B).
 x16(F, A, B) -> x8(F, A, B), x8(F, A, B).
@@ -62,3 +106,15 @@ x64(L) -> M = x8(L), x8(M).
 x8(L) -> M = app(L, L), x4(M).
 x4(L) -> M = app(L, L), app(M, M).
 app(A, B) -> A ++ B.
+two(X) -> {X, X}.
+grow256(T) -> U = grow128(T), grow128(U).
+grow128(T) -> U = grow64(T), grow64(U).
+grow64(T) -> U = grow32(T), grow32(U).
+grow32(T) -> U = grow16(T), grow16(U).
+grow16(T) -> U = grow8(T), grow8(U).
+grow8(T) -> U = grow4(T), grow4(U).
+grow4(T) -> U = grow2(T), grow2(U).
+grow2(T) -> U = grow(T), grow(U).
+grow(T) -> erlang:insert_element(1, T, a).
+numbers(0, L) -> L;
+numbers(N, L) -> M = N - 1, numbers(M, [{N, N} | L]).
