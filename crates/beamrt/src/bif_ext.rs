@@ -1465,54 +1465,6 @@ fn part_range(n: usize, pos: Eterm, len: Eterm) -> Result<(usize, usize), Exc> {
     Ok((start, end))
 }
 
-struct SearchOpts {
-    global: bool,
-    trim: bool,
-    trim_all: bool,
-    scope: (usize, usize),
-    /// Where the replacement takes in what it replaces: one place, or a list of them.
-    insert: Eterm,
-}
-
-impl crate::bif::Fold for SearchOpts {
-    const ID: usize = crate::bif::BIF_SEARCH_OPTIONS;
-}
-
-/// The options `t`, all of which `takes` holds for, for a binary of `n` bytes; and how the list ends.
-fn search_opts(p: &mut Process, t: Eterm, n: usize, takes: impl Fn(Eterm) -> bool) -> Result<(SearchOpts, Eterm), Exc> {
-    let first = SearchOpts {
-        global: false,
-        trim: false,
-        trim_all: false,
-        scope: (0, n),
-        insert: Eterm::NIL,
-    };
-    crate::bif::fold_list(p, t, first, |o, opt, _| {
-        if !takes(opt) {
-            return Err(Exc::badarg());
-        }
-        if opt == crate::atom!("global") {
-            o.global = true;
-        } else if opt == crate::atom!("trim") {
-            o.trim = true;
-        } else if opt == crate::atom!("trim_all") {
-            o.trim_all = true;
-        } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
-            let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
-            if k == crate::atom!("scope") {
-                o.scope = scope_of(v, n)?;
-            } else if k == crate::atom!("insert_replaced") && (v.is_small() || v.is_list()) {
-                o.insert = v;
-            } else {
-                return Err(Exc::badarg());
-            }
-        } else {
-            return Err(Exc::badarg());
-        }
-        Ok(())
-    })
-}
-
 pub fn binary_part(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = binary::exact_byte_len(x[0]).ok_or_else(Exc::badarg)?;
     let (s, e) = if x.len() == 2 {

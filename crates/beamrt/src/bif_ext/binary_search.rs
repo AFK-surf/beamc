@@ -1,4 +1,4 @@
-use super::{compiled_pattern_source, scope_of, search_opts, SearchOpts};
+use super::{compiled_pattern_source, scope_of};
 use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH};
 use crate::binary;
 use crate::heap::{self, ListBuilder};
@@ -29,6 +29,55 @@ impl Kind {
             Kind::Replace => !trim(),
         }
     }
+}
+
+struct SearchOpts {
+    global: bool,
+    trim: bool,
+    trim_all: bool,
+    /// The part to search, as it was given; `[]` for all.
+    scope: Eterm,
+    /// Where the replacement takes in what it replaces: one place, or a list of them.
+    insert: Eterm,
+}
+
+impl crate::bif::Fold for SearchOpts {
+    const ID: usize = crate::bif::BIF_SEARCH_OPTIONS;
+}
+
+/// The options `t` of a search in `n` bytes; and how the list ends. For `replace` it is the last scope and
+/// the last places that have to be right, as in OTP: the caller sees to that.
+fn search_opts(p: &mut Process, t: Eterm, n: usize, kind: Kind) -> Result<(SearchOpts, Eterm), Exc> {
+    let first = SearchOpts { global: false, trim: false, trim_all: false, scope: Eterm::NIL, insert: Eterm::NIL };
+    crate::bif::fold_list(p, t, first, |o, opt, _| {
+        if !kind.takes(opt) {
+            return Err(Exc::badarg());
+        }
+        if opt == crate::atom!("global") {
+            o.global = true;
+        } else if opt == crate::atom!("trim") {
+            o.trim = true;
+        } else if opt == crate::atom!("trim_all") {
+            o.trim_all = true;
+        } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
+            let [k, v] = [opt.tuple_elems()[0], opt.tuple_elems()[1]];
+            if k == crate::atom!("scope") {
+                if kind != Kind::Replace {
+                    scope_of(v, n)?;
+                } else if !v.is_tuple() || v.tuple_elems().len() != 2 {
+                    return Err(Exc::badarg());
+                }
+                o.scope = v;
+            } else if k == crate::atom!("insert_replaced") {
+                o.insert = v;
+            } else {
+                return Err(Exc::badarg());
+            }
+        } else {
+            return Err(Exc::badarg());
+        }
+        Ok(())
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -373,11 +422,12 @@ impl Search {
         if !opts.is_list() {
             return Err(Exc::badarg());
         }
-        let (mut opts, end) = search_opts(p, opts, hay.len, |opt| kind.takes(opt))?;
+        let (mut opts, end) = search_opts(p, opts, hay.len, kind)?;
         // Only `replace` minds the tail of an improper list, as in OTP.
         if kind == Kind::Replace && !end.is_nil() {
             return Err(Exc::badarg());
         }
+        let scope = if opts.scope.is_nil() { (0, hay.len) } else { scope_of(opts.scope, hay.len)? };
         let output = match kind {
             Kind::Match => Output::Match,
             Kind::Matches => {
@@ -411,8 +461,8 @@ impl Search {
                 pending,
                 patterns: Vec::new(),
                 finder: None,
-                pos: opts.scope.0,
-                end: opts.scope.1,
+                pos: scope.0,
+                end: scope.1,
                 pattern: 0,
                 compared: 0,
                 longest: 0,
@@ -690,7 +740,7 @@ fn short_split(
         global: opts.global,
         trim: opts.trim,
         trim_all: opts.trim_all,
-        scope: opts.scope,
+        scope: Eterm::NIL,
         insert: Eterm::NIL,
     };
     let mut split = Split {

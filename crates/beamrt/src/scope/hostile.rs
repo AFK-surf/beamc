@@ -256,12 +256,40 @@ fn not_given(scope: ScopeRef, answer: Eterm, parent: Eterm) -> Vec<Eterm> {
 
 /// Calls `entry` and waits for its answer.
 fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
+    call_with(h, entry, args, None).0
+}
+
+/// The same, and how many turns it takes; each has `reds`, if that is given. Between two turns the
+/// arguments are roots of the process. No collection runs there while the call is unfinished
+/// (`gc::collect_at_suspend`), which is looked at here: so the caller may go on with the terms it has.
+fn call_with(h: &mut Proc, entry: &BifEntry, args: &[Eterm], reds: Option<i64>) -> (BifResult, usize) {
+    let (mut args, mut turns) = (args.to_vec(), 1);
+    let (roots, heap) = (h.process().roots.len(), h.process().heap.young.start());
     loop {
-        match bif::call_entry(h.process(), entry, args) {
-            Err(e) if e.is_trap() => h.yield_now(),
-            Err(e) if e.class == bif::EXC_WAIT => h.wait_bif(),
-            answer => return answer,
+        if let Some(reds) = reds {
+            h.process().ctx.reds_left = reds;
         }
+        let answer = bif::call_entry(h.process(), entry, &args);
+        assert!(reds.is_none() || h.process().ctx.reds_left > -100, "{}:{}/{}", entry.module, entry.name, entry.arity);
+        let waits = match answer {
+            Err(e) if e.is_trap() => false,
+            Err(e) if e.class == bif::EXC_WAIT => true,
+            answer => {
+                if reds.is_some() {
+                    h.process().ctx.reds_left = 4000;
+                }
+                return (answer, turns);
+            }
+        };
+        h.process().roots.append(&mut args);
+        if waits {
+            h.wait_bif();
+        } else {
+            h.yield_now();
+        }
+        args.extend(h.process().roots.drain(roots..));
+        assert_eq!(h.process().heap.young.start(), heap, "{}:{}/{}", entry.module, entry.name, entry.arity);
+        turns += 1;
     }
 }
 
@@ -1291,18 +1319,7 @@ fn a_tuple_copied_in_part_goes_with_its_scope() {
 
 /// What `name` answers when it gets `reds` for each turn, and how many it takes.
 fn in_turns(h: &mut Proc, name: &str, args: &[Eterm], reds: i64) -> (BifResult, usize) {
-    let mut turns = 1;
-    loop {
-        h.process().ctx.reds_left = reds;
-        match bif::call_entry(h.process(), builtin(name), args) {
-            Err(e) if e.is_trap() => turns += 1,
-            answer => {
-                h.process().ctx.reds_left = 4000;
-                return (answer, turns);
-            }
-        }
-        assert!(h.process().ctx.reds_left > -100, "{name}");
-    }
+    call_with(h, builtin(name), args, Some(reds))
 }
 
 /// The text of `parts`, each so many times, as a list and as a binary.
@@ -1659,6 +1676,62 @@ fn what_is_not_made_yet_goes_with_its_scope() {
     });
 }
 
+/// Of an option that is there twice `binary:replace` looks at the last one only, but that a scope is a pair;
+/// the other searches look at each. All of this is what OTP 29.1.2 says.
+#[test]
+fn a_search_takes_the_last_of_its_options() {
+    let outcome = ends(32 * MB, |h| {
+        let small = Eterm::small;
+        let bytes = |h: &mut Proc, bytes: &[u8]| h.binary(bytes);
+        let option = |h: &mut Proc, name: &str, value: Eterm| h.tuple(&[atom(name), value]);
+        let [found, text, replacement] = [&b"ab!"[..], b"ab", b"123"].map(|text| bytes(h, text));
+        let mark = bytes(h, b"!");
+        let [none, one, four, no_place] = [&[][..], &[small(1)], &[small(4)], &[atom("all")]].map(|places| h.list(places));
+        let improper = heap::make_cons(h.process(), small(1), atom("x"));
+        let wrong = [atom("all"), atom("undefined"), four, improper, no_place, small(4), small(-1)];
+        let mut cases = vec![(vec![none], Some((&b"ab123"[..], &b"ab"[..]))), (vec![small(1)], Some((b"ab1!23", b"ab")))];
+        for wrong in wrong {
+            cases.push((vec![wrong], None));
+            cases.push((vec![one, wrong], None));
+            cases.push((vec![wrong, one], Some((b"ab1!23", b"ab"))));
+        }
+        for (i, (places, expected)) in cases.into_iter().enumerate() {
+            let options: Vec<_> = places.into_iter().map(|places| option(h, "insert_replaced", places)).collect();
+            let options = h.list(&options);
+            for (text, expected) in [(found, expected.map(|both| both.0)), (text, expected.map(|both| both.1))] {
+                let answer = call(h, builtin("binary:replace/4"), &[text, mark, replacement, options]);
+                assert_eq!(answer.map(crate::binary::to_bytes), expected.map(<[u8]>::to_vec).ok_or(bif::Exc::badarg()), "{i}");
+            }
+        }
+
+        let [text, pattern, replacement] = [&b"a!a"[..], b"a", b"b"].map(|text| bytes(h, text));
+        let pair = |h: &mut Proc, from: i64, len: i64| h.tuple(&[small(from), small(len)]);
+        let (good, beyond, negative) = (pair(h, 2, 1), pair(h, 3, 5), pair(h, -1, 1));
+        let (no_numbers, triple) = (h.tuple(&[atom("all"), atom("ok")]), h.tuple(&[small(0), small(1), small(2)]));
+        for (scopes, others, replaces) in [
+            (vec![good], true, true),
+            (vec![beyond, good], false, true),
+            (vec![negative, good], false, true),
+            (vec![no_numbers, good], false, true),
+            (vec![atom("all"), good], false, false),
+            (vec![triple, good], false, false),
+            (vec![good, beyond], false, false),
+            (vec![good, no_numbers], false, false),
+            (vec![beyond], false, false),
+        ] {
+            let options: Vec<_> = scopes.iter().map(|&scope| option(h, "scope", scope)).collect();
+            let options = h.list(&options);
+            for name in ["binary:match/3", "binary:matches/3", "binary:split/3"] {
+                let answer = call(h, builtin(name), &[text, pattern, options]);
+                assert_eq!(answer.err(), (!others).then(bif::Exc::badarg), "{name} {options}");
+            }
+            let answer = call(h, builtin("binary:replace/4"), &[text, pattern, replacement, options]);
+            assert_eq!(answer.map(crate::binary::to_bytes), if replaces { Ok(b"a!b".to_vec()) } else { Err(bif::Exc::badarg()) }, "{options}");
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// Where the replacement takes in what it replaces: at any number of places, in any order, one of them
 /// as often as it is given. The answers are those of OTP 29.1.2.
 #[test]
@@ -1688,21 +1761,18 @@ fn a_replacement_takes_in_at_many_places() {
         let option = h.tuple(&[atom("insert_replaced"), places]);
         let options = h.list(&vec![option; LARGE]);
         let (long, turns) = replaced(h, options, 1000);
-        let long = long.unwrap();
-        assert!(turns > LARGE / 1000 && long.len() == LARGE + 5, "{turns} turns");
-        assert!(long.starts_with(b"ab1!") && long.ends_with(b"!!23"));
+        let expected = [&b"ab1"[..], &vec![b'!'; LARGE], b"23"].concat();
+        assert!(turns > LARGE / 1000 && long.unwrap() == expected, "{turns} turns");
         // The last is beyond the end, or no place, or the end of no list.
-        for last in [small(4), small(-1), atom("undefined")] {
-            let places = heap::make_list_with_tail(h.process(), &vec![small(1); LARGE], Eterm::NIL);
-            let places = heap::make_cons(h.process(), last, places);
+        let ends = [small(4), small(-1), atom("undefined")].map(|last| h.list(&[last]));
+        for end in ends.into_iter().chain([small(1)]) {
+            let places = heap::make_list_with_tail(h.process(), &vec![small(1); LARGE], end);
             let option = h.tuple(&[atom("insert_replaced"), places]);
             let options = h.list(&[option]);
-            assert!(replaced(h, options, 1000).0.is_err());
+            let (answer, turns) = replaced(h, options, 100);
+            assert_eq!(answer, Err(bif::Exc::badarg()));
+            assert!(turns > 10, "{turns} turns");
         }
-        let places = heap::make_list_with_tail(h.process(), &vec![small(1); LARGE], small(1));
-        let option = h.tuple(&[atom("insert_replaced"), places]);
-        let options = h.list(&[option]);
-        assert!(replaced(h, options, 1000).0.is_err());
     });
     assert_eq!(outcome, "{returned,normal}");
 }
