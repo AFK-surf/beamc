@@ -67,6 +67,9 @@ use beamc_core::Target;
 const MAX_TGT_PATHS: usize = 2_048;
 const MAX_SRC_PATHS: usize = 64;
 const MAX_TRIES: usize = 512;
+/// Reset the shared search arena once it exceeds a quarter of `MAX_NODES` so dead search trials
+/// do not latch `ar.overflow` and reject subsequent candidate paths (`REJECT_SIZE`).
+const ARENA_RESET_NODES: usize = beamc_core::ssa_sym::sym::MAX_NODES / 4;
 /// The target literals a decision is first tried on (`options`).
 const NEAR_LITS: usize = 4;
 /// Epochs a DERIVE decision tries (nearest to the decision first).
@@ -1015,7 +1018,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
         is_cut_block[b as usize] = true;
     }
     let block_of_cut = |c: u32| -> Option<u32> { cut_labels.iter().position(|&x| x == c).map(|i| cut_blocks[i]) };
-    let segs = out.segs;
+    let mut segs = out.segs;
     let exc_sets = out.exc_branches;
     // Contracts.
     let live = live_in(f);
@@ -1400,6 +1403,12 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     if !*open || far_tries > MAX_TRIES {
                         continue;
                     }
+                    if ar.overflow || ar.nodes.len() > ARENA_RESET_NODES {
+                        ar = Arena::new();
+                        segs = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, &cuts, sigs, &low.atom_table)
+                            .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?
+                            .segs;
+                    }
                     let pairs: Vec<(u32, u32)> = barriers.iter().map(|b| b.0).zip(sp.barrier_rows.iter().copied()).collect();
                     let pc = PathCert {
                         g_blocks: vec![l],
@@ -1423,7 +1432,19 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     };
                     let search = Search { f, vals, segs: &segs, abi: &abi, tp, barriers: &barriers, sp };
                     let mut near_tries = 0usize;
-                    let code = search.settle(&mut ar, far, if far { &mut far_tries } else { &mut near_tries }, &mut cert);
+                    let code = {
+                        let c = search.settle(&mut ar, far, if far { &mut far_tries } else { &mut near_tries }, &mut cert);
+                        if ar.overflow && c == beamc_core::opt_verify::REJECT_SIZE {
+                            ar = Arena::new();
+                            segs = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, &cuts, sigs, &low.atom_table)
+                                .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?
+                                .segs;
+                            let search2 = Search { f, vals, segs: &segs, abi: &abi, tp, barriers: &barriers, sp };
+                            search2.settle(&mut ar, far, if far { &mut far_tries } else { &mut near_tries }, &mut cert)
+                        } else {
+                            c
+                        }
+                    };
                     if code == VALID {
                         found = Some((cert.cut.paths.remove(0), cert.paths.remove(0)));
                         break 'pass;
