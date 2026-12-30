@@ -199,3 +199,35 @@ fn a_library_summary_does_not_supply_an_absent_runtime_function() {
     assert!(!bifs.missing(tty, map, 2));
     assert!(!bifs.missing(erlang, is_builtin, 3));
 }
+
+/// The same of more functions that no compiler makes (`safety_fixtures/audit.S`).
+#[test]
+fn exactly_the_unsafe_of_more_functions_are_refused() {
+    let (p, facts) = lifted(include_bytes!("safety_fixtures/audit.code"));
+    let found = solve(&p, &Bifs::new(&p), &facts, &safe::roots(&p));
+    let bad: Vec<_> = (0..p.functions.len()).map(|f| name(&p, f).to_string()).filter(|n| n.starts_with("bad_")).collect();
+    assert_eq!(refused(&p, &facts, &found.claims, &found.types), bad);
+}
+
+/// `opt::wf` lets a function jump to its own entry: its parameters are then not always what it was
+/// called with, and say nothing of the caller's arguments.
+#[test]
+fn what_a_function_that_jumps_to_its_entry_says_of_its_arguments() {
+    let (mut p, _) = lifted(include_bytes!("safety_fixtures/audit.code"));
+    let f = (0..p.functions.len()).find(|f| name(&p, *f) == "private_ok_calls_itself").unwrap();
+    let me = p.functions[f].id;
+    let mut jumps = 0;
+    for block in &mut p.functions[f].blocks {
+        if let ssa::SsaTerm::TailCallDirect { callee, args } = &block.term {
+            assert_eq!(*callee, me);
+            block.term = ssa::SsaTerm::Jump { target: ssa::BlockId(0), args: args.clone() };
+            jumps += 1;
+        }
+    }
+    assert_eq!(jumps, 1);
+    beamc_core::opt::wf::check_function(&p, f).expect("well-formed");
+    let facts = Facts::all_any(&p);
+    let found = solve(&p, &Bifs::new(&p), &facts, &safe::roots(&p));
+    let refused = refused(&p, &facts, &found.claims, &found.types);
+    assert!(refused.contains(&"bad_argument_of_one_that_calls_itself".to_string()), "{refused:?}");
+}

@@ -496,7 +496,7 @@ impl<'a> Fine<'a> {
         self.come_in(0, &[]);
         let mut k = 0;
         while k < f.blocks[0].params.len() {
-            let ty = if k < self.claims.params.len() { self.claims.params[k] } else { ANY };
+            let ty = self.argument(k);
             let p = f.blocks[0].params[k].0;
             let ty = self.allowed(p, ty);
             self.fits(p, ty);
@@ -1785,11 +1785,29 @@ impl<'a> Fine<'a> {
         }
     }
 
-    /// Which of the function's parameters `v` is, or `NEW`.
+    /// What is claimed of argument `k`.
+    fn argument(&self, k: usize) -> Ty {
+        if k < self.claims.params.len() {
+            self.claims.params[k]
+        } else {
+            ANY
+        }
+    }
+
+    /// Whether the parameters of the first block are what the function was called with wherever they
+    /// are looked at: not if it jumps there.
+    fn keeps_arguments(&self) -> bool {
+        self.s.cfg.preds[0].is_empty()
+    }
+
+    /// Which of the function's arguments `v` is, or `NEW`.
     fn parameter(&self, v: ValId) -> u32 {
         let v = self.canon(v);
         let entry = &self.f.blocks[0].params;
         let mut same = NEW;
+        if !self.keeps_arguments() {
+            return same;
+        }
         let mut k = 0;
         while k < entry.len() {
             if entry[k].0 == v {
@@ -1829,10 +1847,11 @@ impl<'a> Fine<'a> {
             self.out.answers.push(Answer { params: Vec::new(), ret: NONE, same });
         }
         let entry = &self.f.blocks[0].params;
+        let kept = self.keeps_arguments();
         let first = self.out.answers[way].ret == NONE;
         let mut k = 0;
         while k < entry.len() {
-            let p = self.cur[entry[k].0 as usize];
+            let p = if kept { self.cur[entry[k].0 as usize] } else { self.argument(k) };
             if first {
                 self.out.answers[way].params.push(p);
             } else {
