@@ -456,12 +456,13 @@ private theorem raisesFrom_exc_eq {σs g1 g2 : State World} {pre1 pre2 : Trace} 
   (`UnwindStack.unw_ret`);
 - `ks = K :: ks'`, `K.cont.callHandler = some xh`: lands at the caller's handler resume point
   (`ResumeExc.unw_ret_step_inv`, using `ResumeOk`'s 5th conjunct `ResumeExcArm`), parameterized on
-  `hsafe` (source safety at `landed`) and `hnp` (a handler check is not `Raising`). -/
+  `hsafe` (source safety at `landed`) and `hlc` (a call with a handler has a local check,
+  `LocalCheck`, closing `¬ Raising` via `ResumeExc.not_raising_of_ret_local`). -/
 theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
-    (hnp : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
+    (hlc : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
       UnwStacked P mabi R (StackR P mabi R row) σs n →
       Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
-      K.cont.callHandler.isSome = true → ¬ Raising P R.T.st (n + 1)) :
+      K.cont.callHandler.isSome = true → LocalCheck P K.call.func K.call.m.pc) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
   have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
@@ -598,7 +599,17 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           generalize g.stack = cs at hsw
           cases hsw with
           | cons _ _ _ _ r _ => exact r
-        have hnp' : ¬ Raising P R.T.st (k.1 + 1) := hnp σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)
+        have hret_pos : (R.T.st (k.1 + 1)).func = K.call.func ∧ (R.T.st (k.1 + 1)).m.pc = K.call.m.pc + 1 := by
+          obtain ⟨-, hret_s⟩ := ret_step hstep hr
+          rcases hret_s with ⟨_, _, _, hfs, hretpost, hpost⟩ | ⟨hfs, -⟩
+          · rw [hfr_eq] at hfs; cases hfs
+            rw [hpost]; exact ⟨rfl, hretpost.2.2.2.1⟩
+          · rw [hfr_eq] at hfs; cases hfs
+        have hlc' : LocalCheck P (R.T.st (k.1 + 1)).func K.call.m.pc := by
+          rw [hret_pos.1]
+          exact hlc σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)
+        have hnp' : ¬ Raising P R.T.st (k.1 + 1) :=
+          ResumeExc.not_raising_of_ret_local S.prod hin hr hlc' hret_pos.2
         obtain ⟨htrav', hemp'⟩ := EmptyCall.resume_pos S.ret.nr S.trace r.Cut r.U hresK.1 (S.fn K.g hKg).segs
           (S.fn K.g hKg).table (S.fn K.g hKg).fwd htravK hretK hnp'
         have hexc_e : MachEv.ExcOf P.arch mabi P.prog (R.T.st k.1) e_u :=

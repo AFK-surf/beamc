@@ -1,4 +1,6 @@
 import BeamcProofs.RouteB.Checker.CallResume
+import BeamcProofs.RouteB.Checker.MacroWindow
+import BeamcProofs.RouteB.Checker.OwnCheck
 import BeamcProofs.RouteB.Checker.UnwindHandler
 
 /-!
@@ -36,7 +38,8 @@ open BeamcProofs.CertCheck.CutWalk (Inv SlotOpens)
 open BeamcProofs.RouteB.Checker (CPath Extends)
 open BeamcProofs.RouteB.Checker.Callee (AtCall)
 open BeamcProofs.RouteB.Checker.CutWhole
-open BeamcProofs.RouteB.Checker.MacroBounds (opOf)
+open BeamcProofs.RouteB.Checker.MacroBounds (AtFail InProp LocalCheck Raising opOf)
+open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf resolver_ops tail_ops)
 open BeamcProofs.RouteB.Checker.RaiseFrom (RaisesFrom landed)
 open BeamcProofs.RouteB.Checker.RetClause (RetAbi)
 open BeamcProofs.RouteB.Checker.UnwindHandler (StackRL unw_ret_step)
@@ -162,5 +165,97 @@ theorem resumeExcOk_of_inv_call (R0 : Reads) (gcG : BeamcProofs.CertCheck.CutWal
       (opens kr hret htrav')
   rw [hch_len]
   exact inv_congr hinv same
+
+/-! ## Ruling out `Raising` after a `Ret` into a call with a local handler check -/
+
+/-- A `Ret` step cannot leave position `n + 1` in propagation code (`InProp`), because `RunOp`
+(after dropping the unconditional `Ret` disjunct) accepts neither `Ret` as a step nor a resolver
+call landing at `Ret`. -/
+theorem not_inProp_of_ret (hP : ProducerOf P) {n : Nat}
+    (hin : BeamcProofs.Top.InLen R.T.len (n + 1)) (hr : opOf P (R.T.st n) = some .Ret) :
+    ¬ InProp P R.T.st (n + 1) := by
+  have hr_at : P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some .Ret := hr
+  rintro (⟨i, hi, hu, hrun⟩ | ⟨i, hi, hle, hres, -⟩)
+  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with hlt | h_eq
+    · obtain ⟨ops, hops, -, hro⟩ := hrun n hlt (Nat.lt_succ_self n)
+      have hop : ops[(R.T.st n).m.pc]? = some .Ret := by
+        simpa [MachEv.Prog.opAt, hops] using hr_at
+      rcases hro with hprop | ⟨op, ho, hw, -⟩
+      · generalize (R.T.st n).m.pc = pc0 at hop hprop
+        generalize (R.T.st (n + 1)).m.pc = pc1 at hprop
+        cases hprop with
+        | cmp h _ _ | jcc h _ _ | label h | jmp h _ _ | movNV h _ _ | frameExit h _ _ =>
+          rw [hop] at h; cases h
+      · rw [hop] at ho
+        cases ho
+        cases hw
+    · subst i
+      rcases hu with (⟨l, ho, -, -⟩ | ⟨l, p, sp, ho, -, -⟩) | ⟨c, hcal, -⟩
+      · have : P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some (.Jcc .Eq l) := ho
+        rw [hr_at] at this
+        cases this
+      · have : P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some (.Jmp l) := ho
+        rw [hr_at] at this
+        cases this
+      · simp [MachEv.AbiTable.calleeAt, hr_at] at hcal
+  · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with hlt | h_eq
+    · obtain rfl : n = i + 1 := by omega
+      obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (R.T.step i (hin.le (Nat.le_succ (i + 1))))
+      unfold MachEv.RowSat at hrow
+      obtain ⟨hstep, -⟩ := hrow
+      rw [hP.next c hcr] at hstep
+      obtain ⟨hpc, hfn, -⟩ := hstep
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st i).func]? = some ops := by
+        cases hf : P.prog.funcs[(R.T.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      have hcmp : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? =
+          some (.CmpRI (P.W (R.T.st i).func).p0.ri.cret 0#i32) := by
+        rcases hshape with h | h
+        · obtain ⟨_, _, hc, -, -⟩ := resolver_ops h; exact hc
+        · obtain ⟨_, _, hc, -, -, -⟩ := tail_ops h; exact hc
+      have hret' : (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? = some .Ret := by
+        have := hr_at
+        rw [hfn, hpc, hq] at this
+        simpa [MachEv.Prog.opAt, hops] using this
+      rw [hcmp] at hret'
+      cases hret'
+    · subst i
+      obtain ⟨⟨c, hcal, -⟩, -⟩ := hres
+      simp [MachEv.AbiTable.calleeAt, hr_at] at hcal
+
+/-- A state at `pc + 1` where the call at `pc` has a local handler check (`LocalCheck`) is not
+`AtFail` (its branch does not jump to a propagation block). -/
+theorem not_atFail_of_localCheck {s : MachEv.State World} {pc : Nat}
+    (hlc : LocalCheck P s.func pc) (hpc : s.m.pc = pc + 1) : ¬ AtFail P s := by
+  rintro ⟨-, q, l, -, K, hq, -, -⟩
+  have heq : q.val = pc := by omega
+  rw [← heq] at hlc
+  exact OwnCheck.not_localCheck_of_checkAt K hlc
+
+/-- After a `Ret` step, `Raising` holds at `n + 1` only if `AtFail` holds there. -/
+theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
+    (hin : BeamcProofs.Top.InLen R.T.len (n + 1)) (hr : opOf P (R.T.st n) = some .Ret)
+    (hnf : ¬ AtFail P (R.T.st (n + 1))) : ¬ Raising P R.T.st (n + 1) := by
+  rintro (hprop | haf | ⟨m, hm, h⟩)
+  · exact not_inProp_of_ret hP hin hr hprop
+  · exact hnf haf
+  · obtain rfl : n = m := by omega
+    rcases h with ⟨-, _, _, _, -, -, ho, -⟩ | ⟨sp, ho⟩
+    · rw [hr] at ho
+      cases ho
+    · rw [hr] at ho
+      cases ho
+
+/-- Returning from propagation code (`Ret`) into a call with a local handler check (`LocalCheck`)
+lands outside `Raising`. -/
+theorem not_raising_of_ret_local (hP : ProducerOf P) {n pc : Nat}
+    (hin : BeamcProofs.Top.InLen R.T.len (n + 1)) (hr : opOf P (R.T.st n) = some .Ret)
+    (hlc : LocalCheck P (R.T.st (n + 1)).func pc) (hpc : (R.T.st (n + 1)).m.pc = pc + 1) :
+    ¬ Raising P R.T.st (n + 1) :=
+  not_raising_of_ret hP hin hr (not_atFail_of_localCheck hlc hpc)
 
 end BeamcProofs.RouteB.Checker.ResumeExc
