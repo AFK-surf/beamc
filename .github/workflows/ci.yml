@@ -919,7 +919,7 @@ jobs:
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier \
             --case '*inline_bif*' --case '*bs_web*' --case 'clbg_binarytrees'
           gate corpus-a python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
-            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot'
+            --case 'wasm_emitter_*' --case wasm_input_order --case 'clbg_mandelbrot' --case 'e2e_wide_tuples*'
           gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
           gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
           gate sockets python3 scripts/test-beamc-wasm-sockets.py --no-build

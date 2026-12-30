@@ -1,13 +1,14 @@
 %% cutrt.sh's program for the builtins that give up the processor part-way through what they are given, under --cut-switch: `++`/2,
 %% `--`/2, length/1, lists:member/2, lists:keyfind/3, lists:keymember/3, lists:keysearch/3, lists:reverse/2, list_to_binary/1,
-%% iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1 and maps:from_list/1, each called 64 times from a frame that
-%% holds its arguments, on a list of 2,049 pairs or 8,192 bytes; maps:keys/1 and maps:merge/2 as often on a map of 2,048; and setelement/3, insert_element/3 and
-%% delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew from a pair. The calls of one builtin
-%% together cost more than a slice (4,000 reductions, about 16 elements each), so that the process is switched out in one of them
-%% (cutrt.py asks for it, SWITCHED); one list that long would be past what the probe decodes (PROBE_DECODE_LIMIT), and nothing said
-%% of it. A wrong answer matches no clause (Raise); `_` is in the patterns since one without would be a literal. No function has two
-%% calls before its last one, as in cutheap, and each builtin has one of its own (do_app/2 and so on): the build finds no certificate
-%% for one function with all of them (nomatch:exception-propagation). A builtin in a guard is outside the certified opcodes.
+%% iolist_to_binary/1, binary_to_list/1, list_to_float/1, binary_to_float/1 and maps:from_list/1, each called 64 times from a frame
+%% that holds its arguments, on a list of 2,049 pairs or a text of 8,192; maps:keys/1 and maps:merge/2 as often on a map of 2,048;
+%% and setelement/3, insert_element/3 and delete_element/2 256 times each on a tuple of 290 elements, which insert_element/3 grew
+%% from a pair. The calls of one builtin together cost more than a slice (4,000 reductions, about 16 elements each), so that the
+%% process is switched out in one of them (cutrt.py asks for it, SWITCHED); one list that long would be past what the probe decodes
+%% (PROBE_DECODE_LIMIT), and nothing said of it. A wrong answer matches no clause (Raise); `_` is in the patterns since one without
+%% would be a literal. No function has two calls before its last one, as in cutheap, and each builtin has one of its own (do_app/2 and
+%% so on): the build found no certificate for one function with all of them (nomatch:exception-propagation). A builtin in a guard is
+%% outside the certified opcodes.
 -module(cutyield).
 -export([main/0]).
 -compile(no_type_opt).
