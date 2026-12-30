@@ -600,7 +600,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     exact cutHeap_of M.sep M.osep M.omem
   · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (by simp [applyCont])
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (fun h => by simp [applyCont] at h)
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
