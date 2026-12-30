@@ -1166,32 +1166,43 @@ trapping_arith_helper!(beamrt_bif_int_div, beamrt_bif_int_div_legacy, div_impl, 
 trapping_arith_helper!(beamrt_bif_rem, beamrt_bif_rem_legacy, rem_impl, Rem);
 arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 
-/// Cross-crate contract (`beamc-core::encode::function_meta::rt_sym_needs_stack_map`):
-/// `beamrt_bif_cmp` / `cmp_impl` must NEVER allocate on the process heap, trigger GC,
-/// raise an exception, or yield/suspend. `beamc-core` relies on this invariant to omit
-/// a dedicated `StackMap`/`Pcln` entry for `beamrt_bif_cmp` callsites. If reduction
-/// preemption or heap allocation is ever added here, update `rt_sym_needs_stack_map`
-/// in `crates/beamc-core` in the same change.
-pub(crate) extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
-    if exact != 0 {
-        return (!crate::term::eq_exact(Eterm(a), Eterm(b))) as u64;
-    }
-    crate::term::cmp(Eterm(a), Eterm(b)) as i64 as u64
+/// It allocates and raises nothing. With large terms it gives up the turn and goes on in the next one.
+pub(crate) extern "C" fn cmp_impl(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    let word = if exact != 0 {
+        p.equal(Eterm(a), Eterm(b), true).map(|equal| !equal as u64)
+    } else {
+        p.compare(Eterm(a), Eterm(b), false).map(|order| order as i64 as u64)
+    };
+    word.unwrap_or_else(|| give_up(p))
 }
-crate::os_thunk!(
+
+/// What a helper returns whose process gives up its turn: it is called again in the next.
+#[cold]
+pub(crate) fn give_up(p: &mut Process) -> u64 {
+    p.yield_reason = Y_YIELD;
+    BLOCK
+}
+
+crate::blocking_thunk!(
     /// `beamrt_bif_cmp(ctx, A, B, Exact)`: `Exact == 0` → total term order with `==` number
     /// semantics (-1, 0, 1); `Exact != 0` → 0 iff `A =:= B` (else 1).
-    /// See `cmp_impl` for the `rt_sym_needs_stack_map` no-GC / no-alloc / no-yield contract.
-    beamrt_bif_cmp => cmp_impl; (ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64)
+    beamrt_bif_cmp, beamrt_bif_cmp_legacy => cmp_impl; (ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64)
 );
 
-extern "C" fn eq_exact_impl(_ctx: *mut ProcessCtx, a: u64, b: u64) -> u64 {
-    crate::term::eq_exact(Eterm(a), Eterm(b)) as u64
+/// What compiled code asks before [`beamrt_bif_cmp`], which it has to be ready to suspend in: the same answer, or
+/// `COMPARE_UNSETTLED` if the terms are large.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_compare(a: u64, b: u64, exact: u64) -> u64 {
+    let (a, b) = (Eterm(a), Eterm(b));
+    let word = if exact != 0 {
+        crate::term::equal_at_a_look(a, b, true).map(|equal| !equal as u64)
+    } else {
+        crate::term::order_at_a_look(a, b, false).map(|order| order as i64 as u64)
+    };
+    word.unwrap_or(beamc_wasm_abi::COMPARE_UNSETTLED)
 }
-crate::os_thunk!(
-    /// `A =:= B` for boxed terms: returns 1 or 0.
-    beamrt_bif_eq_exact => eq_exact_impl; (ctx: *mut ProcessCtx, a: u64, b: u64)
-);
 
 // ------------------------------------------------------------------------------------------
 // Generic BIF calls (with traps)
@@ -2138,36 +2149,6 @@ crate::os_thunk!(
 // ------------------------------------------------------------------------------------------
 // Maps, records, binaries
 // ------------------------------------------------------------------------------------------
-
-extern "C" fn map_get_impl(ctx: *mut ProcessCtx, m: u64, k: u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let m = Eterm(m);
-    if !m.is_map() {
-        let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADMAP), m]);
-        return fail(p, Exc::error(r));
-    }
-    p.ctx.exc_class = abi::EXC_NONE;
-    map::get(m, Eterm(k)).map(|v| v.0).unwrap_or(NON_VALUE)
-}
-crate::os_thunk!(
-    /// `#{K := V}` lookup: value, or THE_NON_VALUE with `exc_class == 0` when the key is
-    /// missing (match failure) / `{badmap, M}` pending when `M` is not a map.
-    beamrt_map_get => map_get_impl; (ctx: *mut ProcessCtx, m: u64, k: u64)
-);
-
-extern "C" fn map_put_impl(ctx: *mut ProcessCtx, m: u64, k: u64, v: u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let m = Eterm(m);
-    if !m.is_map() {
-        let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADMAP), m]);
-        return fail(p, Exc::error(r));
-    }
-    map::put(p, m, Eterm(k), Eterm(v)).0
-}
-crate::os_thunk!(
-    /// `M#{K => V}`.
-    beamrt_map_put => map_put_impl; (ctx: *mut ProcessCtx, m: u64, k: u64, v: u64)
-);
 
 extern "C" fn record_get_impl(ctx: *mut ProcessCtx, r: u64, field: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
@@ -4001,7 +3982,7 @@ mod bif_cmp_determinism_tests {
             funs.push((8, crate::heap::make_fun(&mut p, two, &[t2, t])));
             funs.push((9, crate::heap::make_fun(&mut p, one, &[inner])));
         }
-        let ctx = core::ptr::null_mut();
+        let ctx = &mut p.ctx as *mut ProcessCtx;
         for &(i, a) in &funs {
             for &(j, b) in &funs {
                 assert_eq!(cmp_impl(ctx, a.0, b.0, 1), (i != j) as u64, "=:= of {i} and {j}");
@@ -4024,7 +4005,7 @@ mod bif_cmp_determinism_tests {
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
         let ts = terms(&mut p);
-        let ctx = core::ptr::null_mut();
+        let ctx = &mut p.ctx as *mut ProcessCtx;
         let mut first = Vec::new();
         for &a in &ts {
             for &b in &ts {

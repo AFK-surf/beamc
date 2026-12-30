@@ -2102,7 +2102,7 @@ fn rt_entries_match_the_lean_table() {
 }
 
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
-/// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
+/// one; a `Spec` kind does not suspend but for `BifMul` and `BifCmp`; an admitted row is one the certified templates call
 /// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
 /// the cut route accepts (`GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd`, `BifSub`, `Send`).
 #[test]
@@ -2113,7 +2113,8 @@ fn rt_entries_invariants() {
         if e.admitted {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
-        if e.key != T::BifMul {
+        // (With large numbers and terms these go on in the next turn.)
+        if !matches!(e.key, T::BifMul | T::BifCmp) {
             assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
         }
         // Calling-convention columns: an `Own` row carries none; a producer row names its
@@ -2155,7 +2156,10 @@ fn rt_entries_invariants() {
         ("erlang", "monotonic_time", 1),
         ("erlang", "alias", 1),
         ("os", "system_time", 1),
+        ("maps", "remove", 2),
         ("erlang", "error", 3),
+        ("erlang", "=:=", 2),
+        ("erlang", "=/=", 2),
         ("erlang", "++", 2),
         ("lists", "member", 2),
         ("lists", "reverse", 2),
@@ -2178,10 +2182,27 @@ fn rt_entries_invariants() {
         ("maps", "keys", 1),
         ("maps", "from_list", 1),
         ("lists", "keysearch", 3),
+        ("erlang", "map_get", 2),
+        ("erlang", ">=", 2),
+        ("maps", "find", 2),
+        ("erlang", "is_map_key", 2),
+        ("maps", "put", 3),
+        ("erlang", "max", 2),
+        ("erlang", "min", 2),
+        ("maps", "take", 2),
         ("erlang", "*", 2),
         ("erlang", "setelement", 3),
+        ("maps", "is_key", 2),
+        ("maps", "update", 3),
+        ("erlang", "==", 2),
+        ("erlang", "/=", 2),
+        ("erlang", "<", 2),
+        ("erlang", "=<", 2),
+        ("erlang", ">", 2),
         ("erlang", "insert_element", 3),
         ("erlang", "delete_element", 2),
+        ("maps", "get", 2),
+        ("erts_internal", "cmp_term", 2),
         ("erlang", "float_to_binary", 2),
         ("erlang", "float_to_list", 2),
         ("erlang", "binary_to_float", 1),

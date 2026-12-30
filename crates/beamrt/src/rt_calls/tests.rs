@@ -419,6 +419,53 @@ fn term_comparison_does_nothing_else() {
     });
 }
 
+/// Of two large terms compiled code has the order, and of a map with a large key what it asks of it, after some
+/// turns of the process, in which nothing else is done.
+#[test]
+fn compiled_code_waits_for_large_terms() {
+    use beamc_core::encode::{PRIM_HAS_MAP_FIELDS, PRIM_MAP_GET_ELEMENTS, PRIM_MAP_PUT_ASSOC, PRIM_MAP_PUT_EXACT};
+    in_a_process_alone("rt_calls::tests::compiled_code_waits_for_large_terms", |p| {
+        // `TableHeader`, then a `PrimTableEntry` of each.
+        static TABLE: [u32; 18] = [
+            4, 0, PRIM_MAP_GET_ELEMENTS, 0, 0, 0, PRIM_HAS_MAP_FIELDS, 0, 0, 0, PRIM_MAP_PUT_ASSOC, 0, 0, 0, PRIM_MAP_PUT_EXACT, 0, 0, 0,
+        ];
+        crate::prim::set_prim_table(TABLE.as_ptr() as usize);
+        let wait = |p: &mut Process, thunk: *const (), args: [u64; 3], given: &[Eterm]| {
+            given.iter().enumerate().for_each(|(i, arg)| p.set_x(i, *arg));
+            out_of_reductions(p);
+            let (answer, seen) = observe_naming(p, |p| call(p, thunk, args));
+            assert_eq!(seen.changed, [""; 0]);
+            let yields = seen.events.iter().filter(|event| **event == Event::SwitchedOut(Y_YIELD)).count();
+            assert!(yields >= 2 && yields == seen.events.len(), "{:?}", seen.events);
+            assert!(p.trap.is_none());
+            answer
+        };
+        call(p, beamrt_gc_alloc_thunk as *const (), [12 * LONG as u64, 0, 0]);
+        let [one, same, other] = [Eterm::NIL, Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail));
+        let cmp = beamrt_bif_cmp_thunk as *const ();
+        for (a, b, exact, expected) in [(one, same, 1, 0), (one, other, 1, 1), (one, same, 0, 0), (one, other, 0, 1), (other, one, 0, -1)] {
+            assert_eq!(wait(p, cmp, [a.0, b.0, exact], &[]) as i64, expected);
+        }
+        let prim = beamrt_prim_thunk as *const ();
+        let map = crate::map::from_pairs(p, &[(one, Eterm::small(1)), (Eterm::OK, Eterm::small(3))]);
+        let value = |p: &Process, key| p.x(0).is_map().then(|| crate::map::get(p.x(0), key).map(show));
+        assert_eq!(wait(p, prim, [0, 3, 0], &[map, Eterm::OK, same]), 1);
+        assert_eq!((show(p.x(0)), show(p.x(1))), ("3".into(), "1".into()));
+        assert_eq!(wait(p, prim, [1, 2, 0], &[map, same]), 1);
+        assert_eq!(wait(p, prim, [1, 2, 0], &[map, other]), 0);
+        assert_eq!(wait(p, prim, [2, 3, 0], &[map, same, Eterm::small(5)]), 1);
+        assert_eq!((crate::map::size(p.x(0)), value(p, one)), (2, Some(Some("5".into()))));
+        assert_eq!(wait(p, prim, [2, 5, 0], &[map, same, Eterm::small(5), other, Eterm::small(6)]), 1);
+        assert_eq!((crate::map::size(p.x(0)), value(p, one), value(p, other)), (3, Some(Some("5".into())), Some(Some("6".into()))));
+        assert_eq!(wait(p, prim, [3, 3, 0], &[map, same, Eterm::small(7)]), 1);
+        assert_eq!((crate::map::size(p.x(0)), value(p, one)), (2, Some(Some("7".into()))));
+        assert_eq!(wait(p, prim, [3, 3, 0], &[map, other, Eterm::small(7)]), 0);
+        assert_eq!(raised(p).0, abi::EXC_ERROR);
+        // The answer is its own: nothing is left that the next question could be answered with.
+        assert_eq!(wait(p, cmp, [one.0, other.0, 0], &[]), 1);
+    });
+}
+
 /// `RowSem.arith`: the result is the specification's (`mixedArithmetic`, `arithClass`), or `THE_NON_VALUE` with its
 /// exception. The integers are judged by `i128`, a word for one that fits and a bignum for one that does not.
 #[test]
@@ -1409,8 +1456,8 @@ const ENDS: &[(&str, &str, usize, &str)] = &[
     ("bif.rs", "std::process::exit(", 2, "erlang:halt/2"),
     ("bif.rs", "std::process::abort(", 1, "erlang:halt/2 with abort"),
     ("scheduler.rs", "std::process::abort(", 2, "a stack that overflowed its reservation; a panic in a Rust host without the hook"),
-    ("asm_ctx.rs", "\"ud2\"", 4, "behind a call or jump that does not come back (x86-64)"),
-    ("asm_ctx.rs", "\"brk #", 4, "the same on AArch64"),
+    ("asm_ctx.rs", "\"ud2\"", 3, "behind a call or jump that does not come back (x86-64)"),
+    ("asm_ctx.rs", "\"brk #", 3, "the same on AArch64"),
 ];
 
 /// Functions of beamrt with such a name that end no instance.
@@ -3896,6 +3943,19 @@ fn long(p: &mut Process, tail: Eterm) -> Eterm {
     (1..=LONG).rev().fold(tail, |list, i| heap::make_cons(p, Eterm::small(i), list))
 }
 
+/// `{L, L}` with a [`long`] list.
+fn twice(p: &mut Process, tail: Eterm) -> Eterm {
+    let list = long(p, tail);
+    heap::make_tuple(p, &[list, list])
+}
+
+/// A key that is [`twice`] the list with `tail`, `more`, and a map with one that is so with `[]`.
+fn with_map(p: &mut Process, tail: Eterm, more: &[Eterm]) -> Vec<Eterm> {
+    let (key, there) = (twice(p, tail), twice(p, Eterm::NIL));
+    let map = crate::map::from_pairs(p, &[(there, Eterm::small(1)), (Eterm::OK, Eterm::small(3))]);
+    [&[key], more, &[map]].concat()
+}
+
 /// The option `name` as often as `LONG` says, and `last`.
 fn many(p: &mut Process, name: &'static str, last: Eterm) -> Eterm {
     let last = heap::make_cons(p, last, Eterm::NIL);
@@ -3928,6 +3988,29 @@ fn one_and_sevens(p: &mut Process, tail: Eterm) -> Eterm {
 /// Every admitted builtin that may yield, by arguments that make it yield twice or more: where it returns, and, but for those that raise
 /// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`, the tuples), where it raises after that.
 const YIELDING: &[(&str, &str, Arguments)] = &[
+    ("erlang", "=:=", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "=/=", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", ">=", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "max", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "min", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "==", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "/=", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "<", |p| [Eterm::OK, Eterm::NIL].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "=<", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", ">", |p| [Eterm::NIL, Eterm::OK].map(|tail| twice(p, tail)).to_vec()),
+    ("erts_internal", "cmp_term", |p| [Eterm::NIL; 2].map(|tail| twice(p, tail)).to_vec()),
+    ("erlang", "map_get", |p| with_map(p, Eterm::NIL, &[])),
+    ("erlang", "map_get", |p| with_map(p, Eterm::OK, &[])),
+    ("erlang", "is_map_key", |p| with_map(p, Eterm::NIL, &[])),
+    ("maps", "find", |p| with_map(p, Eterm::NIL, &[])),
+    ("maps", "put", |p| with_map(p, Eterm::NIL, &[Eterm::small(2)])),
+    ("maps", "put", |p| with_map(p, Eterm::OK, &[Eterm::small(2)])),
+    ("maps", "take", |p| with_map(p, Eterm::NIL, &[])),
+    ("maps", "remove", |p| with_map(p, Eterm::NIL, &[])),
+    ("maps", "is_key", |p| with_map(p, Eterm::OK, &[])),
+    ("maps", "update", |p| with_map(p, Eterm::NIL, &[Eterm::small(2)])),
+    ("maps", "update", |p| with_map(p, Eterm::OK, &[Eterm::small(2)])),
+    ("maps", "get", |p| with_map(p, Eterm::NIL, &[])),
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::OK]),
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
     ("erlang", "++", |p| vec![long(p, Eterm::OK), Eterm::OK]),

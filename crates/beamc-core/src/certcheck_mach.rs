@@ -2792,15 +2792,16 @@ pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::tabl
 
 /// Does row `e` describe a target-only, non-collecting epoch boundary (BIFCMP-ROW-TRUSTED 1-3,
 /// read from the row)? Its kind is `SpecSign` (`RowSem.termCmp`: a function of the operands and
-/// the raw memory, no trace event and the world unchanged), it does not collect, suspend, write
-/// the heap or leave through a pending exit, and its source footprint is empty. Every row
+/// the raw memory, no trace event and the world unchanged), it does not collect, write
+/// the heap or leave through a pending exit, and its source footprint is empty. It may suspend: a
+/// process that goes on with a call in its next turn is not collected before that. Every row
 /// `MachEv.osBodyRow` builds writes no frame slot (`writtenSlots = []`, R-RT-OSBODY), so such a
 /// row keeps the frame (NONCOLLECT-FRAME-CARRY) and moves no value (BIFCMP-EPOCH-CARRY).
 fn row_is_boundary(e: crate::mach_verify::linear::table::RtEntry) -> bool {
     if e.kind != crate::mach_verify::linear::table::RtKind::SpecSign {
         return false;
     }
-    if e.collects || e.suspends || e.may_exit || e.writes_heap {
+    if e.collects || e.may_exit || e.writes_heap {
         return false;
     }
     e.footprint == 0
@@ -2822,7 +2823,7 @@ pub fn barrier_is_boundary(op: u32) -> bool {
 /// (BIFCMP-ROW-TRUSTED 2): `B_BIFCMP` (R-RT-BifCmp), `B_ADD` and `B_SUB`.
 pub fn barrier_keeps_frame(op: u32) -> bool {
     match barrier_rt_row(op) {
-        Some(e) => !e.collects && !e.suspends,
+        Some(e) => !e.collects,
         None => false,
     }
 }
@@ -4027,7 +4028,7 @@ mod tests {
     }
 
     /// BIFCMP-ROW-TRUSTED (a): the boundary facts come from BifCmp's `RT_ENTRIES` row, not from
-    /// the barrier's code. A row that collects, suspends, may exit, writes the heap, has a
+    /// the barrier's code. A row that collects, may exit, writes the heap, has a
     /// footprint or is not `SpecSign` is no boundary, and the barrier then collects as its row says.
     #[test]
     fn boundary_facts_come_from_the_runtime_row() {
@@ -4045,9 +4046,7 @@ mod tests {
         let mut r = row;
         r.collects = true;
         assert!(!row_is_boundary(r));
-        let mut r = row;
-        r.suspends = true;
-        assert!(!row_is_boundary(r));
+        assert!(row.suspends);
         let mut r = row;
         r.may_exit = true;
         assert!(!row_is_boundary(r));

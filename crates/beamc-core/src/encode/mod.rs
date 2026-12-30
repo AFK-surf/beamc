@@ -352,16 +352,6 @@ pub fn encode_function_code(
 /// Symbol, StackMap and Pcln entries of function `fi` from its layout: the entry row, then
 /// one StackMap + Pcln row per safepoint in pc order (safepoint pcs are emitted in increasing
 /// order except that cold paths follow the main body; insertion sort, stable).
-/// Whether a runtime helper call requires `StackMap` / `Pcln` metadata at its return PC.
-/// Fail-closed: only runtime helpers proven to never allocate on the process heap, trigger GC,
-/// raise an exception, or walk the stack return `false`.
-fn rt_sym_needs_stack_map(sym: crate::mach::RtSym) -> bool {
-    match sym {
-        crate::mach::RtSym::BifCmp => false,
-        _ => true,
-    }
-}
-
 pub fn function_meta(
     prog: &PhysMachProgram,
     fi: usize,
@@ -402,41 +392,9 @@ pub fn function_meta(
         order[pos] = k;
         k += 1;
     }
-    // Fail-closed safepoint metadata filtering: retain StackMap/Pcln by default, omitting a
-    // safepoint only when it is referenced at least once and every reference satisfies
-    // `!rt_sym_needs_stack_map(sym)`.
-    let mut sp_seen_any = alloc::vec![false; f.safepoints.len()];
-    let mut sp_seen_needed = alloc::vec![false; f.safepoints.len()];
-    let mut op_i = 0;
-    while op_i < f.ops.len() {
-        match f.ops[op_i] {
-            MachOp::CallRt { sym, safepoint } => {
-                let si = safepoint as usize;
-                if si < sp_seen_any.len() {
-                    sp_seen_any[si] = true;
-                    if rt_sym_needs_stack_map(sym) {
-                        sp_seen_needed[si] = true;
-                    }
-                }
-            }
-            MachOp::CallFunc { safepoint, .. } | MachOp::CallInd { safepoint, .. } => {
-                let si = safepoint as usize;
-                if si < sp_seen_any.len() {
-                    sp_seen_any[si] = true;
-                    sp_seen_needed[si] = true;
-                }
-            }
-            _ => {}
-        }
-        op_i += 1;
-    }
     k = 0;
     while k < order.len() {
         let si = order[k];
-        if sp_seen_any[si] && !sp_seen_needed[si] {
-            k += 1;
-            continue;
-        }
         let pc = lay.safepoint_pcs[si];
         m.stack_maps.push(StackMapEntry {
             pc_offset: pc,
@@ -2244,49 +2202,6 @@ mod align_tests {
         assert_eq!(payload_free_prim_opcode(&PrimOp::TestArity(3)), None);
         assert_eq!(payload_free_prim_opcode(&PrimOp::Raise { class: 1 }), None);
         assert_eq!(payload_free_prim_opcode(&PrimOp::FloatArith(FloatOp::Sqrt)), None);
-    }
-
-    #[test]
-    fn function_meta_fail_closed_prunes_only_exclusive_bif_cmp_safepoints() {
-        use crate::mach::MachSafepoint;
-
-        let mut f = dummy_func(
-            alloc::vec![
-                MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 },
-                MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 1 },
-                MachOp::CallFunc { func: 0, safepoint: 1 },
-                MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 2 },
-                MachOp::Ret,
-            ],
-            0,
-            Vec::new(),
-        );
-        // sp0: BifCmp only -> omitted; sp1: BifCmp + CallFunc -> kept;
-        // sp2: GcAlloc -> kept; sp3: unreferenced -> kept (fail-closed).
-        f.safepoints = alloc::vec![
-            MachSafepoint { roots: Vec::new(), line: 10 },
-            MachSafepoint { roots: Vec::new(), line: 20 },
-            MachSafepoint { roots: Vec::new(), line: 30 },
-            MachSafepoint { roots: Vec::new(), line: 40 },
-        ];
-        let prog = PhysMachProgram {
-            atom_table: alloc::vec![String::from("m"), String::from("f")],
-            functions: alloc::vec![f],
-            exports: Vec::new(),
-            literals: Vec::new(),
-            on_load: Vec::new(),
-            records: Vec::new(),
-        };
-        let lay = FuncLayout {
-            start: 0,
-            len: 64,
-            safepoint_pcs: alloc::vec![8, 16, 24, 32],
-        };
-        let meta = function_meta(&prog, 0, false, &lay);
-        let sm_pcs: Vec<u32> = meta.stack_maps.iter().map(|e| e.pc_offset).collect();
-        let pcln_pcs: Vec<u32> = meta.pcln.iter().map(|e| e.pc_offset).collect();
-        assert_eq!(sm_pcs, [16, 24, 32]);
-        assert_eq!(pcln_pcs, [0, 16, 24, 32]);
     }
 
     #[test]

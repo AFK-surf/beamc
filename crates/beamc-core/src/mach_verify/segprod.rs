@@ -784,8 +784,7 @@ fn saved_csrs(mf: &PhysMachFunction) -> Vec<u32> {
 /// caller-saved allocatable GPRs, the scratch GPRs `s0` / `s1`, the allocatable FP registers and
 /// the FP scratch registers `fs0` / `fs1` (System V: all of xmm0..15 are caller-saved), and, unless
 /// `pinned_kept`, the pinned `heap` (r13) and `reds` (r14): compiled code and allocating runtime
-/// entries return with them changed. `pinned_kept` only for an entry whose row is shown to return
-/// them unchanged (today `BifCmp`, BIFCMP-ROW-TRUSTED 4). Never written: the callee-saved
+/// entries return with them changed. `pinned_kept` only where the caller writes them itself. Never written: the callee-saved
 /// registers, `sp` and `ctx`. RULES.md `CALL-CLOBBERS-ALL-CALLER-SAVED`: the checker keeps across
 /// a step every register the step does not write.
 fn push_caller_saved_none(p: &Prod, ws: &mut Vec<Write>, keep: &[u32], pinned_kept: bool) {
@@ -934,9 +933,9 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
     ws
 }
 
-/// `call_clobbers` for an entry whose row returns `heap` / `reds` unchanged (today only `BifCmp`,
-/// BIFCMP-ROW-TRUSTED 4): the same writes but those two.
-fn call_clobbers_pinned_kept(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
+/// `call_clobbers` for an entry whose row returns `heap` unchanged (today only `BifCmp`,
+/// BIFCMP-ROW-TRUSTED 4): the same writes but that one. (`reds` may be those of another turn.)
+fn call_clobbers_heap_kept(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
     let mut ws = Vec::new();
     let placeholder = ar.imm(0);
     let mut i = 0;
@@ -945,6 +944,7 @@ fn call_clobbers_pinned_kept(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Writ
         i += 1;
     }
     push_caller_saved_none(p, &mut ws, rets, true);
+    ws.push(Write { loc: Loc::Reg(p.ri.reds as u32), val: NONE });
     ws.push(flags_none());
     ws
 }
@@ -2219,7 +2219,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // `Barrier { B_BIFCMP, [exact], [a, b, e] }` (`e` the flag register's word), a target-only
         // epoch boundary (BIFCMP-FLOAT-NOT-BARRIER); its writes: `cret` the comparison
         // (`TermCmp`, resolved before the boundary), the other caller-saved registers and the
-        // flags clobbered, `heap` / `reds` kept (`call_clobbers_pinned_kept`, BIFCMP-ROW-TRUSTED 4).
+        // flags clobbered, `reds` too, `heap` kept (`call_clobbers_heap_kept`, BIFCMP-ROW-TRUSTED 4).
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
                 Some(0) => 0,
@@ -2231,7 +2231,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The flag register's node too, so the flag can be read off the segment's state.
             let e = reg(p, ar, p.ri.args[3], s);
             let cret = p.ri.cret as u32;
-            let mut ws = call_clobbers_pinned_kept(p, ar, &[cret]);
+            let mut ws = call_clobbers_heap_kept(p, ar, &[cret]);
             ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
             let mut args = Vec::new();
             args.push(a);

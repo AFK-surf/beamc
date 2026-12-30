@@ -12,10 +12,10 @@
 
 use crate::bif::Exc;
 use crate::binary::{self, BadArg, BsMatchState, BsSegment};
-use crate::exports::{fail, record_exception, ExcTrace};
+use crate::exports::{fail, give_up, record_exception, ExcTrace};
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
-use crate::term::{self, Eterm};
+use crate::term::Eterm;
 use crate::{gc, map, record};
 use beamc_core::abi;
 use beamc_core::encode::{RECORD_REF_ANY, RECORD_REF_EXTERNAL, RECORD_REF_LOCAL, RECORD_SCOPE_MODULE};
@@ -1147,20 +1147,11 @@ fn map_get_elements_many(p: &mut Process, m: Eterm, nargs: usize, branch_only: b
         return err(p, Exc::badarg());
     }
     let mut vals = [core::mem::MaybeUninit::<Eterm>::uninit(); abi::CTX_X_REG_COUNT];
-    let flat = map::flat_parts(m);
-    for (i, out) in vals[..count].iter_mut().enumerate() {
-        let key = p.x(i + 1);
-        let value = if let Some((keys, values)) = flat {
-            map::flat_get(keys, values, key)
-        } else {
-            map::hamt_get(m, key)
-        };
-        match value {
-            Some(v) => {
-                out.write(v);
-            }
-            None => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
-        }
+    let missing = map::get_all(p, m, count, |p, i| p.x(i + 1), |i, value| _ = vals[i].write(value));
+    match missing {
+        Ok(None) => {}
+        Ok(Some(key)) => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
+        Err(_) => return give_up(p),
     }
     for (i, v) in vals[..count].iter().enumerate() {
         p.set_x(i, unsafe { v.assume_init() });
@@ -1175,12 +1166,23 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
     }
     if nargs == 2 {
         let key = p.x(1);
-        return match map::get(m, key) {
-            Some(v) => ok1(p, v),
-            None => match_failure(p, branch_only, abi::ATOM_BADKEY, key),
+        return match map::find(p, m, key) {
+            Ok(Some(v)) => ok1(p, v),
+            Ok(None) => match_failure(p, branch_only, abi::ATOM_BADKEY, key),
+            Err(_) => give_up(p),
         };
     }
     map_get_elements_many(p, m, nargs, branch_only)
+}
+
+/// What an update of a map gives: the map, or that there is not the key it has.
+#[inline]
+fn give_updated(p: &mut Process, updated: Result<Result<Eterm, Eterm>, Exc>) -> u64 {
+    match updated {
+        Ok(Ok(m)) => ok1(p, m),
+        Ok(Err(key)) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
+        Err(_) => give_up(p),
+    }
 }
 
 #[inline(never)]
@@ -1192,10 +1194,8 @@ fn map_put_many(p: &mut Process, m: Eterm, nargs: usize, exact: bool) -> u64 {
     }
     // The descriptor's operand count bounds n, and every slot in 0..n was initialized.
     let pairs = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), n) };
-    match map::put_many(p, m, pairs, exact) {
-        Ok(m) => ok1(p, m),
-        Err(key) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
-    }
+    let updated = map::put_all(p, m, pairs, exact);
+    give_updated(p, updated)
 }
 
 fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
@@ -1206,40 +1206,21 @@ fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
     if nargs == 3 {
         let k = p.x(1);
         let v = p.x(2);
-        return if !exact {
-            let out = map::put(p, m, k, v);
-            ok1(p, out)
-        } else {
-            match map::put_exact1(p, m, k, v) {
-                Ok(out) => ok1(p, out),
-                Err(key) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
-            }
-        };
+        let updated = map::update(p, m, k, v, exact);
+        return give_updated(p, updated.map(|map| map.ok_or(k)));
     }
     map_put_many(p, m, nargs, exact)
 }
 
 #[inline]
-fn has_map_fields(p: &Process, nargs: usize) -> u64 {
+fn has_map_fields(p: &mut Process, nargs: usize) -> u64 {
     let m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
     if !m.is_map() {
         return 0;
     }
     let n = nargs.min(abi::CTX_X_MAX_ARGS);
-    if let Some((keys, values)) = map::flat_parts(m) {
-        for i in 1..n {
-            if map::flat_get(keys, values, p.x(i)).is_none() {
-                return 0;
-            }
-        }
-    } else {
-        for i in 1..n {
-            if map::hamt_get(m, p.x(i)).is_none() {
-                return 0;
-            }
-        }
-    }
-    1
+    let missing = map::get_all(p, m, n.saturating_sub(1), |p, i| p.x(i + 1), |_, _| ());
+    missing.map_or_else(|_| give_up(p), |missing| b(missing.is_none()))
 }
 
 #[inline]
@@ -1380,14 +1361,15 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         OP_CMP => {
             use beamc_core::ssa::CmpOp as C;
             let (a0, a1) = (x(p, 0), x(p, 1));
-            return b(match beamc_core::ssa::cmp_op_from_code(rd.u32()) {
-                Some(C::EqExact) => term::eq_exact(a0, a1),
-                Some(C::NeExact) => !term::eq_exact(a0, a1),
-                Some(C::Eq) => term::eq(a0, a1),
-                Some(C::Ne) => !term::eq(a0, a1),
-                Some(C::Lt) => term::cmp(a0, a1) == core::cmp::Ordering::Less,
-                Some(C::Ge) | None => term::cmp(a0, a1) != core::cmp::Ordering::Less,
-            });
+            let holds = match beamc_core::ssa::cmp_op_from_code(rd.u32()) {
+                Some(C::EqExact) => p.equal(a0, a1, true),
+                Some(C::NeExact) => p.equal(a0, a1, true).map(|equal| !equal),
+                Some(C::Eq) => p.equal(a0, a1, false),
+                Some(C::Ne) => p.equal(a0, a1, false).map(|equal| !equal),
+                Some(C::Lt) => p.compare(a0, a1, false).map(|order| order.is_lt()),
+                Some(C::Ge) | None => p.compare(a0, a1, false).map(|order| order.is_ge()),
+            };
+            return holds.map_or_else(|| give_up(p), b);
         }
         OP_TUPLE_SET_ELEMENT => {
             let idx = rd.u32() as usize;
@@ -1703,10 +1685,23 @@ extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     p.live_x = abi::CTX_X_REG_COUNT;
     r
 }
-crate::os_thunk!(
+/// [`beamrt_prim`] for compiled code, which has changed to the OS stack itself. A process that gives up its turn
+/// goes on with that.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) extern "C" fn prim_from_compiled(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
+    let done = prim_impl(ctx, desc, nargs);
+    if done == crate::asm_ctx::BLOCK {
+        let p = unsafe { from_ctx(ctx) };
+        p.set_resume_fn(beamrt_prim as *const () as usize);
+        p.resume_args = [desc, nargs, 0];
+    }
+    done
+}
+
+crate::blocking_thunk!(
     /// `beamrt_prim(ctx, desc, nargs)`: executes primitive descriptor `desc` of
     /// `beamc_prim_table` on `x_regs[0..nargs]` (see the module documentation).
-    beamrt_prim => prim_impl; (ctx: *mut ProcessCtx, desc: u64, nargs: u64)
+    beamrt_prim, beamrt_prim_legacy => prim_impl; (ctx: *mut ProcessCtx, desc: u64, nargs: u64)
 );
 
 #[cfg(test)]

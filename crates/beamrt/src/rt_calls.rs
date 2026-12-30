@@ -609,6 +609,8 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
 #[unsafe(naked)]
 unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, b: u64, c: u64, d: u64) -> u64 {
     core::arch::naked_asm!(
+        // (Compiled code keeps nothing in these over a call, so another process may leave its own there.)
+        "stp d8, d9, [sp, #-64]!", "stp d10, d11, [sp, #16]", "stp d12, d13, [sp, #32]", "stp d14, d15, [sp, #48]",
         "stp x19, x20, [sp, #-96]!", "stp x21, x22, [sp, #16]", "stp x23, x24, [sp, #32]",
         "stp x25, x26, [sp, #48]", "stp x27, x28, [sp, #64]", "stp x29, x30, [sp, #80]",
         "stp x0, x1, [sp, #-48]!", "stp x2, x3, [sp, #16]", "stp x4, x5, [sp, #32]",
@@ -633,6 +635,7 @@ unsafe extern "C" fn call_thunk(ctx: *mut ProcessCtx, thunk: *const (), a: u64, 
         "ldr x0, [sp, #56]", "add sp, sp, #64",
         "ldp x21, x22, [sp, #16]", "ldp x23, x24, [sp, #32]", "ldp x25, x26, [sp, #48]",
         "ldp x27, x28, [sp, #64]", "ldp x29, x30, [sp, #80]", "ldp x19, x20, [sp], #96",
+        "ldp d10, d11, [sp, #16]", "ldp d12, d13, [sp, #32]", "ldp d14, d15, [sp, #48]", "ldp d8, d9, [sp], #64",
         "ret",
         heap = const abi::CTX_OFF_HEAP_TOP,
         reds = const abi::CTX_OFF_REDS_LEFT,

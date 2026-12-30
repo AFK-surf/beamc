@@ -260,8 +260,9 @@ reads or writes the world. Probe evidence: `sfrows.erl` `bif_direct_rows7/0`; an
   `abi.traceRepr`, as `nif_error/1`'s frame. The heap grows without a collection.
 * `erlang:atom_to_list/1` (`b_atom_to_list`): the code points of the atom's name, at most 255, built on the heap;
   `badarg` on another term.
-* `erlang:'=:='/2`, `erlang:'=/='/2` (`b_eqx`, `b_nex`, `term::eq_exact`): a boolean, never raised; they read both
-  terms, maps included (`HEAPWF`), without recursion on their depth and allocate nothing on the process heap.
+* `erlang:'=:='/2`, `erlang:'=/='/2` (`b_eqx`, `b_nex`, `Process::equal`): a boolean, never raised; they read both
+  terms, maps included (`HEAPWF`), without recursion on their depth and allocate nothing on the process heap. With
+  large terms they yield ("Large terms" below).
   `beamrt_call_bif_direct` decides two equal words and an immediate against any word itself, before the
   runtime gate and without an entry into the runtime (it charges the same reduction and writes only the
   return register and scratch registers).
@@ -369,14 +370,19 @@ queue, writes `Process.pending_exit`, sets a heap limit or calls `fetch_signals`
 * `lists:keysearch/3` (`b_keysearch`): `{value, Tuple}` for what `b_keyfind` finds, else `false`; its yields are `b_keyfind`'s.
 Not admitted: `unicode:characters_to_list/2`: in UTF-16 and UTF-32 the rest it answers beside an error is nested in another way than OTP's.
 Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows11/0`; `oracle_world`.
-Thirteenth batch (pure tuple and map reads, term order comparisons, non-yielding map updates; lead 12-27).
-None yields, fetches signals, puts one in its caller's queue, writes `pending_exit` or sets a heap limit.
+Thirteenth batch (pure tuple and map reads, term order comparisons, map updates; lead 12-27).
+None fetches signals, puts one in its caller's queue, writes `pending_exit` or sets a heap limit.
 All 10 that also have an `INLINE_BIFS` entry are routed through `CallBifDirect` in the certified build; `maps:take/2` is always direct.
 * `erlang:element/2` (`b_element`), `erlang:tuple_size/1` (`b_tuple_size`): pure tuple reads; `badarg` on wrong term or out-of-range index.
 * `erlang:map_size/1` (`b_map_size`), `erlang:map_get/2` (`b_map_get` -> `b_maps_get`), `erlang:is_map_key/2` (`b_is_map_key`), `maps:find/2` (`b_maps_find`): pure map reads; `{badmap, X}` or `{badkey, K}`.
-* `maps:put/3` (`b_maps_put`), `maps:take/2` (`b_maps_take`): allocate the new map (and result tuple for `take`) on the process heap (`map::put`, `map::take`); `{badmap, X}`; never yield.
-* `erlang:>=/2` (`b_ge`), `erlang:max/2` (`b_max`), `erlang:min/2` (`b_min`): term order comparison (`term::cmp`); never yield or allocate.
+* `maps:put/3` (`b_maps_put`), `maps:take/2` (`b_maps_take`): allocate the new map (and result tuple for `take`) on the process heap (`map::put`, `map::take`); `{badmap, X}`.
+* `erlang:>=/2` (`b_ge`), `erlang:max/2` (`b_max`), `erlang:min/2` (`b_min`): term order comparison (`Process::compare`); never allocate.
 Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows13/0`; `oracle_world`.
+Large terms: every admitted builtin that compares or hashes terms (`=:=/2`, `=/=/2`, `==/2`, `/=/2`, `</2`, `=</2`,
+`>/2`, `>=/2`, `max/2`, `min/2`, `cmp_term/2`, `map_get/2`, `is_map_key/2`, and of `maps` `find/2`, `get/2`, `is_key/2`,
+`put/3`, `update/3`, `take/2`, `remove/2`) yields part-way where these are large, by the rule of the eighth batch
+(`suspends`, `footprint = 0`): `Process.trap` keeps how far a comparison or a hash has come (`term/turns.rs`), and the answer
+depends on the arguments alone. Evidence: the same three tests, which have a case of each.
 Port family (family 11; lead ruling 12-17 12:08 (a), RC): **audited, not admitted.** `hello`'s OTP boot
 makes 13 port calls (hello88, measured 12-16): `erlang:open_port/2` ×2, `erts_internal:port_control/3`
 ×7, `erts_internal:port_command/3` ×1, `erlang:port_close/1` ×1, `erlang:port_set_data/2` ×1,

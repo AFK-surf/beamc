@@ -35,11 +35,15 @@ use core::mem::MaybeUninit;
 
 mod compare;
 mod hash;
+mod turns;
 
-pub(crate) use compare::{compare_metered, Comparison};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use compare::equal_at_a_look;
+pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance};
 use hash::finalize_hash;
 pub use hash::hash_term;
-pub(crate) use hash::{hash_metered, is_small_key, key_words, Hashing};
+pub(crate) use hash::{hash_at_a_look, hash_metered, key_words, Hashing};
+pub(crate) use turns::{equal_with, order_with, Turn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -1227,9 +1231,10 @@ pub(crate) fn simple_key_order(a: Eterm, b: Eterm) -> Option<Ordering> {
         return Some(ca.cmp(&cb));
     }
     match ca {
+        // Of long ones it takes a comparison that can stop.
+        TermClass::Number if a.is_boxed() && b.is_boxed() && a.arity().min(b.arity()) > scope::WIDE => None,
         TermClass::Number => Some(cmp_numbers(a, b, true)),
         TermClass::Atom => Some(cmp_atoms(a, b)),
-        // Of long ones it takes a comparison that can stop.
         TermClass::Bitstring if crate::binary::bit_size(a).min(crate::binary::bit_size(b)) > 8 * scope::WIDE_BYTES as u64 => None,
         TermClass::Bitstring => Some(crate::binary::cmp_bitstrings(a, b)),
         _ => None,

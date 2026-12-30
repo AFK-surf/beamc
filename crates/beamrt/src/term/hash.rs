@@ -102,14 +102,10 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
     }
 }
 
-/// Whether a look at `t` as a key comes to less than a reduction, where that can be told at once.
+/// [`hash_term`] if a quick look settles it.
 #[inline]
-pub(crate) fn is_small_key(t: Eterm) -> bool {
-    t.is_immed()
-        || t.has_subtag(abi::HDR_HEAP_BIN)
-        || t.is_tuple()
-            && t.arity() <= crate::bif::ELEMS_PER_RED
-            && t.payload().iter().all(|&word| Eterm(word).is_immed())
+pub(crate) fn hash_at_a_look(t: Eterm, seed: u64) -> Option<u64> {
+    hash_quick(t, seed).ok().map(finalize_hash)
 }
 
 /// The words that a look at `t` as a key goes through; not more than `most` are counted.
@@ -167,6 +163,21 @@ pub(super) fn hash_quick(t: Eterm, seed: u64) -> Result<u64, Left> {
     Err(left(t, &[], init, SHORT))
 }
 
+impl Glance {
+    /// [`hash_term`] of a term that is small and not deep.
+    #[inline]
+    pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
+        if !t.is_immed() {
+            // (More than these takes no quick look.)
+            let words = if t.is_bitstring() { crate::binary::bit_size(t).div_ceil(8 * scope::WORD) as usize } else if t.is_tuple() { t.arity() } else { 1 };
+            if !self.takes(words.min(scope::WIDE)) {
+                return None;
+            }
+        }
+        hash_at_a_look(t, seed)
+    }
+}
+
 /// Goes through a bitstring if it takes no more than there is `room` for.
 #[inline]
 fn hash_short(h: u64, term: Eterm, room: &mut u64) -> Option<u64> {
@@ -176,6 +187,7 @@ fn hash_short(h: u64, term: Eterm, room: &mut u64) -> Option<u64> {
 }
 
 /// Where a quick look came to something large or deep.
+#[derive(Clone, Copy)]
 pub(super) struct Left {
     term: Eterm,
     siblings: &'static [u64],
@@ -244,6 +256,11 @@ impl Hashing {
     pub(crate) fn of(t: Eterm, seed: u64) -> Self {
         let init = seed ^ 0xA076_1D64_78BD_642F;
         Left { term: t, siblings: &[], init, h: init, gone: 0 }.hashing()
+    }
+
+    /// The hash ([`hash_term`]) as [`Hashing::go_on`].
+    pub(crate) fn finish<W: Walk>(&mut self, walk: &mut W) -> Option<u64> {
+        self.go_on(walk).map(finalize_hash)
     }
 
     /// The hash, but for [`finalize_hash`]; `None` if `walk` stops before all was gone through: the next one goes

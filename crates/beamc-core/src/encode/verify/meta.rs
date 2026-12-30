@@ -8,8 +8,8 @@
 //! - Export / on-load tables, function records and symbols: the walked entry addresses.
 //! - Atom table: the program's atoms.
 //!
-//! A safepoint is retained unless every op that references it is a `CallRt` of a runtime
-//! entry that never needs a stack map (`BifCmp`).
+//! A safepoint is retained unless every op that references it is a call that needs no stack map
+//! there (`op_safepoint_need`).
 
 use alloc::vec::Vec;
 
@@ -20,7 +20,7 @@ use crate::abi_names::tables::{
     COMPACT_PCLN, COMPACT_STACK_MAPS, PAGED_PCLN, PCLN_LINE_BITS, PCLN_PAGE_SHIFT,
     STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK, STACK_MAP_PAGE_SHIFT,
 };
-use crate::mach::{MachOp, PhysMachProgram, RtSym};
+use crate::mach::{MachOp, PhysMachProgram};
 use crate::CompileError;
 
 /// A decoded or expected StackMap row.
@@ -201,11 +201,10 @@ fn sel_usize(c: bool, a: usize, b: usize) -> usize {
 }
 
 /// The safepoint an op references and whether it needs a stack map there: a call with a real
-/// safepoint (not `NO_SAFEPOINT = u32::MAX`, an inlined BIF's thunk call, which pushes no frame),
-/// other than `CallRt BifCmp`.
+/// safepoint (not `NO_SAFEPOINT = u32::MAX`, an inlined BIF's thunk call, which pushes no frame).
 fn op_safepoint_need(op: &MachOp) -> (u32, bool) {
     match op {
-        MachOp::CallRt { sym, safepoint } => (*safepoint, (*sym != RtSym::BifCmp) & (*safepoint != u32::MAX)),
+        MachOp::CallRt { safepoint, .. } => (*safepoint, *safepoint != u32::MAX),
         MachOp::CallFunc { safepoint, .. } => (*safepoint, *safepoint != u32::MAX),
         MachOp::CallInd { safepoint, .. } => (*safepoint, *safepoint != u32::MAX),
         _ => (u32::MAX, false),

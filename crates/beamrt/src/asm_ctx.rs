@@ -1086,6 +1086,34 @@ unsafe extern "C" fn return_to_compiled() {
     )
 }
 
+/// [`return_to_compiled`] after a helper that may have given up the turn of the process ([`BLOCK`]), with what it goes
+/// on with in `resume_fn` and `resume_args`.
+#[unsafe(naked)]
+unsafe extern "C" fn return_or_suspend() {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "cmp rax, {block}",
+        "jne {back}",
+        "mov rdi, r15",
+        "jmp {suspend}",
+        block = const BLOCK as i64,
+        back = sym return_to_compiled,
+        suspend = sym beamrt_t2_suspend,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "cmn x0, #{block}",
+        "b.eq 2f",
+        "b {back}",
+        "2:",
+        "mov x0, x28",
+        "b {suspend}",
+        block = const (BLOCK as i64).unsigned_abs(),
+        back = sym return_to_compiled,
+        suspend = sym beamrt_t2_suspend,
+    );
+}
+
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 macro_rules! mfa_generation_address {
     () => { "adrp x9, {generation}@PAGE\nadd x9, x9, {generation}@PAGEOFF" };
@@ -1736,138 +1764,7 @@ macro_rules! compiled_thunks {
         }
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
-        /// Slow-path OS-stack bridge for `beamrt_bif_cmp_thunk`. Preserves all
-        /// allocatable GP and FP registers outside the 4 argument registers and
-        /// return register so compiled callers do not spill them around `BifCmp`.
-        ///
-        /// # Safety
-        /// Requires the pinned BEAM registers and valid comparison arguments.
-        #[unsafe(naked)]
-        unsafe extern "C" fn cmp_on_os() {
-            #[cfg(target_arch = "x86_64")]
-            core::arch::naked_asm!(
-                "pop r11",
-                "mov [r15 + {spc}], r11",
-                "mov [r15 + {ssp}], rsp",
-                "mov [r15 + {heap}], r13",
-                "mov [r15 + {reds}], r14",
-                "mov rsp, [r15 + {os_sp}]",
-                "and rsp, -16",
-                // Save SysV caller-saved allocatable registers (r8, r9, xmm0..xmm13).
-                // 16 + 14 * 16 = 240 bytes (15 * 16), keeping 16-byte alignment at call.
-                "sub rsp, 240",
-                "mov [rsp + 0], r8",
-                "mov [rsp + 8], r9",
-                "movaps [rsp + 16], xmm0",
-                "movaps [rsp + 32], xmm1",
-                "movaps [rsp + 48], xmm2",
-                "movaps [rsp + 64], xmm3",
-                "movaps [rsp + 80], xmm4",
-                "movaps [rsp + 96], xmm5",
-                "movaps [rsp + 112], xmm6",
-                "movaps [rsp + 128], xmm7",
-                "movaps [rsp + 144], xmm8",
-                "movaps [rsp + 160], xmm9",
-                "movaps [rsp + 176], xmm10",
-                "movaps [rsp + 192], xmm11",
-                "movaps [rsp + 208], xmm12",
-                "movaps [rsp + 224], xmm13",
-                "call {helper}",
-                "movaps xmm13, [rsp + 224]",
-                "movaps xmm12, [rsp + 208]",
-                "movaps xmm11, [rsp + 192]",
-                "movaps xmm10, [rsp + 176]",
-                "movaps xmm9, [rsp + 160]",
-                "movaps xmm8, [rsp + 144]",
-                "movaps xmm7, [rsp + 128]",
-                "movaps xmm6, [rsp + 112]",
-                "movaps xmm5, [rsp + 96]",
-                "movaps xmm4, [rsp + 80]",
-                "movaps xmm3, [rsp + 64]",
-                "movaps xmm2, [rsp + 48]",
-                "movaps xmm1, [rsp + 32]",
-                "movaps xmm0, [rsp + 16]",
-                "mov r9, [rsp + 8]",
-                "mov r8, [rsp + 0]",
-                // Return directly without touching `Process::cs_regs`: `cmp_impl` never
-                // allocates, GCs or suspends, and System V preserves `rbx`/`rbp`/`r12`.
-                "mov rsp, [r15 + {ssp}]",
-                "mov r13, [r15 + {heap}]",
-                "mov r14, [r15 + {reds}]",
-                "push qword ptr [r15 + {spc}]",
-                "ret",
-                "ud2",
-                spc = const abi::CTX_OFF_SAVED_PC,
-                ssp = const abi::CTX_OFF_SAVED_SP,
-                heap = const abi::CTX_OFF_HEAP_TOP,
-                reds = const abi::CTX_OFF_REDS_LEFT,
-                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-                helper = sym crate::exports::cmp_impl,
-            );
-            #[cfg(target_arch = "aarch64")]
-            core::arch::naked_asm!(
-                // Use x15 (hardware scratch) to switch stacks so x4..x14 are untouched.
-                "str x30, [x28, #{spc}]",
-                "mov x15, sp",
-                "str x15, [x28, #{ssp}]",
-                "str x26, [x28, #{heap}]",
-                "str x27, [x28, #{reds}]",
-                "ldr x15, [x28, #{os_sp}]",
-                "mov sp, x15",
-                // Save AAPCS64 caller-saved allocatable registers: x4..x14 (96 B) +
-                // d0..d7, d16..d29 (176 B) = 272 B (17 * 16), keeping 16-byte alignment.
-                "sub sp, sp, #272",
-                "stp x4, x5, [sp, #0]",
-                "stp x6, x7, [sp, #16]",
-                "stp x8, x9, [sp, #32]",
-                "stp x10, x11, [sp, #48]",
-                "stp x12, x13, [sp, #64]",
-                "str x14, [sp, #80]",
-                "stp d0, d1, [sp, #96]",
-                "stp d2, d3, [sp, #112]",
-                "stp d4, d5, [sp, #128]",
-                "stp d6, d7, [sp, #144]",
-                "stp d16, d17, [sp, #160]",
-                "stp d18, d19, [sp, #176]",
-                "stp d20, d21, [sp, #192]",
-                "stp d22, d23, [sp, #208]",
-                "stp d24, d25, [sp, #224]",
-                "stp d26, d27, [sp, #240]",
-                "stp d28, d29, [sp, #256]",
-                "bl {helper}",
-                "ldp d28, d29, [sp, #256]",
-                "ldp d26, d27, [sp, #240]",
-                "ldp d24, d25, [sp, #224]",
-                "ldp d22, d23, [sp, #208]",
-                "ldp d20, d21, [sp, #192]",
-                "ldp d18, d19, [sp, #176]",
-                "ldp d16, d17, [sp, #160]",
-                "ldp d6, d7, [sp, #144]",
-                "ldp d4, d5, [sp, #128]",
-                "ldp d2, d3, [sp, #112]",
-                "ldp d0, d1, [sp, #96]",
-                "ldr x14, [sp, #80]",
-                "ldp x12, x13, [sp, #64]",
-                "ldp x10, x11, [sp, #48]",
-                "ldp x8, x9, [sp, #32]",
-                "ldp x6, x7, [sp, #16]",
-                "ldp x4, x5, [sp, #0]",
-                // Return directly using x15 (return_to_compiled clobbers x9).
-                "ldr x15, [x28, #{ssp}]",
-                "mov sp, x15",
-                "ldr x26, [x28, #{heap}]",
-                "ldr x27, [x28, #{reds}]",
-                "ldr x30, [x28, #{spc}]",
-                "ret",
-                "brk #0",
-                spc = const abi::CTX_OFF_SAVED_PC,
-                ssp = const abi::CTX_OFF_SAVED_SP,
-                heap = const abi::CTX_OFF_HEAP_TOP,
-                reds = const abi::CTX_OFF_REDS_LEFT,
-                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-                helper = sym crate::exports::cmp_impl,
-            );
-        }
+        compiled_thunks!(@os_body [] cmp_on_os, crate::exports::beamrt_bif_cmp);
 
         /// Resolve common comparisons on the process stack without switching to the OS stack:
         /// - Identical terms (both `exact == 1` and `exact == 0`)
@@ -1875,9 +1772,10 @@ macro_rules! compiled_thunks {
         /// - Byte-aligned binaries (`HDR_HEAP_BIN`, `HDR_REFC_BIN`, 1-level `HDR_SUB_BIN`)
         /// - 2-tuples, 2-word local refs, and word-only immediate mismatches (`exact == 1`)
         ///
-        /// Preserves all allocatable GP and FP registers outside the 4 argument registers and
+        /// These preserve all allocatable GP and FP registers outside the 4 argument registers and
         /// return register (x86-64: preserves `rbx, rbp, r8, r9, r12, xmm0..xmm13`;
-        /// AArch64: preserves `x4..x14, x19..x25, d0..d7, d16..d29`).
+        /// AArch64: preserves `x4..x14, x19..x25, d0..d7, d16..d29`). The rest, on the OS stack, is a
+        /// call like others, after which the process may be in another turn.
         ///
         /// # Safety
         /// Requires the compiled BEAM ABI and valid tagged comparison operands.
@@ -3793,6 +3691,9 @@ macro_rules! compiled_thunks {
             );
         }
     };
+    (@callee $name:ident, prim::beamrt_prim) => {
+        compiled_thunks!(@os_body [#[no_mangle] pub] $name, crate::prim::prim_from_compiled, return_or_suspend);
+    };
     (@callee $name:ident, $module:ident::$helper:ident) => {
         compiled_thunks!(@os $name, crate::$module::$helper);
     };
@@ -3800,6 +3701,9 @@ macro_rules! compiled_thunks {
         compiled_thunks!(@os_body [#[no_mangle] pub] $name, $helper);
     };
     (@os_body [$($declaration:tt)*] $name:ident, $helper:path) => {
+        compiled_thunks!(@os_body [$($declaration)*] $name, $helper, return_to_compiled);
+    };
+    (@os_body [$($declaration:tt)*] $name:ident, $helper:path, $resume:ident) => {
         /// Machine-code entry for a helper called from the BEAM stack.
         ///
         /// # Safety
@@ -3830,7 +3734,7 @@ macro_rules! compiled_thunks {
                 cs = const OFF_CS_REGS,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 helper = sym $helper,
-                resume = sym return_to_compiled,
+                resume = sym $resume,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3857,7 +3761,7 @@ macro_rules! compiled_thunks {
                 cs = const OFF_CS_REGS,
                 os_sp = const abi::CTX_OFF_SCHED_OS_SP,
                 helper = sym $helper,
-                resume = sym return_to_compiled,
+                resume = sym $resume,
             );
         }
     };
@@ -4608,6 +4512,10 @@ mod tests {
         let sub160 = crate::heap::make_sub_binary(&mut p, refc180, 0, 160 * 8);
         // 4. exact == 0 non-small fallbacks (atoms, small vs float, binaries).
         let f_one = crate::heap::make_float(&mut p, 1.0);
+        let tuple_a = crate::heap::make_tuple(&mut p, &[Eterm::OK, heap_eq]);
+        let tuple_b = crate::heap::make_tuple(&mut p, &[Eterm::OK, heap_ne]);
+        let big_a = crate::heap::make_bignum(&mut p, false, &[0xffff_ffff_ffff_ffff, 1]);
+        let big_b = crate::heap::make_bignum(&mut p, false, &[0xffff_ffff_ffff_ffff, 2]);
 
         p.ctx.sched_os_sp = os_top;
         let ctx = &mut p.ctx as *mut ProcessCtx;
@@ -4717,28 +4625,30 @@ mod tests {
             (f_one, Eterm::small(1)),
             (heap_eq, heap_ne),
             (refc_a, refc_b),
+            (tuple_a, tuple_b),
+            (big_a, big_b),
+            (heap_eq, tuple_a),
         ] {
             let exp = crate::term::cmp(a, b) as i64 as u64;
             assert_eq!(call_thunk(a, b, 0), exp, "exact==0 non-small fallback");
         }
+        let (pid_a, pid_b, port) = (Eterm::from_pid(7), Eterm::from_pid(8), Eterm::from_port(7));
+        for (a, b) in [(tuple_a, tuple_b), (big_a, big_b), (pid_a, pid_b), (pid_a, port)] {
+            assert_eq!(call_thunk(a, b, 1), 1, "exact fallback");
+        }
     }
 
     #[test]
-    fn bif_cmp_thunk_preserves_gp_and_fp_sentinels_across_fast_and_slow_paths() {
+    fn bif_cmp_thunk_preserves_gp_and_fp_sentinels_on_the_process_stack() {
         use crate::term::{cmp_fast_layout as cmp_lay, Eterm};
         extern "C" {
             fn beamrt_bif_cmp_thunk(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64;
         }
 
-        // Dedicated OS stack + minimal ProcessCtx for slow-path OS-stack switching.
-        let mut os_stack = vec![0u128; 4096]; // 64 KiB, 16-byte aligned
-        let os_top = unsafe { os_stack.as_mut_ptr().add(os_stack.len()) as *mut u8 };
         let mut ctx: ProcessCtx = unsafe { core::mem::zeroed() };
-        ctx.sched_os_sp = os_top;
         ctx.heap_top = 0x0000_cafe_babe_0000usize as *mut u64;
         ctx.reds_left = 1234;
 
-        // Construct terms covering both process-stack fast paths and OS-stack slow paths.
         let ref_a: [u64; 3] = [cmp_lay::REF_2_HEADER, 0xaaaa_bbbb_cccc_dddd, 0];
         let ref_b: [u64; 3] = [cmp_lay::REF_2_HEADER, 0xaaaa_bbbb_cccc_ddde, 0];
         let t_ref_a = Eterm::make_boxed(ref_a.as_ptr());
@@ -4753,26 +4663,16 @@ mod tests {
         let tup2_a2: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, Eterm::small(1).0];
         let tup2_b: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::ERROR.0, Eterm::small(1).0];
         let tup2_c: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, Eterm::small(2).0];
-        let tup2_ref_a: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, t_ref_a.0];
-        let tup2_ref_b: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, t_ref_b.0];
         let t_tup2_a = Eterm::make_boxed(tup2_a.as_ptr());
         let t_tup2_a2 = Eterm::make_boxed(tup2_a2.as_ptr());
         let t_tup2_b = Eterm::make_boxed(tup2_b.as_ptr());
         let t_tup2_c = Eterm::make_boxed(tup2_c.as_ptr());
-        let t_tup2_ref_a = Eterm::make_boxed(tup2_ref_a.as_ptr());
-        let t_tup2_ref_b = Eterm::make_boxed(tup2_ref_b.as_ptr());
 
         let mut frag = crate::heap::HeapFrag::new();
         let t_flt_1 = crate::heap::make_float(&mut frag, 1.0);
-        let t_big_a = crate::heap::make_bignum(&mut frag, false, &[0xffff_ffff_ffff_ffff, 1]);
-        let t_big_b = crate::heap::make_bignum(&mut frag, false, &[0xffff_ffff_ffff_ffff, 2]);
-        let t_pid_a = Eterm::from_pid(7);
-        let t_pid_b = Eterm::from_pid(8);
-        let t_port_a = Eterm::from_port(7);
 
         // (a, b, exact, expected_result)
         let cases: &[(Eterm, Eterm, u64, u64)] = &[
-            // Fast paths (process stack)
             (t_ref_a, t_ref_a, 1, 0),
             (t_ref_a, t_ref_b, 1, 1),
             (t_bin_a, t_bin_b, 1, 0),
@@ -4781,15 +4681,6 @@ mod tests {
             (t_tup2_a, t_tup2_c, 1, 1),                      // 2-tuple elem1 small mismatch
             (t_flt_1, Eterm::small(1), 1, 1),                // 1.0 =/= 1 (word-only small fast path)
             (Eterm::OK, Eterm::ERROR, 1, 1),                 // atom =/= atom
-            // Slow paths (OS stack -> cmp_impl)
-            (t_tup2_ref_a, t_tup2_ref_b, 1, 1),              // 2-tuple elem1 boxed -> slow exact
-            (t_pid_a, t_pid_b, 1, 1),                        // local pid -> slow exact
-            (t_pid_a, t_port_a, 1, 1),                       // local pid vs port -> slow exact
-            (t_tup2_a, t_tup2_c, 0, (-1i64) as u64),         // total order <
-            (t_flt_1, Eterm::small(1), 0, 0),                // 1.0 == 1
-            (t_big_a, t_big_b, 0, (-1i64) as u64),           // bignum <
-            (t_big_a, t_big_b, 1, 1),                        // bignum =/=
-            (t_bin_a, t_tup2_a, 0, 1),                       // binary > tuple
         ];
 
         // Keep bin_a/bin_b mutable-free warning away.

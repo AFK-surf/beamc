@@ -693,6 +693,30 @@ fn e2e_wide_tuples_are_copied_in_turns_from_any_call() {
     }
 }
 
+/// Comparisons of large terms and maps with large keys, as compiled code does them itself
+/// (`e2e_large_terms.erl`): the answer and what the caller kept are right. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_large_terms_are_compared_by_compiled_code() {
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_large_terms.expected")).unwrap();
+    for oracle in [false, true] {
+        let exe = build_exe(&format!("large_terms_{oracle}"), &[e2e_fixture("e2e_large_terms.beam")], "e2e_large_terms", oracle);
+        assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", "1")])), lines(&expected), "oracle={oracle}");
+    }
+}
+
+/// Others run during each of those calls (`e2e_large_terms_turns.erl`). Expected = what beamc is to do, and OTP does
+/// not.
+#[test]
+fn e2e_large_terms_are_compared_in_turns() {
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_large_terms_turns.expected")).unwrap();
+    for oracle in [false, true] {
+        let modules = ["e2e_large_terms_turns.beam", "e2e_large_terms.beam"].map(e2e_fixture);
+        let exe = build_exe(&format!("large_terms_turns_{oracle}"), &modules, "e2e_large_terms_turns", oracle);
+        // With more schedulers others run at the same time whatever the caller does.
+        assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", "1")])), lines(&expected), "oracle={oracle}");
+    }
+}
+
 /// Which exit signals a port sends (`e2e_port_signals.erl`): a normal end to linked processes that
 /// trap exits only, `badsig` to the connected process for a message that is no request of its.
 /// Expected = OTP 29.1.2 `erl`.

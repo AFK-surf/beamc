@@ -139,8 +139,8 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "os", function: "system_time", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::AfterReading, may_exit: true, fetch_local: true },
     // Builds the map without the key, `{badmap, M}` on a non-map (`b_maps_remove`).
-    Admitted { module: "maps", function: "remove", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "remove", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // Writes an ETS table (`ets_insert`).
     Admitted { module: "ets", function: "insert", arity: 2, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -200,12 +200,13 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // The characters of the atom's name (`b_atom_to_list`).
     Admitted { module: "erlang", function: "atom_to_list", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    // Exact equality of two terms and its negation, a boolean (`term::eq_exact`; two equal words or
-    // an immediate: decided in `beamrt_call_bif_direct` itself).
-    Admitted { module: "erlang", function: "=:=", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    // Exact equality of two terms and its negation, a boolean (`Process::equal`; two equal words or
+    // an immediate: decided in `beamrt_call_bif_direct` itself). These, and all below that compare or hash
+    // terms, yield part-way through large ones (`term/turns.rs`).
+    Admitted { module: "erlang", function: "=:=", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // The builtins that yield part-way through a long list or a large integer: arguments alone, no
     // world. A copy of the left list in front of the right operand (`b_append`).
     Admitted { module: "erlang", function: "++", arity: 2, footprint: 0,
@@ -305,29 +306,29 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // `{value, Tuple}` for what `lists:keyfind/3` finds (`b_keysearch`).
     Admitted { module: "lists", function: "keysearch", arity: 3, footprint: 0,
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
-    // Pure tuple and map reads, comparisons, and non-yielding map updates (thirteenth batch):
+    // Pure tuple and map reads, comparisons, and map updates (thirteenth batch):
     Admitted { module: "erlang", function: "element", arity: 2, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: "map_get", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: ">=", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "maps", function: "find", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: "is_map_key", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "map_get", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: ">=", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "find", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "is_map_key", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "map_size", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "maps", function: "put", arity: 3, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "put", arity: 3, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "tuple_size", arity: 1, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: "max", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "erlang", function: "min", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    Admitted { module: "maps", function: "take", arity: 2, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "max", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "min", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "take", arity: 2, footprint: 0,
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // Arithmetic, boolean, binary split, and ETS take (fourteenth batch; `*`/2 yields on bignums):
     Admitted { module: "erlang", function: "+", arity: 2, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -353,9 +354,9 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "setelement", arity: 3, footprint: 0,
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "is_key", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "update", arity: 3, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // Pure and bounded bitwise, boolean, float/rounding, and size BIFs (sixteenth batch; zero `set_trap`):
     Admitted { module: "erlang", function: "bnot", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -377,17 +378,17 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "size", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
-    // Pure comparisons and type predicates (seventeenth batch; zero `set_trap`, never raise):
+    // Pure comparisons and type predicates (seventeenth batch; never raise):
     Admitted { module: "erlang", function: "==", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "/=", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "<", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "=<", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: ">", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "is_binary", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "is_bitstring", arity: 1, footprint: 0,
@@ -435,7 +436,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "delete_element", arity: 2, footprint: 0,
         collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "get", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "first", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "last", arity: 1, footprint: 0,
@@ -447,7 +448,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "binary", function: "part", arity: 3, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "cmp_term", arity: 2, footprint: 0,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::ArgumentsOnly, may_exit: true, fetch_local: true },
     // Pure math, binary_part/2, float formatting/parsing, and constant time units (nineteenth batch; a text of a float, or a list of options, may be long):
     Admitted { module: "math", function: "sqrt", arity: 1, footprint: 0,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
@@ -846,7 +847,8 @@ pub(crate) const RT_ENTRIES: [RtEntry; 21] = [
     // sentinel, `prim_fail_sentinel`, so the thunk row has none). Calling convention
     // `ctx, desc, n` (`args: 2` the count's position), result `cret`.
     // Its `MachEv` row (`RowSem.prim`, R-RT-GetException / R-RT-ReRaise) tells the primitives apart by the
-    // descriptor and is the bound over them: `collects` is `GetException`'s, `ReRaise` never does.
+    // descriptor and is the bound over them: `collects` is `GetException`'s, `ReRaise` never does. The thunk
+    // may suspend in a comparison or a map operation, which are not admitted; these two never do.
     // Admitted, so `certified_rt_symbol` lets every call of the thunk through: it sees the symbol, not the
     // primitive. What keeps another primitive out is the producer (`prim_row`, on the descriptor) and, in
     // the statement, `RowSem.pre`.
@@ -893,10 +895,12 @@ pub(crate) const RT_ENTRIES: [RtEntry; 21] = [
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
         fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
     // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
-    // collects, raises and suspends nothing and reads no pending exit. Called on the cut route only. The
+    // collects and raises nothing and reads no pending exit. With large terms it gives up the turn of
+    // the process and goes on in the next (`Y_YIELD`, `blocking_thunk!`), and nothing of the process is
+    // collected until it is done, as for `BifMul`. Called on the cut route only. The
     // segment producer has its own rule for it (T13, `RtResult::Own`: an `Own` row carries no calling-convention columns, `rt_entries_invariants`).
     RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
-        ctx_writes: 0, suspends: false, may_exit: false, admitted: true,
+        ctx_writes: 0, suspends: true, may_exit: false, admitted: true,
         fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
         fail_sentinel: None, barrier: 0 },
     // R-RT-BifAdd / R-RT-BifSub: the slow path of a term `+` / `-` (`beamrt_bif_add`, `beamrt_bif_sub`:

@@ -2387,7 +2387,7 @@ def entryOf : Callee → Option RtEntry
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
   -- `sel_dyn_tail`).
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, true⟩
-  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
+  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], true, false, true⟩
   -- R-RT-BifAdd/Sub/Mul: `+`, `-`, `*` on any two terms; admitted on the cut route (ARITH-CALL-RUN).
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, true⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, true⟩

@@ -683,6 +683,8 @@ pub enum AliasMode {
 pub struct Trap {
     pub bif: usize,
     pub state: Box<dyn std::any::Any + Send>,
+    /// What it had begun with a large term, which the call that resumes it goes on with. It has none within.
+    pub(crate) within: Option<Box<Trap>>,
 }
 
 impl Trap {
@@ -697,13 +699,24 @@ impl Process {
     /// this nor [`Process::take_trap_state`] ever drops a continuation: only process exit and
     /// hibernation discard one (`scheduler.rs`), so no BIF runs another BIF state's destructor.
     /// The exception are the continuations of a scope that is ending ([`Process::drop_trap`]).
-    pub(crate) fn put_trap(&mut self, trap: Trap) {
+    pub(crate) fn put_trap(&mut self, mut trap: Trap) {
         if self.trap.is_some() {
-            assert!(crate::scope::current().is_ending(), "a BIF continuation is already pending");
-            self.drop_trap();
+            trap.within = self.take_within();
         }
         // The slot is empty: forgetting the `None` it held drops nothing.
         core::mem::forget(self.trap.replace(trap));
+    }
+
+    /// A BIF that gives up at a large term has two things to go on with.
+    #[cold]
+    #[inline(never)]
+    fn take_within(&mut self) -> Option<Box<Trap>> {
+        let begun = self.trap.take()?;
+        if matches!(begun.bif, crate::bif::BIF_LARGE_TERMS | crate::bif::BIF_MAP_KEYS) {
+            return Some(Box::new(begun));
+        }
+        assert!(crate::scope::current().is_ending(), "a BIF continuation is already pending");
+        None
     }
 
     /// In a scope that is ending a BIF gives up wherever it is (`scope::meter`), also before it has
@@ -737,9 +750,13 @@ impl Process {
             core::mem::forget(trap);
             panic!("BIF continuation {id:#x} has another state type");
         }
+        let Trap { state, within, .. } = trap;
+        if let Some(within) = within {
+            self.put_trap(*within);
+        }
         // SAFETY: the box holds a `T` (checked just above), as in `Box::<dyn Any>::downcast`,
         // whose mismatch branch this avoids: it would hand the box back to be dropped.
-        Some(unsafe { Box::from_raw(Box::into_raw(trap.state).cast::<T>()) })
+        Some(unsafe { Box::from_raw(Box::into_raw(state).cast::<T>()) })
     }
 }
 
@@ -1760,6 +1777,7 @@ mod trap_tests {
         Trap {
             bif,
             state: Box::new(state),
+            within: None,
         }
     }
 

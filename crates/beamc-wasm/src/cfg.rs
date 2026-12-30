@@ -1,7 +1,7 @@
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use beamc_core::{
-    lower_rt::{instr_side_exit, term_succs},
-    ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, TypeTest, ValId},
+    lower_rt::{instr_side_exit, term_immediate, term_succs, val_type},
+    ssa::{BlockId, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaTerm, TypeTest, ValId, ValType},
 };
 
 pub(crate) type NodeId = usize;
@@ -16,6 +16,8 @@ pub(crate) struct Node {
     /// The previous instruction ends in a typed continuation at this node.
     pub resumes: bool,
     pub cold_resume: bool,
+    /// The same, after what gives up the turn at large terms only ([`meets_large_terms`]).
+    pub large_terms: bool,
     successors: Vec<NodeId>,
 }
 
@@ -95,18 +97,40 @@ pub(crate) fn trapping_arith(f: &SsaFunction, instr: &SsaInstr) -> Option<ValId>
         } => dsts[0],
         _ => return None,
     };
-    (beamc_core::lower_rt::val_type(f, dst) == beamc_core::ssa::ValType::Term).then_some(dst)
+    (val_type(f, dst) == ValType::Term).then_some(dst)
+}
+
+/// Whether an instruction may come to terms that are too large to be compared, or hashed, at once. None is
+/// where they are compared with a constant that is one word.
+pub(crate) fn meets_large_terms(fun: &SsaFunction, constant: &[Option<u64>], instr: &SsaInstr) -> bool {
+    let large = |val: &ValId| term_immediate(constant, *val).is_none();
+    match instr {
+        SsaInstr::CmpEq { lhs, rhs, .. } | SsaInstr::CmpLt { lhs, rhs, .. } => {
+            val_type(fun, *lhs) == ValType::Term && large(lhs) && large(rhs)
+        }
+        SsaInstr::Prim { op, args, .. } => match op {
+            PrimOp::Cmp(_) => args.iter().all(large),
+            PrimOp::MapGetElements | PrimOp::HasMapFields => args[1..].iter().any(large),
+            // The keys that are there are put in order, or hashed, too.
+            PrimOp::MapPutAssoc | PrimOp::MapPutExact => true,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 impl Graph {
     pub fn new(
         fun: &SsaFunction,
+        constant: &[Option<u64>],
         elide_entry_reds: bool,
         leaf: impl Fn(FuncId) -> bool,
         atoms: &[String],
     ) -> Self {
+        let large_after = |instr: &SsaInstr| meets_large_terms(fun, constant, instr);
         let cold_after = |instr: &SsaInstr| {
-            trapping_arith(fun, instr).is_some()
+            large_after(instr)
+                || trapping_arith(fun, instr).is_some()
                 || matches!(instr, SsaInstr::Send { .. })
                 || matches!(instr, SsaInstr::CallBif { mod_atom, fun_atom, args, .. }
                     if direct_bif_key(atoms, *mod_atom, *fun_atom, args.len()).is_some())
@@ -126,20 +150,23 @@ impl Graph {
             let mut start = 0;
             let mut resumes = false;
             let mut cold_resume = false;
+            let mut large_terms = false;
             for (index, instr) in bb.instrs.iter().enumerate() {
                 if matches!(instr, SsaInstr::RedsCheck { .. })
                     && (start != index || resumes || cold_resume)
                 {
-                    Self::split(&mut nodes, block, start, index, resumes, cold_resume);
+                    Self::split(&mut nodes, block, start, index, resumes, cold_resume, large_terms);
                     start = index;
                     resumes = false;
                     cold_resume = false;
+                    large_terms = false;
                 }
                 if instr_side_exit(instr).is_some() || resumes_after(instr) || cold_after(instr) {
-                    Self::split(&mut nodes, block, start, index + 1, resumes, cold_resume);
+                    Self::split(&mut nodes, block, start, index + 1, resumes, cold_resume, large_terms);
                     start = index + 1;
                     resumes = resumes_after(instr);
                     cold_resume = cold_after(instr);
+                    large_terms = large_after(instr);
                 }
             }
             nodes.push(Node {
@@ -149,6 +176,7 @@ impl Graph {
                 next: None,
                 resumes,
                 cold_resume,
+                large_terms,
                 successors: Vec::new(),
             });
         }
@@ -264,10 +292,14 @@ impl Graph {
 
     /// Follow the Scheme S graph from each transition to a cold continuation.
     /// The direct entry owns block zero and cold edges to it re-enter its adapter.
-    pub fn recovery_nodes(&self, fun: &SsaFunction) -> Vec<bool> {
+    /// Without `large_terms`, those are left out that only large terms lead to.
+    pub fn recovery_nodes(&self, fun: &SsaFunction, large_terms: bool) -> Vec<bool> {
         let mut reachable = vec![false; self.nodes.len()];
         let mut pending = Vec::new();
         for (id, node) in self.nodes.iter().enumerate().skip(1) {
+            if node.large_terms && !large_terms {
+                continue;
+            }
             if node.resumes
                 || node.cold_resume
                 || (node.start < node.end
@@ -301,6 +333,7 @@ impl Graph {
         end: usize,
         resumes: bool,
         cold_resume: bool,
+        large_terms: bool,
     ) {
         nodes.push(Node {
             block,
@@ -309,6 +342,7 @@ impl Graph {
             next: Some(nodes.len() + 1),
             resumes,
             cold_resume,
+            large_terms,
             successors: Vec::new(),
         });
     }
@@ -640,7 +674,10 @@ fn dominates(idom: &[NodeId], order: &[usize], ancestor: NodeId, mut node: NodeI
 #[cfg(test)]
 mod tests {
     use super::*;
-    use beamc_core::ssa::{CallConv, FuncId, SsaBlock, ValId, ValType};
+    use beamc_core::{
+        lower_rt,
+        ssa::{CallConv, FuncId, SsaBlock, ValId, ValType},
+    };
 
     fn function(terms: Vec<SsaTerm>) -> SsaFunction {
         SsaFunction {
@@ -715,13 +752,13 @@ mod tests {
                 fail: None,
             });
         }
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert!(cfg.unboxes_known_float[2]);
         assert!(!cfg.unboxes_known_float[3]);
 
         // A second path into the first unbox bypasses the true edge.
         f.blocks[2].term = jump(1);
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert!(!cfg.unboxes_known_float[2]);
     }
 
@@ -733,7 +770,7 @@ mod tests {
             jump(1),
             SsaTerm::Return(vec![ValId(0)]),
         ]);
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert_eq!(cfg.entries, [0]);
         assert_eq!(cfg.loops, [false, true, false, false]);
         assert_eq!(cfg.owner, [0, 0, 0, 0]);
@@ -742,7 +779,7 @@ mod tests {
     #[test]
     fn promotes_a_secondary_loop_entry() {
         let f = function(vec![branch(1, 2), jump(2), jump(1)]);
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert!(cfg.entries.len() > 1);
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert!(cfg.loops.iter().all(|&is_loop| !is_loop));
@@ -774,7 +811,7 @@ mod tests {
             jump(1),
             jump(1),
         ]);
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert!(cfg.entries.contains(&1));
         assert_ne!(cfg.owner[1], cfg.owner[2]);
         assert_ne!(cfg.owner[1], cfg.owner[3]);
@@ -792,7 +829,7 @@ mod tests {
         };
         f.blocks[0].instrs = vec![call.clone(), call, SsaInstr::RedsCheck { cost: 1 }];
         let atoms = ["erlang".into(), "get".into()];
-        let cfg = Graph::new(&f, false, |_| false, &atoms);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &atoms);
         assert_eq!(cfg.entries, [0, 3]);
         assert_eq!(cfg.owner, [0, 0, 0, 3]);
         assert_eq!(cfg.cold, [false, true, true, false]);
@@ -808,7 +845,7 @@ mod tests {
             msg: ValId(0),
             move_unique: false,
         }];
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert_eq!(cfg.entries, [0]);
         assert!(cfg.nodes[1].cold_resume && !cfg.nodes[1].resumes);
     }
@@ -825,7 +862,7 @@ mod tests {
             jump(4),
             SsaTerm::Return(vec![ValId(0)]),
         ]);
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         let direct = cfg.direct.as_ref().expect("single-entry direct CFG");
         assert_eq!(direct.common_dominator(1, 2), 0);
         assert_eq!(direct.common_dominator(5, 6), 4);
@@ -840,7 +877,7 @@ mod tests {
     fn an_interior_reduction_starts_a_region() {
         let mut f = function(vec![SsaTerm::Return(vec![ValId(0)])]);
         f.blocks[0].instrs = vec![SsaInstr::Line { line: 1 }, SsaInstr::RedsCheck { cost: 3 }];
-        let cfg = Graph::new(&f, false, |_| false, &[]);
+        let cfg = Graph::new(&f, &lower_rt::const_table(&f), false, |_| false, &[]);
         assert_eq!(cfg.entries, [0, 1]);
         assert_eq!(cfg.nodes[0].next, Some(1));
         assert_eq!(cfg.nodes[1].start, 1);

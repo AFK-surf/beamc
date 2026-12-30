@@ -379,7 +379,8 @@ fn resource_layout_round_trips_across_the_mapping_threshold() {
         }
         assert!(enif_alloc_resource(&ty, usize::MAX).is_null());
         crate::fatal::fail_next::arm(4096);
-        assert!(enif_alloc_resource(&ty, 4096).is_null());
+        // (Or nothing is allocated for what nobody uses.)
+        assert!(std::hint::black_box(enif_alloc_resource(&ty, 4096)).is_null());
         assert_eq!(ty.live_objects(), 0);
     }
 }

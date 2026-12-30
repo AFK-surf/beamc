@@ -379,8 +379,8 @@ pub extern "C" fn beamrt_wasm_bif_leaf(
         BifLeaf::Get => p.dict.get(a).unwrap_or(Eterm::UNDEFINED).0,
         BifLeaf::Put => p.dict.put(a, b).unwrap_or(Eterm::UNDEFINED).0,
         BifLeaf::Erase => p.dict.erase(a).unwrap_or(Eterm::UNDEFINED).0,
-        BifLeaf::EqExact => Eterm::from_bool(term::eq_exact(a, b)).0,
-        BifLeaf::NeExact => Eterm::from_bool(!term::eq_exact(a, b)).0,
+        BifLeaf::EqExact => term::equal_at_a_look(a, b, true).map_or(0, |equal| Eterm::from_bool(equal).0),
+        BifLeaf::NeExact => term::equal_at_a_look(a, b, true).map_or(0, |equal| Eterm::from_bool(!equal).0),
         BifLeaf::Length => {
             let mut tail = a;
             // A list of ELEMS_PER_RED cells owes another reduction.

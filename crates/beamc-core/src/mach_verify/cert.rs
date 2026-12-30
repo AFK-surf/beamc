@@ -2830,14 +2830,13 @@ fn call_frames_ok(target: Target, fx: &Fx) -> bool {
     ok
 }
 
-/// The safepoint a call that may collect names: `None` for `BifCmp` (its row collects nothing),
-/// `Raise` (it does not return here) and every other op.
+/// The safepoint of a call that may collect, or where the process may give up its turn: `None` for
+/// `Raise` (it does not return here) and every op that is no call.
 fn collecting_safepoint(op: &MachOp) -> Option<u32> {
     match op {
         MachOp::CallFunc { safepoint, .. } => Some(*safepoint),
         MachOp::CallInd { safepoint, .. } => Some(*safepoint),
         MachOp::CallRt { sym, safepoint } => match sym {
-            RtSym::BifCmp => None,
             RtSym::Raise => None,
             _ => Some(*safepoint),
         },
@@ -4327,14 +4326,14 @@ mod struct_tests {
         let none = |sym| MachOp::CallRt { sym, safepoint: crate::mach::NO_SAFEPOINT };
         let enter = MachOp::FrameEnter { frame: 8 };
         let exit = MachOp::FrameExit { frame: 8 };
-        for sym in [crate::mach::RtSym::BifCmp, crate::mach::RtSym::Raise] {
-            assert_eq!(framed(alloc::vec![none(sym), enter.clone(), MachOp::Trap], 0), Err(102));
-            assert_eq!(framed(alloc::vec![enter.clone(), none(sym), MachOp::Trap], 0), Ok(()));
+        let raise = crate::mach::RtSym::Raise;
+        assert_eq!(framed(alloc::vec![none(raise), enter.clone(), MachOp::Trap], 0), Err(102));
+        assert_eq!(framed(alloc::vec![enter.clone(), none(raise), MachOp::Trap], 0), Ok(()));
+        for sym in [crate::mach::RtSym::Send, crate::mach::RtSym::BifCmp] {
+            assert_eq!(framed(alloc::vec![enter.clone(), rt(sym), MachOp::Trap], 1), Ok(()));
+            assert_eq!(framed(alloc::vec![enter.clone(), rt(sym), MachOp::Trap], 0), Err(103));
+            assert_eq!(framed(alloc::vec![enter.clone(), none(sym), MachOp::Trap], 1), Err(103));
         }
-        let send = crate::mach::RtSym::Send;
-        assert_eq!(framed(alloc::vec![enter.clone(), rt(send), MachOp::Trap], 1), Ok(()));
-        assert_eq!(framed(alloc::vec![enter.clone(), rt(send), MachOp::Trap], 0), Err(103));
-        assert_eq!(framed(alloc::vec![enter.clone(), none(send), MachOp::Trap], 1), Err(103));
         let call = |safepoint| MachOp::CallFunc { func: 0, safepoint };
         assert_eq!(framed(alloc::vec![enter.clone(), call(crate::mach::NO_SAFEPOINT), MachOp::Trap], 1), Err(103));
         // A function that calls a compiled function checks the stack limit before its `FrameEnter`.

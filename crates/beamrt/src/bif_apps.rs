@@ -12,7 +12,7 @@ use crate::heap;
 use crate::map;
 use crate::process::{AliasMode, Process};
 use crate::scheduler;
-use crate::term::{self, Eterm};
+use crate::term::{self, Eterm, Glance};
 use beamc_core::abi;
 use std::sync::OnceLock;
 
@@ -786,8 +786,11 @@ pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
             len += 1;
         }
         if rest.is_nil() {
-            let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
-            return Ok(map::from_pairs(p, &pairs));
+            let mut glance = Glance::new();
+            if x[0].list_iter().all(|key| glance.hash(key, 0).is_some()) {
+                let pairs: Vec<(Eterm, Eterm)> = x[0].list_iter().map(|k| (k, x[1])).collect();
+                return Ok(map::from_pairs(p, &pairs));
+            }
         }
     }
     crate::bif::map_of_keys(p, x[0], x[1])
@@ -1818,10 +1821,10 @@ pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
             }
             Left::Links(it) => break it == a("none") || it.is_cons() && crate::bif_ext::is_map_position(it.head(), it.tail()),
             Left::Keys { keys, map } if keys.is_cons() => {
-                crate::scope::charge_look(p, keys.head());
-                crate::bif::charge(p, 1);
-                if crate::map::get(map, keys.head()).is_none() {
-                    break false;
+                match crate::map::find(p, map, keys.head()) {
+                    Ok(Some(_)) => crate::bif::charge(p, 1),
+                    Ok(None) => break false,
+                    Err(_) => return Err(crate::bif::set_trap(p, BIF_MAP_LINKS, left)),
                 }
                 left = Left::Keys { keys: keys.tail(), map };
                 p.ctx.reds_left <= 0

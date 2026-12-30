@@ -7,6 +7,7 @@
 
 use super::zlib;
 use crate::binary;
+use crate::keyed::Sorting;
 use crate::map;
 use crate::nif::atom;
 use crate::heap::TermAlloc;
@@ -159,8 +160,16 @@ pub fn encode(t: Term) -> Result<Vec<u8>, EtfError> {
 
 pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
     let mut job = EncodeJob::new(t, opts);
-    while !job.step(4096)?.1 {}
+    while !job.step(AT_ONCE)?.1 {}
     Ok(job.finish())
+}
+
+/// So many units, a reduction each, are done in one go by whoever cannot stop and come back.
+const AT_ONCE: usize = 64;
+
+/// Tells the scope that a reduction went into large keys, without an end.
+fn went_on() -> Result<(), EtfError> {
+    if scope::pass(scope::WORDS_PER_RED) { Ok(()) } else { Err(EtfError::SystemLimit) }
 }
 
 /// The most one unit of [`EncodeState::step`] writes: an atom (up to 255 characters of
@@ -325,9 +334,11 @@ enum EncodeOp {
     },
 }
 
-struct MapEncode {
-    cursor: map::Entries,
-    sorted: std::collections::BTreeMap<term::ExactKey, Eterm>,
+/// The entries of a map, which are encoded in the exact order of their keys.
+enum MapEncode {
+    InOrder(map::Entries),
+    Sorting(map::Entries, Sorting<Eterm>),
+    Sorted(std::vec::IntoIter<(Eterm, Eterm)>),
 }
 
 pub(crate) struct EncodeState {
@@ -524,13 +535,35 @@ impl EncodeState {
                 }
                 EncodeOp::Map => {
                     let map = self.maps.last_mut().expect("map encoding has a cursor");
-                    if let Some((key, value)) = map.cursor.next() {
-                        map.sorted.insert(term::ExactKey(key), value);
-                        stack.push(EncodeOp::Map);
-                    } else if let Some((key, value)) = map.sorted.pop_first() {
+                    let next = match map {
+                        MapEncode::InOrder(entries) => entries.next(),
+                        MapEncode::Sorted(entries) => entries.next(),
+                        MapEncode::Sorting(entries, sorting) => {
+                            stack.push(EncodeOp::Map);
+                            // As much as another unit is worth.
+                            let mut words = scope::WORDS_PER_RED;
+                            while words != 0 {
+                                if let Some((key, value)) = entries.next() {
+                                    sorting.push(key, value);
+                                    words = words.saturating_sub(4);
+                                    continue;
+                                }
+                                match sorting.step(&mut scope::Few(&mut words)) {
+                                    Some(false) => {}
+                                    Some(true) => {
+                                        *map = MapEncode::Sorted(sorting.finish());
+                                        break;
+                                    }
+                                    None => went_on()?,
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    if let Some((key, value)) = next {
                         stack.push(EncodeOp::Map);
                         stack.push(EncodeOp::Term(value));
-                        stack.push(EncodeOp::Term(key.0));
+                        stack.push(EncodeOp::Term(key));
                     } else {
                         self.maps.pop();
                     }
@@ -638,9 +671,11 @@ impl EncodeState {
                 BoxedView::Map => {
                     out.push(MAP_EXT);
                     out.extend_from_slice(&(map::size(cur) as u32).to_be_bytes());
-                    self.maps.push(MapEncode {
-                        cursor: map::Entries::new(cur),
-                        sorted: Default::default(),
+                    let entries = map::Entries::new(cur);
+                    self.maps.push(if map::has_ordered_flat_parts(cur) {
+                        MapEncode::InOrder(entries)
+                    } else {
+                        MapEncode::Sorting(entries, Sorting::new())
                     });
                     stack.push(EncodeOp::Map);
                 }
@@ -770,7 +805,7 @@ impl EncodeState {
 /// Appends the encoding of `t` without the version byte (dist payloads).
 pub fn encode_term(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
     let mut state = EncodeState::new(t);
-    while !state.step(4096, out)?.1 {}
+    while !state.step(AT_ONCE, out)?.1 {}
     Ok(())
 }
 
@@ -1061,7 +1096,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
     pub fn term(&mut self, base_depth: usize) -> Result<Term, EtfError> {
         let mut state = DecodeState::default();
         loop {
-            if let (_, Some(value)) = self.term_step(base_depth, &mut state, 4096)? {
+            if let (_, Some(value)) = self.term_step(base_depth, &mut state, AT_ONCE)? {
                 return Ok(value);
             }
         }
@@ -1105,11 +1140,22 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         pending_key,
                         remaining_pairs,
                     } => {
-                        if let Some(key) = pending_key.take() {
+                        if let Some(key) = *pending_key {
+                            let mut words = scope::WORDS_PER_RED;
+                            let new = map
+                                .insert_at_a_look(Eterm(key), Eterm(val))
+                                .or_else(|| map.insert(Eterm(key), Eterm(val), &mut scope::Few(&mut words)));
+                            let Some(new) = new else {
+                                // Another unit goes on with it.
+                                went_on()?;
+                                state.value = Some(val);
+                                continue;
+                            };
                             // A key twice (exactly equal) is invalid, as in OTP 29.1.2.
-                            if !map.insert(Eterm(key), Eterm(val)) {
+                            if !new {
                                 return Err(EtfError::BadTag(MAP_EXT));
                             }
+                            *pending_key = None;
                             *remaining_pairs -= 1;
                             if *remaining_pairs == 0 {
                                 let Some(DecodeFrame::Map { map, .. }) = frames.pop() else {
@@ -1226,13 +1272,17 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         }
                     }
                     DecodeLeaf::Map(builder) => {
-                        let (used, done) = builder.step(&mut self.heap, budget - work);
+                        let left = budget - work;
+                        let (used, done) = builder.step(&mut self.heap, left);
                         if let Some(map) = done {
                             state.value = Some(map.0);
-                        } else {
-                            state.leaf = Some(leaf);
+                            return Ok((work + used, None));
                         }
-                        return Ok((work + used, None));
+                        if scope::current().is_ending() {
+                            return Err(EtfError::SystemLimit);
+                        }
+                        state.leaf = Some(leaf);
+                        return Ok((work + used.max(left), None));
                     }
                 }
                 if state.value.is_none() {
@@ -1672,7 +1722,7 @@ pub fn decode_prefix(
 ) -> Result<(Term, usize), EtfError> {
     let mut job = DecodeJob::new(safe);
     loop {
-        if let (_, Some(result)) = job.step(data, h, 4096)? {
+        if let (_, Some(result)) = job.step(data, h, AT_ONCE)? {
             return Ok(result);
         }
     }

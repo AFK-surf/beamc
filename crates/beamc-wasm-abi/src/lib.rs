@@ -165,8 +165,8 @@ macro_rules! helpers {
 }
 
 helpers! {
-    Compare => Leaf,
-    EqExact => Leaf,
+    CompareLeaf => Leaf,
+    Compare => Suspend,
     BifLeaf => Leaf,
     TypeTest => Leaf,
     GcAlloc => Safepoint,
@@ -190,8 +190,6 @@ helpers! {
     BifRem => Safepoint,
     BifFDiv => Safepoint,
     InlineBif => Safepoint,
-    MapGet => Safepoint,
-    MapPut => Safepoint,
     RecordGet => Safepoint,
     RecordPut => Safepoint,
     RecordMake => Safepoint,
@@ -258,6 +256,9 @@ pub const EXEC_SUSPENDED: i32 = 1;
 
 /// Helper result instructing compiled code to return EXEC_SUSPENDED.
 pub const BLOCK: u64 = u64::MAX - 1;
+
+/// What [`SYM_COMPARE_LEAF`] returns where the terms are large: `beamrt_bif_cmp` is called then.
+pub const COMPARE_UNSETTLED: u64 = 2;
 
 /// Reactor status values. Pointer-returning alloc uses null on error and the
 /// step export returns STEP_ERROR as all ones (an otherwise invalid tag).
@@ -545,6 +546,9 @@ pub const SYM_CALL_BIF_DIRECT: &str = "beamrt_call_bif_direct";
 /// Same arguments as SYM_CALL_BIF_DIRECT. Zero asks the caller to retry at a
 /// safepoint. A zero return must leave the process state unchanged.
 pub const SYM_BIF_LEAF: &str = "beamrt_wasm_bif_leaf";
+/// Leaf helper. `beamrt_bif_cmp` without the context, for terms that a quick look settles, or else
+/// [`COMPARE_UNSETTLED`].
+pub const SYM_COMPARE_LEAF: &str = "beamrt_wasm_compare";
 pub const SYM_INLINE_BIF: &str = "beamrt_wasm_inline_bif";
 /// Leaf helper. Reserves scratch roots outside the BEAM heap.
 pub const SYM_GC_ROOTS: &str = "beamrt_wasm_gc_roots";

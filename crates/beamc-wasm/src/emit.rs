@@ -15,7 +15,7 @@ use beamc_wasm_abi::{
 };
 
 use crate::{
-    cfg::{direct_bif_key, splits_call, trapping_arith, Graph, NodeId},
+    cfg::{direct_bif_key, meets_large_terms, splits_call, trapping_arith, Graph, NodeId},
     obj::{BlockKind, Code, Func, Global, Object, Sig, ValType},
     tables::{self, CompileOptions, Literals, ModuleReflection, Prims, TableInputs, Tier},
 };
@@ -202,6 +202,7 @@ impl PlannedFunction {
         let leaf = global.leaves.get(&f.id.0).copied();
         let graph = Graph::new(
             f,
+            &constant,
             elide_reds,
             |callee| global.leaves.contains_key(&callee.0),
             &global.low.atom_table,
@@ -245,11 +246,10 @@ impl PlannedFunction {
                 .object
                 .function(&format!("{name}_d"), &params, &results)
         });
-        let recovery = graph.recovery_nodes(f);
         let weight = direct
             .filter(|_| graph.direct.is_some() && (!nested || entry_cost.is_some()))
-            .and_then(|_| direct::frame_weight(global, f, &graph, &recovery));
-        let recovery = weight.map(|_| recovery);
+            .and_then(|_| direct::frame_weight(global, f, &graph));
+        let recovery = weight.map(|_| graph.recovery_nodes(f, true));
         let enter = (direct.is_some()
             && entry_cost.is_none()
             && (weight.is_none() || matches!(global.tier, Tier::MinBudget)))
@@ -2522,6 +2522,10 @@ impl Emitter<'_, '_> {
             self.b.const_i64(TERM_THE_NON_VALUE);
             self.b.i64_eq();
             return Check::Fail(lower_rt::instr_side_exit(instr));
+        }
+        if meets_large_terms(self.f, self.constant, instr) {
+            self.b.get(2);
+            return self.answered(instr);
         }
         let (exc, ret_type) = match instr {
             SsaInstr::CallDirect {

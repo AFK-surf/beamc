@@ -52,6 +52,16 @@ impl Arith {
     }
 }
 
+/// Pushes whether `op` holds of two i64.
+fn compare_words(b: &mut Code, op: CmpOp) {
+    match op {
+        CmpOp::Eq | CmpOp::EqExact => b.i64_eq(),
+        CmpOp::Ne | CmpOp::NeExact => b.i64_ne(),
+        CmpOp::Lt => b.i64_lt_s(),
+        CmpOp::Ge => b.i64_ge_s(),
+    }
+}
+
 impl Emitter<'_, '_> {
     pub(super) fn scalar(&mut self, instr: &SsaInstr) -> Result<Check, CompileError> {
         use SsaInstr::*;
@@ -145,12 +155,9 @@ impl Emitter<'_, '_> {
                 if self.val(*lhs) == ssa::ValType::Term
                     && (lt || !lower_rt::term_eq_is_pure(self.f, self.constant, instr))
                 {
-                    self.compare_terms(
-                        if lt { CmpOp::Lt } else { CmpOp::EqExact },
-                        *lhs,
-                        *rhs,
-                        false,
-                    );
+                    let op = if lt { CmpOp::Lt } else { CmpOp::EqExact };
+                    let large = meets_large_terms(self.f, self.constant, instr);
+                    self.compare_terms(op, *lhs, *rhs, false, large);
                 } else {
                     self.get(*lhs);
                     self.get(*rhs);
@@ -227,7 +234,10 @@ impl Emitter<'_, '_> {
                 op,
                 args,
                 fail,
-            } => return self.scalar_prim(dsts, op, args, *fail),
+            } => {
+                let large = meets_large_terms(self.f, self.constant, instr);
+                return self.scalar_prim(dsts, op, args, *fail, large);
+            }
             Line { .. } => {}
             CallDirect { .. }
             | CallBif { .. }
@@ -649,7 +659,7 @@ impl Emitter<'_, '_> {
         self.b.i64_eq();
     }
 
-    fn compare_terms(&mut self, op: CmpOp, lhs: ValId, rhs: ValId, immediate: bool) {
+    fn compare_terms(&mut self, op: CmpOp, lhs: ValId, rhs: ValId, immediate: bool, large: bool) {
         if immediate {
             self.get(lhs);
             self.get(rhs);
@@ -662,34 +672,67 @@ impl Emitter<'_, '_> {
         }
 
         if matches!(op, CmpOp::EqExact | CmpOp::NeExact) {
-            self.exact_equality(lhs, rhs);
+            self.exact_equality(lhs, rhs, large);
             if op == CmpOp::NeExact {
                 self.b.i32_eqz();
             }
             return;
         }
-        let emit_cmp = |b: &mut Code| match op {
-            CmpOp::Eq => b.i64_eq(),
-            CmpOp::Ne => b.i64_ne(),
-            CmpOp::Lt => b.i64_lt_s(),
-            CmpOp::Ge => b.i64_ge_s(),
-            CmpOp::EqExact | CmpOp::NeExact => unreachable!(),
-        };
         self.both_small(lhs, rhs);
         self.b.if_result(I32);
         self.get(lhs);
         self.get(rhs);
-        emit_cmp(&mut self.b);
+        compare_words(&mut self.b, op);
         self.b.else_();
+        self.runtime_compare(lhs, rhs, false, large);
+        self.b.const_i64(0);
+        compare_words(&mut self.b, op);
+        self.b.end();
+    }
+
+    /// Pushes the answer of the runtime, 0 if the terms are equal. Large ones may take more than what is left
+    /// of the turn; the process then goes on behind the comparison ([`Self::answered`]).
+    fn runtime_compare(&mut self, lhs: ValId, rhs: ValId, exact: bool, large: bool) {
+        let leaf = self.helper(Helper::CompareLeaf, beamc_wasm_abi::SYM_COMPARE_LEAF, &[I64, I64, I64]);
+        self.get(lhs);
+        self.get(rhs);
+        self.b.const_i64(u64::from(exact));
+        self.b.call(leaf);
+        if !large {
+            return;
+        }
+        self.b.tee(self.result_local);
+        self.b.const_i64(beamc_wasm_abi::COMPARE_UNSETTLED);
+        self.b.i64_eq();
+        self.b.if_();
+        let call = self.helper(Helper::Compare, SYM_BIF_CMP, &[I32, I64, I64, I64]);
+        self.save_site();
         self.b.get(CTX);
         self.get(lhs);
         self.get(rhs);
-        let call = self.helper(Helper::Compare, SYM_BIF_CMP, &[I32, I64, I64, I64]);
-        self.b.const_i64(0);
+        self.b.const_i64(u64::from(exact));
         self.b.call(call);
-        self.b.const_i64(0);
-        emit_cmp(&mut self.b);
+        self.after_helper();
         self.b.end();
+        self.b.get(self.result_local);
+    }
+
+    /// Goes on behind an instruction that suspended at large terms, with its answer on the operand stack.
+    pub(super) fn answered(&mut self, instr: &SsaInstr) -> Check {
+        let (op, dst) = match instr {
+            SsaInstr::CmpEq { dst, .. } => (CmpOp::EqExact, *dst),
+            SsaInstr::CmpLt { dst, .. } => (CmpOp::Lt, *dst),
+            SsaInstr::Prim { op: PrimOp::Cmp(op), dsts, .. } => (*op, dsts[0]),
+            SsaInstr::Prim { dsts, fail, .. } => {
+                self.b.set(self.result_local);
+                return self.primitive_results(dsts, *fail);
+            }
+            _ => unreachable!("only comparisons and map operations meet large terms"),
+        };
+        self.b.const_i64(0);
+        compare_words(&mut self.b, op);
+        self.put_bool(dst);
+        Check::None
     }
 
     /// Pushes `lhs =:= rhs` as an i32. The word tests are the native ones in
@@ -697,7 +740,7 @@ impl Emitter<'_, '_> {
     /// must stay the same: identical words are exactly equal; words with
     /// different primary tags, or two different immediates, are not. Only two
     /// boxed terms or two lists reach the runtime.
-    fn exact_equality(&mut self, lhs: ValId, rhs: ValId) {
+    fn exact_equality(&mut self, lhs: ValId, rhs: ValId, large: bool) {
         self.get(lhs);
         self.get(rhs);
         self.b.i64_eq();
@@ -717,12 +760,8 @@ impl Emitter<'_, '_> {
         self.b.i64_ne(); // i64.ne: not an immediate
         self.b.i32_and();
         self.b.if_result(I32);
-        self.b.get(CTX);
-        self.get(lhs);
-        self.get(rhs);
-        let call = self.helper(Helper::EqExact, SYM_BIF_EQ_EXACT, &[I32, I64, I64]);
-        self.b.call(call);
-        self.b.i32_wrap_i64(); // i32.wrap_i64 (0 or 1)
+        self.runtime_compare(lhs, rhs, true, large);
+        self.b.i64_eqz();
         self.b.else_();
         self.b.const_i32(0);
         self.b.end();
@@ -855,6 +894,7 @@ impl Emitter<'_, '_> {
         op: &PrimOp,
         args: &[ValId],
         fail: Option<BlockId>,
+        large: bool,
     ) -> Result<Check, CompileError> {
         match op {
             PrimOp::TypeTest(kind) => {
@@ -892,7 +932,7 @@ impl Emitter<'_, '_> {
             PrimOp::Cmp(cmp) => {
                 let immediate =
                     lower_rt::prim_class(self.constant, op, args) == lower_rt::PrimClass::Pure;
-                self.compare_terms(*cmp, args[0], args[1], immediate);
+                self.compare_terms(*cmp, args[0], args[1], immediate, large);
                 self.put_bool(dsts[0]);
             }
             PrimOp::FloatBox => self.float_box(dsts[0], |e| {
@@ -1483,6 +1523,11 @@ impl Emitter<'_, '_> {
         self.xargs(args);
         let nargs = mach::prim_call_nargs(self.f, op, args.len(), fail);
         self.call_primitive(op, nargs);
+        self.primitive_results(dsts, fail)
+    }
+
+    /// Takes the results of a primitive that answered `result_local`.
+    fn primitive_results(&mut self, dsts: &[ValId], fail: Option<BlockId>) -> Check {
         if dsts.len() == 1 && self.val(dsts[0]) == ssa::ValType::Bool {
             self.b.get(self.result_local);
             self.b.i32_wrap_i64();
@@ -1638,7 +1683,12 @@ mod tests {
                         term: SsaTerm::Return(vec![ValId(2)]),
                     }],
                 },
-                safepoints: vec![],
+                safepoints: vec![lower_rt::Safepoint {
+                    block: 0,
+                    instr: 0,
+                    line: 0,
+                    roots: vec![],
+                }],
             };
             let program = LowProgram {
                 atom_table: atoms.clone(),
@@ -1671,11 +1721,12 @@ mod tests {
                 I32 as u8,
             ];
             sequence.extend(not_immediate.map(Some));
-            // ctx, lhs, rhs; call
-            sequence.extend(get(3));
-            sequence.push(Some(0x10));
-            // i32.wrap_i64; else; i32.const 0; end; end
-            let after_call = [0xa7, 0x05, 0x41, 0x00, 0x0b, 0x0b];
+            // lhs, rhs; i64.const 1; call
+            sequence.extend(get(2));
+            sequence.extend([0x42, 0x01, 0x10].map(Some));
+            // The runtime is called again, in a way it can suspend in, only for what is large:
+            // i64.const 2; i64.eq; if
+            let after_call = [0x42, beamc_wasm_abi::COMPARE_UNSETTLED as u8, 0x51, 0x04, 0x40];
             for (name, tier) in [("direct", Tier::Direct), ("cps", Tier::CpsOnly)] {
                 let object = super::super::compile(
                     &program,
@@ -1705,6 +1756,9 @@ mod tests {
                     at += 1;
                 }
                 at += 1;
+                // local.tee
+                assert_eq!(object[at], 0x22);
+                at += 2;
                 assert_eq!(
                     object[at..at + after_call.len()],
                     after_call,

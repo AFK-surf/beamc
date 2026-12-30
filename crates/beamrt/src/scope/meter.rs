@@ -81,8 +81,8 @@ pub(crate) const WIDE_BYTES: usize = WIDE * WORD as usize;
 /// See [`crowd`]. Tables are at most half full, where not one in 2^100 places is this crowded.
 pub(crate) const CROWD: usize = 1024;
 /// Words that take as long as a reduction should.
-const WORDS_PER_RED: usize = 64;
-const PER_RED: u64 = WORDS_PER_RED as u64 * WORD;
+pub(crate) const WORDS_PER_RED: usize = 64;
+pub(crate) const PER_RED: u64 = WORDS_PER_RED as u64 * WORD;
 
 pub(super) fn pass_metered(words: usize) -> bool {
     Meter::new().words(words)
@@ -514,6 +514,21 @@ mod tests {
                                 assert!((least..=most).contains(&all), "{off} {bits} {many} {i} {j}: {all} of {least}..{most}");
                             }
                         }
+                    }
+                }
+            }
+            // Large integers, one or many of them.
+            for limbs in [2, 255, 256, 257, 3000] {
+                for many in [1, 39, 300] {
+                    h.gc(true);
+                    let terms = [(); 2].map(|()| {
+                        let t = heap::make_bignum(h.process(), limbs == 256, &vec![7; limbs]);
+                        h.tuple(&vec![t; many])
+                    });
+                    let (least, most) = ((many * limbs).saturating_sub(WIDE) as u64 * WORD, (many * (limbs + 4) + 200) as u64 * WORD);
+                    for (j, way) in ways.into_iter().enumerate() {
+                        let all = counted(h, 0, way, terms);
+                        assert!((least..=most).contains(&all), "{limbs} {many} {j}: {all} of {least}..{most}");
                     }
                 }
             }

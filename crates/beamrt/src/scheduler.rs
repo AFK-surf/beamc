@@ -6027,7 +6027,7 @@ mod tests {
             assert!(p.system_tasks.len() == 1 && pr.sh.inbound.is_empty());
 
             // Inside a suspended call the task stays: nothing may be collected there.
-            p.trap = Some(crate::process::Trap { bif: 0, state: Box::new(Eterm::NIL) });
+            p.trap = Some(crate::process::Trap { bif: 0, state: Box::new(Eterm::NIL), within: None });
             after_switch_out(pr.clone(), false, 0);
             assert_eq!((p.system_tasks.len(), answered()), (1, 0));
             p.trap = None;

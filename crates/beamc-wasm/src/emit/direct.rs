@@ -121,17 +121,17 @@ pub(super) fn frame_weight(
     global: &ProgramState<'_>,
     f: &SsaFunction,
     graph: &Graph,
-    recovery: &[bool],
 ) -> Option<u32> {
     // Large CPS suffixes duplicate most of their instructions in a direct
-    // body. Keep those in Scheme S to limit the linked code size.
+    // body. Keep those in Scheme S to limit the linked code size. (What only
+    // large terms lead to is no reason: a comparison is not worth the tier.)
     const MAX_RECOVERY_OPS: usize = 32;
     let recovery_ops: usize = graph
         .nodes
         .iter()
-        .zip(recovery)
-        .filter(|(_, reachable)| **reachable)
-        .map(|(node, _)| node.end - node.start + 1)
+        .zip(graph.recovery_nodes(f, false))
+        .filter(|(_, reachable)| *reachable)
+        .map(|(node, _)| node.end - node.start + usize::from(!node.large_terms))
         .sum();
     if recovery_ops > MAX_RECOVERY_OPS {
         return None;

@@ -1,0 +1,10 @@
+{guard,{true,true}}
+{value,{true,true}}
+{order,{true,true}}
+{pattern,{true,true}}
+{member,{true,true}}
+{put,{true,true}}
+{update,{true,true}}
+{many,{true,true}}
+{remove,{true,true}}
+{last,{true,true}}

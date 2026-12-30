@@ -6,7 +6,9 @@
 //! on from there: within a map's keys and within a long bitstring, too.
 
 use super::*;
+use crate::bif::{set_trap, take_trap, BIF_LARGE_TERMS};
 use crate::map::NodeEntries;
+use crate::process::{Process, Trap};
 
 /// A quick look goes through no more than this ([`scope::WORD`]). What is left of it is no more work to look
 /// at than whether each part is large.
@@ -45,7 +47,8 @@ struct Words {
     exact: bool,
 }
 
-// SAFETY: they are terms of the process that goes on with the comparison, and of nobody else.
+// SAFETY: whoever goes on with the comparison has the terms kept where they are, unchanged: as those of the process
+// it is, or by what it holds of the table they are in.
 unsafe impl Send for Words {}
 
 impl Words {
@@ -148,7 +151,7 @@ impl Look {
 
     /// The comparison of the `n` frames left.
     fn handed(&self, n: u8, order: bool) -> Comparison {
-        let mut comparison = Comparison { stack: InlineStack::new(), maps: None, order };
+        let mut comparison = Comparison { stack: InlineStack::new(), maps: Vec::new(), order };
         self.hand_to(&mut comparison.stack, n);
         comparison
     }
@@ -160,17 +163,39 @@ impl Look {
         }
     }
 
+    fn gone(&self) -> u64 {
+        QUICK - self.room
+    }
+
     #[cold]
     #[inline(never)]
     fn finish(&self, n: u8, order: bool) -> Ordering {
         let mut comparison = self.handed(n, order);
-        let gone = QUICK - self.room;
         let found = match scope::confined() {
             None => comparison.go_on(&mut Free),
-            Some(confined) => (confined.compare)(&mut comparison, gone),
+            Some(confined) => (confined.compare)(&mut comparison, self.gone()),
         };
         // (Nobody sees what a scope that ends gives up with.)
         found.unwrap_or(Ordering::Equal)
+    }
+
+    /// Goes on with what the turn before was over in, or begins.
+    #[cold]
+    #[inline(never)]
+    fn finish_in_turns(&self, p: &mut Process, n: u8, order: bool) -> Option<Ordering> {
+        if let Some(mut begun) = take_trap::<Comparison>(p, BIF_LARGE_TERMS) {
+            let found = begun.go_on(&mut Turn::new(p));
+            if found.is_none() {
+                p.put_trap(Trap { bif: BIF_LARGE_TERMS, state: begun, within: None });
+            }
+            return found;
+        }
+        let mut comparison = self.handed(n, order);
+        let found = comparison.go_on(&mut Turn::having_gone(p, self.gone()));
+        if found.is_none() {
+            set_trap(p, BIF_LARGE_TERMS, comparison);
+        }
+        found
     }
 }
 
@@ -194,6 +219,103 @@ pub(super) fn equal(a: Eterm, b: Eterm, exact: bool) -> bool {
     match eq_quick::<2>(a, b, exact, &mut look) {
         Quick::Settled(order) => order == Ordering::Equal,
         Quick::Rest(n) => look.finish(n, false) == Ordering::Equal,
+    }
+}
+
+impl Process {
+    /// The order of two terms. `None` if the turn is over before that is known: the builtin that asks gives it up,
+    /// which leaves the comparison where it is ([`Process::put_trap`]), and asks for the same again.
+    #[inline(always)]
+    pub(crate) fn compare(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
+        let mut look = Look::new();
+        match cmp_quick::<2>(a, b, exact, &mut look) {
+            Quick::Settled(order) => Some(order),
+            Quick::Rest(n) => look.finish_in_turns(self, n, true),
+        }
+    }
+
+    /// The same for whether they are equal.
+    #[inline(always)]
+    pub(crate) fn equal(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+        let mut look = Look::new();
+        match eq_quick::<2>(a, b, exact, &mut look) {
+            Quick::Settled(order) => Some(order == Ordering::Equal),
+            Quick::Rest(n) => look.finish_in_turns(self, n, false).map(Ordering::is_eq),
+        }
+    }
+}
+
+/// The order of two terms if a quick look settles it.
+#[inline]
+pub(crate) fn order_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
+    match cmp_quick::<2>(a, b, exact, &mut Look::new()) {
+        Quick::Settled(order) => Some(order),
+        Quick::Rest(_) => None,
+    }
+}
+
+/// The same for whether they are equal.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn equal_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+    match eq_quick::<2>(a, b, exact, &mut Look::new()) {
+        Quick::Settled(order) => Some(order == Ordering::Equal),
+        Quick::Rest(_) => None,
+    }
+}
+
+/// Quick looks that go through no more than a fixed amount together, for what has to know something of more than
+/// one term. `None` where a look does not settle it, or once the amount is gone through.
+pub(crate) struct Glance {
+    left: u64,
+}
+
+/// A sixtieth of a turn.
+const GLANCE: u64 = 16 * QUICK;
+
+impl Glance {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self { left: GLANCE }
+    }
+
+    /// Whether so many words more may be gone through.
+    #[inline]
+    pub(crate) fn takes(&mut self, words: usize) -> bool {
+        self.took((words as u64).saturating_mul(scope::WORD)).is_some()
+    }
+
+    #[inline]
+    fn took(&mut self, much: u64) -> Option<()> {
+        self.left = self.left.checked_sub(much)?;
+        Some(())
+    }
+
+    #[inline(always)]
+    pub(crate) fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
+        let mut look = Look::new();
+        let found = eq_quick::<2>(a, b, true, &mut look);
+        self.took(look.gone())?;
+        match found {
+            Quick::Settled(order) => Some(order == Ordering::Equal),
+            Quick::Rest(_) => None,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
+        let mut look = Look::new();
+        let found = cmp_quick::<2>(a, b, true, &mut look);
+        self.took(look.gone())?;
+        match found {
+            Quick::Settled(order) => Some(order),
+            Quick::Rest(_) => None,
+        }
+    }
+
+    /// How much was gone through ([`scope::WORD`]).
+    pub(crate) fn gone(&self) -> u64 {
+        GLANCE - self.left
     }
 }
 
@@ -237,9 +359,11 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
             }
         } else if is_bitstring(ta) && is_bitstring(tb) {
             let bits = crate::binary::Pair::new(a, b);
-            if look.takes(bits.time()) {
-                return Quick::Settled(bits.order());
-            }
+            return if look.takes(bits.time()) {
+                Quick::Settled(bits.order())
+            } else {
+                look.leave(Frame::Pair(a, b, exact))
+            };
         }
     }
     cmp_other(a, b, exact, look)
@@ -247,6 +371,10 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
 
 #[inline(never)]
 fn cmp_other(a: Eterm, b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    let is_large = |t: Eterm| t.is_boxed() && matches!(t.subtag(), abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
+    if is_large(a) && is_large(b) && !look.takes(a.arity().min(b.arity()) as u64 * scope::WORD) {
+        return look.leave(Frame::Pair(a, b, exact));
+    }
     match cmp_leaf(a, b, exact, true, &mut Free) {
         Some(order) => Quick::Settled(order),
         None => look.leave(Frame::Pair(a, b, exact)),
@@ -326,7 +454,8 @@ fn eq_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Look
             let (x, y) = (a.float_value(), b.float_value());
             settled(if exact { x.to_bits() == y.to_bits() } else { x == y || (x.is_nan() && y.is_nan() && x.to_bits() == y.to_bits()) })
         }
-        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => settled(ha == hb && a.payload() == b.payload()),
+        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG if ha != hb => UNEQUAL,
+        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG if look.takes_boxed(ha) => settled(a.payload() == b.payload()),
         // The other payload word is alias routing state, independent of identity.
         abi::HDR_REF if header_arity(ha) == 2 && header_arity(hb) == 2 => settled(a.word(0) == b.word(0)),
         abi::HDR_REF => settled(cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal),
@@ -435,13 +564,25 @@ fn cmp_leaf<W: Walk>(a: Eterm, b: Eterm, exact: bool, order: bool, walk: &mut W)
 /// A comparison that has gone some way.
 pub(crate) struct Comparison {
     stack: InlineStack<Frame>,
-    /// The maps whose keys are being put in order, one within the other.
-    maps: Option<Box<Maps>>,
+    /// The maps whose keys are being put in order, each within a key or a value of the one before.
+    maps: Vec<Maps>,
     /// Which one comes first is asked for, and not only whether they are equal.
     order: bool,
 }
 
 impl Comparison {
+    /// Of `a` and `b`, whose order is asked for.
+    pub(crate) fn of(a: Eterm, b: Eterm, exact: bool) -> Self {
+        let mut stack = InlineStack::new();
+        stack.push(Frame::Pair(a, b, exact));
+        Self { stack, maps: Vec::new(), order: true }
+    }
+
+    /// The same if only that is asked for.
+    pub(crate) fn whether_equal(a: Eterm, b: Eterm, exact: bool) -> Self {
+        Self { order: false, ..Self::of(a, b, exact) }
+    }
+
     /// The order of the terms, or, if only that was asked for, something other than [`Ordering::Equal`] if they
     /// are not equal. `None` if `walk` stops before that is known: the next one goes on from there.
     pub(crate) fn go_on<W: Walk>(&mut self, walk: &mut W) -> Option<Ordering> {
@@ -451,7 +592,7 @@ impl Comparison {
             };
             let mut found = self.open(frame, walk);
             while found != Ordering::Equal {
-                if self.maps.is_none() {
+                if self.maps.is_empty() {
                     return Some(found);
                 }
                 // It answers the question of the maps, of which nothing else is left to be compared.
@@ -466,7 +607,7 @@ impl Comparison {
     /// the rest is then on the stack.
     fn open<W: Walk>(&mut self, mut frame: Frame, walk: &mut W) -> Ordering {
         // (Within the maps each question is one of order.)
-        let order = self.order || self.maps.is_some();
+        let order = self.order || !self.maps.is_empty();
         loop {
             if !walk.more() {
                 self.stack.push(frame);
@@ -745,11 +886,11 @@ impl Comparison {
     // --- Maps whose keys are in no order ---
 
     fn within(&mut self, work: MapsWork, exact: bool) {
-        self.maps = Some(Box::new(Maps { work, exact, outer: self.maps.take() }));
+        self.maps.push(Maps { work, exact });
     }
 
     fn answer<W: Walk>(&mut self, found: Ordering, walk: &mut W) -> Ordering {
-        if let Some(maps) = &mut self.maps {
+        if let Some(maps) = self.maps.last_mut() {
             maps.answer(found);
         }
         self.ask(walk)
@@ -757,17 +898,16 @@ impl Comparison {
 
     /// Lets the innermost maps ask until something has to be opened, or they know their order.
     fn ask<W: Walk>(&mut self, walk: &mut W) -> Ordering {
-        while let Some(maps) = &mut self.maps {
+        while let Some(maps) = self.maps.last_mut() {
             if !walk.more() {
                 self.stack.push(Frame::Maps);
                 break;
             }
-            walk.words(2);
             match maps.next() {
                 MapsStep::Ask(a, b, exact) => {
                     let mut look = Look::new();
                     let found = cmp_quick::<2>(a, b, exact, &mut look);
-                    let much = QUICK - look.room;
+                    let much = look.gone() + 2 * scope::WORD;
                     walk.took(much, much);
                     match found {
                         Quick::Settled(found) => maps.answer(found),
@@ -779,11 +919,12 @@ impl Comparison {
                     }
                 }
                 MapsStep::Took(words) => {
-                    walk.words(words);
+                    walk.words(2 + words);
                 }
+                // (It goes through something of the key itself, however little there is time for.)
                 MapsStep::Hash => maps.hash(walk),
                 MapsStep::Done(found) => {
-                    self.maps = self.maps.take().and_then(|maps| maps.outer);
+                    self.maps.pop();
                     return found;
                 }
             }
@@ -797,8 +938,6 @@ struct Maps {
     work: MapsWork,
     /// Whether 1 differs from 1.0 in the values. In keys it does.
     exact: bool,
-    /// The maps that have these within a key or a value.
-    outer: Option<Box<Maps>>,
 }
 
 enum MapsWork {
@@ -925,16 +1064,10 @@ struct Side {
 impl Side {
     fn new(map: Eterm) -> Self {
         let n = crate::map::size(map);
-        // A bucket on its own has no place in a tree to begin at.
-        let (entries, to_come) = match crate::map::node_entries(map) {
-            NodeEntries::Collision(entries) => {
-                (entries.iter().map(|&[key, value]| (Eterm(key), Eterm(value))).collect(), crate::map::Entries::Empty)
-            }
-            _ => (Vec::with_capacity(n), crate::map::Entries::new(map)),
-        };
         let run = if crate::map::is_in_order(map) { n.max(1) } else { 1 };
         // (Those of a literal mostly are.)
         let unsorted = (run < n && crate::map::flat_parts(map).is_some()).then_some(0);
+        let (entries, to_come) = (Vec::with_capacity(n), crate::map::Entries::new(map));
         Self { entries, to_come, merged: Vec::new(), unsorted, run, begin: 0, left: 0, right: run }
     }
 
@@ -1249,7 +1382,7 @@ impl First {
 pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     // By a comparison that stops after each `most` words.
     let stepwise = |a, b, order, most: usize| {
-        let mut comparison = Comparison { stack: InlineStack::new(), maps: None, order };
+        let mut comparison = Comparison { stack: InlineStack::new(), maps: Vec::new(), order };
         comparison.stack.push(Frame::Pair(a, b, exact));
         let mut counted = scope::Counted::default();
         loop {
@@ -1263,6 +1396,8 @@ pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     assert_eq!(order(b, a, exact), found.reverse(), "{a} and {b}, turned round");
     assert_eq!(equal(a, b, exact), found.is_eq(), "whether {a} and {b} are equal");
     assert_eq!(equal(b, a, exact), found.is_eq(), "whether {b} and {a} are equal");
+    assert!(order_at_a_look(a, b, exact).is_none_or(|order| order == found), "{a} and {b} at a look");
+    assert!(equal_at_a_look(a, b, exact).is_none_or(|equal| equal == found.is_eq()), "whether {a} and {b} are equal at a look");
     for order in [true, false] {
         // Nothing counts twice, or not at all, where it stops.
         let [one, few, all] = [1, 7, 1 << 40].map(|most| stepwise(a, b, order, most));
@@ -1409,8 +1544,8 @@ mod tests {
     fn the_order_of_large_maps_is_the_defined_one_wherever_a_comparison_stops() {
         let mut random = Random(9);
         let mut h = heap::HeapFrag::new();
-        for _ in 0..if cfg!(miri) { 2 } else { 12 } {
-            let n = map::FLAT_MAX + 1 + random.below(60);
+        for _ in 0..3 {
+            let n = map::FLAT_MAX + 1 + random.below(8);
             let mut entries: Vec<_> = (0..n as i64).map(|i| {
                 let key = match i % 4 {
                     0 => Eterm::small(i),

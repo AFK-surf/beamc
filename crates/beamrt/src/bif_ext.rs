@@ -2777,29 +2777,24 @@ pub(crate) fn is_map_position(path: Eterm, map: Eterm) -> bool {
         }
 }
 
-/// Goes on with the keys that are left, as many as the turn is worth: a long one may take it all.
+/// Goes on with the keys that are left, as many as the turn is worth. A large one is the first of the next.
 fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
     let mut pairs = [const { MaybeUninit::<(Eterm, Eterm)>::uninit() }; MAP_ITER_BATCH];
-    let flat = map::flat_parts(map);
     let mut limit = (p.ctx.reds_left / KEY_REDS).clamp(1, MAP_ITER_BATCH as i64);
     let mut used = 0;
     while (used as i64) < limit && keys.is_cons() {
         let key = keys.head();
-        let small = crate::term::is_small_key(key);
-        if !small {
-            crate::scope::charge_look(p, key);
-        }
-        let value = match flat {
-            None => map::hamt_get(map, key),
-            Some((keys, values)) if !key.is_immed() => map::flat_get(keys, values, key),
-            Some(_) => map::get(map, key),
+        let value = match map::get_at_a_look(map, key) {
+            Some(value) => value,
+            None if used == 0 => map::find(p, map, key)?,
+            None => break,
         };
         let value = value.ok_or_else(Exc::badarg)?;
         pairs[used].write((key, value));
         used += 1;
         keys = keys.tail();
-        if !small {
-            limit = if p.scope.is_ending() { 0 } else { limit.min(p.ctx.reds_left / KEY_REDS) };
+        if !key.is_immed() {
+            limit = limit.min(p.ctx.reds_left / KEY_REDS);
         }
     }
     let tail = if keys.is_nil() {
@@ -2832,12 +2827,8 @@ fn map_iteration_entry(
 }
 
 /// `erts_internal:cmp_term(A, B)`: -1, 0 or 1 in exact term order.
-pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
-    Ok(Eterm::small(match crate::term::cmp_exact(x[0], x[1]) {
-        core::cmp::Ordering::Less => -1,
-        core::cmp::Ordering::Equal => 0,
-        core::cmp::Ordering::Greater => 1,
-    }))
+pub fn erts_internal_cmp_term(p: &mut Process, x: &[Eterm]) -> BifResult {
+    p.compare(x[0], x[1], true).map(|order| Eterm::small(order as i64)).ok_or_else(Exc::trap)
 }
 
 #[cfg(test)]

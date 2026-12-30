@@ -62,6 +62,7 @@ mod io_poller;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 #[path = "sys/wasm/io_poller.rs"]
 mod io_poller;
+mod keyed;
 pub mod mailbox;
 pub mod map;
 mod max_heap;

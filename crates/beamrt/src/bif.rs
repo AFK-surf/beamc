@@ -12,13 +12,14 @@ use crate::atom;
 use crate::bignum::Int;
 use crate::binary::BadArg;
 use crate::heap::{self, OwnedTerm, TermAlloc};
-use crate::map;
+use crate::keyed::{Keyed, Place};
+use crate::map::{self, MapInput};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process::Proc;
 use crate::process::{Process, Trap};
 use crate::record;
 use crate::scheduler;
-use crate::term::{self, Eterm};
+use crate::term::{self, Eterm, Glance};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, net, process_request};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -749,15 +750,21 @@ fn b_ceil(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_floor(p: &mut Process, a: &[Eterm]) -> BifResult {
     rounding(p, a[0], f64::floor)
 }
-fn b_max(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(if term::cmp(a[0], a[1]) == std::cmp::Ordering::Less {
+/// The order of two terms, or the call goes on in the next turn.
+#[inline(always)]
+fn compare(p: &mut Process, a: Eterm, b: Eterm) -> Result<std::cmp::Ordering, Exc> {
+    p.compare(a, b, false).ok_or_else(Exc::trap)
+}
+
+fn b_max(p: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(if compare(p, a[0], a[1])?.is_lt() {
         a[1]
     } else {
         a[0]
     })
 }
-fn b_min(_: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(if term::cmp(a[1], a[0]) == std::cmp::Ordering::Less {
+fn b_min(p: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(if compare(p, a[1], a[0])?.is_lt() {
         a[1]
     } else {
         a[0]
@@ -765,20 +772,21 @@ fn b_min(_: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 macro_rules! cmp_bif {
-    ($name:ident, $e:expr) => {
-        fn $name(_: &mut Process, a: &[Eterm]) -> BifResult {
-            Ok(Eterm::from_bool($e(a[0], a[1])))
+    ($name:ident, |$p:ident, $x:ident, $y:ident| $e:expr) => {
+        fn $name($p: &mut Process, a: &[Eterm]) -> BifResult {
+            let ($x, $y) = (a[0], a[1]);
+            Ok(Eterm::from_bool($e))
         }
     };
 }
-cmp_bif!(b_eq, term::eq);
-cmp_bif!(b_ne, |x, y| !term::eq(x, y));
-cmp_bif!(b_eqx, term::eq_exact);
-cmp_bif!(b_nex, |x, y| !term::eq_exact(x, y));
-cmp_bif!(b_lt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Less);
-cmp_bif!(b_gt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Greater);
-cmp_bif!(b_le, |x, y| term::cmp(x, y) != std::cmp::Ordering::Greater);
-cmp_bif!(b_ge, |x, y| term::cmp(x, y) != std::cmp::Ordering::Less);
+cmp_bif!(b_eq, |p, x, y| p.equal(x, y, false).ok_or_else(Exc::trap)?);
+cmp_bif!(b_ne, |p, x, y| !p.equal(x, y, false).ok_or_else(Exc::trap)?);
+cmp_bif!(b_eqx, |p, x, y| p.equal(x, y, true).ok_or_else(Exc::trap)?);
+cmp_bif!(b_nex, |p, x, y| !p.equal(x, y, true).ok_or_else(Exc::trap)?);
+cmp_bif!(b_lt, |p, x, y| compare(p, x, y)?.is_lt());
+cmp_bif!(b_gt, |p, x, y| compare(p, x, y)?.is_gt());
+cmp_bif!(b_le, |p, x, y| compare(p, x, y)?.is_le());
+cmp_bif!(b_ge, |p, x, y| compare(p, x, y)?.is_ge());
 
 fn b_not(_: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::from_bool(!bool_arg(a[0])?))
@@ -1215,6 +1223,8 @@ pub(crate) const BIF_INFO_ITEMS: usize = 69;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
 pub(crate) const BIF_IS_7BIT: usize = 71;
 pub(crate) const BIF_MAP_LINKS: usize = 76;
+pub(crate) const BIF_LARGE_TERMS: usize = 77;
+pub(crate) const BIF_MAP_KEYS: usize = 78;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1235,7 +1245,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
-    BIF_IS_7BIT, BIF_MAP_LINKS,
+    BIF_IS_7BIT, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS,
 ];
 
 struct SuspendTrap {
@@ -1296,6 +1306,7 @@ pub(crate) fn set_trap<T: std::any::Any + Send>(p: &mut Process, id: usize, st: 
     p.put_trap(Trap {
         bif: id,
         state: Box::new(st),
+        within: None,
     });
     Exc::trap()
 }
@@ -1563,8 +1574,10 @@ fn b_member(p: &mut Process, a: &[Eterm]) -> BifResult {
         .unwrap_or(a[1]);
     let mut steps = 0;
     while cur.is_cons() {
-        if term::eq_exact(cur.head(), a[0]) {
-            return Ok(Eterm::TRUE);
+        match p.equal(cur.head(), a[0], true) {
+            Some(false) => {}
+            Some(true) => return Ok(Eterm::TRUE),
+            None => return Err(set_trap(p, BIF_MEMBER, cur)),
         }
         cur = cur.tail();
         if budget_chunk(p, &mut steps) && cur.is_cons() {
@@ -1589,8 +1602,12 @@ fn b_keyfind(p: &mut Process, a: &[Eterm]) -> BifResult {
         let h = cur.head();
         if h.is_tuple() {
             let e = h.tuple_elems();
-            if e.len() >= n && term::eq(e[n - 1], a[0]) {
-                return Ok(h);
+            if e.len() >= n {
+                match p.equal(e[n - 1], a[0], false) {
+                    Some(false) => {}
+                    Some(true) => return Ok(h),
+                    None => return Err(set_trap(p, BIF_KEYFIND, cur)),
+                }
             }
         }
         cur = cur.tail();
@@ -1653,11 +1670,17 @@ fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
 struct SubtractState {
     left: Eterm,
     right: Eterm,
-    counts: std::collections::BTreeMap<term::ExactKey, usize>,
+    counts: Keyed<usize>,
     list: heap::ListBuilder,
 }
 
 fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
+    /// What it is known by, and how often it is there, if it is.
+    fn find(p: &mut Process, counts: &mut Keyed<usize>, value: Eterm) -> Option<Place> {
+        let hash = if value.is_word_only_immed() { Some(value.0) } else { term::hash_at_a_look(value, map::KEY_SEED) };
+        hash.and_then(|hash| counts.glimpse(value, hash))
+            .or_else(|| counts.find(value, hash, map::KEY_SEED, |hash| hash, &mut term::Turn::new(p)))
+    }
     let mut state = take_trap::<SubtractState>(p, BIF_SUBTRACT)
         .map(|state| *state)
         .unwrap_or_else(|| SubtractState {
@@ -1668,10 +1691,14 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
         });
     let mut steps = 0;
     while state.right.is_cons() {
-        *state
-            .counts
-            .entry(term::ExactKey(state.right.head()))
-            .or_default() += 1;
+        let value = state.right.head();
+        let Some(place) = find(p, &mut state.counts, value) else {
+            return Err(set_trap(p, BIF_SUBTRACT, state));
+        };
+        match state.counts.get_mut(place) {
+            Some(count) => *count += 1,
+            None => _ = state.counts.put(place, value, 1),
+        }
         state.right = state.right.tail();
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_SUBTRACT, state));
@@ -1684,15 +1711,13 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
     // match, so one count per exact key suffices when scanning left to right.
     while state.left.is_cons() {
         let value = state.left.head();
-        match state.counts.entry(term::ExactKey(value)) {
-            std::collections::btree_map::Entry::Occupied(mut count) => {
-                if *count.get() == 1 {
-                    count.remove();
-                } else {
-                    *count.get_mut() -= 1;
-                }
-            }
-            std::collections::btree_map::Entry::Vacant(_) => state.list.push(p, value),
+        let Some(place) = find(p, &mut state.counts, value) else {
+            return Err(set_trap(p, BIF_SUBTRACT, state));
+        };
+        match state.counts.get_mut(place) {
+            Some(1) => state.counts.remove(place),
+            Some(count) => *count -= 1,
+            None => state.list.push(p, value),
         }
         state.left = state.left.tail();
         if budget_chunk(p, &mut steps) {
@@ -2780,7 +2805,7 @@ fn b_maps_get(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    match map::get(a[1], a[0]) {
+    match map::find(p, a[1], a[0])? {
         Some(v) => Ok(v),
         None if a.len() == 3 => Ok(a[2]),
         None => Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), a[0])),
@@ -2793,7 +2818,7 @@ fn b_maps_find(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    match map::get(a[1], a[0]) {
+    match map::find(p, a[1], a[0])? {
         Some(v) => Ok(heap::make_tuple(p, &[Eterm::OK, v])),
         None => Ok(crate::atom!("error")),
     }
@@ -2802,33 +2827,32 @@ fn b_is_map_key(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    Ok(Eterm::from_bool(map::get(a[1], a[0]).is_some()))
+    Ok(Eterm::from_bool(map::find(p, a[1], a[0])?.is_some()))
 }
 fn b_maps_put(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[2].is_map() {
         return Err(badmap(p, a[2]));
     }
-    Ok(map::put(p, a[2], a[0], a[1]))
+    map::update(p, a[2], a[0], a[1], false).map(|map| map.unwrap_or(a[2]))
 }
 fn b_maps_update(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[2].is_map() {
         return Err(badmap(p, a[2]));
     }
     // One walk: an absent key fails before anything is allocated.
-    map::put_exact1(p, a[2], a[0], a[1])
-        .map_err(|key| Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), key))
+    map::update(p, a[2], a[0], a[1], true)?.ok_or_else(|| Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), a[0]))
 }
 fn b_maps_remove(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    Ok(map::remove(p, a[1], a[0]))
+    Ok(map::take(p, a[1], a[0])?.map_or(a[1], |(_, map)| map))
 }
 fn b_maps_take(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    match map::take(p, a[1], a[0]) {
+    match map::take(p, a[1], a[0])? {
         Some((v, m)) => Ok(heap::make_tuple(p, &[v, m])),
         None => Ok(crate::atom!("error")),
     }
@@ -2872,11 +2896,12 @@ fn map_list(p: &mut Process, input: Eterm, item: MapListItem) -> BifResult {
     while state.iterator != crate::atom!("none") {
         let next = state.iterator;
         if next.is_cons() {
-            state.iterator = bif_ext::erts_internal_map_next(
-                p,
-                &[next.head(), next.tail(), crate::atom!("iterator")],
-            )
-            .map_err(|_| badmap(p, input))?;
+            let args = [next.head(), next.tail(), crate::atom!("iterator")];
+            state.iterator = match bif_ext::erts_internal_map_next(p, &args) {
+                Ok(iterator) => iterator,
+                Err(e) if e.is_trap() => return Err(set_trap(p, BIF_MAP_LIST, state)),
+                Err(_) => return Err(badmap(p, input)),
+            };
         } else if next.is_tuple() {
             let &[key, value, tail] = next.tuple_elems() else {
                 return Err(badmap(p, input));
@@ -2912,76 +2937,16 @@ fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     map_list(p, a[0], MapListItem::Pair)
 }
 
-enum MapInput {
-    List(Eterm),
-    /// A list of keys and the value of them all.
-    Keys(Eterm, Eterm),
-    Merge(Box<[map::Entries; 2]>),
-}
-
-impl MapInput {
-    fn next(&mut self) -> Result<Option<(Eterm, Eterm)>, Exc> {
-        match self {
-            Self::List(list) => {
-                if list.is_nil() {
-                    return Ok(None);
-                }
-                if !list.is_cons() {
-                    return Err(Exc::badarg());
-                }
-                let item = list.head();
-                if !item.is_tuple() || item.header() != term::TUPLE_2_HEADER {
-                    return Err(Exc::badarg());
-                }
-                *list = list.tail();
-                Ok(Some((item.word_term(0), item.word_term(1))))
-            }
-            Self::Keys(list, value) => {
-                if list.is_nil() {
-                    return Ok(None);
-                }
-                if !list.is_cons() {
-                    return Err(Exc::badarg());
-                }
-                let key = list.head();
-                *list = list.tail();
-                Ok(Some((key, *value)))
-            }
-            Self::Merge(cursors) => Ok(cursors[0].next().or_else(|| cursors[1].next())),
-        }
-    }
-}
-
-struct MapBuildState {
-    source: MapInput,
-    builder: map::MapBuilder,
-}
-
 /// The map of the keys in the list `keys`, all with `value`.
 pub(crate) fn map_of_keys(p: &mut Process, keys: Eterm, value: Eterm) -> BifResult {
     build_map(p, MapInput::Keys(keys, value))
 }
 
 fn build_map(p: &mut Process, source: MapInput) -> BifResult {
-    let mut state = take_trap::<MapBuildState>(p, BIF_MAP_BUILD)
-        .map(|state| *state)
-        .unwrap_or_else(|| MapBuildState {
-            source,
-            builder: map::MapBuilder::default(),
-        });
-    while let Some((key, value)) = state.source.next()? {
-        state.builder.insert(key, value);
-        charge(p, 1);
-        if p.ctx.reds_left <= 0 {
-            return Err(set_trap(p, BIF_MAP_BUILD, state));
-        }
-    }
-    let budget = p.ctx.reds_left.max(1) as usize;
-    let (work, done) = state.builder.step(p, budget);
-    charge(p, work as i64);
-    match done {
+    let mut building = take_trap::<map::Building>(p, BIF_MAP_BUILD).map_or_else(|| map::Building::new(source), |building| *building);
+    match building.go_on(p)? {
         Some(map) => Ok(map),
-        None => Err(set_trap(p, BIF_MAP_BUILD, state)),
+        None => Err(set_trap(p, BIF_MAP_BUILD, building)),
     }
 }
 
@@ -3000,7 +2965,9 @@ fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
             cur = cur.tail();
         }
         if cur.is_nil() {
-            return Ok(map::from_pairs(p, &data[..len]));
+            if let Some(map) = map::flat_from_pairs(p, &mut Glance::new(), &data[..len]) {
+                return Ok(map);
+            }
         }
     }
     build_map(p, MapInput::List(a[0]))
@@ -3021,13 +2988,11 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
     if map::size(a[0]) == 0 {
         return Ok(a[1]);
     }
-    if let (Some((left_keys, left_values)), Some((right_keys, right_values))) =
-        (map::flat_parts(a[0]), map::flat_parts(a[1]))
+    if let (true, Some((left_keys, left_values)), Some((right_keys, right_values))) =
+        (p.trap.is_none() && map::size(a[0]).max(map::size(a[1])) <= map::FLAT_MAX, map::flat_parts(a[0]), map::flat_parts(a[1]))
     {
         if map::has_ordered_flat_parts(a[0]) && map::has_ordered_flat_parts(a[1]) {
-            if let Some(merged) =
-                map::merge_ordered_flat(p, left_keys, left_values, right_keys, right_values)
-            {
+            if let Some(merged) = map::merge_ordered_flat(p, left_keys, left_values, right_keys, right_values) {
                 return Ok(merged);
             }
         } else {
@@ -3043,7 +3008,9 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
                 }
                 // SAFETY: `entries` has length `len` and initialized `pairs[..len]`.
                 let slice = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), len) };
-                return Ok(map::from_pairs(p, slice));
+                if let Some(merged) = map::flat_from_pairs(p, &mut Glance::new(), slice) {
+                    return Ok(merged);
+                }
             }
         }
     }
@@ -6255,6 +6222,9 @@ mod tests {
                 let put = map::put(&mut p, lit, Eterm::small(2), Eterm::NIL);
                 let put_rt = map::put(&mut p, runtime, Eterm::small(2), Eterm::NIL);
                 assert!(term::eq_exact(put, put_rt), "{label}: put");
+                // (The key is there, and in a literal it may be anywhere.)
+                let [had, had_rt] = [lit, runtime].map(|m| map::put(&mut p, m, Eterm::small(-100), Eterm::NIL));
+                assert!(map::size(had) == n && term::eq_exact(had, had_rt), "{label}: put again");
                 let rm = map::remove(&mut p, lit, Eterm::small(-100));
                 let rm_rt = map::remove(&mut p, runtime, Eterm::small(-100));
                 assert!(term::eq_exact(rm, rm_rt), "{label}: remove");
