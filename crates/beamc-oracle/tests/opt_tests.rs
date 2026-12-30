@@ -254,9 +254,10 @@ fn check_equiv_with(
 ) -> (SsaProgram, opt::OptStats) {
     let (out, st) = opt::optimize_program_with_stats(input, w).unwrap_or_else(|e| panic!("{name}: optimize failed: {e:?}"));
     wf::check_program(&out).unwrap_or_else(|e| panic!("{name}: output not well-formed: {e:?}"));
-    for f in &out.functions {
-        let orig_bad = (f.id.0 as usize) < input.functions.len() && cfg::has_reds_free_cycle(&input.functions[f.id.0 as usize]);
-        if !orig_bad {
+    if st.fell_back {
+        assert_eq!(out, *input, "{name}: fell_back must return input unchanged");
+    } else {
+        for f in &out.functions {
             assert!(!cfg::has_reds_free_cycle(f), "{name}: RedsCheck-free cycle in f{}", f.id.0);
         }
     }

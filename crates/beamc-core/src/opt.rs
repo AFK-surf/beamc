@@ -110,39 +110,6 @@ pub fn optimize_program(
     }
 }
 
-fn reds_free_cycles(p: &SsaProgram) -> BitSet {
-    let mut s = BitSet::new(p.functions.len());
-    let mut i = 0;
-    while i < p.functions.len() {
-        if cfg::has_reds_free_cycle(&p.functions[i]) {
-            s.insert(i);
-        }
-        i += 1;
-    }
-    s
-}
-
-/// Soft-RT post-condition: a function may only have a `RedsCheck`-free cycle if the
-/// input function it derives from already had one (new functions derive from `origin`).
-fn soft_rt_preserved(input_bad: &BitSet, out: &SsaProgram, origin: &[u32]) -> bool {
-    let mut ok = true;
-    let mut i = 0;
-    while i < out.functions.len() {
-        if cfg::has_reds_free_cycle(&out.functions[i]) {
-            let o = if i < origin.len() {
-                origin[i] as usize
-            } else {
-                usize::MAX
-            };
-            if o == usize::MAX || !input_bad.contains(o) {
-                ok = false;
-            }
-        }
-        i += 1;
-    }
-    ok
-}
-
 fn verify_all(p: &SsaProgram) -> bool {
     let mut ok = true;
     let mut i = 0;
@@ -153,12 +120,6 @@ fn verify_all(p: &SsaProgram) -> bool {
         i += 1;
     }
     ok
-}
-
-fn track_origins(origin: &mut alloc::vec::Vec<u32>, p: &SsaProgram, src: u32) {
-    while origin.len() < p.functions.len() {
-        origin.push(src);
-    }
 }
 
 /// Staged V3 state (Track 7C).
@@ -180,9 +141,6 @@ pub struct OptRun {
     pub p: SsaProgram,
     pub fx: facts::Facts,
     pub st: OptStats,
-    /// Input function each output function derives from (soft-RT post-condition).
-    pub origin: alloc::vec::Vec<u32>,
-    pub input_bad: BitSet,
     pub keys: alloc::vec::Vec<inline::InlineKey>,
     pub specs: alloc::vec::Vec<dualabi::Spec>,
     pub no_spec: BitSet,
@@ -221,8 +179,6 @@ pub fn opt_begin_with_facts(
             p: prog.clone(),
             fx: facts::Facts::all_any(prog),
             st,
-            origin: alloc::vec::Vec::new(),
-            input_bad: BitSet::new(0),
             keys: alloc::vec::Vec::new(),
             specs: alloc::vec::Vec::new(),
             no_spec: BitSet::new(0),
@@ -230,7 +186,6 @@ pub fn opt_begin_with_facts(
             empty: true,
         };
     }
-    let input_bad = reds_free_cycles(prog);
     let p = prog.clone();
     // 1. Facts certificate (checked by the caller, see the precondition).
     let mut i = 0;
@@ -250,8 +205,6 @@ pub fn opt_begin_with_facts(
         p,
         fx,
         st,
-        origin: alloc::vec::Vec::new(),
-        input_bad,
         keys,
         specs: alloc::vec::Vec::new(),
         no_spec: BitSet::new(0),
@@ -275,18 +228,12 @@ pub fn fold_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut Op
     rewrite::cleanup_then_schedule(&mut p.functions[i], st);
 }
 
-/// Step 4 epilogue (after `fold_one` on every function): reset executable sets, origins.
+/// Step 4 epilogue (after `fold_one` on every function): reset executable sets.
 pub fn opt_fold_done(run: &mut OptRun) {
     if skip(run) {
         return;
     }
     run.fx.reset_exec(&run.p);
-    track_origins(&mut run.origin, &run.p, 0);
-    let mut i = 0;
-    while i < run.origin.len() {
-        run.origin[i] = i as u32;
-        i += 1;
-    }
 }
 
 /// Step 4 (sequential).
@@ -375,7 +322,6 @@ pub fn opt_sroa_dualabi(run: &mut OptRun, witness: &ProgramWitness) {
         return;
     }
     let mut done = BitSet::new(run.p.functions.len());
-    let before = run.p.functions.len();
     let mut sroa_wrappers: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
     run.st.sroa_sites = sroa::sroa(
         &mut run.p,
@@ -384,44 +330,8 @@ pub fn opt_sroa_dualabi(run: &mut OptRun, witness: &ProgramWitness) {
         &mut done,
         &mut sroa_wrappers,
     );
-    let mut i = before;
-    let mut w = 0;
-    while i < run.p.functions.len() && w < sroa_wrappers.len() {
-        // Each SROA plan appends one worker; its origin is the wrapper the plan was
-        // applied to (wrapper keeps the original FuncId, worker is new). No scanning.
-        let wrapper = sroa_wrappers[w] as usize;
-        let src = if wrapper < run.origin.len() { run.origin[wrapper] } else { wrapper as u32 };
-        run.origin.push(src);
-        i += 1;
-        w += 1;
-    }
-    let before = run.p.functions.len();
     let specs = dualabi::dual_abi(&mut run.p, &mut run.fx, &witness.type_hints, &mut done);
     run.st.dual_abi = specs.len() as u32;
-    // dualabi appends `worker` (and optionally `generic`) per applied spec; both
-    // originate from the wrapper. Fill origin in append order from the specs.
-    i = before;
-    while i < run.p.functions.len() {
-        // Find the spec whose worker or generic equals `i`. Specs are small (O(dualabi
-        // candidates)); linear is fine and stays Aeneas-friendly (no closures).
-        let mut src = i as u32;
-        let mut s = 0;
-        while s < specs.len() {
-            let sp = &specs[s];
-            let is_worker = sp.worker == i;
-            let is_generic = match sp.generic {
-                Some(g) => g == i,
-                None => false,
-            };
-            if is_worker || is_generic {
-                let wi = sp.wrapper;
-                src = if wi < run.origin.len() { run.origin[wi] } else { wi as u32 };
-            }
-            s += 1;
-        }
-        run.origin.push(src);
-        i += 1;
-    }
     run.specs = specs;
 }
 
@@ -470,8 +380,6 @@ pub fn scalar_spec(run: &mut OptRun, i: usize) {
     let mut c = 0;
     while c < created.len() {
         run.no_spec.insert(created[c]);
-        let o = run.origin[i];
-        run.origin.push(o);
         c += 1;
     }
     run.st.spec_loops += created.len() as u32;
@@ -555,8 +463,6 @@ pub fn opt_end_round_skipping(
             let wi = run.specs[i].worker;
             if !keep.contains(wi) {
                 if let Some(si) = specret::spec_return(&mut run.p, &mut run.fx, wi, &mut run.st) {
-                    let o = run.origin[wi];
-                    run.origin.push(o);
                     run.no_spec.insert(si);
                     run.st.spec_returns += 1;
                     given.push(wi);
@@ -585,25 +491,15 @@ pub fn opt_finish_flags(run: &mut OptRun, witness: &ProgramWitness) {
     run.st.flags_cleared = escape::sanitize_flags(&mut run.p, &run.fx, &witness.noescape_params);
 }
 
-/// Soft-RT post-condition of one output function: a `RedsCheck`-free cycle is allowed only
-/// if the input function it derives from already had one.
+/// Soft-RT post-condition of one output function: every CFG cycle must execute a
+/// charging `RedsCheck` (`cost > 0`) before leaving along any edge of the cycle.
 pub fn soft_rt_ok_one(run: &OptRun, i: usize) -> bool {
-    if cfg::has_reds_free_cycle(&run.p.functions[i]) {
-        let o = if i < run.origin.len() {
-            run.origin[i] as usize
-        } else {
-            usize::MAX
-        };
-        if o == usize::MAX || !run.input_bad.contains(o) {
-            return false;
-        }
-    }
-    true
+    !cfg::has_reds_free_cycle(&run.p.functions[i])
 }
 
-/// Step 10 result: `valid` is the outcome of the final validation (our IR contract,
-/// Track 1's CoreSSA verifier, soft-RT), computed by `opt_finish` or by the driver on
-/// all cores. On any failure the input `prog` is returned.
+/// Step 10 result: `valid` is the outcome of the final validation (our IR contract and
+/// Track 1's CoreSSA verifier, which includes per-edge soft-RT), computed by `opt_finish`
+/// or by the driver on all cores. On any failure the input `prog` is returned.
 pub fn opt_result(
     mut run: OptRun,
     prog: &SsaProgram,
@@ -641,13 +537,7 @@ pub fn opt_finish(
 fn opt_verify_final(run: &OptRun) -> bool {
     match wf::check_program(&run.p) {
         Err(_) => false,
-        Ok(()) => {
-            if verify_all(&run.p) {
-                soft_rt_preserved(&run.input_bad, &run.p, &run.origin)
-            } else {
-                false
-            }
-        }
+        Ok(()) => verify_all(&run.p),
     }
 }
 

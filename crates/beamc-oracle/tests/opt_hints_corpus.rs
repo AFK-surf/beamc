@@ -1346,8 +1346,6 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
                     ctx.check_spec_step(&mut prev, &run.p.functions[i], &run.p.functions[n0..], n0 as u32);
                     for &c in &created {
                         run.no_spec.insert(c);
-                        let o = run.origin[i];
-                        run.origin.push(o);
                     }
                     run.st.spec_loops += created.len() as u32;
                     if !created.is_empty() {

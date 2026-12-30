@@ -4,47 +4,7 @@
 use alloc::vec::Vec;
 use crate::ssa::{BlockId, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId};
 
-/// Values defined by `i` (in order).
-pub fn instr_defs(i: &SsaInstr, out: &mut Vec<ValId>) {
-    match i {
-        SsaInstr::ConstSmall { dst, .. }
-        | SsaInstr::ConstAtom { dst, .. }
-        | SsaInstr::ConstNil { dst }
-        | SsaInstr::ConstFloatBits { dst, .. }
-        | SsaInstr::ConstLiteral { dst, .. }
-        | SsaInstr::BoxI64 { dst, .. }
-        | SsaInstr::UnboxI64 { dst, .. }
-        | SsaInstr::Add { dst, .. }
-        | SsaInstr::Sub { dst, .. }
-        | SsaInstr::Mul { dst, .. }
-        | SsaInstr::IntDiv { dst, .. }
-        | SsaInstr::IntRem { dst, .. }
-        | SsaInstr::CmpEq { dst, .. }
-        | SsaInstr::CmpLt { dst, .. }
-        | SsaInstr::MakeTuple { dst, .. }
-        | SsaInstr::TupleGet { dst, .. }
-        | SsaInstr::MakeCons { dst, .. }
-        | SsaInstr::ConsHead { dst, .. }
-        | SsaInstr::ConsTail { dst, .. }
-        | SsaInstr::CallBif { dst, .. }
-        | SsaInstr::CallApply { dst, .. }
-        | SsaInstr::MakeFun { dst, .. }
-        | SsaInstr::CallFun { dst, .. }
-        | SsaInstr::Send { dst, .. } => out.push(*dst),
-        SsaInstr::RecvPeek { dst, has_msg } => {
-            out.push(*dst);
-            out.push(*has_msg);
-        }
-        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => push_all(dsts, out),
-        SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-    }
-}
-
-fn push_all(v: &[ValId], out: &mut Vec<ValId>) {
+fn push_all(out: &mut Vec<ValId>, v: &[ValId]) {
     let mut k = 0;
     while k < v.len() {
         out.push(v[k]);
@@ -52,110 +12,25 @@ fn push_all(v: &[ValId], out: &mut Vec<ValId>) {
     }
 }
 
+/// Values defined by `i` (in order).
+pub fn instr_defs(i: &SsaInstr, out: &mut Vec<ValId>) {
+    crate::ssa::ssa_instr_defs_body!(i, out, push_all);
+}
+
 /// Values read by `i` (in operand order).
 pub fn instr_uses(i: &SsaInstr, out: &mut Vec<ValId>) {
-    match i {
-        SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. }
-        | SsaInstr::ConstNil { .. }
-        | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::ConstLiteral { .. }
-        | SsaInstr::RecvPeek { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => {}
-        SsaInstr::BoxI64 { src, .. } | SsaInstr::UnboxI64 { src, .. } => out.push(*src),
-        SsaInstr::Add { lhs, rhs, .. }
-        | SsaInstr::Sub { lhs, rhs, .. }
-        | SsaInstr::Mul { lhs, rhs, .. }
-        | SsaInstr::IntDiv { lhs, rhs, .. }
-        | SsaInstr::IntRem { lhs, rhs, .. }
-        | SsaInstr::CmpEq { lhs, rhs, .. }
-        | SsaInstr::CmpLt { lhs, rhs, .. } => {
-            out.push(*lhs);
-            out.push(*rhs);
-        }
-        SsaInstr::MakeTuple { elems, .. } => push_all(elems, out),
-        SsaInstr::TupleGet { tuple, .. } => out.push(*tuple),
-        SsaInstr::MakeCons { head, tail, .. } => {
-            out.push(*head);
-            out.push(*tail);
-        }
-        SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => out.push(*list),
-        SsaInstr::CallDirect { args, .. } | SsaInstr::CallBif { args, .. } | SsaInstr::Prim { args, .. } => {
-            push_all(args, out)
-        }
-        SsaInstr::MakeFun { free, .. } => push_all(free, out),
-        SsaInstr::CallFun { fun_val, args, .. } => {
-            out.push(*fun_val);
-            push_all(args, out);
-        }
-        SsaInstr::CallApply { mod_val, fun_val, args, .. } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            push_all(args, out);
-        }
-        SsaInstr::Send { pid, msg, .. } => {
-            out.push(*pid);
-            out.push(*msg);
-        }
-        SsaInstr::RecvWait { timeout, .. } => {
-            if let Some(t) = timeout {
-                out.push(*t);
-            }
-        }
-    }
+    crate::ssa::ssa_instr_uses_body!(i, out, push_all);
 }
 
 /// Values read by a terminator (including block arguments).
 pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
-    match t {
-        SsaTerm::Return(v) => push_all(v, out),
-        SsaTerm::Jump { args, .. } => push_all(args, out),
-        SsaTerm::Branch { cond, then_args, else_args, .. } => {
-            out.push(*cond);
-            push_all(then_args, out);
-            push_all(else_args, out);
-        }
-        SsaTerm::Switch { val, cases, default_args, .. } => {
-            out.push(*val);
-            let mut k = 0;
-            while k < cases.len() {
-                push_all(&cases[k].args, out);
-                k += 1;
-            }
-            push_all(default_args, out);
-        }
-        SsaTerm::TailCallDirect { args, .. } | SsaTerm::TailCallBif { args, .. } => push_all(args, out),
-        SsaTerm::TailCallApply { mod_val, fun_val, args } => {
-            out.push(*mod_val);
-            out.push(*fun_val);
-            push_all(args, out);
-        }
-        SsaTerm::TailCallFun { fun_val, args } => {
-            out.push(*fun_val);
-            push_all(args, out);
-        }
-        SsaTerm::Raise { reason, .. } => out.push(*reason),
-        SsaTerm::Unreachable => {}
-    }
+    crate::ssa::ssa_term_uses_body!(t, out, push_all);
 }
 
 /// The side exit (`fail`/`overflow`/`exc`/`timeout_bb`) of an instruction, if any.
 /// Side exits never carry block arguments.
 pub fn instr_side_exit(i: &SsaInstr) -> Option<BlockId> {
-    match i {
-        SsaInstr::UnboxI64 { fail, .. } | SsaInstr::IntDiv { fail, .. } | SsaInstr::IntRem { fail, .. } => Some(*fail),
-        SsaInstr::Add { overflow, .. } | SsaInstr::Sub { overflow, .. } | SsaInstr::Mul { overflow, .. } => *overflow,
-        SsaInstr::CallDirect { exc, .. }
-        | SsaInstr::CallBif { exc, .. }
-        | SsaInstr::CallApply { exc, .. }
-        | SsaInstr::CallFun { exc, .. } => *exc,
-        SsaInstr::Prim { fail, .. } => *fail,
-        SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
-        _ => None,
-    }
+    crate::ssa::ssa_instr_side_exit_body!(i)
 }
 
 pub fn set_side_exit(i: &mut SsaInstr, nb: BlockId) {
@@ -182,30 +57,15 @@ pub fn set_side_exit(i: &mut SsaInstr, nb: BlockId) {
 // Terminator edges ("arms"): 0 = Jump, 1 = then, 2 = else, 3 = Switch default,
 // 4 + k = Switch case k.
 
-pub const ARM_JUMP: u32 = 0;
-pub const ARM_THEN: u32 = 1;
-pub const ARM_ELSE: u32 = 2;
-pub const ARM_DEFAULT: u32 = 3;
-pub const ARM_CASE0: u32 = 4;
+pub const ARM_JUMP: u32 = crate::ssa::TERM_ARM_JUMP;
+pub const ARM_THEN: u32 = crate::ssa::TERM_ARM_THEN;
+pub const ARM_ELSE: u32 = crate::ssa::TERM_ARM_ELSE;
+pub const ARM_DEFAULT: u32 = crate::ssa::TERM_ARM_DEFAULT;
+pub const ARM_CASE0: u32 = crate::ssa::TERM_ARM_CASE0;
 
 /// All normal edges of a terminator as `(arm, target)`.
 pub fn term_arms(t: &SsaTerm, out: &mut Vec<(u32, BlockId)>) {
-    match t {
-        SsaTerm::Jump { target, .. } => out.push((ARM_JUMP, *target)),
-        SsaTerm::Branch { then_bb, else_bb, .. } => {
-            out.push((ARM_THEN, *then_bb));
-            out.push((ARM_ELSE, *else_bb));
-        }
-        SsaTerm::Switch { cases, default, .. } => {
-            let mut k = 0;
-            while k < cases.len() {
-                out.push((ARM_CASE0 + k as u32, cases[k].target));
-                k += 1;
-            }
-            out.push((ARM_DEFAULT, *default));
-        }
-        _ => {}
-    }
+    crate::ssa::ssa_match_term_succs!(t, |target, _args, arm| out.push((arm, target)));
 }
 
 /// Arguments passed on edge `arm`.
@@ -273,13 +133,7 @@ pub fn arm_args_mut(t: &mut SsaTerm, arm: u32) -> Option<&mut Vec<ValId>> {
 
 /// Normal-control successors of a terminator.
 pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
-    let mut arms: Vec<(u32, BlockId)> = Vec::new();
-    term_arms(t, &mut arms);
-    let mut k = 0;
-    while k < arms.len() {
-        out.push(arms[k].1);
-        k += 1;
-    }
+    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| out.push(target));
 }
 
 /// Rename every block reference `from -> to` in a terminator.

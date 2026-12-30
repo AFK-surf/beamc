@@ -61,39 +61,7 @@ fn proven_bool_condition(types: &[ValType], cond: ValId) -> Option<ValId> {
 }
 
 fn defines_val(ins: &SsaInstr, v: ValId) -> bool {
-    match ins {
-        SsaInstr::ConstSmall { dst, .. }
-        | SsaInstr::ConstAtom { dst, .. }
-        | SsaInstr::ConstNil { dst }
-        | SsaInstr::ConstFloatBits { dst, .. }
-        | SsaInstr::BoxI64 { dst, .. }
-        | SsaInstr::UnboxI64 { dst, .. }
-        | SsaInstr::Add { dst, .. }
-        | SsaInstr::Sub { dst, .. }
-        | SsaInstr::Mul { dst, .. }
-        | SsaInstr::IntDiv { dst, .. }
-        | SsaInstr::IntRem { dst, .. }
-        | SsaInstr::CmpEq { dst, .. }
-        | SsaInstr::CmpLt { dst, .. }
-        | SsaInstr::MakeTuple { dst, .. }
-        | SsaInstr::TupleGet { dst, .. }
-        | SsaInstr::MakeCons { dst, .. }
-        | SsaInstr::ConsHead { dst, .. }
-        | SsaInstr::ConsTail { dst, .. }
-        | SsaInstr::CallBif { dst, .. }
-        | SsaInstr::CallApply { dst, .. }
-        | SsaInstr::Send { dst, .. }
-        | SsaInstr::ConstLiteral { dst, .. }
-        | SsaInstr::MakeFun { dst, .. }
-        | SsaInstr::CallFun { dst, .. } => *dst == v,
-        SsaInstr::RecvPeek { dst, has_msg } => *dst == v || *has_msg == v,
-        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => dsts.contains(&v),
-        SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove
-        | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. }
-        | SsaInstr::Line { .. } => false,
-    }
+    crate::ssa::instr_defines(ins, v)
 }
 
 impl Verifier<'_> {

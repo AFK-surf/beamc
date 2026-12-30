@@ -3,7 +3,7 @@
 
 use super::ir;
 use super::util::{BitSet, Stack};
-use crate::ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, SsaFunction, SsaTerm, ValId, ValType};
 use alloc::vec::Vec;
 
 pub const NONE: u32 = u32::MAX;
@@ -136,37 +136,11 @@ fn push_block_succs(f: &SsaFunction, b: usize, d: &mut Dedup, out: &mut Vec<u32>
 /// The block targets of terminator `t` in `ir::term_arms` order (jump target; then, else;
 /// switch cases, default), skipping targets `>= nb` and duplicates of the current `d` list.
 fn push_term_succs(t: &SsaTerm, nb: u32, d: &mut Dedup, out: &mut Vec<u32>) {
-    match t {
-        SsaTerm::Jump { target, .. } => {
-            if target.0 < nb {
-                d.push(out, target.0);
-            }
+    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| {
+        if target.0 < nb {
+            d.push(out, target.0);
         }
-        SsaTerm::Branch {
-            then_bb, else_bb, ..
-        } => {
-            if then_bb.0 < nb {
-                d.push(out, then_bb.0);
-            }
-            if else_bb.0 < nb {
-                d.push(out, else_bb.0);
-            }
-        }
-        SsaTerm::Switch { cases, default, .. } => {
-            let mut k = 0;
-            while k < cases.len() {
-                let c = cases[k].target.0;
-                if c < nb {
-                    d.push(out, c);
-                }
-                k += 1;
-            }
-            if default.0 < nb {
-                d.push(out, default.0);
-            }
-        }
-        _ => {}
-    }
+    });
 }
 
 /// Successor lists of every block of `f` (`block_succs_dedup` per block).
@@ -475,286 +449,53 @@ impl Cfg {
 pub struct SegCfg {
     /// First segment of each block.
     pub seg_start: Vec<u32>,
-    /// `iseg[ibase[b] + i]`: segment of instruction `i` of block `b`.
+    /// `seg[ibase[b] + i]`: segment offset (within block `b`) of instruction `i`.
     ibase: Vec<u32>,
-    iseg: Vec<u32>,
+    seg: Vec<u32>,
     /// Number of segments.
     total: u32,
-    /// Dominator-tree pre-order number and last pre-order number in the subtree of every
-    /// segment (`NONE` when unreachable from the entry).
+    /// Dominator-tree Euler entry/exit times of every segment (`NONE` when unreachable).
     dom_pre: Vec<u32>,
     dom_last: Vec<u32>,
 }
 
-/// Push the segment of each block target of terminator `t` (`seg_start[target]`, in
-/// `ir::term_arms` order, targets `>= nb` skipped, duplicates of the current `d` list
-/// skipped).
-fn push_term_segs(t: &SsaTerm, nb: u32, seg_start: &[u32], d: &mut Dedup, out: &mut Vec<u32>) {
-    match t {
-        SsaTerm::Jump { target, .. } => {
-            if target.0 < nb {
-                d.push(out, seg_start[target.0 as usize]);
-            }
-        }
-        SsaTerm::Branch {
-            then_bb, else_bb, ..
-        } => {
-            if then_bb.0 < nb {
-                d.push(out, seg_start[then_bb.0 as usize]);
-            }
-            if else_bb.0 < nb {
-                d.push(out, seg_start[else_bb.0 as usize]);
-            }
-        }
-        SsaTerm::Switch { cases, default, .. } => {
-            let mut k = 0;
-            while k < cases.len() {
-                let c = cases[k].target.0;
-                if c < nb {
-                    d.push(out, seg_start[c as usize]);
-                }
-                k += 1;
-            }
-            if default.0 < nb {
-                d.push(out, seg_start[default.0 as usize]);
-            }
-        }
-        _ => {}
-    }
-}
-
 pub fn build_seg(f: &SsaFunction) -> SegCfg {
-    let n = f.blocks.len();
-    let mut seg_start: Vec<u32> = Vec::with_capacity(n);
-    let mut ibase: Vec<u32> = Vec::with_capacity(n + 1);
-    let mut ninstr = 0usize;
-    let mut b = 0;
-    while b < n {
-        ninstr += f.blocks[b].instrs.len();
-        b += 1;
+    if f.blocks.is_empty() {
+        return SegCfg {
+            seg_start: Vec::new(),
+            ibase: Vec::new(),
+            seg: Vec::new(),
+            total: 0,
+            dom_pre: Vec::new(),
+            dom_last: Vec::new(),
+        };
     }
-    let mut iseg: Vec<u32> = Vec::with_capacity(ninstr);
-    let mut total: u32 = 0;
-    b = 0;
-    while b < n {
-        seg_start.push(total);
-        ibase.push(iseg.len() as u32);
-        let blk = &f.blocks[b];
-        let mut cur = total;
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            iseg.push(cur);
-            cur += ir::instr_side_exit(&blk.instrs[i]).is_some() as u32;
-            i += 1;
-        }
-        total = cur + 1;
-        b += 1;
-    }
-    ibase.push(iseg.len() as u32);
-    // Successors in CSR form: `slist[sstart[s]..sstart[s + 1]]` (segments in order).
-    let ns = total as usize;
-    let mut sstart: Vec<u32> = Vec::with_capacity(ns + 1);
-    let mut slist: Vec<u32> = Vec::new();
-    let nb = n as u32;
-    let mut d = Dedup::new(ns + 1);
-    b = 0;
-    while b < n {
-        let blk = &f.blocks[b];
-        sstart.push(slist.len() as u32);
-        d.next_list();
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
-                if t.0 < nb {
-                    d.push(&mut slist, seg_start[t.0 as usize]);
-                }
-                let nxt = iseg[ibase[b] as usize + i] + 1;
-                d.push(&mut slist, nxt);
-                sstart.push(slist.len() as u32);
-                d.next_list();
-            }
-            i += 1;
-        }
-        push_term_segs(&blk.term, nb, &seg_start, &mut d, &mut slist);
-        b += 1;
-    }
-    sstart.push(slist.len() as u32);
-    let (dom_pre, dom_last) = dom_intervals(ns, &sstart, &slist);
+    let g = crate::ssa::verify::build_segments(f);
+    let (idom, _rpo) = crate::ssa::verify::dominators(&g);
+    let (dom_pre, dom_last) = crate::ssa::verify::dom_intervals(&idom);
+    let total = g.nodes() as u32;
     SegCfg {
-        seg_start,
-        ibase,
-        iseg,
+        seg_start: g.base,
+        ibase: g.ibase,
+        seg: g.seg,
         total,
         dom_pre,
         dom_last,
     }
 }
 
-/// Dominator tree (Cooper–Harvey–Kennedy) of the graph `succs(s) =
-/// slist[sstart[s]..sstart[s + 1]]` rooted at node 0, as pre-order intervals: `(dom_pre,
-/// dom_last)`, `NONE` for nodes unreachable from the root.
-fn dom_intervals(n: usize, sstart: &[u32], slist: &[u32]) -> (Vec<u32>, Vec<u32>) {
-    let mut dom_pre: Vec<u32> = Vec::new();
-    dom_pre.resize(n, NONE);
-    let mut dom_last: Vec<u32> = Vec::new();
-    dom_last.resize(n, NONE);
-    if n == 0 {
-        return (dom_pre, dom_last);
-    }
-    // Reverse post-order of the nodes reachable from 0.
-    let mut post: Vec<u32> = Vec::with_capacity(n);
-    let mut visited = BitSet::new(n);
-    let mut st: Stack<(u32, u32)> = Stack::new();
-    visited.insert(0);
-    st.push((0, sstart[0]));
-    while !st.is_empty() {
-        let top = st.top_mut();
-        let (x, k) = *top;
-        if k < sstart[x as usize + 1] {
-            top.1 = k + 1;
-            let s = slist[k as usize];
-            if visited.insert(s as usize) {
-                st.push((s, sstart[s as usize]));
-            }
-        } else {
-            post.push(x);
-            st.take();
-        }
-    }
-    let m = post.len();
-    let mut rpo_index: Vec<u32> = Vec::new();
-    rpo_index.resize(n, NONE);
-    let mut i = 0;
-    while i < m {
-        rpo_index[post[m - 1 - i] as usize] = i as u32;
-        i += 1;
-    }
-    // Predecessors (reachable sources only) in CSR form.
-    let mut pstart: Vec<u32> = Vec::new();
-    pstart.resize(n + 1, 0);
-    let mut x = 0;
-    while x < n {
-        if rpo_index[x] != NONE {
-            let mut k = sstart[x] as usize;
-            while k < sstart[x + 1] as usize {
-                pstart[slist[k] as usize + 1] += 1;
-                k += 1;
-            }
-        }
-        x += 1;
-    }
-    x = 0;
-    while x < n {
-        pstart[x + 1] += pstart[x];
-        x += 1;
-    }
-    let mut fill: Vec<u32> = Vec::new();
-    fill.resize(n, 0);
-    let mut plist: Vec<u32> = Vec::new();
-    plist.resize(pstart[n] as usize, 0);
-    x = 0;
-    while x < n {
-        if rpo_index[x] != NONE {
-            let mut k = sstart[x] as usize;
-            while k < sstart[x + 1] as usize {
-                let t = slist[k] as usize;
-                plist[(pstart[t] + fill[t]) as usize] = x as u32;
-                fill[t] += 1;
-                k += 1;
-            }
-        }
-        x += 1;
-    }
-    let mut idom: Vec<u32> = Vec::new();
-    idom.resize(n, NONE);
-    idom[0] = 0;
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut r = 1;
-        while r < m {
-            let blk = post[m - 1 - r] as usize;
-            let mut new_idom = NONE;
-            let mut k = pstart[blk] as usize;
-            while k < pstart[blk + 1] as usize {
-                let pr = plist[k];
-                if idom[pr as usize] != NONE {
-                    if new_idom == NONE {
-                        new_idom = pr;
-                    } else {
-                        new_idom = intersect(&idom, &rpo_index, pr, new_idom);
-                    }
-                }
-                k += 1;
-            }
-            if new_idom != idom[blk] {
-                idom[blk] = new_idom;
-                changed = true;
-            }
-            r += 1;
-        }
-    }
-    // Dominator tree children (CSR, reusing `pstart` / `fill`), then pre-order numbering.
-    let mut kid_start: Vec<u32> = Vec::new();
-    kid_start.resize(n + 1, 0);
-    i = 1;
-    while i < m {
-        let d = idom[post[m - 1 - i] as usize];
-        if d != NONE {
-            kid_start[d as usize + 1] += 1;
-        }
-        i += 1;
-    }
-    x = 0;
-    while x < n {
-        kid_start[x + 1] += kid_start[x];
-        fill[x] = kid_start[x];
-        x += 1;
-    }
-    let mut kids: Vec<u32> = Vec::new();
-    kids.resize(kid_start[n] as usize, 0);
-    i = 1;
-    while i < m {
-        let c = post[m - 1 - i];
-        let d = idom[c as usize];
-        if d != NONE {
-            kids[fill[d as usize] as usize] = c;
-            fill[d as usize] += 1;
-        }
-        i += 1;
-    }
-    let mut counter: u32 = 0;
-    let mut st2: Stack<(u32, u32)> = Stack::new();
-    dom_pre[0] = counter;
-    counter += 1;
-    st2.push((0, 0));
-    while !st2.is_empty() {
-        let top = st2.top_mut();
-        let (blk, k) = *top;
-        let lo = kid_start[blk as usize];
-        let hi = kid_start[blk as usize + 1];
-        if lo + k < hi {
-            top.1 = k + 1;
-            let c = kids[(lo + k) as usize];
-            dom_pre[c as usize] = counter;
-            counter += 1;
-            st2.push((c, 0));
-        } else {
-            dom_last[blk as usize] = counter - 1;
-            st2.take();
-        }
-    }
-    (dom_pre, dom_last)
-}
-
 impl SegCfg {
+    fn instr_seg(&self, b: usize, idx: u32) -> u32 {
+        self.seg_start[b] + self.seg[(self.ibase[b] + idx) as usize]
+    }
+
     /// Segment of program point `(block, idx)` where `idx == instrs.len()` is the terminator.
     pub fn point_seg(&self, block: u32, idx: u32) -> u32 {
         let b = block as usize;
         let lo = self.ibase[b];
         let len = self.ibase[b + 1] - lo;
         if idx < len {
-            self.iseg[(lo + idx) as usize]
+            self.instr_seg(b, idx)
         } else if len == 0 {
             self.seg_start[b]
         } else {
@@ -798,7 +539,7 @@ impl SegCfg {
             DefSite::Instr { block, idx } => {
                 let side =
                     ir::instr_side_exit(&f.blocks[block as usize].instrs[idx as usize]).is_some();
-                let at = self.iseg[(self.ibase[block as usize] + idx) as usize];
+                let at = self.instr_seg(block as usize, idx);
                 let dseg = if side { at + 1 } else { at };
                 if dseg == useg {
                     // Same segment: definition must precede the use (a side-exiting def
@@ -992,68 +733,11 @@ pub fn natural_loops(f: &SsaFunction, cfg: &Cfg) -> Loops {
     }
 }
 
-/// Soft real-time invariant: does the CFG contain a cycle (among reachable blocks) that
-/// passes through no `RedsCheck`? Blocks containing a `RedsCheck` cut every cycle through
-/// them; the remaining subgraph must be acyclic.
+/// Soft real-time invariant: does the CFG contain a cycle that executes no charging
+/// `RedsCheck` (`cost > 0`) before leaving along any edge of the cycle?
+/// Delegates to the canonical per-edge CoreSSA check (`ssa::verify::has_uncharged_cycle`).
 pub fn has_reds_free_cycle(f: &SsaFunction) -> bool {
-    let cfg = build(f);
-    let n = f.blocks.len();
-    let mut cut = BitSet::new(n);
-    let mut b = 0;
-    while b < n {
-        let mut i = 0;
-        while i < f.blocks[b].instrs.len() {
-            if let SsaInstr::RedsCheck { .. } = f.blocks[b].instrs[i] {
-                cut.insert(b);
-            }
-            i += 1;
-        }
-        b += 1;
-    }
-    // Kahn's algorithm on the reachable, uncut subgraph.
-    let mut indeg = Vec::new();
-    indeg.resize(n, 0u32);
-    let mut alive = 0usize;
-    b = 0;
-    while b < n {
-        if cfg.reachable(b) && !cut.contains(b) {
-            alive += 1;
-            let mut k = 0;
-            while k < cfg.succs[b].len() {
-                let s = cfg.succs[b][k] as usize;
-                if !cut.contains(s) {
-                    indeg[s] += 1;
-                }
-                k += 1;
-            }
-        }
-        b += 1;
-    }
-    let mut st: Stack<u32> = Stack::new();
-    b = 0;
-    while b < n {
-        if cfg.reachable(b) && !cut.contains(b) && indeg[b] == 0 {
-            st.push(b as u32);
-        }
-        b += 1;
-    }
-    let mut removed = 0usize;
-    while !st.is_empty() {
-        let x = st.take() as usize;
-        removed += 1;
-        let mut k = 0;
-        while k < cfg.succs[x].len() {
-            let s = cfg.succs[x][k] as usize;
-            if !cut.contains(s) {
-                indeg[s] -= 1;
-                if indeg[s] == 0 {
-                    st.push(s as u32);
-                }
-            }
-            k += 1;
-        }
-    }
-    removed != alive
+    crate::ssa::verify::has_uncharged_cycle(f)
 }
 
 /// Is `t` a 64-bit general-purpose integer-like representation?

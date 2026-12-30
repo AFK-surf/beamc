@@ -1637,19 +1637,7 @@ fn update_record_pos(a: &BeamArg, size: u64) -> bool {
 
 /// A source operand (`Frontend.IsSource`).
 fn source_operand(a: &BeamArg) -> bool {
-    matches!(
-        a,
-        BeamArg::XReg(_)
-            | BeamArg::YReg(_)
-            | BeamArg::TypedReg { .. }
-            | BeamArg::Atom(_)
-            | BeamArg::Nil
-            | BeamArg::LiteralInt(_)
-            | BeamArg::BigInt(_)
-            | BeamArg::LiteralRef(_)
-            | BeamArg::FloatBits(_)
-            | BeamArg::Char(_)
-    )
+    crate::beam::is_source_arg(a)
 }
 
 /// `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]` (`LiftAdmit.selectWideShape`): a register

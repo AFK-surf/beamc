@@ -12299,37 +12299,17 @@ pub struct CompactColdSummary {
     pub make_funs: Vec<u32>,
 }
 
-fn collect_compact_calls(instrs: &[SsaInstr], callees: &mut Vec<u32>, make_funs: &mut Vec<u32>) {
-    let mut i = 0;
-    while i < instrs.len() {
-        record_compact_call(&instrs[i], callees, make_funs);
-        i += 1;
-    }
-}
-
-fn record_compact_call(ins: &SsaInstr, callees: &mut Vec<u32>, make_funs: &mut Vec<u32>) {
-    match ins {
-        SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
-        SsaInstr::MakeFun { callee, .. } => make_funs.push(callee.0),
-        _ => {}
-    }
-}
-
 /// Extract `CompactColdSummary` for one lowered SSA function.
 pub fn compact_cold_summary(f: &SsaFunction) -> CompactColdSummary {
     let mut ninstr: usize = 0;
-    let mut callees: Vec<u32> = Vec::new();
-    let mut make_funs: Vec<u32> = Vec::new();
     let mut b = 0usize;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        ninstr += blk.instrs.len() + 1;
-        collect_compact_calls(&blk.instrs, &mut callees, &mut make_funs);
-        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-            callees.push(callee.0);
-        }
+        ninstr += f.blocks[b].instrs.len() + 1;
         b += 1;
     }
+    let mut callees: Vec<u32> = Vec::new();
+    let mut make_funs: Vec<u32> = Vec::new();
+    crate::ssa::function_func_refs(f, &mut callees, &mut make_funs);
     let g = crate::opt::cfg::build(f);
     let loops = crate::opt::cfg::natural_loops(f, &g);
     let mut has_loop = false;

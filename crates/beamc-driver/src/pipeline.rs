@@ -55,7 +55,7 @@ pub enum StageClass {
 
 pub fn stage_class(name: &str) -> StageClass {
     if name.starts_with("oracle.") || name.starts_with("V3.check") || name == "V3.facts" {
-        // `V3.check_*`: IR contract + CoreSSA re-verification + soft-RT post-condition;
+        // `V3.check_*`: IR contract + CoreSSA re-verification (includes per-edge soft-RT);
         // `V3.facts`: the facts-certificate re-check of the oracle's witness.
         StageClass::BeamExtra
     } else {
@@ -723,9 +723,6 @@ fn final_failure(run: &OptRun) -> String {
         if let Err(e) = beamc_core::ssa::verify_function(&p.functions[i]) {
             return format!("CoreSSA verifier: {} (func {i}){}", e.message, function_name(p, i));
         }
-        if !opt::soft_rt_ok_one(run, i) {
-            return format!("soft real-time: CFG cycle without RedsCheck (func {i}){}", function_name(p, i));
-        }
     }
     match beamc_core::opt::wf::check_program_globals(p) {
         Err(e) => format!("IR contract (globals): {}", e.message),
@@ -765,12 +762,10 @@ fn par_each_function(p: &mut SsaProgram, skip: Option<&BitSet>, f: impl Fn(&mut 
 }
 
 /// The part of `opt::opt_begin_with_facts` that reads the input program alone (Track 9B):
-/// the working copy (cloned function by function), the soft-RT input set
-/// (`cfg::has_reds_free_cycle` per function) and the recursive set, on all cores. The driver
-/// builds it while the oracle's type inference runs.
+/// the working copy (cloned function by function) and the recursive set, on all cores. The
+/// driver builds it while the oracle's type inference runs.
 pub struct BeginPre {
     p: SsaProgram,
-    input_bad: BitSet,
     rec: BitSet,
 }
 
@@ -779,26 +774,16 @@ pub fn begin_prepare(prog: &SsaProgram) -> BeginPre {
     begin_prepare_with_rec(prog, rec)
 }
 
-/// [`begin_prepare`] reusing a caller-computed `recursive_set(prog)` and fusing the soft-RT
-/// cycle check with `SsaFunction::clone` into a single `par_map` pass (avoiding pool contention
-/// between two nested `par_map` calls).
+/// [`begin_prepare`] reusing a caller-computed `recursive_set(prog)` and cloning functions
+/// in parallel across worker threads.
 pub fn begin_prepare_with_rec(prog: &SsaProgram, rec: BitSet) -> BeginPre {
-    use beamc_core::opt::cfg;
     let n = prog.functions.len();
     debug_assert_eq!(
         rec.words.len(),
         n.div_ceil(64),
         "recursive_set BitSet size must match prog.functions.len()"
     );
-    let pairs = par_map(&prog.functions, |_, f| (cfg::has_reds_free_cycle(f), f.clone()));
-    let mut input_bad = BitSet::new(n);
-    let mut functions = Vec::with_capacity(n);
-    for (i, (b, f)) in pairs.into_iter().enumerate() {
-        if b {
-            input_bad.insert(i);
-        }
-        functions.push(f);
-    }
+    let functions = par_map(&prog.functions, |_, f| f.clone());
     let p = SsaProgram {
         atom_table: prog.atom_table.clone(),
         functions,
@@ -807,7 +792,7 @@ pub fn begin_prepare_with_rec(prog: &SsaProgram, rec: BitSet) -> BeginPre {
         on_load: prog.on_load.clone(),
         records: prog.records.clone(),
     };
-    BeginPre { p, input_bad, rec }
+    BeginPre { p, rec }
 }
 
 /// `opt::opt_begin_with_facts` on all cores (Track 9B: its whole-program walks were ~0.2 s
@@ -832,7 +817,7 @@ fn opt_begin_from(prog: &SsaProgram, pre: BeginPre, witness: &ProgramWitness, fx
         run.st.opt_verify_on = opt_verify_enabled();
         return run;
     }
-    let BeginPre { p, input_bad, rec } = pre;
+    let BeginPre { p, rec } = pre;
     let mut st = local_stats();
     for w in &witness.value_facts {
         let fi = w.func.0 as usize;
@@ -847,8 +832,6 @@ fn opt_begin_from(prog: &SsaProgram, pre: BeginPre, witness: &ProgramWitness, fx
         p,
         fx,
         st,
-        origin: Vec::new(),
-        input_bad,
         keys,
         specs: Vec::new(),
         no_spec: BitSet::new(0),
@@ -1277,17 +1260,15 @@ fn optimize_from_cached(
         finish_flags_par(&mut run, witness);
         t.mark("V3.finish");
         // The verified core's final checks run on every function, cached or not.
-        // Fuse `wf::check_function`, `verify_function`, and `soft_rt_ok_one` into a single
-        // allocation-free chunked parallel pass with early exit on failure.
+        // Fuse `wf::check_function` and `verify_function` (which includes strict per-edge
+        // soft-RT cycle verification) into a single allocation-free chunked parallel pass.
         let p = &run.p;
-        let r = &run;
         let n = p.functions.len();
         let threads = worker_threads().min(n);
         let funcs_ok = if threads <= 1 || n < 256 {
             (0..n).all(|i| {
                 beamc_core::opt::wf::check_function(p, i).is_ok()
                     && beamc_core::ssa::verify_function(&p.functions[i]).is_ok()
-                    && opt::soft_rt_ok_one(r, i)
             })
         } else {
             let chunk = work_chunk(n, threads);
@@ -1305,7 +1286,6 @@ fn optimize_from_cached(
                 for i in start..end {
                     if beamc_core::opt::wf::check_function(p, i).is_err()
                         || beamc_core::ssa::verify_function(&p.functions[i]).is_err()
-                        || !opt::soft_rt_ok_one(r, i)
                     {
                         ok.store(false, Ordering::Relaxed);
                         return;

@@ -1315,3 +1315,55 @@ fn code_on_load(code: &[BeamInstr]) -> Option<(u32, u32)> {
         _ => None,
     }
 }
+
+/// Whether `a` is a valid BEAM source operand (register or literal value).
+pub(crate) fn is_source_arg(a: &BeamArg) -> bool {
+    matches!(
+        a,
+        BeamArg::XReg(_)
+            | BeamArg::YReg(_)
+            | BeamArg::TypedReg { .. }
+            | BeamArg::Atom(_)
+            | BeamArg::Nil
+            | BeamArg::LiteralInt(_)
+            | BeamArg::BigInt(_)
+            | BeamArg::LiteralRef(_)
+            | BeamArg::FloatBits(_)
+            | BeamArg::Char(_)
+    )
+}
+
+#[cfg(test)]
+mod source_arg_tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn source_arg_classification_covers_all_variants() {
+        let sources = [
+            BeamArg::XReg(0),
+            BeamArg::YReg(1),
+            BeamArg::TypedReg { reg: 2, is_y: false, type_idx: 0 },
+            BeamArg::Atom(1),
+            BeamArg::Nil,
+            BeamArg::LiteralInt(-7),
+            BeamArg::BigInt(vec![1, 2]),
+            BeamArg::LiteralRef(0),
+            BeamArg::FloatBits(0x3ff0_0000_0000_0000),
+            BeamArg::Char(b'a' as u32),
+        ];
+        for arg in &sources {
+            assert!(is_source_arg(arg), "expected source: {arg:?}");
+        }
+        let non_sources = [
+            BeamArg::FReg(0),
+            BeamArg::Label(1),
+            BeamArg::List(vec![]),
+            BeamArg::AllocList(vec![(0, 2)]),
+            BeamArg::Unsigned(3),
+        ];
+        for arg in &non_sources {
+            assert!(!is_source_arg(arg), "expected non-source: {arg:?}");
+        }
+    }
+}
