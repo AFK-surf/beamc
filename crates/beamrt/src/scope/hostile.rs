@@ -2363,7 +2363,11 @@ const UNREAD: &[(&str, &[&str])] = &[
         "it is compared with terms that are not as large, or not like it from the start, and then not gone through",
         &[
             "erlang:=:=/2 1", "erlang:=:=/2 2", "erlang:=/=/2 1", "erlang:=/=/2 2", "erlang:get_keys/1 1", "lists:member/2 1",
-            "lists:keyfind/3 1", "lists:keymember/3 1", "lists:keysearch/3 1", "ets:delete_object/2 2",
+            "lists:keyfind/3 1", "lists:keymember/3 1", "lists:keysearch/3 1", "ets:delete_object/2 2", "erlang:==/2 1", "erlang:==/2 2",
+            "erlang:/=/2 1", "erlang:/=/2 2", "erlang:</2 1", "erlang:</2 2", "erlang:=</2 1", "erlang:=</2 2", "erlang:>/2 1",
+            "erlang:>/2 2", "erlang:>=/2 1", "erlang:>=/2 2", "erlang:min/2 1", "erlang:min/2 2", "erlang:max/2 1", "erlang:max/2 2",
+            "erlang:is_integer/3 1", "erlang:is_integer/3 2", "erlang:is_integer/3 3", "erts_internal:cmp_term/2 1",
+            "erts_internal:cmp_term/2 2",
         ],
     ),
     (

@@ -88,6 +88,7 @@ mod os_signals;
 mod otp_hash;
 pub mod packet;
 pub mod pad;
+mod pieces;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub mod inflate_sites;

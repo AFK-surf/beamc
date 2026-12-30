@@ -1726,11 +1726,6 @@ fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
             return Err(set_trap(p, BIF_SUBTRACT, state));
         }
     }
-    while state.counts.pop_first().is_some() {
-        if budget_chunk(p, &mut steps) {
-            return Err(set_trap(p, BIF_SUBTRACT, state));
-        }
-    }
     if !state.left.is_nil() {
         return Err(Exc::badarg());
     }

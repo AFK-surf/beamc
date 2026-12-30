@@ -1,18 +1,82 @@
 //! Values by their keys, for a builtin that makes a table of terms of its own.
 
+use crate::pieces::{Row, Run, Runs};
 use crate::scope::Walk;
 use crate::term::{self, Comparison, Eterm, Hashing};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 
 /// In the order of what the keys hash to, and where that is the same in the exact order of the keys.
 ///
 /// Only [`Keyed::find`] goes through keys, and it changes no entry: so it can stop at a large one.
 pub(crate) struct Keyed<V> {
-    spots: BTreeMap<u64, Spot<V>>,
+    /// A tree of forks, each at a lower bit of the hash than the one above it: at most 64 deep, whoever chose the
+    /// keys. What was removed is only taken out of the tree.
+    root: Node,
+    forks: Row<Fork>,
+    spots: Row<Spot<V>>,
+    /// The keys that share a spot.
+    shared: Runs<(Eterm, V)>,
+    /// The spots before this one are of tables that this one is within.
+    from: usize,
     len: usize,
     /// How far the look for a large key has got.
     seeking: Option<Box<Seeking>>,
+}
+
+/// What a table has to know again that another one was within.
+pub(crate) struct Outer {
+    root: Node,
+    forks: usize,
+    spots: usize,
+    shared: Option<Run>,
+    from: usize,
+    len: usize,
+}
+
+/// A fork, twice its number, or a spot, twice its number and one.
+#[derive(Clone, Copy, PartialEq)]
+struct Node(usize);
+
+impl Node {
+    const NONE: Self = Self(usize::MAX);
+
+    fn fork(at: usize) -> Self {
+        Self(2 * at)
+    }
+
+    fn spot(at: usize) -> Self {
+        Self(2 * at + 1)
+    }
+
+    #[inline]
+    fn as_fork(self) -> Option<usize> {
+        (self.0 & 1 == 0).then_some(self.0 / 2)
+    }
+}
+
+/// The hashes below it are the same above this bit. It says on which side one is.
+struct Fork {
+    bit: u64,
+    sides: [Node; 2],
+}
+
+impl Fork {
+    #[inline]
+    fn side(&self, hash: u64) -> usize {
+        usize::from(hash & self.bit != 0)
+    }
+}
+
+struct Spot<V> {
+    hash: u64,
+    keys: Keys<V>,
+}
+
+enum Keys<V> {
+    One(Eterm, V),
+    Many(Run),
+    /// They were removed.
+    None,
 }
 
 enum Seeking {
@@ -27,11 +91,6 @@ impl Seeking {
     }
 }
 
-enum Spot<V> {
-    One(Eterm, V),
-    Many(Vec<(Eterm, V)>),
-}
-
 /// Where a key is, or where it belongs if it is not there. Good until the table is changed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Place {
@@ -39,49 +98,71 @@ pub(crate) struct Place {
     at: Result<usize, usize>,
 }
 
-/// The keys at one spot, if there are any.
-struct Keys<'a, V>(Option<&'a Spot<V>>);
-
-impl<V> Keys<'_, V> {
-    fn len(&self) -> usize {
-        match self.0 {
-            None => 0,
-            Some(Spot::One(..)) => 1,
-            Some(Spot::Many(all)) => all.len(),
-        }
-    }
-
-    fn key(&self, at: usize) -> Eterm {
-        match self.0 {
-            Some(Spot::Many(all)) => all[at].0,
-            Some(Spot::One(key, _)) => *key,
-            None => unreachable!("there is no key here"),
-        }
-    }
-}
-
-impl<V> Default for Keyed<V> {
+impl<V> Default for Keyed<V>
+where
+    V: Copy,
+{
     fn default() -> Self {
-        Self { spots: BTreeMap::new(), len: 0, seeking: None }
+        Self { root: Node::NONE, forks: Row::new(), spots: Row::new(), shared: Runs::new(), from: 0, len: 0, seeking: None }
     }
 }
 
-impl<V> Keyed<V> {
+impl<V: Copy> Keyed<V> {
     pub(crate) fn len(&self) -> usize {
         self.len
+    }
+
+    /// Begins another table, which is done with before this one goes on.
+    pub(crate) fn nest(&mut self) -> Outer {
+        let (forks, spots) = (self.forks.len(), self.spots.len());
+        Outer {
+            root: core::mem::replace(&mut self.root, Node::NONE),
+            forks,
+            spots,
+            shared: self.shared.mark(),
+            from: core::mem::replace(&mut self.from, spots),
+            len: core::mem::take(&mut self.len),
+        }
+    }
+
+    /// Goes on with the table before.
+    pub(crate) fn unnest(&mut self, outer: Outer) {
+        self.forks.truncate(outer.forks);
+        self.spots.truncate(outer.spots);
+        self.shared.back_to(outer.shared);
+        (self.root, self.from, self.len) = (outer.root, outer.from, outer.len);
+    }
+
+    /// The spot with this hash, or else one with the longest beginning in common.
+    #[inline]
+    fn nearest(&self, hash: u64) -> Option<usize> {
+        if self.root == Node::NONE {
+            return None;
+        }
+        let mut node = self.root;
+        while let Some(fork) = node.as_fork() {
+            let fork = &self.forks[fork];
+            node = fork.sides[fork.side(hash)];
+        }
+        Some(node.0 / 2)
+    }
+
+    #[inline]
+    fn spot(&self, hash: u64) -> Option<usize> {
+        self.nearest(hash).filter(|&at| self.spots[at].hash == hash)
     }
 
     /// Where `key` is, which has this `hash`, if a quick look settles it.
     #[inline]
     pub(crate) fn glimpse(&self, key: Eterm, hash: u64) -> Option<Place> {
-        let at = match self.spots.get(&hash) {
-            None => Err(0),
-            Some(Spot::One(other, _)) => match term::order_at_a_look(*other, key, true)? {
+        let at = match self.spot(hash).map(|at| &self.spots[at].keys) {
+            Some(&Keys::One(other, _)) => match term::order_at_a_look(other, key, true)? {
                 Ordering::Less => Err(1),
                 Ordering::Equal => Ok(0),
                 Ordering::Greater => Err(0),
             },
-            Some(Spot::Many(_)) => return None,
+            Some(Keys::Many(_)) => return None,
+            _ => Err(0),
         };
         Some(Place { hash, at })
     }
@@ -92,7 +173,7 @@ impl<V> Keyed<V> {
     pub(crate) fn find<W: Walk>(&mut self, key: Eterm, hash: Option<u64>, seed: u64, spread: fn(u64) -> u64, walk: &mut W) -> Option<Place> {
         let seeking = match (self.seeking.take(), hash) {
             (Some(seeking), _) => *seeking,
-            (None, Some(hash)) => Seeking::among(hash, self.at(hash).len()),
+            (None, Some(hash)) => Seeking::among(hash, self.keys(hash).len()),
             (None, None) => Seeking::Hash(Hashing::of(key, seed)),
         };
         self.seek(seeking, key, spread, walk)
@@ -104,14 +185,14 @@ impl<V> Keyed<V> {
                 Seeking::Hash(hashing) => {
                     let Some(hash) = hashing.finish(walk) else { break None };
                     let hash = spread(hash);
-                    seeking = Seeking::among(hash, self.at(hash).len());
+                    seeking = Seeking::among(hash, self.keys(hash).len());
                 }
                 Seeking::Among { hash, low, high, open } => {
                     if low == high {
                         break Some(Place { hash: *hash, at: Err(*low) });
                     }
                     let middle = (*low + *high) / 2;
-                    let other = self.at(*hash).key(middle);
+                    let other = self.keys(*hash)[middle].0;
                     let Some(order) = term::order_with(other, key, open, walk) else { break None };
                     match order {
                         Ordering::Less => *low = middle + 1,
@@ -127,84 +208,186 @@ impl<V> Keyed<V> {
         place
     }
 
-    fn at(&self, hash: u64) -> Keys<'_, V> {
-        Keys(self.spots.get(&hash))
+    /// Those that hash to this, in their order.
+    fn keys(&self, hash: u64) -> Alike<'_, V> {
+        match self.spot(hash).map(|at| &self.spots[at].keys) {
+            Some(&Keys::One(key, value)) => Alike::One([(key, value)]),
+            Some(Keys::Many(run)) => Alike::Many(self.shared.of(run)),
+            _ => Alike::Many(&[]),
+        }
     }
 
     pub(crate) fn get_mut(&mut self, place: Place) -> Option<&mut V> {
         let at = place.at.ok()?;
-        match self.spots.get_mut(&place.hash)? {
-            Spot::One(_, value) => Some(value),
-            Spot::Many(all) => all.get_mut(at).map(|(_, value)| value),
+        let spot = self.spot(place.hash)?;
+        match &mut self.spots[spot].keys {
+            Keys::One(_, value) => Some(value),
+            Keys::Many(run) => self.shared.of_mut(run).get_mut(at).map(|(_, value)| value),
+            Keys::None => None,
         }
     }
 
     /// Whether `key` was not there.
     pub(crate) fn put(&mut self, place: Place, key: Eterm, value: V) -> bool {
-        use std::collections::btree_map::Entry;
-        let spot = match self.spots.entry(place.hash) {
-            Entry::Vacant(spot) => {
-                spot.insert(Spot::One(key, value));
-                self.len += 1;
-                return true;
-            }
-            Entry::Occupied(spot) => spot.into_mut(),
+        let nearest = self.nearest(place.hash);
+        let Some(at) = nearest.filter(|&at| self.spots[at].hash == place.hash) else {
+            self.put_spot(nearest, place.hash, key, value);
+            self.len += 1;
+            return true;
         };
-        match (spot, place.at) {
-            (Spot::One(had, old), Ok(_)) => (*had, *old) = (key, value),
-            (Spot::Many(all), Ok(at)) => all[at] = (key, value),
-            (Spot::Many(all), Err(at)) => {
-                crate::scope::crowd(all.len());
-                all.insert(at, (key, value));
-            }
-            (spot, Err(at)) => {
-                if let Spot::One(had, old) = core::mem::replace(spot, Spot::Many(Vec::with_capacity(2))) {
-                    let Spot::Many(all) = spot else { unreachable!() };
-                    all.push((had, old));
-                    all.insert(at, (key, value));
+        match (&mut self.spots[at].keys, place.at) {
+            (Keys::One(had, old), Ok(_)) => (*had, *old) = (key, value),
+            (Keys::Many(run), Ok(at)) => self.shared.of_mut(run)[at] = (key, value),
+            (keys, Err(place)) => {
+                let (run, one) = match keys {
+                    Keys::Many(run) => (Some(&*run), None),
+                    &mut Keys::One(key, value) => (None, Some((key, value))),
+                    Keys::None => (None, None),
+                };
+                let all = run.map_or(usize::from(one.is_some()), Run::len);
+                crate::scope::crowd(all);
+                if run.is_none_or(|run| run.room() == all) {
+                    let mut more = self.shared.make(2 * all.max(1));
+                    match (run, one) {
+                        (Some(run), _) => self.shared.copy(&mut more, run, 0..all),
+                        (None, Some(one)) => self.shared.put(&mut more, one),
+                        (None, None) => {}
+                    }
+                    *keys = Keys::Many(more);
+                }
+                if let Keys::Many(run) = keys {
+                    self.shared.insert(run, place, (key, value));
                 }
             }
+            (Keys::None, Ok(_)) => return false,
         }
         self.len += usize::from(place.at.is_err());
         place.at.is_err()
     }
 
+    /// Puts a spot in the tree for a hash that is not there, of which this one is the `nearest`.
+    #[inline]
+    fn put_spot(&mut self, nearest: Option<usize>, hash: u64, key: Eterm, value: V) {
+        let spot = Node::spot(self.spots.len());
+        self.spots.push(Spot { hash, keys: Keys::One(key, value) });
+        let Some(nearest) = nearest else {
+            self.root = spot;
+            return;
+        };
+        let bit = 1 << (hash ^ self.spots[nearest].hash).ilog2();
+        let (mut node, mut above) = (self.root, None);
+        while let Some(at) = node.as_fork() {
+            let fork = &self.forks[at];
+            if fork.bit < bit {
+                break;
+            }
+            let side = fork.side(hash);
+            above = Some((at, side));
+            node = fork.sides[side];
+        }
+        let mut fork = Fork { bit, sides: [node; 2] };
+        let side = fork.side(hash);
+        fork.sides[side] = spot;
+        let at = Node::fork(self.forks.len());
+        self.forks.push(fork);
+        self.hang(above, at);
+    }
+
+    /// Hangs `node` in the place of what is on that side of that fork, or at the top.
+    #[inline]
+    fn hang(&mut self, above: Option<(usize, usize)>, node: Node) {
+        match above {
+            None => self.root = node,
+            Some((fork, side)) => self.forks[fork].sides[side] = node,
+        }
+    }
+
+    /// Takes the spot out of the tree to which `side` leads.
+    #[inline]
+    fn take_spot(&mut self, side: impl Fn(&Fork) -> usize) -> Option<usize> {
+        if self.root == Node::NONE {
+            return None;
+        }
+        let (mut node, mut above, mut last) = (self.root, None, None);
+        while let Some(at) = node.as_fork() {
+            let fork = &self.forks[at];
+            let side = side(fork);
+            (above, last) = (last, Some((at, side)));
+            node = fork.sides[side];
+        }
+        let left = last.map_or(Node::NONE, |(fork, side)| self.forks[fork].sides[1 - side]);
+        self.hang(above, left);
+        Some(node.0 / 2)
+    }
+
     pub(crate) fn remove(&mut self, place: Place) {
-        let Ok(at) = place.at else { return };
-        match self.spots.get_mut(&place.hash) {
-            Some(Spot::Many(all)) if all.len() > 1 => drop(all.remove(at)),
-            Some(_) => drop(self.spots.remove(&place.hash)),
-            None => return,
+        let (Ok(at), Some(spot)) = (place.at, self.spot(place.hash)) else { return };
+        match &mut self.spots[spot].keys {
+            Keys::Many(run) if run.len() > 1 => self.shared.remove(run, at),
+            _ => {
+                self.take_spot(|fork| fork.side(place.hash));
+                self.spots[spot].keys = Keys::None;
+            }
         }
         self.len -= 1;
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Eterm, &V)> {
-        self.spots.values().flat_map(|spot| {
-            let (one, many) = match spot {
-                Spot::One(key, value) => (Some((*key, value)), [].as_slice()),
-                Spot::Many(all) => (None, all.as_slice()),
+    /// All entries, in no order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Eterm, V)> {
+        self.spots.iter_from(self.from).flat_map(|spot| {
+            let (one, many) = match &spot.keys {
+                &Keys::One(key, value) => (Some((key, value)), [].as_slice()),
+                Keys::Many(run) => (None, self.shared.of(run)),
+                Keys::None => (None, [].as_slice()),
             };
-            one.into_iter().chain(many.iter().map(|(key, value)| (*key, value)))
+            one.into_iter().chain(many.iter().copied())
         })
     }
 
     pub(crate) fn first_hash(&self) -> Option<u64> {
-        self.spots.first_key_value().map(|(&hash, _)| hash)
+        if self.root == Node::NONE {
+            return None;
+        }
+        let mut node = self.root;
+        while let Some(fork) = node.as_fork() {
+            node = self.forks[fork].sides[0];
+        }
+        Some(self.spots[node.0 / 2].hash)
     }
 
     /// Takes those that hash to the least: the first of them, and all if there are more.
-    pub(crate) fn pop_first(&mut self) -> Option<(u64, (Eterm, V), Vec<(Eterm, V)>)>
-    where
-        V: Copy,
-    {
-        let (hash, spot) = self.spots.pop_first()?;
-        let (first, all) = match spot {
-            Spot::One(key, value) => ((key, value), Vec::new()),
-            Spot::Many(all) => (all[0], if all.len() > 1 { all } else { Vec::new() }),
+    pub(crate) fn pop_first(&mut self) -> Option<(u64, (Eterm, V), Option<Run>)> {
+        let at = self.take_spot(|_| 0)?;
+        let spot = &mut self.spots[at];
+        let hash = spot.hash;
+        let (first, all) = match core::mem::replace(&mut spot.keys, Keys::None) {
+            Keys::One(key, value) => ((key, value), None),
+            Keys::Many(run) => (self.shared.of(&run)[0], Some(run).filter(|run| run.len() > 1)),
+            Keys::None => return None,
         };
-        self.len -= all.len().max(1);
+        self.len -= all.as_ref().map_or(1, Run::len);
         Some((hash, first, all))
+    }
+
+    /// Those of [`Keyed::pop_first`].
+    pub(crate) fn all_of(&self, run: &Run) -> &[(Eterm, V)] {
+        self.shared.of(run)
+    }
+}
+
+/// The entries at one spot.
+enum Alike<'a, V> {
+    One([(Eterm, V); 1]),
+    Many(&'a [(Eterm, V)]),
+}
+
+impl<V> core::ops::Deref for Alike<'_, V> {
+    type Target = [(Eterm, V)];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::One(one) => one,
+            Self::Many(all) => all,
+        }
     }
 }
 
@@ -335,11 +518,13 @@ mod tests {
                 assert_eq!(table.len(), model.len());
             }
             model.sort_by(|a, b| hash(a.0).cmp(&hash(b.0)).then_with(|| term::cmp_exact(a.0, b.0)));
-            assert!(table.iter().map(|(key, &value)| (key, value)).eq(model.iter().copied()));
+            let mut all: Vec<_> = table.iter().collect();
+            all.sort_by_key(|entry| model.iter().position(|other| other == entry));
+            assert_eq!(all, model);
             let mut left = model.as_slice();
             while let Some((hash_of_all, first, all)) = table.pop_first() {
-                let n = all.len().max(1);
-                assert!(all.is_empty() || all == left[..n]);
+                let n = all.as_ref().map_or(1, Run::len);
+                assert!(all.is_none_or(|all| n > 1 && *table.all_of(&all) == left[..n]));
                 assert_eq!((hash_of_all, first), (hash(left[0].0), left[0]));
                 left = &left[n..];
                 assert_eq!((table.len(), table.first_hash()), (left.len(), left.first().map(|next| hash(next.0))));

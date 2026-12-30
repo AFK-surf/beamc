@@ -1764,7 +1764,7 @@ macro_rules! compiled_thunks {
         }
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
-        compiled_thunks!(@os_body [] cmp_on_os, crate::exports::beamrt_bif_cmp);
+        compiled_thunks!(@os_body [] cmp_on_os, crate::exports::cmp_from_compiled, return_or_suspend);
 
         /// Resolve common comparisons on the process stack without switching to the OS stack:
         /// - Identical terms (both `exact == 1` and `exact == 0`)

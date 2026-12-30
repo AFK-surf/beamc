@@ -11,7 +11,8 @@
 //! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
 
 use crate::heap::{self, TermAlloc};
-use crate::keyed::{Keyed, Sorting};
+use crate::keyed::{Keyed, Outer, Sorting};
+use crate::pieces::Run;
 use crate::scope::{Walk, WIDE_BYTES, WORD, WORDS_PER_RED};
 use crate::term::{self, header, Eterm, Glance};
 use beamc_core::abi;
@@ -1477,8 +1478,8 @@ pub(crate) struct MapBuilder {
     previous: u64,
     /// The keys of a small map, if it takes long to put them in order.
     order: Option<Sorting<Eterm>>,
-    /// A bucket of which these are still to be written.
-    bucket: Option<(Eterm, std::vec::IntoIter<(Eterm, Eterm)>)>,
+    /// A bucket, what belongs in it, and how much of that is written.
+    bucket: Option<(Eterm, Run, usize)>,
 }
 
 struct BuildBranch {
@@ -1520,6 +1521,17 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
+    /// Begins another map, which is done with before this one goes on.
+    pub(crate) fn nest(&mut self) -> Outer {
+        self.sorted.nest()
+    }
+
+    /// Goes on with the map before.
+    pub(crate) fn unnest(&mut self, outer: Outer) {
+        self.sorted.unnest(outer);
+        (self.size, self.order) = (None, None);
+    }
+
     /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did. `None` if a quick look at the
     /// key is not enough: it is for [`MapBuilder::insert`] then.
     #[inline]
@@ -1545,18 +1557,20 @@ impl MapBuilder {
         }
         let mut work = 0;
         loop {
-            if let Some((node, rest)) = &mut self.bucket {
-                let (from, n) = (2 * (meta(*node).1 as usize - rest.len()), rest.len().min(budget - work));
-                for (i, (key, value)) in rest.take(n).enumerate() {
+            if let Some((node, all, written)) = &mut self.bucket {
+                let rest = &self.sorted.all_of(all)[*written..];
+                let n = rest.len().min(budget - work);
+                for (i, (key, value)) in rest[..n].iter().enumerate() {
                     // SAFETY: the bucket was allocated for all of its entries, and nobody else has it yet.
                     unsafe {
-                        let to = (node.boxed_ptr() as *mut u64).add(2 + from + 2 * i);
+                        let to = (node.boxed_ptr() as *mut u64).add(2 + 2 * (*written + i));
                         *to = key.0;
                         *to.add(1) = value.0;
                     }
                 }
                 work += n;
-                if rest.len() != 0 {
+                *written += n;
+                if n < rest.len() {
                     return (work, None);
                 }
                 self.branches[MAX_DEPTH as usize - 1].push(path_slot(self.previous, MAX_DEPTH as usize - 1), *node);
@@ -1581,17 +1595,18 @@ impl MapBuilder {
             self.close_branches(out, previous_depth);
             let next_depth = self.sorted.first_hash().map_or(0, |next| path_shared(path, next));
             // A collision node is only valid below all hash digits.
-            let depth = if collision.is_empty() { previous_depth.max(next_depth) } else { MAX_DEPTH as usize - 1 };
+            let depth = if collision.is_none() { previous_depth.max(next_depth) } else { MAX_DEPTH as usize - 1 };
             while self.branches.len() <= depth {
                 self.branches.push(BuildBranch::new());
             }
             self.previous = path;
-            if collision.is_empty() {
-                let child = heap::make_cons(out, key, value);
-                self.branches[depth].push(path_slot(path, depth), child);
-                work += 1;
-            } else {
-                self.bucket = Some((alloc_collision(out, collision.len()), collision.into_iter()));
+            match collision {
+                None => {
+                    let child = heap::make_cons(out, key, value);
+                    self.branches[depth].push(path_slot(path, depth), child);
+                    work += 1;
+                }
+                Some(all) => self.bucket = Some((alloc_collision(out, all.len()), all, 0)),
             }
         }
     }
@@ -1600,7 +1615,7 @@ impl MapBuilder {
         let order = match &mut self.order {
             Some(order) => order,
             order => {
-                let entries: Vec<_> = self.sorted.iter().map(|(key, &value)| (key, value)).collect();
+                let entries: Vec<_> = self.sorted.iter().collect();
                 if let Some(map) = flat_from_pairs(out, &mut Glance::new(), &entries) {
                     return (entries.len(), Some(map));
                 }

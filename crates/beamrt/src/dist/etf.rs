@@ -9,6 +9,7 @@ use super::zlib;
 use crate::binary;
 use crate::keyed::Sorting;
 use crate::map;
+use crate::pieces::{Run, Runs};
 use crate::nif::atom;
 use crate::heap::TermAlloc;
 use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
@@ -891,7 +892,8 @@ enum DecodeFrame {
         remaining: usize,
     },
     Map {
-        map: Box<map::MapBuilder>,
+        /// What this one is within ([`DecodeState::map`]).
+        outer: crate::keyed::Outer,
         pending_key: Option<Term>,
         remaining_pairs: usize,
     },
@@ -899,8 +901,9 @@ enum DecodeFrame {
         module: Term,
         name: Term,
         exported: bool,
-        fields: Vec<Term>,
-        values: Vec<Term>,
+        /// Of [`DecodeState::terms`].
+        fields: Run,
+        values: Run,
         remaining: usize,
     },
     Fun {
@@ -911,7 +914,7 @@ enum DecodeFrame {
         index: u32,
         module: Term,
         /// Receives `[old_index, old_uniq, pid, free0..free(nfree-1)]`.
-        items: Vec<Term>,
+        items: Run,
         remaining: usize,
     },
 }
@@ -931,12 +934,15 @@ enum DecodeLeaf {
         negative: bool,
         limbs: Vec<u64>,
     },
-    Map(Box<map::MapBuilder>),
+    Map(crate::keyed::Outer),
 }
 
 #[derive(Default)]
 pub(crate) struct DecodeState {
     frames: Vec<DecodeFrame>,
+    /// The innermost map.
+    map: map::MapBuilder,
+    terms: Runs<Term>,
     value: Option<Term>,
     leaf: Option<DecodeLeaf>,
 }
@@ -1136,10 +1142,11 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         }
                     }
                     DecodeFrame::Map {
-                        map,
                         pending_key,
                         remaining_pairs,
+                        ..
                     } => {
+                        let map = &mut state.map;
                         if let Some(key) = *pending_key {
                             let mut words = scope::WORDS_PER_RED;
                             let new = map
@@ -1158,10 +1165,10 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             *pending_key = None;
                             *remaining_pairs -= 1;
                             if *remaining_pairs == 0 {
-                                let Some(DecodeFrame::Map { map, .. }) = frames.pop() else {
+                                let Some(DecodeFrame::Map { outer, .. }) = frames.pop() else {
                                     unreachable!()
                                 };
-                                state.leaf = Some(DecodeLeaf::Map(map));
+                                state.leaf = Some(DecodeLeaf::Map(outer));
                             }
                         } else {
                             *pending_key = Some(val);
@@ -1170,7 +1177,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     DecodeFrame::Record {
                         values, remaining, ..
                     } => {
-                        values.push(val);
+                        state.terms.put(values, val);
                         *remaining -= 1;
                         if *remaining == 0 {
                             let Some(DecodeFrame::Record {
@@ -1186,14 +1193,15 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             };
                             state.value = Some(
                                 self.heap
-                                    .native_record(module, name, exported, &fields, &values),
+                                    .native_record(module, name, exported, state.terms.of(&fields), state.terms.of(&values)),
                             );
+                            state.terms.give_back(fields);
                         }
                     }
                     DecodeFrame::Fun {
                         items, remaining, ..
                     } => {
-                        items.push(val);
+                        state.terms.put(items, val);
                         *remaining -= 1;
                         if *remaining == 0 {
                             let Some(DecodeFrame::Fun {
@@ -1209,6 +1217,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             else {
                                 unreachable!()
                             };
+                            let terms = state.terms.of(&items);
                             // Size includes the four-byte size field.
                             if self.pos - start + 4 != size {
                                 return Err(EtfError::BadTag(NEW_FUN_EXT));
@@ -1218,11 +1227,12 @@ impl<'a, 'h> Decoder<'a, 'h> {
                                 uniq,
                                 index,
                                 module,
-                                items[0],
-                                items[1],
-                                items[2],
-                                &items[3..],
+                                terms[0],
+                                terms[1],
+                                terms[2],
+                                &terms[3..],
                             ));
+                            state.terms.give_back(items);
                         }
                     }
                 }
@@ -1271,11 +1281,14 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             state.value = Some(self.heap.big_from_mag(*negative, limbs));
                         }
                     }
-                    DecodeLeaf::Map(builder) => {
+                    DecodeLeaf::Map(_) => {
                         let left = budget - work;
-                        let (used, done) = builder.step(&mut self.heap, left);
+                        let (used, done) = state.map.step(&mut self.heap, left);
                         if let Some(map) = done {
                             state.value = Some(map.0);
+                            if let DecodeLeaf::Map(outer) = leaf {
+                                state.map.unnest(outer);
+                            }
                             return Ok((work + used, None));
                         }
                         if scope::current().is_ending() {
@@ -1488,7 +1501,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         self.heap.map_sorted(&[])
                     } else {
                         frames.push(DecodeFrame::Map {
-                            map: Box::default(),
+                            outer: state.map.nest(),
                             pending_key: None,
                             remaining_pairs: n,
                         });
@@ -1513,16 +1526,17 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     if n > scope::WIDE && !(scope::has_room(3 * size_of::<Term>() * n) && scope::pass(n)) {
                         return Err(EtfError::SystemLimit);
                     }
-                    let mut fields = Vec::with_capacity(n);
+                    let mut fields = state.terms.make(n);
                     for _ in 0..n {
-                        fields.push(self.atom()?);
+                        state.terms.put(&mut fields, self.atom()?);
                     }
-                    let mut sorted: Vec<u64> = fields.clone();
+                    let mut sorted: Vec<u64> = state.terms.of(&fields).to_vec();
                     sorted.sort_unstable();
                     if sorted.windows(2).any(|w| w[0] == w[1]) {
                         return Err(EtfError::BadTag(RECORD_EXT));
                     }
                     if n == 0 {
+                        state.terms.give_back(fields);
                         self.heap.native_record(module, name, exported, &[], &[])
                     } else {
                         frames.push(DecodeFrame::Record {
@@ -1530,7 +1544,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             name,
                             exported,
                             fields,
-                            values: Vec::with_capacity(n),
+                            values: state.terms.make(n),
                             remaining: n,
                         });
                         continue;
@@ -1556,7 +1570,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
                         uniq,
                         index,
                         module,
-                        items: Vec::with_capacity(total),
+                        items: state.terms.make(total),
                         remaining: total,
                     });
                     continue;

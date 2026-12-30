@@ -1169,12 +1169,29 @@ arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 /// It allocates and raises nothing. With large terms it gives up the turn and goes on in the next one.
 pub(crate) extern "C" fn cmp_impl(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let word = if exact != 0 {
+    compared(p, a, b, exact).unwrap_or_else(|| give_up(p))
+}
+
+#[inline(always)]
+fn compared(p: &mut Process, a: u64, b: u64, exact: u64) -> Option<u64> {
+    if exact != 0 {
         p.equal(Eterm(a), Eterm(b), true).map(|equal| !equal as u64)
     } else {
         p.compare(Eterm(a), Eterm(b), false).map(|order| order as i64 as u64)
-    };
-    word.unwrap_or_else(|| give_up(p))
+    }
+}
+
+/// [`beamrt_bif_cmp`] for compiled code, which has changed to the OS stack itself. A process that gives up its turn
+/// goes on with that.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) extern "C" fn cmp_from_compiled(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    compared(p, a, b, exact).unwrap_or_else(|| {
+        // (Nothing is collected before it goes on.)
+        p.set_resume_fn(beamrt_bif_cmp as *const () as usize);
+        p.resume_args = [a, b, exact];
+        give_up(p)
+    })
 }
 
 /// What a helper returns whose process gives up its turn: it is called again in the next.

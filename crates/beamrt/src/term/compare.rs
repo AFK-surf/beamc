@@ -8,6 +8,7 @@
 use super::*;
 use crate::bif::{set_trap, take_trap, BIF_LARGE_TERMS};
 use crate::map::NodeEntries;
+use crate::pieces::{Run, Runs};
 use crate::process::{Process, Trap};
 
 /// A quick look goes through no more than this ([`scope::WORD`]). What is left of it is no more work to look
@@ -151,7 +152,7 @@ impl Look {
 
     /// The comparison of the `n` frames left.
     fn handed(&self, n: u8, order: bool) -> Comparison {
-        let mut comparison = Comparison { stack: InlineStack::new(), maps: Vec::new(), order };
+        let mut comparison = Comparison::with(order);
         self.hand_to(&mut comparison.stack, n);
         comparison
     }
@@ -267,7 +268,7 @@ pub(crate) fn equal_at_a_look(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
 /// Quick looks that go through no more than a fixed amount together, for what has to know something of more than
 /// one term. `None` where a look does not settle it, or once the amount is gone through.
 pub(crate) struct Glance {
-    left: u64,
+    look: Look,
 }
 
 /// A sixtieth of a turn.
@@ -276,27 +277,18 @@ const GLANCE: u64 = 16 * QUICK;
 impl Glance {
     #[inline]
     pub(crate) fn new() -> Self {
-        Self { left: GLANCE }
+        Self { look: Look { room: GLANCE, ..Look::new() } }
     }
 
     /// Whether so many words more may be gone through.
     #[inline]
     pub(crate) fn takes(&mut self, words: usize) -> bool {
-        self.took((words as u64).saturating_mul(scope::WORD)).is_some()
-    }
-
-    #[inline]
-    fn took(&mut self, much: u64) -> Option<()> {
-        self.left = self.left.checked_sub(much)?;
-        Some(())
+        self.look.takes((words as u64).saturating_mul(scope::WORD))
     }
 
     #[inline(always)]
     pub(crate) fn equal(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
-        let mut look = Look::new();
-        let found = eq_quick::<2>(a, b, true, &mut look);
-        self.took(look.gone())?;
-        match found {
+        match eq_quick::<2>(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order == Ordering::Equal),
             Quick::Rest(_) => None,
         }
@@ -304,10 +296,7 @@ impl Glance {
 
     #[inline(always)]
     pub(crate) fn order(&mut self, a: Eterm, b: Eterm) -> Option<Ordering> {
-        let mut look = Look::new();
-        let found = cmp_quick::<2>(a, b, true, &mut look);
-        self.took(look.gone())?;
-        match found {
+        match cmp_quick::<2>(a, b, true, &mut self.look) {
             Quick::Settled(order) => Some(order),
             Quick::Rest(_) => None,
         }
@@ -315,7 +304,7 @@ impl Glance {
 
     /// How much was gone through ([`scope::WORD`]).
     pub(crate) fn gone(&self) -> u64 {
-        GLANCE - self.left
+        GLANCE - self.look.room
     }
 }
 
@@ -365,8 +354,34 @@ fn cmp_quick<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool, look: &mut Loo
                 look.leave(Frame::Pair(a, b, exact))
             };
         }
+    } else if a.is_cons() && b.is_cons() {
+        return match DEPTH {
+            2 => cmp_quick_list::<1>(a, b, exact, look),
+            1 => cmp_quick_list::<0>(a, b, exact, look),
+            _ => look.leave(Frame::Pair(a, b, exact)),
+        };
     }
     cmp_other(a, b, exact, look)
+}
+
+fn cmp_quick_list<const DEPTH: usize>(mut a: Eterm, mut b: Eterm, exact: bool, look: &mut Look) -> Quick {
+    while a.is_cons() && b.is_cons() {
+        if a == b {
+            return EQUAL;
+        }
+        if !look.takes(2 * scope::WORD) {
+            return look.leave(Frame::Pair(a, b, exact));
+        }
+        let (x, y) = (a.head(), b.head());
+        (a, b) = (a.tail(), b.tail());
+        if x != y {
+            let found = cmp_quick::<DEPTH>(x, y, exact, look);
+            if found != EQUAL {
+                return look.leave_pair(found, a, b, exact);
+            }
+        }
+    }
+    cmp_quick::<DEPTH>(a, b, exact, look)
 }
 
 #[inline(never)]
@@ -566,16 +581,23 @@ pub(crate) struct Comparison {
     stack: InlineStack<Frame>,
     /// The maps whose keys are being put in order, each within a key or a value of the one before.
     maps: Vec<Maps>,
+    /// Their entries, and what is still to be gone through of them: of the innermost ones last.
+    entries: Runs<[u64; 2]>,
+    items: Vec<Item>,
     /// Which one comes first is asked for, and not only whether they are equal.
     order: bool,
 }
 
 impl Comparison {
+    fn with(order: bool) -> Self {
+        Self { stack: InlineStack::new(), maps: Vec::new(), entries: Runs::new(), items: Vec::new(), order }
+    }
+
     /// Of `a` and `b`, whose order is asked for.
     pub(crate) fn of(a: Eterm, b: Eterm, exact: bool) -> Self {
-        let mut stack = InlineStack::new();
-        stack.push(Frame::Pair(a, b, exact));
-        Self { stack, maps: Vec::new(), order: true }
+        let mut comparison = Self::with(true);
+        comparison.stack.push(Frame::Pair(a, b, exact));
+        comparison
     }
 
     /// The same if only that is asked for.
@@ -793,7 +815,7 @@ impl Comparison {
                 if !order || crate::map::is_in_order(a) && crate::map::is_in_order(b) {
                     return Ok(Some(Frame::Keys { a, b, from: 0, exact }));
                 }
-                self.within(MapsWork::Sorted(Box::new(Sorted::new(a, b))), exact);
+                self.sort(a, b, exact);
                 return Ok(None);
             }
             walk.words(na);
@@ -806,7 +828,8 @@ impl Comparison {
             }
         } else if crate::map::is_hamt(a) && crate::map::is_hamt(b) {
             if order {
-                self.within(MapsWork::First(First::new(a, b)), exact);
+                let first = First::new(a, b, &mut self.items);
+                self.within(MapsWork::First(first), exact);
                 return Ok(None);
             }
             if !crate::map::is_alike(a, b) {
@@ -821,7 +844,7 @@ impl Comparison {
                 return Ok(None);
             }
         }
-        self.within(MapsWork::Sorted(Box::new(Sorted::new(a, b))), exact);
+        self.sort(a, b, exact);
         Ok(None)
     }
 
@@ -838,7 +861,7 @@ impl Comparison {
             self.stack.push(Frame::Words(Words::new(va, vb, exact)));
             return Some(Frame::Words(Words::new(&ka[from..], &kb[from..], true)));
         }
-        self.within(MapsWork::Sorted(Box::new(Sorted::new(a, b))), exact);
+        self.sort(a, b, exact);
         None
     }
 
@@ -847,7 +870,7 @@ impl Comparison {
         match (crate::map::node_entries(a), crate::map::node_entries(b)) {
             (NodeEntries::Children(xs), NodeEntries::Children(ys)) => Some(Frame::Nodes(Words::new(xs, ys, exact))),
             _ => {
-                self.within(MapsWork::Sorted(Box::new(Sorted::new(a, b))), exact);
+                self.sort(a, b, exact);
                 None
             }
         }
@@ -889,9 +912,14 @@ impl Comparison {
         self.maps.push(Maps { work, exact });
     }
 
+    fn sort(&mut self, a: Eterm, b: Eterm, exact: bool) {
+        let sorted = Sorted::new(a, b, &mut self.entries);
+        self.within(MapsWork::Sorted(sorted), exact);
+    }
+
     fn answer<W: Walk>(&mut self, found: Ordering, walk: &mut W) -> Ordering {
         if let Some(maps) = self.maps.last_mut() {
-            maps.answer(found);
+            maps.answer(found, &mut self.entries, &mut self.items);
         }
         self.ask(walk)
     }
@@ -903,14 +931,14 @@ impl Comparison {
                 self.stack.push(Frame::Maps);
                 break;
             }
-            match maps.next() {
+            match maps.next(&mut self.entries, &mut self.items) {
                 MapsStep::Ask(a, b, exact) => {
                     let mut look = Look::new();
                     let found = cmp_quick::<2>(a, b, exact, &mut look);
                     let much = look.gone() + 2 * scope::WORD;
                     walk.took(much, much);
                     match found {
-                        Quick::Settled(found) => maps.answer(found),
+                        Quick::Settled(found) => maps.answer(found, &mut self.entries, &mut self.items),
                         Quick::Rest(n) => {
                             self.stack.push(Frame::Question);
                             look.hand_to(&mut self.stack, n);
@@ -924,7 +952,9 @@ impl Comparison {
                 // (It goes through something of the key itself, however little there is time for.)
                 MapsStep::Hash => maps.hash(walk),
                 MapsStep::Done(found) => {
-                    self.maps.pop();
+                    if let Some(Maps { work: MapsWork::Sorted(sorted), .. }) = self.maps.pop() {
+                        sorted.done(&mut self.entries);
+                    }
                     return found;
                 }
             }
@@ -941,7 +971,7 @@ struct Maps {
 }
 
 enum MapsWork {
-    Sorted(Box<Sorted>),
+    Sorted(Sorted),
     First(First),
     Found(Found),
 }
@@ -956,18 +986,18 @@ enum MapsStep {
 }
 
 impl Maps {
-    fn next(&mut self) -> MapsStep {
+    fn next(&mut self, entries: &mut Runs<[u64; 2]>, items: &mut Vec<Item>) -> MapsStep {
         match &mut self.work {
-            MapsWork::Sorted(sorted) => sorted.next(self.exact),
-            MapsWork::First(first) => first.next(self.exact),
+            MapsWork::Sorted(sorted) => sorted.next(self.exact, entries),
+            MapsWork::First(first) => first.next(self.exact, items),
             MapsWork::Found(found) => found.next(self.exact),
         }
     }
 
-    fn answer(&mut self, found: Ordering) {
+    fn answer(&mut self, found: Ordering, entries: &mut Runs<[u64; 2]>, items: &mut Vec<Item>) {
         match &mut self.work {
-            MapsWork::Sorted(sorted) => sorted.answer(found),
-            MapsWork::First(first) => first.answer(found),
+            MapsWork::Sorted(sorted) => sorted.answer(found, entries),
+            MapsWork::First(first) => first.answer(found, items),
             MapsWork::Found(finding) => finding.answer(found),
         }
     }
@@ -1048,9 +1078,10 @@ struct Sorted {
 
 /// The entries of one map: they are taken together and then sorted by merges.
 struct Side {
-    entries: Vec<(Eterm, Eterm)>,
+    entries: Run,
     to_come: crate::map::Entries,
-    merged: Vec<(Eterm, Eterm)>,
+    /// Made when it is needed.
+    merged: Option<Run>,
     /// The entries may be in order as they are, and up to this one they are.
     unsorted: Option<usize>,
     /// The entries are in order from each multiple of this to the next.
@@ -1062,13 +1093,13 @@ struct Side {
 }
 
 impl Side {
-    fn new(map: Eterm) -> Self {
+    fn new(map: Eterm, all: &mut Runs<[u64; 2]>) -> Self {
         let n = crate::map::size(map);
         let run = if crate::map::is_in_order(map) { n.max(1) } else { 1 };
         // (Those of a literal mostly are.)
         let unsorted = (run < n && crate::map::flat_parts(map).is_some()).then_some(0);
-        let (entries, to_come) = (Vec::with_capacity(n), crate::map::Entries::new(map));
-        Self { entries, to_come, merged: Vec::new(), unsorted, run, begin: 0, left: 0, right: run }
+        let (entries, to_come) = (all.make(n), crate::map::Entries::new(map));
+        Self { entries, to_come, merged: None, unsorted, run, begin: 0, left: 0, right: run }
     }
 
     /// The end of the run that begins at `at`.
@@ -1077,40 +1108,40 @@ impl Side {
     }
 
     /// What is to be asked or was done; `None` once the entries are in order.
-    fn next(&mut self) -> Option<MapsStep> {
+    fn next(&mut self, all: &mut Runs<[u64; 2]>) -> Option<MapsStep> {
         let taken = self.entries.len();
-        self.entries.extend(self.to_come.by_ref().take(STEP));
-        let n = self.entries.len();
-        if n != taken {
-            return Some(MapsStep::Took(2 * (n - taken)));
+        if taken < self.entries.room() {
+            for (key, value) in self.to_come.by_ref().take(STEP) {
+                all.put(&mut self.entries, [key.0, value.0]);
+            }
+            return Some(MapsStep::Took(2 * (self.entries.len() - taken)));
         }
-        if self.run >= n {
+        if self.run >= taken {
             return None;
         }
+        let key = |at: usize| Eterm(all.of(&self.entries)[at][0]);
         if let Some(at) = self.unsorted {
-            return Some(MapsStep::Ask(self.entries[at + 1].0, self.entries[at].0, true));
-        }
-        if self.begin >= n {
-            std::mem::swap(&mut self.entries, &mut self.merged);
-            self.merged.clear();
-            self.run *= 2;
-            self.meet(0);
-            return Some(MapsStep::Took(1));
-        }
-        if self.merged.capacity() == 0 {
-            self.merged.reserve_exact(n);
+            return Some(MapsStep::Ask(key(at + 1), key(at), true));
         }
         let middle = self.end(self.begin);
         let end = self.end(middle);
         if self.left < middle && self.right < end {
-            return Some(MapsStep::Ask(self.entries[self.right].0, self.entries[self.left].0, true));
+            return Some(MapsStep::Ask(key(self.right), key(self.left), true));
+        }
+        let merged = self.merged.get_or_insert_with(|| all.make(taken));
+        if self.begin >= taken {
+            std::mem::swap(&mut self.entries, merged);
+            merged.clear();
+            self.run *= 2;
+            self.meet(0);
+            return Some(MapsStep::Took(1));
         }
         // The rest of one of them.
         let (at, end_of_it) = if self.left < middle { (&mut self.left, middle) } else { (&mut self.right, end) };
         let from = *at;
         let to = end_of_it.min(from + STEP);
         *at = to;
-        self.merged.extend_from_slice(&self.entries[from..to]);
+        all.copy(merged, &self.entries, from..to);
         if self.left >= middle && self.right >= end {
             self.meet(end);
         }
@@ -1123,7 +1154,7 @@ impl Side {
     }
 
     /// Whether the right one goes before the left one.
-    fn answer(&mut self, found: Ordering) {
+    fn answer(&mut self, found: Ordering, all: &mut Runs<[u64; 2]>) {
         if let Some(at) = self.unsorted {
             self.unsorted = (found == Ordering::Greater).then_some(at + 1);
             if at + 2 == self.entries.len() && self.unsorted.take().is_some() {
@@ -1132,37 +1163,49 @@ impl Side {
             return;
         }
         let next = if found == Ordering::Less { &mut self.right } else { &mut self.left };
-        self.merged.push(self.entries[*next]);
+        let entry = all.of(&self.entries)[*next];
+        let merged = self.merged.get_or_insert_with(|| all.make(self.entries.len()));
+        all.put(merged, entry);
         *next += 1;
     }
 }
 
 impl Sorted {
-    fn new(a: Eterm, b: Eterm) -> Self {
-        Self { sides: [Side::new(a), Side::new(b)], same: 0, differ: None }
+    fn new(a: Eterm, b: Eterm, all: &mut Runs<[u64; 2]>) -> Self {
+        Self { sides: [Side::new(a, all), Side::new(b, all)], same: 0, differ: None }
     }
 
-    fn next(&mut self, exact: bool) -> MapsStep {
+    /// What it had for the entries goes to others.
+    fn done(self, all: &mut Runs<[u64; 2]>) {
+        let [first, _] = self.sides;
+        // (Which one of the two was made first is not known any more.)
+        let run = match first.merged {
+            Some(merged) if merged.is_before(&first.entries) => merged,
+            _ => first.entries,
+        };
+        all.give_back(run);
+    }
+
+    fn next(&mut self, exact: bool, all: &mut Runs<[u64; 2]>) -> MapsStep {
         if let Some(found) = self.differ {
             return MapsStep::Done(found);
         }
         for side in &mut self.sides {
-            if let Some(step) = side.next() {
+            if let Some(step) = side.next(all) {
                 return step;
             }
         }
-        let [a, b] = &self.sides;
-        let n = a.entries.len();
-        match (a.entries.get(self.same), b.entries.get(self.same)) {
-            (Some(x), Some(y)) => MapsStep::Ask(x.0, y.0, true),
-            _ if self.same < 2 * n => MapsStep::Ask(a.entries[self.same - n].1, b.entries[self.same - n].1, exact),
+        let [a, b] = [&self.sides[0], &self.sides[1]].map(|side| all.of(&side.entries));
+        let (key_or_value, at) = if self.same < a.len() { (0, self.same) } else { (1, self.same - a.len()) };
+        match (a.get(at), b.get(at)) {
+            (Some(x), Some(y)) => MapsStep::Ask(Eterm(x[key_or_value]), Eterm(y[key_or_value]), exact || key_or_value == 0),
             _ => MapsStep::Done(Ordering::Equal),
         }
     }
 
-    fn answer(&mut self, found: Ordering) {
+    fn answer(&mut self, found: Ordering, all: &mut Runs<[u64; 2]>) {
         if let Some(side) = self.sides.iter_mut().find(|side| side.run < side.entries.len()) {
-            side.answer(found);
+            side.answer(found, all);
         } else if found == Ordering::Equal {
             self.same += 1;
         } else {
@@ -1176,8 +1219,8 @@ impl Sorted {
 struct First {
     a: Eterm,
     b: Eterm,
-    /// What is still to be gone through. Any of it may come first.
-    items: Vec<Item>,
+    /// What is still to be gone through is in the `items` of the [`Comparison`] from here on. Any of it may come first.
+    from: usize,
     asked: Asked,
     /// The first key found so far that tells the maps apart, and the order it says.
     first: Option<(Eterm, Ordering)>,
@@ -1221,8 +1264,10 @@ enum Asked {
 }
 
 impl First {
-    fn new(a: Eterm, b: Eterm) -> Self {
-        Self { a, b, items: vec![Item::Both(a, b)], asked: Asked::Nothing, first: None, values: false, found: false }
+    fn new(a: Eterm, b: Eterm, items: &mut Vec<Item>) -> Self {
+        let from = items.len();
+        items.push(Item::Both(a, b));
+        Self { a, b, from, asked: Asked::Nothing, first: None, values: false, found: false }
     }
 
     fn ask(&mut self, asked: Asked, a: Eterm, b: Eterm, exact: bool) -> MapsStep {
@@ -1230,43 +1275,44 @@ impl First {
         MapsStep::Ask(a, b, exact)
     }
 
-    fn next(&mut self, exact: bool) -> MapsStep {
-        let Some(item) = self.items.pop() else {
+    fn next(&mut self, exact: bool, items: &mut Vec<Item>) -> MapsStep {
+        let left = items.len() > self.from;
+        let Some(item) = items.pop_if(|_| left) else {
             return match self.first {
                 Some((_, order)) => MapsStep::Done(order),
                 None if self.values => MapsStep::Done(Ordering::Equal),
                 None => {
                     self.values = true;
-                    self.items.push(Item::Both(self.a, self.b));
+                    items.push(Item::Both(self.a, self.b));
                     MapsStep::Took(1)
                 }
             };
         };
         match item {
-            Item::Both(x, y) => return self.both(x, y),
-            Item::Below { node, except, order } if node.is_cons() => return self.below(node.head(), except, order),
+            Item::Both(x, y) => return self.both(x, y, items),
+            Item::Below { node, except, order } if node.is_cons() => return self.below(node.head(), except, order, items),
             Item::Below { node, except, order } => match crate::map::node_entries(node) {
                 NodeEntries::Children(children) => {
-                    self.items.extend(children.iter().map(|&node| Item::Below { node: Eterm(node), except, order }));
+                    items.extend(children.iter().map(|&node| Item::Below { node: Eterm(node), except, order }));
                     return MapsStep::Took(children.len());
                 }
-                NodeEntries::Collision(entries) => self.items.push(Item::Bucket { entries, except, order }),
+                NodeEntries::Collision(entries) => items.push(Item::Bucket { entries, except, order }),
                 NodeEntries::Flat(..) => unreachable!("no flat map is within another"),
             },
             Item::Bucket { entries, except, order } => {
                 if let Some((&[key, _], entries)) = entries.split_first() {
-                    self.items.push(Item::Bucket { entries, except, order });
-                    return self.below(Eterm(key), except, order);
+                    items.push(Item::Bucket { entries, except, order });
+                    return self.below(Eterm(key), except, order, items);
                 }
             }
             Item::Alone(key, order) => {
                 if !std::mem::take(&mut self.found) {
-                    self.items.push(Item::Differs(key, order));
+                    items.push(Item::Differs(key, order));
                 }
             }
             Item::Buckets { entries, others, order } => {
                 if let Some((&[key, _], entries)) = entries.split_first() {
-                    self.items.extend([
+                    items.extend([
                         Item::Buckets { entries, others, order },
                         Item::Alone(Eterm(key), order),
                         Item::Bucket { entries: others, except: Some(Eterm(key)), order: None },
@@ -1275,7 +1321,7 @@ impl First {
             }
             Item::Matches { entries, others } => {
                 if let Some((&[key, value], entries)) = entries.split_first() {
-                    self.items.extend([
+                    items.extend([
                         Item::Matches { entries, others },
                         Item::Match { key: Eterm(key), value: Eterm(value), others },
                     ]);
@@ -1299,15 +1345,15 @@ impl First {
         MapsStep::Took(1)
     }
 
-    fn both(&mut self, x: Eterm, y: Eterm) -> MapsStep {
+    fn both(&mut self, x: Eterm, y: Eterm, items: &mut Vec<Item>) -> MapsStep {
         if x == y {
             return MapsStep::Took(1);
         }
         match (x.is_cons(), y.is_cons()) {
-            (true, true) if self.values => self.items.push(Item::Values(x.head(), x.tail(), y.tail())),
+            (true, true) if self.values => items.push(Item::Values(x.head(), x.tail(), y.tail())),
             (true, true) => return self.ask(Asked::Keys(x.head(), y.head()), x.head(), y.head(), true),
-            (true, false) => self.apart(x.head(), Ordering::Less, y),
-            (false, true) => self.apart(y.head(), Ordering::Greater, x),
+            (true, false) => Self::apart(x.head(), Ordering::Less, y, items),
+            (false, true) => Self::apart(y.head(), Ordering::Greater, x, items),
             (false, false) => match (crate::map::node_entries(x), crate::map::node_entries(y)) {
                 (NodeEntries::Children(xs), NodeEntries::Children(ys)) => {
                     let (px, py) = (crate::map::places(x), crate::map::places(y));
@@ -1320,7 +1366,7 @@ impl First {
                         let x = if px & place != 0 { xs.next() } else { None };
                         let y = if py & place != 0 { ys.next() } else { None };
                         let below = |&node: &u64, order| Item::Below { node: Eterm(node), except: None, order: Some(order) };
-                        self.items.push(match (x, y) {
+                        items.push(match (x, y) {
                             (Some(&x), Some(&y)) => Item::Both(Eterm(x), Eterm(y)),
                             (Some(x), None) => below(x, Ordering::Less),
                             (None, Some(y)) => below(y, Ordering::Greater),
@@ -1331,10 +1377,10 @@ impl First {
                 }
                 (NodeEntries::Collision(entries), NodeEntries::Collision(others)) => {
                     if self.values {
-                        self.items.push(Item::Matches { entries, others });
+                        items.push(Item::Matches { entries, others });
                     } else {
-                        self.items.push(Item::Buckets { entries, others, order: Ordering::Less });
-                        self.items.push(Item::Buckets { entries: others, others: entries, order: Ordering::Greater });
+                        items.push(Item::Buckets { entries, others, order: Ordering::Less });
+                        items.push(Item::Buckets { entries: others, others: entries, order: Ordering::Greater });
                     }
                 }
                 _ => unreachable!("buckets are all at one depth"),
@@ -1344,34 +1390,34 @@ impl First {
     }
 
     /// `key` of the map that comes `order` is at the place of a whole node of the other one.
-    fn apart(&mut self, key: Eterm, order: Ordering, node: Eterm) {
-        self.items.push(Item::Alone(key, order));
-        self.items.push(Item::Below { node, except: Some(key), order: Some(order.reverse()) });
+    fn apart(key: Eterm, order: Ordering, node: Eterm, items: &mut Vec<Item>) {
+        items.push(Item::Alone(key, order));
+        items.push(Item::Below { node, except: Some(key), order: Some(order.reverse()) });
     }
 
-    fn below(&mut self, key: Eterm, except: Option<Eterm>, order: Option<Ordering>) -> MapsStep {
+    fn below(&mut self, key: Eterm, except: Option<Eterm>, order: Option<Ordering>, items: &mut Vec<Item>) -> MapsStep {
         match except {
             Some(except) => return self.ask(Asked::Except(key, order), key, except, true),
-            None => self.items.extend(order.map(|order| Item::Differs(key, order))),
+            None => items.extend(order.map(|order| Item::Differs(key, order))),
         }
         MapsStep::Took(1)
     }
 
-    fn answer(&mut self, found: Ordering) {
+    fn answer(&mut self, found: Ordering, items: &mut Vec<Item>) {
         let equal = found == Ordering::Equal;
         match std::mem::replace(&mut self.asked, Asked::Nothing) {
             Asked::Keys(a, b) if !equal => {
-                self.items.extend([Item::Differs(a, Ordering::Less), Item::Differs(b, Ordering::Greater)]);
+                items.extend([Item::Differs(a, Ordering::Less), Item::Differs(b, Ordering::Greater)]);
             }
             Asked::Except(..) if equal => self.found = true,
-            Asked::Except(key, Some(order)) => self.items.push(Item::Differs(key, order)),
+            Asked::Except(key, Some(order)) => items.push(Item::Differs(key, order)),
             Asked::First(key, order) if found == Ordering::Less => self.first = Some((key, order)),
-            Asked::Match { key, value, others } => self.items.push(if equal {
+            Asked::Match { key, value, others } => items.push(if equal {
                 Item::Values(key, value, Eterm(others[0][1]))
             } else {
                 Item::Match { key, value, others: &others[1..] }
             }),
-            Asked::Values(key) if !equal => self.items.push(Item::Differs(key, found)),
+            Asked::Values(key) if !equal => items.push(Item::Differs(key, found)),
             _ => {}
         }
     }
@@ -1382,7 +1428,7 @@ impl First {
 pub(crate) fn in_every_way(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     // By a comparison that stops after each `most` words.
     let stepwise = |a, b, order, most: usize| {
-        let mut comparison = Comparison { stack: InlineStack::new(), maps: Vec::new(), order };
+        let mut comparison = Comparison::with(order);
         comparison.stack.push(Frame::Pair(a, b, exact));
         let mut counted = scope::Counted::default();
         loop {
