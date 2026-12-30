@@ -163,9 +163,9 @@ impl Making {
     }
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
-    pub(super) fn go_on(&mut self, program: &Program, steps: &mut usize) -> Option<Result<Classes, Error>> {
+    pub(super) fn go_on(&mut self, program: &Program, steps: &mut isize) -> Option<Result<Classes, Error>> {
         while let Phase::Ops(at) = self.phase {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             // As much as one more boundary takes.
@@ -191,7 +191,7 @@ impl Making {
             }
         }
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             *steps -= 1;

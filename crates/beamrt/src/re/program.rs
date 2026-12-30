@@ -372,9 +372,9 @@ impl Making {
     }
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
-    pub(super) fn go_on(&mut self, steps: &mut usize) -> Option<Result<Program, Error>> {
+    pub(super) fn go_on(&mut self, steps: &mut isize) -> Option<Result<Program, Error>> {
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             let ops = self.program.ops.len();
@@ -390,7 +390,7 @@ impl Making {
                         Err(e) => return Some(Err(e)),
                         Ok(()) => {}
                     }
-                    *steps = steps.saturating_sub(1 + self.program.ops.len().saturating_sub(ops) / 8);
+                    *steps -= (1 + self.program.ops.len().saturating_sub(ops) / 8) as isize;
                     if self.tasks.is_empty() {
                         self.phase = Phase::Join(self.program.ops.len());
                     }
@@ -405,7 +405,7 @@ impl Making {
                 }
                 Phase::Join(pc) => {
                     let from = pc.saturating_sub(PART);
-                    *steps = steps.saturating_sub(PART / 8 + self.program.join(from..*pc) / 8);
+                    *steps -= (PART / 8 + self.program.join(from..*pc) / 8) as isize;
                     *pc = from;
                 }
                 Phase::Begin(begin) => {
@@ -438,7 +438,7 @@ impl Making {
                 Phase::Sources(from) => {
                     let upto = ops.min(*from + PART);
                     self.program.sources(*from..upto);
-                    *steps = steps.saturating_sub(PART / 8);
+                    *steps -= (PART / 8) as isize;
                     if upto == ops {
                         return Some(Ok(self.take()));
                     }
@@ -1057,10 +1057,10 @@ impl Program {
 
     /// Whether every way through the program begins with a look at the start, or with one for that of
     /// a `line` or all that is left of one; `None` when the steps are not enough to tell.
-    fn begins(&self, own: &mut Beginnings, steps: &mut usize) -> Option<bool> {
+    fn begins(&self, own: &mut Beginnings, steps: &mut isize) -> Option<bool> {
         let line = own.line;
         while let Some(pc) = own.work.pop() {
-            if *steps == 0 {
+            if *steps <= 0 {
                 own.work.push(pc);
                 return None;
             }

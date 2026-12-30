@@ -5,7 +5,7 @@
 use super::chars;
 use super::program::{How, One, Op, Program, Text, FOUND, MANY, NONE as NO_OP};
 use super::search::{clear, Groups, Limit, Rules, UNSET};
-use super::vec_size;
+use super::{reach, vec_size};
 
 /// What to undo, or where to go on, when what was tried fails.
 enum Entry {
@@ -33,7 +33,7 @@ struct Taken {
 impl Taken {
     /// Takes those that `takes` allows, `most` in all and `left` now, which it counts down.
     #[inline(always)]
-    fn more(&mut self, text: Text, lo: u16, most: u16, left: &mut usize, takes: impl Fn(u32, usize) -> bool) {
+    fn more(&mut self, text: Text, lo: u16, most: u16, left: &mut isize, takes: impl Fn(u32, usize) -> bool) {
         // Without a limit it does not matter how many there are when there are enough.
         while self.count < most || most == MANY {
             match text.next(self.at) {
@@ -156,7 +156,7 @@ impl Search {
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough. Whether there is a
     /// match, whose groups are in `groups` then.
-    pub(super) fn go_on(&mut self, program: &Program, text: Text, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    pub(super) fn go_on(&mut self, program: &Program, text: Text, groups: &mut Groups, steps: &mut isize) -> Option<Result<bool, Limit>> {
         loop {
             if self.seeking {
                 if !self.seek(program, text, steps)? {
@@ -184,7 +184,7 @@ impl Search {
     }
 
     /// Goes on from `from` to where a match may begin; false if there is none.
-    fn seek(&mut self, program: &Program, text: Text, steps: &mut usize) -> Option<bool> {
+    fn seek(&mut self, program: &Program, text: Text, steps: &mut isize) -> Option<bool> {
         let lead = &program.lead;
         if lead.has_starts() {
             return match lead.next_start(text.bytes, self.from, steps) {
@@ -200,14 +200,14 @@ impl Search {
         }
         let Some(first) = &lead.first else { return Some(true) };
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             let rest = &text.bytes[self.from..];
-            let part = &rest[..rest.len().min(steps.saturating_mul(8))];
+            let part = &rest[..rest.len().min(reach(*steps, 8))];
             let passed = part.iter().position(|&byte| first[usize::from(byte)]).unwrap_or(part.len());
             self.from += passed;
-            *steps = steps.saturating_sub(1 + passed / 8);
+            *steps -= (1 + passed / 8) as isize;
             while !text.is_boundary(self.from) {
                 self.from += 1;
             }
@@ -221,14 +221,14 @@ impl Search {
     }
 
     /// Whether there is a match from `from` on.
-    fn attempt(&mut self, program: &Program, text: Text, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    fn attempt(&mut self, program: &Program, text: Text, steps: &mut isize) -> Option<Result<bool, Limit>> {
         let Store { groups, regs, frames, old_regs, old_groups, trail } = &mut *self.store;
         let reg = |reg: u32| program.groups + reg as usize;
         let (mut pc, mut at) = (self.pc, self.at);
         // Every turn gets on: an op or an entry that is begun is paid, and one that is gone on with is not again.
         let mut undoing = core::mem::take(&mut self.undoing);
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 (self.pc, self.at, self.undoing) = (pc, at, undoing);
                 return None;
             }
@@ -245,7 +245,7 @@ impl Search {
                         _ => true,
                     },
                     Op::Run { one, lo, hi, how } => {
-                        let mut left = *steps + usize::from(self.midway.is_some());
+                        let mut left = *steps + isize::from(self.midway.is_some());
                         let (count, least) = self.midway.take().map_or((0, at), |own| (own.0 as u16, own.1));
                         let mut taken = Taken { at, count, least };
                         let most = if how == How::Lazy { lo } else { hi };
@@ -335,7 +335,7 @@ impl Search {
                     }
                     Op::Cut(own) => {
                         let mark = regs[reg(own)];
-                        let left = *steps + usize::from(self.midway.is_some());
+                        let left = reach(*steps, 1) + usize::from(self.midway.is_some());
                         let (mut kept, from) = self.midway.take().unwrap_or((mark, mark));
                         let upto = trail.len().min(from.saturating_add(left));
                         // What was changed has to be undone still when what came before is tried again.
@@ -345,7 +345,7 @@ impl Search {
                                 kept += 1;
                             }
                         }
-                        *steps = left - (upto - from);
+                        *steps = (left - (upto - from)) as isize;
                         if upto < trail.len() {
                             self.midway = Some((kept, upto));
                             continue;
@@ -366,14 +366,14 @@ impl Search {
                     Op::Back { min, max } => {
                         let from = self.midway.take().map_or(0, |own| own.0 as u32);
                         // Four for a step, and for the one that was paid.
-                        let upto = max.min(from.saturating_add((*steps as u32).saturating_add(1).saturating_mul(4)));
+                        let upto = max.min(from.saturating_add(u32::try_from(reach(*steps + 1, 4)).unwrap_or(u32::MAX)));
                         let mut count = from;
                         while count < upto {
                             let Some((_, length)) = text.last(at) else { break };
                             at -= length;
                             count += 1;
                         }
-                        *steps = steps.saturating_sub((count - from) as usize / 4);
+                        *steps -= ((count - from) as usize / 4) as isize;
                         if count == upto && upto < max {
                             *steps = 0;
                             self.midway = Some((count as usize, 0));
@@ -387,11 +387,12 @@ impl Search {
                     }
                     Op::Find { name, no } => {
                         let named = &program.names.groups[name as usize];
-                        let left = *steps + usize::from(self.midway.is_some());
+                        let left = reach(*steps, 1) + usize::from(self.midway.is_some());
                         let from = self.midway.take().map_or(0, |own| own.0);
                         let part = &named[from..named.len().min(from.saturating_add(left.saturating_mul(4)))];
                         let set = part.iter().position(|&group| groups[group as usize] != UNSET);
-                        *steps = left.saturating_sub(part.len().div_ceil(4));
+                        let looked = set.map_or(part.len(), |own| own + 1);
+                        *steps = left as isize - looked.div_ceil(4) as isize;
                         match set {
                             Some(own) => {
                                 self.found = part[own];
@@ -414,7 +415,7 @@ impl Search {
                         let (from, to) = groups[if group == FOUND { self.found } else { group } as usize];
                         let mut fails = (from, to) == UNSET;
                         if !fails {
-                            let mut left = *steps + usize::from(self.midway.is_some());
+                            let mut left = *steps + isize::from(self.midway.is_some());
                             let (mut own, mut other) = self.midway.take().unwrap_or((from, at));
                             while own < to && !fails && left > 0 {
                                 // A part at once, if it is the very same.
@@ -443,7 +444,7 @@ impl Search {
                                     fails = !alike(program, a, b);
                                     (own, other) = (own + length, other + longer);
                                 }
-                                left = left.saturating_sub(looked);
+                                left -= looked;
                             }
                             *steps = left;
                             if own < to && !fails {
@@ -507,9 +508,9 @@ impl Search {
                                 return Some(Err(Limit));
                             }
                             outer = frames[outer].outer;
-                            *steps = steps.saturating_sub(1);
+                            *steps -= 1;
                         }
-                        *steps = steps.saturating_sub((regs.len() + groups.len()) / 16);
+                        *steps -= ((regs.len() + groups.len()) / 16) as isize;
                         frames.push(Frame {
                             group,
                             back: pc + 1,
@@ -528,7 +529,7 @@ impl Search {
                         if self.frame != NONE && frames[self.frame].group == group {
                             let own = &frames[self.frame];
                             let count = regs.len();
-                            *steps = steps.saturating_sub((count + groups.len()) / 4);
+                            *steps -= ((count + groups.len()) / 4) as isize;
                             for (i, (now, &old)) in regs.iter_mut().zip(&old_regs[self.frame * count..]).enumerate() {
                                 if *now != old {
                                     trail.push(match (i as u32).checked_sub(program.groups as u32) {
@@ -572,7 +573,7 @@ impl Search {
             }
             // Undoes what was done since the last choice, and takes the other side of that.
             let height = loop {
-                if *steps == 0 {
+                if *steps <= 0 {
                     break None;
                 }
                 let Some(entry) = trail.pop() else {

@@ -6,7 +6,7 @@ use super::*;
 type Match = Vec<Option<(usize, usize)>>;
 
 /// Compiled in turns of `steps`, whether or not there is one already.
-fn made(src: &[u8], flags: Flags, steps: usize) -> Result<(Engine, Pattern), CompileError> {
+fn made(src: &[u8], flags: Flags, steps: isize) -> Result<(Engine, Pattern), CompileError> {
     let mut compiling = begin(src, flags)?;
     loop {
         if let Some(made) = compiling.go_on(&mut { steps }) {
@@ -20,7 +20,7 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileError> 
 }
 
 /// Every match there is of what is `asked` for, found in turns of `steps`.
-fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: usize) -> Vec<Match> {
+fn matches(c: &Arc<Compiled>, subj: &[u8], asked: Asked, steps: isize) -> Vec<Match> {
     let mut finder = Finder::new(Arc::clone(c), asked, None);
     for _ in 0..1_000_000 {
         if finder.done {
@@ -39,12 +39,12 @@ fn asked(offset: usize, most: usize) -> Asked {
 }
 
 fn next_match(c: &Arc<Compiled>, subj: &[u8], at: usize) -> Option<Match> {
-    matches(c, subj, asked(at, 1), usize::MAX).pop()
+    matches(c, subj, asked(at, 1), isize::MAX).pop()
 }
 
 fn spans(src: &str, flags: Flags, subj: &str) -> Vec<(usize, usize)> {
     let c = compile_src(src.as_bytes(), flags).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-    matches(&c, subj.as_bytes(), asked(0, usize::MAX), usize::MAX).iter().map(|m| m[0].unwrap()).collect()
+    matches(&c, subj.as_bytes(), asked(0, usize::MAX), isize::MAX).iter().map(|m| m[0].unwrap()).collect()
 }
 
 /// A pattern compiled twice: at once, and step by step, so that it backtracks even if it can do without.
@@ -54,7 +54,7 @@ struct Ways {
 }
 
 fn ways(src: &[u8], flags: Flags) -> Option<Ways> {
-    let (engine, pattern) = made(src, flags, usize::MAX).ok()?;
+    let (engine, pattern) = made(src, flags, isize::MAX).ok()?;
     let own = Compiled::new(flags, engine, pattern);
     let (engine, pattern) = made(src, flags, 1).expect("as at once");
     assert_eq!(engine.is_regular(), own.engine.is_regular());
@@ -77,11 +77,11 @@ fn assert_one_answer(Ways { own, other }: &Ways, subj: &[u8]) {
                     let (src, subj) = (String::from_utf8_lossy(&own.src), String::from_utf8_lossy(subj));
                     format!("{src:?} on {subj:?} from {offset}, {notempty} {notempty_atstart}, {flags:?}")
                 };
-                let found = matches(own, subj, asked, usize::MAX);
+                let found = matches(own, subj, asked, isize::MAX);
                 assert_eq!(matches(own, subj, asked, 1), found, "{}", told());
                 assert_eq!(matches(other, subj, asked, 1), found, "{}", told());
                 let whole = |found: &[Match]| found.iter().map(|m| m[0]).collect::<Vec<_>>();
-                let less = matches(own, subj, Asked { want: Want::Whole, ..asked }, usize::MAX);
+                let less = matches(own, subj, Asked { want: Want::Whole, ..asked }, isize::MAX);
                 assert_eq!(whole(&less), whole(&found), "{}", told());
                 // Where it begins has to be known for this option.
                 let any = Asked { want: if flags.firstline { Want::Whole } else { Want::Whether }, ..asked };
@@ -490,7 +490,7 @@ fn pcre_front_end_matches_otp() {
 /// the steps, there is an end to them, and what comes of them is what it is.
 #[test]
 fn compiling_and_searching_take_turns() {
-    const TURN: usize = 4000 * ELEMS_PER_RED;
+    const TURN: isize = 4000 * ELEMS_PER_RED as isize;
     /// Turns until the match is found that ends with the text, or that there is none.
     fn turns(src: &str, length: usize, end: &str, found: bool) -> usize {
         let c = compile_src(src.as_bytes(), Flags::default()).unwrap();
@@ -582,6 +582,99 @@ fn groups_are_counted_as_they_are_looked_at() {
         let mut looked = 0;
         assert_eq!((same_told(names, &told, a, b, &mut looked), looked), (same, took));
     }
+}
+
+/// The steps it takes to find the first match in `aa`, in turns of so many, and how many those are.
+fn spent(src: &str, turn: isize, regular: bool) -> (isize, isize) {
+    let c = compile_src(src.as_bytes(), Flags { dupnames: true, ..Flags::default() }).unwrap();
+    assert_eq!(c.engine.is_regular(), regular, "{src:.20}");
+    let mut finder = Finder::new(c, asked(0, 1), None);
+    let (mut spent, mut turns) = (0, 0);
+    while !finder.done {
+        let mut steps = turn;
+        finder.steps(b"aa", &mut steps);
+        (spent, turns) = (spent + turn - steps, turns + 1);
+        assert!(turns < 100_000);
+    }
+    assert_eq!(finder.count, 1);
+    (spent, turns)
+}
+
+/// Of the groups with a name those are paid for that are looked at until one is set, however long the turn is.
+#[test]
+fn groups_are_paid_for_until_one_is_set() {
+    const MANY: usize = 4_000;
+    let unset = format!("(?:b{})?", "(?<n>)".repeat(MANY));
+    for turn in [16, 112, 1_600, 64_000] {
+        // The first is set, or the last, or none, which the condition asks for.
+        let [first, last, none] = [format!("(?<n>a){unset}\\k<n>"), format!("{unset}(?<n>a)\\k<n>"), format!("{unset}(?(<n>)b|a)")].map(|src| spent(&src, turn, false));
+        println!("{first:?} {last:?} {none:?} in turns of {turn}");
+        for more in [last, none] {
+            let looked = more.0 - first.0 - (MANY / 4) as isize;
+            assert!(looked.abs() <= 16 + more.1, "{first:?} {more:?} in turns of {turn}");
+        }
+    }
+}
+
+/// The way through a match is paid for by the ops on it, where it is the automaton that finds it as where not.
+#[test]
+fn the_way_through_a_match_is_paid_for() {
+    const MANY: usize = 4_000;
+    for (src, regular) in [("()".repeat(MANY) + "a", true), ("()".repeat(MANY) + "(?=a)", false), (format!("(?:{}a|b)+", "()".repeat(MANY)), true)] {
+        let all = spent(&src, 64_000, regular);
+        assert!(all.0 >= (2 * MANY / 4) as isize, "{src:.10}: {all:?}");
+        for turn in [16, 112, 1_600] {
+            let own = spent(&src, turn, regular);
+            println!("{src:.10}: {all:?}, {own:?} in turns of {turn}");
+            assert!((own.0 - all.0).abs() <= 2 * own.1, "{src:.10}: {all:?}, {own:?} in turns of {turn}");
+        }
+    }
+}
+
+/// What a search costs does not depend on how much of a turn is left where it is begun or goes on: what is
+/// done past the end of one is owed.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn what_is_done_past_the_end_of_a_turn_is_charged() {
+    const MANY: usize = 4_000;
+    let names = "(?<n>)".repeat(MANY);
+    // Reductions, but for the one that each turn costs whatever it does, and turns.
+    let cost = |h: &mut crate::process::Proc, src: &str, told: bool, reds: i64| {
+        let c = compile_src(src.as_bytes(), Flags { dupnames: true, ..Flags::default() }).unwrap();
+        let told = told.then(|| c.names.find(b"n").into_iter().collect());
+        let mut finder = Finder::new(c, Asked { want: Want::Groups, ..asked(0, usize::MAX) }, told);
+        let (p, text) = (h.process(), b"xa".repeat(20));
+        let (mut spent, mut turns) = (0, 0);
+        loop {
+            p.ctx.reds_left = reds;
+            let done = finder.go_on(p, &text);
+            (spent, turns) = (spent + reds - p.ctx.reds_left - 1, turns + 1);
+            if done {
+                assert_eq!(finder.count, 20, "{src:.20}");
+                return (spent, turns);
+            }
+            assert!(turns < 1_000_000);
+        }
+    };
+    crate::scope::testing::owner(move |h| {
+        for (src, told, least) in [
+            // An empty match before each `a`, which is found again from there: all groups with the name are compared.
+            (format!("(?=a)(?:b{names})?"), true, 20 * 2 * MANY),
+            // The registers of a call are kept, and compared when it returns.
+            (format!("(?=a)(?:b{names})?(?<own>)(?&own)"), true, 20 * 2 * MANY),
+            // Without groups to look at twice.
+            ("(?=a)(?:b(?<n>))?".to_string(), true, 1),
+        ] {
+            let (all, turns) = cost(h, &src, told, beamc_core::abi::CONTEXT_REDS);
+            assert!(all as usize >= least / ELEMS_PER_RED, "{src:.20}: {all} for {least}");
+            for reds in [1, 7, 100] {
+                let (some, more) = cost(h, &src, told, reds);
+                println!("{src:.20}: {all} in {turns}, {some} in {more} of {reds}");
+                // (Each turn may leave less than a reduction uncharged.)
+                assert!(some < all + turns && all < some + more, "{src:.20}: {all} in {turns} turns, {some} in {more} of {reds}");
+            }
+        }
+    });
 }
 
 /// Calls `f` until it is done; how many turns that took, and what came of it.

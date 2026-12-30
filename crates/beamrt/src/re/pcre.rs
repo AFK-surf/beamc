@@ -493,14 +493,14 @@ impl Parser {
     }
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
-    pub fn go_on(&mut self, steps: &mut usize) -> Option<Result<Parsed, Error>> {
+    pub fn go_on(&mut self, steps: &mut isize) -> Option<Result<Parsed, Error>> {
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             let (before, work) = (self.pos, self.work);
             let done = if self.checked < self.src.len() { self.check() } else { self.step() };
-            *steps = steps.saturating_sub(1 + (self.pos - before) + (self.work - work));
+            *steps -= (1 + (self.pos - before) + (self.work - work)) as isize;
             match done {
                 Ok(false) => {}
                 Ok(true) => return Some(Ok(self.finish())),

@@ -138,7 +138,7 @@ impl Finder {
     }
 
     /// Goes on for `steps`, which it counts down.
-    pub(super) fn steps(&mut self, bytes: &[u8], steps: &mut usize) {
+    pub(super) fn steps(&mut self, bytes: &[u8], steps: &mut isize) {
         let c = Arc::clone(&self.compiled);
         let text = Text::new(bytes, c.flags.unicode, c.newline);
         while !self.done && *steps > 0 {
@@ -147,7 +147,7 @@ impl Finder {
     }
 
     /// Looks for the next match.
-    fn step(&mut self, c: &Compiled, text: Text, steps: &mut usize) {
+    fn step(&mut self, c: &Compiled, text: Text, steps: &mut isize) {
         let retry = self.retry.is_some();
         if self.pos > text.bytes.len() {
             self.done = true;
@@ -175,7 +175,7 @@ impl Finder {
             if more > 0 {
                 scope::current().patterns.grow(more);
             }
-            *steps = steps.saturating_sub(4 + self.groups.len() / 4);
+            *steps -= (4 + self.groups.len() / 4) as isize;
             found
         };
         match found {
@@ -200,13 +200,13 @@ impl Finder {
     }
 
     /// PCRE2_FIRSTLINE: a match must start at or before the first newline from where the search starts.
-    fn on_first_line(&mut self, text: Text, steps: &mut usize) -> Option<bool> {
+    fn on_first_line(&mut self, text: Text, steps: &mut isize) -> Option<bool> {
         if !self.compiled.flags.firstline {
             return Some(true);
         }
         self.line = self.line.max(self.pos);
         while self.line < self.began {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             *steps -= 1;
@@ -231,7 +231,7 @@ impl Finder {
     }
 
     /// Takes the match that was found last, and says where to look for the next.
-    fn take(&mut self, text: Text, steps: &mut usize) {
+    fn take(&mut self, text: Text, steps: &mut isize) {
         let (begin, end) = self.groups[0];
         let again = self.empty.first() == self.groups.first()
             && match &self.told {
@@ -239,7 +239,7 @@ impl Finder {
                 Some(told) => {
                     let mut looked = 0;
                     let same = same_told(&self.compiled.names, told, &self.empty, &self.groups, &mut looked);
-                    *steps = steps.saturating_sub(looked);
+                    *steps -= looked as isize;
                     same
                 }
             };

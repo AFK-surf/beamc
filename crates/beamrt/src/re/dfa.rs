@@ -10,7 +10,7 @@ use super::classes::{Classes, FEED, FINAL, NEWLINE, NONE, RETURN, WORD};
 use super::pcre::Zero;
 use super::program::{How, Op, Program, Regular, Text};
 use super::search::{clear, Groups, Rules, Want, UNSET};
-use super::{arc_size, vec_size};
+use super::{arc_size, reach, vec_size};
 use std::collections::hash_map::RandomState;
 use std::sync::Arc;
 
@@ -250,7 +250,7 @@ impl Cache {
     /// not enough, and then it goes on when it is asked for the same again.
     #[cold]
     #[inline(never)]
-    fn go_ahead(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, steps: &mut usize) -> Option<To> {
+    fn go_ahead(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, steps: &mut isize) -> Option<To> {
         let classes = &regular.classes;
         let from = Arc::clone(self.ahead.key(row));
         let head = from[0];
@@ -288,7 +288,7 @@ impl Cache {
                 next |= NONEMPTY | NEVER_EMPTY;
             }
         }
-        *steps = steps.saturating_sub(1 + classes.columns() / 16 + self.key.len() / 8);
+        *steps -= (1 + classes.columns() / 16 + self.key.len() / 8) as isize;
         if c.is_none() || self.key.len() == 1 && next & SEED == 0 {
             to |= DEAD;
         } else {
@@ -308,10 +308,10 @@ impl Cache {
 
     /// Adds the ops that those in `work` lead to and that take `c`, in the order they are tried.
     /// Whether the match ends here instead of what would be tried next.
-    fn look(&mut self, program: &Program, place: Place, c: Option<u32>, nonempty: bool, steps: &mut usize) -> Option<bool> {
+    fn look(&mut self, program: &Program, place: Place, c: Option<u32>, nonempty: bool, steps: &mut isize) -> Option<bool> {
         let takes = |one| c.is_some_and(|c| program.matches(one, c));
         while let Some((pc, level)) = self.work.pop() {
-            if *steps == 0 {
+            if *steps <= 0 {
                 self.work.push((pc, level));
                 return None;
             }
@@ -368,7 +368,7 @@ impl Cache {
 
     /// Puts into `key` the ops that take a character of the class `column` before the place and lead
     /// to those of the state at `row`; whether the program itself leads to them.
-    fn look_back(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, origin: bool, steps: &mut usize) -> Option<bool> {
+    fn look_back(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, origin: bool, steps: &mut isize) -> Option<bool> {
         let classes = &regular.classes;
         let from = Arc::clone(self.back.key(row));
         let about = classes.about(column);
@@ -384,7 +384,7 @@ impl Cache {
             (0, false)
         });
         while let Some((mut pc, what)) = self.work.pop() {
-            if *steps == 0 {
+            if *steps <= 0 {
                 self.work.push((pc, what));
                 self.looking = Some((0, hit));
                 return None;
@@ -455,9 +455,9 @@ impl Cache {
     /// As [`Cache::go_ahead`], back.
     #[cold]
     #[inline(never)]
-    fn go_back(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, steps: &mut usize) -> Option<To> {
+    fn go_back(&mut self, program: &Program, regular: &Regular, row: u32, column: u16, steps: &mut isize) -> Option<To> {
         let mut to = if self.look_back(program, regular, row, column, false, steps)? { HIT } else { 0 };
-        *steps = steps.saturating_sub(1 + regular.classes.columns() / 16 + self.key.len() / 4);
+        *steps -= (1 + regular.classes.columns() / 16 + self.key.len() / 4) as isize;
         if self.key.len() == 1 {
             to |= DEAD;
         } else {
@@ -503,10 +503,10 @@ impl Walk {
     }
 
     /// Where a repetition gets to from `at` as long as the way back stays in the state at `row`.
-    fn stay(&self, text: Text, at: usize, row: u32, steps: &mut usize) -> usize {
+    fn stay(&self, text: Text, at: usize, row: u32, steps: &mut isize) -> usize {
         let rows = &self.rows[..=self.top - at];
-        let same = rows.iter().rev().take(steps.saturating_mul(8).saturating_add(1)).take_while(|&&own| own == row).count();
-        *steps = steps.saturating_sub(same / 8);
+        let same = rows.iter().rev().take(reach(*steps, 8).saturating_add(1)).take_while(|&&own| own == row).count();
+        *steps -= (same / 8) as isize;
         let mut at = (at + same).min(self.top);
         while !text.is_boundary(at) {
             at += 1;
@@ -638,9 +638,9 @@ impl Search {
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough. Whether there is a
     /// match, whose groups are in `groups` then.
-    pub(super) fn go_on(&mut self, program: &Program, regular: &Regular, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut usize) -> Option<bool> {
+    pub(super) fn go_on(&mut self, program: &Program, regular: &Regular, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut isize) -> Option<bool> {
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             match self.phase {
@@ -711,7 +711,7 @@ impl Search {
     }
 
     /// Goes to where a match may begin, or is; false if there is none.
-    fn skip(&mut self, program: &Program, regular: &Regular, text: Text, within: &mut usize, steps: &mut usize) -> Option<bool> {
+    fn skip(&mut self, program: &Program, regular: &Regular, text: Text, within: &mut usize, steps: &mut isize) -> Option<bool> {
         let lead = &program.lead;
         let at = if lead.starts_before() {
             if *within <= self.at {
@@ -726,7 +726,7 @@ impl Search {
             }
             if self.before.0 != *within {
                 let start = lead.start_before(text.bytes, self.at, *within - 1);
-                *steps = steps.saturating_sub((*within - start) / 8);
+                *steps -= ((*within - start) / 8) as isize;
                 self.before = (*within, start);
             }
             self.at.max(self.before.1)
@@ -757,16 +757,16 @@ impl Search {
     }
 
     /// Goes ahead; true when the match cannot end any later.
-    fn ahead(&mut self, program: &Program, regular: &Regular, text: Text, steps: &mut usize) -> Option<bool> {
+    fn ahead(&mut self, program: &Program, regular: &Regular, text: Text, steps: &mut isize) -> Option<bool> {
         let classes = &regular.classes;
         let stop = if classes.asked & FINAL != 0 { text.finals[0].min(text.bytes.len()) } else { text.bytes.len() };
         let whether = self.want == Want::Whether;
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             let from = self.at;
-            let limit = stop.min(from.saturating_add(steps.saturating_mul(8)));
+            let limit = stop.min(from.saturating_add(reach(*steps, 8)));
             if from < limit {
                 let (trans, low, stops) = (&self.cache.ahead.trans[..], &classes.low, self.stops);
                 let (mut row, mut end, mut fresh) = (self.row, self.end, self.fresh);
@@ -792,7 +792,7 @@ impl Search {
                 }
                 self.fresh = fresh;
                 (self.row, self.end, self.at) = (row, end, at);
-                *steps = steps.saturating_sub((at - from) / 8);
+                *steps -= ((at - from) / 8) as isize;
                 if whether && end != NEVER {
                     return Some(true);
                 }
@@ -817,7 +817,7 @@ impl Search {
                 return Some(true);
             }
             (self.row, self.at) = (to & ROW, self.at + length);
-            *steps = steps.saturating_sub(1);
+            *steps -= 1;
             if to & BARE != 0 {
                 self.fresh = self.at;
                 if self.stops & BARE != 0 {
@@ -829,19 +829,19 @@ impl Search {
     }
 
     /// Goes back, to `until` or as long as there is something that leads here, and keeps the way.
-    fn back(&mut self, program: &Program, regular: &Regular, text: Text, until: usize, steps: &mut usize) -> Option<()> {
+    fn back(&mut self, program: &Program, regular: &Regular, text: Text, until: usize, steps: &mut isize) -> Option<()> {
         let classes = &regular.classes;
         let again = matches!(self.phase, Phase::Again(_));
         let keep = self.want == Want::Groups;
         // From there on the characters have to be told apart from the final newline.
         let plain = if classes.asked & FINAL != 0 { text.finals[0] } else { usize::MAX };
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             let from = self.at;
             if from > until && from <= plain {
-                let limit = until.max(from.saturating_sub(steps.saturating_mul(8).min(PART)));
+                let limit = until.max(from.saturating_sub(reach(*steps, 8).min(PART)));
                 let (trans, low) = (&self.cache.back.trans[..], &classes.low);
                 let (mut row, mut begin) = (self.row, NEVER);
                 let mut at = from;
@@ -860,7 +860,7 @@ impl Search {
                         rows.push(row);
                     }
                 }
-                *steps = steps.saturating_sub((from - at) / 8);
+                *steps -= ((from - at) / 8) as isize;
                 // It may be within a character of which the first byte is yet to come.
                 while !text.is_boundary(at) {
                     at += 1;
@@ -894,7 +894,7 @@ impl Search {
                 return Some(());
             }
             (self.row, self.at) = (to & ROW, self.at - length);
-            *steps = steps.saturating_sub(1);
+            *steps -= 1;
             if keep {
                 let Cache { walk, back, .. } = &mut *self.cache;
                 if back.forgotten != forgotten || !again && walk.rows.len() > PART {
@@ -915,7 +915,7 @@ impl Search {
 
     /// Walks the ops from the beginning of the match to its end; false where the way back has to be
     /// looked up again first.
-    fn walk(&mut self, program: &Program, regular: &Regular, text: Text, groups: &mut Groups, steps: &mut usize) -> Option<bool> {
+    fn walk(&mut self, program: &Program, regular: &Regular, text: Text, groups: &mut Groups, steps: &mut isize) -> Option<bool> {
         let Cache { back, seen, walk, .. } = &mut *self.cache;
         let last = program.ops.len() as u32 - 1;
         loop {
@@ -934,19 +934,15 @@ impl Search {
                 (self.row, self.at) = (row, top);
                 return Some(false);
             }
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             // Without a choice that may have to be taken back this is the way.
             let from = self.at;
             // An op here takes a part of a step.
-            let most = steps.saturating_mul(4).saturating_add(4);
-            let mut parts = most;
-            while !walk.midway {
-                if parts == 0 {
-                    *steps = 0;
-                    return None;
-                }
+            let most = reach(*steps, 4).saturating_add(4);
+            let (mut parts, mut matched) = (most, false);
+            while !walk.midway && parts > 0 {
                 parts -= 1;
                 walk.pc = match program.ops[walk.pc as usize] {
                     Op::One(_) if self.at < walk.top => {
@@ -963,7 +959,10 @@ impl Search {
                     }
                     Op::Jump(to) => to,
                     Op::Assert(_) => walk.pc + 1,
-                    Op::Match => return Some(true),
+                    Op::Match => {
+                        matched = true;
+                        break;
+                    }
                     // Where another part begins its own way back is looked up first.
                     _ if self.at == walk.top && self.at != from => break,
                     Op::Split(first, second) if *steps > 0 && matches!(program.ops[first as usize], Op::One(_)) => {
@@ -983,7 +982,13 @@ impl Search {
                     _ => break,
                 };
             }
-            *steps = steps.saturating_sub((most - parts) / 4);
+            *steps -= ((most - parts) / 4) as isize;
+            if matched {
+                return Some(true);
+            }
+            if parts == 0 {
+                return None;
+            }
             if self.at != from && self.at == walk.top {
                 continue;
             }
@@ -995,7 +1000,7 @@ impl Search {
             }
             // To the op that takes the character here, or the end.
             loop {
-                if *steps == 0 {
+                if *steps <= 0 {
                     walk.midway = true;
                     return None;
                 }

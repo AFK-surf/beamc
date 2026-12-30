@@ -65,13 +65,19 @@ fn atom_name(t: Eterm) -> &'static str {
 }
 
 /// Steps for as long as the process has reductions: a step is a look at an op, a character or a few.
-fn steps_left(p: &Process) -> usize {
-    p.ctx.reds_left.clamp(1, beamc_core::abi::CONTEXT_REDS) as usize * ELEMS_PER_RED
+fn steps_left(p: &Process) -> isize {
+    p.ctx.reds_left.clamp(1, beamc_core::abi::CONTEXT_REDS) as isize * ELEMS_PER_RED as isize
 }
 
-/// Charges for the steps of [`steps_left`] that were taken.
-fn charge_steps(p: &mut Process, had: usize, left: usize) {
-    charge(p, 1 + ((had - left) / ELEMS_PER_RED) as i64);
+/// How many items `steps` allow to go through at `each` for a step.
+fn reach(steps: isize, each: usize) -> usize {
+    (steps.max(0) as usize).saturating_mul(each)
+}
+
+/// Charges for the steps that were taken of [`steps_left`]. What is begun is done, so there may be fewer
+/// than none left: the process owes them.
+fn charge_steps(p: &mut Process, had: isize, left: isize) {
+    charge(p, 1 + (had - left) as i64 / ELEMS_PER_RED as i64);
 }
 
 /// Bytes of a list's items.

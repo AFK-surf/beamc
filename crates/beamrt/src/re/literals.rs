@@ -96,11 +96,11 @@ struct Before {
 
 impl Making {
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
-    pub(super) fn go_on(&mut self, program: &Program, parsed: &Parsed, steps: &mut usize) -> Option<Lead> {
+    pub(super) fn go_on(&mut self, program: &Program, parsed: &Parsed, steps: &mut isize) -> Option<Lead> {
         let unicode = parsed.opts.unicode;
         let lead = &mut self.lead;
         loop {
-            if *steps == 0 {
+            if *steps <= 0 {
                 return None;
             }
             *steps -= 1;
@@ -111,7 +111,7 @@ impl Making {
                     let (longest, most) = KINDS[*kind];
                     let mut left = AT_MOST * most;
                     let found = Literals::of(program, unicode, longest, most, &mut left);
-                    *steps = steps.saturating_sub(AT_MOST * most - left);
+                    *steps -= (AT_MOST * most - left) as isize;
                     match found {
                         Some(found) if longest != LONG || found.len() <= 16 || found.iter().all(|own| own.1) => {
                             if found.iter().all(|own| !own.0.is_empty()) {
@@ -129,7 +129,7 @@ impl Making {
                 Phase::Within => {
                     let sure = lead.starts.as_ref().is_some_and(|own| !matches!(own, Starts::Bytes(_)) || lead.exact);
                     let text = if sure { None } else { within(parsed) };
-                    *steps = steps.saturating_sub(16);
+                    *steps -= 16;
                     match text {
                         None => Phase::First,
                         Some(text) => {
@@ -150,7 +150,7 @@ impl Making {
                             add_first(program, one, unicode, &mut own.so_far);
                         }
                     }
-                    *steps = steps.saturating_sub(8);
+                    *steps -= 8;
                     if upto < program.ops.len() {
                         *from = upto;
                         continue;
@@ -168,7 +168,7 @@ impl Making {
                 Phase::First => {
                     if lead.starts.is_none() && parsed.backtracks {
                         let (found, looked) = first(program, unicode);
-                        *steps = steps.saturating_sub(looked);
+                        *steps -= looked as isize;
                         lead.first = found;
                     }
                     return Some(core::mem::take(lead));
@@ -211,14 +211,14 @@ impl Lead {
 
     /// Goes on from `at` to where a match may begin. `Err` has where it is when the steps, which it
     /// counts down, are not enough.
-    pub(super) fn next_start(&self, bytes: &[u8], at: usize, steps: &mut usize) -> Result<Option<(usize, usize)>, usize> {
+    pub(super) fn next_start(&self, bytes: &[u8], at: usize, steps: &mut isize) -> Result<Option<(usize, usize)>, usize> {
         let starts = self.starts.as_ref().expect("asked for by one that knows");
         // A literal may begin before a place to stop at and end after it.
         in_parts(bytes, at, 2 * LONG, steps, |part| starts.find(bytes, part))
     }
 
     /// Whether what every match has is at `at` or after it, as [`Lead::next_start`]; where it is.
-    pub(super) fn next_within(&self, bytes: &[u8], at: usize, steps: &mut usize) -> Result<Option<usize>, usize> {
+    pub(super) fn next_within(&self, bytes: &[u8], at: usize, steps: &mut isize) -> Result<Option<usize>, usize> {
         let Some(within) = &self.within else {
             return Ok(Some(usize::MAX));
         };
@@ -233,16 +233,16 @@ fn in_parts(
     bytes: &[u8],
     mut at: usize,
     longest: usize,
-    steps: &mut usize,
+    steps: &mut isize,
     find: impl Fn(Span) -> Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, usize> {
     loop {
-        if *steps == 0 {
+        if *steps <= 0 {
             return Err(at);
         }
         let end = bytes.len().min(at + AT_ONCE + longest);
         let found = find(Span { start: at, end });
-        *steps = steps.saturating_sub(1 + (found.map_or(end, |own| own.0) - at) / 64);
+        *steps -= (1 + (found.map_or(end, |own| own.0) - at) / 64) as isize;
         // What begins further on may be cut off.
         if end == bytes.len() || found.is_some_and(|own| own.0 < at + AT_ONCE) {
             return Ok(found);

@@ -68,7 +68,7 @@ impl Compiling {
     }
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
-    pub(super) fn go_on(&mut self, steps: &mut usize) -> Option<Result<(Engine, Pattern), Error>> {
+    pub(super) fn go_on(&mut self, steps: &mut isize) -> Option<Result<(Engine, Pattern), Error>> {
         loop {
             match self {
                 Self::Parse(parser) => match parser.go_on(steps)? {
@@ -159,7 +159,7 @@ impl Engine {
     /// Goes on with `search` for `steps`, which it counts down; `None` when they are not enough.
     /// Whether there is a match, whose groups are in `groups` then, or the first only. `within` is
     /// from one search of a text to the next: after where what every match has in it was found last.
-    pub(super) fn go_on(&self, search: &mut Search, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut usize) -> Option<Result<bool, Limit>> {
+    pub(super) fn go_on(&self, search: &mut Search, text: Text, within: &mut usize, groups: &mut Groups, steps: &mut isize) -> Option<Result<bool, Limit>> {
         let program = &self.program;
         if !search.checked {
             if *within <= search.origin {
