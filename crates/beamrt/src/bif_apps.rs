@@ -5,7 +5,7 @@
 //! `dist.c`, `erlang.erl`, `erts_internal.erl`) including its `badarg` cases.
 
 use crate::atom;
-use crate::bif::{fold_options, option_flags, option_switches, BifResult, Exc, Fold};
+use crate::bif::{fold_options, option_flags, option_switches, BifResult, Exc, Fold, BIF_IS_7BIT};
 use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
@@ -499,12 +499,24 @@ pub fn bin_is_7bit(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !x[0].is_binary() {
         return Ok(Eterm::FALSE);
     }
-    let bytes = crate::binary::as_bytes(x[0]).map_or_else(
-        || std::borrow::Cow::Owned(crate::binary::to_bytes(x[0])),
-        std::borrow::Cow::Borrowed,
-    );
-    crate::bif::charge(p, (bytes.len() / 256) as i64);
-    Ok(Eterm::from_bool(bytes.is_ascii()))
+    const PART: usize = 1024;
+    let size = crate::binary::byte_size(x[0]) as usize;
+    let mut at = crate::bif::take_trap::<usize>(p, BIF_IS_7BIT).map_or(0, |at| *at);
+    loop {
+        let len = PART.min(size - at);
+        let ascii = match crate::binary::as_bytes(x[0]) {
+            Some(bytes) => bytes[at..at + len].is_ascii(),
+            None => crate::bulk::bytes_at(x[0], at, &mut [0; PART][..len]).is_ascii(),
+        };
+        crate::bif::charge(p, (len / 256) as i64);
+        at += len;
+        if !ascii || at == size {
+            return Ok(Eterm::from_bool(ascii));
+        }
+        if p.ctx.reds_left <= 0 {
+            return Err(crate::bif::set_trap(p, BIF_IS_7BIT, at));
+        }
+    }
 }
 
 // string's parsers consume a numeric prefix and return the exact Erlang tail,
@@ -2006,6 +2018,44 @@ mod tests {
             assert!(wrong.iter().all(|&unit| native_time_in(p, || unreachable!(), Some(unit)) == Err(Exc::badarg())));
         };
         assert_eq!(scheduler::spawn_and_wait(run, Default::default()).term, Eterm::NORMAL);
+    }
+
+    /// Every byte is looked at, in turns, wherever the binary begins.
+    #[test]
+    fn a_long_binary_is_looked_at_in_turns() {
+        let guard = scheduler::TestProcGuard::register(990_907);
+        let p = unsafe { guard.cell.proc_mut() };
+        for size in [0usize, 1, 255, 1023, 1024, 1025, 100_000] {
+            for wide in [None, Some(0), Some(size / 2), size.checked_sub(1)] {
+                if wide.is_some_and(|at| at >= size) {
+                    continue;
+                }
+                let mut bytes = vec![b'a'; size];
+                if let Some(at) = wide {
+                    bytes[at] = 0x80;
+                }
+                // The same, four bits further on.
+                let mut shifted = vec![0; size + 1];
+                for (i, byte) in bytes.iter().enumerate() {
+                    shifted[i] |= byte >> 4;
+                    shifted[i + 1] |= byte << 4;
+                }
+                let shifted = heap::make_binary(p, &shifted);
+                for binary in [heap::make_binary(p, &bytes), heap::make_sub_binary(p, shifted, 4, 8 * size as u64)] {
+                    let mut turns = 0;
+                    let answer = loop {
+                        turns += 1;
+                        p.ctx.reds_left = 1;
+                        match bin_is_7bit(p, &[binary]) {
+                            Err(e) if e.is_trap() => {}
+                            answer => break answer,
+                        }
+                    };
+                    assert_eq!(answer, Ok(Eterm::from_bool(wide.is_none())), "{size} {wide:?}");
+                    assert_eq!(turns, wide.map_or(size.max(1), |at| at + 1).div_ceil(1024), "{size} {wide:?}");
+                }
+            }
+        }
     }
 
     /// A long conversion takes turns, and comes to the same as at once.

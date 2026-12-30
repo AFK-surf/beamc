@@ -1213,6 +1213,7 @@ const BIF_RECORD_COPY: usize = 63;
 pub(crate) const BIF_BIGNUM_PARSE_BINARY: usize = 64;
 pub(crate) const BIF_LEADING_ZEROS: usize = 65;
 pub(crate) const BIF_INFO_ANSWER: usize = 70;
+pub(crate) const BIF_IS_7BIT: usize = 71;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1233,6 +1234,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_PATTERNS, BIF_ENCODE_OPTIONS, BIF_MONITOR_OPTIONS, BIF_SPAWN_OPTIONS, BIF_COLLECT_OPTIONS,
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
+    BIF_IS_7BIT,
 ];
 
 struct SuspendTrap {
@@ -1412,12 +1414,12 @@ pub(crate) fn read_then_act<S: Fold>(
 }
 
 /// See [`option_flags`]: how many options there were, and the place of the last of each name.
-struct Flags {
+struct Flags<const N: usize> {
     options: usize,
-    last: [usize; 5],
+    last: [usize; N],
 }
 
-impl Fold for Flags {
+impl<const N: usize> Fold for Flags<N> {
     const ID: usize = BIF_OPTION_FLAGS;
 }
 
@@ -1428,25 +1430,25 @@ pub(crate) fn option_flags<const N: usize>(p: &mut Process, options: Eterm, name
     if options.is_nil() {
         return Ok([0; N]);
     }
-    let flags = fold_options(p, options, Flags { options: 0, last: [0; 5] }, |flags, option, _| {
+    let flags = fold_options(p, options, Flags { options: 0, last: [0; N] }, |flags, option, _| {
         let i = names.iter().position(|&name| name == option).ok_or_else(Exc::badarg)?;
         flags.options += 1;
         flags.last[i] = flags.options;
         Ok(())
     })?;
-    Ok(core::array::from_fn(|i| flags.last[i]))
+    Ok(flags.last)
 }
 
-struct Switches([bool; 2]);
+struct Switches<const N: usize>([bool; N]);
 
-impl Fold for Switches {
+impl<const N: usize> Fold for Switches<N> {
     const ID: usize = BIF_OPTION_SWITCHES;
 }
 
 /// What the list `options` of `{Name, Bool}` says for each of `names`, given with what holds without
 /// it; the last one counts. `badarg` for any other option or an improper list.
 pub(crate) fn option_switches<const N: usize>(p: &mut Process, options: Eterm, names: [(Eterm, bool); N]) -> Result<[bool; N], Exc> {
-    let first = Switches(core::array::from_fn(|i| names.get(i).is_some_and(|&(_, holds)| holds)));
+    let first = Switches(names.map(|(_, holds)| holds));
     let set = fold_options(p, options, first, |set, option, _| {
         let &[key, value] = (if option.is_tuple() { option.tuple_elems() } else { &[] }) else {
             return Err(Exc::badarg());
@@ -1455,7 +1457,7 @@ pub(crate) fn option_switches<const N: usize>(p: &mut Process, options: Eterm, n
         set.0[i] = bool_arg(value)?;
         Ok(())
     })?;
-    Ok(core::array::from_fn(|i| set.0[i]))
+    Ok(set.0)
 }
 
 fn b_length(p: &mut Process, a: &[Eterm]) -> BifResult {
