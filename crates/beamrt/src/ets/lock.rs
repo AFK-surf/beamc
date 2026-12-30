@@ -26,11 +26,6 @@ struct Slot(AtomicUsize);
 /// Reader slots per distributed lock (threads share slots modulo this).
 const SLOTS: usize = 16;
 
-/// Bytes a lock takes besides itself.
-pub(super) fn reader_bytes(read_concurrency: bool) -> usize {
-    if read_concurrency { SLOTS * size_of::<Slot>() } else { 0 }
-}
-
 fn my_slot() -> usize {
     thread_local! {
         static SLOT: usize = {

@@ -491,11 +491,6 @@ impl RadixText {
         Self { neg: int.neg, mag: int.mag.clone(), radix: u64::from(radix), chunk, per, parts: Vec::new() }
     }
 
-    /// Bytes it holds besides itself.
-    pub(crate) fn held(&self) -> usize {
-        8 * (self.mag.capacity() + self.parts.capacity())
-    }
-
     /// Limbs the next [`RadixText::row`] goes through.
     pub(crate) fn limbs(&self) -> usize {
         self.mag.len()
@@ -1093,7 +1088,7 @@ impl IntRef {
 }
 
 #[derive(Default)]
-struct Scratch {
+pub(crate) struct Scratch {
     r: Vec<u64>,
     q: Vec<u64>,
     u: Vec<u64>,
@@ -1102,6 +1097,16 @@ struct Scratch {
 
 thread_local! {
     static SCRATCH: core::cell::RefCell<Scratch> = core::cell::RefCell::new(Scratch::default());
+}
+
+/// A scope borrows the worker slot, never its cached allocations.
+pub(crate) fn swap_scratch(mut scratch: Scratch) -> Scratch {
+    SCRATCH.with(|s| {
+        if let Ok(mut idle) = s.try_borrow_mut() {
+            std::mem::swap(&mut *idle, &mut scratch);
+        }
+    });
+    scratch
 }
 
 /// Scratch buffers above this many limbs (8 MiB) are freed after use.

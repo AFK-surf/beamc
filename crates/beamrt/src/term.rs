@@ -1514,11 +1514,6 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
         }
     }
 
-    /// Bytes it holds besides itself.
-    pub(crate) fn held(&self) -> usize {
-        self.spill.capacity() * size_of::<T>()
-    }
-
     #[inline]
     pub(crate) fn pop(&mut self) -> Option<T> {
         if let Some(last) = self.spill.pop() {

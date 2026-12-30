@@ -679,32 +679,20 @@ pub enum AliasMode {
 /// Saved trap state of a preemptible long-running BIF.
 pub struct Trap {
     pub bif: usize,
-    pub state: Box<dyn Suspended>,
+    pub state: Box<dyn std::any::Any + Send>,
 }
 
 impl Trap {
     pub(crate) fn saved<T: 'static>(&self) -> Option<&T> {
-        (&*self.state as &dyn std::any::Any).downcast_ref()
+        self.state.downcast_ref()
     }
 }
 
 /// What a BIF keeps between two slices. Its scope is charged for it.
 pub trait Suspended: std::any::Any + Send {
     /// Bytes the state holds besides itself and what is on the process's heap.
-    fn held(&self) -> usize;
+    fn held(&self) -> usize { 0 }
 }
-
-/// States that are all of what they keep.
-macro_rules! holds_nothing {
-    ($($state:ty),* $(,)?) => {
-        $(impl $crate::process::Suspended for $state {
-            fn held(&self) -> usize {
-                0
-            }
-        })*
-    };
-}
-pub(crate) use holds_nothing;
 
 /// Bytes of a list's items.
 pub(crate) fn vec_bytes<T>(list: &Vec<T>) -> usize {
@@ -877,8 +865,6 @@ pub struct Process {
     pub(crate) long_message_queue: Option<u64>,
     pub(crate) literal_borrower: bool,
     pub(crate) literal_sweep_requested: bool,
-    /// What of [`Process::lists_bytes`] the scope's account has been charged.
-    pub(crate) lists_charged: usize,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
@@ -926,12 +912,6 @@ pub struct Shared {
     /// `erlang:trace/3` flags and tracer.
     pub(crate) trace: crate::trace::procs::TraceState,
 }
-
-/// Stack bytes every process is charged for from the start ([`Process::bytes_outside_heap`]).
-#[cfg(not(target_arch = "wasm32"))]
-const STACK_CHARGED: usize = 8 << 10;
-#[cfg(target_arch = "wasm32")]
-const STACK_CHARGED: usize = 0;
 
 /// Heap-allocated process: `Process` at offset 0, shared state after it.
 #[repr(C)]
@@ -1111,7 +1091,6 @@ impl Process {
             long_message_queue: None,
             literal_borrower: false,
             literal_sweep_requested: false,
-            lists_charged: 0,
             #[cfg(not(target_os = "wasi"))]
             inet_cache: [(0, None), (0, None)],
         }
@@ -1248,23 +1227,17 @@ impl Process {
             + self.heap.frag_words
             + self.heap.overflow.used_words()
     }
-    /// [`Self::bytes_outside_heap`] of a new process.
-    pub(crate) const BYTES_AT_START: usize = size_of::<ProcCell>() + STACK_CHARGED;
+    /// Native stacks are slices of shared mappings. Charge the logical window
+    /// actually granted by the stack allocator, including growth and hibernation.
+    /// Wasm chunks and the process record go through FailStop.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn stack_window(&self) -> usize {
+        self.stack.as_ref().map_or(0, |stack| stack.hi.saturating_sub(self.ctx.stack_limit() as usize))
+    }
 
-    /// What the process is charged for besides its heap blocks (`crate::account`): its record
-    /// and its stack. The first [`STACK_CHARGED`] bytes of the stack are charged with the
-    /// record, so that only a stack that grows past them is a charge of its own. (Wasm stack
-    /// chunks are charged as they are allocated.)
-    pub(crate) fn bytes_outside_heap(&self) -> usize {
-        #[cfg(not(target_arch = "wasm32"))]
-        let stack = self
-            .stack
-            .as_ref()
-            .map_or(0, |stack| stack.hi.saturating_sub(self.ctx.stack_limit() as usize))
-            .max(STACK_CHARGED);
-        #[cfg(target_arch = "wasm32")]
-        let stack = STACK_CHARGED;
-        size_of::<ProcCell>() + stack
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn stack_window(&self) -> usize {
+        0
     }
 
     /// Storage owned by this process. Shared off-heap payloads are accounted separately.
@@ -1275,37 +1248,13 @@ impl Process {
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
         #[cfg(not(target_arch = "wasm32"))]
-        let stack_bytes = self.stack.as_ref().map_or(0, |stack| {
-            stack.hi.saturating_sub(self.ctx.stack_limit() as usize)
-        });
+        let stack_bytes = self.stack_window();
         #[cfg(target_arch = "wasm32")]
         let stack_bytes = self.stack.as_ref().map_or(0, Stack::allocated_bytes)
             + self.wasm_x_extra.as_ref().map_or(0, |regs| size_of_val(regs.as_ref()));
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
             + self.mbox.allocated_bytes()
             + self.dict.allocated_bytes()
-    }
-
-    /// Bytes of the process's lists: what it is charged for besides
-    /// [`Self::bytes_outside_heap`] in a scope with a limit, after each of its turns.
-    pub(crate) fn lists_bytes(&self) -> usize {
-        let history = self.call_history.as_ref().map_or(0, |history| history.calls.capacity() * 40);
-        vec_bytes(&self.links)
-            + vec_bytes(&self.suspensions)
-            + vec_bytes(&self.suspended_by)
-            + vec_bytes(&self.system_tasks)
-            + vec_bytes(&self.monitors.entries)
-            + self.monitors.out_index.as_ref().map_or(0, |index| index.capacity() * 24)
-            + vec_bytes(&self.late_downs)
-            + vec_bytes(&self.roots)
-            + vec_bytes(&self.aliases)
-            + vec_bytes(&self.monitor_aliases)
-            + vec_bytes(&self.raw_trace)
-            + vec_bytes(&self.ports)
-            + self.dict.allocated_bytes()
-            + self.mbox.index_bytes()
-            + history
-            + self.trap.as_ref().map_or(0, |trap| size_of_val(&*trap.state) + trap.state.held())
     }
 
     /// Attaches a received message fragment to the heap.
@@ -1798,13 +1747,11 @@ mod frag_gc_limit_tests {
 mod trap_tests {
     use super::*;
 
-    holds_nothing!(u32);
-
     fn process() -> Process {
         Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024))
     }
 
-    fn trap(bif: usize, state: impl Suspended) -> Trap {
+    fn trap(bif: usize, state: impl std::any::Any + Send) -> Trap {
         Trap {
             bif,
             state: Box::new(state),

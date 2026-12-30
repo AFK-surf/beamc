@@ -4,7 +4,7 @@
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
 use crate::mailbox::Signal;
-use crate::process::{holds_nothing, Priority, Process, Y_WAIT};
+use crate::process::{Priority, Process, Y_WAIT};
 use crate::scheduler;
 use crate::scope::{current, pass_wide, refuse_foreign};
 use crate::term::Eterm;
@@ -847,9 +847,6 @@ impl InfoKeys {
 }
 
 type Response = Arc<Mutex<Option<Result<OwnedTerm, Exc>>>>;
-
-// The answer is a term, counted as its block.
-holds_nothing!(Response);
 
 pub(crate) struct Completion {
     id: u64,

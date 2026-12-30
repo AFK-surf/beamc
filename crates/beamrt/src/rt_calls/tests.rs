@@ -1097,6 +1097,8 @@ const OWN_USE: Static = Inside("the memory of one builtin or NIF API function, w
 /// Every `static` of the native runtime, by file. Wasm-only files are left out.
 const STATICS: &[(&str, &str, Static)] = &[
     ("account.rs", "ROOT", MEMORY),
+    ("account/allocations.rs", "ACTIVE", CACHE),
+    ("fatal.rs", "LIMIT SCOPES", MEMORY),
     ("account.rs", "LINE RUNNING", CACHE),
     ("alloc_info.rs", "MAXIMA MSEG_CARRIERS MSEG_POOL_HITS MSEG_REQUESTS SYS_CARRIERS", MEMORY),
     ("asm_ctx.rs", "POOLS REFUSE_STACKS SLAB_RELEASES", MEMORY),

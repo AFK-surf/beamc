@@ -600,7 +600,7 @@ impl BlockPool {
             }
         }
         self.words += block.words;
-        self.blocks.push(block);
+        crate::account::allocations::cache_push(&mut self.blocks, block);
     }
 }
 
@@ -651,7 +651,7 @@ impl SmallBlockPool {
             SMALL_DEPOT.put_class(v, v_words, self.buckets[v].drain(..n));
         }
         self.words += words;
-        self.buckets[cls].push(block);
+        crate::account::allocations::cache_push(&mut self.buckets[cls], block);
     }
 }
 
@@ -764,7 +764,7 @@ impl SmallDepot {
             for block in blocks {
                 debug_assert_eq!(block.words, words);
                 if cur_words + words <= SMALL_DEPOT_CLASS_MAX_WORDS {
-                    parked.push(block);
+                    crate::account::allocations::cache_push(&mut parked, block);
                     cur_words += words;
                 } else {
                     overflow.push(block);
@@ -796,7 +796,7 @@ impl SmallDepot {
         let extra = parked.len().min(room_blocks).min(room_words);
         let start = parked.len() - extra;
         pool.words += extra * words;
-        pool.buckets[cls].extend(parked.drain(start..));
+        crate::account::allocations::shared(|| pool.buckets[cls].extend(parked.drain(start..)));
         class
             .words
             .fetch_sub((extra + 1) * words, Ordering::Relaxed);
@@ -861,7 +861,7 @@ fn cache_shared_block(block: BlockAllocation) {
         *slot = shared.pop_oldest();
     }
     shared.words += block.words;
-    shared.blocks.push_back((Instant::now(), block));
+    crate::account::allocations::shared(|| shared.blocks.push_back((Instant::now(), block)));
     SHARED_BLOCKS_COUNT.store(shared.blocks.len(), Ordering::Release);
 }
 
@@ -4494,8 +4494,8 @@ mod tests {
         let before = p.heap.binary_words();
         let resource = RESOURCE.make_owning(&mut p, 7, OWNED).unwrap();
         let words = unsafe { offheap_binary_words(resource.boxed_ptr()) };
-        // The payload with what the scope is charged by, and what it owns.
-        assert_eq!(words, (8 + size_of::<crate::account::Held>() + OWNED) / 8);
+        // The payload and the bytes it owns count toward the binary GC threshold.
+        assert_eq!(words, (8 + OWNED) / 8);
         assert_eq!(p.heap.binary_words(), before + words);
         // The charge exceeds the default binary heap, so the dropped term is collected.
         assert!(p.heap.binary_gc_due());

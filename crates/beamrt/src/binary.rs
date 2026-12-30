@@ -74,7 +74,7 @@ impl Drop for InlineSlabPool {
             let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
             for ptr in list.drain(..) {
                 if depot.len() < INLINE_POOL_DEPOT_MAX {
-                    depot.push(SlabPtr(ptr));
+                    crate::account::allocations::cache_push(&mut depot, SlabPtr(ptr));
                 } else {
                     unsafe { std::alloc::dealloc(ptr, layout) };
                 }
@@ -103,7 +103,7 @@ fn alloc_inline_slab(class: usize) -> *mut u8 {
             }
             let split = depot.len() - take;
             for raw in depot.drain(split..) {
-                list.push(raw.0);
+                crate::account::allocations::cache_push(list, raw.0);
             }
             list.pop()
         })
@@ -122,7 +122,7 @@ fn free_inline_slab(class: usize, ptr: *mut u8) {
             let mut pool = cell.borrow_mut();
             let list = &mut pool.0[class];
             if list.len() < INLINE_POOL_TLS_MAX {
-                list.push(ptr);
+                crate::account::allocations::cache_push(list, ptr);
                 return;
             }
             let layout = inline_slab_layout(class);
@@ -131,19 +131,19 @@ fn free_inline_slab(class: usize, ptr: *mut u8) {
             let split = list.len() - flush;
             for p in list.drain(split..) {
                 if depot.len() < INLINE_POOL_DEPOT_MAX {
-                    depot.push(SlabPtr(p));
+                    crate::account::allocations::cache_push(&mut depot, SlabPtr(p));
                 } else {
                     unsafe { std::alloc::dealloc(p, layout) };
                 }
             }
-            list.push(ptr);
+            crate::account::allocations::cache_push(list, ptr);
         })
         .is_ok();
     if !pushed {
         let layout = inline_slab_layout(class);
         let mut depot = INLINE_DEPOT[class].lock().unwrap_or_else(|e| e.into_inner());
         if depot.len() < INLINE_POOL_DEPOT_MAX {
-            depot.push(SlabPtr(ptr));
+            crate::account::allocations::cache_push(&mut depot, SlabPtr(ptr));
         } else {
             unsafe { std::alloc::dealloc(ptr, layout) };
         }
@@ -304,7 +304,6 @@ impl RcBinary {
             scope::pass_bytes(v.len());
         }
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(size_of::<RcBinary>() + v.capacity());
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
@@ -314,7 +313,9 @@ impl RcBinary {
             used: BinaryUsage::new(v.len()),
             owner: BlobOwner::Vec,
         });
-        Box::into_raw(rc)
+        let rc = Box::into_raw(rc);
+        crate::account::binary_new(size_of::<RcBinary>() + v.capacity(), [rc.cast(), v.as_mut_ptr()]);
+        rc
     }
 
     /// An empty carrier-backed binary with refcount 1 and room for `capacity` bytes (at least
@@ -347,8 +348,7 @@ impl RcBinary {
         let run = crate::sys::memory::binary_carriers()
             .alloc(crate::sys::memory::carrier_shard(), capacity)?;
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(size_of::<RcBinary>() + run.bytes);
-        Some(Box::into_raw(Box::new(RcBinary {
+        let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(len),
             cap: abi_slot::pack(run.bytes),
@@ -358,7 +358,9 @@ impl RcBinary {
                 shard: run.shard,
                 slot: run.slot,
             },
-        })))
+        }));
+        crate::account::binary_new(size_of::<RcBinary>() + run.bytes, [rc.cast()]);
+        Some(rc)
     }
 
     /// A binary with refcount 1 over bytes that live as long as the program (a file in the
@@ -366,15 +368,16 @@ impl RcBinary {
     /// Nothing writes through `data`: in-place growth is for `Vec` and `Malloc` owners.
     pub fn from_static(bytes: &'static [u8]) -> *mut RcBinary {
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(size_of::<RcBinary>());
-        Box::into_raw(Box::new(RcBinary {
+        let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(bytes.len()),
             cap: abi_slot::pack(bytes.len()),
             data: abi_slot::pack(bytes.as_ptr().cast_mut()),
             used: BinaryUsage::new(bytes.len()),
             owner: BlobOwner::Static,
-        }))
+        }));
+        crate::account::binary_new(size_of::<RcBinary>(), [rc.cast()]);
+        rc
     }
 
     /// Allocates a `malloc`-backed binary with refcount 1 and `size` uninitialized bytes
@@ -391,15 +394,16 @@ impl RcBinary {
             return None;
         }
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(size_of::<RcBinary>() + cap);
-        Some(Box::into_raw(Box::new(RcBinary {
+        let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(size),
             cap: abi_slot::pack(cap),
             data: abi_slot::pack(data),
             used: BinaryUsage::new(size),
             owner: BlobOwner::Malloc,
-        })))
+        }));
+        crate::account::binary_new(size_of::<RcBinary>() + cap, [rc.cast()]);
+        Some(rc)
     }
 
     /// Allocates a single-allocation inline binary (`[RcBinary | payload]`) with `len`
@@ -442,7 +446,7 @@ impl RcBinary {
                 (raw, len, Self::destroy_inline)
             };
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(header_size + cap);
+        crate::account::binary_new(header_size + cap, [raw]);
         let rc = raw.cast::<RcBinary>();
         // SAFETY: `raw` is aligned to `align_of::<RcBinary>()` and valid for `header_size + cap` bytes.
         unsafe {
@@ -504,15 +508,16 @@ impl RcBinary {
     ) -> *mut RcBinary {
         crate::nif::resource::keep(res);
         LIVE_RC_BINARIES.add(1);
-        crate::account::binary_new(size_of::<RcBinary>());
-        Box::into_raw(Box::new(RcBinary {
+        let rc = Box::into_raw(Box::new(RcBinary {
             hdr: OffHeapHeader::new(Self::destroy),
             len: abi_slot::pack(size),
             cap: abi_slot::pack(size),
             data: abi_slot::pack(data as *mut u8),
             used: BinaryUsage::new(size),
             owner: BlobOwner::Resource(res),
-        }))
+        }));
+        crate::account::binary_new(size_of::<RcBinary>(), [rc.cast()]);
+        rc
     }
 
     /// Grows/shrinks an unshared `malloc`'d binary in place (`enif_realloc_binary`). It can move or

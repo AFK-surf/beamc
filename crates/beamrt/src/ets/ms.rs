@@ -8,7 +8,6 @@
 //! validation, pattern matching, and expression evaluation) use explicit work
 //! stacks with zero OS-stack recursion and a per-object step budget.
 
-use crate::account::Held;
 use crate::map::Entries;
 use crate::nif::atom;
 use crate::scope;
@@ -48,8 +47,6 @@ impl Clause {
 #[derive(Debug)]
 pub struct MatchSpec {
     clauses: Vec<Clause>,
-    /// The clauses without their terms, and the keys a scan takes from them.
-    _held: Held,
     mode: MatchSpecMode,
     /// See [`MatchSpec::weight`].
     weight: usize,
@@ -367,8 +364,7 @@ impl MatchSpec {
         }
         let items = heap::list_to_vec(ms)
             .ok_or_else(|| BadMatchSpec("Match specification is not a proper list.".into()))?;
-        let mut held = Held::new(0);
-        if !held.grow(|| items.len() * (size_of::<Clause>() + size_of::<OwnedTerm>())) {
+        if !crate::scope::has_room(items.len() * (size_of::<Clause>() + size_of::<OwnedTerm>())) {
             return Err(too_large());
         }
         let mut clauses = Vec::with_capacity(items.len());
@@ -407,7 +403,7 @@ impl MatchSpec {
                 validate_expr(b, &bound, true, mode)?;
             }
             let vars = head_vars.capacity();
-            if !held.grow(|| (guards.len() + body.len()) * size_of::<OwnedTerm>() + vars * size_of::<usize>()) {
+            if !crate::scope::has_room((guards.len() + body.len()) * size_of::<OwnedTerm>() + vars * size_of::<usize>()) {
                 return Err(too_large());
             }
             clauses.push(Clause {
@@ -423,7 +419,7 @@ impl MatchSpec {
             .map(OwnedTerm::used_words)
             .sum();
         let weight = 1 + (clauses.len() + words) / scope::WIDE;
-        Ok(MatchSpec { clauses, _held: held, mode, weight })
+        Ok(MatchSpec { clauses, mode, weight })
     }
 
     /// How many times as long as an ordinary specification this one may take to run.

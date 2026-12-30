@@ -39,23 +39,13 @@ pub struct Runner {
     entry: Option<ProcRef>,
     /// The runner's monitor on the scope's owner.
     owner: u64,
-    /// What of [`Scope::footprint`] the account has been charged.
-    footprint: usize,
     ending: Option<Ending>,
     /// The processes of other scopes that processes of this one monitor.
     watched: FastIdMap<u64, Watched>,
-    /// Bytes the scope is to be charged for that.
-    watched_bytes: usize,
     /// What the scope's processes found by name: what they may call is not what others may.
     #[cfg(not(target_arch = "wasm32"))]
     mfa_cache: Box<crate::exports::fast_mfa::Cache>,
 }
-
-/// Bytes of a runner's own state.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) const STATE_BYTES: usize = size_of::<Runner>() + size_of::<crate::exports::fast_mfa::Cache>();
-#[cfg(target_arch = "wasm32")]
-pub(super) const STATE_BYTES: usize = size_of::<Runner>();
 
 /// A process of another scope, which the runner monitors for those of its own.
 struct Watched {
@@ -64,11 +54,6 @@ struct Watched {
     /// The monitors it stands for, with their processes and whether their `'DOWN'` has priority.
     monitors: FastIdMap<u64, (Eterm, bool)>,
 }
-
-/// Bytes a scope is charged for a [`Watched`], which includes the runner's monitor and the watched
-/// process's part of it, and for each monitor it stands for.
-const WATCHED_BYTES: usize = 256;
-const MONITOR_BYTES: usize = 48;
 
 /// A scope that ends: its processes are marked dead a shard at a time, and then end the way any
 /// process does, except that none of their own code runs and none of them finds another alive.
@@ -98,10 +83,14 @@ pub(crate) struct Started {
 /// Its first process begins at `entry`, code of one argument, with a copy of `input`.
 pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opts: SpawnOpts, input: Eterm) -> Result<Started, Exc> {
     let input = Packed::new(input, None).map_err(|_| Exc::badarg())?;
+    #[cfg(not(target_arch = "wasm32"))]
     let stack = asm_ctx::try_alloc_stack(opts.stack_reserve).ok_or_else(Exc::system_limit)?;
     let scope = Scope::limited(runs, limit);
     let entry = {
         let _in = enter(ScopeRef::new(&scope));
+        // Unlike the native reservation, the first wasm chunk is a global allocation.
+        #[cfg(target_arch = "wasm32")]
+        let stack = asm_ctx::alloc_stack(opts.stack_reserve);
         let input = match input.unpack() {
             Ok(input) => input,
             Err(_) => {
@@ -140,18 +129,18 @@ pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opt
     scope.island().runner.store(cell.sh.id, Ordering::Release);
     #[cfg(test)]
     let hold = scope.clone();
+    let _in = enter(ScopeRef::new(&scope));
     p.entry = Entry::Scope(Some(Box::new(Runner {
         turn,
         scope,
         entry: Some(entry),
         owner: watch,
-        footprint: 0,
         ending: None,
         watched: FastIdMap::default(),
-        watched_bytes: 0,
         #[cfg(not(target_arch = "wasm32"))]
         mfa_cache: Box::new(crate::exports::fast_mfa::Cache::new()),
     })));
+    drop(_in);
     let runner = cell.pid();
     scheduler::enqueue(cell);
     Ok(Started { runner, monitor: monitor.expect("the runner is monitored"), entry: started_entry, #[cfg(test)] scope: hold })
@@ -247,7 +236,6 @@ impl Runner {
                     p.ctx.reds_left = 0;
                     return Some(Y_YIELD);
                 }
-                account::other(-(self.footprint as i64));
                 scope.dissolve();
                 return None;
             }
@@ -279,7 +267,6 @@ impl Runner {
             let noproc = crate::atom!("noproc");
             let reason = if reason == noproc { noproc } else { border::exited() };
             let monitors = self.watched.remove(&id).expect("just found").monitors;
-            self.watched_bytes -= WATCHED_BYTES + monitors.len() * MONITOR_BYTES;
             for (ref_id, (watcher, priority)) in monitors {
                 scheduler::send_monitor_down(watcher, ref_id, reason, priority);
             }
@@ -292,75 +279,60 @@ impl Runner {
         if requests.is_empty() || self.ending.is_some() {
             return;
         }
-        // The runner's monitors are those of a process of the root scope.
-        let _in = enter(p.scope);
         for request in requests {
             match request {
                 Request::Watch { target, ref_id, watcher, priority } => {
                     let watched = self.watched.entry(target).or_insert_with(|| {
                         let ref_id = scheduler::new_ref_id();
+                        let _in = enter(p.scope);
                         scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), false);
-                        self.watched_bytes += WATCHED_BYTES;
                         Watched { ref_id, monitors: FastIdMap::default() }
                     });
                     watched.monitors.insert(ref_id, (watcher, priority));
-                    self.watched_bytes += MONITOR_BYTES;
                 }
                 Request::Unwatch { target, ref_id } => {
                     let Some(watched) = self.watched.get_mut(&target) else {
                         continue;
                     };
-                    if watched.monitors.remove(&ref_id).is_some() {
-                        self.watched_bytes -= MONITOR_BYTES;
-                    }
+                    watched.monitors.remove(&ref_id);
                     if watched.monitors.is_empty() {
-                        scheduler::demonitor_id(p, watched.ref_id);
+                        {
+                            let _in = enter(p.scope);
+                            scheduler::demonitor_id(p, watched.ref_id);
+                        }
                         self.watched.remove(&target);
-                        self.watched_bytes -= WATCHED_BYTES;
                     }
                 }
             }
         }
+        let _in = enter(p.scope);
         scheduler::send_late_downs(p);
     }
 
-    /// Gives `pr` a turn and settles what it holds; the reductions both took. `worked` is what the
+    /// Gives `pr` a turn and returns the reductions it took. `worked` is what the
     /// thread's processor time was when the runner got its own turn.
     fn turn(&mut self, p: &mut Process, pr: ProcRef, worked: u64) -> i64 {
         let sched = current_scheduler(p);
         let begun = Instant::now();
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let before = thread_cpu_ns();
-        account::preempt_at_limit(pr.ctx());
-        let used = sched.turn(
+        let used = account::preempt_at_limit(pr.ctx(), || sched.turn(
             pr.clone(),
             QUANTUM,
             #[cfg(not(target_arch = "wasm32"))]
             &raw mut *self.mfa_cache,
-        );
-        account::preempt_at_limit(std::ptr::null_mut());
+        ));
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.scope.island().longest_turn.fetch_max(thread_cpu_ns() - before, Ordering::Relaxed);
-        if pr.sh.state.load(Ordering::Relaxed) != ST_EXITED {
-            // SAFETY: the process is at rest, and only this thread runs those of the scope.
-            let q = unsafe { pr.proc_mut() };
-            let lists = q.lists_bytes();
-            account::other(lists as i64 - q.lists_charged as i64);
-            q.lists_charged = lists;
-        }
         self.take_requests(p);
-        let footprint = self.scope.footprint() + self.watched_bytes;
-        account::other(footprint as i64 - self.footprint as i64);
-        self.footprint = footprint;
-        // Adding up the tables is work, too. Reductions say little of what builtins did: the scope
-        // is not to take more of a core's time than any process may.
+        // Bound CPU time even when builtins charge few reductions.
         let mut took = begun.elapsed().as_nanos() as u64 / NS_PER_RED;
         if took > QUANTUM as u64 {
             // Some of that the thread may have waited for a core itself, where many want one. The
             // earlier turns of `worked` are less than one of the runner's together.
             took = took.min((thread_cpu_ns() - worked) / NS_PER_RED);
         }
-        used.max(took) as i64 + (self.scope.table_count() / 16) as i64
+        used.max(took) as i64
     }
 
     /// The scope's outcome, once there is one.

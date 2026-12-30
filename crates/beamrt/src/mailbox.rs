@@ -17,7 +17,7 @@
 use crate::binary::OwnedRcBinary;
 use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::term::Eterm;
-use std::alloc::{alloc, dealloc, Layout};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{RefCell, UnsafeCell};
 use std::num::NonZeroU64;
 use std::ptr;
@@ -240,7 +240,7 @@ impl NodeDepot {
             let mut added = 0;
             for p in batch {
                 if added < room {
-                    parked.push(RawNodePtr(p));
+                    crate::account::allocations::cache_push(&mut parked, RawNodePtr(p));
                     added += 1;
                 } else {
                     overflow.push(p);
@@ -253,7 +253,7 @@ impl NodeDepot {
             for p in overflow {
                 // SAFETY: each pointer was allocated with `Layout::new::<Node>()`
                 // and its `Node` value has already been moved out.
-                unsafe { dealloc(p.cast(), layout) };
+                unsafe { System.dealloc(p.cast(), layout) };
             }
         }
     }
@@ -268,7 +268,7 @@ impl NodeDepot {
         let room = (NODE_POOL_MAX / 2).saturating_sub(local.len());
         let extra = parked.len().min(room);
         let start = parked.len() - extra;
-        local.extend(parked.drain(start..).map(|r| r.0));
+        crate::account::allocations::shared(|| local.extend(parked.drain(start..).map(|r| r.0)));
         self.len.store(parked.len(), Ordering::Relaxed);
         pool.taken += 1 + extra as isize;
         Some(first)
@@ -289,7 +289,7 @@ impl NodePool {
         if self.nodes.len() >= NODE_POOL_MAX {
             self.give_half();
         }
-        self.nodes.push(node);
+        crate::account::allocations::cache_push(&mut self.nodes, node);
     }
 
     #[cold]
@@ -319,7 +319,7 @@ impl Drop for NodePool {
         for p in self.nodes.drain(..) {
             // SAFETY: each cached pointer was allocated with `Layout::new::<Node>()`
             // and its `Node` value has already been moved out.
-            unsafe { dealloc(p.cast(), layout) };
+            unsafe { System.dealloc(p.cast(), layout) };
         }
     }
 }
@@ -339,8 +339,10 @@ fn alloc_signal_node(sig: Signal) -> *mut Node {
         .flatten()
         .unwrap_or_else(|| {
             let layout = Layout::new::<Node>();
+            // The pool owns the nodes across threads and scopes. Like heap
+            // blocks, they count on checkout (signal_bytes_queued).
             // SAFETY: `Node` is non-zero-sized.
-            let raw = unsafe { alloc(layout) } as *mut Node;
+            let raw = unsafe { System.alloc(layout) } as *mut Node;
             if raw.is_null() {
                 crate::fatal::out_of_memory(layout.size());
             }
@@ -367,7 +369,7 @@ fn recycle_signal_node(p: *mut Node) {
         .unwrap_or(false);
     if !kept {
         // SAFETY: `p` was allocated with `Layout::new::<Node>()` and its payload was moved out.
-        unsafe { dealloc(p.cast(), Layout::new::<Node>()) };
+        unsafe { System.dealloc(p.cast(), Layout::new::<Node>()) };
     }
 }
 
@@ -412,7 +414,7 @@ impl EmptyNodes {
             // SAFETY: as above; every node was allocated with this layout.
             unsafe {
                 let next = (*node).next;
-                dealloc(node.cast(), Layout::new::<Node>());
+                System.dealloc(node.cast(), Layout::new::<Node>());
                 node = next;
             }
         }
@@ -1613,7 +1615,7 @@ mod tests {
             let t1 = s.spawn(|| {
                 let batch: Vec<*mut Node> = (0..total)
                     .map(|_| unsafe {
-                        let p = alloc(layout) as *mut Node;
+                        let p = System.alloc(layout) as *mut Node;
                         assert!(!p.is_null());
                         p
                     })
@@ -1641,11 +1643,11 @@ mod tests {
                     assert!(pool.nodes.len() <= NODE_POOL_MAX / 2);
                     assert!(sent_addrs.contains(&(first as usize)));
                     assert!(seen.insert(first as usize));
-                    unsafe { dealloc(first.cast(), layout) };
+                    unsafe { System.dealloc(first.cast(), layout) };
                     for p in pool.nodes.drain(..) {
                         assert!(sent_addrs.contains(&(p as usize)));
                         assert!(seen.insert(p as usize));
-                        unsafe { dealloc(p.cast(), layout) };
+                        unsafe { System.dealloc(p.cast(), layout) };
                     }
                 }
                 assert!(batches > 1);

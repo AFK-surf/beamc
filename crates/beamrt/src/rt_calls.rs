@@ -99,7 +99,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
         roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.
-        reductions: _, context_switches: _, call_history: _, lists_charged: _,
+        reductions: _, context_switches: _, call_history: _,
         id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
         async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
         monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,

@@ -5,7 +5,6 @@
 //! overflow the OS stack. All boxed term inspection uses the canonical runtime views
 //! (`crate::term::boxed_view`, `crate::map`, `crate::binary`, `crate::record`, `crate::program`).
 
-use crate::process::{vec_bytes, Suspended};
 use super::zlib;
 use crate::binary;
 use crate::map;
@@ -185,21 +184,6 @@ enum EncodeStage {
     Local(LocalHash),
     Compress(zlib::Deflater),
     Done,
-}
-
-/// About what (de)compressing takes besides the data (zlib's `zconf.h`).
-const DEFLATE_BYTES: usize = 256 << 10;
-const INFLATE_BYTES: usize = 48 << 10;
-
-impl Suspended for EncodeJob {
-    fn held(&self) -> usize {
-        let maps = self.cursor.maps.iter().map(|map| size_of::<MapEncode>() + map.sorted.len() * 2 * size_of::<(term::ExactKey, Eterm)>());
-        let stage = match &self.stage {
-            EncodeStage::Compress(deflater) => DEFLATE_BYTES + deflater.held(),
-            EncodeStage::Terms | EncodeStage::Join | EncodeStage::Local(_) | EncodeStage::Done => 0,
-        };
-        self.cursor.stack.held() + maps.sum::<usize>() + self.out.held() + self.body.capacity() + stage
-    }
 }
 
 impl EncodeJob {
@@ -922,24 +906,6 @@ pub(crate) struct DecodeState {
     leaf: Option<DecodeLeaf>,
 }
 
-impl DecodeState {
-    fn held(&self) -> usize {
-        let frames = self.frames.iter().map(|frame| match frame {
-            DecodeFrame::Tuple { .. } | DecodeFrame::List { .. } => 0,
-            DecodeFrame::Map { map, .. } => size_of::<map::MapBuilder>() + map.held(),
-            DecodeFrame::Record { fields, values, .. } => vec_bytes(fields) + vec_bytes(values),
-            DecodeFrame::Fun { items, .. } => vec_bytes(items),
-        });
-        let leaf = match &self.leaf {
-            None | Some(DecodeLeaf::String { .. }) => 0,
-            Some(DecodeLeaf::Bytes { bytes, .. }) => bytes.capacity(),
-            Some(DecodeLeaf::Big { limbs, .. }) => vec_bytes(limbs),
-            Some(DecodeLeaf::Map(map)) => size_of::<map::MapBuilder>() + map.held(),
-        };
-        vec_bytes(&self.frames) + frames.sum::<usize>() + leaf
-    }
-}
-
 /// Decoding context. Erases the backing allocator behind `&mut dyn TermAlloc` so `Decoder`
 /// and its term constructors are monomorphized only once across `HeapArena` and `Process`.
 pub struct Decoder<'a, 'h> {
@@ -1578,15 +1544,6 @@ pub(crate) struct DecodeJob {
 }
 
 impl DecodeJob {
-    /// Bytes it holds besides itself and what is on a heap.
-    pub(crate) fn held(&self) -> usize {
-        let stage = match &self.stage {
-            DecodeStage::Compressed(inflater, _) => INFLATE_BYTES + inflater.held(),
-            DecodeStage::Header | DecodeStage::Term | DecodeStage::Local(..) => 0,
-        };
-        stage + self.data.as_ref().map_or(0, Vec::capacity) + self.state.held()
-    }
-
     pub(crate) fn new(safe: bool) -> Self {
         Self {
             stage: DecodeStage::Header,

@@ -1281,13 +1281,6 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
-    /// Bytes it holds besides itself and what is on a heap.
-    pub(crate) fn held(&self) -> usize {
-        // A tree's node has room for eleven.
-        self.sorted.len() * 2 * size_of::<((u64, term::ExactKey), (Eterm, Eterm))>()
-            + self.branches.iter().map(|branch| size_of::<BuildBranch>() + branch.children.capacity() * size_of::<Eterm>()).sum::<usize>()
-    }
-
     /// Adds `key => value`, replacing an exactly equal key's value; `false` when it did.
     pub(crate) fn insert(&mut self, key: Eterm, value: Eterm) -> bool {
         debug_assert!(self.size.is_none());

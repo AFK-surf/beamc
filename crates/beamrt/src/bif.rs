@@ -14,7 +14,7 @@ use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process::Proc;
-use crate::process::{holds_nothing, vec_bytes, Process, Suspended, Trap};
+use crate::process::{Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
@@ -970,16 +970,11 @@ fn b_suspend_process1(p: &mut Process, a: &[Eterm]) -> BifResult {
     Err(trap)
 }
 
-holds_nothing!(
-    Eterm, TupleListState, ListTupleState, MakeTupleState, LenState, SuspendTrap, RevState, AppendState,
-    BinaryListState, MapListState,
-);
-
 pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     p.take_trap_state(id)
 }
 
-pub(crate) fn set_trap<T: Suspended>(p: &mut Process, id: usize, st: T) -> Exc {
+pub(crate) fn set_trap<T: std::any::Any + Send>(p: &mut Process, id: usize, st: T) -> Exc {
     p.put_trap(Trap {
         bif: id,
         state: Box::new(st),
@@ -1189,13 +1184,6 @@ struct SubtractState {
     right: Eterm,
     counts: std::collections::BTreeMap<term::ExactKey, usize>,
     list: heap::ListBuilder,
-}
-
-impl Suspended for SubtractState {
-    fn held(&self) -> usize {
-        // A tree's node has room for eleven.
-        self.counts.len() * 2 * size_of::<(term::ExactKey, usize)>()
-    }
 }
 
 fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1702,13 +1690,6 @@ struct IoState {
     binary_offset: usize,
     presize: Presize,
     sizing: crate::bulk::OutputSizing,
-}
-
-impl Suspended for IoState {
-    fn held(&self) -> usize {
-        let measuring = if let Presize::Measuring(size) = &self.presize { size_of_val(&**size) + size.held() } else { 0 };
-        vec_bytes(&self.out.spill) + vec_bytes(&self.stack.spill) + measuring
-    }
 }
 
 /// Output bytes after which, with [`crate::bulk::OutputSizing::MeasureFirst`], the rest of
@@ -2462,13 +2443,6 @@ impl MapInput {
 struct MapBuildState {
     source: MapInput,
     builder: map::MapBuilder,
-}
-
-impl Suspended for MapBuildState {
-    fn held(&self) -> usize {
-        let source = if let MapInput::Merge(cursors) = &self.source { size_of_val(&**cursors) } else { 0 };
-        source + self.builder.held()
-    }
 }
 
 /// The map of the keys in the list `keys`, all with `value`.

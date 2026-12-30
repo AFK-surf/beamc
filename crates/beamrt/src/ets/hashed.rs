@@ -14,7 +14,6 @@
 //! they outnumber the live ones; after that `next/2` on a key that is gone is `badarg`, as
 //! in ERTS for an unfixed table.
 
-use crate::account::Held;
 use crate::nif::heap::{self, OwnedTerm, Term};
 use crate::scope;
 
@@ -91,16 +90,12 @@ impl Objs {
         }
     }
 
-    /// Gives back most of the places of objects that are gone, once few are left: what is charged
-    /// for an object ([`Self::PER_OBJECT`]) covers its place and those that are empty.
+    /// Give back spare capacity once few objects remain.
     fn shrink(objects: &mut Vec<OwnedTerm>) {
         if objects.len() < objects.capacity() / 4 {
             objects.shrink_to(2 * objects.len());
         }
     }
-
-    /// Bytes for each object of a bag, besides its term.
-    pub(super) const PER_OBJECT: usize = 4 * size_of::<OwnedTerm>();
 
     pub fn into_vec(self) -> Vec<OwnedTerm> {
         match self {
@@ -153,8 +148,6 @@ pub struct HashShard {
     shift: u32,
     live: usize,
     dead: usize,
-    /// What `slots` and `index` take: for objects, for keys that are gone, and for more.
-    held: Held,
 }
 
 #[inline]
@@ -205,7 +198,6 @@ impl HashShard {
             shift: 64,
             live: 0,
             dead: 0,
-            held: Held::uncharged(),
         }
     }
 
@@ -349,10 +341,6 @@ impl HashShard {
     /// Makes room for `size / 2` slots and an index of `size` entries: the only place where either
     /// takes memory.
     fn grow(&mut self, size: usize) {
-        let slots = (size / 2).max(self.slots.capacity());
-        let index = size.max(self.index.capacity());
-        // While they move they are there twice.
-        self.held = Held::new(slots * size_of::<Slot>() + index * size_of::<Entry>());
         self.slots.reserve_exact(size / 2 - self.slots.len());
         self.index.clear();
         self.index.reserve_exact(size);
@@ -370,7 +358,7 @@ impl HashShard {
     }
 
     #[inline]
-    fn append_new_at(&mut self, hash: u64, objs: Objs, empty_pos: usize) {
+    fn append_new_at(&mut self, hash: u64, objs: Objs, empty_pos: usize) -> bool {
         let mut needs_probe = empty_pos == usize::MAX;
         if self.dead > 16 && self.dead > self.live {
             self.maybe_compact();
@@ -378,6 +366,10 @@ impl HashShard {
         }
         if (self.slots.len() + 1) * 2 > self.index.len() {
             let size = (self.index.len() * 2).max(MIN_INDEX);
+            let bytes = size / 2 * size_of::<Slot>() + size * size_of::<Entry>();
+            if bytes > scope::WIDE_BYTES && !scope::has_room(bytes) {
+                return false;
+            }
             self.grow(size);
             needs_probe = true;
         }
@@ -400,6 +392,7 @@ impl HashShard {
             scope::crowd(empty_pos.wrapping_sub(bucket(hash, self.shift)) & (self.index.len() - 1));
         }
         self.live += 1;
+        true
     }
 
     /// Single-probe `update_counter` fast path for `set` tables: updates a live single object
@@ -435,14 +428,13 @@ impl HashShard {
                 let Some((owned, v)) = insert()? else {
                     return Ok(None);
                 };
-                self.append_new_at(hash, Objs::One(owned), empty_pos);
-                Ok(Some((v, true)))
+                Ok(self.append_new_at(hash, Objs::One(owned), empty_pos).then_some((v, true)))
             }
         }
     }
 
     /// Stores `objs` under `key`, which has no live objects (a dead slot is revived in place).
-    pub fn insert_new(&mut self, hash: u64, key: Term, objs: Objs) {
+    pub fn insert_new(&mut self, hash: u64, key: Term, objs: Objs) -> bool {
         debug_assert!(!objs.is_empty());
         match self.find_slot(hash, key) {
             Ok((pos, i)) => {
@@ -452,6 +444,7 @@ impl HashShard {
                 self.index[pos].root = Self::root_of(&self.slots[i]);
                 self.dead -= 1;
                 self.live += 1;
+                true
             }
             Err(empty_pos) => self.append_new_at(hash, objs, empty_pos),
         }
@@ -473,6 +466,13 @@ impl HashShard {
                         scope::pass_wide(v.len());
                     }
                     if dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
+                        if let Objs::Many(items) = v {
+                            if items.len() == items.capacity() && items.len() > scope::WIDE
+                                && !scope::has_room(2 * items.len() * size_of::<OwnedTerm>())
+                            {
+                                return false;
+                            }
+                        }
                         v.push(OwnedTerm::new(o));
                         self.index[pos].root = Self::root_of(&self.slots[i]);
                         return true;
@@ -487,10 +487,7 @@ impl HashShard {
                     true
                 }
             },
-            Err(empty_pos) => {
-                self.append_new_at(hash, Objs::One(OwnedTerm::new(o)), empty_pos);
-                true
-            }
+            Err(empty_pos) => self.append_new_at(hash, Objs::One(OwnedTerm::new(o)), empty_pos),
         }
     }
 

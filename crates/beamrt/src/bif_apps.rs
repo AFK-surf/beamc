@@ -10,7 +10,7 @@ use crate::bignum::{Conversion, Int};
 use crate::float_fmt::{self, FloatFormat};
 use crate::heap;
 use crate::map;
-use crate::process::{vec_bytes, AliasMode, Process, Suspended};
+use crate::process::{AliasMode, Process};
 use crate::scheduler;
 use crate::term::{self, Eterm};
 use beamc_core::abi;
@@ -905,11 +905,6 @@ pub(crate) struct IodataWalk {
 }
 
 impl IodataWalk {
-    /// Bytes it holds besides itself.
-    pub(crate) fn held(&self) -> usize {
-        vec_bytes(&self.tails)
-    }
-
     pub(crate) fn new(data: Eterm) -> Self {
         Self {
             current: data,
@@ -992,12 +987,6 @@ impl IodataWalk {
 struct ChecksumState {
     digest: Digest,
     walk: IodataWalk,
-}
-
-impl Suspended for ChecksumState {
-    fn held(&self) -> usize {
-        self.walk.held()
-    }
 }
 
 fn checksum(p: &mut Process, data: Eterm, digest: Digest) -> BifResult {

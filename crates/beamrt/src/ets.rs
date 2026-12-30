@@ -19,7 +19,6 @@ pub mod lock;
 pub mod ms;
 pub mod pterm;
 
-use crate::account::Held;
 use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
 use crate::term::Eterm;
@@ -407,12 +406,7 @@ pub struct Table {
     size: Size,
     deleted: std::sync::atomic::AtomicBool,
     force_split_stimulated: std::sync::atomic::AtomicBool,
-    /// What the table takes without objects.
-    _held: Held,
 }
-
-/// Bytes a table takes in the [`Registry`], about.
-const REGISTERED_BYTES: usize = 256;
 
 /// The tables of a scope.
 pub(crate) type Tables = RwLock<Registry>;
@@ -425,15 +419,6 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(crate) fn len(&self) -> usize {
-        self.by_tid.len()
-    }
-
-    /// Bytes the tables hold besides their objects' terms.
-    pub(crate) fn footprint(&self) -> usize {
-        self.by_tid.values().map(|table| table.footprint()).sum()
-    }
-
     fn remove_owner(&mut self, owner: Term, tid: u64) {
         if let Some(tables) = self.by_owner.get_mut(&owner) {
             tables.remove(&tid);
@@ -498,12 +483,6 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     }
     let decentralized = opts.write_concurrency.is_enabled();
     let shards = if opts.ty != TableType::OrderedSet && decentralized { SHARDS_WRITE_CONCURRENT } else { 1 };
-    let held = Held::new(
-        size_of::<Table>()
-            + REGISTERED_BYTES
-            + if decentralized { SIZE_STRIPES } else { 1 } * size_of::<SizeStripe>()
-            + shards * (size_of::<Shard>() + lock::reader_bytes(opts.read_concurrency)),
-    );
     let store = match opts.ty {
         TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeSet::new(), opts.read_concurrency)),
         t => {
@@ -532,7 +511,6 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         size,
         deleted: std::sync::atomic::AtomicBool::new(false),
         force_split_stimulated: std::sync::atomic::AtomicBool::new(false),
-        _held: held,
     });
     let scope = crate::scope::current();
     let mut r = scope.tables.write().unwrap_or_else(|e| e.into_inner());
@@ -962,19 +940,6 @@ impl Table {
         self.size.get()
     }
 
-    /// Bytes for the objects besides their terms, which are counted as heap blocks, and what the
-    /// table and its shards are charged themselves ([`Held`]).
-    fn footprint(&self) -> usize {
-        // A node of a `BTreeSet` is at least half full, but for the root.
-        const PER_ORDERED: usize = 3 * size_of::<OrderedEntry>();
-        self.size.get()
-            * match &self.store {
-                Store::Hashed { bag: false, .. } => 0,
-                Store::Hashed { .. } => hashed::Objs::PER_OBJECT,
-                Store::Ordered(_) => PER_ORDERED,
-            }
-    }
-
     /// Approximate memory in words (`ets:info(T, memory)`).
     pub fn memory_words(&self) -> usize {
         let mut w = 0;
@@ -1326,7 +1291,9 @@ impl Table {
                             return Ok(false);
                         };
                         let new = f(d, &mut scratch)?;
-                        m.insert_new(h, key, Objs::One(OwnedTerm::new(new)));
+                        if !m.insert_new(h, key, Objs::One(OwnedTerm::new(new))) {
+                            return Ok(false);
+                        }
                         self.size.add(1);
                     }
                 }
@@ -2588,7 +2555,6 @@ pub(crate) fn world(change: bool) -> String {
             opts: _, // never written after `new_table`
             store: _, // the rows, below
             force_split_stimulated: _, // erts_debug's
-            _held: _, // never written after `new_table`
         } = &**table;
         let mut out = Heap::new();
         let was_deleted = deleted.swap(false, AO::SeqCst);

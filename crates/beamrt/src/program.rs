@@ -296,11 +296,11 @@ impl ModuleReflection {
     }
 
     fn etf(&self) -> Option<&[u8]> {
-        self.etf.get_or_init(|| {
+        self.etf.get_or_init(|| crate::account::allocations::shared(|| {
             let start = self.entry.offset as usize;
             let length = self.entry.attributes_len as usize + self.entry.compile_len as usize;
             self.source.range(start..start.checked_add(length)?)
-        }).as_ref().map(ReflectionBytes::as_slice)
+        })).as_ref().map(ReflectionBytes::as_slice)
     }
 }
 

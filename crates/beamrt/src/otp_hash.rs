@@ -1,7 +1,7 @@
 //! The portable Erlang term hashes. Runtime tables use their own hash function.
 
 use crate::bif::{BifResult, Exc};
-use crate::process::{vec_bytes, Process, Suspended};
+use crate::process::Process;
 use crate::term::{boxed_view, local_ref_words, BoxedView, Eterm};
 use std::num::Wrapping;
 
@@ -250,13 +250,6 @@ struct Hash {
     value: Word,
     xor_pairs: Word,
     legacy: bool,
-}
-
-impl Suspended for Hash {
-    fn held(&self) -> usize {
-        let binaries = self.stack.iter().filter(|task| matches!(task, Task::Binary(_))).count();
-        vec_bytes(&self.stack) + binaries * size_of::<BinaryHash>()
-    }
 }
 
 impl Hash {

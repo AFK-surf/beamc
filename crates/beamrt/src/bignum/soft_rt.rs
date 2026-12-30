@@ -4,7 +4,7 @@
 use super::{Int, IntRef};
 use crate::bif::{budget_chunk, charge, set_trap, take_trap, BifResult, Exc, ELEMS_PER_RED};
 use crate::heap::{self, BignumBuilder};
-use crate::process::{vec_bytes, Process, Suspended};
+use crate::process::Process;
 use crate::term::Eterm;
 
 use crate::bif::{BIF_BIGNUM_ARITHMETIC as ARITHMETIC_TRAP, BIF_BIGNUM_PARSE, BIF_BIGNUM_TO_LIST};
@@ -166,13 +166,6 @@ pub(crate) struct Conversion {
     output: Magnitude,
 }
 
-impl Suspended for Conversion {
-    fn held(&self) -> usize {
-        let operands = vec_bytes(&self.t.mag) + vec_bytes(&self.from.mag) + vec_bytes(&self.to.mag);
-        operands + vec_bytes(&self.product) + self.calc.held() + self.output.held()
-    }
-}
-
 impl Conversion {
     /// The conversion if it is too long to be done at once. Neither factor is zero, and their product
     /// is not known to be too large.
@@ -236,26 +229,11 @@ struct ArithJob {
     output: Magnitude,
 }
 
-impl Suspended for ArithJob {
-    fn held(&self) -> usize {
-        self.output.held() + self.calc.held()
-    }
-}
-
 enum Calc {
     Multiply(Multiply),
     Divide(Box<Divide>),
     Shift(Shift),
     Result,
-}
-
-impl Calc {
-    fn held(&self) -> usize {
-        match self {
-            Self::Divide(job) => size_of::<Divide>() + vec_bytes(&job.u) + vec_bytes(&job.v) + vec_bytes(&job.q),
-            _ => 0,
-        }
-    }
 }
 
 struct Magnitude {
@@ -265,10 +243,6 @@ struct Magnitude {
 }
 
 impl Magnitude {
-    fn held(&self) -> usize {
-        vec_bytes(&self.limbs)
-    }
-
     fn new(negative: bool) -> Self {
         Self {
             negative,
@@ -570,24 +544,6 @@ struct ToList {
     list: Eterm,
 }
 
-impl Suspended for ToList {
-    fn held(&self) -> usize {
-        vec_bytes(&self.mag)
-    }
-}
-
-impl Suspended for Parse {
-    fn held(&self) -> usize {
-        self.output.held()
-    }
-}
-
-impl Suspended for ParseBinary {
-    fn held(&self) -> usize {
-        self.output.held()
-    }
-}
-
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
@@ -649,12 +605,6 @@ pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
         if budget_chunk(p, &mut work) {
             return Err(set_trap(p, BIF_BIGNUM_TO_LIST, state));
         }
-    }
-}
-
-impl Suspended for super::RadixText {
-    fn held(&self) -> usize {
-        self.held()
     }
 }
 

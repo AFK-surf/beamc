@@ -2,7 +2,7 @@
 
 use super::env::{EnvKind, ErlNifEnv};
 use super::ffi::*;
-use super::sys;
+use std::alloc::{alloc as allocate, dealloc, Layout};
 use crate::term::OffHeapHeader;
 use core::ffi::{c_int, c_void};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -127,14 +127,19 @@ pub fn open_type(
     }
 }
 
+fn resource_layout(size: usize) -> Option<Layout> {
+    Layout::from_size_align(HDR_SIZE.checked_add(size.max(1))?, align_of::<ResourceHdr>()).ok()
+}
+
 /// Allocates a resource object (refcount 1) and returns its user-data pointer.
 ///
 /// # Safety
 /// `rtype` must be a registered resource type.
 pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
-    // SAFETY: malloc returns 16-byte aligned memory on LP64 Linux/macOS.
+    let Some(layout) = resource_layout(size) else { return core::ptr::null_mut() };
+    // SAFETY: the layout holds both the aligned header and the user data.
     unsafe {
-        let p = sys::malloc(HDR_SIZE + size.max(1)) as *mut ResourceHdr;
+        let p = allocate(layout).cast::<ResourceHdr>();
         if p.is_null() {
             return core::ptr::null_mut();
         }
@@ -202,7 +207,7 @@ pub(crate) unsafe fn serial_id(hdr: *mut ResourceHdr) -> u64 {
     let resource = &*hdr;
     if !resource.in_ref_table.load(Ordering::Acquire) {
         let mut refs = ref_table().lock().unwrap_or_else(|e| e.into_inner());
-        refs.insert(resource.ref_id, hdr as usize);
+        crate::account::allocations::shared(|| refs.insert(resource.ref_id, hdr as usize));
         resource.in_ref_table.store(true, Ordering::Release);
     }
     resource.ref_id
@@ -259,7 +264,7 @@ unsafe fn destroy_resource(h: *mut OffHeapHeader) {
             }
         }
         rtype.live.fetch_sub(1, Ordering::AcqRel);
-        sys::free(hdr.cast());
+        dealloc(hdr.cast(), resource_layout((*hdr).size).expect("allocated layout"));
     }
 }
 
@@ -338,4 +343,38 @@ pub(crate) fn world(change: bool) -> String {
     let mut all: Vec<_> = r.types.keys().cloned().collect();
     all.sort();
     format!("{all:?} {}", ref_table().lock().unwrap_or_else(|e| e.into_inner()).len())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn resource_layout_round_trips_across_the_mapping_threshold() {
+    use super::api::{enif_alloc_resource, enif_release_resource, enif_sizeof_resource};
+    let ty = ResourceType {
+        module: String::new(),
+        name: String::new(),
+        init: RwLock::new(ErlNifResourceTypeInit {
+            dtor: None, stop: None, down: None, members: 0, dyncall: None,
+        }),
+        live: AtomicUsize::new(0),
+    };
+    let edge = crate::carrier::SINGLE_BLOCK_THRESHOLD - HDR_SIZE;
+    // SAFETY: the type outlives every resource, each with one reference.
+    unsafe {
+        for size in [0, 1, 15, 16, 17, edge - 1, edge, edge + 1] {
+            let obj = enif_alloc_resource(&ty, size);
+            assert!(!obj.is_null());
+            assert!(obj.addr().is_multiple_of(align_of::<ResourceHdr>()));
+            assert_eq!(enif_sizeof_resource(obj), size);
+            assert_eq!(ty.live_objects(), 1);
+            if size > 0 {
+                obj.cast::<u8>().add(size - 1).write(42);
+            }
+            enif_release_resource(obj);
+            assert_eq!(ty.live_objects(), 0);
+        }
+        assert!(enif_alloc_resource(&ty, usize::MAX).is_null());
+        crate::fatal::fail_next::arm(4096);
+        assert!(enif_alloc_resource(&ty, 4096).is_null());
+        assert_eq!(ty.live_objects(), 0);
+    }
 }

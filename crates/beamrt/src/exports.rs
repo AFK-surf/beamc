@@ -394,7 +394,7 @@ impl LazyExportCache {
     fn table(&self) -> &[Cell<CachedExport>; EXPORT_CACHE_SIZE] {
         let mut ptr = self.0.get();
         if ptr.is_null() {
-            ptr = Self::alloc_table();
+            ptr = crate::account::allocations::shared(Self::alloc_table);
             self.0.set(ptr);
         }
         // SAFETY: `ptr` points to a leaked `Box<[CachedExport; EXPORT_CACHE_SIZE]>` owned by
@@ -973,9 +973,9 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
 /// Gives the process the stack down to `limit`, charged to the account of its scope.
 #[cfg(not(target_arch = "wasm32"))]
 fn lower_stack_limit(p: &mut Process, limit: usize) {
-    let before = p.bytes_outside_heap();
+    let before = p.stack_window();
     p.ctx.set_stack_limit(limit as *mut u64);
-    let more = p.bytes_outside_heap() - before;
+    let more = p.stack_window() - before;
     if more != 0 {
         crate::account::other(more as i64);
     }
@@ -1958,32 +1958,34 @@ pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
 
 #[cold]
 fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
-    let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    m.entry((code, arity, nfree)).or_insert_with(|| {
-        let (module, name, index, uniq) = match crate::program::local_fun(code, nfree) {
-            Some(fun) => (
-                Eterm::from_atom(fun.mod_atom),
-                Eterm::from_atom(fun.fun_atom),
-                fun.new_index,
-                fun.old_uniq,
-            ),
-            None => {
-                let (module, name) = crate::program::fun_owner(code);
-                // Ends a certified instance: its program has no such fun.
-                crate::certified::gate_local_fun(module, name, arity);
-                (module, name, 0, 0)
-            }
-        };
-        Box::leak(Box::new(FunEntry {
-            code: crate::abi_slot::pack(code),
-            module: module.0,
-            name: name.0,
-            arity,
-            num_free: nfree,
-            index,
-            uniq,
-        }))
+    crate::account::allocations::shared(|| -> &'static FunEntry {
+        let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        m.entry((code, arity, nfree)).or_insert_with(|| {
+            let (module, name, index, uniq) = match crate::program::local_fun(code, nfree) {
+                Some(fun) => (
+                    Eterm::from_atom(fun.mod_atom),
+                    Eterm::from_atom(fun.fun_atom),
+                    fun.new_index,
+                    fun.old_uniq,
+                ),
+                None => {
+                    let (module, name) = crate::program::fun_owner(code);
+                    // Ends a certified instance: its program has no such fun.
+                    crate::certified::gate_local_fun(module, name, arity);
+                    (module, name, 0, 0)
+                }
+            };
+            Box::leak(Box::new(FunEntry {
+                code: crate::abi_slot::pack(code),
+                module: module.0,
+                name: name.0,
+                arity,
+                num_free: nfree,
+                index,
+                uniq,
+            }))
+        })
     })
 }
 

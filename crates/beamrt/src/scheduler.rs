@@ -796,6 +796,24 @@ struct TimerNode {
     next: usize,
 }
 
+// A wheel pools its nodes across scopes. Charge a checked-out slot, just
+// like a pooled mailbox node. Send timers carry their owner's Stay through
+// cancellation and expiry. A receive wait owns its slot until it sees the
+// timeout or disarms it, whichever comes first.
+impl TimerNode {
+    fn send_slot(timer: &Timer, slots: i64) {
+        if let TimerKind::Send { scope: Some(owner), .. } = &timer.kind {
+            owner.account().line().add_other(slots * size_of::<Self>() as i64);
+        }
+    }
+
+    fn recv_slot(p: &Process, slots: i64) {
+        if !p.scope.is_root() {
+            p.scope.account().line().add_other(slots * size_of::<Self>() as i64);
+        }
+    }
+}
+
 struct TimerQueue {
     head: usize,
     tail: usize,
@@ -822,11 +840,11 @@ impl TimerSlot {
     fn insert_queue(&mut self, deadline: u64) -> &mut TimerQueue {
         let first = self.first.get_or_insert((deadline, TimerQueue::default()));
         if deadline > first.0 {
-            return self.later.entry(deadline).or_default();
+            return account::allocations::shared(|| self.later.entry(deadline).or_default());
         }
         if deadline < first.0 {
             let (previous, queue) = std::mem::replace(first, (deadline, TimerQueue::default()));
-            self.later.insert(previous, queue);
+            account::allocations::shared(|| self.later.insert(previous, queue));
         }
         &mut first.1
     }
@@ -888,6 +906,7 @@ impl TimerWheel {
         let slot = deadline as usize % WHEEL_SLOTS;
         let queue = self.slots[slot].insert_queue(deadline);
 
+        TimerNode::send_slot(&timer, 1);
         let node = TimerNode {
             timer: Some(timer),
             prev: queue.tail,
@@ -900,7 +919,7 @@ impl TimerWheel {
         let index = self.free_node;
         let index = if index == NO_TIMER {
             let index = self.nodes.len();
-            self.nodes.push(node);
+            crate::account::allocations::cache_push(&mut self.nodes, node);
             index
         } else {
             self.free_node = self.nodes[index].next;
@@ -975,6 +994,9 @@ impl TimerWheel {
         node.next = self.free_node;
         self.free_node = index;
         let timer = node.timer.take();
+        if let Some(timer) = &timer {
+            TimerNode::send_slot(timer, -1);
+        }
         #[cfg(test)]
         {
             self.held -= usize::from(timer.is_some());
@@ -1090,7 +1112,6 @@ impl TimerWheel {
             }
         }
     }
-
 
     fn pending_timers(&self) -> impl Iterator<Item = &Timer> {
         self.slots
@@ -2759,14 +2780,14 @@ fn reset_hibernating_process(p: &mut Process) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let ctx = p.ctx_ptr();
-        let before = p.bytes_outside_heap();
+        let before = p.stack_window();
         if let Some(stack) = &p.stack {
             // The process has switched out and does not resume the abandoned stack.
             let sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
             p.ctx.set_stack_limit(((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64);
             p.set_switch_sp(sp);
         }
-        account::other(p.bytes_outside_heap() as i64 - before as i64);
+        account::other(p.stack_window() as i64 - before as i64);
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -3328,8 +3349,12 @@ pub(crate) fn make_process_on(
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, cell.clone());
-    debug_assert_eq!(p.bytes_outside_heap(), Process::BYTES_AT_START);
-    account::process_new(Process::BYTES_AT_START);
+    #[cfg(not(target_arch = "wasm32"))]
+    let initial = asm_ctx::STACK_INITIAL;
+    #[cfg(target_arch = "wasm32")]
+    let initial = 0;
+    debug_assert_eq!(p.stack_window(), initial);
+    account::process_new(initial);
     #[cfg(target_arch = "wasm32")]
     if !opts.system {
         scope.user_processes.fetch_add(1, Ordering::Relaxed);
@@ -4839,6 +4864,7 @@ pub(crate) fn disarm_recv_timer(p: &mut Process) -> bool {
         return false;
     };
     p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    TimerNode::recv_slot(p, -1);
     let (sched, node) = std::mem::replace(&mut p.recv_timer_at, (0, NO_TIMER));
     if let Some(sched) = runtime().schedulers.get(sched) {
         sched.remove_recv_timer(node, p.id, gen);
@@ -4899,6 +4925,7 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
         match p.recv_timer {
             Some(g) if sh.timed_out.load(Ordering::SeqCst) == g => {
                 // The timer fired: the wheel no longer holds it.
+                TimerNode::recv_slot(p, -1);
                 p.recv_timer = None;
                 p.recv_timer_at = (0, NO_TIMER);
                 sh.wait_gen.fetch_add(1, Ordering::SeqCst);
@@ -4924,6 +4951,7 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
             .or_else(|| u64::try_from(timeout_ms).ok());
         if let Some(timeout) = timeout {
             let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            TimerNode::recv_slot(p, 1);
             p.recv_timer = Some(g);
             let deadline = runtime().now_ms_up().saturating_add(timeout);
             #[cfg(target_arch = "wasm32")]
@@ -5323,7 +5351,7 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     p.exit_reason = None;
     p.pending_exit = crate::process::PendingExit::None;
     p.entry = Entry::Compiled(0);
-    account::process_ended(p.bytes_outside_heap() + std::mem::take(&mut p.lists_charged));
+    account::process_ended(p.stack_window());
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);
     }

@@ -20,9 +20,6 @@ use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-/// Bytes of a message besides its term: its [`Loan`], its signal and its place in the queue.
-const MESSAGE_BYTES: i64 = 256;
-
 /// Bytes of a message that the receiver's account counts as they come and go: its signal, and
 /// then its place in the queue.
 const PLACE_BYTES: i64 = SIGNAL_BYTES as i64;
@@ -50,13 +47,13 @@ impl Loan {
     fn begin(&self, bytes: i64) {
         self.bytes.store(bytes, Ordering::Relaxed);
         account::other(-(bytes + PLACE_BYTES));
-        account::charge(self.lender.as_deref(), bytes + MESSAGE_BYTES);
+        account::charge(self.lender.as_deref(), bytes + PLACE_BYTES);
     }
 
     fn end(&self) {
         let bytes = self.bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
-            account::charge(self.lender.as_deref(), -(bytes + MESSAGE_BYTES));
+            account::charge(self.lender.as_deref(), -(bytes + PLACE_BYTES));
             account::other(bytes + PLACE_BYTES);
         }
     }
@@ -86,18 +83,18 @@ pub(crate) fn received(obj: Eterm) {
 /// The term in `packed`, made in the current scope and charged to `lender`.
 fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTerm> {
     // Counted apart: the receiver's limit is not to be passed by what it did not ask for.
-    let made = Account::limited(u64::MAX);
+    let mut made = Account::limited(u64::MAX);
     let line = account::switch(Some(&made));
     let mut message = packed.unpack().ok();
     let loan = message.as_mut().and_then(|message| {
         LOANS.make_in(&mut message.frag, Loan { lender, bytes: AtomicI64::new(0) })
     });
-    account::restore(line);
-    match loan {
-        Some(loan) => LOANS.get(&loan).expect("just made").begin(made.used()),
+    drop(line);
+    let loan = loan.as_ref().map(|loan| LOANS.get(loan).expect("just made"));
+    made.transfer(|bytes| match loan {
+        Some(loan) => loan.begin(bytes),
         None => debug_assert!(message.is_none(), "out of memory"),
-    }
-    account::merge(&made);
+    });
     message
 }
 
@@ -289,12 +286,12 @@ mod tests {
     }
 
     fn collect(h: &mut Proc) {
-        for mode in ["minor", "major", "minor"] {
-            let me = h.pid();
-            let options = h.tuple(&[crate::atom!("type"), Eterm::from_atom(crate::atom::intern(mode))]);
-            let options = h.list(&[options]);
-            assert_eq!(h.call_bif("erlang", "garbage_collect", &[me, options]).ok(), Some(Eterm::TRUE));
+        // The BIF only requests a collection at the next compiled safepoint.
+        // These Rust bodies have to run the collector themselves.
+        for major in [false, true, false] {
+            h.gc(major);
         }
+        assert_eq!(h.process().heap.frag_chunks, 0);
     }
 
     #[test]
@@ -347,7 +344,8 @@ mod tests {
                 }
             });
             let me = h.pid();
-            let (s, scope) = started(h, 64 * MB, entry, me);
+            let (mut s, scope) = started(h, 64 * MB, entry, me);
+            h.push_root(s.monitor);
             // Collections leave it the sender's.
             while scheduler::is_alive(s.runner) {
                 h.yield_now();
@@ -370,7 +368,47 @@ mod tests {
             let numbers = h.pop_root().unwrap();
             assert_eq!(numbers.proper_list_len(), Some(20_000));
             assert!(numbers.list_iter().eq((0..20_000).map(Eterm::small)));
+            s.monitor = h.pop_root().unwrap();
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn received_fragments_are_reclaimed_after_each_round_trip() {
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                for _ in 0..3 {
+                    for i in 0..128 {
+                        let msg = next(h);
+                        if i != 0 {
+                            assert_eq!(msg, Eterm::small(i));
+                        }
+                        assert_eq!(sent(h, parent, msg), Ok(()));
+                    }
+                    assert_ne!(h.process().heap.frag_chunks, 0);
+                    collect(h);
+                    assert!(h.process().heap.mso.is_empty());
+                    assert!(h.process().heap.old_mso.is_empty());
+                }
+            });
+            let me = h.pid();
+            let (mut s, scope) = started(h, 8 * MB, entry, me);
+            h.push_root(s.monitor);
+            for byte in 1..=3 {
+                let bytes = vec![byte; 100_000];
+                let big = heap::make_binary(h.process(), &bytes);
+                assert_eq!(sent(h, s.entry, big), Ok(()));
+                assert_eq!(crate::binary::to_bytes(next(h)), bytes);
+                for i in 1..128 {
+                    assert_eq!(sent(h, s.entry, Eterm::small(i)), Ok(()));
+                    assert_eq!(next(h), Eterm::small(i));
+                }
+                collect(h);
+            }
+            s.monitor = h.pop_root().unwrap();
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert_eq!(lent(&scope), 0);
         });
     }
 

@@ -261,7 +261,7 @@ impl Shard {
             }
             None => {
                 let slot = u32::try_from(self.slots.len()).expect("carrier slots fit in u32");
-                self.slots.push(Some(c));
+                crate::account::allocations::cache_push(&mut self.slots, Some(c));
                 slot
             }
         }
@@ -272,7 +272,7 @@ impl Shard {
         let c = self.slots[slot as usize]
             .take()
             .expect("a removed slot holds a carrier");
-        self.free_slots.push(slot);
+        crate::account::allocations::cache_push(&mut self.free_slots, slot);
         c
     }
 
@@ -281,7 +281,7 @@ impl Shard {
         let k = self.carrier(slot).longest;
         let place = self.by_longest[k].len();
         self.carrier(slot).place = place;
-        self.by_longest[k].push(slot);
+        crate::account::allocations::cache_push(&mut self.by_longest[k], slot);
         self.nonempty[k / 64] |= 1 << (k % 64);
     }
 
@@ -495,7 +495,7 @@ impl<S: PageSource> Carriers<S> {
         let unmap = {
             let mut spare = self.spare();
             if spare.0.len() < SPARE_CARRIERS {
-                spare.0.push(base);
+                crate::account::allocations::cache_push(&mut spare.0, base);
                 false
             } else {
                 true

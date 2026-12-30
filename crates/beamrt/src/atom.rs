@@ -208,12 +208,7 @@ impl OwnAtoms {
     #[cold]
     fn create(&self, name: &str, unknown: Unknown) -> Option<NameEntry> {
         let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
-        let before = own.count();
-        let entry = own.create(name, unknown)?;
-        if own.count() != before {
-            crate::account::other((OWN_ATOM_BYTES + name.len()) as i64);
-        }
-        Some(entry)
+        own.create(name, unknown)
     }
 
     fn name(&self, id: usize) -> Option<&'static str> {
@@ -232,15 +227,11 @@ impl OwnAtoms {
         let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
         own.index = HashMap::new();
         for name in std::mem::take(&mut own.names) {
-            crate::account::other(-((OWN_ATOM_BYTES + name.len()) as i64));
             // SAFETY: `Inner::create` leaked it, and nothing refers to it (above).
             drop(unsafe { Box::from_raw(name as *const str as *mut str) });
         }
     }
 }
-
-/// Bytes an atom of a scope's own is charged for besides its text: its entries in the table.
-const OWN_ATOM_BYTES: usize = 80;
 
 /// Is `id` an atom only one scope knows?
 #[inline]
@@ -251,9 +242,9 @@ pub(crate) fn is_own(id: u32) -> bool {
 /// The atoms the runtime makes of its own (its literals, the names of its builtins, those of OTP's
 /// emulator), which mean the same in every scope.
 fn words() -> &'static HashMap<&'static str, u32> {
-    static WORDS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
+    static WORDS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| crate::account::allocations::shared(|| {
         ERTS_ATOMS.lines().chain(RUNTIME_ATOMS.lines()).chain(crate::bif::names()).map(|name| (name, intern(name))).collect()
-    });
+    }));
     &WORDS
 }
 

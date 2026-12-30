@@ -32,7 +32,6 @@ impl Chunk {
         let layout = Layout::from_size_align(bytes, ALIGN).ok()?;
         let ptr = NonNull::new(unsafe { alloc(layout) })
             .unwrap_or_else(|| crate::fatal::out_of_memory(bytes));
-        crate::account::other(bytes as i64);
         Some(Self { ptr, layout })
     }
 
@@ -52,7 +51,6 @@ impl Chunk {
 
 impl Drop for Chunk {
     fn drop(&mut self) {
-        crate::account::other(-(self.bytes() as i64));
         unsafe { dealloc(self.ptr.as_ptr(), self.layout) };
     }
 }

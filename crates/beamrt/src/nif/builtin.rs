@@ -5,7 +5,6 @@ use super::env::ErlNifEnv;
 use super::ffi::{ErlNifResourceTypeInit, ERL_NIF_RT_CREATE};
 use super::heap::{self, Term, View, NON_VALUE};
 use super::resource::{self, ResourceType};
-use crate::account::Held;
 use crate::bif::Exc;
 use crate::process::Process;
 use crate::term::Eterm;
@@ -116,26 +115,17 @@ pub struct MagicRef<T> {
     payload: PhantomData<T>,
 }
 
-struct Payload<T> {
-    value: T,
-    /// All of the resource, for the scope it was made in.
-    _held: Held,
-}
-
-/// Bytes of a resource's entry in the table of those whose references were made text.
-const REF_TABLE_BYTES: usize = 64;
-
 impl<T: Send + Sync> MagicRef<T> {
     pub fn new(name: &str) -> Self {
-        Self {
+        crate::account::allocations::shared(|| Self {
             ty: ResourceType {
                 module: "beamrt".into(),
                 name: name.into(),
-                init: RwLock::new(resource_init::<Payload<T>>()),
+                init: RwLock::new(resource_init::<T>()),
                 live: AtomicUsize::new(0),
             },
             payload: PhantomData,
-        }
+        })
     }
 
     pub fn make(&'static self, p: &mut Process, value: T) -> std::result::Result<Eterm, Exc> {
@@ -143,17 +133,16 @@ impl<T: Send + Sync> MagicRef<T> {
     }
 
     /// [`MagicRef::make`] for a payload that owns `owned_bytes` in separate allocations,
-    /// charged to the holders' binary heaps (see `ResourceHdr::owned_bytes`) and to the scope.
+    /// charged to the holders' binary heaps (see `ResourceHdr::owned_bytes`).
     pub fn make_owning(
         &'static self,
         p: &mut Process,
         value: T,
         owned_bytes: usize,
     ) -> std::result::Result<Eterm, Exc> {
-        let held = Held::new(resource::HDR_SIZE + size_of::<Payload<T>>() + REF_TABLE_BYTES + owned_bytes);
         // SAFETY: the payload and destructor share T and the type outlives every term.
         unsafe {
-            let hdr = allocate(&self.ty, Payload { value, _held: held }).ok_or_else(Exc::system_limit)?;
+            let hdr = allocate(&self.ty, value).ok_or_else(Exc::system_limit)?;
             (*hdr).owned_bytes = owned_bytes;
             let term = crate::nif_bridge::make_resource(p, hdr);
             resource::release(hdr);
@@ -166,7 +155,7 @@ impl<T: Send + Sync> MagicRef<T> {
     pub(crate) fn make_in(&'static self, heap: &mut impl crate::heap::TermAlloc, value: T) -> Option<Eterm> {
         // SAFETY: as in `make_owning`.
         unsafe {
-            let hdr = allocate(&self.ty, Payload { value, _held: Held::uncharged() })?;
+            let hdr = allocate(&self.ty, value)?;
             let term = crate::term::make_resource_box(heap, hdr.cast());
             resource::release(hdr);
             Some(term)
@@ -177,7 +166,7 @@ impl<T: Send + Sync> MagicRef<T> {
         let hdr = term.resource_ref()?;
         // SAFETY: the term owns a reference and equality verifies the payload type.
         unsafe {
-            core::ptr::eq((*hdr).rtype, &self.ty).then(|| &(*resource::obj_of(hdr).cast::<Payload<T>>()).value)
+            core::ptr::eq((*hdr).rtype, &self.ty).then(|| &*resource::obj_of(hdr).cast::<T>())
         }
     }
 }

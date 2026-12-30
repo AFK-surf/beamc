@@ -25,7 +25,7 @@ use crate::nif::builtin::MagicRef;
 use crate::nif::heap::{self as nh, Heap as NHeap};
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::scope;
-use crate::process::{holds_nothing, vec_bytes, Process, Suspended};
+use crate::process::{vec_bytes, Process};
 use crate::term::Eterm;
 use beamc_core::abi;
 use std::borrow::Cow;
@@ -127,6 +127,18 @@ thread_local! {
             heap: core::cell::UnsafeCell::new(NHeap::new()),
         }
     };
+}
+
+/// Swap an idle worker cache at a scope boundary. A nested call on a
+/// busy slot already uses its own heap.
+pub(crate) fn swap_scratch(heap: NHeap) -> NHeap {
+    ETS_SCRATCH.with(|s| {
+        if s.busy.get() {
+            return heap;
+        }
+        // SAFETY: thread local and idle for the duration of the swap.
+        unsafe { s.heap.get().replace(heap) }
+    })
 }
 
 impl Scratch {
@@ -283,7 +295,6 @@ pub(crate) struct EtsDrain {
 }
 
 // The tables' terms are counted as what they are in: blocks. A match specification counts itself.
-holds_nothing!(EtsDrain, EtsScan, SpecRun);
 
 fn drain_ets(
     p: &mut Process,
@@ -1363,12 +1374,6 @@ struct EtfDecode {
     frag: heap::HeapFrag,
     packed: Vec<u8>,
     used: bool,
-}
-
-impl Suspended for EtfDecode {
-    fn held(&self) -> usize {
-        self.packed.capacity() + self.job.held()
-    }
 }
 
 fn etf_decode_options(options: Option<&Eterm>) -> Result<(bool, bool), Exc> {
@@ -2609,14 +2614,6 @@ enum UnicodePhase {
     Check(Eterm, Vec<Eterm>),
     /// The rest, if any, and whether it is only incomplete.
     Finish(Option<(Eterm, bool)>),
-}
-
-impl Suspended for UnicodeState {
-    fn held(&self) -> usize {
-        let out = if let UnicodeOutput::Binary { bytes, .. } = &self.output { bytes.held() } else { 0 };
-        let check = if let UnicodePhase::Check(_, tails) = &self.phase { vec_bytes(tails) } else { 0 };
-        self.cursor.held() + out + check
-    }
 }
 
 fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult {
