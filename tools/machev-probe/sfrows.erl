@@ -575,8 +575,9 @@ bif_direct_rows22() ->
     {bif_direct_rows22, Alone, bothered(0)}.
 %% the builtins that act on the world after they have gone through many options (erlang:alias/1, ets:new/2), or read a clock before they
 %% count in a wide unit (erlang:monotonic_time/1, os:system_time/1), and error/3, which goes through many options
+%% (The unit has more than the 4,096 words, DIRECT_LIMBS in bignum/soft_rt.rs, up to which a time is converted at once.)
 bif_direct_rows23() ->
-    Many = fun(X, Last) -> [X || _ <- mk(3000, [])] ++ [Last] end, Infos = Many({error_info, #{id(cause) => 1}}, {error_info, #{id(cause) => 2}}), Unit = 1 bsl id(200000),
+    Many = fun(X, Last) -> [X || _ <- mk(3000, [])] ++ [Last] end, Infos = Many({error_info, #{id(cause) => 1}}, {error_info, #{id(cause) => 2}}), Unit = 1 bsl id(400000),
     Replies = Many(reply, reply), NoAlias = Many(reply, id(ok)), Public = Many(public, bag), NoTable = Many(public, id(ok)),
     New = fun() -> T = ets_new_tail(id(sf_bd_many), Public), Got = {ets:info(T, protection), ets:info(T, type)}, ets:delete(T), Got end,
     Fs = [fun() -> is_reference(alias_tail(Replies)) end, fun() -> alias_tail(NoAlias) end, New, fun() -> ets_new_tail(id(sf_bd_many), NoTable) end,
