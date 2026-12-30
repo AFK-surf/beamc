@@ -86,6 +86,9 @@ jobs:
       skip_check: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check || steps.reuse.outputs.skip_check }}
       skip_check_aarch64: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check_aarch64 || steps.reuse.outputs.skip_check_aarch64 }}
       skip_wasm: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_wasm || steps.reuse.outputs.skip_wasm }}
+      warm_check: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_check || 'false' }}
+      warm_check_aarch64: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_check_aarch64 || 'false' }}
+      warm_wasm: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.reuse.outputs.warm_wasm || 'false' }}
     steps:
       - uses: actions/checkout@v4
         continue-on-error: true
@@ -281,7 +284,7 @@ jobs:
       # restore, and keep the lock in the reporting shell.
       - name: Start CI planner tests
         id: start-planner
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: |
           mkdir -p "$RUNNER_TEMP/planner"
           rm -f "$RUNNER_TEMP/planner/status"
@@ -324,16 +327,16 @@ jobs:
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh mark
       - name: Aeneas subset gate (beamc-core)
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: bash scripts/check-aeneas-subset.sh
       - name: Boxed-layout SSOT gate (beamrt)
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: bash scripts/check-beamrt-ssot.sh
       - name: CUT-SWITCH is set only by --certified --cut-switch
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: bash scripts/check-cut-switch-unset.sh --self-test
       - name: Test CI main reuse planner
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: |
           dir="$RUNNER_TEMP/planner"
           flock "$dir/lock" true
@@ -345,24 +348,30 @@ jobs:
       # Optimize both, retaining dev assertions. Keep the same package overrides
       # on all workspace commands to reuse their Cargo units.
       - name: Install cargo-nextest
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         uses: taiki-e/install-action@nextest
       # The tests that compare with stock OTP; without BEAMC_OTP29_BIN they fail here.
       - uses: erlef/setup-beam@v1
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Point the OTP 29 differential tests at it
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: |
           echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
           echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
+      - name: Warm Cargo cache (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
+        run: |
+          cargo test --workspace --no-run --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo build -q --workspace --tests --bin beamc-verify-check --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings
       # nextest runs the test binaries side by side; .config/nextest.toml runs the timing tests
       # alone and keeps the binaries with fixed scratch paths to one test at a time. It does not
       # run doctests: `cargo test --doc` does.
       - name: Test and clippy
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: |
           cargo nextest run --workspace --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
           # Pre-build the standalone F0 trace helper while doctests and clippy run (separate target/).
@@ -380,13 +389,13 @@ jobs:
           fi
           [[ $status -eq 0 && $f0_status -eq 0 ]]
       - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         run: |
           python3 proofs/scripts/f0-rundata-text.py
           cargo run --locked -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
-        if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check == 'true')
         # One process per target, side by side: the targets are independent (each takes its own
         # seed), so this is the run without `--target` split three ways.
         run: |
@@ -502,7 +511,7 @@ jobs:
       # spawning so even a fast cache miss cannot race the background shell.
       - name: Start x86-64 binutils installation
         id: start-binutils
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         run: |
           mkdir -p "$RUNNER_TEMP/binutils"
           rm -f "$RUNNER_TEMP/binutils/status"
@@ -559,24 +568,29 @@ jobs:
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh mark
       - name: Install cargo-nextest
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         uses: taiki-e/install-action@nextest
       # As in `check`.
       - uses: erlef/setup-beam@v1
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         with:
           otp-version: '29.1.2'
           version-type: strict
       - name: Point the OTP 29 differential tests at it
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         run: |
           echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
           echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
+      - name: Warm Cargo cache (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
+        run: |
+          cargo test --workspace --no-run --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1'
+          cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings
       # backend_tests' x86-64 object checks need binutils that read x86-64; the native AArch64
       # objdump cannot disassemble it. Installed while clippy runs.
       # The `cfg(target_arch = "aarch64")` code is linted only here.
       - name: Install x86-64 binutils, and clippy
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         run: |
           clippy=0
           cargo clippy --workspace --all-targets --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' -- -D warnings || clippy=$?
@@ -587,7 +601,7 @@ jobs:
           cat "$dir/log"
           [[ $clippy -eq 0 && $binutils == 0 ]]
       - name: Test
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         run: |
           status=0
           # Skip only target-independent / explicit-3-target cross-compile tests already run by `check`
@@ -599,7 +613,7 @@ jobs:
           exit "$status"
       # `ignored` because they need an OTP installation. About a minute, on this job only.
       - name: Network, TLS and release tests against OTP 29
-        if: steps.check-paths.outputs.skip != 'true'
+        if: steps.check-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_check_aarch64 == 'true')
         run: |
           export BEAMC_TEST_CACHE_DIR="$RUNNER_TEMP/beamc-net-tls-cas"
           cargo nextest run --workspace --no-fail-fast --run-ignored ignored-only --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' \
@@ -695,7 +709,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.wasm-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
         run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
       - name: Start Playwright image pull and Wasm prerequisites
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: |
           # Share beamc's lock-free CAS across gates on this runner only (outside target/, never cached).
           echo "BEAMC_TEST_CACHE_DIR=$RUNNER_TEMP/beamc-cas" >> "$GITHUB_ENV"
@@ -726,18 +740,18 @@ jobs:
           fi
           WORK
       - uses: actions/setup-node@v4
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         with:
           node-version: 22
       - name: Keep Node 22 for the JS host package
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: echo "NODE22=$(command -v node)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         with:
           node-version: 24
       - name: Start installing JS host tools
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: |
           bash "$RUNNER_TEMP/wasm-start" npm <<'WORK'
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js-tools" \
@@ -775,8 +789,10 @@ jobs:
           echo "WASM_LD=$rust_root/lib/rustlib/$rust_host/bin/gcc-ld/wasm-ld" >> "$GITHUB_ENV"
       - name: Start compiler and runtime builds
         if: steps.wasm-paths.outputs.skip != 'true'
+        env:
+          WASM_WARM_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true' && 'true' || 'false' }}
         run: |
-          bash "$RUNNER_TEMP/wasm-start" rust <<'WORK'
+          cat > "$RUNNER_TEMP/wasm-rust.sh" <<'WORK'
           bash scripts/ci-prune-cargo-target.sh mark target wasm
           # The compiler (release), the runtimes (runtime, per target) and the beamc-wasm check
           # (dev, wasm32-unknown-unknown) build side by side: each profile and target has its
@@ -810,9 +826,13 @@ jobs:
           # On the crates just built, with the same settings: only a release build shows that the
           # compiler checks its arithmetic (`overflow-checks` in `[profile.release]`).
           if [[ $compiler_status == 0 ]]; then
+            test_args=()
+            if [[ "${WASM_WARM_ONLY:-false}" == true ]]; then
+              test_args+=(--no-run)
+            fi
             nice -n 10 "${incremental[@]}" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
               "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
-              cargo test --release -p beamc-oracle --test overflow_checks || compiler_status=$?
+              cargo test --release -p beamc-oracle --test overflow_checks "${test_args[@]}" || compiler_status=$?
           fi
           wasm_check_status=0
           wait "$wasm_check" || wasm_check_status=$?
@@ -820,18 +840,23 @@ jobs:
           cat "$RUNNER_TEMP/beamc-wasm-check.log"
           [[ $runtime_status == 0 && $compiler_status == 0 && $wasm_check_status == 0 ]]
           WORK
+          if [[ "$WASM_WARM_ONLY" == true ]]; then
+            bash -eo pipefail "$RUNNER_TEMP/wasm-rust.sh"
+          else
+            bash "$RUNNER_TEMP/wasm-start" rust < "$RUNNER_TEMP/wasm-rust.sh"
+          fi
       - uses: oven-sh/setup-bun@v2
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         with:
           bun-version: 1.4.4
       - uses: erlef/setup-beam@v1
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         with:
           otp-version: '29.1.2'
           gleam-version: '1.19.2'
           version-type: strict
       - name: Build compiler and runtimes
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: |
           failed=0
           for name in rust apt npm playwright; do
@@ -860,7 +885,7 @@ jobs:
       # sampling, the crypto soft real-time gate and the single-scheduler latency gate) run
       # alone after them.
       - name: Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         env:
           CARGO_PROFILE_RELEASE_LTO: off
         run: |
@@ -926,7 +951,7 @@ jobs:
             exit 1
           fi
       - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox, and over HTTP
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: |
           tools="$RUNNER_TEMP/js-tools"
           esbuild="$tools/node_modules/.bin/esbuild"
@@ -940,13 +965,13 @@ jobs:
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
       - name: Wasm crypto subset gate
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         run: |
           inputs="$RUNNER_TEMP/crypto-soft-rt"
           timeout 300 node --no-warnings crates/beamrt/tests/wasm/crypto_host.mjs \
             "$inputs/abi.mjs" soft-rt "$inputs/reactor.wasm" "$inputs/soft_rt.out"
       - name: Single-scheduler latency and frozen-clock gate
-        if: steps.wasm-paths.outputs.skip != 'true'
+        if: steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')
         env:
           CARGO_PROFILE_RELEASE_LTO: off
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build

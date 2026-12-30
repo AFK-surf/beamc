@@ -474,8 +474,11 @@ class WorkflowContractTest(unittest.TestCase):
         start, = [i for i, step in enumerate(steps) if step.get("name") == WASM_BUILD_STEP]
         join, = [i for i, step in enumerate(steps) if step.get("name") == "Build compiler and runtimes"]
         self.assertLess(start, join)
-        for step in (steps[start], steps[join]):
-            self.assertEqual(step["if"], "steps.wasm-paths.outputs.skip != 'true'")
+        self.assertEqual(steps[start]["if"], "steps.wasm-paths.outputs.skip != 'true'")
+        self.assertEqual(
+            steps[join]["if"],
+            "steps.wasm-paths.outputs.skip != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.warm_wasm == 'true')",
+        )
         collect = steps[join]["run"]
         self.assertIn("for name in rust apt npm playwright", collect)
         self.assertLess(collect.index('flock "$dir/lock"'), collect.index('cat "$dir/status"'))
@@ -483,6 +486,14 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertLess(collect.index('[[ $failed == 0 ]]'), collect.index("target/runtime/libbeamrt.a"))
         build = steps[start]["run"]
         self.assertIn('bash "$RUNNER_TEMP/wasm-start" rust', build)
+        self.assertIn(
+            'if [[ "$WASM_WARM_ONLY" == true ]]; then\n'
+            '  bash -eo pipefail "$RUNNER_TEMP/wasm-rust.sh"\n'
+            'else\n'
+            '  bash "$RUNNER_TEMP/wasm-start" rust < "$RUNNER_TEMP/wasm-rust.sh"\n'
+            'fi',
+            build,
+        )
         self.assertIn('incremental=(env CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$GITHUB_WORKSPACE/scripts/'
                       + WRAPPER.name + '")', build)
         commands = [line for line in build.replace("\\\n", " ").splitlines()
