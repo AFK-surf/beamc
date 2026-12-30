@@ -651,7 +651,9 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
       σt.proc.ctxAddrs a = false)
     (key1 : ∀ (a1 : U8) (k : U64), cl.pB.ri.args.val[1]? = some a1 →
-      mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv) :
+      mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv)
+    (hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+      op = mach_verify.segprod.B_CALL_BIF) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
       (σ1 : State World) (tr1 : Trace) (m fn nr : U32) (vs : List FullVal),
       ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a ∧
@@ -672,7 +674,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   obtain ⟨-, a, ha⟩ := barrier_at H.iter
   obtain ⟨first, seenA, -⟩ := bar_at H
   obtain ⟨a1, k, m, fn, nr, imm0, xs, ro, ar1, h1, h2, h3, hxw, gr, hk, himm, adm, q, r0, rets, arc, ard, hq, hr0,
-    hrets, hcc, hcr, gA⟩ := resolver_step I ne H.call hf hop ha first
+    hrets, hcc, hcr, gA⟩ := resolver_step I ne H.call hf hop ha first hbif
   obtain ⟨hopE, hii, hres, nn⟩ := iter_args H.iter ha hk
   obtain ⟨hxl, h16, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw
   have hlen : args.val.length = nr.val := by
@@ -951,7 +953,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       t[i]? = some (y.2.2.1.step.val, ch))
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {f n : U32} (hcop : cl.op = .CallFunc f n)
-    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) :
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    (hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+      op = mach_verify.segprod.B_CALL_BIF) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
@@ -1001,7 +1005,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, ha, BS, run', stop', md, safe, bifRow, -, key, adm, h16, same⟩ :=
-    resolver_pair R0 S hg G K H hcop hf al8 hnc key1
+    resolver_pair R0 S hg G K H hcop hf al8 hnc key1 hbif
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
   have key : unpack (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1) = some (m.val, fn.val, nr.val) := key
@@ -1139,13 +1143,28 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i h1 h2 h3 h4 h5 => raised ⟨i, h1, h2, h3, h4, h5⟩
   have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inl ⟨f, n, hf, hcop⟩
+  have pkAt : AtPacked P (movePc (R.T.st k.1) cl.pos.val) := by
+    refine ⟨?_, ?_⟩
+    · show P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = _
+      rw [fk]; exact hcal
+    · have e := cl.eq
+      rw [hcop] at e
+      obtain ⟨hsA, -⟩ := A.bar
+      rcases EventTgt.rt_answer A.call ((S.fn g hg).table.noErr ci hsA) (.inr (.inr ⟨f, n, hcop⟩)) with
+        ⟨kind, ws, hr⟩ | ⟨hr, -⟩
+      · rw [hr] at e
+        obtain ⟨op', imm', xs', ro', rfl⟩ := callFunc_bar e kind ws rfl
+        obtain ⟨a1', k1', m', fn', nr', h1', h2', -, h3', -, -, -, -, h4', -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e (hbif op' imm' xs' ro' ws hr)
+        have hri := ((S.fn g hg).table.inv ci hsA).ok _ _ A.call |>.pb.2.ri
+        exact ⟨a1', k1', m', fn', nr', cl.pos, rfl, (by show (↑(P.W (R.T.st k.1).func).p0.ri.args)[1]? = some a1'; rw [fk]; exact hri ▸ h1'), fk ▸ h2', h3', fk ▸ h4'⟩
+      · rw [hr] at e
+        obtain ⟨a1', k1', m', fn', nr', h1', h2', -, h3', -, h4', -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf e
+        have hri := ((S.fn g hg).table.inv ci hsA).ok _ _ A.call |>.pb.2.ri
+        exact ⟨a1', k1', m', fn', nr', cl.pos, rfl, (by show (↑(P.W (R.T.st k.1).func).p0.ri.args)[1]? = some a1'; rw [fk]; exact hri ▸ h1'), fk ▸ h2', h3', fk ▸ h4'⟩
   obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A ho ret fun i hi rs hsi =>
-    r.xret i (hin'.le (by omega)) rs (by
-      unfold AtPacked
-      rw [hsi]
-      show P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = _
-      rw [fk]
-      exact hcal)
+    r.xret i (hin'.le (by omega)) rs (by rw [hsi]; exact pkAt)
   have hi1 : InLen R.T.len (j1 + 1) := hin'.le (by have := V.hi; omega)
   have hev : ev = R.T.ev j1 := by
     rcases id hop with ⟨h, -⟩ | ⟨-, -, -, -, -, -, h⟩
@@ -1185,7 +1204,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     arm stack A he ra hereS hcal next coll (.inl ⟨f, hcop⟩) named (cs.run.depth.callFunc _ _ _ _ hopP) V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
-        resolver_pair R0 S hg G K H hcop hf al8 hnc key1
+        resolver_pair R0 S hg G K H hcop hf al8 hnc key1 hbif
       exact ⟨a, _, immB, xs, ro, ha, BS,
         by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
@@ -1206,10 +1225,12 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           (by rw [x86]; exact BeamcProofs.Sim.F0.archOk_x86) (by rw [x86]; decide) S.ret.rh
           (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB
           br hs tpc sT (F.fwd ci hs) spR ctxR ho hr ret fun i hi rs hf hp => r.xret i (hin'.le (by omega)) rs (by
-            unfold AtPacked
             dsimp only [trajOf] at hf hp
-            rw [hf, hp]
-            exact hcal), ?_⟩
+            exact ⟨by rw [hf, hp]; exact hcal, by
+              obtain ⟨_, rest⟩ := pkAt
+              rw [hf, hp]
+              change _ at rest
+              rwa [fk] at rest⟩), ?_⟩
         rw [seen_step F.table hs (F.fwd ci hs) sT ho hr]
         exact reads_asBack hw
   -- the source's half

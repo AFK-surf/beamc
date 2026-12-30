@@ -328,11 +328,12 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh
         ⟨rc.trans e1.symm, by rw [rs, e2]⟩)
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans four)) key_ne_send.2.1
   · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
   · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
+  · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
   obtain ⟨dst, pid, msg, reds, rfl, -, hkus⟩ := key_send r.hkey (hbop.symm.trans hopE)
   have ty : BeamcProofs.SsaSym.TyIs (P.X g).f dst .Term ∧ BeamcProofs.SsaSym.TyIs (P.X g).f pid .Term ∧
       BeamcProofs.SsaSym.TyIs (P.X g).f msg .Term := (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)

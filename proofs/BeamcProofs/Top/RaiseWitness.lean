@@ -353,8 +353,25 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
       (fun _ _ h => by cases h))
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
-      ⟨fun h => by simpa using rtCalls h, fun h => by simpa using rtCalls h⟩)
+    (RtOutApplyMfa.applyOk_of_none
+      (fun _ _ _ => ⟨fun h => by simpa using rtCalls h, fun h => by simpa using rtCalls h⟩)
+      (fun g pc ⟨hg, ci, j, cl, f, n, _, _, _, _, _, _, hpos, hop, hf, _, _⟩ => by
+        have hfe : f = 4294967292#u32 := by
+          unfold mach_verify.segprod.THUNK_APPLY_MFA_PACKED at hf
+          have hv := BeamcProofs.RouteB.E2.u32_max_sub hf
+          have h3 : (3#u32 : U32).val = 3 := rfl
+          exact UScalar.eq_of_val_eq (by change f.val = 4294967292; omega)
+        subst hfe
+        have hopAt : (P D W).prog.opAt g pc = some (.CallFunc 4294967292#u32 n) := by
+          have hmf : ((P D W).W g).mf.ops.val[pc]? = some (.CallFunc 4294967292#u32 n) := by
+            simpa [hpos, hop] using cl.atOp
+          have hf : (P D W).prog.funcs[g]? = some ((P D W).W g).mf.ops.val := by
+            show (machProg.functions.val.map (·.ops.val))[g]? = some _
+            rw [List.getElem?_map, (A.acc g hg).mf]
+            exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+          simp [MachEv.Prog.opAt, hf, hmf]
+        have m := op_mem hopAt
+        simp [gOps, fOps] at m))
     (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noPrim)
     (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes A g hg).raw) s0 σ0 b
@@ -473,23 +490,43 @@ theorem jump : UnwindJump (P D W) (RaiseRun.H true 25) :=
 
 /-- **Every position from the raise to `f`'s check is in propagation code or on the way to it**: the state after
 `CallRt Raise` (25), `g`'s propagation code, and the state its `Ret` lands in (30). -/
-theorem raising : ∀ j, 25 ≤ j → j ≤ 30 → Raising (P D W) (RaiseRun.H true) j := by
+theorem raising (CS : CallersRun.CallersStat (P D W)) (hmf : ((P D W).W 1).mf = fMach) :
+    ∀ j, 25 ≤ j → j ≤ 30 → Raising (P D W) (RaiseRun.H true) j := by
   intro j lo hi
   rcases Nat.eq_or_lt_of_le lo with rfl | lt
   · exact .inr (.inr ⟨24, rfl, .inr ⟨1#u32, rfl⟩⟩)
-  · refine .inl (.inl ⟨25, lt, .inl jump, fun m h1 h2 => ?_⟩)
-    have h3 : m < 30 := by omega
-    have h4 : 25 < m := h1
-    interval_cases m
-    · exact .inl ⟨gOps, rfl, rfl, .inl (.label (l := 4#u32) rfl)⟩
-    · exact .inl ⟨gOps, rfl, rfl, .inl (.movNV (d := 0#u8) (imm := 19#u64) rfl rfl (by decide))⟩
-    · exact .inl ⟨gOps, rfl, rfl, .inl (.frameExit (fr := 8#u32) rfl rfl (by decide))⟩
-    · exact .inr ⟨rfl, by omega⟩
+  · rcases Nat.eq_or_lt_of_le hi with rfl | lt30
+    · obtain ⟨NT, hNT, hcalls⟩ := CS.calls
+      have hnot0 : ¬ NT 0 := fun h0 => by
+        exact hNT 0 h0 (RaiseRun.H true 24).m.pc (.CallRt .Raise 1#u32)
+          (rfl : (P D W).prog.opAt (RaiseRun.H true 24).func (RaiseRun.H true 24).m.pc = some (.CallRt .Raise 1#u32))
+      have hcall := hcalls 1 11 0#u32 1#u32 rfl rfl
+      rcases hcall with h0 | ⟨⟨q, l, hq, K⟩, -⟩
+      · exact absurd h0 hnot0
+      · obtain ⟨imm, _, hcmp, -, -⟩ := K.cmp
+        rw [hmf, hq] at hcmp
+        have h12 : fMach.ops.val[11 + 1]? = some (.CmpRI 0#u8 19#i32) := rfl
+        rw [h12] at hcmp
+        have heq := Option.some.inj hcmp
+        injection heq with hcret himm
+        refine .inr (.inl ⟨rfl, q, l, 19#i32, K, ?_, ?_, rfl⟩)
+        · show 12 = q.val + 1; omega
+        · show (P D W).prog.opAt 1 12 = some (.CmpRI ((P D W).W 1).p0.ri.cret 19#i32)
+          rw [← hcret]
+          rfl
+    · refine .inl (.inl ⟨25, lt, .inl jump, fun m h1 h2 => ?_⟩)
+      have h3 : m < 29 := by omega
+      have h4 : 25 < m := h1
+      interval_cases m
+      · exact ⟨gOps, rfl, rfl, .inl (.label (l := 4#u32) rfl)⟩
+      · exact ⟨gOps, rfl, rfl, .inl (.movNV (d := 0#u8) (imm := 19#u64) rfl rfl (by decide))⟩
+      · exact ⟨gOps, rfl, rfl, .inl (.frameExit (fr := 8#u32) rfl rfl (by decide))⟩
 
 /-- **No traversal is at such a position**, on any followed run of the program that is this one (`STEP-RAISED`): `f`'s
 call of `g` is back at `f`'s depth in state 30, and what keeps the walk from going on there is `WRun.Trav`'s
 `¬ R.U`. -/
-theorem no_trav {σ : FullMachine.State Bool} (F : CutWholeRuns.Followed (P D W) abiReal σ (τ D W))
+theorem no_trav (CS : CallersRun.CallersStat (P D W)) (hmf : ((P D W).W 1).mf = fMach)
+    {σ : FullMachine.State Bool} (F : CutWholeRuns.Followed (P D W) abiReal σ (τ D W))
     (h : MacroFacts.FollowedAt F) {j : Nat} (lo : 25 ≤ j) (hi : j ≤ 30) {g c k0 i : Nat} {x : Nat × Nat}
     (e : x.1 = j) :
     ¬ (CutWholeRuns.runOn (P D W) abiReal (τ D W) F.cm F.ma F.pw F.B F.Cut F.E F.U).Trav g c k0 i x := by
@@ -497,7 +534,7 @@ theorem no_trav {σ : FullMachine.State Bool} (F : CutWholeRuns.Followed (P D W)
   refine t.2.2 ?_
   show F.U x.1
   rw [h.prop, e]
-  exact raising j lo hi
+  exact raising CS hmf j lo hi
 
 /-- `g` runs one frame deeper than its caller, from its entry (12) to its `Ret` (29 to 30). -/
 theorem depth : (RaiseRun.H true 11).frames.length = 0 ∧ (RaiseRun.H true 30).frames.length = 0 ∧
@@ -546,7 +583,7 @@ theorem raise_followed :
       (∀ j < 10, FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) = .next [] (RaiseSrc.S true (j + 1))) ∧
       FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true 10) = .done [.evExit exc] (.exited exc) := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos
-    fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h <;> simp [h]
+    fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h]
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)
@@ -557,12 +594,19 @@ theorem raise_followed :
     show g < machProg.functions.val.length
     rw [machFns]
     exact lt
+  have CS : CallersRun.CallersStat (P D W) :=
+    CutCallers.callersStat_of (rd := runData prog) accepted linked A (CutCallers.ulensOf_ok prog)
+  have hmf1 : ((P D W).W 1).mf = fMach := by
+    have h1 : 1 < machProg.functions.val.length := by rw [machFns]; decide
+    have := (A.acc 1 h1).mf
+    rw [machFns] at this
+    exact (A.mf 1 h1).trans (Option.some.inj this).symm
   have M := fun t => StubRun.macroFacts_run (BeamcProofs.SsaSym.W.Reads.ofState s0.m) (progStat A)
     (CutCallers.ulensOf_pos prog) (CutCallers.ulensOf_ne prog) X N (boot D W)
     (runsOwe A s0 σ0 (boot D W)) t
   exact ⟨sigs, D, W, A,
     ⟨progStat A, X, N, boot D W, runsOwe A s0 σ0 (boot D W), M, _, M (τ D W),
-      fun j lo hi g c k0 i x e => no_trav _ (M (τ D W)).followed lo hi e⟩,
+      fun j lo hi g c k0 i x e => no_trav CS hmf1 _ (M (τ D W)).followed lo hi e⟩,
     raise_op D W, RaiseRun.ends true, line_row, fun j h => RaiseSrc.run true j h, RaiseSrc.ends true⟩
 
 end BeamcProofs.Top.RaiseWitness

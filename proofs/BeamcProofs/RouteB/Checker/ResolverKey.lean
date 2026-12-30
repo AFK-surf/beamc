@@ -69,11 +69,13 @@ theorem Keys.rows {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
     (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf :=
   ⟨K.sem, K.terms, K.fun_, K.entries, K.codes⟩
 
-/-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
-that the target is admitted. -/
+/-- **What the producer read at a builtin packed resolver**: argument 1's register, the constant it found there, its
+decoding, and that the target is admitted (`hbif` excludes a non-tail `B_CALL_APPLY` export call). -/
 theorem read_at {g : Nat} (T : TableOf P g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hC : (P.W g).C ci j = some c) {f x : U32}
-    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f x) :
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) (hop : c.op = .CallFunc f x)
+    (hbif : ∀ op imm args roots ws, c.r = .Ok (.Step (.Barrier op imm args roots) ws) →
+      op = mach_verify.segprod.B_CALL_BIF) :
     ∃ (a1 : U8) (k : U64) (m fn n : U32), c.pB.ri.args.val[1]? = some a1 ∧
       mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       Admitted (P.W g).atoms m fn n := by
@@ -82,30 +84,31 @@ theorem read_at {g : Nat} (T : TableOf P g) {ci : Usize} (hs : ci.val < (P.X g).
   · rw [hr, hop] at e
     obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws rfl
     obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, -, -, -, h4, -⟩ :=
-      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e (hbif op imm args roots ws hr)
     exact ⟨a1, k, m, fn, n, h1, h2, h3, h4⟩
   · rw [hr, hop] at e
     obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, h4, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf e
     exact ⟨a1, k, m, fn, n, h1, h2, h3, h4⟩
 
-/-- **A resolver is called on an admitted builtin's key**: at a call of the producer's table, on every run from the
-boot state. -/
+/-- **A packed resolver at a builtin target (`AtPacked`) is called on an admitted builtin's key**: at a call of the
+producer's table, on every run from the boot state. -/
 theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) (hP : ProducerOf P) {f0 : Nat} (init : MachEv.Init P.arch mabi P.prog f0 s0)
     {τ : Traj (edgeW P mabi) s0} {i : Nat} (hin : InLen τ.len i) (run : (τ.st i).outcome = .running)
     (T : TableOf P (τ.st i).func)
     (args : ∀ ci n (cl : Call (P.W (τ.st i).func).mf (P.W (τ.st i).func).sigs (P.W (τ.st i).func).atoms),
       (P.W (τ.st i).func).C ci n = some cl → cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
-    (hc : P.tbl.calleeAt P.prog (τ.st i).func (τ.st i).m.pc = some (.thunk .applyMfaPacked))
+    (hpk : AtPacked P (τ.st i))
     (pr : Produced P (τ.st i)) :
     ∃ m f n, unpack (P.arch.arg (τ.st i).m 1) = some (m, f, n) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) n := by
+  obtain ⟨hc, a1, k, m, fn, n, pos, hpos, h1, h2, h3, h4⟩ := hpk
   obtain ⟨hg, ci, hs, j, c, hj, hC, hp, -⟩ := pr
   have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some c.op := call_opAt c T.code hp.symm
   have hcal := hc
   unfold MachEv.AbiTable.calleeAt at hcal
   rw [hop] at hcal
-  obtain ⟨f, x, hcop, ht⟩ : ∃ f x, c.op = .CallFunc f x ∧ P.tbl.thunkOf f.val = some .applyMfaPacked := by
+  obtain ⟨f, x, hcop, _⟩ : ∃ f x, c.op = .CallFunc f x ∧ P.tbl.thunkOf f.val = some .applyMfaPacked := by
     split at hcal
     · cases hcal
     · cases hcal
@@ -117,7 +120,8 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
         cases hcal
         exact ⟨f, x, Option.some.inj h, ht⟩
     · cases hcal
-  obtain ⟨a1, k, m, fn, n, h1, h2, h3, h4⟩ := read_at T hs hC (K.uniq f ht) hcop
+  have hpos_eq : pos = c.pos := UScalar.eq_of_val_eq (hpos.trans hp.symm)
+  subst hpos_eq
   obtain ⟨j0, hj0, st, v⟩ := BeamcProofs.RouteB.E2.const_before_value_straight h2
   obtain ⟨mm, lr, hm, -⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := τ.st) (ev := τ.ev) (K := i)
     (fun q hq => τ.step q (hin.le hq)) (by rw [τ.start]; exact init) run rfl T.code hp.symm hj0.le st
@@ -129,9 +133,10 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
       cases h
       rw [hP.next _ (.inl rfl)]
       exact fun e => by cases e)
+  have hri : c.pB.ri = (P.W (τ.st i).func).p0.ri := (T.inv ci hs).ok j c hC |>.pb.2.ri
   have ha : P.arch.arg (τ.st i).m 1 = k.bv := by
     have e : P.arch.cArgs[1]? = some a1.val := by
-      rw [← args ci j c hC, List.getElem?_map, h1]
+      rw [← args ci j c hC, hri, List.getElem?_map, h1]
       rfl
     unfold MachEv.Arch.arg
     rw [e, hm]
@@ -146,7 +151,7 @@ theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : 
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) n) :
     (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret := by
   obtain ⟨m, f, n, hu, hb⟩ := key
-  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hpk (τ.step i hin)
+  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hpk.1 (τ.step i hin)
   rcases BeamcProofs.RouteB.E2.applyMfa_builtin_ret sat K.sem hu hb with ⟨h, -⟩ | ⟨h, -⟩
   · exact h
   · exact absurd h hr.2
@@ -160,12 +165,12 @@ theorem key_pos {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (H : SoFar σ0 τ)
     (pos : Pos P τ.st n)
-    (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.thunk .applyMfaPacked)) :
+    (hpk : AtPacked P (τ.st n)) :
     ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
   have out : ¬ InStub P τ.st n := fun h => by
     obtain ⟨op, ho, hs⟩ := H.stub n hin h
-    have hc := hc
+    have hc := hpk.1
     unfold MachEv.AbiTable.calleeAt at hc
     have ho' : P.prog.opAt (τ.st n).func (τ.st n).m.pc = some op := ho
     rw [ho'] at hc
@@ -176,8 +181,8 @@ theorem key_pos {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       cases e
       exact hs.2.1 f x rfl
     · cases hc
-  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin pos out hc
-  exact key_at K hP init hin run (T _ pr.1) (args _ pr.1) hc pr
+  have pr : Produced P (τ.st n) := called_of_pos hP (τ := τ) hin pos out hpk.1
+  exact key_at K hP init hin run (T _ pr.1) (args _ pr.1) hpk pr
 
 /-- `key_pos` at the last position of a followed run. -/
 theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -187,11 +192,11 @@ theorem key_followed {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     {τ : Traj (edgeW P mabi) s0} {n : Nat} (hin : InLen τ.len n) (run : (τ.st n).outcome = .running) (H : SoFar σ0 τ)
     (F : FollowedTo σ0 τ n)
-    (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.thunk .applyMfaPacked)) :
+    (hpk : AtPacked P (τ.st n)) :
     ∃ m f a, unpack (P.arch.arg (τ.st n).m 1) = some (m, f, a) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) a := by
   obtain ⟨-, -, -, pos⟩ := F
-  exact key_pos K hP init T args hin run H (pos n (Nat.le_refl n)) hc
+  exact key_pos K hP init T args hin run H (pos n (Nat.le_refl n)) hpk
 
 /-- **`RunsOwe.xret`**: at the next step of a run followed up to it. -/
 theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}

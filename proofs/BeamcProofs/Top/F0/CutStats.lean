@@ -296,6 +296,20 @@ def noPrim : beamc_core.mach.MachOp → Bool
     | _ => true
   | _ => true
 
+/-- Whether an op is not a call to `THUNK_APPLY_MFA_PACKED`. -/
+def noPacked : beamc_core.mach.MachOp → Bool
+  | .CallFunc f _ => f != 4294967292#u32
+  | _ => true
+
+/-- No `THUNK_APPLY_MFA_PACKED` call in a program whose ops contain none. -/
+theorem no_packed {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, noPacked op = true) (g pc : Nat)
+    (n : U32) : prog.opAt g pc ≠ some (.CallFunc 4294967292#u32 n) := by
+  intro hop
+  have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallFunc 4294967292#u32 n) := hop
+  obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
+  have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
+  simp [noPacked] at ok
+
 /-- No `Prim` call in a program whose ops call no primitive. -/
 theorem no_prim {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, noPrim op = true) (g pc : Nat)
     (sp : U32) : prog.opAt g pc ≠ some (.CallRt .Prim sp) := by
@@ -314,6 +328,15 @@ theorem noMakeFun_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noMakeFun op 
   decide +kernel
 
 theorem noPrim_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noPrim op = true := by
+  rw [instanceOf_f0.funcs]
+  decide +kernel
+
+/-- Whether an op is not a `CallInd`. -/
+def noCallInd : beamc_core.mach.MachOp → Bool
+  | .CallInd _ _ => false
+  | _ => true
+
+theorem noCallInd_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noCallInd op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
@@ -375,8 +398,20 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h names apart A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
-      ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
+    (RtOutApplyMfa.applyOk_of_none
+      (fun _ _ _ => ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩)
+      (fun g pc ⟨hg, ci, j, cl, f, n, op, imm, xs, roots, ws, _, hpos, hop, hf, hr, hopE⟩ => by
+        have e := cl.eq
+        rw [hr, hop] at e
+        obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hopE
+        obtain ⟨_, _, -, -, hci⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hres
+        have hfuncs : iF0.prog.funcs[g]? = some ((progF0 runtime D W).W g).mf.ops.val := by
+          rw [instanceOf_f0.funcs, List.getElem?_map, (A.acc g hg).mf]
+          exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+        have hbad := noCallInd_f0 _ (List.mem_of_getElem? hfuncs) _
+          (List.mem_of_getElem? (by simpa [progF0, hpos] using hci))
+        simp [noCallInd] at hbad)) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_f0 A g hg).raw) s0 σ0 b
     (apart σ0.process.pid)
@@ -397,7 +432,7 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
     Runtime.fetchApart_of_same ThunkReturnLive.runtimeLive_bifStep_outcome (fun _ _ _ _ _ => rfl) fun _ _ => rfl
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
     (by rw [funcs_len3]; decide)
-    (fun g pc s sp hop => by rcases rt_of_all rt_f0 g pc s sp hop with h | h | h | h | h | h | h | h | h | h <;> simp [h])
+    (fun g pc s sp hop => by rcases rt_of_all rt_f0 g pc s sp hop with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
     stats_of_data h names apart A, owes_of_data h names apart A⟩
 

@@ -79,7 +79,8 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallFunc func k0) pos sp start onPath first prev sub =
-      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub')) :
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub'))
+    (hbif : op = mach_verify.segprod.B_CALL_BIF) :
     ∃ a1 k m f n ar1, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
       MfaDecode k m f n ∧ mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ Grows ar1 ar' ∧
       p'.steps = p.steps ∧ op = mach_verify.segprod.B_CALL_BIF ∧
@@ -88,7 +89,7 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
         rets.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rets = ok (ws, ar2) ∧
         mach_verify.segprod.call_roots p' mf ar2 pos sp = ok (roots, ar') := by
   obtain ⟨a1, k, m, f, n, h1, h2, -, dec, hp, -, nt, -, hadm, -, hop, himm⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h hbif
   unfold mach_verify.segprod.one_op at h
   dsimp only at h
   obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -140,8 +141,15 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap
-  · have e := Result.ok_injective h
-    simp at e
+  · obtain ⟨⟨r_e, p_e, ar_e⟩, hpe, he⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective he
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨er, -⟩ := e
+    rw [er] at hpe
+    obtain ⟨-, eop, -⟩ := BeamcProofs.RouteB.E2.packed_export_call_step hpe
+    rw [eop] at hbif
+    unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_BIF at hbif
+    cases hbif
   obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
@@ -230,7 +238,9 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
 registers; the locations it writes and roots, `q` the producer after the check of the call's shape. -/
 theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (hc : W.C ci j = some c) {f k0 : U32} (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
-    (hop : c.op = .CallFunc f k0) (ha : steps[j]? = some a) (tl : TailRes W c → j = c.pB.steps.val.length) :
+    (hop : c.op = .CallFunc f k0) (ha : steps[j]? = some a) (tl : TailRes W c → j = c.pB.steps.val.length)
+    (hbif : ∀ op imm xs roots ws, c.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+      op = mach_verify.segprod.B_CALL_BIF) :
     ∃ a1 k m fn n imm xs roots ar1, c.pB.ri.args.val[1]? = some a1 ∧
       mach_verify.segprod.const_before W.mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       mach_verify.segprod.xreg_words c.arB n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF ∧
@@ -245,7 +255,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
   · rw [hr, hop] at e
     obtain ⟨op, imm, xs, roots, rfl⟩ := callFunc_bar e kind ws rfl
     obtain ⟨a1, k, m, fn, n, ar1, h1, h2, h3, h4, h5, h6, rfl, him, hadm, hri, r0, rets, ar2, hr0, hrets, hcc, hcr⟩ :=
-      resolver_words_grow hf e
+      resolver_words_grow hf e (hbif op imm xs roots ws hr)
     obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr h6
     exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, h4, h5.trans g, hk, him, hadm, c.pA, r0, rets, ar2,
       c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
@@ -468,7 +478,7 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
       s.proc.ctxAddrs a = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) :
     ∃ (ci : Usize) (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (n : Nat) (steps : List SymStep) (a : SymStep)
-      (pin : EntryPin), s.func = g ∧
+      (pin : EntryPin), s.func = g ∧ ci.val < (P.X g).segs.val.length ∧
       BeamcProofs.CertCheck.SegprodTrace.Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 steps (P.W g).arF
         ((P.W g).C ci) ∧ NoErr ((P.W g).C ci) ∧ (P.W g).C ci n = some c ∧ steps[n]? = some a ∧
       c.op = .CallFunc f k0 ∧ s.m.pc = c.pos.val ∧ (TailRes (P.W g) c → n = c.pB.steps.val.length) ∧
@@ -490,7 +500,7 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
   obtain ⟨hs, c, I, hc, hcop, hp, tl, hseen, rc, rs⟩ := current_call tp (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
-  refine ⟨ci, c, _, _, _, pin, hf, I, S.table.noErr ci hs, hc, List.getElem?_eq_getElem hlt, hcop, hp, tl, hctx, rc, rs,
+  refine ⟨ci, c, _, _, _, pin, hf, hs, I, S.table.noErr ci hs, hc, List.getElem?_eq_getElem hlt, hcop, hp, tl, hctx, rc, rs,
     ?_⟩
   intro imm0 xs ro argWord hk words
   have pre := S.grow i pi ci ar0 w0 y psT lits hA ht
@@ -500,6 +510,41 @@ theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).a
     (fun hres nn fa pr => fun coh h1 h2 => words hres nn fa (pre.trans pr) coh h1 h2)
   rw [arch, F.prog] at h
   exact ⟨vs, h⟩
+
+/-- **At a packed export call's step (`B_CALL_APPLY`) the barrier's argument words `2, 3, …` represent values.** -/
+private theorem vals_here_export (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) (hsg : ci.val < X.segs.val.length)
+    (small : y.2.2.1.step.val ≠ opt_verify.seg.NONE.val) {entryCsr : Nat → BitVec 64}
+    {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σs : State World}
+    (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT) (hseen : seen X W ci σt y = σt)
+    (CS : CallStat X) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
+      σt.proc.ctxAddrs a = false) {a : SymStep}
+    (ha : X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) {imm0 : alloc.vec.Vec U64}
+    {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (hk : a.kind = .Barrier mach_verify.segprod.B_CALL_APPLY imm0 xs ro) {argWord : Nat → BitVec 64}
+    (words : ∀ {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {args : alloc.vec.Vec U32},
+      certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (args, ar, st) →
+      (∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) → Facts ar →
+      y.1.nodes.val <+: ar.nodes.val → ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv}
+        {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
+      BeamcProofs.CertCheck.Coh.Coh Zn (Reads.ofState σt.m) ar st E ρ φ → E.ctx = pin.ctx → E.spEntry = pin.sp →
+        ∀ j (hj : j < args.val.length), ρ args.val[j].val = argWord j) :
+    ∃ vs, ArgsRepr (heapView X.arch X.prog σt)
+      ((List.range (xs.val.length - 2)).map fun j => argWord (2 + j)) vs := by
+  have hne : mach_verify.segprod.B_CALL_APPLY ≠ mach_verify.segprod.B_BIFCMP := by
+    unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide
+  obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, pre⟩ :=
+    barrier_next R0 hA ct ht hr hsg small ha hk hne
+  obtain ⟨hop, -, hres, nn⟩ := iter_args hi ha hk
+  have hl : args.val.length = xs.val.length := by
+    simpa [alloc.vec.Vec.deref] using (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
+  rw [← hl]
+  exact BeamcProofs.CertCheck.BifVals.bifApply_vals R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte hop
+    hb hseen fa nnv CS.lk CS.lf CS.stat CS.small wf hreg al8 hnc hres nn (words hres nn fa pre)
 
 /-- **At a direct builtin call the C arguments `2, 3, …` represent values**, as many as the called builtin takes. -/
 theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
@@ -515,7 +560,7 @@ theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g)
       mach_verify.segprod.direct_bif_fun (P.W g).atoms (UScalar.cast .U32 k) = ok (.Ok (m, fn, n)) ∧
       2 + n.val ≤ P.arch.cArgs.length ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => P.arch.arg s.m (2 + i))) vs := by
-  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, -, -, rc, rs, vals⟩ := call_here F S arch h al8 hnc hop
+  obtain ⟨ci, c, j, steps, a, pin, hg, -, I, ne, hc, ha, hcop, hp, -, -, rc, rs, vals⟩ := call_here F S arch h al8 hnc hop
   obtain ⟨o, a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, h4, h5, hl, args, gr, hk, -⟩ :=
     direct_step I ne hc hf hcop ha
   have hri := S.args ci j c hc
@@ -527,21 +572,381 @@ theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g)
     (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh
     ⟨rc.trans e1.symm, by rw [rs, e2]⟩
 
+/-- **`packed_export_call_loop` appends `xs[i..]` to `args`.** -/
+private theorem packed_export_call_loop_val (xs : alloc.vec.Vec U32) (args args' : alloc.vec.Vec U32) (i : Usize)
+    (h : mach_verify.segprod.packed_export_call_loop args xs i = ok args') :
+    args'.val = args.val ++ xs.val.drop i.val := by
+  unfold mach_verify.segprod.packed_export_call_loop at h
+  have gen : ∀ (n : Nat) (a : alloc.vec.Vec U32) (k : Usize), xs.val.length - k.val ≤ n →
+      loop (fun (a1, i1) => mach_verify.segprod.packed_export_call_loop.body xs a1 i1) (a, k) = ok args' →
+      args'.val = a.val ++ xs.val.drop k.val := by
+    intro n
+    induction n with
+    | zero =>
+      intro a k hle hl
+      rw [loop.eq_1] at hl
+      dsimp only at hl
+      unfold mach_verify.segprod.packed_export_call_loop.body at hl
+      have hge : ¬ k < xs.len := by simp [alloc.vec.Vec.len]; omega
+      simp only [hge, ↓reduceIte, bind_ok] at hl
+      have e := Result.ok_injective hl
+      subst e
+      have : xs.val.drop k.val = [] := List.drop_eq_nil_of_le (by omega)
+      simp [this]
+    | succ n ih =>
+      intro a k hle hl
+      rw [loop.eq_1] at hl
+      dsimp only at hl
+      unfold mach_verify.segprod.packed_export_call_loop.body at hl
+      by_cases hlt : k < xs.len
+      · simp only [hlt, ↓reduceIte] at hl
+        obtain ⟨r, hr, hl⟩ := (bind_eq_ok _ _ _).mp hl
+        obtain ⟨v, hv, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨a1, ha1, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        obtain ⟨k1, hk1, hr⟩ := (bind_eq_ok _ _ _).mp hr
+        have hre : r = ControlFlow.cont (a1, k1) := (Result.ok_injective hr).symm
+        subst hre
+        dsimp only at hl
+        have hk' : k.val < xs.val.length := by simpa [alloc.vec.Vec.len] using hlt
+        have hv' : v = xs.val[k.val] := by
+          have := BeamcProofs.RouteB.E2.vidx_some hv
+          rw [List.getElem?_eq_getElem hk'] at this
+          exact Option.some.inj this.symm
+        have hk1v : k1.val = k.val + 1 := by
+          have := UScalar.add_equiv k 1#usize
+          rw [hk1] at this
+          simp at this
+          exact this.2.1
+        have ha1v : a1.val = a.val ++ [v] := by
+          have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
+          exact this
+        have res := ih a1 k1 (by omega) hl
+        rw [res, ha1v, hv', hk1v, List.append_assoc, List.singleton_append,
+          List.drop_eq_getElem_cons hk']
+      · simp only [hlt, ↓reduceIte, bind_ok] at hl
+        have e := Result.ok_injective hl
+        subst e
+        have : xs.val.drop k.val = [] := List.drop_eq_nil_of_le (by simp [alloc.vec.Vec.len] at hlt; omega)
+        simp [this]
+  exact gen (xs.val.length - i.val) args i (Nat.le_refl _) h
+
+/-- **`words` at a packed export barrier** (`args = [m_enc, f_enc] ++ xs`): argument node `2 + j` holds x register `j`. -/
+theorem packed_export_words {World : Type} {mabi : MachEv.Abi} {s : MachEv.State World}
+    (xr : 16 ≤ mabi.xRegs)
+    (off : ∀ i < 16, mabi.ctxOff (.xReg i) = BeamcProofs.CertCheck.CutArgLoc.ctxOffXRegs + 8 * i)
+    {arP0 arP1 arP2 arP' : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32}
+    {m_val f_val : U64}
+    {m_enc f_enc : U32} {xs : alloc.vec.Vec U32} {full : alloc.vec.Vec U32}
+    (hm_imm : ssa_sym.sym.Arena.imm arP0 m_val = ok (m_enc, arP1))
+    (hf_imm : ssa_sym.sym.Arena.imm arP1 f_val = ok (f_enc, arP2))
+    (hx : mach_verify.segprod.xreg_words arP2 n = ok (.Ok xs, arP'))
+    (hfull : full.val = [m_enc, f_enc] ++ xs.val)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {args : alloc.vec.Vec U32}
+    (h : certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref full) = ok (args, ar', st'))
+    (ne : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE)
+    (wf : BeamcProofs.CertCheck.SegprodSound.WFC ar')
+    (pre : arP'.nodes.val <+: ar'.nodes.val) (no : arP'.overflow = false)
+    (sm : ar'.nodes.val.length ≤ 4294967295) {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : BeamcProofs.CertCheck.Coh.Coh Zn (Reads.ofState s.m) ar' st' E ρ φ)
+    (hctx : E.ctx = s.proc.ctxAddr) :
+    ∀ k (hk : k < args.val.length),
+      ρ args.val[k].val =
+        if k = 0 then m_val.bv
+        else if k = 1 then f_val.bv
+        else xWord mabi s (k - 2) := by
+  obtain ⟨hlen, hn, wr⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx
+  intro k hk
+  exact BeamcProofs.CertCheck.SameArgs.words_of (Reads.ofState s.m) h ne hc
+    (argWord := fun k =>
+      if k = 0 then m_val.bv
+      else if k = 1 then f_val.bv
+      else xWord mabi s (k - 2)) (fun k hk => by
+      rcases k with _ | _ | k'
+      · simp only [↓reduceIte]
+        have g12 := BeamcProofs.CertCheck.LiveWalk.grows_trans
+          (BeamcProofs.CertCheck.SegprodTrace.imm_grows' hf_imm)
+          (BeamcProofs.CertCheck.SegprodTrace.xreg_words_grows hx)
+        simpa [alloc.vec.Vec.deref, hfull] using
+          (BeamcProofs.CertCheck.SegprodSound.imm_writes hm_imm ⟨wf, sm, hc.pv⟩ (g12.1.trans pre)
+            (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g12 no)).1
+      · simp only [show (1 : Nat) ≠ 0 by decide, ↓reduceIte]
+        have gx := BeamcProofs.CertCheck.SegprodTrace.xreg_words_grows hx
+        simpa [alloc.vec.Vec.deref, hfull] using
+          (BeamcProofs.CertCheck.SegprodSound.imm_writes hf_imm ⟨wf, sm, hc.pv⟩
+            (gx.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gx no)).1
+      · simp only [Nat.add_eq_zero_iff, one_ne_zero, and_false, ↓reduceIte]
+        have hk' : k' < xs.val.length := by
+          simp [alloc.vec.Vec.deref, hfull] at hk
+          omega
+        have j16 : k' < 16 := by
+          have hn16 : n.val ≤ 16 := by
+            have hxw := hx
+            unfold mach_verify.segprod.xreg_words at hxw
+            simp only [lift, bind_ok] at hxw
+            by_cases hgt : UScalar.cast .Usize n > abi.CTX_X_REG_COUNT
+            · rw [if_pos hgt] at hxw; cases Result.ok_injective hxw
+            · have hle : (UScalar.cast .Usize n).val ≤ abi.CTX_X_REG_COUNT.val :=
+                Nat.le_of_not_lt (by simpa [gt_iff_lt] using hgt)
+              have hcx : abi.CTX_X_REG_COUNT.val = 16 := by
+                unfold abi.CTX_X_REG_COUNT; decide
+              have hnv : (UScalar.cast .Usize n).val = n.val := by
+                rcases System.Platform.numBits_eq with nb | nb <;>
+                  simp [UScalar.cast_val_eq, nb] <;> omega
+              omega
+          rw [hlen] at hk'
+          omega
+        have w' := wr E ρ ar' ⟨wf, sm, hc.pv⟩ pre no s.m k' hk'
+        have e' : xWord mabi s k' =
+            s.m.mem.readSized
+              (E.ctx + BitVec.ofNat 64 (BeamcProofs.CertCheck.CutArgLoc.ctxOffXRegs + 8 * k')) 8 := by
+          rw [BeamcProofs.Sim.MachEv.xWord_lt (Nat.lt_of_lt_of_le j16 xr), hctx, ← off k' j16]
+          rfl
+        show BeamcProofs.RouteB.Checker.MachStepEffect.Writes _ _ _ _ (xWord mabi s k')
+        rw [e']
+        simpa [alloc.vec.Vec.deref, hfull] using w') k hk
+
+/-- **If `packed_export_call` succeeded, `is_erlang_apply` answered `false`.** -/
+private theorem packed_export_call_not_apply {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Usize} {s : I64} {atoms : Slice String}
+    {m f n : U32} {op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar')) :
+    ∃ sm sf dm df,
+      Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+      Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+      mach_verify.segprod.is_erlang_apply dm df n = ok false := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨im, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hm : im ≥ atoms.len
+  · rw [if_pos hm] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hm] at h
+  obtain ⟨ifun, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hf : ifun ≥ atoms.len
+  · rw [if_pos hf] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hf] at h
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sm, hsm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨dm, hdm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sf, hsf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨df, hdf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ba, hba, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases ha : ba = true
+  · rw [if_pos ha] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg ha] at h
+  have hba' : ba = false := by simpa using ha
+  subst hba'
+  have h4 := BeamcProofs.RouteB.E2.lift_eq hi4
+  have h5 := BeamcProofs.RouteB.E2.lift_eq hi5
+  exact ⟨sm, sf, dm, df, by simpa [h4] using hsm, by simpa [h5] using hsf, hdm, hdf, hba⟩
+
+/-- **What `packed_export_call` checked and emitted**: `B_CALL_APPLY`, `imm = []`, atom bounds, `is_erlang_apply = false`,
+and `args = [m_enc, f_enc] ++ xs_words` where `xreg_words ar2 n = ok (.Ok xs_words, ar3)`. -/
+theorem packed_export_call_info {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Usize} {s : I64} {atoms : Slice String}
+    {m f n op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar')) :
+    p' = p ∧ op = mach_verify.segprod.B_CALL_APPLY ∧ imm.val = [] ∧
+      m.val < atoms.val.length ∧ f.val < atoms.val.length ∧
+      (∃ sm sf dm df,
+        Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+        Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+        alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+        mach_verify.segprod.is_erlang_apply dm df n = ok false ∧
+        mach_verify.linear.table.arg_row_from dm df (UScalar.cast .Usize n) 0#usize = ok none) ∧
+      (∃ sp1 q sp2,
+        mach_verify.segprod.call_safepoint mf pos = ok sp1 ∧
+        pos + 3#usize = ok q ∧
+        mach_verify.segprod.call_safepoint mf q = ok sp2 ∧
+        mach_verify.segprod.same_safepoint mf sp1 sp2 = ok true) ∧
+      ∃ m_val f_val m_enc f_enc ar1 ar2 ar3 xs,
+        abi.encode_atom m = ok m_val ∧
+        abi.encode_atom f = ok f_val ∧
+        ssa_sym.sym.Arena.imm ar m_val = ok (m_enc, ar1) ∧
+        ssa_sym.sym.Arena.imm ar1 f_val = ok (f_enc, ar2) ∧
+        mach_verify.segprod.xreg_words ar2 n = ok (.Ok xs, ar3) ∧
+        args.val = [m_enc, f_enc] ++ xs.val ∧
+        Grows ar3 ar' := by
+  have hna := packed_export_call_not_apply h
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨im, him, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hm : im ≥ atoms.len
+  · rw [if_pos hm] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hm] at h
+  obtain ⟨ifun, hifun, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hf : ifun ≥ atoms.len
+  · rw [if_pos hf] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg hf] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ba, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases ha : ba = true
+  · rw [if_pos ha] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg ha] at h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sm', hsm', h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨dm', hdm', h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sf', hsf', h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨df', hdf', h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, ho_arg, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h; have e := Result.ok_injective h; simp at e
+  rw [if_neg harg] at h
+  have harg_none : o_arg = none := by
+    cases o_arg with
+    | none => rfl
+    | some _ => exact absurd rfl harg
+  have hna' : ∃ sm sf dm df,
+      Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
+      Slice.index_usize atoms (UScalar.cast .Usize f) = ok sf ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+      mach_verify.segprod.is_erlang_apply dm df n = ok false ∧
+      mach_verify.linear.table.arg_row_from dm df (UScalar.cast .Usize n) 0#usize = ok none := by
+    obtain ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, hba⟩ := hna
+    have ei6 : i6 = UScalar.cast .Usize m := (BeamcProofs.RouteB.E2.lift_eq hi6).symm
+    have ei7 : i7 = UScalar.cast .Usize f := (BeamcProofs.RouteB.E2.lift_eq hi7).symm
+    have ei8 : i8 = UScalar.cast .Usize n := (BeamcProofs.RouteB.E2.lift_eq hi8).symm
+    rw [ei6, hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
+    rw [ei7, hsf] at hsf'; obtain rfl := Result.ok_injective hsf'
+    obtain rfl := Result.ok_injective (hdm.symm.trans hdm')
+    obtain rfl := Result.ok_injective (hdf.symm.trans hdf')
+    rw [ei8, harg_none] at ho_arg
+    exact ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, hba, ho_arg⟩
+  obtain ⟨sp1, hsp1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨q3, hq3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sp2, hsp2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb_sp, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  swap
+  · rw [if_neg hb] at h; have e := Result.ok_injective h; simp at e
+  rw [if_pos hb] at h
+  obtain ⟨m_val, hm_ea, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨m_enc, ar1⟩, hm_imm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨f_val, hf_ea, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨f_enc, ar2⟩, hf_imm, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar3⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
+    have e := Result.ok_injective h; simp at e
+  obtain ⟨args2, hloop, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, ar4⟩, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, ar5⟩, hcr, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+    opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+  obtain ⟨eop, eimm, eargs, -, -, ep, ear⟩ := e
+  subst eargs ep ear
+  have ha1v : a1.val = [m_enc] := by
+    simpa [alloc.vec.Vec.new] using BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
+  have ha2v : a2.val = [m_enc, f_enc] := by
+    have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha2
+    simpa [ha1v] using this
+  have hlv := packed_export_call_loop_val val a2 args2 0#usize hloop
+  refine ⟨rfl, eop.symm, by rw [← eimm]; rfl, ?_, ?_, hna', ⟨sp1, q3, sp2, hsp1, hq3, hsp2, hb ▸ hb_sp⟩,
+    m_val, f_val, m_enc, f_enc, ar1, ar2, ar3, val,
+    hm_ea, hf_ea, hm_imm, hf_imm, hx, ?_,
+    (call_clobbers_grows hcc).trans (call_roots_grows hcr)⟩
+  · have : im.val < atoms.val.length := by simp only [ge_iff_le, not_le] at hm; exact hm
+    rw [← BeamcProofs.RouteB.E2.lift_eq him] at this; simpa using this
+  · have : ifun.val < atoms.val.length := by simp only [ge_iff_le, not_le] at hf; exact hf
+    rw [← BeamcProofs.RouteB.E2.lift_eq hifun] at this; simpa using this
+  · simpa [ha2v] using hlv
+
+/-- **`is_erlang_apply` returns `false` only when the MFA is not `erlang:apply/2,3`.** -/
+private theorem is_erlang_apply_not {dm df : Str} {n : U32}
+    (h : mach_verify.segprod.is_erlang_apply dm df n = ok false) :
+    ¬ (dm.val = beamc_core.utf8Bytes "erlang" ∧ df.val = beamc_core.utf8Bytes "apply" ∧
+      (n.val = 2 ∨ n.val = 3)) := by
+  rintro ⟨hm, hf, hn⟩
+  have hbytes_m : dm.val = [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8] := by
+    rw [hm]; decide +kernel
+  have hbytes_f : df.val = [97#u8, 112#u8, 112#u8, 108#u8, 121#u8] := by
+    rw [hf]; decide +kernel
+  have hcm : beam.keys.cmp_bytes dm (Array.to_slice
+      (Array.make 6#usize [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8])) = ok 0#i32 := by
+    have h0 := BeamcProofs.Sim.BeamToSsa.LiftBifSearch.cmpBytes_eq dm
+      (Array.to_slice (Array.make 6#usize [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8]))
+    have h1 : BeamcProofs.Sim.BeamToSsa.LiftBifSearch.cmpBytes dm.val
+        (Array.to_slice (Array.make 6#usize [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8])).val = 0#i32 := by
+      rw [hbytes_m]; decide +kernel
+    rw [h1] at h0
+    exact h0
+  have hcf : beam.keys.cmp_bytes df (Array.to_slice
+      (Array.make 5#usize [97#u8, 112#u8, 112#u8, 108#u8, 121#u8])) = ok 0#i32 := by
+    have h0 := BeamcProofs.Sim.BeamToSsa.LiftBifSearch.cmpBytes_eq df
+      (Array.to_slice (Array.make 5#usize [97#u8, 112#u8, 112#u8, 108#u8, 121#u8]))
+    have h1 : BeamcProofs.Sim.BeamToSsa.LiftBifSearch.cmpBytes df.val
+        (Array.to_slice (Array.make 5#usize [97#u8, 112#u8, 112#u8, 108#u8, 121#u8])).val = 0#i32 := by
+      rw [hbytes_f]; decide +kernel
+    rw [h1] at h0
+    exact h0
+  have as_b : ∀ {β : Type} (s : Str) (g : Slice U8 → Result β),
+      (do let x ← BeamcCore.CertCheck.core.str.Str.as_bytes s; g x) = g s := by
+    intro β s g
+    unfold BeamcCore.CertCheck.core.str.Str.as_bytes
+    exact bind_tc_ok (α := Slice U8) s g
+  unfold mach_verify.segprod.is_erlang_apply at h
+  rcases hn with hn | hn
+  · have hn' : n = 2#u32 := UScalar.eq_of_val_eq hn
+    subst hn'
+    simp only [↓reduceIte, as_b, lift, bind_ok] at h
+    rw [hcm] at h
+    simp only [bind_ok, ↓reduceIte, as_b, lift] at h
+    rw [hcf] at h
+    simp only [bind_ok] at h
+    have := Result.ok_injective h
+    exact absurd this (by decide)
+  · have hn' : n = 3#u32 := UScalar.eq_of_val_eq hn
+    subst hn'
+    simp only [show (3#u32 : U32) ≠ 2#u32 by decide, ↓reduceIte, as_b, lift, bind_ok] at h
+    rw [hcm] at h
+    simp only [bind_ok, ↓reduceIte, as_b, lift] at h
+    rw [hcf] at h
+    simp only [bind_ok] at h
+    have := Result.ok_injective h
+    exact absurd this (by decide)
+
 /-- **At a packed resolver's call the first x registers represent values**, as many as its key says. -/
 theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
     (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
       s.proc.ctxAddrs a = false) {f k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0))
-    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) :
+    (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    (hbif : ∀ ci c j, ci.val < (P.X g).segs.val.length → (P.W g).C ci j = some c → c.pos.val = s.m.pc →
+      ∀ op imm xs roots ws, c.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+        op = mach_verify.segprod.B_CALL_BIF) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a1 : U8) (k : U64) (m fn n : U32),
       s.func = g ∧ c.op = .CallFunc f k0 ∧ s.m.pc = c.pos.val ∧ c.pB.ri.args.val.map (·.val) = P.arch.cArgs ∧
       c.pB.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before (P.W g).mf c.pos a1 = ok (some k) ∧
-      MfaDecode k m fn n ∧
+      MfaDecode k m fn n ∧ Admitted (P.W g).atoms m fn n ∧
       ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map (fun i => xWord mabi s i)) vs := by
-  obtain ⟨ci, c, j, steps, a, pin, hg, I, ne, hc, ha, hcop, hp, tl, hctx, -, -, vals⟩ := call_here F S arch h al8 hnc hop
-  obtain ⟨a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, hx, gr, hk, -⟩ := resolver_step I ne hc hf hcop ha tl
-  refine ⟨c, a1, k, m, fn, n, hg, hcop, hp, S.args ci j c hc, h1, h2, h3, ?_⟩
+  obtain ⟨ci, c, j, steps, a, pin, hg, hs, I, ne, hc, ha, hcop, hp, tl, hctx, -, -, vals⟩ := call_here F S arch h al8 hnc hop
+  obtain ⟨a1, k, m, fn, n, imm, xs, ro, ar1, h1, h2, h3, hx, gr, hk, -, hadm, -⟩ :=
+    resolver_step I ne hc hf hcop ha tl (hbif ci c j hs hc (hg ▸ hp.symm))
+  refine ⟨c, a1, k, m, fn, n, hg, hcop, hp, S.args ci j c hc, h1, h2, h3, hadm, ?_⟩
   rw [← (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx).1]
   refine vals hk fun hres nn fa pre => ?_
   intro Zn E ρ φ coh e1 _
@@ -556,7 +961,7 @@ theorem thunk_of_body (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X 
       s.proc.ctxAddrs a = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) (big : 4294967040 ≤ f.val) :
     mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
-  obtain ⟨ci, c, j, steps, a, pin, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h al8 hnc hop
+  obtain ⟨ci, c, j, steps, a, pin, -, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h al8 hnc hop
   rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, ho⟩
   swap
   · rw [hcop] at ho
@@ -733,23 +1138,214 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
     simp only [MachEv.RowSem.pre]
     exact ⟨m.val, fn.val, a.val, vs, by rw [ha]; exact BK.key g hg h1 h2 h3 h4, h5, hv⟩
   · obtain rfl : kind = .applyMfaPacked := Option.some.inj (hth.symm.trans (S.thunk f hf))
-    obtain ⟨cl, a1, k, m, fn, a, hfn, hcop, hp, hri, h2, h3, h4, vs, hv⟩ :=
-      resolver_vals S.call F SF arch body al8 hnc hop hf
-    have ha := arg1_at init hin run hfn F.code hp hcop hri
-      (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e) h2 h3
-    obtain ⟨m', f', a', hu, hb⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)
-      (fun g hg => (S.fn g hg).args) hin run so H hc
-    have e : unpack (P.arch.arg (τ.st n).m 1) = some (m.val, fn.val, a.val) := by
-      rw [ha, K.unpack, BeamcProofs.RouteB.E2.AdmittedF0.mfaDecode_vals h4]
-    have e' := Option.some.inj (hu.symm.trans e)
-    simp only [Prod.mk.injEq] at e'
-    obtain ⟨rfl, rfl, ea⟩ := e'
-    rw [K.sem]
-    simp only [MachEv.RowSem.pre]
-    refine ⟨m.val, fn.val, a', hu, fun _ => ⟨?_, fun _ => ⟨vs, by rw [ea]; exact hv⟩⟩⟩
-    rintro ⟨n1, n2, h⟩
-    rw [n1, n2] at hb
-    rcases h with h | h <;> rw [h] at hb <;> exact absurd hb (by decide)
+    by_cases hbif : ∀ ci c j, ci.val < (P.X g).segs.val.length → (P.W g).C ci j = some c → c.pos.val = (τ.st n).m.pc →
+        ∀ op imm xs roots ws, c.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
+          op = mach_verify.segprod.B_CALL_BIF
+    · obtain ⟨cl, a1, k, m, fn, a, hfn, hcop, hp, hri, h2, h3, h4, hadm, vs, hv⟩ :=
+        resolver_vals S.call F SF arch body al8 hnc hop hf hbif
+      have ha := arg1_at init hin run hfn F.code hp hcop hri
+        (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e) h2 h3
+      have hpk : AtPacked P (τ.st n) :=
+        ⟨hc, a1, k, m, fn, a, cl.pos, hp.symm,
+          by
+            obtain ⟨ci, c, j, steps2, a2, pin2, hfn2, -, hI2, hne2, hC, ha2, hcop', hp', -⟩ :=
+              call_here F SF arch body al8 hnc hop
+            have hri' := (hI2.ok _ _ hC).pb.2.ri
+            have hri_c : c.pB.ri.args.val.map (·.val) = P.arch.cArgs := SF.args ci j c hC
+            have hmap_eq : c.pB.ri.args.val.map (·.val) = cl.pB.ri.args.val.map (·.val) := hri_c.trans hri.symm
+            have h1_eq : c.pB.ri.args.val[1]? = some a1 := by
+              have := congrArg (·[1]?) hmap_eq
+              rw [List.getElem?_map, List.getElem?_map, h2] at this
+              cases hc1 : c.pB.ri.args.val[1]? with
+              | none => simp [hc1] at this
+              | some a1' =>
+                simp [hc1] at this
+                exact congrArg some (UScalar.eq_of_val_eq this)
+            exact hfn ▸ (hri' ▸ h1_eq),
+          hfn ▸ h3, h4, hfn ▸ hadm⟩
+      obtain ⟨m', f', a', hu, hb⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)
+        (fun g hg => (S.fn g hg).args) hin run so H hpk
+      have e : unpack (P.arch.arg (τ.st n).m 1) = some (m.val, fn.val, a.val) := by
+        rw [ha, K.unpack, BeamcProofs.RouteB.E2.AdmittedF0.mfaDecode_vals h4]
+      have e' := Option.some.inj (hu.symm.trans e)
+      simp only [Prod.mk.injEq] at e'
+      obtain ⟨rfl, rfl, ea⟩ := e'
+      rw [K.sem]
+      simp only [MachEv.RowSem.pre]
+      refine ⟨m.val, fn.val, a', hu, fun _ => ⟨?_, fun _ => ⟨vs, by rw [ea]; exact hv⟩⟩⟩
+      rintro ⟨n1, n2, h⟩
+      rw [n1, n2] at hb
+      rcases h with h | h <;> rw [h] at hb <;> exact absurd hb (by decide)
+    · push_neg at hbif
+      obtain ⟨ci0, c0, j0, hs0, hC0, hpos0, op0, imm0, xs0, roots0, ws0, hr0, hne_op⟩ := hbif
+      obtain ⟨ci, cl, j, steps, a0, pin, hfn, -, I, ne, hC, ha0, hcop, hp, tl, hctx, hrc, hrs, _⟩ :=
+        call_here F SF arch body al8 hnc hop
+      have hri_c : cl.pB.ri = (P.W g).p0.ri := (I.ok _ _ hC).pb.2.ri
+      have hri_args : cl.pB.ri.args.val.map (·.val) = P.arch.cArgs := SF.args ci j cl hC
+      have hna : ∀ sm sf dm df (m f a : U32),
+          Slice.index_usize (P.W g).atoms (UScalar.cast .Usize m) = ok sm →
+          Slice.index_usize (P.W g).atoms (UScalar.cast .Usize f) = ok sf →
+          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm →
+          alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df →
+          mach_verify.segprod.is_erlang_apply dm df a = ok false →
+          ¬ (P.prog.atomName m.val = "erlang" ∧ P.prog.atomName f.val = "apply" ∧ (a.val = 2 ∨ a.val = 3)) := by
+        intro sm sf dm df m fn a hsm hsf hdm hdf hia
+        have hm_name : P.prog.atomName m.val = sm :=
+          K.atoms g hg m.val sm (by
+            obtain ⟨lt, he⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsm
+            have hcv : (UScalar.cast .Usize m).val = m.val := by
+              have hlt32 : m.val < 2 ^ 32 := m.hmax
+              rcases System.Platform.numBits_eq with nb | nb <;>
+                simp [UScalar.cast_val_eq, nb] <;> omega
+            rw [List.getElem?_eq_getElem (by simpa [hcv] using lt)]
+            exact congrArg some (by simpa [hcv] using he.symm))
+        have hf_name : P.prog.atomName fn.val = sf :=
+          K.atoms g hg fn.val sf (by
+            obtain ⟨lt, he⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsf
+            have hcv : (UScalar.cast .Usize fn).val = fn.val := by
+              have hlt32 : fn.val < 2 ^ 32 := fn.hmax
+              rcases System.Platform.numBits_eq with nb | nb <;>
+                simp [UScalar.cast_val_eq, nb] <;> omega
+            rw [List.getElem?_eq_getElem (by simpa [hcv] using lt)]
+            exact congrArg some (by simpa [hcv] using he.symm))
+        have hdm_b : dm.val = beamc_core.utf8Bytes sm := by
+          unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref at hdm
+          by_cases hl : (beamc_core.utf8Bytes sm).length ≤ Usize.max
+          · rw [dif_pos hl] at hdm
+            have e := Result.ok_injective hdm
+            rw [← e]
+            simp [Slice.from_val]
+          · rw [dif_neg hl] at hdm
+            exact absurd hdm (by simp [fail])
+        have hdf_b : df.val = beamc_core.utf8Bytes sf := by
+          unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref at hdf
+          by_cases hl : (beamc_core.utf8Bytes sf).length ≤ Usize.max
+          · rw [dif_pos hl] at hdf
+            have e := Result.ok_injective hdf
+            rw [← e]
+            simp [Slice.from_val]
+          · rw [dif_neg hl] at hdf
+            exact absurd hdf (by simp [fail])
+        rintro ⟨em, ef, ea⟩
+        exact is_erlang_apply_not hia ⟨by rw [hdm_b, ← hm_name, em], by rw [hdf_b, ← hf_name, ef], ea⟩
+      have hcop0 : c0.op = .CallFunc f k0 := by
+        have h1 : P.prog.opAt (τ.st n).func (τ.st n).m.pc = some c0.op :=
+          call_opAt c0 (hfn ▸ F.code) hpos0.symm
+        exact Option.some.inj (h1.symm.trans hop)
+      obtain ⟨a1, k, m, fn, a, h2, h3, -, h4, hp0A, -, -, -, hbr⟩ :=
+        BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf
+          (by rw [← hcop0, ← hr0]; exact c0.eq)
+      rcases hbr with ⟨hb', -⟩ | ⟨eop, eimm, hm_lt, hf_lt, hexp, -⟩
+      · exfalso
+        exact absurd hb' hne_op
+      · obtain ⟨-, eC', pin', c0', cm', ma', pw', σs', pi', ci', ar0', w0', y', psT', lits', tr', i',
+          hb_inv, hA', ct', -, ht', hr', -⟩ := body
+        obtain ⟨_, _, _, -, -, ⟨hctx', -⟩, -, -, -, tp'⟩ := id hb_inv
+        obtain ⟨hs', c', I', hc', hcop', hp', htl', hseen', hrc', -⟩ :=
+          current_call tp' (by rw [F.prog]; exact hop)
+        have hlt' := I'.lt hc'
+        have cap' := I'.cap
+        have ha' := List.getElem?_eq_getElem hlt'
+        obtain ⟨op', imm', xs', roots', ws', hr'c⟩ :
+            ∃ op' imm' xs' roots' ws', c'.r = .Ok (.Step (.Barrier op' imm' xs' roots') ws') := by
+          have e := c'.eq
+          rcases EventTgt.rt_answer hc' (SF.table.noErr ci' hs') (.inr (.inr ⟨f, k0, hcop'⟩)) with
+            ⟨kind', ws', hr'c⟩ | ⟨hr'c, -⟩
+          · rw [hr'c, hcop'] at e
+            obtain ⟨op', imm', xs', roots', rfl⟩ := callFunc_bar e kind' ws' rfl
+            exact ⟨op', imm', xs', roots', ws', hr'c⟩
+          · exfalso
+            have e' := c'.eq
+            rw [hr'c, hcop'] at e'
+            obtain ⟨_, _, _, _, _, -, -, -, -, htm, -⟩ :=
+              BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf e'
+            obtain ⟨_, _, _, _, _, -, -, -, -, -, -, htm0, -⟩ :=
+              BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf
+                (by rw [← hcop0, ← hr0]; exact c0.eq)
+            have hp_eq : c'.pos = c0.pos := UScalar.eq_of_val_eq (hp'.symm.trans hpos0.symm)
+            rw [hp_eq] at htm
+            have hrb0 := ((SF.table.inv ci0 hs0).ok _ _ hC0).pb.2
+            have hrc0 : BeamcProofs.CertCheck.SegprodTrace.Rest (P.W g).p0 c0.pA := by
+              rw [hp0A]
+              exact ⟨hrb0.ri, hrb0.labelPos, hrb0.isCut, hrb0.frame⟩
+            have hrc' := (I'.ok _ _ hc').pb.2
+            have hr0' : BeamcProofs.CertCheck.SegprodTrace.Rest c0.pA _ :=
+              ⟨hrc'.ri.trans hrc0.ri.symm, hrc'.labelPos.trans hrc0.labelPos.symm,
+               hrc'.isCut.trans hrc0.isCut.symm, hrc'.frame.trans hrc0.frame.symm⟩
+            have h0 := (BeamcProofs.RouteB.Checker.MacroPred.tail_mfa_at_congr hr0' _ _).symm.trans htm
+            rw [htm0] at h0
+            cases Result.ok_injective h0
+        have e_c' := c'.eq
+        rw [hr'c, hcop'] at e_c'
+        obtain ⟨a1', k', m', fn', a', h2', h3', -, h4', hpA', -, -, -, hbr'⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf e_c'
+        have hpA_steps : c'.pA.steps = c'.pB.steps := by rw [hpA']
+        obtain ⟨hstep_k, gF', -⟩ := kind_of_step I' hc' ha' hr'c hpA_steps
+        have hpre' := SF.grow i' pi' ci' ar0' w0' y' psT' lits' hA' ht'
+        have hri' : c'.pB.ri.args.val.map (·.val) = P.arch.cArgs := SF.args ci' _ c' hc'
+        have ha_c' := arg1_at init hin run hfn F.code hp' hcop' hri'
+          (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e)
+          h2' h3'
+        have hu' : unpack (P.arch.arg (τ.st n).m 1) = some (m'.val, fn'.val, a'.val) := by
+          rw [ha_c', K.unpack, BeamcProofs.RouteB.E2.AdmittedF0.mfaDecode_vals h4']
+        rcases hbr' with ⟨hb', -⟩ | ⟨eop', eimm', hm_lt', hf_lt', hexp', -⟩
+        · obtain ⟨a1'', k'', m'', fn'', n'', imm'', xs'', ro'', ar1'', h1'', h2'', h3'', hx'', gr'', hk'', -, hadm'', -⟩ :=
+            resolver_step I' (SF.table.noErr ci' hs') hc' hf hcop' ha' htl'
+              (fun _ _ _ _ _ hr'' => by rw [hr'c] at hr''; cases hr''; exact hb')
+          have hpk : AtPacked P (τ.st n) :=
+            ⟨hc, a1'', k'', m'', fn'', n'', c'.pos, hp'.symm,
+              by exact hfn ▸ ((I'.ok _ _ hc').pb.2.ri ▸ h1''), hfn ▸ h2'', h3'', hfn ▸ hadm''⟩
+          obtain ⟨m1, f1, a1_, hu1, hb1⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)
+            (fun g hg => (S.fn g hg).args) hin run so H hpk
+          have ha'' := arg1_at init hin run hfn F.code hp' hcop' hri'
+            (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e)
+            h1'' h2''
+          have e_u : unpack (P.arch.arg (τ.st n).m 1) = some (m''.val, fn''.val, n''.val) := by
+            rw [ha'', K.unpack, BeamcProofs.RouteB.E2.AdmittedF0.mfaDecode_vals h3'']
+          have e_eq := Option.some.inj (hu1.symm.trans e_u)
+          simp only [Prod.mk.injEq] at e_eq
+          obtain ⟨rfl, rfl, ea⟩ := e_eq
+          obtain ⟨vs, hv⟩ := vals_here (Reads.ofState (τ.st n).m) hA' ct' ht' hr' hs' (by omega)
+            hb_inv hseen' SF.call SF.edge.wf SF.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) ha' hk''
+            (argWord := fun j => xWord abiReal (τ.st n) j)
+            (fun hres nn fa pr _ _ _ _ coh h1 h2 =>
+              BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hx'' hres nn fa.1
+                (gr''.1.trans (hpre'.trans pr))
+                (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr'' SF.room) fa.2.2.2.1 coh (h1.trans hctx'))
+          rw [K.sem]
+          simp only [MachEv.RowSem.pre]
+          refine ⟨m''.val, fn''.val, a1_, hu1, fun _ => ⟨?_, fun _ => ⟨vs, ?_⟩⟩⟩
+          · rintro ⟨n1, n2, h⟩
+            rw [n1, n2] at hb1
+            rcases h with h | h <;> rw [h] at hb1 <;> exact absurd hb1 (by decide)
+          · rw [ea, ← (BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx'').1]
+            rw [arch, F.prog] at hv
+            exact hv
+        · obtain ⟨-, -, -, -, -, hinfo', -, m_val', f_val', m_enc', f_enc', ar1', ar2', ar3', xs_w',
+            -, -, hm_imm', hf_imm', hx', hfull', hgr'⟩ :=
+            packed_export_call_info hexp'
+          obtain ⟨sm, sf, dm, df, hsm, hsf, hdm, hdf, hia, -⟩ := hinfo'
+          have hna' := hna sm sf dm df m' fn' a' hsm hsf hdm hdf hia
+          obtain ⟨vs, hv⟩ := vals_here_export (Reads.ofState (τ.st n).m) hA' ct' ht' hr' hs' (by omega)
+            hb_inv hseen' SF.call SF.edge.wf SF.edge.heap (by rw [arch]; exact al8) (by rw [arch]; exact hnc) ha' (eop' ▸ hstep_k)
+            (argWord := fun k =>
+              if k = 0 then m_val'.bv
+              else if k = 1 then f_val'.bv
+              else xWord abiReal (τ.st n) (k - 2))
+            (fun hres nn fa pr _ _ _ _ coh h1 h2 =>
+              packed_export_words S.call.xr S.call.hoff hm_imm' hf_imm' hx' hfull' hres nn fa.1
+                ((hgr'.trans gF').1.trans (hpre'.trans pr))
+                (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (hgr'.trans gF') SF.room)
+                fa.2.2.2.1 coh (h1.trans hctx'))
+          rw [K.sem]
+          simp only [MachEv.RowSem.pre]
+          refine ⟨m'.val, fn'.val, a'.val, hu', fun _ => ⟨hna', fun _ => ⟨vs, ?_⟩⟩⟩
+          have hxl : xs'.val.length - 2 = a'.val := by
+            rw [hfull']
+            simp [(BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hx').1]
+          rw [hxl] at hv
+          rw [arch, F.prog] at hv
+          simpa [show ∀ j, 2 + j ≠ 1 by intro j; omega] using hv
 
 end Run
 

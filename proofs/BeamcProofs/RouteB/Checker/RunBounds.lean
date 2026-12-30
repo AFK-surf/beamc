@@ -316,6 +316,13 @@ theorem xret_tail (hP : ProducerOf P) (A : UnwArch P.arch P.prog) {τ : Traj (ed
   have hcall : P.prog.opAt (τ.st j).func (τ.st j).m.pc = some (.CallFunc f n) := by
     rw [f0, p0, ← hop]
     simp [MachEv.Prog.opAt, T.code, cl.atOp]
-  simp [AtPacked, MachEv.AbiTable.calleeAt, hcall, thunk f ho.callFunc]
+  refine ⟨?_, ?_⟩
+  · simp [MachEv.AbiTable.calleeAt, hcall, thunk f ho.callFunc]
+  · have e := cl.eq
+    rw [tl.1, hop] at e
+    obtain ⟨a1, k, m, fn, n0, h1, h2, -, h3, -, h4, -⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail ho.callFunc e
+    rw [f0, p0]
+    exact ⟨a1, k, m, fn, n0, cl.pos, rfl, ok'.pb.2.ri ▸ h1, h2, h3, h4⟩
 
 end BeamcProofs.RouteB.Checker.RunBounds

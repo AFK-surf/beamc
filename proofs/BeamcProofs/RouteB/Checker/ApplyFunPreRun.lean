@@ -327,7 +327,7 @@ theorem applyFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   obtain ⟨vf, vs, repr⟩ : ∃ vf vs, ArgsRepr (heapView (P.X g).arch (P.X g).prog s)
       ((List.range args.val.length).map (funWord P.arch mabi s)) (vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, -, reads⟩ | ⟨e, -⟩ | ⟨e, -⟩ |
-      ⟨-, -, -, b, sb, fn, us, vf, vs, -, repr⟩
+      ⟨-, -, -, b, sb, fn, us, vf, vs, -, repr⟩ | ⟨e, -⟩
     · rcases isF with e | e
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailFun_code))) (barrier_key_ne_tailFun r.hkey)
       · obtain ⟨_, _, _, _, hins, -, -⟩ :=
@@ -339,6 +339,12 @@ theorem applyFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
     · exact absurd (hopE.symm.trans e) isF.ne_bif
     · exact absurd (hopE.symm.trans e) isF.ne_tailApply
     · exact ⟨vf, vs, repr⟩
+    · exfalso
+      rcases isF with h | h <;> rw [hopE, h] at e <;>
+        exact absurd e (by
+          simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
+            certcheck_mach.path_check.B_CALL_APPLY]
+          decide)
   rw [hlen, arch, F.prog] at repr
   obtain ⟨rf, rv⟩ := funWord_split repr
   exact ⟨c, a2, k, vf, vs, tp.1.trans F.func, hcop, hp, hri, h2, hk2, hx.le, rf, rv⟩

@@ -300,6 +300,70 @@ macro "extb_auto" : tactic => `(tactic| (
     | (simp only at h)
     | (dsimp only at h))))
 
+/-- **`packed_export_call`** leaves `p` unchanged. -/
+private theorem packed_export_call_p {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) : p' = p := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h1 : i ≥ Slice.len atoms
+  · rw [if_pos h1] at h; exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  rw [if_neg h1] at h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h2 : i2 ≥ Slice.len atoms
+  · rw [if_pos h2] at h; exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  rw [if_neg h2] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  · rw [if_pos hb] at h; exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  rw [if_neg hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h; exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb1 : b1 = true
+  swap
+  · rw [if_neg hb1] at h; exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  rw [if_pos hb1] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue val =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+  | Break residual =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).1.symm
+
 set_option maxHeartbeats 3000000 in
 theorem one_op_extB_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
@@ -311,6 +375,12 @@ theorem one_op_extB_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.M
   unfold mach_verify.segprod.one_op at h
   simp only at h
   extb_auto
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    have hp := packed_export_call_p (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx
+    have ep' : p' = _ := e.2.1.symm.trans hp
+    rw [ep']
+    exact ExtB.of_len (Ext.resolvedPos _ _ _) rfl
 
 /-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) pushes no step. -/
 theorem apply_mfa_call_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -486,9 +556,11 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
         ho⟩ := BeamcProofs.RouteB.E2.call_bif_direct_ok hc
       exact absurd (bar_op_eq ho).symm b_call_bif_ne
     by_cases hm : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hb', -⟩ :=
-        BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hm h
-      exact absurd hb'.symm b_call_bif_ne
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hbr⟩ :=
+        BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hm h
+      rcases hbr with ⟨hb', -⟩ | ⟨hb', -⟩
+      · exact absurd hb'.symm b_call_bif_ne
+      · exact absurd hb'.symm b_call_apply_ne'
     by_cases hd : func.val < 4294967040
     · obtain ⟨-, -, _np, _nr, -, _args, _ar1, -, _rets, -, _ws, _ar2, _roots, _imm, -, -, -, ho⟩ :=
         BeamcProofs.RouteB.E2.one_op_callFunc hd h

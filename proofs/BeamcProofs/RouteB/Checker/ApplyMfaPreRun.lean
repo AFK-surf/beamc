@@ -333,7 +333,8 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   obtain ⟨vm, vf, vs, repr⟩ : ∃ vm vf vs, ArgsRepr (heapView (P.X g).arch (P.X g).prog s)
       ((List.range args.val.length).map (applyWord P.arch mabi s)) (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, -, reads⟩ | ⟨e, -⟩ |
-      ⟨-, -, -, b, sb, m, fn, us, vm, vf, vs, -, repr⟩ | ⟨e, -⟩
+      ⟨-, -, -, b, sb, m, fn, us, vm, vf, vs, -, repr⟩ | ⟨e, -⟩ |
+      ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_b, -, -, repr, rm0, rf0⟩
     · rcases isA with e | e
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨_, _, _, _, vm, vf, vs, -, hins, -, mem, ty, rd⟩ :=
@@ -347,6 +348,17 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         first
         | exact absurd e (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
         | exact absurd e (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
+    · refine ⟨.atom m.val, .atom fn.val, vs, ?_⟩
+      rw [hlen_b]
+      have hrange : (List.range (bargs.val.length + 2)).map (applyWord P.arch mabi s) =
+          applyWord P.arch mabi s 0 :: applyWord P.arch mabi s 1 ::
+            (List.range bargs.val.length).map (fun j => applyWord P.arch mabi s (2 + j)) := by
+        rw [List.range_succ_eq_map, List.map_cons, List.map_map,
+            List.range_succ_eq_map, List.map_cons, List.map_map]
+        simp only [Function.comp_def, Nat.zero_add, Nat.reduceAdd, List.map_map]
+        congr 2; apply List.map_congr_left; intro j _; congr 1; omega
+      rw [hrange]
+      exact .cons rm0 (.cons rf0 repr)
   rw [hlen, arch, F.prog] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   exact ⟨c, a3, k, vm, vf, vs, tp.1.trans F.func, hcop, hp, hri, h3, hk3, rm, rf, rv⟩

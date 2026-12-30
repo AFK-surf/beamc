@@ -23,8 +23,8 @@ open Aeneas Aeneas.Std Result
 
 namespace BeamcProofs.RouteB.Checker.ApplyMfaRaise
 
-open BeamcProofs.CertCheck.BifReturn (step_callApply step_tailApply)
-open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow)
+open BeamcProofs.CertCheck.BifReturn (step_callApply step_callBif step_tailApply)
+open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow CallBifApplyRow)
 open BeamcProofs.CertCheck.CutWalk (CutCtx)
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (charge_erase)
@@ -64,6 +64,15 @@ theorem applyRow_step (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.curre
   unfold ApplyStep
   rw [step_tailApply row.code row.hb md row.pc row.term]
   simp only [execTerm, row.mod, row.func, row.args]
+
+/-- The source's step at a `CallBif` paired with a packed export `B_CALL_APPLY` barrier is the external call of its
+operands' values. -/
+theorem callBifApplyRow_step {k : Nat} {dst : BeamcCore.Opt.ssa.ValId} {ma fa : U32}
+    (row : CallBifApplyRow X σ b k sb dst ma fa us vs) (md : σ.currentModule = X.m) :
+    FullSsa.step X.runtime X.code σ =
+      callExt X.runtime X.code.exports X.code.funs σ ma.val fa.val vs (.keep (slot X.entry dst)) := by
+  rw [step_callBif row.code row.hb md row.pc row.hk]
+  simp only [execTerm, row.args]
 
 /-- With no handler in any frame a raise after the charge ends the run. -/
 theorem raise_charged {runtime : Runtime World} (hn : NoHandlers σ) (e : Exception) :

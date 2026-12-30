@@ -1262,6 +1262,15 @@ theorem one_op_ext_DivRem {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   ext_auto
 
 set_option maxHeartbeats 3000000 in
+/-- **`packed_export_call`** never modifies the producer. -/
+theorem packed_export_call_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) : Ext p p' := by
+  unfold mach_verify.segprod.packed_export_call at h
+  ext_auto
+
+set_option maxHeartbeats 3000000 in
 theorem one_op_ext_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1272,6 +1281,8 @@ theorem one_op_ext_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   unfold mach_verify.segprod.one_op at h
   simp only at h
   ext_auto
+  cases Result.ok_injective h
+  exact (Ext.resolvedPos _ _ _).trans (packed_export_call_ext hx)
 
 set_option maxHeartbeats 3000000 in
 theorem one_op_ext_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

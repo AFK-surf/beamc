@@ -591,6 +591,145 @@ theorem lambda_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 wit 
   obtain rfl := Option.some.inj hlf
   exact ⟨lt, facts⟩
 
+/-- **After a non-tail packed MFA resolver's `B_CALL_APPLY` barrier**: the check against `0`, then the block that
+loads the non-value. -/
+theorem packed_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    {rd : RunData} (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
+    {f n : U32} (hop : c.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    {op : U32} {imm : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm xs roots) ws))
+    (hexp : op = mach_verify.segprod.B_CALL_APPLY) :
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
+      (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
+      PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+        (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
+      pcs[0]? = some (c.pos.val + 1) ∧ Loads ops pcs 0 ∧
+      ∃ r imm', ops[c.pos.val + 1]? = some (.CmpRI r imm') ∧ imm'.bv.signExtend 64 = 0 := by
+  obtain ⟨code, F⟩ := codeFacts_of st L A hg
+  have hci := A.dom g hg ci j c hC
+  have X := A.calls g hg
+  have e := c.eq
+  rw [hr, hop] at e
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hexp
+  have R := ((X.inv ci hci).lp j c hC).2
+  have hres' : mach_verify.segprod.resolver_call_at c.pB (W g).mf c.pos = ok true := by
+    rw [BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_call_at_congr
+      (BeamcProofs.CertCheck.SegprodTrace.one_op_ext c.eq).rest]
+    exact hres
+  obtain ⟨l, _, o1, o2, -⟩ := resolver_ops hres'
+  have hb : mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := resolver_prop hres' o2
+  rw [prop_block_congr R] at hb
+  rw [R.ri] at o1
+  obtain ⟨a, bpcs, hl, hblen, hpc, hb0, hld, -⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
+  have jpc : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 2) :: bpcs) :=
+    propCode_cons hpc hb0 (.jcc o2 hl fun k' h' => F.uniq l _ _ h' hl)
+      (fun c' l' h => by rw [hl] at h; cases h) (fun r' i' h => by rw [hl] at h; cases h) (by rw [o2]; simp)
+  have hpc' : PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+      (wprog E p t mach'.functions.val.length D W rd).prog g (W g).mf.ops.val ((c.pos.val + 1) :: (c.pos.val + 2) :: bpcs) := by
+    obtain ⟨p0, st, ⟨last, hlast, hr'⟩, cj, cc, once⟩ := jpc
+    refine ⟨Nat.succ_pos _, ?_, ⟨last, by rw [List.getLast?_cons_cons]; exact hlast, hr'⟩, ?_, ?_, ?_⟩
+    · rintro (_ | k) hk
+      · exact .cmp o1 F.cret (.inr rfl)
+      · exact st k (Nat.lt_of_succ_lt_succ hk)
+    · rintro (_ | k) hk l' h'
+      · exact ⟨_, _, o1⟩
+      · exact cj k (Nat.lt_of_succ_lt_succ hk) l' h'
+    · rintro (_ | k) hk r' i' h'
+      · simp [o2] at h'
+      · exact cc k (Nat.lt_of_succ_lt_succ hk) r' i' h'
+    · rintro (_ | k) (_ | m) hk hm hkm f' f'' h' h''
+      · exact absurd hkm (Nat.lt_irrefl 0)
+      · simp [o1] at h'
+      · exact absurd hkm (Nat.not_lt_zero _)
+      · exact once k m (Nat.lt_of_succ_lt_succ hk) (Nat.lt_of_succ_lt_succ hm) (Nat.lt_of_succ_lt_succ hkm) f' f'' h' h''
+  exact ⟨_, (c.pos.val + 1) :: (c.pos.val + 2) :: bpcs, by simp; omega, code, hpc', rfl,
+    by obtain ⟨k, hk, hkle, d, w, hm⟩ := hld; exact ⟨k + 2, by simp; omega, Nat.zero_le _, d, w, by simpa using hm⟩,
+    _, _, o1, rfl⟩
+
+/-- **The StackMap rows after a non-tail packed MFA resolver's `B_CALL_APPLY` barrier and after its `CallInd` have
+the same roots.** -/
+theorem packed_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
+    {f n : U32} (hop : c.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    {op : U32} {imm : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm xs roots) ws))
+    (hexp : op = mach_verify.segprod.B_CALL_APPLY) :
+    E.prog.stackRoots g (c.pos.val + 1) = E.prog.stackRoots g (c.pos.val + 4) := by
+  have hmf : mach'.functions.val[g]? = some (W g).mf := by
+    rw [A.mf g hg]
+    exact (A.acc g hg).mf
+  have code := ops_of L hmf
+  have at_ : ∀ q, E.prog.opAt g q = (W g).mf.ops.val[q]? := by
+    intro q
+    simp [MachEv.Prog.opAt, code]
+  have hci := A.dom g hg ci j c hC
+  have X := A.calls g hg
+  have e := c.eq
+  rw [hr, hop] at e
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hexp
+  have R := ((X.inv ci hci).lp j c hC).2
+  have hres' : mach_verify.segprod.resolver_call_at c.pB (W g).mf c.pos = ok true := by
+    rw [BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_call_at_congr
+      (BeamcProofs.CertCheck.SegprodTrace.one_op_ext c.eq).rest]
+    exact hres
+  obtain ⟨l, n1, -, -, o3⟩ := resolver_ops hres'
+  have ⟨sp1, q, sp2, s1, hq, s2, same⟩ : ∃ sp1 q sp2,
+      mach_verify.segprod.call_safepoint (W g).mf c.pos = ok sp1 ∧
+      c.pos + 3#usize = ok q ∧
+      mach_verify.segprod.call_safepoint (W g).mf q = ok sp2 ∧
+      mach_verify.segprod.same_safepoint (W g).mf sp1 sp2 = ok true := by
+    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, hbr⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf e
+    rcases hbr with ⟨hb, -⟩ | ⟨-, -, -, -, hpe, -⟩
+    · rw [hexp] at hb
+      unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_BIF at hb
+      cases hb
+    · exact (BeamcProofs.RouteB.Checker.GuardPreRun.packed_export_call_info hpe).2.2.2.2.2.2.1
+  obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same
+  have named : ∀ {k : Nat} {op' : beamc_core.mach.MachOp} {sp : U32}, (W g).mf.ops.val[k]? = some op' →
+      mach_verify.cert.collecting_safepoint op' = ok (some sp) → sp ≠ opt_verify.seg.NONE := by
+    intro k op' sp ho hs e'
+    obtain ⟨_, h1, -⟩ := st.rowNamed (progIn_of L) g k op' sp ((at_ k).trans ho) hs
+    exact h1 (by rw [e']; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
+  have read : ∀ {q' : Usize} {op' : beamc_core.mach.MachOp} {sp sp' : U32}, (W g).mf.ops.val[q'.val]? = some op' →
+      (∃ s, op' = .CallRt s sp' ∨ (∃ r, op' = .CallInd r sp') ∨ (∃ f', op' = .CallFunc f' sp')) →
+      mach_verify.segprod.call_safepoint (W g).mf q' = ok sp → sp = sp' := by
+    intro q' op' sp sp' ho hs h
+    have hlt := (List.getElem?_eq_some_iff.mp ho).1
+    unfold mach_verify.segprod.call_safepoint at h
+    try dsimp only at h
+    split at h
+    · rename_i hge
+      have hge' : (alloc.vec.Vec.len (W g).mf.ops).val ≤ q'.val := hge
+      simp [alloc.vec.Vec.len] at hge'
+      omega
+    · obtain ⟨op'', hop', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases (BeamcProofs.RouteB.E2.vidx_some hop').symm.trans ho
+      rcases hs with ⟨s, rfl | ⟨r, rfl⟩ | ⟨f', rfl⟩⟩ <;> exact (Result.ok_injective h).symm
+  have o0 : (W g).mf.ops.val[c.pos.val]? = some (.CallFunc f n) := c.atOp.trans (congrArg some hop)
+  have hqv : q.val = c.pos.val + 3 := by
+    have := UScalar.add_equiv c.pos 3#usize; rw [hq] at this; simpa using this.2.1
+  have o3' : (W g).mf.ops.val[q.val]? = some (.CallInd c.pB.ri.cret n1) := by
+    rw [hqv]; exact o3
+  obtain rfl := read o0 ⟨.Yield, .inr (.inr ⟨_, rfl⟩)⟩ s1
+  obtain rfl := read o3' ⟨.Yield, .inr (.inl ⟨_, rfl⟩)⟩ s2
+  have r1 := CallStackRoots.stackRoots_call L.roots hmf s1 (named o0 rfl) b1
+  have r2 := CallStackRoots.stackRoots_call L.roots hmf s2 (named o3' rfl) b2
+  rw [hqv] at r2
+  exact r1.trans ((congrArg (fun rs => some (rs.filterMap
+    (BeamcProofs.Sim.F0.CertBridge.rootAbs MachEv.Arch.x86.csrs))) eqr).trans r2.symm)
+
 /-- **`ApplyLink` at a finished encoding of a certified run** (TAIL-APPLY-RUN), under the loader's names. -/
 theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 wit extra st)
     (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets)
@@ -632,7 +771,10 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
       apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT,
     fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
-      applyFun_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT⟩
+      applyFun_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT,
+    fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hexp => ?_,
+    fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hexp =>
+      packed_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop hf hr hexp⟩
   · obtain ⟨-, g, lt, at_, hm, hx, len, terms⟩ := found hv
     exact ⟨g, lt, at_, hm, hx, len, terms⟩
   · refine missing_inst cs enc hfin driver built bifTable ?_ hn
@@ -645,6 +787,9 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       applyFun_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
+  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
+      packed_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop hf hr hexp
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
 
 end

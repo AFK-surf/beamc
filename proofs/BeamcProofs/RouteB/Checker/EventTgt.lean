@@ -323,8 +323,10 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
     (next : ∀ cal, P.tbl.calleeAt P.prog g c.pos.val = some cal → (P.tbl.row cal).resumes = .next)
     (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
-    (xa : (∃ n, c.op = .CallRt .ApplyMfa n ∨ c.op = .CallRt .ApplyFun n) → ∀ i, k' = i + 4 → Resolved P τ.st i →
-      (τ.st i).func = g → (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xa : (∃ n, c.op = .CallRt .ApplyMfa n ∨ c.op = .CallRt .ApplyFun n) ∨
+        (∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n) →
+      ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g → (τ.st i).m.pc = c.pos.val →
+        (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     (stub : ∀ cond l sb, c.op = .Jcc cond l →
       mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :
@@ -342,9 +344,17 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         have e := c.eq
         rw [hop] at e
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
-        exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
-          (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e rs f0 p0 =>
-            RO.xret i (by omega) rs (by unfold AtPacked; rw [f0, p0, hcal, nres])
+        by_cases hob : op = mach_verify.segprod.B_CALL_BIF
+        · obtain ⟨a1, k1, m, fn, ar1, h1, h2, -, h3, -, -, -, -, h4, -⟩ :=
+            BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier (uniq f hf) (hr ▸ e) hob
+          exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
+            (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e' rs f0 p0 =>
+              RO.xret i (by omega) rs ⟨by rw [f0, p0, hcal, nres],
+                a1, k1, m, fn, ar1, c.pos, p0.symm,
+                f0 ▸ ((I.ok _ c S.call).pb.2.ri ▸ h1),
+                f0 ▸ h2, h3, f0 ▸ h4⟩
+        · exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
+            (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' (xa (.inr ⟨f, n, uniq f hf, hop⟩))
       by_cases ham : ∃ n, c.op = .CallRt .ApplyMfa n
       · obtain ⟨n, hop⟩ := ham
         have e := c.eq
@@ -352,7 +362,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
-          (.inr (.inl ⟨n, hop⟩)) hr ret' (xa ⟨n, .inl hop⟩)
+          (.inr (.inl ⟨n, hop⟩)) hr ret' (xa (.inl ⟨n, .inl hop⟩))
       by_cases haf : ∃ n, c.op = .CallRt .ApplyFun n
       · obtain ⟨n, hop⟩ := haf
         have e := c.eq
@@ -360,7 +370,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyFun_step e
         cases ho
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
-          (.inr (.inr ⟨n, hop⟩)) hr ret' (xa ⟨n, .inr hop⟩)
+          (.inr (.inr ⟨n, hop⟩)) hr ret' (xa (.inl ⟨n, .inr hop⟩))
       · refine tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal (fun h => ?_)
           (next cal hcal)
         rcases h with h | h | h

@@ -9327,7 +9327,13 @@ mod path_check {
         if has_none(&args) {
             return RowOut::Bad(CC_UNLISTED);
         }
-        if let SsaInstr::CallBif { mod_atom, fun_atom, args: bargs, .. } = ins {
+        if let SsaInstr::CallBif { dst, mod_atom, fun_atom, args: bargs, exc, .. } = ins {
+            // A non-tail `ApplyMfaPacked` call whose target is not an admitted builtin emits
+            // `B_CALL_APPLY` with constant encoded `[m, f]` lead words. In FullSsa `fCallExt` and
+            // `fApply (.atom m) (.atom f)` call the same `fInvokeExport` (`.evApply` is erased).
+            if !takes && ps.next_bar < ps.bars.len() && ps.bars[ps.next_bar].op == B_CALL_APPLY && exit_block(exc) == NONE {
+                return call_bif_apply_row(ar, f, px, ps, *dst, *mod_atom, *fun_atom, bargs, &args, ins, takes, work);
+            }
             // Only a BIF-first name is a BIF barrier (`bif_first`); any other import is a call
             // into a module, not related here.
             if !has_key(&ps.bifs, (*mod_atom, *fun_atom, bargs.len())) {
@@ -9485,6 +9491,69 @@ mod path_check {
     /// certificate's next pair: same step pair, op, `imm`, arity, and each operand expands to the
     /// barrier's argument word (`bar_args_ok`). On a match the pair is consumed and the barrier's
     /// shared result nodes are returned; `None` otherwise.
+    /// Pairs a handler-free `SsaInstr::CallBif` with a `B_CALL_APPLY` barrier whose constant
+    /// `[m, f]` lead words match `(mod_atom, fun_atom)` and whose trailing words match `bargs`.
+    /// Extracted as a helper so that `src_row`'s continuation is not split.
+    #[allow(clippy::too_many_arguments)]
+    fn call_bif_apply_row(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        px: &crate::certfmt::PathExt,
+        ps: &mut P,
+        dst: ValId,
+        mod_atom: u32,
+        fun_atom: u32,
+        bargs: &[ValId],
+        args: &[u32],
+        ins: &SsaInstr,
+        takes: bool,
+        work: &mut u64,
+    ) -> RowOut {
+        if ps.next_pair >= px.pairs.len() || ps.next_bar >= ps.bars.len() {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let (ts, ss) = px.pairs[ps.next_pair];
+        let bar_step = ps.bars[ps.next_bar].step;
+        let bar_op = ps.bars[ps.next_bar].op;
+        let imm_empty = ps.bars[ps.next_bar].imm.is_empty();
+        let bar_args_len = ps.bars[ps.next_bar].args.len();
+        if ts != bar_step || ss != ps.step || bar_op != B_CALL_APPLY || !imm_empty || bar_args_len != bargs.len() + 2 {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let m_want = ar.imm(crate::abi::encode_atom(mod_atom));
+        let f_want = ar.imm(crate::abi::encode_atom(fun_atom));
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        let epoch = ps.bars[ps.next_bar].epoch;
+        let m_got = ps.bars[ps.next_bar].args[0];
+        let f_got = ps.bars[ps.next_bar].args[1];
+        if m_got != m_want || f_got != f_want {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let mut ok = true;
+        let mut i = 0;
+        while i < bargs.len() && ok {
+            ok = arg_ok(ar, f, ps, bargs[i].0, epoch, ps.bars[ps.next_bar].args[i + 2], work);
+            i += 1;
+        }
+        if !ok {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let res = ps.bars[ps.next_bar].results.clone();
+        ps.next_bar += 1;
+        ps.next_pair += 1;
+        let s = instr_sym(ar, f, ins, args);
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        if s.defs.len() != res.len() || !results_named(ar, &s.defs, &res, takes) {
+            return RowOut::Bad(CC_SYNC);
+        }
+        ps.env[dst.0 as usize] = res[0];
+        RowOut::Next
+    }
+
     fn pair_barrier(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, key: &(u32, Vec<u64>, Vec<ValId>), work: &mut u64) -> Option<Vec<u32>> {
         if ps.next_pair >= px.pairs.len() || ps.next_bar >= ps.bars.len() {
             return None;
@@ -12657,11 +12726,58 @@ mod path_check {
                 }
             }
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
-            // A call into a module (`lists:reverse/1`), even against a matching barrier.
+            // A call into a module (`lists:reverse/1`), even against a matching BIF barrier.
             let h = bif_fn(2, 3, false);
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 2, 3, 0);
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
+        }
+
+        #[test]
+        fn call_bif_without_handler_pairs_with_call_apply_barrier() {
+            let apply_seg = |ar: &mut Arena, m: u32, n: u32, arg: u32| -> Segment {
+                let mut seg = bif_seg(ar, m as u64, n as u64, arg);
+                let mv = ar.imm(crate::abi::encode_atom(m));
+                let fv = ar.imm(crate::abi::encode_atom(n));
+                for stp in &mut seg.steps {
+                    if let StepKind::Barrier { op, imm, args, .. } = &mut stp.kind {
+                        *op = B_CALL_APPLY;
+                        imm.clear();
+                        let old = args.clone();
+                        args.clear();
+                        args.push(mv);
+                        args.push(fv);
+                        args.extend(old);
+                    }
+                }
+                seg
+            };
+            // Matching export (`lists:reverse/1`) and matching BIF-first (`erlang:abs/1`).
+            for (m, n) in [(2, 3), (0, 1)] {
+                let f = bif_fn(m, n, false);
+                let mut ar = Arena::new();
+                let seg = apply_seg(&mut ar, m, n, 0);
+                assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &bif_cert(), &bif_abi()), VALID);
+            }
+            // Wrong module atom, wrong fun atom, wrong argument: refused with CC_SYNC.
+            let f = bif_fn(2, 3, false);
+            let mut ar = Arena::new();
+            let seg_m = apply_seg(&mut ar, 0, 3, 0);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg_m], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar2 = Arena::new();
+            let seg_f = apply_seg(&mut ar2, 2, 1, 0);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg_f], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar3 = Arena::new();
+            let seg_a = apply_seg(&mut ar3, 2, 3, 1);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[seg_a], &bif_cert(), &bif_abi()), CC_SYNC);
+            // With an exception edge, `CallBif` does not pair with `B_CALL_APPLY`.
+            let mut g = bif_fn(2, 3, false);
+            if let SsaInstr::CallBif { exc, .. } = &mut g.blocks[0].instrs[0] {
+                *exc = Some(BlockId(0));
+            }
+            let mut ar4 = Arena::new();
+            let seg_e = apply_seg(&mut ar4, 2, 3, 0);
+            assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg_e], &bif_cert(), &bif_abi()), CC_UNDEF);
         }
 
         /// `f(x) -> x + x` (`x - x`) by the runtime's slow path alone: the row pairs with a `B_ADD` / `B_SUB`

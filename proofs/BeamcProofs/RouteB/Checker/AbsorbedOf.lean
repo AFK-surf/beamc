@@ -101,7 +101,7 @@ theorem barrier_of_resOp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     p'.steps = p.steps ∧ sp' = sp ∧ mach_verify.segprod.resolver_call_at p' mf pos = ok true := by
   rcases ho with ⟨f, k0, hf, rfl⟩ | ⟨k0, rfl⟩ | ⟨k0, rfl⟩
   · obtain ⟨_, _, _, _, _, -, -, -, -, hpA, hsp, -, hrA, -⟩ :=
-      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier_or_export hf h
     exact ⟨by rw [hpA], hsp, hrA⟩
   · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyMfa_step h
     subst hpA

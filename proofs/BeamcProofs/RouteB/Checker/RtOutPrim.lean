@@ -264,11 +264,12 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
+  · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
   obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, hfl, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   -- one key, so one code
   obtain ⟨r1, -, hdesc⟩ := B.desc
@@ -439,11 +440,15 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen, pairRow⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
-  rotate_left
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen, pairRow⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  swap
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
+  swap
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  swap
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
+  swap
+  · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_CALL_APPLY; decide)
   obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, hfl, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   have ec : code' = code := by
     have h1 := prim_key_head hpk

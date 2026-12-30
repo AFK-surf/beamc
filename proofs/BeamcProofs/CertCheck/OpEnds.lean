@@ -406,8 +406,100 @@ theorem opEnds_SetCC {x0} {x1} : OpEnds (.SetCC x0 x1) := by op_ends
 set_option maxHeartbeats 1000000 in
 theorem opEnds_DivRem {x0} : OpEnds (.DivRem x0) := by op_ends
 
+/-- **`packed_export_call`** leaves `p` unchanged and hands no `End` back. -/
+private theorem packed_export_call_p_nend {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {atoms : Slice String} {m f n : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n = ok (r, p', ar')) :
+    p' = p ∧ StepNEnd r := by
+  unfold mach_verify.segprod.packed_export_call at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h1 : i ≥ Slice.len atoms
+  · rw [if_pos h1] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, nofun⟩
+  rw [if_neg h1] at h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases h2 : i2 ≥ Slice.len atoms
+  · rw [if_pos h2] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, nofun⟩
+  rw [if_neg h2] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb : b = true
+  · rw [if_pos hb] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, nofun⟩
+  rw [if_neg hb] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o_arg, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases harg : core.option.Option.is_some o_arg = true
+  · rw [if_pos harg] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, nofun⟩
+  rw [if_neg harg] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hb1 : b1 = true
+  swap
+  · rw [if_neg hb1] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, nofun⟩
+  rw [if_pos hb1] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cf with
+  | Continue val =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, fun k ws hk => by cases hk; exact trivial⟩
+  | Break residual =>
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -⟩ := e
+    exact ⟨rfl, fun k ws hk => absurd hk (from_residual_ne hr1 _)⟩
+
 set_option maxHeartbeats 3000000 in
-theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by op_ends
+theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by
+  unfold OpEnds
+  intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+  unfold mach_verify.segprod.one_op at h
+  simp only at h
+  constructor
+  · oe_auto
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      have hp := (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).1
+      rw [e.2.1.symm.trans hp]
+      exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)
+  · se_auto
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      rw [← e.1]
+      exact (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
 
 set_option maxHeartbeats 3000000 in
 theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by op_ends

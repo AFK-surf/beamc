@@ -276,10 +276,21 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw)
       fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
-      And.intro
-        (fun h => by rcases ops_cases h with e | e <;> cases e)
-        (fun h => by rcases ops_cases h with e | e <;> cases e))
+    (RtOutApplyMfa.applyOk_of_none
+      (fun _ _ _ =>
+        And.intro
+          (fun h => by rcases ops_cases h with e | e <;> cases e)
+          (fun h => by rcases ops_cases h with e | e <;> cases e))
+      (fun g pc ⟨hg, ci, j, cl, f, n, _, _, _, _, _, _, hpos, hop, _, _, _⟩ => by
+        have hopAt : (P D W).prog.opAt g pc = some (.CallFunc f n) := by
+          have hmf : ((P D W).W g).mf.ops.val[pc]? = some (.CallFunc f n) := by
+            simpa [hpos, hop] using cl.atOp
+          have hf : (P D W).prog.funcs[g]? = some ((P D W).W g).mf.ops.val := by
+            show (machProg.functions.val.map (·.ops.val))[g]? = some _
+            rw [List.getElem?_map, (A.acc g hg).mf]
+            exact congrArg (fun m => some m.ops.val) (A.mf g hg).symm
+          simp [MachEv.Prog.opAt, hf, hmf]
+        rcases ops_cases hopAt with e | e <;> cases e))
     (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw)
       fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
@@ -333,7 +344,7 @@ theorem init : MachEv.Init Arch.x86 abiReal prog 0 s0 := by
   · rw [hs]; show LO.toNat + abiReal.stackGuard + 16 ≤ LIM.toNat; decide
   · rw [hs]; show LIM.toNat ≤ SP.toNat; decide
   · refine ⟨?_, .inr ?_, fun f hf => ?_, by show YOUNG.toNat ≤ YOUNG.toNat; exact le_rfl,
-      by rw [hl]; decide⟩
+      ⟨by rw [hl]; decide, fun _ _ _ => rfl⟩⟩
     · rw [hl]; show YOUNG.toNat ≤ HLIM.toNat; decide
     · rw [hl]; show HLIM.toNat ≤ LO.toNat; decide
     · have h := ctx f hf
