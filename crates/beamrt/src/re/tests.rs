@@ -2,10 +2,11 @@ use super::*;
 
 type Match = Vec<Option<(usize, usize)>>;
 
-fn made(src: &[u8], flags: Flags) -> Result<(Engine, Pattern), CompileError> {
+/// Compiled in turns of `steps`, whether or not there is one already.
+fn made(src: &[u8], flags: Flags, steps: usize) -> Result<(Engine, Pattern), CompileError> {
     let mut compiling = begin(src, flags)?;
     loop {
-        if let Some(made) = compiling.go_on(&mut 7) {
+        if let Some(made) = compiling.go_on(&mut { steps }) {
             return made.map_err(|e| (e.msg, e.offset));
         }
     }
@@ -14,7 +15,7 @@ fn made(src: &[u8], flags: Flags) -> Result<(Engine, Pattern), CompileError> {
 fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, CompileError> {
     match cached_pattern(src, flags) {
         Some(c) => Ok(c),
-        None => made(src, flags).map(|(engine, pattern)| finish_pattern(src, flags, engine, pattern)),
+        None => made(src, flags, 7).map(|(engine, pattern)| keep_pattern(src, flags, Compiled::new(src, flags, engine, pattern))),
     }
 }
 
@@ -54,12 +55,13 @@ struct Ways {
 }
 
 fn ways(src: &[u8], flags: Flags) -> Option<Ways> {
-    let (engine, pattern) = made(src, flags).ok()?;
-    let own = finish_pattern(src, flags, engine, pattern);
-    let mut compiling = begin(src, flags).unwrap();
-    let (engine, pattern) = (0..1_000_000).find_map(|_| compiling.go_on(&mut 1)).expect("it gets on").unwrap();
+    let (engine, pattern) = made(src, flags, usize::MAX).ok()?;
+    let own = Compiled::new(src, flags, engine, pattern);
+    let (engine, pattern) = made(src, flags, 1).expect("as at once");
+    assert_eq!(engine.is_regular(), own.engine.is_regular());
     let engine = if engine.is_regular() { engine.backtracking() } else { engine };
-    let other = finish_pattern(src, flags, engine, pattern);
+    let other = Compiled::new(src, flags, engine, pattern);
+    assert!(!Arc::ptr_eq(&own, &other) && !other.engine.is_regular());
     Some(Ways { own, other })
 }
 
@@ -130,19 +132,21 @@ fn every_way_to_search_finds_the_same() {
         "", "a", "ab", "abc", "aaab", "aaaa", "abcabcabc", "foo bar foo", "ab=ab a=b", "abcd bcd", "((a)(b(c)))x", "aabb", "x\r\nz x\nz", "a\nb\n", "b\na",
         "ABab abAB", "foo\n", "a@b.c me-x@host", "word: word", "caab dcd", "  12 345", "bcbcbc",
     ];
-    let mut compiled = 0;
+    let (mut compiled, mut regular) = (0, 0);
     for src in patterns {
         for bits in [0, 2, 16 | 32 | 1] {
             let Some(ways) = ways(src.as_bytes(), Flags::from_bits(bits)) else {
                 continue;
             };
             compiled += 1;
+            regular += usize::from(ways.own.engine.is_regular());
             for subj in subjects {
                 assert_one_answer(&ways, subj.as_bytes());
             }
         }
     }
-    assert!(compiled > 200, "{compiled}");
+    // Both kinds of search are there to be compared, and what cannot but backtrack.
+    assert!(compiled > 200 && regular > 100 && compiled - regular > 80, "{regular} of {compiled}");
     for (src, unicode) in [(r"\w+", true), (r"(?i)\x{e9}+", true), ("é", true), ("[^é]+", true), (r"(?i)(é)\1", true), (r"(?<=é)x", true), (r"\x{e9}", false), (r"(?i)\x{e9}(?=x)", false)] {
         for ucp in [false, true] {
             let ways = ways(src.as_bytes(), Flags { unicode, ucp, ..Flags::default() }).expect(src);
@@ -211,17 +215,18 @@ fn every_way_to_search_finds_the_same_with_any_pattern() {
             }
         }
     }
-    let mut compiled = 0;
+    let (mut compiled, mut regular) = (0, 0);
     for _ in 0..1_000 {
         let mut src = String::new();
         pattern(&mut random, 3, &mut src);
         let subj: String = (0..random(9)).map(|_| ['a', 'b', 'c', '\n'][random(4)]).collect();
         if let Some(ways) = ways(src.as_bytes(), Flags::default()) {
             compiled += 1;
+            regular += usize::from(ways.own.engine.is_regular());
             assert_one_answer(&ways, subj.as_bytes());
         }
     }
-    assert!(compiled > 650, "{compiled}");
+    assert!(compiled > 650 && regular > 300, "{regular} of {compiled}");
 }
 
 #[test]
