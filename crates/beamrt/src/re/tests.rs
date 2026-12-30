@@ -608,7 +608,7 @@ fn calls_are_answered_as_in_otp() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn a_call_goes_no_further_than_its_scope() {
-    use crate::scope::{self, testing::*};
+    use crate::scope::testing::*;
     /// What it has told: lists, what is in the last, pieces of text, characters by the 64.
     fn progress(h: &mut crate::process::Proc) -> usize {
         let Some(job) = h.process().trap.as_ref().and_then(|trap| trap.saved::<Job>()) else { return 0 };
@@ -645,7 +645,9 @@ fn a_call_goes_no_further_than_its_scope() {
                         Err(e) => assert_eq!(e.reason, Eterm::SYSTEM_LIMIT, "{name}"),
                         Ok(_) => panic!("{name}: there is no room for that"),
                     }
-                    if scope::current().is_ending() {
+                    // (The process may be on another thread than before: `scope::current()`, which is that of the
+                    // thread, is not for a function that goes on after a turn.)
+                    if h.process().scope.is_ending() {
                         // The turn was over with that, and there is nothing in the rest of it.
                         assert!(h.process().ctx.reds_left <= 0, "{name}");
                         let begun = progress(h);
@@ -667,7 +669,7 @@ fn a_call_goes_no_further_than_its_scope() {
                 assert!(run(h.process(), &args).is_err_and(|e| e.is_trap()));
                 let job = h.process().trap.as_ref().and_then(|trap| trap.saved::<Job>()).expect("it goes on");
                 if matches!(job.stage, Stage::Tell) {
-                    scope::current().island().stop();
+                    h.process().scope.island().stop();
                     // What it goes on with then is no more than what it was at.
                     h.process().ctx.reds_left = 1;
                     assert!(run(h.process(), &args).is_err_and(|e| e.is_trap()));
