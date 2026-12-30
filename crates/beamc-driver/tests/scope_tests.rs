@@ -5,7 +5,7 @@ mod common;
 
 use common::{host_libbeamrt, otp29, TempDir};
 use beamc_core::beam::{self, BeamProgram};
-use beamc_core::opt::facts::{self, bifs::{Bifs, ROWS}, fine, safe};
+use beamc_core::opt::facts::{self, bifs::{Bifs, Row, ROWS}, fine, safe};
 use beamc_core::ssa;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -153,9 +153,21 @@ fn modules(beams: &[PathBuf]) -> Vec<beam::BeamModule> {
     beams.iter().map(|file| beam::decode_module(&std::fs::read(file).unwrap()).unwrap()).collect()
 }
 
-/// Checks a program as one with Islands is checked. Returns what is refused, and by name every
-/// function that `from` may come to run, as the check follows its calls.
-fn checked(beams: &[PathBuf], from: &str) -> (Vec<String>, Vec<String>) {
+struct Checked {
+    refused: Vec<String>,
+    /// What is declared of functions written in Erlang and not proved of this program.
+    unproved: Vec<String>,
+    /// Every function that `from` may come to run, as the check follows its calls.
+    reached: Vec<String>,
+}
+
+/// The function a row is of.
+fn declared(row: &Row) -> String {
+    format!("{}:{}/{}", row.module, row.function, row.arity)
+}
+
+/// Checks a program as one with Islands is checked.
+fn checked(beams: &[PathBuf], from: &str) -> Checked {
     let input = BeamProgram { modules: modules(beams) };
     let program = ssa::lift_program(&input).unwrap();
     let facts = facts::check(&program, &beamc_oracle::infer_values(&input, &program).1);
@@ -165,6 +177,8 @@ fn checked(beams: &[PathBuf], from: &str) -> (Vec<String>, Vec<String>) {
     let mut types = found.types.clone();
     let all = 0..program.functions.len();
     let refused = all.clone().filter_map(|f| proof.check(&mut types, f, f + 1).err()).map(|r| r.message).collect();
+    let proved = |r: usize| proof.program().rows.get(bifs.functions[r] as usize) == Some(&(r as u32));
+    let unproved = (0..ROWS.len()).filter(|&r| !ROWS[r].runtime && !proved(r)).map(|r| declared(&ROWS[r])).collect();
 
     let name = |f: usize| {
         let f = &program.functions[f];
@@ -180,7 +194,7 @@ fn checked(beams: &[PathBuf], from: &str) -> (Vec<String>, Vec<String>) {
         let claims = found.claims[f].general.as_ref().expect("what may run is checked");
         todo.extend(fine::check(&proof.program(), &mut types, &mut Vec::new(), f, &shape, claims).used.iter().map(|&g| g as usize));
     }
-    (refused, (0..reached.len()).filter(|&f| reached[f]).map(name).collect())
+    Checked { refused, unproved, reached: (0..reached.len()).filter(|&f| reached[f]).map(name).collect() }
 }
 
 /// erlc leaves out tests because of what it takes functions of other modules to return. Where it
@@ -190,8 +204,9 @@ fn what_erlc_assumes_of_otp_is_proved() {
     let dir = TempDir::new("scope-erlc-assumes");
     let Some(()) = erlc(dir.path(), &[fixture("erlc_assumes.erl")]) else { return };
     let own = beams_in(dir.path());
-    let (refused, _) = checked(&[own.clone(), otp_beams()].concat(), "");
-    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    let of_otp = checked(&[own.clone(), otp_beams()].concat(), "");
+    assert!(of_otp.refused.is_empty(), "{}", of_otp.refused.join("\n"));
+    assert!(of_otp.unproved.is_empty(), "{:?}", of_otp.unproved);
 
     // There is a case of every function erlc assumes something of, but it puts code of its own in
     // place of three; and nothing is declared of others.
@@ -204,8 +219,7 @@ fn what_erlc_assumes_of_otp_is_proved() {
     assumed.dedup();
     let missing: Vec<_> = assumed.iter().filter(|name| !calls.iter().any(|call| call == *name)).copied().collect();
     assert_eq!(missing, ["maps:get/3", "maps:new/0", "math:pi/0"]);
-    let declared = ROWS.iter().filter(|row| !row.runtime).map(|row| format!("{}:{}/{}", row.module, row.function, row.arity));
-    let of_others: Vec<_> = declared.filter(|name| !assumed.contains(&name.as_str())).collect();
+    let of_others: Vec<_> = ROWS.iter().filter(|row| !row.runtime).map(declared).filter(|name| !assumed.contains(&name.as_str())).collect();
     assert!(of_others.is_empty(), "{of_others:?}");
 }
 
@@ -229,7 +243,7 @@ fn what_text_makes_run_is_checked() {
     let dir = TempDir::new("scope-runtime-text");
     let Some(()) = erlc(dir.path(), &[fixture("scope_runtime_text.erl")]) else { return };
     let beams = [beams_in(dir.path()), otp_beams()].concat();
-    let (refused, reached) = checked(&beams, "scope_runtime_text:main/0");
+    let Checked { refused, reached, .. } = checked(&beams, "scope_runtime_text:main/0");
     assert!(refused.is_empty(), "{}", refused.join("\n"));
     let eval = ["expr/6", "eval_fun/2", "if_clauses/7", "receive_clauses/8", "eval_op/7"].map(|f| format!("erl_eval:{f}"));
     let pretty = [
