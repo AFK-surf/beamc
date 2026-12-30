@@ -1,0 +1,11 @@
+{
+  "exception_SUITE": {
+    "no_line_numbers": "compiles and loads a new BEAM module to exercise stacktrace handling"
+  },
+  "fun_SUITE": {
+    "spurious_badfun": "compiles, loads and purges a BEAM module at runtime"
+  },
+  "process_SUITE": {
+    "system_task/system_task_failed_enqueue": "repeatedly purges a dynamically compiled BEAM module"
+  }
+}

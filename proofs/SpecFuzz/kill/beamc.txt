@@ -1,0 +1,12 @@
+{k1_recv_kill,{{down,killed},false,no_reply,{down,killed}}}
+{k2_recv_normal,{still_alive,true,{got,go},{down,normal}}}
+{k3_recv_custom,{{down,custom},false,no_reply,{down,custom}}}
+{k4_trap_custom,{{fwd,{'EXIT',<0.2.0>,custom}},normal}}
+{k5_trap_kill,{none,killed}}
+{k6_busy_kill,{killed,no_b}}
+{k7_busy_custom,{custom,no_b}}
+{k8_linked_kill,{exit,killed}}
+{k9_self_normal,{normal,[before]}}
+{k10_recv_after_kill,{killed,none}}
+{k11_self_kill,{killed,[before]}}
+{k12_trap_self_kill,{killed,[before]}}

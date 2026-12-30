@@ -1,0 +1,26 @@
+# Modules downstream of the whole-function `emit_ops` layout (X86EmitPass / A64EmitPass).
+# Legacy: not consumed by BeamcProofs.Top; kept for differential fuzzing and C2's lower_rt stage chain.
+# Do not extend; new per-op work goes through EncodedX86 / EncodedA64 (X86EmitOp / A64EmitOp).
+BeamcProofs.DiffFuzz.A64Runner
+BeamcProofs.DiffFuzz.A64Step
+BeamcProofs.DiffFuzz.Regressions
+BeamcProofs.Sim.MachToIsa.A64BranchIsland
+BeamcProofs.Sim.MachToIsa.A64EmitPass
+BeamcProofs.Sim.MachToIsa.A64FinalLayout
+BeamcProofs.Sim.MachToIsa.A64Fixup
+BeamcProofs.Sim.MachToIsa.A64Forward
+BeamcProofs.Sim.MachToIsa.A64History
+BeamcProofs.Sim.MachToIsa.A64HistoryFixups
+BeamcProofs.Sim.MachToIsa.A64HistoryLabels
+BeamcProofs.Sim.MachToIsa.A64PatchPass
+BeamcProofs.Sim.MachToIsa.A64Plan
+BeamcProofs.Sim.MachToIsa.A64Resolve
+BeamcProofs.Sim.MachToIsa.FunctionFixup
+BeamcProofs.Sim.MachToIsa.X86EmitPass
+BeamcProofs.Sim.MachToIsa.X86FinalBytes
+BeamcProofs.Sim.MachToIsa.X86FinalLayout
+BeamcProofs.Sim.MachToIsa.X86History
+BeamcProofs.Sim.MachToIsa.X86HistoryFixups
+BeamcProofs.Sim.MachToIsa.X86HistoryLabels
+BeamcProofs.Sim.MachToIsa.X86PatchPass
+BeamcProofs.Sim.MachToIsa.X86Resolve

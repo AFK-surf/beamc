@@ -1,0 +1,105 @@
+name: Proofs split
+
+# Static check only (Python, no Lean / lake: Lean never runs in CI): the root module of the
+# default target `lake build BeamcProofs` imports exactly `BeamcProofs.Top`, so the default
+# target is the import closure of the top-level theorem (`BeamcProofsExtra` globs every module).
+# It also runs on every PR (seconds), so that a PR whose paths start no other workflow still has
+# one check run for the merge gate.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: proofs-split-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Only the PR reports need the merge base and intervening history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Check proofs and report PR changes
+        shell: bash
+        env:
+          BASE: origin/${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          logs=$(mktemp -d)
+          names=()
+          pids=()
+          start() {
+            local name=$1
+            shift
+            names+=("$name")
+            "$@" > "$logs/$name" 2>&1 &
+            pids+=("$!")
+          }
+          funindex() {
+            python3 proofs/scripts/funindex-explicit.py --selftest &&
+              python3 proofs/scripts/funindex-explicit.py
+          }
+          obligations() {
+            python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean > "$logs/obligations.txt"
+          }
+          scoreboard() {
+            bash proofs/scripts/scoreboard-diff.sh "$BASE" "$HEAD_SHA" | tee "$logs/scoreboard.txt"
+          }
+          targets() {
+            bash proofs/scripts/r12-targets.sh "$BASE" "$HEAD_SHA" > "$logs/r12.txt"
+          }
+          hv_probe() {
+            python3 tools/machev-probe/hv_probe.py --check > /dev/null || {
+              python3 tools/machev-probe/hv_probe.py --check | tail -3
+              echo "::error title=hv_probe::a trusted assertion has no valid verdict (tools/machev-probe/hv_probe.py VERDICTS)"
+              return 1
+            }
+          }
+          orch_glue() {
+            python3 scripts/orch-glue-check.py && python3 scripts/orch-diff.py --self-test
+          }
+          start split-roots python3 proofs/scripts/split-roots.py --check
+          start workflow-paths python3 scripts/check-workflow-paths.py
+          start jsonl-id python3 proofs/scripts/test_jsonl_id_merge.py
+          start hv-probe hv_probe
+          start hv-events python3 tools/machev-probe/test_hv_events.py
+          start orch-glue orch_glue
+          start image-diff python3 scripts/image-diff.py --self-test
+          start funindex funindex
+          start obligations obligations
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            start scoreboard scoreboard
+            start r12 targets
+          fi
+
+          # Reap every child before reporting failures. Keep stderr out of the PR reports.
+          failed=0
+          first=
+          for i in "${!names[@]}"; do
+            name=${names[i]}
+            rc=0
+            wait "${pids[i]}" || rc=$?
+            echo "::group::$name (exit $rc)"
+            cat "$logs/$name"
+            echo "::endgroup::"
+            if (( rc != 0 )); then
+              if [[ -f $logs/$name.txt && $name != scoreboard ]]; then cat "$logs/$name.txt"; fi
+              echo "::error::$name failed (exit $rc)"
+              if (( failed == 0 )); then failed=$rc; first=$name; fi
+            fi
+          done
+          # As with sequential steps, an R12 failure still leaves the scoreboard.
+          if [[ $GITHUB_EVENT_NAME == pull_request && ( -z $first || $first == r12 ) ]]; then
+            { echo '### Scoreboard (merge-base -> head)'; echo '```'; cat "$logs/scoreboard.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if (( failed == 0 )); then
+              count=$(wc -l < "$logs/r12.txt")
+              echo "### R12 targets ($count modules): t=\$(bash scripts/r12-targets.sh $BASE) && lake build \$t" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          exit "$failed"

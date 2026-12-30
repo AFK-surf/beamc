@@ -1,0 +1,88 @@
+//! Global atom table (never garbage collected, like ERTS).
+//!
+//! The first [`abi::WELL_KNOWN_ATOM_COUNT`] ids are pre-assigned by the frozen
+//! `beamc_core::abi` contract. This module is the `nif`/`ets`/`dist` facade over the
+//! runtime's single atom table [`crate::atom`].
+
+/// Maximum atom length in characters (OTP limit).
+pub const MAX_ATOM_CHARACTERS: usize = crate::atom::MAX_ATOM_CHARS;
+/// Default `+t` atom table limit.
+pub const MAX_ATOMS: usize = crate::atom::MAX_ATOMS;
+
+/// Names of the well-known atoms, indexed by their frozen ids in `beamc_core::abi`.
+/// Single source of truth: re-exported directly from [`crate::atom::WELL_KNOWN_ATOMS`].
+pub use crate::atom::WELL_KNOWN_ATOMS;
+
+/// Error returned when an atom cannot be created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtomError {
+    TooLong,
+    TableFull,
+}
+
+// Single source of truth: the NIF/ETS/distribution layers share the runtime's atom table
+// (`crate::atom`), so compiled BEAM code, the scheduler and `dlopen`ed C NIFs all see the
+// exact same atom ids (including the program atoms registered at startup).
+
+/// Interns `name` (UTF-8) and returns its atom id.
+pub fn intern(name: &str) -> Result<u32, AtomError> {
+    if name.chars().count() > MAX_ATOM_CHARACTERS {
+        return Err(AtomError::TooLong);
+    }
+    crate::atom::try_intern(name).map_err(|_| AtomError::TableFull)
+}
+
+/// Interns an atom, panicking only on table exhaustion / overlong names (runtime-internal names).
+pub fn atom(name: &str) -> u32 {
+    intern(name).expect("runtime atom must be valid")
+}
+
+/// Looks up an atom that is in the table.
+pub fn lookup(name: &str) -> Option<u32> {
+    crate::atom::lookup(name)
+}
+
+/// The atom `name`, if a program may take it to be there.
+pub fn lookup_existing(name: &str) -> Option<u32> {
+    crate::atom::lookup_existing(name)
+}
+
+/// Returns the UTF-8 text of atom `id`.
+pub fn name(id: u32) -> Option<&'static str> {
+    crate::atom::name(id)
+}
+
+/// Number of atoms currently interned.
+pub fn count() -> usize {
+    crate::atom::count()
+}
+
+/// Latin-1 bytes → UTF-8 `String`.
+pub fn latin1_to_string(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| b as char).collect()
+}
+
+/// UTF-8 text → Latin-1 bytes, or `None` if a code point is above 255.
+pub fn string_to_latin1(s: &str) -> Option<Vec<u8>> {
+    s.chars().map(|c| u8::try_from(c as u32).ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn well_known_ids_are_frozen() {
+        use beamc_core::abi;
+        assert_eq!(lookup("ok"), Some(abi::ATOM_OK));
+        assert_eq!(lookup("badarg"), Some(abi::ATOM_BADARG));
+        assert_eq!(
+            name(abi::ATOM_DYNAMIC_CODE_DISABLED),
+            Some("dynamic_code_loading_disabled")
+        );
+        let a = intern("beamrt_atom_test").unwrap();
+        assert_eq!(intern("beamrt_atom_test").unwrap(), a);
+        assert_eq!(name(a), Some("beamrt_atom_test"));
+        assert_eq!(intern(&"x".repeat(256)), Err(AtomError::TooLong));
+    }
+}

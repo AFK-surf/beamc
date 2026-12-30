@@ -1,0 +1,11 @@
+#kind list
+"CallFunc"
+"CallRt"
+"TailJmpFunc"
+"GrowStack"
+"FrameEnter"
+"FrameExit"
+"Ret"
+"Trap"
+"CallInd"
+"TailJmpInd"

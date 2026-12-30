@@ -1,0 +1,663 @@
+//! Execution scopes: every process belongs to one [`Scope`], which holds everything a program
+//! can name (processes, registered names, timers, ...). The program itself runs in the root
+//! scope; there is no other path for it. A namespace operation starts from the running process's
+//! scope ([`current`]) where it would otherwise start from a global, and takes the same steps
+//! from there. What belongs to another scope is simply not found: only the cold miss path
+//! tells a process of another scope from one that has ended.
+//!
+//! A scope other than the root's (an [`Island`]) has a memory limit and can be ended at any time.
+//! Its processes take turns inside those of one process of the root scope, its [`Runner`]: the
+//! scope as a whole is one more process to the schedulers, never runs on two cores at once, and
+//! is found at rest whenever the runner looks.
+
+pub(crate) mod api;
+mod border;
+mod confined;
+mod cross;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod hostile;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod promises;
+mod meter;
+mod runner;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use runner::runner_entry;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use runner::step;
+pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
+pub(crate) use meter::{admit, crowd, has_room, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
+pub(crate) use runner::Runner;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use runner::tests as testing;
+
+use confined::Confined;
+use crate::account::{self, Account, Line};
+use crate::pad::{CachePadded, FastIdMap};
+use crate::process::ProcRef;
+use crate::scheduler::{self, runtime, RunQueues, TimerRef};
+use crate::term::Eterm;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ops::{Deref, Range};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+
+pub(crate) const REG_SHARDS: usize = 64;
+const _: () = assert!(REG_SHARDS.is_power_of_two());
+
+/// One shard of the process table. Pids are runtime-generated sequential ids, never
+/// attacker-chosen keys, so the table hashes them with [`crate::pad::FastIdHasher`]
+/// (rotating past the shard-selector bits of `REG_SHARDS`) instead of SipHash.
+pub(crate) type ProcTable = FastIdMap<u64, ProcRef, { REG_SHARDS.trailing_zeros() }>;
+
+/// The first pid number that is not the root scope's. A pid number is 58 bits wide
+/// (`abi::IMMED2_SHIFT`); numbers are never used again, whichever scope they were given to.
+const ROOT_PIDS_END: u64 = 1 << 57;
+
+/// How many pid numbers a scope other than the root's is given at a time.
+const SEGMENT: u64 = 1 << 16;
+
+/// A process's priorities (`process::Priority`). The value a process is queued by
+/// (`Shared::priority`) is its scope's [`Scope::priority_base`] plus one of these, so that the
+/// comparison which bounds it also finds what does not go in a scheduler's own queue.
+pub(crate) const PRIORITIES: usize = 4;
+
+/// A namespace with its processes.
+pub struct Scope {
+    registry: [RwLock<ProcTable>; REG_SHARDS],
+    pub(crate) next_pid: AtomicU64,
+    pub(crate) priority_base: u8,
+    /// Processes that keep a Wasm instance alive.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) user_processes: AtomicUsize,
+    pub(crate) names: Mutex<HashMap<u32, Eterm>>,
+    pub(crate) timer_refs: Mutex<FastIdMap<u64, TimerRef>>,
+    /// The atoms made at run time, `None` in the root scope: those follow the program's own
+    /// (`atom::TABLE`), as they are there before the first process.
+    pub(crate) atoms: Option<crate::atom::OwnAtoms>,
+    pub(crate) tables: crate::ets::Tables,
+    pub(crate) terms: crate::ets::pterm::Terms,
+    /// The regular expressions its processes compiled from text.
+    pub(crate) patterns: crate::re::Patterns,
+    /// What the scope's processes hold, `None` in the root scope: that account is there before
+    /// the first process, too ([`account::root`]).
+    pub(crate) account: Option<Arc<Account>>,
+    /// The code for what its processes do otherwise than those of the root scope, `None` in that one.
+    confined: Option<&'static Confined>,
+    /// The Island whose modules its processes run besides the Mainland's, which are every scope's
+    /// (`program::island_of`); 0: none.
+    pub(crate) runs: u32,
+    /// The modules whose NIFs its processes call.
+    pub(crate) nif_modules: &'static crate::nif::NifModules,
+    /// The scope itself, for what may outlive it; none is given out for the root scope, which
+    /// nothing outlives.
+    me: Weak<Scope>,
+    /// What the scope has to be run by another one's process, `None` in the root scope.
+    pub(crate) island: Option<Island>,
+}
+
+/// The part of a scope that its processes are run and ended by.
+pub(crate) struct Island {
+    queue: Mutex<Queue>,
+    /// The process of the root scope that runs the processes of this one.
+    runner: AtomicU64,
+    /// The scope is to end.
+    stopping: AtomicBool,
+    segments: Mutex<Vec<u64>>,
+    /// What may come to work in the scope without a process of it: threads, and timers ([`Stay`]).
+    visitors: AtomicUsize,
+    /// What its processes asked of the runner since it last looked.
+    requests: Mutex<Vec<border::Request>>,
+    /// What its builtins went through that has not been charged yet ([`meter`]).
+    unpolled: AtomicUsize,
+    /// Nanoseconds of processor time the longest turn of a process took.
+    #[cfg(test)]
+    longest_turn: AtomicU64,
+}
+
+#[derive(Default)]
+struct Queue {
+    ready: RunQueues,
+    /// The runner found nothing to run and waits: who makes a process ready wakes it.
+    idle: bool,
+}
+
+/// The scopes besides the root's, by the segments of pid numbers they were given.
+#[derive(Default)]
+pub(crate) struct Directory {
+    segments: RwLock<FastIdMap<u64, Arc<Scope>>>,
+    given: AtomicU64,
+    /// There since the first of them was made.
+    confined: OnceLock<&'static Confined>,
+}
+
+impl Directory {
+    /// The first number of a segment given to `scope`.
+    fn give(&self, scope: &Arc<Scope>) -> u64 {
+        let first = ROOT_PIDS_END + self.given.fetch_add(1, Ordering::Relaxed) * SEGMENT;
+        assert!(first < 2 * ROOT_PIDS_END, "out of pid numbers");
+        self.segments.write().unwrap_or_else(|e| e.into_inner()).insert(first / SEGMENT, scope.clone());
+        first
+    }
+
+    /// Finds the scope of process number `id` and holds it.
+    fn visit(&self, id: u64) -> Option<Stay> {
+        let segments = self.segments.read().unwrap_or_else(|e| e.into_inner());
+        // Under the lock: `Scope::close` takes the scope out of the map before it looks.
+        segments.get(&(id / SEGMENT))?.stay()
+    }
+
+    fn remove(&self, segments: &[u64]) {
+        let mut map = self.segments.write().unwrap_or_else(|e| e.into_inner());
+        for first in segments {
+            map.remove(&(first / SEGMENT));
+        }
+    }
+
+    /// What there is to see of it (`rt_calls`).
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn world(&self) -> String {
+        format!("{} {}", self.given.load(Ordering::SeqCst), self.segments.read().unwrap().len())
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn change(&self) {
+        self.given.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Bytes a scope is charged for a segment of pid numbers after its first, for an entry of its
+/// process table, and for a registered name.
+const SEGMENT_BYTES: usize = 64;
+const PROCESS_BYTES: usize = 32;
+const NAME_BYTES: usize = 32;
+/// Bytes of a timer besides its message: its entry in `timer_refs` and its wheel node.
+const TIMER_BYTES: usize = 160;
+
+impl Scope {
+    /// A scope for the modules of Island `runs` that may hold `limit` bytes.
+    fn limited(runs: u32, limit: u64) -> Arc<Self> {
+        let scope = Arc::new_cyclic(|me| Self {
+            priority_base: PRIORITIES as u8,
+            atoms: Some(crate::atom::OwnAtoms::new()),
+            account: Some(Arc::new(Account::limited(limit))),
+            confined: Some(&confined::CONFINED),
+            runs,
+            nif_modules: &crate::nif::NO_NIF_MODULES,
+            me: me.clone(),
+            island: Some(Island {
+                queue: Default::default(),
+                runner: AtomicU64::new(0),
+                stopping: AtomicBool::new(false),
+                segments: Default::default(),
+                visitors: AtomicUsize::new(0),
+                requests: Default::default(),
+                unpolled: AtomicUsize::new(0),
+                #[cfg(test)]
+                longest_turn: AtomicU64::new(0),
+            }),
+            ..Self::new(0)
+        });
+        let scopes = &runtime().scopes;
+        scopes.confined.get_or_init(|| &confined::CONFINED);
+        let first = scopes.give(&scope);
+        scope.next_pid.store(first + 1, Ordering::Relaxed);
+        scope.island().segments.lock().unwrap_or_else(|e| e.into_inner()).push(first);
+        scope
+    }
+
+    /// The parts only a scope other than the root's has.
+    pub(crate) fn island(&self) -> &Island {
+        self.island.as_ref().expect("the scope is an island")
+    }
+
+    /// For one who has terms of the scope, or will work in it, and is no process of it; `None` for
+    /// the root scope. The caller is in the scope, or stays in it, or found it under the lock of
+    /// the [`Directory`].
+    pub(crate) fn stay(&self) -> Option<Stay> {
+        let scope = self.me.upgrade()?;
+        self.island().visitors.fetch_add(1, Ordering::Relaxed);
+        Some(Stay(Handle::new(scope)))
+    }
+
+    /// The number of a new process.
+    #[inline]
+    pub(crate) fn new_pid(&self) -> u64 {
+        let id = self.next_pid.fetch_add(1, Ordering::Relaxed);
+        // The root scope's segments follow one another. Another scope's do not: `id`, after the
+        // last one's end, may be another's.
+        match self.confined {
+            Some(confined) if id.is_multiple_of(SEGMENT) => (confined.next_segment)(ScopeRef::new(self)),
+            _ => id,
+        }
+    }
+
+    /// The first run of numbers from `first` on that processes of the scope may have: of the root
+    /// scope all there are, of another those of a segment. Empty after the last one.
+    pub(crate) fn numbers_from(&self, first: u64) -> Range<u64> {
+        let end = self.next_pid.load(Ordering::Acquire);
+        let Some(island) = &self.island else {
+            return first..end;
+        };
+        let segments = island.segments.lock().unwrap_or_else(|e| e.into_inner());
+        match segments.iter().find(|&&segment| first < segment + SEGMENT) {
+            Some(&segment) => first.max(segment)..end.min(segment + SEGMENT),
+            None => end..end,
+        }
+    }
+
+    /// Is `id` a process number of another scope?
+    pub(crate) fn is_foreign(&self, id: u64) -> bool {
+        match &self.island {
+            None => id >= ROOT_PIDS_END,
+            Some(island) => {
+                let segments = island.segments.lock().unwrap_or_else(|e| e.into_inner());
+                !segments.contains(&(id / SEGMENT * SEGMENT))
+            }
+        }
+    }
+
+    /// Is it the scope of the program itself, which may use what belongs to no scope: files, the
+    /// network, the instance?
+    #[inline]
+    pub(crate) fn is_root(&self) -> bool {
+        self.island.is_none()
+    }
+
+    pub(crate) fn account(&self) -> &Account {
+        self.account.as_ref().expect("the scope is an island")
+    }
+
+    /// Bytes the scope may still take.
+    pub(crate) fn room(&self) -> usize {
+        self.account.as_ref().map_or(usize::MAX, |account| account.room())
+    }
+
+    /// Bytes the scope may hold.
+    pub(crate) fn limit(&self) -> usize {
+        self.account.as_ref().map_or(usize::MAX, |account| account.limit())
+    }
+
+    /// The scope is to end: whatever its process is doing is of no use any more.
+    pub(crate) fn is_ending(&self) -> bool {
+        self.island.as_ref().is_some_and(|island| island.is_stopping() || self.account().is_over())
+    }
+
+    /// A pid of the scope that no process ever has: the group leader its processes start with, so
+    /// that `io` calls fail as they do when the server has ended.
+    pub(crate) fn nobody(&self) -> Eterm {
+        Eterm::from_pid(self.island().segments.lock().unwrap_or_else(|e| e.into_inner())[0])
+    }
+
+    fn table_count(&self) -> usize {
+        self.tables.read().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Gives up the numbers of a scope without processes, so that nobody finds it any more.
+    /// Whether nobody stays in it either: nobody can come to after that.
+    fn close(&self) -> bool {
+        debug_assert_eq!(self.process_count(), 0);
+        let island = self.island();
+        runtime().scopes.remove(&island.segments.lock().unwrap_or_else(|e| e.into_inner()));
+        island.visitors.load(Ordering::Acquire) == 0
+    }
+
+    /// Frees what is left of a scope that is closed. The caller is in the scope.
+    fn dissolve(&self) {
+        self.patterns.clear();
+        // SAFETY: processes and those who stay ([`Stay`]) are all that has terms of the scope or
+        // is in it. It has none of either ([`Self::close`]).
+        unsafe {
+            self.terms.clear();
+            self.atoms.as_ref().expect("an island has its own atoms").clear();
+        }
+    }
+
+    /// Bytes of the scope's own structures that no other count includes.
+    fn footprint(&self) -> usize {
+        let names = self.names.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let timers = self.timer_refs.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let segments = self.island().segments.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner()).footprint();
+        size_of::<Scope>()
+            + runner::STATE_BYTES
+            + names * NAME_BYTES
+            + timers * TIMER_BYTES
+            + segments * SEGMENT_BYTES
+            + self.process_count() * PROCESS_BYTES
+            + tables
+            + self.terms.footprint()
+    }
+
+    pub(crate) fn new(first_pid: u64) -> Self {
+        Self {
+            registry: std::array::from_fn(|_| RwLock::new(ProcTable::default())),
+            next_pid: AtomicU64::new(first_pid),
+            priority_base: 0,
+            #[cfg(target_arch = "wasm32")]
+            user_processes: Default::default(),
+            names: Mutex::new(HashMap::new()),
+            timer_refs: Mutex::new(FastIdMap::default()),
+            atoms: None,
+            tables: Default::default(),
+            terms: Default::default(),
+            patterns: Default::default(),
+            account: None,
+            confined: None,
+            runs: 0,
+            nif_modules: &crate::nif::NIF_MODULES,
+            me: Weak::new(),
+            island: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn shard(&self, id: u64) -> &RwLock<ProcTable> {
+        &self.registry[(id as usize) % REG_SHARDS]
+    }
+
+    pub(crate) fn shards(&self) -> &[RwLock<ProcTable>; REG_SHARDS] {
+        &self.registry
+    }
+
+    /// The process or port registered as the atom `name`.
+    pub(crate) fn named(&self, name: u32) -> Option<Eterm> {
+        self.names.lock().unwrap_or_else(|e| e.into_inner()).get(&name).copied()
+    }
+
+    /// The live process `id` of this scope.
+    pub(crate) fn find(&self, id: u64) -> Option<ProcRef> {
+        self.with(id, ProcRef::clone)
+    }
+
+    /// What `f` makes of live process `id` of this scope; `None` if there is none.
+    #[inline]
+    pub(crate) fn with<R>(&self, id: u64, f: impl FnOnce(&ProcRef) -> R) -> Option<R> {
+        let shard = self.shard(id).read().unwrap_or_else(|e| e.into_inner());
+        shard.get(&id).filter(|p| p.sh.alive.load(Ordering::Acquire)).map(f)
+    }
+
+    pub(crate) fn account_lines(&self) -> &[CachePadded<Line>] {
+        match &self.account {
+            Some(account) => account.lines(),
+            None => account::root(),
+        }
+    }
+
+    pub fn process_count(&self) -> usize {
+        account::processes(self.account_lines()).1
+    }
+
+    /// All live process ids.
+    pub fn pids(&self) -> Vec<u64> {
+        let mut v = Vec::new();
+        for s in &self.registry {
+            v.extend(
+                s.read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .filter(|p| p.sh.alive.load(Ordering::Acquire))
+                    .map(|p| p.sh.id),
+            );
+        }
+        v.sort_unstable();
+        v
+    }
+}
+
+/// The first number of a new segment for `scope`, whose last one is used up.
+fn next_segment(scope: ScopeRef) -> u64 {
+    // One process of the scope runs at a time: nobody else takes a number now.
+    let first = runtime().scopes.give(&scope.me.upgrade().expect("a live scope"));
+    scope.next_pid.store(first + 2, Ordering::Relaxed);
+    scope.island().segments.lock().unwrap_or_else(|e| e.into_inner()).push(first);
+    first + 1
+}
+
+/// The scope process number `id` belongs to; `None` if it ended.
+fn home(id: u64) -> Option<border::Visit> {
+    let runtime = runtime();
+    if id < ROOT_PIDS_END {
+        return Some(border::Visit { scope: runtime.root(), _stay: None });
+    }
+    let island = runtime.scopes.visit(id)?;
+    Some(border::Visit { scope: *island, _stay: Some(island) })
+}
+
+/// What `f` makes of live process `id`, whichever scope it is in; `None` if there is none.
+#[cold]
+pub(crate) fn with_process<R>(id: u64, f: impl FnOnce(&ProcRef) -> R) -> Option<R> {
+    home(id)?.with(id, f)
+}
+
+/// Whether `pid`, a local pid, is alive, whichever scope it is in.
+pub(crate) fn is_alive_anywhere(pid: Eterm) -> bool {
+    scheduler::is_alive(pid) || with_process(pid.pid_id(), |_| ()).is_some()
+}
+
+/// `pr`, of a scope whose processes the schedulers do not run themselves, is runnable.
+#[cold]
+#[inline(never)]
+pub(crate) fn make_ready(pr: ProcRef) {
+    // The caller runs in the scope or holds it ([`with_process`], a timer).
+    let scope = pr.scope();
+    let island = scope.island();
+    let prio = pr.sh.priority.load(Ordering::Relaxed) as usize % PRIORITIES;
+    let mut queue = island.queue.lock().unwrap_or_else(|e| e.into_inner());
+    queue.ready.push(prio, pr);
+    let idle = std::mem::take(&mut queue.idle);
+    drop(queue);
+    if idle {
+        island.wake_runner();
+    }
+}
+
+impl Island {
+    /// Leaves `request` to the runner, which sees to it after the turn of the process that asks.
+    fn request(&self, request: border::Request) {
+        self.requests.lock().unwrap_or_else(|e| e.into_inner()).push(request);
+    }
+
+    /// Has the runner look at the scope.
+    pub(crate) fn wake_runner(&self) {
+        // The runner is a process of the root scope, and so is the signal it gets.
+        let _in = enter(runtime().root());
+        let runner = runtime().root.find(self.runner.load(Ordering::Acquire));
+        if let Some(runner) = runner {
+            scheduler::push_signal(&runner, crate::mailbox::Signal::RequestComplete, false);
+        }
+    }
+
+    /// Ends the scope: its processes do not run again, and all it holds is freed.
+    pub(crate) fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.wake_runner();
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+/// A process's reference to its scope. A scope is freed only after the last of its processes,
+/// so the reference is good for as long as the process (or the slice it runs in) is.
+#[derive(Clone, Copy)]
+pub struct ScopeRef(NonNull<Scope>);
+
+// SAFETY: `Scope` is `Sync`, and see above for its lifetime.
+unsafe impl Send for ScopeRef {}
+unsafe impl Sync for ScopeRef {}
+
+impl ScopeRef {
+    pub(crate) fn new(scope: &Scope) -> Self {
+        Self(NonNull::from(scope))
+    }
+}
+
+impl Deref for ScopeRef {
+    type Target = Scope;
+    #[inline(always)]
+    fn deref(&self) -> &Scope {
+        // SAFETY: the scope outlives its processes.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+/// Holds a scope other than the root's: an `Arc<Scope>`, except that the code to free a scope is in
+/// [`Confined`]. What the scope holds may be gone.
+struct Handle(ScopeRef);
+
+impl Handle {
+    fn new(scope: Arc<Scope>) -> Self {
+        Self(ScopeRef(NonNull::new(Arc::into_raw(scope).cast_mut()).expect("an `Arc` is not null")))
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let confined = self.0.confined.expect("the scope is an island");
+        // SAFETY: the count is this handle's own, and it is gone.
+        unsafe { (confined.release)(self.0) }
+    }
+}
+
+impl Deref for Handle {
+    type Target = ScopeRef;
+    fn deref(&self) -> &ScopeRef {
+        &self.0
+    }
+}
+
+/// Keeps a scope other than the root's from being dissolved ([`Scope::stay`]): its memory is good,
+/// and that of its terms, until this is dropped. That has to be after those terms.
+pub(crate) struct Stay(Handle);
+
+impl Clone for Stay {
+    fn clone(&self) -> Self {
+        self.stay().expect("the scope is an island")
+    }
+}
+
+impl Drop for Stay {
+    fn drop(&mut self) {
+        self.island().visitors.fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl Deref for Stay {
+    type Target = ScopeRef;
+    fn deref(&self) -> &ScopeRef {
+        &self.0
+    }
+}
+
+unsafe fn release(scope: ScopeRef) {
+    // SAFETY: the caller's.
+    drop(unsafe { Arc::from_raw(scope.0.as_ptr()) });
+}
+
+/// The code for what processes of the current scope do otherwise than those of the root scope;
+/// `None` in the root scope.
+#[inline]
+pub(crate) fn confined() -> Option<&'static Confined> {
+    current().confined
+}
+
+thread_local! {
+    /// The scope of the process this thread runs; none between processes.
+    static CURRENT: Cell<Option<ScopeRef>> = const { Cell::new(None) };
+}
+
+/// The scope of the process this thread runs. A thread that runs none (a scheduler between two
+/// processes, a service thread) works for the root scope. With a process at hand, use its
+/// `scope` field.
+#[inline]
+pub(crate) fn current() -> ScopeRef {
+    match CURRENT.with(Cell::get) {
+        Some(scope) => scope,
+        None => crate::scheduler::runtime().root(),
+    }
+}
+
+/// Bytes the scope of the process this thread runs may still take.
+#[cold]
+pub(crate) fn room() -> usize {
+    current().room()
+}
+
+/// The scope of the process this thread runs, if it runs one.
+#[inline]
+pub(crate) fn running() -> Option<ScopeRef> {
+    CURRENT.with(Cell::get)
+}
+
+/// Makes `scope` the current one until the guard is dropped, and its account the one this
+/// thread counts in. Scheduler threads rest in the root scope, so entering it for a process of
+/// the program itself is the comparison only.
+#[inline]
+pub(crate) fn enter(scope: ScopeRef) -> Entered {
+    if CURRENT.with(Cell::get).is_some_and(|current| current.0 == scope.0) {
+        return Entered(None);
+    }
+    Entered(Some(switch(scope)))
+}
+
+#[cold]
+#[inline(never)]
+fn switch(scope: ScopeRef) -> Outside {
+    settle_signals();
+    Outside {
+        scope: CURRENT.with(|c| c.replace(Some(scope))),
+        line: account::switch(scope.account.as_deref()),
+        names: crate::atom::take_name_cache(),
+        tables: crate::ets::swap_recent_tables(Default::default()),
+    }
+}
+
+/// Makes the root scope the current one of this thread for good: what a scheduler thread does
+/// before its first process.
+pub(crate) fn rest_in(root: ScopeRef) {
+    CURRENT.with(|c| c.set(Some(root)));
+}
+
+/// What a thread left when it entered a scope. Its caches of names go with the scope whose names
+/// they are: the one it enters starts with empty ones.
+struct Outside {
+    scope: Option<ScopeRef>,
+    line: Option<NonNull<Line>>,
+    names: crate::atom::NameCache,
+    tables: crate::ets::RecentTables,
+}
+
+pub(crate) struct Entered(Option<Outside>);
+
+impl Drop for Entered {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(outside) = self.0.take() {
+            leave(outside);
+        }
+    }
+}
+
+/// Charges the scope this thread is in for the signals it queued since it entered or last settled,
+/// less those it took out. (The root scope's are free memory, as `mailbox` keeps it.)
+fn settle_signals() {
+    let bytes = crate::mailbox::signal_bytes_queued();
+    if running().is_some_and(|scope| scope.account.is_some()) {
+        account::other(bytes);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn leave(outside: Outside) {
+    // Before the account: the last reference to a table may be the cache's.
+    drop(crate::ets::swap_recent_tables(outside.tables));
+    crate::atom::put_name_cache(outside.names);
+    settle_signals();
+    CURRENT.with(|c| c.set(outside.scope));
+    account::restore(outside.line);
+}

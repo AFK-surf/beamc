@@ -1,0 +1,569 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string for dry-run build (e.g. v2026.12.1)"
+        required: false
+        default: "v2026.12.0-dryrun"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wasm-runtimes:
+    name: Build Wasm runtimes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+          components: llvm-tools
+
+      - name: Build Wasm runtime archives
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile runtime --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+          bash scripts/release-package.sh strip-bitcode \
+            target/wasm32-wasip1/runtime/libbeamrt.a target/wasm32-unknown-unknown/runtime/libbeamrt.a
+
+      - name: Upload WASI runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-wasm32-wasip1
+          path: target/wasm32-wasip1/runtime/libbeamrt.a
+          if-no-files-found: error
+
+      - name: Upload bare Wasm runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-wasm32-unknown-unknown
+          path: target/wasm32-unknown-unknown/runtime/libbeamrt.a
+          if-no-files-found: error
+
+  wasm-js:
+    name: Build the @beamc/wasm JS package
+    needs: wasm-runtimes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
+
+      - name: Determine release version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the package, share/beamc/wasm and the tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/wasm-js"
+          SHARE="${OUT}/share/wasm"
+          mkdir -p "${OUT}/package" "${SHARE}/js" "${SHARE}/erlang/src" "${SHARE}/erlang/ebin"
+          cd js/beamc-wasm
+          npm ci --no-audit --no-fund
+          npm version --no-git-tag-version --allow-same-version "${BEAMC_VERSION#v}"
+          npm run build
+          npm pack --pack-destination "${OUT}/package"
+          mv "${OUT}"/package/*.tgz "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz"
+          tar -xzf "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz" -C "${SHARE}/js" --strip-components=1
+          cp erlang/src/*.erl "${SHARE}/erlang/src/"
+          erlc +deterministic -o "${SHARE}/erlang/ebin" erlang/src/*.erl
+          cp README.md "${SHARE}/README.md"
+          find "${OUT}" -type f | sort
+
+      - name: Download the bare Wasm runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: runtime-wasm32-unknown-unknown
+          path: wasm-runtime
+
+      - name: Run the conformance suite on Node against the tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin beamc
+          OUT="${RUNNER_TEMP}/wasm-js"
+          SMOKE="${RUNNER_TEMP}/wasm-js-smoke"
+          GUEST="${SMOKE}/guest"
+          mkdir -p "${GUEST}" "${SMOKE}/app/test"
+          # The guest uses the shipped Erlang modules, not the checkout's.
+          node js/beamc-wasm/test/gen-vectors-erl.mjs "${GUEST}"
+          erlc +deterministic -o "${GUEST}" "${OUT}"/share/wasm/erlang/src/*.erl \
+            js/beamc-wasm/test/erlang/*.erl "${GUEST}/beamc_wasm_vectors_data.erl"
+          STDLIB="$(erl -noshell -eval 'io:format("~n~s~n", [code:lib_dir(stdlib)]), halt().' | tail -n 1)/ebin"
+          clang --target=wasm32-unknown-unknown -nostdlibinc -O2 -DSTATIC_ERLANG_NIF -I crates/beamrt/include \
+            -c js/beamc-wasm/test/erlang/js_host_trap.c -o "${GUEST}/js_host_trap.o"
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          export WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+          BEAMC_WASM_MAX_MEMORY=100663296 target/release/beamc --target wasm32-unknown-unknown --emit exe \
+            --entry js_host_suite:main/0 --runtime wasm-runtime/libbeamrt.a \
+            --link-extra "${GUEST}/js_host_trap.o" -o "${SMOKE}/suite.wasm" \
+            "${GUEST}"/*.beam "${STDLIB}/lists.beam" "${STDLIB}/maps.beam"
+          # A fresh project that installs only the tarball.
+          cp js/beamc-wasm/test/*.mjs js/beamc-wasm/test/vectors.json "${SMOKE}/app/test/"
+          cd "${SMOKE}/app"
+          npm init -y > /dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "${OUT}/package/beamc-wasm-js-${BEAMC_VERSION}.tgz"
+          node test/run-node.mjs "${SMOKE}/suite.wasm"
+          node test/run-e2e.mjs "${SMOKE}/suite.wasm" --server node
+
+      - name: Upload the JS package tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-js-package
+          path: ${{ runner.temp }}/wasm-js/package/*.tgz
+          if-no-files-found: error
+
+      - name: Upload share/beamc/wasm
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-js-share
+          path: ${{ runner.temp }}/wasm-js/share
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [wasm-runtimes, wasm-js]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            triple: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            cross_openbsd: false
+          - target: linux-aarch64
+            triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            cross_openbsd: false
+          - target: macos-aarch64
+            triple: aarch64-apple-darwin
+            os: macos-latest
+            cross_openbsd: false
+          - target: openbsd-x86_64
+            triple: x86_64-unknown-openbsd
+            os: ubuntu-24.04
+            cross_openbsd: true
+            openbsd_arch: amd64
+            openbsd_release: "8.0"
+            openbsd_ver: "80"
+            openbsd_base_sha256: ec4957f6fd81756412265a6d2f394268d61927c953ef0677a8a2b7dc1cd6afd2
+            openbsd_comp_sha256: 96b7bc6fbc1343383e643601a9a6bb25753cd3207add4e9a124f27dd44565b8f
+          - target: openbsd-aarch64
+            triple: aarch64-unknown-openbsd
+            os: ubuntu-24.04
+            cross_openbsd: true
+            openbsd_arch: arm64
+            openbsd_release: "8.0"
+            openbsd_ver: "80"
+            openbsd_base_sha256: 92cfeda3da21d14f10f0687d194a3a6ec99fbf89140f927369e37f917ca35ed9
+            openbsd_comp_sha256: 7552eaf6ee6c607a3fb174e0a77efcd40aa6c62540884069cf2dffc7b8c0c10d
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "Resolved release version: ${VERSION}"
+
+      - name: Install Rust toolchain (native)
+        if: ${{ !matrix.cross_openbsd }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+          components: llvm-tools
+
+      - name: Install Rust toolchain (OpenBSD cross)
+        if: ${{ matrix.cross_openbsd }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-src, llvm-tools
+
+      - name: Prepare OpenBSD sysroot and cross-linker
+        if: ${{ matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends clang llvm binutils
+
+          SYSROOT="${RUNNER_TEMP}/openbsd-sysroot-${{ matrix.openbsd_arch }}"
+          DL_DIR="${RUNNER_TEMP}/openbsd-sets-${{ matrix.openbsd_arch }}"
+          mkdir -p "${SYSROOT}" "${DL_DIR}"
+
+          BASE_URL="https://cdn.openbsd.org/pub/OpenBSD/${{ matrix.openbsd_release }}/${{ matrix.openbsd_arch }}"
+          BASE_TGZ="base${{ matrix.openbsd_ver }}.tgz"
+          COMP_TGZ="comp${{ matrix.openbsd_ver }}.tgz"
+
+          curl -fsSL --retry 3 -o "${DL_DIR}/${BASE_TGZ}" "${BASE_URL}/${BASE_TGZ}"
+          curl -fsSL --retry 3 -o "${DL_DIR}/${COMP_TGZ}" "${BASE_URL}/${COMP_TGZ}"
+
+          printf '%s  %s\n%s  %s\n' \
+            "${{ matrix.openbsd_base_sha256 }}" "${DL_DIR}/${BASE_TGZ}" \
+            "${{ matrix.openbsd_comp_sha256 }}" "${DL_DIR}/${COMP_TGZ}" | sha256sum -c -
+
+          tar -xzf "${DL_DIR}/${BASE_TGZ}" -C "${SYSROOT}" ./usr/lib ./usr/libexec/ld.so
+          tar -xzf "${DL_DIR}/${COMP_TGZ}" -C "${SYSROOT}" ./usr/lib
+
+          # OpenBSD installs versioned DSOs without unversioned .so links; add symlinks
+          # so clang/lld resolves -lc, -lpthread, -lm, -lutil, -lc++abi to their SONAMEs.
+          shopt -s nullglob
+          for lib in $(printf '%s\n' "${SYSROOT}"/usr/lib/lib*.so.[0-9]* | sort -V); do
+            base=$(basename "${lib}")
+            unver="${base%%.so.*}.so"
+            ln -sf "${base}" "${SYSROOT}/usr/lib/${unver}"
+          done
+
+          RUST_SYSROOT=$(rustc --print sysroot)
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          RUST_LLD="${RUST_SYSROOT}/lib/rustlib/${RUST_HOST}/bin/gcc-ld/ld.lld"
+          if [[ ! -x "${RUST_LLD}" ]]; then
+            RUST_LLD="${RUST_SYSROOT}/lib/rustlib/${RUST_HOST}/bin/rust-lld"
+          fi
+          test -x "${RUST_LLD}"
+
+          chmod +x scripts/openbsd-cross-link.sh
+          {
+            echo "OPENBSD_TARGET_TRIPLE=${{ matrix.triple }}"
+            echo "OPENBSD_SYSROOT=${SYSROOT}"
+            echo "OPENBSD_LD_PATH=${RUST_LLD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build beamc and libbeamrt.a (native)
+        if: ${{ !matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Strip at link time: the build id then hashes the shipped bytes, not a symbol table
+          # that differs between two builds of the same commit and is stripped afterwards.
+          cargo build --locked --profile runtime --lib -p beamrt-static --target "${{ matrix.triple }}"
+          # The certified build (linux-x86_64 only) links only the shipped runtime archive
+          # (bitcode stripped as shipped) and the clang / ld.lld found here: their SHA-256 (and
+          # the linkers' paths) are baked into beamc (CERTIFIED-CLOSED-INPUTS).
+          if [ "${{ matrix.target }}" = linux-x86_64 ]; then
+            SHIPPED="${RUNNER_TEMP}/certified-libbeamrt.a"
+            cp "target/${{ matrix.triple }}/runtime/libbeamrt.a" "${SHIPPED}"
+            bash scripts/release-package.sh strip-bitcode "${SHIPPED}"
+            export BEAMC_CERTIFIED_RUNTIME_SHA256="$(sha256sum "${SHIPPED}" | cut -d' ' -f1)"
+            echo "CERTIFIED_RUNTIME_SHA256=${BEAMC_CERTIFIED_RUNTIME_SHA256}" >> "${GITHUB_ENV}"
+            CLANG="$(command -v clang || true)"
+            LLD="$(command -v ld.lld || true)"
+            if [ -n "${CLANG}" ] && [ -n "${LLD}" ]; then
+              export BEAMC_CERTIFIED_CLANG="${CLANG}" BEAMC_CERTIFIED_LLD="${LLD}"
+              export BEAMC_CERTIFIED_CLANG_SHA256="$(sha256sum "$(readlink -f "${CLANG}")" | cut -d' ' -f1)"
+              export BEAMC_CERTIFIED_LLD_SHA256="$(sha256sum "$(readlink -f "${LLD}")" | cut -d' ' -f1)"
+            else
+              echo "::warning::clang or ld.lld not found: this beamc makes no certified executable"
+            fi
+          fi
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
+
+      - name: Build beamc and libbeamrt.a (OpenBSD cross)
+        if: ${{ matrix.cross_openbsd }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          LINKER_ENV="CARGO_TARGET_$(echo "${{ matrix.triple }}" | tr 'a-z-' 'A-Z_')_LINKER"
+          export "${LINKER_ENV}=${PWD}/scripts/openbsd-cross-link.sh"
+          export RUSTC_BOOTSTRAP=1
+          export CARGO_PROFILE_RELEASE_PANIC=abort
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --bin beamc --target "${{ matrix.triple }}" -Z build-std=std,panic_abort
+          bash scripts/build-cross-runtime.sh "${{ matrix.target }}"
+
+      - name: Download Wasm runtime archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-wasm32-*
+          path: wasm-runtimes
+
+      - name: Download share/beamc/wasm
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-js-share
+          path: wasm-js-share
+
+      - name: Stage and smoke-test release package
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_NAME="beamc-${BEAMC_VERSION}-${{ matrix.target }}"
+          STAGE="${RUNNER_TEMP}/stage/${PKG_NAME}"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib/beamc/${{ matrix.target }}" "${STAGE}/docs"
+
+          cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
+          cp "target/${{ matrix.triple }}/runtime/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          bash scripts/release-package.sh strip-bitcode "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          if [ -n "${CERTIFIED_RUNTIME_SHA256:-}" ]; then
+            # The shipped archive is the one whose SHA-256 beamc carries.
+            echo "${CERTIFIED_RUNTIME_SHA256}  ${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a" | sha256sum -c -
+          fi
+          for wasm_target in wasm32-wasip1 wasm32-unknown-unknown; do
+            mkdir -p "${STAGE}/lib/beamc/${wasm_target}"
+            cp "wasm-runtimes/runtime-${wasm_target}/libbeamrt.a" "${STAGE}/lib/beamc/${wasm_target}/libbeamrt.a"
+          done
+          cp LICENSE README.md DESIGN.md "${STAGE}/"
+          cp -R lib/beamc_scope "${STAGE}/lib/beamc_scope"
+          cp docs/CROSS_COMPILATION.md docs/benchmarks.svg "${STAGE}/docs/"
+          # The JS host package and its Erlang modules, built once by the wasm-js job.
+          mkdir -p "${STAGE}/share/beamc"
+          cp -R wasm-js-share/wasm "${STAGE}/share/beamc/wasm"
+          test -s "${STAGE}/share/beamc/wasm/js/package.json"
+          test -s "${STAGE}/share/beamc/wasm/erlang/ebin/beamc_wasm_ingress.beam"
+
+          if [[ "${{ matrix.cross_openbsd }}" == "true" ]]; then
+            llvm-strip "${STAGE}/bin/beamc"
+            file "${STAGE}/bin/beamc"
+            llvm-readelf -hl "${STAGE}/bin/beamc" | grep -F "/usr/libexec/ld.so"
+            llvm-readelf -l "${STAGE}/bin/beamc" | grep -E "OPENBSD_NOBTCFI|0x65a3dbe7"
+            grep -aF "${BEAMC_VERSION}" "${STAGE}/bin/beamc" > /dev/null
+          else
+            if [[ "${RUNNER_OS}" == "macOS" ]]; then
+              strip -x "${STAGE}/bin/beamc"
+            else
+              strip "${STAGE}/bin/beamc"
+            fi
+
+            GOT_LONG=$("${STAGE}/bin/beamc" --version)
+            GOT_SHORT=$("${STAGE}/bin/beamc" -V)
+            EXPECTED="beamc ${BEAMC_VERSION}"
+            echo "beamc --version -> ${GOT_LONG}"
+            test "${GOT_LONG}" = "${EXPECTED}"
+            test "${GOT_SHORT}" = "${EXPECTED}"
+
+            # End-to-end smoke test: compile, link against packaged ../lib/beamc/<target>/libbeamrt.a, and run.
+            SMOKE_DIR="${RUNNER_TEMP}/smoke"
+            mkdir -p "${SMOKE_DIR}"
+            CLBG="crates/beamc-driver/tests/clbg_fixtures"
+            "${STAGE}/bin/beamc" --emit exe --entry fannkuchredux:main/1 \
+              -o "${SMOKE_DIR}/fannkuchredux" \
+              "${CLBG}/fannkuchredux.beam" \
+              "${CLBG}/otp29/lists.beam" \
+              "${CLBG}/otp29/io_lib.beam" \
+              "${CLBG}/otp29/io_lib_format.beam" \
+              "${CLBG}/otp29/io_lib_pretty.beam" \
+              "${CLBG}/otp29/epp.beam" \
+              "${CLBG}/otp29/io_real.beam"
+            "${SMOKE_DIR}/fannkuchredux" 7 > "${SMOKE_DIR}/fannkuchredux.out"
+            diff -u "${CLBG}/expected/fannkuchredux.out" "${SMOKE_DIR}/fannkuchredux.out"
+            echo "Native E2E smoke test OK (${{ matrix.target }})"
+
+            # Link outside the checkout so the compiler must use the packaged runtime.
+            RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+            WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+            (
+              cd "${SMOKE_DIR}"
+              unset BEAMRT_LIB BEAMRT_LIB_WASM32_UNKNOWN_UNKNOWN CARGO_TARGET_DIR
+              WASM_LD="${WASM_LD}" "${STAGE}/bin/beamc" --target wasm32-unknown-unknown --emit exe \
+                --entry v3_mod:val/1 -o v3_mod.wasm \
+                "${GITHUB_WORKSPACE}/crates/beamc-driver/tests/v3_fixtures/base/v3_mod.beam"
+              test -s v3_mod.wasm
+            )
+            echo "Packaged bare Wasm runtime smoke test OK (${{ matrix.target }})"
+          fi
+
+          mkdir -p dist/packages "dist/runtimes/${{ matrix.target }}"
+          bash scripts/release-package.sh tar "${RUNNER_TEMP}/stage" "${PKG_NAME}" "dist/packages/${PKG_NAME}.tar.gz"
+          cp "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
+          ls -lh "dist/packages/${PKG_NAME}.tar.gz" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
+
+      - name: Upload target package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/packages/*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload target runtime archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.target }}
+          path: dist/runtimes/${{ matrix.target }}/libbeamrt.a
+          if-no-files-found: error
+
+  otp-boot-smoke:
+    name: OTP standard boot on the host, WASI and the reactor (linux-x86_64 package)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The packaged beamc links WASI programs with this target's crt1 and libc.
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - name: Download the linux-x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          name: package-linux-x86_64
+          path: package
+      - name: Boot a program with OTP's standard boot from the packaged compiler and runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/pkg"
+          tar -xzf package/*.tar.gz -C "${RUNNER_TEMP}/pkg"
+          BEAMC=$(echo "${RUNNER_TEMP}"/pkg/*/bin/beamc)
+          # The Wasm host's ABI header only.
+          cargo build --locked --release -p beamc-core -p beamc-wasm-abi
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          export WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+          python3 scripts/test-beamc-otp-boot.py --packaged "${BEAMC}"
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, wasm-js, otp-boot-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
+
+      - name: Determine release version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="${INPUT_VERSION:-v2026.12.0-dryrun}"
+          fi
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+            echo "Invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "BEAMC_VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download the JS package tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-js-package
+          path: release-assets
+
+      - name: Download all cross-compilation runtimes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: runtime-stage/lib/beamc
+
+      - name: Bundle all-target runtimes archive and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Normalize runtime-stage/lib/beamc/runtime-<target>/libbeamrt.a -> lib/beamc/<target>/libbeamrt.a
+          mkdir -p runtimes-bundle/lib/beamc
+          for d in runtime-stage/lib/beamc/runtime-*; do
+            target="${d##*/runtime-}"
+            mkdir -p "runtimes-bundle/lib/beamc/${target}"
+            mv "${d}/libbeamrt.a" "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
+          done
+          for target in linux-x86_64 linux-aarch64 macos-aarch64 openbsd-x86_64 openbsd-aarch64 \
+            wasm32-wasip1 wasm32-unknown-unknown; do
+            test -s "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
+          done
+          bash scripts/release-package.sh tar runtimes-bundle lib "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz"
+          (
+            cd release-assets
+            sha256sum -- *.tar.gz *.tgz > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            ls -lh
+          )
+
+      - name: Create or update GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${BEAMC_VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${BEAMC_VERSION}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${BEAMC_VERSION}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${BEAMC_VERSION}" \
+              --generate-notes
+          fi
+
+      - name: Upload dry-run release bundle
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dryrun-${{ env.BEAMC_VERSION }}
+          path: release-assets/*
+          if-no-files-found: error

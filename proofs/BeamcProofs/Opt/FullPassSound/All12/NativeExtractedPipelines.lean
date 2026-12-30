@@ -1,0 +1,300 @@
+import BeamcProofs.Opt.Extracted.RemoveUnreachableDriver
+import BeamcProofs.Opt.FullPassSound.All12.NativeFamilyStages
+import BeamcProofs.Opt.FullPassSound.All12.NativeRefinement
+import BeamcProofs.Opt.FullPassSound.All12.FamilyTables
+import BeamcProofs.Opt.Extracted.SinkStage
+import BeamcProofs.Opt.Extracted.SroaRunStage
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Aeneas Aeneas.Std Result beamc_core
+open Frontend Spec FullMachine
+open Sim (EventABI EventReductionRun EventState RedsBackend redsNat)
+open Sim.BeamToSsa (byteTraces byteInfinite decodeToFullSsa)
+open Sim.BeamToSsa.FullTrace (compile)
+open Sim.EndToEnd (TraceSelection SelectedTrace selected_backend_trace)
+
+/-- End-to-end multi-stage composition theorem demonstrating zero-friction
+chaining of identity/projection-invariant stages (`ofEscapeApply`) and fully
+closed extracted stages (`ofRemoveUnreachableConcrete` + `ofMergeBlocksClosed`,
+with `StageBoundary.ofCorePrograms` and automatic infinite/preemption discharge)
+directly through `beam_bytes_after_production_pipeline_to_native` to native ISA
+(x86-64 / AArch64) finite/infinite trace refinement and soft-realtime preemption
+bounds. -/
+theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
+    {contract : ProgramPassContract}
+    {p₀ p₁ p₂ p₃ : BeamcCore.Opt.ssa.SsaProgram}
+    {fx : BeamcCore.Opt.opt.facts.Facts}
+    {hints : Slice BeamcCore.Opt.witness.EscapeWitness}
+    {claims : Slice BeamcCore.Opt.witness.NoEscapeParam}
+    {stats : BeamcCore.Opt.opt.escape.EscapeStats}
+    {ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction} {mbCount : U32}
+    {ext₀ ext₃ : Exports} {ruIdx : Usize} {source mid₁ mid₂ target : FullSsa.Program}
+    (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₀ ext₀ = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₁ ext₀ = some mid₁)
+    (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
+    (ruOriginal : p₁.functions.val[ruIdx.val]? = some ruIn)
+    (ruReplace : p₂ = { p₁ with functions := p₁.functions.set ruIdx ruOut })
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₂ ext₀ = some mid₂)
+    (ruWf : Opt.Extracted.RemoveUnreachableConcrete.RuProgramWf p₁ ruIdx ext₀)
+    (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₃ ext₃ = some target)
+    (mbAtoms : p₃.atom_table = p₂.atom_table)
+    (mbSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p₃).funs =
+      funSignatures (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p₂).funs)
+    (mbExports : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry mid₂).isSome)
+    (mbLinks : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → mid₂.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor mid₂ → call.entry target = some t → call.entry mid₂ = some s →
+        ∃ layout : Opt.Extracted.ProgramSimulation.Relocation,
+          Opt.Extracted.ProgramSimulation.StateAgreement layout
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          ∀ (outputRows : Opt.Extracted.MergeBlocks.Output mbIn mbOut mbCount) u v,
+            Opt.Extracted.ProgramSimulation.PairedReachable (FullSsa.step runtime mid₂) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            Opt.Extracted.ProgramSimulation.StateAgreement layout u v →
+            Opt.Extracted.MergeBlocks.Site runtime mid₂ target layout outputRows u v)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
+    (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
+    (supported : Representable link beamModule)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
+    {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
+    (selected : TraceSelection isa abi runtime reds costs
+      (Sim.SsaToMach.FullTrace.step runtime (optimizePrograms passes target) layout))
+    (call : ExportedCall) (process : Process World)
+    (linked : (optimizePrograms passes target).RuntimeLinked runtime)
+    (valid : call.ValidFor (optimizePrograms passes target))
+    {targetEntry : Point} (entry : call.entry (optimizePrograms passes target) = some targetEntry)
+    {native} (initial : selected.represents (State.initial targetEntry process call.args) native) :
+    ∃ original sourceEntry, Sim.BeamToSsa.ByteProgram link bytes original ∧
+      call.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime (optimizePrograms passes target)))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+        Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  let stage₁ : ProductionOptStage contract source mid₁ :=
+    .ofEscapeApply contract escapeRun lower₀ lower₁
+  let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
+    .ofRemoveUnreachableConcrete ruRun ruOriginal ruReplace lower₁ lower₂ ruWf
+  let stage₃ : ProductionOptStage contract mid₂ target :=
+    .ofMergeBlocksClosed mbRun lower₃
+      (.ofCorePrograms lower₂ lower₃ mbAtoms mbSigs mbExports) mbLinks
+  let pipeline : ProductionPipeline contract source target :=
+    .cons stage₁ (.cons stage₂ (.cons stage₃ (.nil target)))
+  exact beam_bytes_after_production_pipeline_to_native pipeline passes link bytes runtime validRuntime
+    beamModule decoded supported decodedSource selected call process linked valid entry initial
+
+/-- The five extracted stages of the full family, as one production
+pipeline. The `sroa` stage is the verified one (`ofSroaVerified`): it has no
+callback, and its premises are static facts of the program before `sroa`
+(ready, verified functions with their rows' IDs) and room for value ids and
+functions along its plan sequence. The `sink_boxes` stage is the verified one
+(`ofSinkVerified`): it has no callback, and its one source-semantic premise
+is `BoxReadable` on the function before `sink_boxes`. Every stage lowers with
+the same external entries, which never name a PC of the program
+(`NoFunctionEntries`). The `merge_blocks` stage takes the arity of the exports that enter
+the merged function from the export table and the external resolver
+(`export_arity_of_table`); the lowering fills every other entry of it
+(`lowered_entry_readable`). -/
+theorem full_family_extracted_pipeline
+    {contract : ProgramPassContract}
+    {p₀ p₁ p₂ p₃ p₄ p₅ : BeamcCore.Opt.ssa.SsaProgram}
+    {fx sroaFx sroaUpdated : BeamcCore.Opt.opt.facts.Facts}
+    {hints : Slice BeamcCore.Opt.witness.EscapeWitness}
+    {claims : Slice BeamcCore.Opt.witness.NoEscapeParam}
+    {stats : BeamcCore.Opt.opt.escape.EscapeStats}
+    {plans : Slice BeamcCore.Opt.witness.SroaReturnPlan}
+    {visited marked : BeamcCore.Opt.opt.util.BitSet}
+    {wrappers more : alloc.vec.Vec U32} {sroaCount : U32}
+    {sinkIn sinkOut ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction}
+    {sinkMoves mbCount : U32}
+    {ext : Exports} {sinkIdx ruIdx mbIdx : Usize}
+    {source mid₁ mid₂ mid₃ mid₄ target : FullSsa.Program}
+    (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₀ ext = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₁ ext = some mid₁)
+    (sroaRun : BeamcCore.Opt.opt.sroa.sroa p₁ sroaFx plans visited wrappers =
+      ok (sroaCount, p₂, sroaUpdated, marked, more))
+    (sroaReady : Opt.Extracted.Sroa.PlanReady (Opt.Extracted.Sroa.PlanTargets plans) ext p₁)
+    (sroaIds : Gvn.FunctionIds p₁) (sroaVerified : Opt.Extracted.Sroa.AllVerified p₁)
+    (sroaRoom : ∀ {callers : Opt.Extracted.Sroa.Callers} {j : Usize} {t : BeamcCore.Opt.ssa.SsaProgram},
+      Opt.Extracted.Sroa.PlanSequence plans callers p₁ j t →
+      Opt.Extracted.Sroa.Room t.functions ∧ t.functions.val.length < 2 ^ 32)
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₂ ext = some mid₂)
+    (sinkRun : BeamcCore.Opt.opt.sink.sink_boxes sinkIn = ok (sinkMoves, sinkOut))
+    (sinkOriginal : p₂.functions.val[sinkIdx.val]? = some sinkIn)
+    (sinkReplace : p₃ = { p₂ with functions := p₂.functions.set sinkIdx sinkOut })
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₃ ext = some mid₃)
+    (sinkVerified : BeamcCore.Opt.ssa.verify.verify_code sinkIn = ok 0#u8)
+    (sinkFits : Gvn.instructionCount sinkIn.blocks.val < 2 ^ 32)
+    (sinkEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments sinkIn = ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    (sinkReadable : ∀ {World : Type} (runtime : Runtime World), contract runtime →
+      Opt.Extracted.SinkLayout.BoxReadable runtime mid₂ sinkIn (Opt.Extracted.SinkLayout.historyBase sinkOriginal)
+        (Opt.Extracted.SinkLayout.entryParams sinkIn) (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p₂))
+    (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
+    (ruOriginal : p₃.functions.val[ruIdx.val]? = some ruIn)
+    (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
+    (lower₄ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₄ ext = some mid₄)
+    (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (none_ : Opt.Extracted.Sroa.NoFunctionEntries ext)
+    (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
+      ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
+        (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
+          ∃ m, (idx, m) ∈ Opt.Extracted.TcoConcrete.blockMakeFuns blk) ∨
+        ∃ (j : Nat) (g : BeamcCore.Opt.ssa.SsaFunction), j ≠ ruIdx.val ∧ p₃.functions.val[j]? = some g ∧
+          ∃ m, (idx, m) ∈ g.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns)
+    (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
+    (mbOriginal : p₄.functions.val[mbIdx.val]? = some mbIn)
+    (mbReplace : p₅ = { p₄ with functions := p₄.functions.set mbIdx mbOut })
+    (lower₅ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₅ ext = some target)
+    (mbVerified : BeamcCore.Opt.ssa.verify.verify_code mbIn = ok 0#u8)
+    (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
+    (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
+      graph.slist.val.length < 2 ^ 32) :
+    ProductionPipeline contract source target := by
+  let stage₁ : ProductionOptStage contract source mid₁ :=
+    .ofEscapeApply contract escapeRun lower₀ lower₁
+  have entries : ∀ r : BeamcCore.Opt.ssa.SsaProgram, Gvn.ReferenceExternalEntries r ext :=
+    fun _ _ _ _ _ found => (none_ _ _ _ _ found).elim
+  have outside : ExternalOutside p₃ ext := .of_no_function_entries none_
+  let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
+    .ofSroaVerified sroaRun lower₁ lower₂ sroaReady sroaIds sroaVerified none_ sroaRoom
+  let stage₃ : ProductionOptStage contract mid₂ mid₃ :=
+    .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ (entries p₂) (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify sinkVerified) sinkFits sinkEdgesFit
+      sinkReadable
+  let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
+    .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify ruVerified) ruIds
+      (outside.at ruOriginal) ruMakeFuns
+  have headers := (family_headers ruRun ruOriginal ruReplace mbRun mbOriginal mbReplace mbVerified mbFits).1
+  have mbIds : Gvn.FunctionIds p₄ := headers.ids ruIds
+  have mbExported : Gvn.ExportArity p₄ mid₄ mbIn :=
+    Gvn.export_arity_of_table lower₄ mbIds mbOriginal (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify mbVerified) ((headers.exportRows tables).at mbIdx)
+      ((headers.external outside).at mbOriginal)
+  let stage₅ : ProductionOptStage contract mid₄ target :=
+    .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ (entries p₄) (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify mbVerified) mbFits mbEdgesFit
+      mbIds mbExported
+  exact .cons stage₁ (.cons stage₂ (.cons stage₃ (.cons stage₄ (.cons stage₅ (.nil target)))))
+
+/-- End-to-end 5-stage composition theorem combining every family of closed
+extracted stages — projection-invariant (`ofEscapeApply`), the zero-callback
+verified `sroa` stage (`ofSroaVerified`), the verified multi-sweep `sink_boxes` stage (`ofSinkVerified`,
+given `BoxReadable` on its input function), the zero-callback verified
+`remove_unreachable` stage (`ofRemoveUnreachableVerified`), and the verified
+`merge_blocks` stage (`ofMergeBlocksVerified`), whose export conditions
+follow from tables stated once on the program before `remove_unreachable`
+(`ExportRowsArity`, and `ExternalOutside` from `NoFunctionEntries`, carried by
+`family_headers`) —
+directly into `beam_bytes_after_production_pipeline_to_native` for x86-64 /
+AArch64 native ISA finite/infinite trace refinement and soft-realtime preemption
+bounds. -/
+theorem beam_bytes_after_full_family_extracted_pipeline_to_native
+    {contract : ProgramPassContract}
+    {p₀ p₁ p₂ p₃ p₄ p₅ : BeamcCore.Opt.ssa.SsaProgram}
+    {fx sroaFx sroaUpdated : BeamcCore.Opt.opt.facts.Facts}
+    {hints : Slice BeamcCore.Opt.witness.EscapeWitness}
+    {claims : Slice BeamcCore.Opt.witness.NoEscapeParam}
+    {stats : BeamcCore.Opt.opt.escape.EscapeStats}
+    {plans : Slice BeamcCore.Opt.witness.SroaReturnPlan}
+    {visited marked : BeamcCore.Opt.opt.util.BitSet}
+    {wrappers more : alloc.vec.Vec U32} {sroaCount : U32}
+    {sinkIn sinkOut ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction}
+    {sinkMoves mbCount : U32}
+    {ext : Exports} {sinkIdx ruIdx mbIdx : Usize}
+    {source mid₁ mid₂ mid₃ mid₄ target : FullSsa.Program}
+    (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₀ ext = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₁ ext = some mid₁)
+    (sroaRun : BeamcCore.Opt.opt.sroa.sroa p₁ sroaFx plans visited wrappers =
+      ok (sroaCount, p₂, sroaUpdated, marked, more))
+    (sroaReady : Opt.Extracted.Sroa.PlanReady (Opt.Extracted.Sroa.PlanTargets plans) ext p₁)
+    (sroaIds : Gvn.FunctionIds p₁) (sroaVerified : Opt.Extracted.Sroa.AllVerified p₁)
+    (sroaRoom : ∀ {callers : Opt.Extracted.Sroa.Callers} {j : Usize} {t : BeamcCore.Opt.ssa.SsaProgram},
+      Opt.Extracted.Sroa.PlanSequence plans callers p₁ j t →
+      Opt.Extracted.Sroa.Room t.functions ∧ t.functions.val.length < 2 ^ 32)
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₂ ext = some mid₂)
+    (sinkRun : BeamcCore.Opt.opt.sink.sink_boxes sinkIn = ok (sinkMoves, sinkOut))
+    (sinkOriginal : p₂.functions.val[sinkIdx.val]? = some sinkIn)
+    (sinkReplace : p₃ = { p₂ with functions := p₂.functions.set sinkIdx sinkOut })
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₃ ext = some mid₃)
+    (sinkVerified : BeamcCore.Opt.ssa.verify.verify_code sinkIn = ok 0#u8)
+    (sinkFits : Gvn.instructionCount sinkIn.blocks.val < 2 ^ 32)
+    (sinkEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments sinkIn = ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    (sinkReadable : ∀ {World : Type} (runtime : Runtime World), contract runtime →
+      Opt.Extracted.SinkLayout.BoxReadable runtime mid₂ sinkIn (Opt.Extracted.SinkLayout.historyBase sinkOriginal)
+        (Opt.Extracted.SinkLayout.entryParams sinkIn) (Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) p₂))
+    (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
+    (ruOriginal : p₃.functions.val[ruIdx.val]? = some ruIn)
+    (ruReplace : p₄ = { p₃ with functions := p₃.functions.set ruIdx ruOut })
+    (lower₄ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₄ ext = some mid₄)
+    (ruVerified : BeamcCore.Opt.ssa.verify.verify_code ruIn = ok 0#u8)
+    (ruIds : Gvn.FunctionIds p₃) (tables : ExportRowsArity p₃) (none_ : Opt.Extracted.Sroa.NoFunctionEntries ext)
+    (ruMakeFuns : ∀ graph, BeamcCore.Opt.opt.cfg.all_succs ruIn = ok graph →
+      ∀ idx n, (idx, n) ∈ ruIn.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns →
+        (∃ b blk, ruIn.blocks.val[b]? = some blk ∧ Opt.Extracted.Reaches graph b ∧
+          ∃ m, (idx, m) ∈ Opt.Extracted.TcoConcrete.blockMakeFuns blk) ∨
+        ∃ (j : Nat) (g : BeamcCore.Opt.ssa.SsaFunction), j ≠ ruIdx.val ∧ p₃.functions.val[j]? = some g ∧
+          ∃ m, (idx, m) ∈ g.blocks.val.flatMap Opt.Extracted.TcoConcrete.blockMakeFuns)
+    (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
+    (mbOriginal : p₄.functions.val[mbIdx.val]? = some mbIn)
+    (mbReplace : p₅ = { p₄ with functions := p₄.functions.set mbIdx mbOut })
+    (lower₅ : Opt.Extracted.CoreToFullSsa.program (funIndex := none) p₅ ext = some target)
+    (mbVerified : BeamcCore.Opt.ssa.verify.verify_code mbIn = ok 0#u8)
+    (mbFits : Gvn.instructionCount mbIn.blocks.val < 2 ^ 32)
+    (mbEdgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments mbIn = ok graph →
+      graph.slist.val.length < 2 ^ 32)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
+    (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
+    (supported : Representable link beamModule)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
+    {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
+    (selected : TraceSelection isa abi runtime reds costs
+      (Sim.SsaToMach.FullTrace.step runtime (optimizePrograms passes target) layout))
+    (call : ExportedCall) (process : Process World)
+    (linked : (optimizePrograms passes target).RuntimeLinked runtime)
+    (valid : call.ValidFor (optimizePrograms passes target))
+    {targetEntry : Point} (entry : call.entry (optimizePrograms passes target) = some targetEntry)
+    {native} (initial : selected.represents (State.initial targetEntry process call.args) native) :
+    ∃ original sourceEntry, Sim.BeamToSsa.ByteProgram link bytes original ∧
+      call.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime (optimizePrograms passes target)))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+        Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  exact beam_bytes_after_production_pipeline_to_native
+    (full_family_extracted_pipeline escapeRun lower₀ lower₁ sroaRun sroaReady sroaIds sroaVerified sroaRoom
+      lower₂ sinkRun sinkOriginal sinkReplace lower₃
+      sinkVerified sinkFits sinkEdgesFit sinkReadable ruRun ruOriginal ruReplace lower₄ ruVerified
+      ruIds tables none_ ruMakeFuns mbRun mbOriginal mbReplace lower₅ mbVerified mbFits
+      mbEdgesFit)
+    passes link bytes runtime validRuntime
+    beamModule decoded supported decodedSource selected call process linked valid entry initial
+
+end BeamcProofs.Opt.FullPassSound

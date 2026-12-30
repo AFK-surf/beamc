@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 352" width="960" height="352" role="img" aria-labelledby="title desc">
+<title id="title">Netbench throughput and CLBG speed relative to BEAM</title>
+<desc id="desc">Geometric means, higher is better. beamc 1.59× and 3.01×. BEAM 1.00× and 1.00×. Go 1.51× and 7.81×. Node.js 0.55× and 2.49×. Bun 0.88× and 4.02×.</desc>
+<rect width="960" height="352" rx="14" fill="#f6f8fa"/>
+<g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<text x="26" y="39" font-size="18" fill="#526378" font-weight="700" text-anchor="start">Runtime</text>
+<path d="M26 85 L934 85" stroke="#d6dfe6"/>
+<path d="M519 22 L519 293" stroke="#d6dfe6"/>
+<text x="26" y="119" font-size="21" fill="#007865" font-weight="700" text-anchor="start">beamc</text>
+<text x="26" y="160" font-size="21" fill="#192738" font-weight="700" text-anchor="start">BEAM</text>
+<text x="26" y="201" font-size="21" fill="#192738" font-weight="700" text-anchor="start">Go</text>
+<text x="26" y="242" font-size="21" fill="#192738" font-weight="700" text-anchor="start">Node.js</text>
+<text x="26" y="283" font-size="21" fill="#192738" font-weight="700" text-anchor="start">Bun</text>
+<text x="151" y="39" font-size="23" fill="#192738" font-weight="700" text-anchor="start">Netbench throughput</text>
+<text x="151" y="68" font-size="17" fill="#526378" font-weight="400" text-anchor="start">5 workloads × 2 CPU conditions</text>
+<rect x="151" y="104" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="151" y="104" width="260.00" height="16" rx="4" fill="#007865"/>
+<text x="495" y="119" font-size="20" fill="#007865" font-weight="700" text-anchor="end">1.59×</text>
+<rect x="151" y="145" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="151" y="145" width="163.01" height="16" rx="4" fill="#8097ac"/>
+<text x="495" y="160" font-size="20" fill="#192738" font-weight="700" text-anchor="end">1.00×</text>
+<rect x="151" y="186" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="151" y="186" width="245.66" height="16" rx="4" fill="#8097ac"/>
+<text x="495" y="201" font-size="20" fill="#192738" font-weight="700" text-anchor="end">1.51×</text>
+<rect x="151" y="227" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="151" y="227" width="89.61" height="16" rx="4" fill="#8097ac"/>
+<text x="495" y="242" font-size="20" fill="#192738" font-weight="700" text-anchor="end">0.55×</text>
+<rect x="151" y="268" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="151" y="268" width="142.79" height="16" rx="4" fill="#8097ac"/>
+<text x="495" y="283" font-size="20" fill="#192738" font-weight="700" text-anchor="end">0.88×</text>
+<text x="549" y="39" font-size="23" fill="#192738" font-weight="700" text-anchor="start">CLBG speed</text>
+<text x="549" y="68" font-size="17" fill="#526378" font-weight="400" text-anchor="start">10 programs, including startup</text>
+<rect x="549" y="104" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="549" y="104" width="100.30" height="16" rx="4" fill="#007865"/>
+<text x="893" y="119" font-size="20" fill="#007865" font-weight="700" text-anchor="end">3.01×</text>
+<rect x="549" y="145" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="549" y="145" width="33.29" height="16" rx="4" fill="#8097ac"/>
+<text x="893" y="160" font-size="20" fill="#192738" font-weight="700" text-anchor="end">1.00×</text>
+<rect x="549" y="186" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="549" y="186" width="260.00" height="16" rx="4" fill="#8097ac"/>
+<text x="893" y="201" font-size="20" fill="#192738" font-weight="700" text-anchor="end">7.81×</text>
+<rect x="549" y="227" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="549" y="227" width="82.72" height="16" rx="4" fill="#8097ac"/>
+<text x="893" y="242" font-size="20" fill="#192738" font-weight="700" text-anchor="end">2.49×</text>
+<rect x="549" y="268" width="260.00" height="16" rx="4" fill="#e5ebef"/>
+<rect x="549" y="268" width="133.75" height="16" rx="4" fill="#8097ac"/>
+<text x="893" y="283" font-size="20" fill="#192738" font-weight="700" text-anchor="end">4.02×</text>
+<path d="M26 304 L934 304" stroke="#d6dfe6"/>
+<text x="26" y="335" font-size="17" fill="#526378" font-weight="400" text-anchor="start">Geometric mean relative to BEAM (1.00×)   ·   Separate scales</text>
+<text x="934" y="335" font-size="17" fill="#192738" font-weight="700" text-anchor="end">Higher is better</text>
+</g>
+</svg>

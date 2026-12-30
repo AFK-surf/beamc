@@ -1,0 +1,54 @@
+name = "beamc_proofs"
+defaultTargets = ["BeamcProofs"]
+
+# Aeneas Lean library (nightly-2026.11.30-b434e6e). `scripts/setup-aeneas.sh` materialises it
+# under `.deps/aeneas` (reflink copy of the local cache, or a download of the release).
+[[require]]
+name = "aeneas"
+path = ".deps/aeneas"
+
+# Aeneas-generated models of `crates/beamc-core` (never edited by hand: `scripts/extract.sh`).
+[[lean_lib]]
+name = "BeamcCore"
+globs = ["BeamcCore.+"]
+
+# Hand-written specifications and proofs about the extracted models. The default target builds
+# the root module `BeamcProofs`, which imports only `BeamcProofs.Top`: exactly the import closure
+# of the top-level theorem. `BeamcProofsExtra` globs every proof module, so it needs no generated
+# list: building it after the default target compiles only the modules outside that closure (the
+# station health check builds both).
+[[lean_lib]]
+name = "BeamcProofs"
+globs = ["BeamcProofs"]
+
+[[lean_lib]]
+name = "BeamcProofsExtra"
+globs = ["BeamcProofs.+"]
+
+[[lean_exe]]
+name = "x86_diff_runner"
+root = "DiffFuzzMain.X86Runner"
+
+[[lean_exe]]
+name = "a64_diff_runner"
+root = "DiffFuzzMain.A64Runner"
+
+[[lean_exe]]
+name = "beam_diff_runner"
+root = "DiffFuzzMain.BeamRunner"
+
+# OTP <-> reference-semantics differential runner (`scripts/specfuzz/`).
+[[lean_exe]]
+name = "spec_fuzz"
+root = "SpecFuzz.Main"
+
+# Every extracted stage on real modules, compared with Rust's (`scripts/stage-diff.py`): compiled,
+# because the interpreter needs minutes a module.
+[[lean_exe]]
+name = "stage_runner"
+root = "DiffFuzzMain.StageRunner"
+
+# The inline-BIF check (`scripts/specfuzz/bifcheck.sh`), a target so that a change of the specification compiles it.
+[[lean_exe]]
+name = "bif_check"
+root = "SpecFuzz.BifCheck"

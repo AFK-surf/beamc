@@ -1,0 +1,126 @@
+# cargo-nextest runs each test in its own process and runs the test binaries side by side
+# (`cargo test` runs the binaries one after another). Two things a test could rely on under
+# `cargo test` therefore need saying here:
+#   - a process-wide lock (`HEAVY` in beamrt's runtime_tests) no longer keeps tests apart, and
+#     a timing test now shares the machine with other binaries: the timing tests below run
+#     alone (no other test at all while they run);
+#   - a `OnceLock` no longer guards a fixed path under `CARGO_TARGET_TMPDIR` (each process
+#     writes it again): those binaries run their tests one at a time.
+# No retries: a test that fails fails the run.
+
+[profile.default]
+retries = 0
+
+[test-groups]
+backend-tests-tmpdir = { max-threads = 1 }
+corpus-tests-tmpdir = { max-threads = 1 }
+perf-tests-tmpdir = { max-threads = 1 }
+t5-nif-tmpdir = { max-threads = 1 }
+
+# Latency, CPU-time, wall-clock and lock-free timing tests: nothing else runs while one of
+# them runs.
+[[profile.default.overrides]]
+filter = '''
+(binary_id(beamrt::runtime_tests) & test(/^(context_switch_cost|dirty_nif_message_survives_sender_exit_and_gc|dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive|dirty_nif_through_erlang_apply_resumes_correctly|dirty_scheduler_does_not_block_normal_schedulers|eep76_priority_message_bypasses_flood|fanout_rounds_lose_no_wakeups_and_do_not_herd_spinners|gc_heap_options_consistent_across_process_flag_and_process_info|gc_stress_concurrent_processes|ordered_is_process_alive_observes_prior_exit_kill_across_schedulers|port_cat_packet4_roundtrip|port_write_to_closed_pipe_is_epipe_not_sigpipe|receive_after_timeout|resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit|ring_50k_processes|scheduler_hop_latency_and_idle_cpu|soft_realtime_preemption_latency|t12b_gc_statistics_are_striped_but_exact)$/))
+| (binary_id(beamrt::nif_ets_dist_tests) & test(=persistent_term_lock_free_reads_under_concurrent_puts))
+| binary_id(beamrt::carrier_churn)
+| (binary_id(beamrt) & test(/(^|::)(dirty_queue_spins_after_sub_2ms_job_and_parks_after_long_job|dirty_parked_short_gap_adapts_next_budget|dirty_yield_phase_hit_decays_budget_without_ratchet|dirty_lockfree_handoff_stress_multi_producer_multi_worker|poll_blocking_invokes_on_wake_before_callback_and_breaks_on_signal_wake|integrated_poll_nonblocking_fires_due_timer_even_without_wake_token|concurrent_full_duplex_read_write_and_send_close_stress|spin_preemption_cooldown_suppresses_spin_until_expiry|runtime_oversubscription_backoff_triggers_on_repeated_or_severe_slow_wakes|scheduler_yield_phase_contention_threshold_and_hit_exit|spin_for_work_preserves_deadline_across_steal_race_retries|mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency)$/))
+| (binary_id(beamc-driver::e2e_beamrt_tests) & test(=e2e_hibernate_with_otp_preloaded_erlang))
+| (binary_id(beamc-driver::net_tls_e2e_tests) & test(=otp29_start_clean_sigterm_graceful_shutdown))
+| (binary_id(beamc-driver::popular_apps_tests) & test(=gap_p2_binary_append_quadratic))
+| (binary_id(beamrt::failstop_tests) & test(=the_out_of_memory_exit_does_not_wait_for_a_full_stderr))
+'''
+threads-required = "num-test-threads"
+priority = -10
+
+# Internal multi-threaded corpus gate (it also carries the object-table and fused-liveness corpus
+# gates on the same builds): spawns `available_parallelism().min(8)` threads.
+# Run it early with all test-thread slots so it saturates all cores cleanly without
+# oversubscribing against other heavy corpus tests.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::verify_switch_tests)'
+threads-required = "num-test-threads"
+priority = 25
+
+# These oracle walks start with parallel module work but spend a long tail on
+# individual large modules. Let another walk or ordinary tests use the other
+# slots (about 2-3 cores used per walk on the four-core runners). Timing tests
+# still require every slot.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::inflate_differential_tests)'
+threads-required = 2
+priority = 24
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::opt_hints_corpus) & test(=derived_hints_are_complete_on_the_repo_corpus)'
+threads-required = 2
+priority = 24
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::opt_cut_sim)'
+threads-required = 2
+priority = 23
+
+# Internal multi-threaded corpus checks: each uses up to 4 cores (`compile_beams_for_targets`
+# or a bounded 4-worker pool), so reserve 2 slots and start early to avoid tail idling.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::object_tables_tests) & test(=stdlib_object_tables_when_available)'
+threads-required = 2
+priority = 24
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-oracle::whole_program_fallback) & test(=otp_libraries_are_optimized_when_available)'
+threads-required = 2
+priority = 20
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamrt) & test(=rt_calls::tests::an_admitted_builtin_and_the_signals_that_wait_commute)'
+threads-required = 2
+priority = 20
+
+# Internal multi-threaded corpus gate: spawns `available_parallelism().min(8)` threads and
+# overlaps staged checks with the final verification run.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::opt_verify_tests)'
+threads-required = 2
+priority = 20
+
+# Heavy corpus tests: start them before the serial tmpdir groups and fast unit tests so
+# none of them sits in the tail idling 3 cores before the exclusive timing tests.
+[[profile.default.overrides]]
+filter = '''
+  binary_id(beamc-oracle::opt_hints_corpus)
+| binary_id(beamc-driver::opt_verify_tests)
+| binary_id(beamc-oracle::whole_program_fallback)
+| binary_id(beamc-driver::otp_suites_tests)
+| (binary_id(beamc-driver::float_opt_tests) & test(=t10a_eex_like_and_wide_ops_e2e_match_otp))
+'''
+priority = 20
+
+# Fixed work directories under CARGO_TARGET_TMPDIR (work_dir, tmp_dir): one test at a time
+# per binary. Run them first so their serial chains do not become a tail at the end of the run.
+# In backend_tests, keep the default fail-closed (new tests enter backend-tests-tmpdir unless
+# explicitly listed) and exempt only pure in-memory, non-timing t10a_* tests that do not touch work_dir.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::backend_tests) & !test(/^(t10a_eex_template_reuses_spill_slots|t10a_sparse_liveness_equals_reference)$/)'
+test-group = 'backend-tests-tmpdir'
+priority = 10
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::backend_tests) & test(/^(t10a_eex_template_reuses_spill_slots|t10a_sparse_liveness_equals_reference)$/)'
+priority = 10
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::corpus_tests)'
+test-group = 'corpus-tests-tmpdir'
+priority = 10
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::perf_tests)'
+test-group = 'perf-tests-tmpdir'
+priority = 10
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamrt::nif_ets_dist_tests)'
+test-group = 't5-nif-tmpdir'
+priority = 10

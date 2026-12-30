@@ -1,0 +1,13 @@
+{{mfa,255},{undef,e2e_apply_long_args,nosuch,255}}
+{{mfa,256},{undef,e2e_apply_long_args,nosuch,256}}
+{{mfa,1023},{undef,e2e_apply_long_args,nosuch,1023}}
+{{mfa,1024},{error,system_limit}}
+{{mfa,2000},{error,system_limit}}
+{nested,{undef,e2e_apply_long_args,nosuch,300}}
+{improper,{error,badarg}}
+{improper_1023,{error,badarg}}
+{improper_2000,{error,system_limit}}
+{fun_improper_2000,{error,system_limit}}
+{badmod,{error,badarg}}
+{notfun,{error,{badfun,notfun}}}
+{fun_1024,{error,system_limit}}
