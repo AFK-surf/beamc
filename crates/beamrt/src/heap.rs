@@ -1526,6 +1526,9 @@ pub(crate) struct OffheapAt {
     next: usize,
 }
 
+// SAFETY: it is used with the fragment it points into, which only one thread has at a time.
+unsafe impl Send for OffheapAt {}
+
 impl Default for OffheapAt {
     fn default() -> Self {
         Self { chunk: core::ptr::null(), next: 0 }

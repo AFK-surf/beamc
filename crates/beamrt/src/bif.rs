@@ -1239,9 +1239,9 @@ pub(crate) const BIF_RECORD_UPDATE: usize = 80;
 const BIF_ENTRIES: usize = 81;
 const BIF_KEYS: usize = 82;
 const BIF_ROOM: usize = 83;
-const BIF_DISPLAY: usize = 84;
-pub(crate) const BIF_TERM_TEXT: usize = 85;
-const BIF_ETS_BYTES: usize = 86;
+const BIF_DISPLAY: usize = 88;
+pub(crate) const BIF_TERM_TEXT: usize = 89;
+const BIF_ETS_BYTES: usize = 90;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]

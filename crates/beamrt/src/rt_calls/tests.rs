@@ -2044,7 +2044,7 @@ fn a_pending_exit_stays() {
         let mut ms = Box::new([0u64; 4]);
         let bin = heap::make_binary(p, &[1, 2, 3, 4]);
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
-        let calls: [Call; 11] = [
+        let calls: [Call; 10] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, one, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [64, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
@@ -2053,7 +2053,6 @@ fn a_pending_exit_stays() {
             ("BifMul", beamrt_bif_mul_thunk as *const (), [one, one, 0], &[], &[]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
-            ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),
             ("BsStartMatch", beamrt_bs_start_match_thunk as *const (), [ms.as_mut_ptr() as u64, bin.0, 0], &[], &[]),
             ("BsMatch", beamrt_bs_match_thunk as *const (), [ms.as_mut_ptr() as u64, crate::binary::BSM_GET_TAIL as u64, crate::binary::BSM_SIZE_ALL], &[], &[]),
         ];
@@ -2069,7 +2068,9 @@ fn a_pending_exit_stays() {
             quiet(p, key, thunk, args, events, changed);
         }
         raised(p);
-        // So do the others, where they have no reason to collect (`mayExit` says that they may end it).
+        // So do the others, where they have no reason to collect or to give up the turn (`mayExit` says that they
+        // may end it).
+        quiet(p, "Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]);
         bif::link_all_bif_families();
         let (m, f, second) = (crate::atom!("lists"), crate::atom!("map"), crate::atom!("second").0);
         exports::register_export(m, f, 2, 0x1000);
@@ -2417,7 +2418,7 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
         p.dict.put(Eterm::OK, list);
         assert!(p.gc_wanted() && p.pending_exit.is_none());
     }
-    let cases: [(&str, Body); 13] = [
+    let cases: [(&str, Body); 14] = [
         ("Yield", |p| {
             kill(p);
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
@@ -2450,6 +2451,11 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
             let me = scheduler::lookup(p.id).unwrap();
             scheduler::spawn_rust(move |by| scheduler::push_signal(&me, killing(by.pid()), false), SpawnOpts::default(), None);
             call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]);
+        }),
+        ("Send, while it copies", |p| {
+            let message = heap::make_list(p, &vec![Eterm::NIL; 1_000_000]);
+            kill(p);
+            call(p, beamrt_send_thunk as *const (), [p.pid().0, message.0, 0]);
         }),
         ("GcAlloc, heap", |p| {
             too_large(p);
