@@ -752,10 +752,7 @@ pub fn delete_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let i = i
         .filter(|i| (1..=e.len() as i64).contains(i))
         .ok_or_else(Exc::badarg)? as usize;
-    let mut v = Vec::with_capacity(e.len() - 1);
-    v.extend_from_slice(&e[..i - 1]);
-    v.extend_from_slice(&e[i..]);
-    Ok(heap::make_tuple(p, &v))
+    crate::bif::Splice { from: e, at: i - 1, skip: 1, new: None }.copy(p)
 }
 
 /// `erlang:insert_element(Index, Tuple, Term)`.
@@ -771,11 +768,7 @@ pub fn insert_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let i = i
         .filter(|i| (1..=e.len() as i64 + 1).contains(i))
         .ok_or_else(Exc::badarg)? as usize;
-    let mut v = Vec::with_capacity(e.len() + 1);
-    v.extend_from_slice(&e[..i - 1]);
-    v.push(x[2]);
-    v.extend_from_slice(&e[i - 1..]);
-    Ok(heap::make_tuple(p, &v))
+    crate::bif::Splice { from: e, at: i - 1, skip: 0, new: Some(x[2]) }.copy(p)
 }
 
 /// `maps:from_keys(Keys, Value)`.

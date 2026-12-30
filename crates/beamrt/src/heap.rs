@@ -2582,12 +2582,23 @@ impl TupleBuilder {
         self.filled += 1;
     }
 
+    pub(crate) fn extend(&mut self, values: &[Eterm]) {
+        assert!(values.len() <= self.remaining());
+        let to = unsafe { self.tuple.boxed_ptr().add(self.filled + 1) };
+        unsafe { core::ptr::copy_nonoverlapping(values.as_ptr().cast::<u64>(), to, values.len()) };
+        self.filled += values.len();
+    }
+
     pub(crate) fn replace(&mut self, index: usize, value: Eterm) -> bool {
         if index >= self.filled {
             return false;
         }
         unsafe { self.tuple.boxed_ptr().add(index + 1).write(value.0) };
         true
+    }
+
+    pub(crate) fn filled(&self) -> usize {
+        self.filled
     }
 
     pub(crate) fn remaining(&self) -> usize {

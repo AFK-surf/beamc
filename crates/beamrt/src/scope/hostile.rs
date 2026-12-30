@@ -872,6 +872,110 @@ fn reading_a_long_number_is_work() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// How large the larger of two arguments is.
+const LARGE: usize = 1 << 16;
+
+/// The builtins that copy a tuple but for one element, with the arguments that put `[]` at `place`,
+/// from 0 on, or leave out what is there.
+type Arguments = fn(Eterm, usize) -> Vec<Eterm>;
+const COPIES: [(&str, Arguments); 4] = [
+    ("erlang:setelement/3", |tuple, place| vec![Eterm::small(place as i64 + 1), tuple, Eterm::NIL]),
+    ("erlang:insert_element/3", |tuple, place| vec![Eterm::small(place as i64 + 1), tuple, Eterm::NIL]),
+    ("erlang:delete_element/2", |tuple, place| vec![Eterm::small(place as i64 + 1), tuple]),
+    ("erlang:append_element/2", |tuple, _| vec![tuple, Eterm::NIL]),
+];
+
+/// A wide tuple is copied in turns, each of them as long as the reductions that are left: the same
+/// copy, for a price that goes with its size. A collection asked for meanwhile waits for the answer.
+#[test]
+fn a_wide_tuple_is_copied_in_turns() {
+    owner(|h| {
+        const WIDE: usize = crate::scope::WIDE;
+        for (name, arguments) in COPIES {
+            let mut prices = Vec::new();
+            for arity in [1, 2, WIDE - 1, WIDE, WIDE + 1, LARGE, 4 * LARGE] {
+                let elems: Vec<_> = (0..arity as i64).map(Eterm::small).collect();
+                let kept = h.process().roots.len();
+                for place in [0, arity / 2, arity - 1, arity] {
+                    if place == arity && name != "erlang:insert_element/3" {
+                        continue;
+                    }
+                    let mut expected = elems.clone();
+                    match name {
+                        "erlang:setelement/3" => expected[place] = Eterm::NIL,
+                        "erlang:insert_element/3" => expected.insert(place, Eterm::NIL),
+                        "erlang:delete_element/2" => drop(expected.remove(place)),
+                        _ => expected.push(Eterm::NIL),
+                    }
+                    let tuple = h.tuple(&elems);
+                    let args = arguments(tuple, place);
+                    let (mut left, mut price, mut turns) = (1, 0, 1);
+                    let copy = loop {
+                        h.process().ctx.reds_left = left;
+                        let answer = bif::call_entry(h.process(), builtin(name), &args);
+                        price += left - h.process().ctx.reds_left;
+                        match answer {
+                            Err(e) if e.is_trap() => {
+                                assert!(h.process().ctx.reds_left <= 0 && h.process().ctx.reds_left > -8);
+                                assert!(!crate::gc::collect_at_suspend(h.process(), true), "{name}");
+                                (left, turns) = (1000, turns + 1);
+                            }
+                            answer => break answer.unwrap(),
+                        }
+                    };
+                    assert_eq!(turns > 1, expected.len() > WIDE, "{name} of {arity} elements: {turns} turns");
+                    if arity >= LARGE {
+                        prices.push(price as usize);
+                        assert!((arity / 16..arity / 16 + 4 * turns).contains(&(price as usize)), "{name} of {arity} elements for {price}");
+                    }
+                    assert!(copy.tuple_elems() == expected, "{name} of {arity} elements at {place}");
+                    h.process().ctx.reds_left = 4000;
+                    let copy = h.push_root(copy);
+                    h.gc(true);
+                    assert!(h.root(copy).tuple_elems() == expected, "{name} of {arity} elements at {place}");
+                    h.process().roots.truncate(kept);
+                }
+            }
+            assert!(prices.iter().max().unwrap() > &(3 * prices.iter().min().unwrap()), "{name}: {prices:?}");
+        }
+    });
+}
+
+/// What is copied so far goes with its scope, and there is no more of it than there is room for.
+#[test]
+fn a_tuple_copied_in_part_goes_with_its_scope() {
+    for (name, arguments) in COPIES {
+        for room in [true, false] {
+            let begun = Arc::new(AtomicBool::new(false));
+            let tell = begun.clone();
+            owner(move |h| {
+                let entry = body(move |h| {
+                    let tuple = h.tuple(&vec![Eterm::NIL; 32 * LARGE]);
+                    let args = arguments(tuple, 0);
+                    h.process().ctx.reds_left = 1;
+                    let begins = bif::call_entry(h.process(), builtin(name), &args);
+                    tell.store(begins.is_err_and(|e| e.is_trap()), Ordering::SeqCst);
+                    loop {
+                        h.yield_now();
+                    }
+                });
+                // The tuple is of 16 MB.
+                let (s, scope) = started(h, if room { 64 * MB } else { 24 * MB }, entry, Eterm::NIL);
+                if room {
+                    while !begun.load(Ordering::SeqCst) {
+                        h.yield_now();
+                    }
+                    scope.island().stop();
+                }
+                let outcome = super::runner::tests::outcome(h, &s, &scope);
+                assert_eq!(outcome == "memory_exceeded", !room, "{name}: {outcome}");
+                assert_eq!(begun.load(Ordering::SeqCst), room, "{name}");
+                assert_eq!(scope.account().used(), 0, "{name}");
+            });
+        }
+    }
+}
+
 /// Ports stay where they are, another node's too.
 #[test]
 fn no_port_crosses() {

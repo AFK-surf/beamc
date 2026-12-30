@@ -2158,6 +2158,9 @@ fn rt_entries_invariants() {
         ("maps", "from_list", 1),
         ("lists", "keysearch", 3),
         ("erlang", "*", 2),
+        ("erlang", "setelement", 3),
+        ("erlang", "insert_element", 3),
+        ("erlang", "delete_element", 2),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();

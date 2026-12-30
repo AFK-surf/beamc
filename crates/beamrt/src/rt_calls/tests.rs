@@ -3746,13 +3746,19 @@ fn long(p: &mut Process, tail: Eterm) -> Eterm {
     (1..=LONG).rev().fold(tail, |list, i| heap::make_cons(p, Eterm::small(i), list))
 }
 
+/// `{1, 2, .., LONG}`.
+fn wide(p: &mut Process) -> Eterm {
+    let elems: Vec<_> = (1..=LONG).map(Eterm::small).collect();
+    heap::make_tuple(p, &elems)
+}
+
 /// `"77..7"` of [`LONG`] digits before `tail`.
 fn sevens(p: &mut Process, tail: Eterm) -> Eterm {
     (0..LONG).fold(tail, |list, _| heap::make_cons(p, Eterm::small(i64::from(b'7')), list))
 }
 
 /// Every admitted builtin that may yield, by arguments that make it yield twice or more: where it returns, and, but for those that raise
-/// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`), where it raises after that.
+/// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`, the tuples), where it raises after that.
 const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::OK]),
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
@@ -3805,6 +3811,16 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     }),
     ("lists", "keysearch", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::OK)]),
     ("erlang", "*", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 3_000]), heap::make_bignum(p, true, &[7; 1_000])]),
+    ("erlang", "setelement", |p| vec![Eterm::small(1), wide(p), Eterm::OK]),
+    ("erlang", "setelement", |p| vec![Eterm::small(LONG / 2), wide(p), Eterm::OK]),
+    ("erlang", "setelement", |p| vec![Eterm::small(LONG), wide(p), Eterm::OK]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(1), wide(p), Eterm::OK]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(LONG / 2), wide(p), Eterm::OK]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(LONG), wide(p), Eterm::OK]),
+    ("erlang", "insert_element", |p| vec![Eterm::small(LONG + 1), wide(p), Eterm::OK]),
+    ("erlang", "delete_element", |p| vec![Eterm::small(1), wide(p)]),
+    ("erlang", "delete_element", |p| vec![Eterm::small(LONG / 2), wide(p)]),
+    ("erlang", "delete_element", |p| vec![Eterm::small(LONG), wide(p)]),
 ];
 
 /// The two thunks compiled code calls a builtin through.

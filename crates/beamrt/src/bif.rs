@@ -676,13 +676,88 @@ fn b_element(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(e[i - 1])
 }
+
+/// A copy of a tuple with something else at one place. Whoever makes one that is no wider than
+/// [`crate::scope::WIDE`] does so at once.
+pub(crate) struct Splice<'a> {
+    pub from: &'a [Eterm],
+    /// The place, from 0 on.
+    pub at: usize,
+    /// How many elements are left out there.
+    pub skip: usize,
+    /// What is put there.
+    pub new: Option<Eterm>,
+}
+
+impl Splice<'_> {
+    pub fn arity(&self) -> usize {
+        self.from.len() - self.skip + usize::from(self.new.is_some())
+    }
+
+    /// Goes on with `tuple` by about `most` elements.
+    fn step(&self, tuple: &mut heap::TupleBuilder, most: usize) {
+        let filled = tuple.filled();
+        let (start, end) = if filled < self.at {
+            (filled, self.at)
+        } else {
+            let new = usize::from(self.new.is_some());
+            if let Some(new) = self.new.filter(|_| filled == self.at) {
+                tuple.push(new);
+            }
+            (tuple.filled() - new + self.skip, self.from.len())
+        };
+        tuple.extend(&self.from[start..end.min(start.saturating_add(most))]);
+    }
+
+    pub fn copy(self, p: &mut Process) -> BifResult {
+        let arity = self.arity();
+        if arity > crate::scope::WIDE {
+            return self.copy_wide(p, arity);
+        }
+        let mut tuple = heap::TupleBuilder::new(p, arity);
+        while tuple.remaining() != 0 {
+            self.step(&mut tuple, arity);
+        }
+        Ok(tuple.finish())
+    }
+
+    /// The same, giving up the turn whenever it is over.
+    #[cold]
+    #[inline(never)]
+    fn copy_wide(self, p: &mut Process, arity: usize) -> BifResult {
+        let mut tuple = if let Some(tuple) = take_trap::<heap::TupleBuilder>(p, BIF_SPLICE_TUPLE) {
+            *tuple
+        } else {
+            if !crate::scope::has_room(8 * arity) {
+                return Err(Exc::system_limit());
+            }
+            heap::TupleBuilder::new(p, arity)
+        };
+        loop {
+            let filled = tuple.filled();
+            self.step(&mut tuple, (p.ctx.reds_left.max(1) as usize).saturating_mul(ELEMS_PER_RED));
+            charge(p, (tuple.filled() - filled).div_ceil(ELEMS_PER_RED) as i64);
+            if tuple.remaining() == 0 {
+                return Ok(tuple.finish());
+            }
+            if p.ctx.reds_left <= 0 {
+                return Err(set_trap(p, BIF_SPLICE_TUPLE, tuple));
+            }
+        }
+    }
+}
+
 fn b_setelement(p: &mut Process, a: &[Eterm]) -> BifResult {
     let i = as_usize(a[0])?;
     if !a[1].is_tuple() {
         return Err(Exc::badarg());
     }
-    if i == 0 || i > a[1].tuple_elems().len() {
+    let from = a[1].tuple_elems();
+    if i == 0 || i > from.len() {
         return Err(Exc::badarg());
+    }
+    if from.len() > crate::scope::WIDE {
+        return Splice { from, at: i - 1, skip: 1, new: Some(a[2]) }.copy_wide(p, from.len());
     }
     Ok(heap::copy_tuple_with(p, a[1], Some((i - 1, a[2])), None))
 }
@@ -834,8 +909,15 @@ fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(state.tuple.finish())
 }
 fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_tuple() || a[0].tuple_elems().len() >= MAX_TUPLE_ARITY {
+    if !a[0].is_tuple() {
         return Err(Exc::badarg());
+    }
+    let from = a[0].tuple_elems();
+    if from.len() >= crate::scope::WIDE {
+        if from.len() >= MAX_TUPLE_ARITY {
+            return Err(Exc::badarg());
+        }
+        return Splice { from, at: from.len(), skip: 0, new: Some(a[1]) }.copy_wide(p, from.len() + 1);
     }
     Ok(heap::copy_tuple_with(p, a[0], None, Some(a[1])))
 }
@@ -899,6 +981,7 @@ pub(crate) const BIF_CRYPTO_EXOR: usize = 46;
 pub(crate) const BIF_CRYPTO_MLDSA: usize = 47;
 pub(crate) const BIF_MATCH_SPEC_RUN: usize = 49;
 pub(crate) const BIF_CONVERT_TIME_UNIT: usize = 50;
+const BIF_SPLICE_TUPLE: usize = 51;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -914,7 +997,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
     BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
-    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT,
+    BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT, BIF_SPLICE_TUPLE,
 ];
 
 struct SuspendTrap {

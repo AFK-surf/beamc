@@ -311,7 +311,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "ets", function: "take", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
-    // Pure and bounded clock/ETS-read BIFs (fifteenth batch; zero `set_trap`):
+    // Pure and bounded clock/ETS-read BIFs (fifteenth batch; `setelement`/3 yields on wide tuples):
     Admitted { module: "erlang", function: "abs", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "monotonic_time", arity: 0, footprint: FP_WORLD,
@@ -323,7 +323,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "bit_size", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "setelement", arity: 3, footprint: 0,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "is_key", arity: 2, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "update", arity: 3, footprint: 0,
@@ -386,7 +386,8 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "is_tuple", arity: 1, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
-    // Pure and bounded guards, arithmetic, binary/tuple/map reads, and term cmp (eighteenth batch; zero `set_trap`):
+    // Pure and bounded guards, arithmetic, binary/tuple/map reads, and term cmp (eighteenth batch; `insert_element`/3 and `delete_element`/2 yield on wide
+    // tuples):
     Admitted { module: "erlang", function: "is_function", arity: 2, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "is_record", arity: 2, footprint: 0,
@@ -402,9 +403,9 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "binary_part", arity: 3, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "insert_element", arity: 3, footprint: 0,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "delete_element", arity: 2, footprint: 0,
-        collects: true, suspends: false, may_exit: true, fetch_local: true },
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
     Admitted { module: "maps", function: "get", arity: 2, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "binary", function: "first", arity: 1, footprint: 0,
