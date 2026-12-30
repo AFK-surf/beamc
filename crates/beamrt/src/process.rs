@@ -525,34 +525,18 @@ impl ProcHeap {
                 next_vheap_limit(young_live, self.old_bin_vheap_limit, self.min_bin_vheap_size);
         }
     }
-    /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.
-    pub fn release_all(&mut self) {
-        for &o in &self.mso {
-            unsafe { crate::heap::release_offheap_obj(o) };
-        }
-        self.mso.clear();
-        for &o in &self.old_mso {
-            unsafe { crate::heap::release_offheap_obj(o) };
-        }
-        self.old_mso.clear();
-        self.old_bin_vheap_words = 0;
-        self.bin_vheap_words = 0;
-        self.frags = HeapFrag::new();
-        self.frag_words = 0;
-        self.frag_chunks = 0;
-        self.frag_offheap = 0;
-        self.survivors.clear();
-        self.aside.clear();
-        self.overflow = HeapFrag::new();
-        if let Some(old) = self.old.take() {
-            old.drop_large_now();
-        }
-    }
 }
 
 impl Drop for ProcHeap {
     fn drop(&mut self) {
-        self.release_all();
+        // Before the blocks they are in.
+        for &o in self.mso.iter().chain(&self.old_mso) {
+            // SAFETY: what is listed is alive, and the heap's reference goes with the heap.
+            unsafe { crate::heap::release_offheap_obj(o) };
+        }
+        if let Some(old) = self.old.take() {
+            old.drop_large_now();
+        }
         self.young.release_large_in_place();
     }
 }

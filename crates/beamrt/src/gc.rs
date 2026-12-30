@@ -3632,15 +3632,22 @@ mod mailbox_collection_tests {
         assert_eq!(p.heap.binary_words(), 16);
         assert_eq!(crate::binary::as_bytes(Eterm(p.ctx.x_regs[1])).unwrap(), &[0xCDu8; 128]);
 
-        // Promote b2 back to old_mso, then verify release_all clears both generations.
+        // Promote b2 back to old_mso, then verify that a heap lets go of both generations with it.
         collect(&mut p, 0, false);
         collect(&mut p, 0, false);
-        assert_eq!(p.heap.old_mso.len(), 1);
-        p.heap.release_all();
-        assert!(p.heap.mso.is_empty());
-        assert!(p.heap.old_mso.is_empty());
-        assert_eq!(p.heap.old_bin_vheap_words, 0);
-        assert_eq!(p.heap.binary_words(), 0);
+        let b4 = heap::make_binary(&mut p, &[0x12u8; 128]);
+        assert_eq!((p.heap.mso.len(), p.heap.old_mso.len()), (1, 1));
+        let (mut held, mut records) = (HeapFrag::new(), Vec::new());
+        for binary in [Eterm(p.ctx.x_regs[1]), b4] {
+            let rc = unsafe { heap::offheap_of(binary.boxed_ptr()).cast::<crate::binary::RcBinary>() };
+            unsafe { crate::binary::RcBinary::inc(rc) };
+            let _ = heap::make_refc_binary(&mut held, rc, 128);
+            records.push(rc);
+        }
+        let counts = || records.iter().map(|&rc| unsafe { crate::binary::RcBinary::refcount(rc) }).collect::<Vec<_>>();
+        assert_eq!(counts(), [2, 2]);
+        p.heap = crate::process::ProcHeap::released();
+        assert_eq!(counts(), [1, 1]);
     }
 
     /// Binaries that live through two minors are promoted and then die in the old
