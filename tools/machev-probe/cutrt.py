@@ -151,7 +151,7 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
     return out + ["%s: C18 %s %d" % (c, k, v) for k, v in zip(("undecided", "truncated", "chain-incomplete"), left) if v] + saved_undecided(check, c)
 
 
-# program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against `ADMITTED`'s `suspends: true`
+# program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against the rows of `ADMITTED` that pause
 SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1",
                          "erlang:iolist_to_binary/1", "lists:keysearch/3", "maps:from_list/1", "maps:keys/1", "maps:merge/2",

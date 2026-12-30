@@ -615,9 +615,9 @@ impl Job {
                     Some(Named::Groups(name)) => {
                         let pick = &mut picks[name as usize];
                         if pick.0 != i + 1 {
-                            let own = &c.names.groups[name as usize];
-                            charge(p, (own.len() / ELEMS_PER_RED) as i64);
-                            *pick = (i + 1, span_of(&c.names, Named::Groups(name), finder.row(i)));
+                            let mut looked = 0;
+                            *pick = (i + 1, span_of(&c.names, Named::Groups(name), finder.row(i), &mut looked));
+                            charge(p, (looked / ELEMS_PER_RED) as i64);
                         }
                         pick.1
                     }

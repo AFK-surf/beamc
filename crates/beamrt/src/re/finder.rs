@@ -33,13 +33,21 @@ pub(super) struct Asked {
     pub splits: bool,
 }
 
-/// Where a group is in a match, if it is set.
-pub(super) fn span_of(names: &Names, own: Named, row: &[(usize, usize)]) -> (usize, usize) {
-    let span = |group: u32| row.get(group as usize).copied().unwrap_or(UNSET);
+/// Where a group is in a match, if it is set; `looked` counts the groups that were looked at for it.
+pub(super) fn span_of(names: &Names, own: Named, row: &[(usize, usize)], looked: &mut usize) -> (usize, usize) {
+    let mut span = |group: u32| {
+        *looked += 1;
+        row.get(group as usize).copied().unwrap_or(UNSET)
+    };
     match own {
         Named::Group(group) => span(group),
         Named::Groups(name) => names.groups[name as usize].iter().map(|&group| span(group)).find(|&own| own != UNSET).unwrap_or(UNSET),
     }
+}
+
+/// Whether the same is told of two matches; `looked` as with [`span_of`].
+pub(super) fn same_told(names: &Names, told: &BTreeSet<Named>, a: &[(usize, usize)], b: &[(usize, usize)], looked: &mut usize) -> bool {
+    told.iter().all(|&own| span_of(names, own, a, looked) == span_of(names, own, b, looked))
 }
 
 /// Looks for one match after the other, as `re:run/3` does with `global`. After an empty match it looks for one
@@ -229,9 +237,10 @@ impl Finder {
             && match &self.told {
                 None => self.empty == self.groups,
                 Some(told) => {
-                    *steps = steps.saturating_sub(told.len());
-                    let names = &self.compiled.names;
-                    told.iter().all(|&own| span_of(names, own, &self.empty) == span_of(names, own, &self.groups))
+                    let mut looked = 0;
+                    let same = same_told(&self.compiled.names, told, &self.empty, &self.groups, &mut looked);
+                    *steps = steps.saturating_sub(looked);
+                    same
                 }
             };
         if let Some(at) = self.retry.take() {

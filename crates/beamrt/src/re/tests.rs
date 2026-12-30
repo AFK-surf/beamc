@@ -1,3 +1,4 @@
+use super::finder::same_told;
 use super::patterns::{begin, CompileError};
 use super::search::{Engine, Pattern};
 use super::*;
@@ -548,6 +549,38 @@ fn compiling_and_searching_take_turns() {
         let (engine, pattern) = made.expect("it can be compiled");
         let found = next_match(&Compiled::new(flags, engine, pattern), subject.as_bytes(), 0).expect("it matches");
         assert_eq!(found[0], Some((0, subject.len())), "{src:.10}");
+    }
+}
+
+/// What it takes to say whether the same is told of two matches is the groups that are looked at: no more
+/// than up to the first of a name that is set, and none after the first that differs.
+#[test]
+fn groups_are_counted_as_they_are_looked_at() {
+    const MANY: usize = 1_000;
+    let c = compile_src(&b"(?<n>)".repeat(MANY), Flags { dupnames: true, ..Flags::default() }).unwrap();
+    let names = &c.names;
+    let name = names.find(b"n").unwrap();
+    assert!(matches!(name, Named::Groups(_)));
+    // Only `set` is.
+    let row = |set: usize| (0..=MANY).map(|group| if group == set { (1, 1) } else { UNSET }).collect::<Vec<_>>();
+    let (none, first, last) = (row(0), row(1), row(MANY));
+    for (own, span, least) in [(&none, UNSET, MANY), (&first, (1, 1), 1), (&last, (1, 1), MANY)] {
+        let mut looked = 0;
+        assert_eq!((span_of(names, name, own, &mut looked), looked), (span, least));
+    }
+    // Groups come before names.
+    for (group, a, b, same, took) in [
+        (2, &none, &none, true, 2 + 2 * MANY),
+        (2, &none, &last, false, 2 + 2 * MANY),
+        (2, &none, &first, false, 2 + MANY + 1),
+        (2, &first, &first, true, 2 + 2),
+        // Another group with the name, at the same place.
+        (2, &first, &last, true, 2 + 1 + MANY),
+        (1, &first, &last, false, 2),
+    ] {
+        let told = [name, Named::Group(group)].into_iter().collect();
+        let mut looked = 0;
+        assert_eq!((same_told(names, &told, a, b, &mut looked), looked), (same, took));
     }
 }
 
