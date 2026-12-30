@@ -942,7 +942,9 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
     (noCons : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d head tail,
       BeamcCore.Opt.ssa.SsaInstr.MakeCons d head tail ∉ b.instrs.val)
     (noSwitch : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
-      b.term ≠ .Switch v k cases d args) :
+      b.term ≠ .Switch v k cases d args)
+    (noBifExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d m n args e,
+      BeamcCore.Opt.ssa.SsaInstr.CallBif d m n args (some e) ∉ b.instrs.val) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
   have noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
@@ -951,7 +953,7 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
     fun f hf b hb d op args exc hmem => (noQuery f hf b hb d op args exc hmem).elim
   CoreToFullSsa.programExt_eq_program_of_noRaise external
     (fun f member => (refFunctions_of_run run noTry noExc f member).ext (noQuery f member) (noCons f member)
-      (noSwitch f member)) noRaise
+      (noSwitch f member) (noBifExc f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
 under the run's FunT index table (`ext_of_run`), under any linkage. -/

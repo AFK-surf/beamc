@@ -24,7 +24,7 @@ open Aeneas Aeneas.Std Result beamc_core beam
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Frontend
 open BeamcProofs.Sim.BeamToSsa
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape noFailShape makeFunWideShape selectWideShape putMapShape
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape noFailShape labelFailShape makeFunWideShape selectWideShape putMapShape
   mapKeysShape getMapShape updateRecordShape Certified wideOps wideOpcodes wideShape
   wide_val)
 open private lookupOp from BeamcProofs.Frontend.DecodeShapeOps
@@ -303,7 +303,7 @@ theorem lower_bif_isSome {link : Linkage} {m d : BeamModule} (hm : m = stripRefl
     {ctx : Context} (hctx : moduleContext link m lits = some ctx) {index : U64} {e : ImportEntry}
     (found : d.imports.val[index.val]? = some e) {args : List BeamArg} {dst : BeamArg} {srcs : List FullBeam.Src}
     {r : Nat} (count : args.length = e.arity.val) (sources : args.mapM ctx.src = some srcs)
-    (dest : register dst = some r) : (lowerBif ctx none index args dst).isSome := by
+    (dest : register dst = some r) (fail : Option Nat := none) : (lowerBif ctx fail index args dst).isSome := by
   obtain ⟨modAtom, funAtom, hmod, hfun, hlink, hi⟩ := import_resolves hm atomsIn narrow hctx found
   obtain ⟨modText, _, modName⟩ := atomId_resolves hmod
   obtain ⟨funText, _, funName⟩ := atomId_resolves hfun
@@ -333,16 +333,26 @@ theorem proj_bif0 : ProjOk ⟨9, anyShape⟩ := by
   apply Loader.lowerSource_of_lowerInstruction
   simp [lowerInstruction, op, args, lowerSingle, lowerBif0, hi, nullary, modName, funName, which, hr]
 
-/-- `bif1` 10, whose fail label is 0. -/
-theorem proj_bif1 : ProjOk ⟨10, noFailShape⟩ := by
+private theorem failTarget_label_isSome {ctx : Context} {l : U32}
+    (ol : l.val ≠ 0 → (ctx.jumpTarget (.Label l)).isSome) :
+    (ctx.failTarget (.Label l)).isSome := by
+  by_cases hz : l.val = 0
+  · simp [Context.failTarget, hz]
+  · obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (ol hz)
+    simp only [Context.jumpTarget, hz, ↓reduceIte] at ht
+    simp [Context.failTarget, hz, ht]
+
+/-- `bif1` 10, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_bif1 : ProjOk ⟨10, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 10 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 10#u32) (by rw [op]; rfl) opInfo_10
   obtain ⟨fail, index, x, dst, args⟩ := Loader.len4 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LISD kinds 1 (by simp) _ rfl index (by simp [args]))
   obtain ⟨sx, hx⟩ := Option.isSome_iff_exists.mp (o.source x (by simp [args])
@@ -357,20 +367,21 @@ theorem proj_bif1 : ProjOk ⟨10, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x]) (srcs := [sx]) (by simp [arity]) (by simp [hx]) hr)
+    (args := [x]) (srcs := [sx]) (by simp [arity]) (by simp [hx]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
-/-- `bif2` 11, whose fail label is 0. -/
-theorem proj_bif2 : ProjOk ⟨11, noFailShape⟩ := by
+/-- `bif2` 11, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_bif2 : ProjOk ⟨11, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 11 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 11#u32) (by rw [op]; rfl) opInfo_11
   obtain ⟨fail, index, x, y, dst, args⟩ := Loader.len5 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LISSD kinds 1 (by simp) _ rfl index (by simp [args]))
   obtain ⟨sx, hx⟩ := Option.isSome_iff_exists.mp (o.source x (by simp [args])
@@ -387,20 +398,21 @@ theorem proj_bif2 : ProjOk ⟨11, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x, y]) (srcs := [sx, sy]) (by simp [arity]) (by simp [hx, hy]) hr)
+    (args := [x, y]) (srcs := [sx, sy]) (by simp [arity]) (by simp [hx, hy]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
-/-- `bif3` 185, whose fail label is 0. -/
-theorem proj_bif3 : ProjOk ⟨185, noFailShape⟩ := by
+/-- `bif3` 185, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_bif3 : ProjOk ⟨185, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 185 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 185#u32) (by rw [op]; rfl) opInfo_185
   obtain ⟨fail, index, x, y, z, dst, args⟩ := len6 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LISSSD kinds 1 (by simp) _ rfl index (by simp [args]))
   obtain ⟨sx, hx⟩ := Option.isSome_iff_exists.mp (o.source x (by simp [args])
@@ -419,20 +431,21 @@ theorem proj_bif3 : ProjOk ⟨185, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x, y, z]) (srcs := [sx, sy, sz]) (by simp [arity]) (by simp [hx, hy, hz]) hr)
+    (args := [x, y, z]) (srcs := [sx, sy, sz]) (by simp [arity]) (by simp [hx, hy, hz]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
-/-- `gc_bif1` 124, whose fail label is 0. -/
-theorem proj_gcBif1 : ProjOk ⟨124, noFailShape⟩ := by
+/-- `gc_bif1` 124, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_gcBif1 : ProjOk ⟨124, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 124 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 124#u32) (by rw [op]; rfl) opInfo_124
   obtain ⟨fail, live, index, x, dst, args⟩ := Loader.len5 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_LUISD kinds 1 (by simp) _ rfl live (by simp [args]))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LUISD kinds 2 (by simp) _ rfl index (by simp [args]))
@@ -448,20 +461,21 @@ theorem proj_gcBif1 : ProjOk ⟨124, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x]) (srcs := [sx]) (by simp [arity]) (by simp [hx]) hr)
+    (args := [x]) (srcs := [sx]) (by simp [arity]) (by simp [hx]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
-/-- `gc_bif2` 125, whose fail label is 0. -/
-theorem proj_gcBif2 : ProjOk ⟨125, noFailShape⟩ := by
+/-- `gc_bif2` 125, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_gcBif2 : ProjOk ⟨125, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 125 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 125#u32) (by rw [op]; rfl) opInfo_125
   obtain ⟨fail, live, index, x, y, dst, args⟩ := len6 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_LUISSD kinds 1 (by simp) _ rfl live (by simp [args]))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LUISSD kinds 2 (by simp) _ rfl index (by simp [args]))
@@ -479,20 +493,21 @@ theorem proj_gcBif2 : ProjOk ⟨125, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x, y]) (srcs := [sx, sy]) (by simp [arity]) (by simp [hx, hy]) hr)
+    (args := [x, y]) (srcs := [sx, sy]) (by simp [arity]) (by simp [hx, hy]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
-/-- `gc_bif3` 152, whose fail label is 0. -/
-theorem proj_gcBif3 : ProjOk ⟨152, noFailShape⟩ := by
+/-- `gc_bif3` 152, whose fail operand is a label (`0` or non-zero). -/
+theorem proj_gcBif3 : ProjOk ⟨152, labelFailShape⟩ := by
   intro link m d bytes hd hm atomsIn narrow lits litsTotal ctx hctx i ins insAt op shape pc _
   have mem : ins ∈ m.code.val := List.mem_of_getElem? insAt
   have o := operands_of_decoded hd hm atomsIn litsTotal hctx mem
   replace op : ins.opcode.val = 152 := op
-  replace shape : ins.args.val[0]? = some (.Label 0#u32) := shape
+  obtain ⟨l, shape⟩ := shape
   obtain ⟨len, kinds⟩ := o.entry (X := 152#u32) (by rw [op]; rfl) opInfo_152
   obtain ⟨fail, live, index, x, y, z, dst, args⟩ := Loader.len7 (by simpa using len)
-  obtain rfl : fail = .Label 0#u32 := by simpa [args] using shape
+  obtain rfl : fail = .Label l := by simpa [args] using shape
+  obtain ⟨ft, hft⟩ := Option.isSome_iff_exists.mp (failTarget_label_isSome (fun nz => o.label l (by simp [args]) nz))
   obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_LUISSSD kinds 1 (by simp) _ rfl live (by simp [args]))
   obtain ⟨index, rfl, below⟩ := kind_import_below
     (Loader.kindAt spec_LUISSSD kinds 2 (by simp) _ rfl index (by simp [args]))
@@ -512,9 +527,9 @@ theorem proj_gcBif3 : ProjOk ⟨152, noFailShape⟩ := by
     simp at count
     omega
   obtain ⟨row, lowered⟩ := Option.isSome_iff_exists.mp (lower_bif_isSome hm atomsIn narrow hctx found
-    (args := [x, y, z]) (srcs := [sx, sy, sz]) (by simp [arity]) (by simp [hx, hy, hz]) hr)
+    (args := [x, y, z]) (srcs := [sx, sy, sz]) (by simp [arity]) (by simp [hx, hy, hz]) hr (fail := ft))
   apply Loader.lowerSource_of_lowerInstruction
-  simp [lowerInstruction, op, args, lowerSingle, Context.failTarget, lowered]
+  simp [lowerInstruction, op, args, lowerSingle, hft, lowered]
 
 /-! ### `move`, `make_fun3`, the switches and `is_map` -/
 

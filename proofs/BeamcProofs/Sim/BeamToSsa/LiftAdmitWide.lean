@@ -82,6 +82,10 @@ def updateRecordShape (ins : beam.BeamInstr) : Prop :=
 /-- A BIF call whose error is raised: its fail label is 0, so the lifter emits no failure edge. -/
 def noFailShape (ins : beam.BeamInstr) : Prop := ins.args.val[0]? = some (.Label 0#u32)
 
+/-- A BIF call whose fail operand is a label (`0` raises or enters a `try` handler; a non-zero
+label jumps through a parameterless trampoline to that label's block). -/
+def labelFailShape (ins : beam.BeamInstr) : Prop := ∃ l, ins.args.val[0]? = some (.Label l)
+
 /-- The BIF instructions of `ssa::program::bif_opcode`: `bif0` 9, `bif1` 10, `bif2` 11, `bif3` 185,
 `gc_bif1` 124, `gc_bif2` 125 and `gc_bif3` 152. -/
 def bifOpcodes : List Nat := [9, 10, 11, 185, 124, 125, 152]
@@ -113,7 +117,7 @@ def wideOpcodes : List Nat :=
 up to 44 that are neither a remote call, a `send` nor a BIF instruction. -/
 def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   if op = 9 ∨ op = 7 ∨ op = 8 ∨ op = 20 then anyShape
-  else if op ∈ bifOpcodes then noFailShape
+  else if op ∈ bifOpcodes then labelFailShape
   else if op ≤ 44 ∨ op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 ∨ op = 156 then failShape
   else if op = 58 then testArityShape
   else if op = 59 ∨ op = 60 then selectWideShape

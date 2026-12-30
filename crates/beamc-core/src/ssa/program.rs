@@ -1473,15 +1473,16 @@ fn zero_label(a: &BeamArg) -> bool {
 /// of `make_fun3` (`make_fun_narrow`), the pairs or keys of the map opcodes (`put_map_narrow`,
 /// `map_keys_narrow`, `get_map_narrow`), the size and pairs of `update_record` (`update_record_narrow`), an arity of `test_arity` that fits a `u32`
 /// (`LiftAdmit.testArityShape`), elements of `put_tuple2` that are sources
-/// (`LiftAdmit.putTupleShape`), and the fail label 0 of a BIF instruction with operands
-/// (`LiftAdmit.noFailShape`): the failure edge of a guard BIF is an exception edge, which no certified
-/// row has yet (`LiftF0Compact.F0Emit`). `validate_module` (`narrowed_positions`) already bounds the
-/// arity of `test_arity`; it is checked again here so that the shape follows from this check alone.
+/// (`LiftAdmit.putTupleShape`), and a label fail operand of a BIF instruction with operands
+/// (`LiftAdmit.labelFailShape`: `0` raises or enters a `try` handler, a non-zero label jumps
+/// through a parameterless trampoline to that label's block, `LiftB0BifTrampoline`). `validate_module`
+/// (`narrowed_positions`) already bounds the arity of `test_arity`; it is checked again here so that
+/// the shape follows from this check alone.
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
     if op == OP_BIF0 || op == 7 || op == 8 || op == 20 {
         true
     } else if bif_opcode(op) {
-        args.len() >= 4 && zero_label(&args[0])
+        args.len() >= 4 && matches!(args[0], BeamArg::Label(_))
     } else if op <= 44 {
         args.len() == 3 && nonzero_label(&args[0])
     } else if op == 48 || op == 52 || op == 56 || op == 57 || op == 156 {
@@ -4127,7 +4128,8 @@ mod frames_tests {
                 ins(op, args)
             };
             assert!(narrow_instr(&call(Label(0))), "{op}");
-            assert!(!narrow_instr(&call(Label(3))), "{op}");
+            assert!(narrow_instr(&call(Label(3))), "{op}");
+            assert!(!narrow_instr(&call(Unsigned(0))), "{op}");
             assert!(!narrow_instr(&ins(op, alloc::vec![])), "{op}");
         }
         for op in [12, 123, 126, 151, 153, 184, 186] {
@@ -4327,3 +4329,4 @@ mod nif_query_row_tests {
         assert!(!nif_query_row(&types, &[ValId(1)], &PrimOp::GetException, &three, true));
     }
 }
+

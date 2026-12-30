@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Sim.BeamToSsa.LiftProjectExt
+import BeamcProofs.Sim.BeamToSsa.LiftBifFailure
 import Batteries.Tactic.OpenPrivate
 
 /-!
@@ -34,6 +35,13 @@ open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
 variable {funIndex : Option CoreToFullSsa.FunIndexTable}
 
+/-- A `CallBif` whose failure edge targets a parameterless non-handler block (`bifFailure`). -/
+def BifFailRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .CallBif _ _ _ _ (some e) =>
+    CoreToFullSsa.handlerAt f e = none ∧
+      ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []
+  | _ => False
+
 /-- A production instruction accepted by both `CoreToFullSsa.instrExt` and `LiftSsaExt.instr`,
 without requiring the function to be handler-free. -/
 def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
@@ -50,7 +58,8 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
   (∃ ordinary e, CoreToFullSsa.callEdge i = some (ordinary, e) ∧
     (CoreToFullSsa.handlerAt f e).isSome ∧
     ∀ base entry, ∃ call, CoreToFullSsa.instr f base entry ordinary link = some (.control call)) ∨
-  MapRow f i
+  MapRow f i ∨
+  BifFailRow f i
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -66,13 +75,19 @@ def NarrowFunction (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) : Prop :=
 theorem narrowInstr_of_refInstrNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
     {i : ssa.SsaInstr} (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none)
     (ok : RefInstrNif link f i) : NarrowInstr link f i := by
-  rcases ok with ref | q | c | co | t | mp
+  rcases ok with ref | q | c | co | t | mp | bf
   · exact .inl ⟨ref, fun e _ => noHandler e⟩
   · exact .inr (.inl q)
   · exact .inr (.inr (.inl c))
   · exact .inr (.inr (.inr (.inl co)))
   · exact .inr (.inr (.inr (.inr (.inl t))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr mp)))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl mp))))))))
+  · cases i with
+    | CallBif dst m n args exc =>
+      cases exc with
+      | none => exact bf.elim
+      | some e => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨noHandler e, bf⟩))))))))
+    | _ => exact bf.elim
 
 /-- Every `RefFunctionNif` function (necessarily handler-free) is a `NarrowFunction`. -/
 theorem narrowFunction_of_refFunctionNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
@@ -116,7 +131,7 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
     (CoreToFullSsa.instrExt names f base entry i link resume).isSome ∧
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
-      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp
+      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp | bf
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -195,6 +210,18 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
           primitiveBlock]
         cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
     | _ => exact mp.elim
+  · cases i with
+    | CallBif dst m n args exc =>
+      cases exc with
+      | none => exact bf.elim
+      | some e =>
+        obtain ⟨noH, b, found, empty⟩ := bf
+        have notH : CoreToFullSsa.exceptionTarget f base e = none := by
+          simp [CoreToFullSsa.exceptionTarget, noH]
+        constructor
+        · rw [LiftBifFailure.instrExt_callBif_failure notH found empty]; rfl
+        · rw [LiftBifFailure.instr_callBif_failure notH found empty]; rfl
+    | _ => exact bf.elim
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
