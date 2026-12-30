@@ -151,6 +151,7 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
     match name {
         "erlang:and/2" | "erlang:or/2" | "erlang:xor/2" => vec![atom("true"), atom("false")],
         "erlang:binary_to_integer/2" => vec![h.binary(b"42"), small(10)],
+        "erlang:integer_to_list/2" | "erlang:integer_to_binary/2" => vec![small(42), small(10)],
         "erlang:list_to_integer/2" => vec![h.list(&[small(52), small(50)]), small(10)],
         "erlang:binary_to_list/3" => vec![h.binary(b"42"), small(1), small(2)],
         "erlang:map_get/2" | "maps:get/2" => vec![small(1), crate::map::from_pairs(h.process(), &[(small(1), small(2))])],
@@ -158,6 +159,10 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         "erlang:monitor/2" => vec![atom("process"), h.pid()],
         "erlang:monitor/3" => vec![atom("process"), h.pid(), Eterm::NIL],
         "erlang:convert_time_unit/3" => vec![small(1), atom("second"), small(1000)],
+        "erlang:binary_part/3" => vec![h.binary(b"42"), small(0), small(1)],
+        "erlang:term_to_binary/2" => vec![small(1), Eterm::NIL],
+        "erlang:spawn_opt/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
+        "erlang:spawn_request/2" => vec![heap::make_export(h.process(), atom("erlang"), atom("node"), 0), Eterm::NIL],
         "erlang:spawn_request/3" => vec![atom("erlang"), atom("node"), Eterm::NIL],
         "erlang:spawn_request/4" => vec![atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
         "erlang:spawn_request/5" => vec![atom("nonode@nohost"), atom("erlang"), atom("node"), Eterm::NIL, Eterm::NIL],
