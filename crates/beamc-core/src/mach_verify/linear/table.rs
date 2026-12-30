@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 138;
+pub const ADMITTED_COUNT: usize = 154;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -418,6 +418,39 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "binary", function: "part", arity: 3, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "cmp_term", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Pure math, binary_part/2, float formatting/parsing, and constant time units (nineteenth batch; zero `set_trap`):
+    Admitted { module: "math", function: "sqrt", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "floor", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "ceil", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log2", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log10", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "exp", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "pow", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_part", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_list", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_float", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "list_to_float", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "time_unit", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "perf_counter_unit", arity: 0, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
