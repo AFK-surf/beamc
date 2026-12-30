@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::heap::{HeapFrag, ListBuilder, OffheapAt};
-use crate::process::{MonEntry, WORK_TELL};
+use crate::process::{MonEntry, Seek, WORK_TELL};
 use crate::scheduler::CopyProgress;
 
 /// The work that is done at once: words gone through and written. What does not fit in is begun anew in turns.
@@ -45,10 +45,6 @@ pub(crate) struct Copies {
 }
 
 impl Copies {
-    pub(super) fn is_copying(&self) -> bool {
-        self.long.is_copying()
-    }
-
     /// The copy of `term`, which is the same until there is one.
     pub(super) fn copy(&mut self, term: Eterm, budget: &mut usize) -> Option<Eterm> {
         if term.is_immed() {
@@ -99,6 +95,7 @@ struct Answer {
     sum: usize,
     /// Where it is among what came with messages. (The process is not collected meanwhile.)
     received: OffheapAt,
+    seek: Seek,
 }
 
 impl Answer {
@@ -113,6 +110,7 @@ impl Answer {
             had: None,
             sum: 0,
             received: OffheapAt::default(),
+            seek: Seek::default(),
         }
     }
 
@@ -144,9 +142,10 @@ impl Answer {
                         Some(value) => value,
                         None => {
                             let key = keys.head();
-                            // (The look at it. In a scope with a limit it is charged as it goes.)
-                            *budget -= (ELEMENT + crate::term::key_words(key, *budget)).min(*budget);
-                            let value = p.dict.get(key).filter(|_| !p.sensitive);
+                            let found = p.dict.seek(key, &mut self.seek, budget)?;
+                            self.seek.renew();
+                            *budget = budget.saturating_sub(ELEMENT);
+                            let value = found.filter(|_| !p.sensitive).map(|i| p.dict.value(i));
                             *self.had.insert(value.unwrap_or(Eterm::UNDEFINED))
                         }
                     };
@@ -253,7 +252,7 @@ impl Answer {
                 told
             }
             // `proc_lib:set_label/1` keeps it in the dictionary (OTP 27+ `process_info/2` item).
-            Item::Label => match p.dict.get(atom("$process_label")) {
+            Item::Label => match p.dict.get_in_place(atom("$process_label")).filter(|&label| label != Eterm::UNDEFINED) {
                 Some(label) => self.copies.copy(label, budget),
                 None => Some(Eterm::UNDEFINED),
             },

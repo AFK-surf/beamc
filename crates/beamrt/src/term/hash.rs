@@ -37,6 +37,22 @@ fn hash_tuple_header(h: u64, subtag: u64, arity: usize) -> u64 {
     mix(h, subtag | ((arity as u64) << 8))
 }
 
+#[inline]
+fn hash_ref(mut h: u64, words: &[u32; 5], len: usize) -> u64 {
+    let len = ref_effective_len(words, len);
+    h = mix(h, abi::HDR_REF | ((len as u64) << 8));
+    for &word in &words[..len] {
+        h = mix(h, word as u64);
+    }
+    h
+}
+
+/// Of a number: all of its words.
+#[inline]
+fn hash_payload(h: u64, t: Eterm) -> u64 {
+    t.payload().iter().fold(hash_tuple_header(h, t.subtag(), t.arity()), |h, &word| mix(h, word))
+}
+
 /// What a bitstring's hash begins with, before what it holds.
 #[inline]
 fn hash_bitstring_header(h: u64, bits: u64) -> u64 {
@@ -112,20 +128,6 @@ pub(crate) fn hash_at_a_look(t: Eterm, seed: u64, room: &mut u64) -> Option<u64>
     hash_quick(t, seed, room).ok().map(finalize_hash)
 }
 
-/// The words that a look at `t` as a key goes through; not more than `most` are counted.
-pub(crate) fn key_words(t: Eterm, most: usize) -> usize {
-    if t.is_tuple() && t.arity() < most && t.payload().iter().all(|&word| Eterm(word).is_immed()) {
-        return 1 + t.arity();
-    }
-    let mut few = scope::Few::new(most);
-    if t.is_bitstring() {
-        few.object(t);
-    } else if !t.is_immed() && most != 0 {
-        Hashing::of(t, 0).go_on(&mut few);
-    }
-    few.gone().min(most)
-}
-
 /// [`Hashing::go_on`] in a scope with a limit, by whoever cannot stop and come back.
 pub(crate) fn hash_metered(hashing: &mut Hashing, gone: u64) -> Option<u64> {
     hashing.go_on(&mut Meter::having_gone(gone))
@@ -145,20 +147,26 @@ fn hash_immediate(t: Eterm, seed: u64) -> u64 {
 /// what it goes through ([`scope::WORD`]).
 #[inline(always)]
 pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Left> {
-    if t.is_immed() {
-        return Ok(hash_immediate(t, seed));
-    }
     let init = first_hash(seed);
+    hash_quick_from(t, init, init, room)
+}
+
+/// The same after what has come to `from`.
+#[inline(always)]
+fn hash_quick_from(t: Eterm, init: u64, from: u64, room: &mut u64) -> Result<u64, Left> {
+    if t.is_immed() {
+        return Ok(mix(from, t.0));
+    }
     let had = *room;
     let left = |term, siblings, h, room: u64| Left { term, siblings, init, h, gone: had - room };
     if t.is_tuple() {
         let mut words = t.payload();
         let much = words.len() as u64 * scope::WORD;
         if much > *room {
-            return Err(left(t, &[], init, had));
+            return Err(left(t, &[], from, had));
         }
         *room -= much;
-        let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
+        let mut h = hash_tuple_header(from, abi::HDR_TUPLE, words.len());
         while let Some((&word, rest)) = words.split_first() {
             let child = Eterm(word);
             if child.is_immed() {
@@ -175,9 +183,9 @@ pub(super) fn hash_quick(t: Eterm, seed: u64, room: &mut u64) -> Result<u64, Lef
         return Ok(h);
     }
     if t.is_bitstring() {
-        return hash_short(init, t, room).ok_or(left(t, &[], init, had));
+        return hash_short(from, t, room).ok_or_else(|| left(t, &[], from, had));
     }
-    Err(left(t, &[], init, had))
+    Err(left(t, &[], from, had))
 }
 
 impl Glance {
@@ -185,6 +193,23 @@ impl Glance {
     #[inline(never)]
     pub(crate) fn hash(&mut self, t: Eterm, seed: u64) -> Option<u64> {
         hash_at_a_look(t, seed, self.room())
+    }
+
+    /// The same of a term of any depth.
+    #[inline(always)]
+    pub(crate) fn hash_deep(&mut self, t: Eterm, seed: u64) -> Option<u64> {
+        match hash_quick(t, seed, self.room()) {
+            Ok(h) => Some(finalize_hash(h)),
+            Err(left) => self.hash_left(left),
+        }
+    }
+
+    #[inline(never)]
+    fn hash_left(&mut self, left: Left) -> Option<u64> {
+        match left.hash_last(self.room()) {
+            Ok(h) => Some(finalize_hash(h)),
+            Err(left) => self.go_on(|walk| left.hashing().finish(walk)),
+        }
     }
 }
 
@@ -207,6 +232,43 @@ pub(super) struct Left {
 }
 
 impl Left {
+    /// Goes on as long as each that is not quick to hash is the last one of the one before: the hash, or what is
+    /// left then.
+    fn hash_last(mut self, room: &mut u64) -> Result<u64, Self> {
+        while self.siblings.is_empty() {
+            if self.term.is_cons() {
+                let (mut list, mut h, mut left) = (self.term, self.h, *room);
+                while list.is_cons() {
+                    let head = list.head();
+                    if !head.is_immed() || left < 2 * scope::WORD {
+                        break;
+                    }
+                    left -= 2 * scope::WORD;
+                    h = mix(mix(h, 0x11), head.0);
+                    list = list.tail();
+                }
+                (self.term, self.h, *room) = (list, h, left);
+                if list.is_cons() {
+                    break;
+                }
+            }
+            let t = self.term;
+            // (These are of a few words.)
+            if t.has_subtag(abi::HDR_FLOAT) {
+                return Ok(hash_payload(self.h, t));
+            }
+            if t.has_subtag(abi::HDR_REF) {
+                let (words, len) = local_ref_words(t);
+                return Ok(hash_ref(self.h, &words, len));
+            }
+            match hash_quick_from(t, self.init, self.h, room) {
+                Err(left) if left.term != t => self = left,
+                settled => return settled,
+            }
+        }
+        Err(self)
+    }
+
     pub(super) fn hashing(self) -> Hashing {
         let Self { term, siblings, init, h, .. } = self;
         Hashing { stack: InlineStack::new(), cur: Some(term), siblings, init, h, map_acc: 0 }
@@ -433,19 +495,11 @@ impl Hashing {
                 }
                 abi::HDR_EXT_REF => {
                     let (_, _, words, len) = ext_ref_parts(term);
-                    let eff_len = ref_effective_len(&words, len);
-                    h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                    for &w in &words[..eff_len] {
-                        h = mix(h, w as u64);
-                    }
+                    h = hash_ref(h, &words, len);
                 }
                 abi::HDR_REF => {
                     let (words, len) = local_ref_words(term);
-                    let eff_len = ref_effective_len(&words, len);
-                    h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                    for &w in &words[..eff_len] {
-                        h = mix(h, w as u64);
-                    }
+                    h = hash_ref(h, &words, len);
                 }
                 abi::HDR_NATIVE_RECORD => {
                     let n = crate::record::field_count(term);
@@ -504,19 +558,12 @@ impl Hashing {
                 }
                 abi::HDR_RESOURCE_BIN => {
                     let (words, len) = resource_ref_words(term);
-                    let eff_len = ref_effective_len(&words, len);
-                    h = mix(h, abi::HDR_REF | ((eff_len as u64) << 8));
-                    for &w in &words[..eff_len] {
-                        h = mix(h, w as u64);
-                    }
+                    h = hash_ref(h, &words, len);
                 }
                 _ => {
                     // Bignums, floats: raw payload identity.
-                    h = mix(h, st | ((term.arity() as u64) << 8));
                     walk.words(term.arity());
-                    for &w in term.payload() {
-                        h = mix(h, w);
-                    }
+                    h = hash_payload(h, term);
                 }
             }
         }

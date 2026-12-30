@@ -253,16 +253,6 @@ fn object_words(term: Eterm) -> usize {
     }
 }
 
-/// Charges for a look at `key` in a table, before that, for a builtin that has any number of them. In a scope the
-/// look is charged as it goes ([`Meter::tell`]). It is worth no more than the rest of the turn.
-#[inline]
-pub(crate) fn charge_look(p: &mut crate::process::Process, key: Eterm) {
-    if !key.is_immed() && confined().is_none() {
-        let most = p.ctx.reds_left.max(0) as usize * WORDS_PER_RED;
-        crate::bif::charge(p, (crate::term::key_words(key, most) / WORDS_PER_RED) as i64);
-    }
-}
-
 /// Stops once it went through so many words, and says how many it went through: what is done at once can be more.
 pub(crate) struct Few {
     most: u64,

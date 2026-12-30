@@ -169,7 +169,7 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
     // Reads the calling process's own dictionary: the stored term itself, or `undefined` (`b_get1`).
     Admitted { module: "erlang", function: "get", arity: 1, footprint: FP_WORLD,
-        collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },
+        collects: true, pauses: Pauses::OneAction, may_exit: true, fetch_local: true },
     // The name of this node (`b_node0`).
     Admitted { module: "erlang", function: "node", arity: 0, footprint: FP_WORLD,
         collects: true, pauses: Pauses::Never, may_exit: true, fetch_local: true },

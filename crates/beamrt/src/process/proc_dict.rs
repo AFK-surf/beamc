@@ -4,7 +4,8 @@
 
 use crate::heap::{release_vec_step, Returned};
 use crate::scheduler::COPY_BYTES_PER_WORK;
-use crate::term::{self, Eterm};
+use crate::scope::{Few, Walk};
+use crate::term::{self, Comparison, Eterm, Glance, Hashing};
 
 const SMALL_CAPACITY: usize = 8;
 /// A table of so many slots or more is replaced in turns ([`ProcDict::make_room`]).
@@ -13,22 +14,37 @@ const LARGE: usize = 1024;
 const MOVE: usize = 4;
 const HASH_SEED: u64 = 0x6469_6374;
 
+/// The hash of a key that is all in its word.
 #[inline]
+fn word_hash(key: Eterm) -> u64 {
+    // Fold the high bits so fixed low tag bits don't concentrate keys
+    // into the same probe chain.
+    let mixed = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    mixed ^ (mixed >> 32)
+}
+
+/// The hash of a key if a look settles it.
+#[inline]
+fn hash_at_a_look(key: Eterm, glance: &mut Glance) -> Option<u64> {
+    if key.is_word_only_immed() { Some(word_hash(key)) } else { glance.hash_deep(key, HASH_SEED) }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn key_hash(key: Eterm) -> u64 {
-    if key.is_word_only_immed() {
-        // Fold the high bits so fixed low tag bits don't concentrate keys
-        // into the same probe chain.
-        let mixed = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        mixed ^ (mixed >> 32)
-    } else {
-        term::hash_term(key, HASH_SEED)
-    }
+    if key.is_word_only_immed() { word_hash(key) } else { term::hash_term(key, HASH_SEED) }
+}
+
+/// Whether `a` and `b`, which is not all in its word, are the same key, if a look settles that.
+#[inline(always)]
+fn equal_at_a_look(a: Eterm, b: Eterm, glance: &mut Glance) -> Option<bool> {
+    if a.0 == b.0 { Some(true) } else if a.is_word_only_immed() { Some(false) } else { glance.equal_deep(a, b) }
 }
 
 #[derive(Clone, Copy)]
 struct Slot {
     key: Eterm,
     value: Eterm,
+    /// In a small table it may be missing: 0.
     hash: u64,
 }
 
@@ -48,14 +64,19 @@ impl Slot {
 /// many keys it goes past.
 #[inline]
 fn settle(slots: &mut [Slot], slot: Slot) -> usize {
+    let i = first_free(slots, slot.hash);
+    slots[i] = slot;
+    i.wrapping_sub(slot.hash as usize) & (slots.len() - 1)
+}
+
+#[inline]
+fn first_free(slots: &[Slot], hash: u64) -> usize {
     let mask = slots.len() - 1;
-    let home = slot.hash as usize & mask;
-    let mut i = home;
+    let mut i = hash as usize & mask;
     while !slots[i].is_empty() {
         i = (i + 1) & mask;
     }
-    slots[i] = slot;
-    i.wrapping_sub(home) & mask
+    i
 }
 
 /// What there is to do before another table is all that is left.
@@ -75,6 +96,85 @@ fn replacing(replacing: &mut Option<Box<Replacing>>) -> &mut [Slot] {
     }
 }
 
+/// What a call with a key that takes more than a look knows by now.
+#[derive(Default)]
+pub(crate) struct Seek {
+    /// The slot with the key, once that is known.
+    found: Option<Option<usize>>,
+    /// So many are behind: of those that may have the key, and of a small table those with their hash.
+    passed: usize,
+    hashed: usize,
+    /// Of the key.
+    hash: Option<u64>,
+    hashing: Option<Box<Hashing>>,
+    comparison: Option<Box<Comparison>>,
+    /// Work beyond the budget it was done with: what is begun at the end of one is finished. It is taken off the next.
+    owed: usize,
+}
+
+/// `go` goes through as many words as `budget` is worth, and `owed` is what it goes through beyond that.
+fn walk<T>(budget: &mut usize, owed: &mut usize, go: impl FnOnce(&mut Few) -> T) -> T {
+    const WORDS: usize = crate::scope::WORDS_PER_RED / crate::scheduler::COPY_WORK_PER_RED;
+    let mut few = Few::new(budget.saturating_mul(WORDS));
+    let result = go(&mut few);
+    let gone = few.gone().div_ceil(WORDS);
+    *owed += gone.saturating_sub(*budget);
+    *budget = budget.saturating_sub(gone);
+    result
+}
+
+impl Seek {
+    /// For another key.
+    pub(crate) fn renew(&mut self) {
+        *self = Self { owed: self.owed, ..Self::default() };
+    }
+
+    /// Takes what is owed off `budget`; whether some of that is left.
+    fn pays(&mut self, budget: &mut usize) -> bool {
+        let paid = self.owed.min(*budget);
+        self.owed -= paid;
+        *budget -= paid;
+        *budget != 0
+    }
+
+    /// The reductions owed for the last of the work.
+    pub(crate) fn owed(&self) -> i64 {
+        (self.owed / crate::scheduler::COPY_WORK_PER_RED) as i64
+    }
+
+    fn is_equal(&mut self, a: Eterm, b: Eterm, budget: &mut usize) -> Option<bool> {
+        if a.0 == b.0 {
+            return Some(true);
+        }
+        if a.is_word_only_immed() || b.is_word_only_immed() {
+            return Some(false);
+        }
+        walk(budget, &mut self.owed, |walk| term::equal_with(a, b, &mut self.comparison, walk))
+    }
+
+    fn hash(&mut self, key: Eterm, budget: &mut usize) -> Option<u64> {
+        if self.hashing.is_none() {
+            let mut glance = Glance::new();
+            let hash = hash_at_a_look(key, &mut glance);
+            walk(budget, &mut self.owed, |walk| walk.took(glance.gone(), glance.gone() + crate::scope::WORD));
+            if hash.is_some() {
+                return hash;
+            }
+        }
+        let hashing = self.hashing.get_or_insert_with(|| Box::new(Hashing::of(key, HASH_SEED)));
+        let hash = walk(budget, &mut self.owed, |walk| hashing.finish(walk))?;
+        self.hashing = None;
+        Some(hash)
+    }
+
+    fn hash_of(&mut self, key: Eterm, budget: &mut usize) -> Option<u64> {
+        if self.hash.is_none() {
+            self.hash = self.hash(key, budget);
+        }
+        self.hash
+    }
+}
+
 #[derive(Default)]
 pub struct ProcDict {
     slots: Box<[Slot]>,
@@ -87,39 +187,62 @@ impl ProcDict {
         self.slots.len() <= SMALL_CAPACITY
     }
 
-    fn small_index(&self, key: Eterm) -> Option<usize> {
+    /// `None` if a look does not settle it.
+    #[inline]
+    fn small_index(&self, key: Eterm) -> Option<Option<usize>> {
+        if key.is_word_only_immed() { Some(self.small_word(key)) } else { self.small_term(key) }
+    }
+
+    #[inline(always)]
+    fn small_word(&self, key: Eterm) -> Option<usize> {
+        self.slots[..self.len].iter().position(|slot| slot.key.0 == key.0)
+    }
+
+    #[inline(always)]
+    fn small_term(&self, key: Eterm) -> Option<Option<usize>> {
         let slots = &self.slots[..self.len];
-        if key.is_word_only_immed() {
-            return slots.iter().position(|slot| slot.key.0 == key.0);
+        let mut glance = Glance::new();
+        for (i, slot) in slots.iter().enumerate() {
+            if equal_at_a_look(slot.key, key, &mut glance)? {
+                return Some(Some(i));
+            }
         }
-        slots
-            .iter()
-            .position(|slot| slot.key.0 == key.0 || crate::map::key_eq(slot.key, key))
+        Some(None)
     }
 
     // Returns an occupied slot for this key or the first free slot in its probe
-    // sequence. A hashed table always has at least one free slot.
+    // sequence, and the hash of the key. A hashed table always has at least one free slot.
+    // `None` if a look does not settle it.
     // (Always: a call would be a tenth of a look.)
     #[inline(always)]
-    fn find_slot(&self, key: Eterm, hash: u64) -> usize {
+    fn find_slot(&self, key: Eterm) -> Option<(usize, u64)> {
+        if key.is_word_only_immed() { Some(self.find_word(key)) } else { self.find_term(key) }
+    }
+
+    #[inline(always)]
+    fn find_word(&self, key: Eterm) -> (usize, u64) {
         let mask = self.slots.len() - 1;
+        let hash = word_hash(key);
         let mut i = hash as usize & mask;
-        if key.is_word_only_immed() {
-            loop {
-                let slot = self.slots[i];
-                if slot.key.0 == key.0 || slot.is_empty() {
-                    return i;
-                }
-                i = (i + 1) & mask;
-            }
-        }
         loop {
             let slot = self.slots[i];
-            if slot.key.0 == key.0
-                || slot.is_empty()
-                || (slot.hash == hash && crate::map::key_eq(slot.key, key))
-            {
-                return i;
+            if slot.key.0 == key.0 || slot.is_empty() {
+                return (i, hash);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    #[inline(always)]
+    fn find_term(&self, key: Eterm) -> Option<(usize, u64)> {
+        let mask = self.slots.len() - 1;
+        let mut glance = Glance::new();
+        let hash = hash_at_a_look(key, &mut glance)?;
+        let mut i = hash as usize & mask;
+        loop {
+            let slot = self.slots[i];
+            if slot.is_empty() || slot.hash == hash && equal_at_a_look(slot.key, key, &mut glance)? {
+                return Some((i, hash));
             }
             i = (i + 1) & mask;
         }
@@ -132,44 +255,77 @@ impl ProcDict {
         i.wrapping_sub(hash as usize) & mask
     }
 
+    /// What `key` has, `undefined` if it is not there; `None` if that takes more than a look ([`ProcDict::seek`]).
     #[inline]
-    pub fn get(&self, key: Eterm) -> Option<Eterm> {
-        if self.is_small() {
-            return self.small_index(key).map(|i| self.slots[i].value);
+    pub fn get_in_place(&self, key: Eterm) -> Option<Eterm> {
+        if !key.is_word_only_immed() {
+            return self.get_term(key);
         }
-        let index = self.find_slot(key, key_hash(key));
-        let slot = self.slots[index];
-        (!slot.is_empty()).then_some(slot.value)
+        if self.is_small() {
+            return Some(self.small_word(key).map_or(Eterm::UNDEFINED, |i| self.slots[i].value));
+        }
+        Some(self.value_or_undefined(self.find_word(key).0))
+    }
+
+    /// (A call of its own: it needs registers that a key which is all in its word does without.)
+    #[inline(never)]
+    fn get_term(&self, key: Eterm) -> Option<Eterm> {
+        self.term_in_place(key)
+    }
+
+    /// [`ProcDict::get_in_place`] of a key that is not all in its word.
+    #[inline(always)]
+    pub(crate) fn term_in_place(&self, key: Eterm) -> Option<Eterm> {
+        if self.is_small() {
+            return Some(self.small_term(key)?.map_or(Eterm::UNDEFINED, |i| self.slots[i].value));
+        }
+        Some(self.value_or_undefined(self.find_term(key)?.0))
+    }
+
+    #[inline(always)]
+    fn value_or_undefined(&self, i: usize) -> Eterm {
+        let slot = self.slots[i];
+        if slot.is_empty() { Eterm::UNDEFINED } else { slot.value }
     }
 
     /// Zero-allocation `put` fast path for the process-stack leaf BIF thunk.
     /// Returns `Some(previous_or_undefined)` when the write fits without growing
     /// the backing array, or `None` when a resize allocation is needed, or [`crate::scope::crowd`]
-    /// has something to say, which needs the OS stack too.
+    /// has something to say, which needs the OS stack too, or the key takes more than a look.
     #[inline]
     pub fn put_in_place(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
+        self.put_quick::<false>(key, value)
+    }
+
+    /// The same for who is on the OS stack: a table that is not large may `GROW`.
+    #[inline]
+    pub(crate) fn put_quick<const GROW: bool>(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
         debug_assert!(!key.is_non_value());
         if self.is_small() {
-            if let Some(i) = self.small_index(key) {
+            if let Some(i) = self.small_index(key)? {
                 return Some(core::mem::replace(&mut self.slots[i].value, value));
             }
-            if self.len == self.slots.len() {
+            if self.len == self.slots.len() && !(GROW && self.grow_small()) {
                 return None;
             }
-            self.slots[self.len] = Slot {
-                key,
-                value,
-                hash: 0,
-            };
-            self.len += 1;
-            return Some(Eterm::UNDEFINED);
+            if self.is_small() {
+                self.slots[self.len] = Slot { key, value, hash: 0 };
+                self.len += 1;
+                return Some(Eterm::UNDEFINED);
+            }
         }
-        let hash = key_hash(key);
-        let i = self.find_slot(key, hash);
+        let (mut i, hash) = self.find_slot(key)?;
         if !self.slots[i].is_empty() {
             return Some(core::mem::replace(&mut self.slots[i].value, value));
         }
-        if self.len == self.slots.len() - self.slots.len() / 4 || self.passed(i, hash) > crate::scope::CROWD {
+        if self.len == self.slots.len() - self.slots.len() / 4 {
+            if !GROW || self.slots.len() >= LARGE {
+                return None;
+            }
+            self.resize(self.slots.len() * 2);
+            i = first_free(&self.slots, hash);
+        }
+        if self.passed(i, hash) > crate::scope::CROWD {
             return None;
         }
         self.slots[i] = Slot { key, value, hash };
@@ -177,22 +333,32 @@ impl ProcDict {
         Some(Eterm::UNDEFINED)
     }
 
+    /// Makes room in a small table; whether a look at each key was enough for that.
+    #[inline(never)]
+    fn grow_small(&mut self) -> bool {
+        let size = self.slots.len();
+        if size == SMALL_CAPACITY {
+            for slot in self.slots.iter_mut().filter(|slot| slot.hash == 0) {
+                let Some(hash) = hash_at_a_look(slot.key, &mut Glance::new()) else { return false };
+                slot.hash = hash;
+            }
+        }
+        self.resize((size * 2).max(4));
+        true
+    }
+
     /// Zero-allocation `erase` fast path for the process-stack leaf BIF thunk.
     /// Returns `Some(previous_or_undefined)` when no shrink resize is needed, or
-    /// `None` to defer resizing to the OS-stack path.
+    /// `None` to defer resizing, or a key that takes more than a look, to the OS-stack path.
     #[inline]
     pub fn erase_in_place(&mut self, key: Eterm) -> Option<Eterm> {
         if self.is_small() {
-            let Some(i) = self.small_index(key) else {
+            let Some(i) = self.small_index(key)? else {
                 return Some(Eterm::UNDEFINED);
             };
-            let value = self.slots[i].value;
-            self.len -= 1;
-            self.slots[i] = self.slots[self.len];
-            self.slots[self.len] = Slot::EMPTY;
-            return Some(value);
+            return Some(self.remove_small(i));
         }
-        let i = self.find_slot(key, key_hash(key));
+        let i = self.find_slot(key)?.0;
         let slot = self.slots[i];
         if slot.is_empty() {
             return Some(Eterm::UNDEFINED);
@@ -205,43 +371,129 @@ impl ProcDict {
         Some(slot.value)
     }
 
-    pub fn put(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
+    #[inline]
+    fn remove_small(&mut self, i: usize) -> Eterm {
+        let value = self.slots[i].value;
+        self.len -= 1;
+        self.slots[i] = self.slots[self.len];
+        self.slots[self.len] = Slot::EMPTY;
+        value
+    }
+
+    /// The slot that has `key`, if one has: all that is said of one that the in-place methods leave. It goes on with
+    /// `seek`, and is `None` where `budget` ends before that is known. The dictionary must not change before the
+    /// whole call is done.
+    #[cold]
+    pub(crate) fn seek(&self, key: Eterm, seek: &mut Seek, budget: &mut usize) -> Option<Option<usize>> {
+        if !seek.pays(budget) {
+            return None;
+        }
+        if let Some(found) = seek.found {
+            return Some(found);
+        }
+        let found = if self.is_small() {
+            loop {
+                if seek.passed == self.len {
+                    break None;
+                }
+                if seek.is_equal(self.slots[seek.passed].key, key, budget)? {
+                    break Some(seek.passed);
+                }
+                seek.passed += 1;
+            }
+        } else {
+            let hash = seek.hash_of(key, budget)?;
+            let mask = self.slots.len() - 1;
+            loop {
+                if *budget == 0 {
+                    return None;
+                }
+                *budget -= 1;
+                let i = (hash as usize).wrapping_add(seek.passed) & mask;
+                let slot = self.slots[i];
+                if slot.is_empty() {
+                    break None;
+                }
+                if slot.hash == hash && seek.is_equal(slot.key, key, budget)? {
+                    break Some(i);
+                }
+                seek.passed += 1;
+            }
+        };
+        Some(*seek.found.insert(found))
+    }
+
+    pub(crate) fn value(&self, i: usize) -> Eterm {
+        self.slots[i].value
+    }
+
+    pub(crate) fn replace(&mut self, i: usize, value: Eterm) -> Eterm {
+        core::mem::replace(&mut self.slots[i].value, value)
+    }
+
+    /// Adds a key that [`ProcDict::seek`] did not find; whether that is done, or `budget` ends first.
+    pub(crate) fn add(&mut self, key: Eterm, value: Eterm, seek: &mut Seek, budget: &mut usize) -> bool {
         debug_assert!(!key.is_non_value());
+        let size = self.slots.len();
+        if self.is_small() && self.len < SMALL_CAPACITY {
+            if self.len == size {
+                self.resize((size * 2).max(4));
+            }
+            self.slots[self.len] = Slot { key, value, hash: 0 };
+            self.len += 1;
+            return true;
+        }
         if self.is_small() {
-            if let Some(i) = self.small_index(key) {
-                return Some(core::mem::replace(&mut self.slots[i].value, value));
+            while let Some(slot) = self.slots.get_mut(seek.hashed) {
+                if slot.hash == 0 {
+                    let Some(hash) = seek.hash(slot.key, budget) else { return false };
+                    slot.hash = hash;
+                }
+                seek.hashed += 1;
             }
-            if self.len == self.slots.len() {
-                self.resize((self.slots.len() * 2).max(4));
-            }
-            if self.is_small() {
-                self.slots[self.len] = Slot {
-                    key,
-                    value,
-                    hash: 0,
-                };
-                self.len += 1;
+        }
+        let Some(hash) = seek.hash_of(key, budget) else { return false };
+        if !self.has_room(false) && !self.make_room(false, budget) {
+            return false;
+        }
+        let size = self.slots.len();
+        if self.is_small() || self.len == size - size / 4 {
+            self.resize(size * 2);
+        }
+        let passed = settle(&mut self.slots, Slot { key, value, hash });
+        self.len += 1;
+        crate::scope::crowd(passed);
+        true
+    }
+
+    /// Takes out what is in slot `i` ([`ProcDict::seek`]); its value, or `None` if `budget` ends before that is done.
+    pub(crate) fn remove(&mut self, mut i: usize, budget: &mut usize) -> Option<Eterm> {
+        if self.is_small() {
+            return Some(self.remove_small(i));
+        }
+        let slot = self.slots[i];
+        if !self.has_room(true) {
+            if !self.make_room(true, budget) {
                 return None;
             }
+            let mask = self.slots.len() - 1;
+            i = slot.hash as usize & mask;
+            while self.slots[i].key.0 != slot.key.0 {
+                i = (i + 1) & mask;
+            }
         }
-        let hash = key_hash(key);
-        let mut i = self.find_slot(key, hash);
-        if !self.slots[i].is_empty() {
-            return Some(core::mem::replace(&mut self.slots[i].value, value));
+        self.remove_slot(i);
+        self.len -= 1;
+        // Bound the space and GC root scan after many erases. The gap between
+        // growing and shrinking thresholds avoids rebuilding on every update.
+        if self.len <= self.slots.len() / 4 {
+            self.resize(self.slots.len() / 2);
         }
-        if self.len == self.slots.len() - self.slots.len() / 4 {
-            self.resize(self.slots.len() * 2);
-            i = self.find_slot(key, hash);
-        }
-        crate::scope::crowd(self.passed(i, hash));
-        self.slots[i] = Slot { key, value, hash };
-        self.len += 1;
-        None
+        Some(slot.value)
     }
 
     #[cold]
     fn resize(&mut self, capacity: usize) {
-        let small = self.is_small();
         let old = core::mem::replace(
             &mut self.slots,
             vec![Slot::EMPTY; capacity].into_boxed_slice(),
@@ -253,10 +505,7 @@ impl ProcDict {
             }
             return;
         }
-        for mut slot in live {
-            if small {
-                slot.hash = key_hash(slot.key);
-            }
+        for slot in live {
             settle(&mut self.slots, slot);
         }
     }
@@ -324,30 +573,6 @@ impl ProcDict {
         }
     }
 
-    pub fn erase(&mut self, key: Eterm) -> Option<Eterm> {
-        if self.is_small() {
-            let i = self.small_index(key)?;
-            let value = self.slots[i].value;
-            self.len -= 1;
-            self.slots[i] = self.slots[self.len];
-            self.slots[self.len] = Slot::EMPTY;
-            return Some(value);
-        }
-        let i = self.find_slot(key, key_hash(key));
-        let slot = self.slots[i];
-        if slot.is_empty() {
-            return None;
-        }
-        self.remove_slot(i);
-        self.len -= 1;
-        // Bound the space and GC root scan after many erases. The gap between
-        // growing and shrinking thresholds avoids rebuilding on every update.
-        if self.len <= self.slots.len() / 4 {
-            self.resize(self.slots.len() / 2);
-        }
-        Some(slot.value)
-    }
-
     /// Gives back some of the memory of a large dictionary that nobody needs any more, or a table of one.
     /// `None` if there is none.
     #[inline]
@@ -402,7 +627,43 @@ impl ProcDict {
         self.slots.get(i).map(|slot| (!slot.is_empty()).then_some((slot.key, slot.value)))
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+}
+
+/// All at once.
+#[cfg(test)]
+impl ProcDict {
+    fn sought(&self, key: Eterm, seek: &mut Seek) -> Option<usize> {
+        self.seek(key, seek, &mut { usize::MAX }).expect("without end")
+    }
+
+    pub fn get(&self, key: Eterm) -> Option<Eterm> {
+        self.sought(key, &mut Seek::default()).map(|i| self.value(i))
+    }
+
+    pub fn put(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
+        let mut seek = Seek::default();
+        if let Some(i) = self.sought(key, &mut seek) {
+            return Some(self.replace(i, value));
+        }
+        assert!(self.add(key, value, &mut seek, &mut { usize::MAX }));
+        self.release_old();
+        None
+    }
+
+    pub fn erase(&mut self, key: Eterm) -> Option<Eterm> {
+        let i = self.sought(key, &mut Seek::default())?;
+        let value = self.remove(i, &mut { usize::MAX });
+        self.release_old();
+        value
+    }
+
+    fn release_old(&mut self) {
+        while self.has_old() {
+            self.release_old_step(&mut { usize::MAX }, COPY_BYTES_PER_WORK);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
         crate::scope::pass_wide(self.len);
         let mut entries = Vec::with_capacity(self.len);
@@ -415,7 +676,9 @@ impl ProcDict {
         term::sort_map_entries(&mut entries);
         entries
     }
+}
 
+impl ProcDict {
     pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {
         for slot in self.slots.iter_mut().chain(replacing(&mut self.replacing)).filter(|slot| !slot.is_empty()) {
             visit(&mut slot.key);
@@ -475,7 +738,7 @@ mod tests {
                 let hash = key_hash(key);
                 let home = hash as usize & mask;
                 occupied[home] = true;
-                let slot = dict.find_slot(key, hash);
+                let (slot, _) = dict.find_slot(key).unwrap();
                 longest = longest.max((slot.wrapping_sub(home) & mask) + 1);
                 assert_eq!(dict.get(key), Some(Eterm::small(i)));
             }
@@ -487,6 +750,40 @@ mod tests {
             results.iter().all(|&(_, buckets, probes)| buckets >= 400 && probes <= 32),
             "expected at least 400 initial buckets and at most 32 successful probes: {results:?}"
         );
+    }
+
+    /// A look finds the hash that going through all of a key does, and knows keys apart that differ at their end.
+    #[test]
+    fn a_look_goes_on_into_what_comes_last() {
+        type Wrap = fn(&mut HeapFrag, Eterm) -> Eterm;
+        let wraps: [Wrap; 6] = [
+            |h, t| heap::make_tuple(h, &[Eterm::OK, t]),
+            |h, t| heap::make_tuple(h, &[t, Eterm::OK]),
+            |h, t| heap::make_cons(h, Eterm::OK, t),
+            |h, t| heap::make_cons(h, t, Eterm::NIL),
+            |h, t| crate::map::from_pairs(h, &[(Eterm::OK, t)]),
+            |h, t| crate::map::from_pairs(h, &[(t, Eterm::OK)]),
+        ];
+        let ends: [fn(&mut HeapFrag, i64) -> Eterm; 6] = [
+            |_, i| Eterm::small(i),
+            |h, i| heap::make_float(h, i as f64),
+            |h, i| heap::make_ref(h, i as u64, 7),
+            |h, i| heap::make_binary(h, &[i as u8; 9]),
+            |h, i| heap::make_int_i128(h, (1 << 90) + i as i128),
+            |h, i| heap::make_charlist(h, &format!("key {i}")),
+        ];
+        let mut h = HeapFrag::new();
+        for shape in 0..6usize.pow(4) {
+            for end in ends {
+                let [a, same, other] = [1, 1, 2].map(|i| {
+                    let end = end(&mut h, i);
+                    (0..4).fold(end, |t, depth| wraps[shape / 6usize.pow(depth) % 6](&mut h, t))
+                });
+                assert_eq!(hash_at_a_look(a, &mut Glance::new()), Some(key_hash(same)), "{a}");
+                assert_eq!(equal_at_a_look(a, same, &mut Glance::new()), Some(true), "{a}");
+                assert_eq!(equal_at_a_look(a, other, &mut Glance::new()), Some(false), "{a} {other}");
+            }
+        }
     }
 
     #[test]

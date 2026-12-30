@@ -275,11 +275,6 @@ fn cmp_bytes_prefix8(ap: u64, a: &[u8], bp: u64, b: &[u8]) -> Ordering {
     }
 }
 
-#[inline]
-pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
-    a.0 == b.0 || (!a.is_word_only_immed() && !b.is_word_only_immed() && term::eq_exact(a, b))
-}
-
 /// Who knows of keys what it takes to find one in a map. Each answer is `None` where that would take longer than
 /// whoever asks has. Nothing is written before all that has to be known is.
 pub(crate) trait Knows {

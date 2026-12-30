@@ -25,6 +25,7 @@ use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
 
 pub(crate) mod proc_dict;
 pub use proc_dict::ProcDict;
+pub(crate) use proc_dict::Seek;
 
 #[repr(C)]
 pub struct ProcessCtx {

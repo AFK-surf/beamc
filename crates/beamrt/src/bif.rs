@@ -16,7 +16,7 @@ use crate::keyed::{Keyed, Place};
 use crate::map::{self, MapInput};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::process::Proc;
-use crate::process::{Process, Trap};
+use crate::process::{Process, Seek, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm, Printer, Style};
@@ -1239,7 +1239,7 @@ pub(crate) const BIF_COLLECTED: usize = 79;
 pub(crate) const BIF_RECORD_UPDATE: usize = 80;
 const BIF_ENTRIES: usize = 81;
 const BIF_KEYS: usize = 82;
-const BIF_ROOM: usize = 83;
+const BIF_DICTIONARY: usize = 83;
 const BIF_DISPLAY: usize = 88;
 pub(crate) const BIF_TERM_TEXT: usize = 89;
 const BIF_ETS_BYTES: usize = 90;
@@ -1266,7 +1266,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
     BIF_RECORD_UPDATE, BIF_TIMER_COPY,
-    BIF_ENTRIES, BIF_KEYS, BIF_ROOM, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
+    BIF_ENTRIES, BIF_KEYS, BIF_DICTIONARY, BIF_DISPLAY, BIF_TERM_TEXT, BIF_ETS_BYTES,
     BIF_EXIT_COPY,
 ];
 
@@ -3691,62 +3691,89 @@ fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 // ---- process dictionary ----
 
-/// A large dictionary that has no room for a key more (or too much for one less, if this `erases`) is replaced
-/// before the call does anything, in turns.
-fn make_room(p: &mut Process, erases: bool) -> Result<(), Exc> {
-    if p.dict.has_room(erases) {
-        return Ok(());
+#[derive(Clone, Copy)]
+enum WithKey {
+    Get,
+    Put(Eterm),
+    Erase,
+}
+
+/// What needs more than a look at a key, or another table: in turns, all of them before the call does anything.
+#[cold]
+fn with_key(p: &mut Process, key: Eterm, what: WithKey) -> BifResult {
+    let mut seek = take_trap::<Seek>(p, BIF_DICTIONARY).map_or_else(Seek::default, |seek| *seek);
+    let done = scheduler::with_copy_budget(p, |p, budget| {
+        let found = p.dict.seek(key, &mut seek, budget)?;
+        match (what, found) {
+            (WithKey::Get, Some(i)) => Some(p.dict.value(i)),
+            (WithKey::Put(value), Some(i)) => Some(p.dict.replace(i, value)),
+            (WithKey::Erase, Some(i)) => p.dict.remove(i, budget),
+            (WithKey::Put(value), None) => p.dict.add(key, value, &mut seek, budget).then_some(Eterm::UNDEFINED),
+            (WithKey::Get | WithKey::Erase, None) => Some(Eterm::UNDEFINED),
+        }
+    });
+    let Some(before) = done else { return Err(set_trap(p, BIF_DICTIONARY, seek)) };
+    charge(p, seek.owed());
+    if p.dict.has_old() {
+        p.pending_work |= crate::process::WORK_COPY_CLEANUP;
     }
-    take_trap::<()>(p, BIF_ROOM);
-    let most = crate::scheduler::copy_budget(p);
-    let mut budget = most;
-    let done = p.dict.make_room(erases, &mut budget);
-    crate::scheduler::charge_copy(p, most, budget);
-    if !done {
-        return Err(set_trap(p, BIF_ROOM, ()));
-    }
-    p.pending_work |= crate::process::WORK_COPY_CLEANUP;
-    Ok(())
+    Ok(before)
 }
 
 fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
-    match p.dict.put_in_place(a[0], a[1]) {
-        Some(before) => Ok(before),
-        None => put_with_room(p, a),
-    }
-}
-
-#[cold]
-fn put_with_room(p: &mut Process, a: &[Eterm]) -> BifResult {
-    make_room(p, false)?;
-    Ok(p.dict.put(a[0], a[1]).unwrap_or(Eterm::UNDEFINED))
+    p.dict.put_quick::<true>(a[0], a[1]).map_or_else(|| with_key(p, a[0], WithKey::Put(a[1])), Ok)
 }
 
 fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
-    Ok(p.dict.get(a[0]).unwrap_or(Eterm::UNDEFINED))
+    let key = a[0];
+    if !key.is_word_only_immed() {
+        return get_term(p, key);
+    }
+    p.dict.get_in_place(key).map_or_else(|| with_key(p, key, WithKey::Get), Ok)
+}
+
+/// (Apart, as the other needs no registers of its own.)
+#[inline(never)]
+fn get_term(p: &mut Process, key: Eterm) -> BifResult {
+    p.dict.term_in_place(key).map_or_else(|| with_key(p, key, WithKey::Get), Ok)
 }
 
 /// A list of the dictionary, as far as it is made. (While the process is inside the call nothing changes that.)
 struct Entries {
     slot: usize,
     list: heap::ListBuilder,
+    /// Whether the value of the next one is a wanted one, as far as that is known.
+    comparison: Option<Box<term::Comparison>>,
 }
 
-/// The list of what `element` makes of the entries of the dictionary, in the order in which they are there.
+/// The list of what `element` makes of the entries of the dictionary that have the value `wanted`, or of all, in the
+/// order in which they are there.
 fn list_entries(
     p: &mut Process,
     id: usize,
-    mut element: impl FnMut(&mut Process, Eterm, Eterm) -> Option<Eterm>,
+    wanted: Option<Eterm>,
+    mut element: impl FnMut(&mut Process, Eterm, Eterm) -> Eterm,
 ) -> BifResult {
     let begun = take_trap::<Entries>(p, id);
-    let mut entries = begun.map_or(Entries { slot: 0, list: heap::ListBuilder::new() }, |entries| *entries);
+    let mut entries = begun.map_or(Entries { slot: 0, list: heap::ListBuilder::new(), comparison: None }, |entries| *entries);
     let mut steps = 0;
     while let Some(entry) = p.dict.slot(entries.slot) {
-        entries.slot += 1;
         let had = p.ctx.reds_left;
-        if let Some(element) = entry.and_then(|(key, value)| element(p, key, value)) {
-            entries.list.push(p, element);
+        if let Some((key, value)) = entry {
+            let is_wanted = match wanted {
+                Some(wanted) => term::equal_with(value, wanted, &mut entries.comparison, &mut term::Turn::new(p)),
+                None => Some(true),
+            };
+            match is_wanted {
+                Some(true) => {
+                    let element = element(p, key, value);
+                    entries.list.push(p, element);
+                }
+                Some(false) => {}
+                None => return Err(set_trap(p, id, entries)),
+            }
         }
+        entries.slot += 1;
         if budget_chunk(p, &mut steps) || had > 0 && p.ctx.reds_left <= 0 {
             return Err(set_trap(p, id, entries));
         }
@@ -3755,35 +3782,20 @@ fn list_entries(
 }
 
 fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
-    list_entries(p, BIF_ENTRIES, |p, key, value| Some(heap::make_tuple(p, &[key, value])))
+    list_entries(p, BIF_ENTRIES, None, |p, key, value| heap::make_tuple(p, &[key, value]))
 }
 
 fn b_get_keys(p: &mut Process, _: &[Eterm]) -> BifResult {
-    list_entries(p, BIF_KEYS, |_, key, _| Some(key))
+    list_entries(p, BIF_KEYS, None, |_, key, _| key)
 }
 
 /// `erlang:get_keys/1`: the keys whose value is `Value`.
 fn b_get_keys1(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let wanted = a[0];
-    list_entries(p, BIF_KEYS, |p, key, value| {
-        if !wanted.is_immed() {
-            crate::scope::charge_look(p, value);
-        }
-        term::eq_exact(value, wanted).then_some(key)
-    })
+    list_entries(p, BIF_KEYS, Some(a[0]), |_, key, _| key)
 }
 
 fn b_erase1(p: &mut Process, a: &[Eterm]) -> BifResult {
-    match p.dict.erase_in_place(a[0]) {
-        Some(before) => Ok(before),
-        None => erase_with_room(p, a),
-    }
-}
-
-#[cold]
-fn erase_with_room(p: &mut Process, a: &[Eterm]) -> BifResult {
-    make_room(p, true)?;
-    Ok(p.dict.erase(a[0]).unwrap_or(Eterm::UNDEFINED))
+    p.dict.erase_in_place(a[0]).map_or_else(|| with_key(p, a[0], WithKey::Erase), Ok)
 }
 
 fn b_erase0(p: &mut Process, a: &[Eterm]) -> BifResult {

@@ -2160,6 +2160,7 @@ fn rt_entries_invariants() {
         ("ets", "member", 2),
         ("ets", "lookup", 2),
         ("ets", "lookup_element", 3),
+        ("erlang", "get", 1),
         ("erlang", "error", 3),
         ("erlang", "=:=", 2),
         ("erlang", "=/=", 2),

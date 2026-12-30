@@ -2375,6 +2375,85 @@ fn a_large_dictionary_is_replaced_in_turns() {
     }
 }
 
+/// A key of any size is looked for in turns, among few and among many: also when the few become many, for which each is
+/// hashed, and when a table is replaced on the way.
+#[test]
+fn a_large_key_is_looked_for_in_turns() {
+    const LONG: i64 = 60_000;
+    // All alike but for the last word.
+    fn key(h: &mut Proc, last: i64) -> Eterm {
+        let end = h.list(&[Eterm::small(last)]);
+        (0..LONG).fold(end, |list, _| h.cons(Eterm::OK, list))
+    }
+    fn long(h: &mut Proc, name: &str, args: &[Eterm]) -> Eterm {
+        let (answer, turns) = in_turns(h, name, args, 100);
+        assert!(turns > 5, "{name}: {turns} turns");
+        answer.unwrap()
+    }
+    let check = |h: &mut Proc| {
+        let small = Eterm::small;
+        for others in [0, 5, 100, 767] {
+            (0..others).for_each(|i| _ = h.process().dict.put(small(i), Eterm::NIL));
+            for i in 0..10 {
+                let new = key(h, i);
+                // (The first one of all is not compared with anything.)
+                let (answer, turns) = in_turns(h, "erlang:put/2", &[new, small(i)], 100);
+                assert!(answer == Ok(Eterm::UNDEFINED) && (turns > 5 || others < 8 && i == 0), "{others}, {i}: {turns} turns");
+            }
+            for i in 0..10 {
+                let other = key(h, i);
+                assert_eq!(long(h, "erlang:get/1", &[other]), small(i));
+                assert_eq!(long(h, "erlang:put/2", &[other, small(-i)]), small(i));
+                let item = h.tuple(&[crate::atom!("dictionary"), other]);
+                let pid = h.pid();
+                let told = named(h, "erlang:process_info/2", &[pid, item]).expect("is told");
+                assert_eq!(told.tuple_elems()[1], small(-i));
+            }
+            let none = key(h, -1);
+            assert_eq!(long(h, "erlang:get/1", &[none]), Eterm::UNDEFINED);
+            assert_eq!(long(h, "erlang:erase/1", &[none]), Eterm::UNDEFINED);
+            // (The values are short.)
+            assert_eq!(in_turns(h, "erlang:get_keys/1", &[none], 100).0, Ok(Eterm::NIL));
+            for i in 0..10 {
+                let other = key(h, i);
+                assert_eq!(long(h, "erlang:erase/1", &[other]), small(-i));
+            }
+            assert_eq!(h.process().dict.get(small(others - 1)), (others > 0).then_some(Eterm::NIL));
+            bif::call_entry(h.process(), builtin("erlang:erase/0"), &[]).unwrap();
+        }
+        // Whoever asks for the keys of a long value.
+        let value = key(h, 1);
+        for i in 0..20 {
+            let value = key(h, i % 2);
+            h.process().dict.put(small(i), value);
+        }
+        let keys = long(h, "erlang:get_keys/1", &[value]);
+        let mut keys: Vec<_> = keys.list_iter().map(Eterm::small_value).collect();
+        keys.sort();
+        assert!(keys.into_iter().eq((0..10).map(|i| 2 * i + 1)));
+    };
+    owner(check);
+    assert_eq!(ends(1024 * MB, check), "{returned,normal}");
+    for turns in [1, 3, 10] {
+        owner(move |h| {
+            let entry = body(move |h| {
+                for i in 0..9 {
+                    let new = key(h, i);
+                    h.process().dict.put(new, Eterm::NIL);
+                }
+                let wanted = key(h, 8);
+                for _ in 0..turns {
+                    h.process().ctx.reds_left = 100;
+                    assert!(bif::call_entry(h.process(), builtin("erlang:get/1"), &[wanted]).is_err_and(|e| e.is_trap()));
+                }
+            });
+            let (s, scope) = started(h, 512 * MB, entry, Eterm::NIL);
+            super::runner::tests::outcome(h, &s, &scope);
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+}
+
 /// The text of a term of any size is made in turns, is the same in any number of them, and goes with its scope.
 #[test]
 fn a_large_term_is_shown_in_turns() {

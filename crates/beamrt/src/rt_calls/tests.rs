@@ -4194,6 +4194,7 @@ impl Outcome {
 const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
     // (Much work and little text: no one reads what is written here before the call is over.)
     ("erlang", "display", |p| vec![heap::make_bignum(p, false, &[7; 600])], Outcome::Answer(|answer| answer == Eterm::TRUE), &["output"]),
+    ("erlang", "get", |p| vec![long_key(p)], Outcome::Answer(|answer| answer == Eterm::UNDEFINED), &[]),
     ("erlang", "monotonic_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("erlang", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
     ("os", "system_time", |p| vec![heap::make_bignum(p, false, &[7; 50_000])], Outcome::Answer(Eterm::is_bignum), &[]),
@@ -4202,6 +4203,12 @@ const ACTING: &[(&str, &str, Arguments, Outcome, &[&str])] = &[
     ("ets", "new", |p| vec![Eterm::OK, many(p, "public", crate::atom!("bag"))], Outcome::Answer(Eterm::is_ref), &["ets", "scheduler.rs:NEXT_REF"]),
     ("ets", "new", |p| vec![Eterm::OK, many(p, "public", Eterm::OK)], Outcome::Raised(abi::EXC_ERROR, Eterm::BADARG), &[]),
 ];
+
+/// It is not in the dictionary, which has as many others as it takes for keys to be hashed.
+fn long_key(p: &mut Process) -> Eterm {
+    (0..20).for_each(|i| _ = p.dict.put(Eterm::small(i), Eterm::NIL));
+    heap::make_list(p, &[Eterm::OK; 140_000])
+}
 
 // A table may have work to finish for an earlier caller. Exercise actual
 // publication and contention, including both compiled continuations. The

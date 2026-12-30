@@ -7,7 +7,7 @@ use heap::copy::{CopyStep, TermCopy};
 /// Bound independently of the remaining reductions: a stop can arrive at any
 /// instruction inside a slice. Count visits and written words in the same unit.
 pub(super) const COPY_WORK: usize = 32 * 1024;
-pub(super) const COPY_WORK_PER_RED: usize = 16;
+pub(crate) const COPY_WORK_PER_RED: usize = 16;
 pub(crate) const COPY_BYTES_PER_WORK: usize = 64;
 
 pub(crate) fn copy_budget(p: &Process) -> usize {
@@ -16,6 +16,15 @@ pub(crate) fn copy_budget(p: &Process) -> usize {
 
 pub(crate) fn charge_copy(p: &mut Process, initial: usize, left: usize) {
     p.ctx.reds_left -= (initial - left).div_ceil(COPY_WORK_PER_RED) as i64;
+}
+
+/// `run` has the work of a turn, of which it leaves what it does not need.
+pub(crate) fn with_copy_budget<T>(p: &mut Process, run: impl FnOnce(&mut Process, &mut usize) -> T) -> T {
+    let most = copy_budget(p);
+    let mut budget = most;
+    let result = run(p, &mut budget);
+    charge_copy(p, most, budget);
+    result
 }
 
 /// The work of a turn of `quantum` reductions, and the reductions of so much work.

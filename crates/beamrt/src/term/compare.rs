@@ -302,6 +302,44 @@ impl Glance {
         }
     }
 
+    /// [`Glance::equal`] of terms of any depth.
+    #[inline(always)]
+    pub(crate) fn equal_deep(&mut self, a: Eterm, b: Eterm) -> Option<bool> {
+        match eq_quick::<2>(a, b, true, &mut self.look) {
+            Quick::Settled(order) => Some(order == Ordering::Equal),
+            Quick::Rest(n) => self.equal_rest(n),
+        }
+    }
+
+    /// Whether the `n` frames left are equal, with a quick look at each that is the last one of the one before.
+    #[inline(never)]
+    fn equal_rest(&mut self, mut n: u8) -> Option<bool> {
+        let mut before = None;
+        while n == 1 {
+            // SAFETY: the first `n` were written.
+            let Frame::Pair(a, b, exact) = (unsafe { self.look.rest[0].assume_init() }) else { break };
+            if before.replace((a, b)) == Some((a, b)) {
+                break;
+            }
+            match eq_quick::<2>(a, b, exact, &mut self.look) {
+                Quick::Settled(order) => return Some(order == Ordering::Equal),
+                Quick::Rest(left) => n = left,
+            }
+        }
+        let mut comparison = self.look.handed(n, false);
+        self.go_on(|walk| comparison.go_on(walk)).map(Ordering::is_eq)
+    }
+
+    /// What `go` comes to if there is room for it.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn go_on<T>(&mut self, go: impl FnOnce(&mut scope::Few) -> Option<T>) -> Option<T> {
+        let mut words = (self.look.room / scope::WORD) as usize;
+        let found = go(&mut scope::Few(&mut words));
+        self.look.room = words as u64 * scope::WORD;
+        found
+    }
+
     /// What is left to go through ([`scope::WORD`]).
     #[inline(always)]
     pub(super) fn room(&mut self) -> &mut u64 {

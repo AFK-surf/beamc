@@ -43,7 +43,7 @@ pub(crate) use compare::equal_at_a_look;
 pub(crate) use compare::{compare_metered, order_at_a_look, Comparison, Glance};
 use hash::finalize_hash;
 pub use hash::hash_term;
-pub(crate) use hash::{hash_at_a_look, hash_metered, key_words, Hashing, A_LOOK};
+pub(crate) use hash::{hash_at_a_look, hash_metered, Hashing, A_LOOK};
 pub(crate) use turns::{equal_with, order_with, Turn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
