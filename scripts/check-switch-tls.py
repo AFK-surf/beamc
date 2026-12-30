@@ -37,6 +37,8 @@ ALLOWED = [
 # Known to switch and come back: if one is not found, it is this script that does not see.
 MUST_REACH = ["beamrt_call_bif", "beamrt_recv_wait"]
 
+SYMBOL = re.compile(r"^([0-9a-f]+) (.{7}) (\S+)\s.*?(\S+)$")
+SECTION = re.compile(r"^Disassembly of section (.+):$")
 FUNCTION = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
 RELOCATION = re.compile(r"^(R_\w+|ARM64_RELOC_\w+)\s+(\S+)")
@@ -46,7 +48,7 @@ BRANCH = re.compile(r"(?:j[a-z]+|b\.\w+|cbn?z|tbn?z)\s")
 END = re.compile(r"(?:retq?|ud2|udf|brk|hlt)\b")
 THREAD_LOCAL = re.compile(r"TLV|TPOFF|TLSGD|TLSLD|TLSDESC|TLSLE|TLSIE|DTPOFF")
 THREAD_REGISTER = re.compile(r"%fs:|tpidr", re.I)
-LOCAL_LABEL = re.compile(r"^(?:ltmp|\.?L)")
+LOCAL_LABEL = re.compile(r"^(?:ltmp|\.?L|\$)")
 REGISTER = re.compile(r"%\w+|\b[xw]\d+\b")
 WIDTH = re.compile(r"^%(?:e([a-z]{2})|(r\d+)[dwb])$|^w(\d+)$")
 # What a call leaves as it was.
@@ -60,21 +62,40 @@ def symbol(name):
 
 
 def functions(lines):
-    """`[(name, [(address, instruction, [(relocation, symbol)])])]` of the output of `objdump -dr`."""
-    found, code = [], None
+    """Of the output of `objdump -tdr`: `[(names, [(address, instruction, [(relocation, symbol)])])]`.
+
+    One address may have many symbols. The code there is shown under one of them, which may be a label of
+    the assembler, and called by any: all but the labels are its names, and `symbol` is the first."""
+    found, code, section, named = [], None, None, collections.defaultdict(list)
     for line in lines:
         if match := FUNCTION.match(line):
-            if code is None or not LOCAL_LABEL.match(match[2]):
+            names = named[section, int(match[1], 16)]
+            if not names and not (code is not None and LOCAL_LABEL.match(match[2])):
+                names = [symbol(match[2])]
+            if names:
                 code = []
-                found.append((symbol(match[2]), code))
+                found.append((names, code))
         elif "file format" in line:
-            code = None
-        elif code is not None and (match := LINE.match(line)):
+            code, section = None, None
+            named.clear()
+        elif match := SECTION.match(line):
+            code, section = None, match[1]
+        elif code is None:
+            # (`d`: a section's own symbol, or one to debug by.)
+            if (match := SYMBOL.match(line)) and "d" not in match[2] and not LOCAL_LABEL.match(match[4]):
+                names = named[match[3], int(match[1], 16)]
+                if (name := symbol(match[4])) not in names:
+                    names.append(name)
+        elif match := LINE.match(line):
             if relocation := RELOCATION.match(match[2]):
                 if code:
                     code[-1][2].append((relocation[1], symbol(relocation[2])))
             else:
                 code.append((int(match[1], 16), match[2], []))
+    first = {name: names[0] for names, _ in found for name in names[1:]}
+    for _, code in found:
+        for _, _, relocations in code:
+            relocations[:] = [(kind, first.get(name, name)) for kind, name in relocations]
     return found
 
 
@@ -131,8 +152,8 @@ def wide(match):
 class Flow:
     """What one function calls, and where control goes in it."""
 
-    def __init__(self, name, code):
-        self.name, self.code, self.calls, self.takes = name, code, [], []
+    def __init__(self, names, code):
+        self.name, self.names, self.code, self.calls, self.takes = names[0], names, code, [], []
         self.next = [[] for _ in code]
         self.leaves = False
         at = {address: i for i, (address, _, _) in enumerate(code)}
@@ -147,7 +168,7 @@ class Flow:
                 if relocations:
                     outside = relocations[0][1]
                 elif to := TO.search(text):
-                    if to[2] == name or LOCAL_LABEL.match(to[2]) or symbol(to[2]) == name:
+                    if LOCAL_LABEL.match(to[2]) or symbol(to[2]) in names:
                         inside = at.get(int(to[1], 16))
                     else:
                         outside = symbol(to[2])
@@ -182,7 +203,7 @@ class Flow:
 
 def check(lines):
     """The functions that may switch, those of them that take an address, and those that keep one."""
-    flows = [Flow(name, code) for name, code in functions(lines)]
+    flows = [Flow(names, code) for names, code in functions(lines)]
     returning = {flow.name for flow in flows if flow.leaves}
     never = {flow.name for flow in flows} - returning
     callers, naming = collections.defaultdict(set), collections.defaultdict(list)
@@ -194,9 +215,10 @@ def check(lines):
             callers[callee].add(flow.name)
             if callee in never:
                 flow.next[i] = []
-    todo = [name for name in {flow.name for flow in flows} if name.lstrip("_") == SWITCH or BY_POINTER.search(name)]
-    if not any(name.lstrip("_") == SWITCH for name in todo):
+    todo = {flow.name for flow in flows if any(name.lstrip("_") == SWITCH for name in flow.names)}
+    if not todo:
         sys.exit(f"check-switch-tls: {SWITCH} is not in the code")
+    todo = list(todo | {flow.name for flow in flows if any(map(BY_POINTER.search, flow.names))})
     switching = set(todo)
     while todo:
         name = todo.pop()
@@ -221,6 +243,7 @@ def check(lines):
                 locals_ |= {name for kind, name in flow.code[take][2] if THREAD_LOCAL.search(kind)} or {"some"}
         if over:
             kept.append((flow.name, sorted(locals_), sorted(over)))
+    switching = {name for flow in flows if flow.name in switching for name in flow.names}
     return len(flows), switching, [flow.name for flow in taking], kept
 
 
@@ -267,6 +290,22 @@ def self_test():
             (["nop", call, "ret"], False),
         ]:
             assert bool(check(code(body) + g)[3]) == bad, body
+        # What is called has another name too, or is shown under a label, or both: and so has a builtin's call.
+        symbols = lambda *names: [f"{0:016x} g     F .text\t{4:016x} {name}" for name in names]
+        text = ["a.o:     file format elf64", "SYMBOL TABLE:"]
+        section = lambda name: [f"Disassembly of section {name}:"]
+        switch = section(".text.s") + code(["ret"], SWITCH)
+        switches = f"bl 0x0 <g> @ R_AARCH64_CALL26 {SWITCH}", "ret"
+        for shown, names, body in [
+            ("h", ["h", "g"], switches),
+            ("ltmp0", ["ltmp0", "$x", "g"], switches),
+            ("ltmp0", ["ltmp0", "h", "g"], switches),
+            ("ltmp0", ["ltmp0", "3bif10call_entry"], ["ret"]),
+        ]:
+            also = text + symbols(*names) + section(".text") + code(body, shown) + switch
+            for (after, bad) in [([take, call, "ret"], True), ([call, take, "ret"], False)]:
+                caller = [line.replace(" g", f" {names[-1]}") for line in code(after)]
+                assert bool(check(caller + also)[3]) == bad, (shown, names, after)
         # One that never returns.
         ends = code([f"bl 0x0 <g> @ R_AARCH64_CALL26 {SWITCH}", "brk #0x1"], "g") + code(["ret"], SWITCH)
         assert not check(code([take, call, "ret"]) + ends)[3]
@@ -280,7 +319,7 @@ def main(args):
     if not (files := args[listed:]):
         sys.exit(__doc__)
     tool = os.environ.get("OBJDUMP", "objdump")
-    with subprocess.Popen([tool, "-dr", "--no-show-raw-insn", *files], stdout=subprocess.PIPE, text=True, errors="replace") as dump:
+    with subprocess.Popen([tool, "-tdr", "--no-show-raw-insn", *files], stdout=subprocess.PIPE, text=True, errors="replace") as dump:
         count, switching, taking, kept = check(line.rstrip() for line in dump.stdout)
     if dump.returncode:
         sys.exit(f"check-switch-tls: {tool} failed ({dump.returncode})")
