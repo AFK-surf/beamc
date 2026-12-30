@@ -69,6 +69,12 @@ flatten(L) -> case lists:flatten(L) of [] -> no; [A | _] -> A end.
 prefix(A, B) -> case lists:prefix(A, B) of true -> yes; false -> no end.
 suffix(A, B) -> case lists:suffix(A, B) of true -> yes; false -> no end.
 
+%% In place of these erlc puts code of its own. When it no longer does, they are calls of functions of
+%% which it assumes something, and the test says so.
+m_get3(X, Y) -> {A, _} = maps:get(X, #{Y => {Y, 1}}, {X, 2}), A.
+m_new(X, Y) -> #{X := A} = maps:put(X, Y, maps:new()), A.
+pi(X) -> math:pi() * X.
+
 %% The same of functions of `erlang` that are written in Erlang.
 e_alias() -> case erlang:alias() of R when is_reference(R) -> R end.
 e_atom_to_binary(X) -> <<A, _/binary>> = erlang:atom_to_binary(X), A.

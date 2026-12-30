@@ -193,8 +193,8 @@ fn what_erlc_assumes_of_otp_is_proved() {
     let (refused, _) = checked(&[own.clone(), otp_beams()].concat(), "");
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 
-    // There is a case of every function erlc assumes something of, but for those that it puts code
-    // of its own in place of; and nothing is declared of others.
+    // There is a case of every function erlc assumes something of, but it puts code of its own in
+    // place of three; and nothing is declared of others.
     let calls: Vec<_> = modules(&own).iter().flat_map(|m| {
         let call = |i: &beam::ImportEntry| format!("{}:{}/{}", m.atoms[i.mod_atom as usize], m.atoms[i.fun_atom as usize], i.arity);
         m.imports.iter().map(call).collect::<Vec<_>>()

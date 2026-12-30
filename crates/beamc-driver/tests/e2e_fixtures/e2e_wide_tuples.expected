@@ -1,0 +1,11 @@
+{body_set,right}
+{body_insert,right}
+{body_delete,right}
+{tail,right}
+{by_name,right}
+{body_set,[{false,true},none,none]}
+{body_insert,[none,{false,true},none]}
+{body_delete,[none,none,{false,true}]}
+{tail,[{false,true},{false,true},{false,true}]}
+{by_name,[{false,true},{false,true},{false,true}]}
+{fails,[[badarg,badarg,badarg,none,none,none,none,none,none],[none,none,none,badarg,301,badarg,none,none,none],[none,none,none,none,none,none,badarg,badarg,badarg],[badarg,badarg,badarg,badarg,301,badarg,badarg,badarg,badarg],[badarg,badarg,badarg,badarg,301,badarg,badarg,badarg,badarg]]}

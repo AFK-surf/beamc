@@ -675,6 +675,24 @@ fn e2e_bif_arguments_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// The calls of the builtins that copy a wide tuple in turns, as they are compiled
+/// (`e2e_wide_tuples.erl`): others run meanwhile, and afterwards the result and what the caller kept
+/// are right.
+#[test]
+fn e2e_wide_tuples_are_copied_in_turns_from_any_call() {
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_wide_tuples.expected")).unwrap();
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("wide_tuples_{oracle}"),
+            &[e2e_fixture("e2e_wide_tuples.beam")],
+            "e2e_wide_tuples",
+            oracle,
+        );
+        // With more schedulers others run at the same time whatever the caller does.
+        assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", "1")])), lines(&expected), "oracle={oracle}");
+    }
+}
+
 /// Which exit signals a port sends (`e2e_port_signals.erl`): a normal end to linked processes that
 /// trap exits only, `badsig` to the connected process for a message that is no request of its.
 /// Expected = OTP 29.1.2 `erl`.
