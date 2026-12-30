@@ -1959,6 +1959,28 @@ fn a_long_argument_is_read_in_turns() {
         let record = record.unwrap();
         assert!(turns > 4 && crate::record::exported(record), "{turns} turns");
         assert!((0..FIELDS).all(|i| crate::record::field(record, i) == names[i] && crate::record::value(record, i) == small(i as i64)));
+        // Of its fields every second one gets a new value. Then there is one more that it has not, or several.
+        let mut updates: Vec<_> = names.iter().step_by(2).map(|&name| (name, Eterm::NIL)).collect();
+        let every_second = crate::map::from_pairs(h.process(), &updates);
+        let args = |updates| [record, atom("true"), atom("ok"), updates];
+        for reds in [1, 7, 100] {
+            let (updated, turns) = in_turns(h, "records:update/4", &args(every_second), reds);
+            let updated = updated.unwrap();
+            assert!(turns as i64 > FIELDS as i64 / 32 / reds, "{turns} turns of {reds}");
+            assert!((0..FIELDS).all(|i| crate::record::field(updated, i) == names[i]
+                && crate::record::value(updated, i) == if i % 2 == 0 { Eterm::NIL } else { small(i as i64) }));
+        }
+        let long = (0..LARGE).fold(Eterm::NIL, |rest, _| heap::make_cons(h.process(), small(1), rest));
+        let longer = heap::make_cons(h.process(), small(1), long);
+        let of_none = [(longer, Eterm::NIL), (long, Eterm::NIL), (atom("no_field"), Eterm::NIL), (atom("a_field"), Eterm::NIL)];
+        for (more, first) in [(&of_none[2..3], of_none[2].0), (&of_none[2..], of_none[3].0), (&of_none[..2], long)] {
+            updates.truncate(FIELDS / 2);
+            updates.extend(more);
+            let updates = crate::map::from_pairs(h.process(), &updates);
+            let (updated, turns) = in_turns(h, "records:update/4", &args(updates), 100);
+            assert!(turns > 4, "{turns} turns");
+            assert_eq!(updated.unwrap_err().reason.tuple_elems()[1].tuple_elems()[1], first);
+        }
         let twice = [&fields[..], &fields[..1]].concat();
         let twice = h.list(&twice);
         assert!(in_turns(h, "records:create/4", &[atom("true"), atom("ok"), twice, is_exported], 100).0.is_err());

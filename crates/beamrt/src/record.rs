@@ -12,11 +12,15 @@
 //! The program's own declarations (`Recs` chunks, with defaults) are a separate static table
 //! ([`Decl`], [`declaration`]) used to create records by name and by `records:get_definition/2`.
 
-use crate::heap::TermAlloc;
-use crate::term::{header, Eterm};
+use crate::bif::{set_trap, take_trap, Exc, BIF_RECORD_UPDATE};
+use crate::heap::{TermAlloc, TupleBuilder};
+use crate::map;
+use crate::process::Process;
+use crate::scope::Walk;
+use crate::term::{self, header, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::RwLock;
 
 const FIXED: usize = abi::NATIVE_RECORD_FIXED_WORDS as usize;
@@ -47,8 +51,7 @@ impl Decl {
     }
 }
 
-/// Declarations in table order (the index is the `beamrt_record_make` id) and by
-/// `(module, name)`. Bounded by the program; replaced when a program is loaded.
+/// Declarations in table order and by `(module, name)`. Bounded by the program; replaced when a program is loaded.
 #[derive(Default)]
 struct Decls {
     rows: Vec<&'static Decl>,
@@ -73,17 +76,6 @@ pub fn declaration(module: Eterm, name: Eterm) -> Option<&'static Decl> {
     let d = DECLS.read().unwrap_or_else(|e| e.into_inner());
     let d = d.as_ref()?;
     d.by_name.get(&(module.0, name.0)).map(|&i| d.rows[i])
-}
-
-/// The program's declaration at table index `id`.
-pub fn declaration_at(id: usize) -> Option<&'static Decl> {
-    DECLS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()?
-        .rows
-        .get(id)
-        .copied()
 }
 
 /// `records:get_definition(Module, Name)`: `{#{is_exported => B}, [Field | {Field, Default}]}`.
@@ -133,6 +125,13 @@ pub fn field_atoms(rec: Eterm) -> &'static [u64] {
     &rec.payload()[FIXED..FIXED + n]
 }
 
+/// The same as terms.
+pub(crate) fn names(rec: Eterm) -> &'static [Eterm] {
+    let names = field_atoms(rec);
+    // SAFETY: a term is one word.
+    unsafe { core::slice::from_raw_parts(names.as_ptr().cast(), names.len()) }
+}
+
 /// Field atom `i` (definition order).
 #[inline]
 pub fn field(rec: Eterm, i: usize) -> Eterm {
@@ -153,7 +152,10 @@ pub(crate) fn values(rec: Eterm) -> &'static [u64] {
 
 /// Definition index of `field` (a linear scan, as OTP's own field lookups).
 pub fn field_index(rec: Eterm, field: Eterm) -> Option<usize> {
-    field_atoms(rec).iter().position(|&w| w == field.0)
+    let names = field_atoms(rec);
+    let found = names.iter().position(|&w| w == field.0);
+    crate::scope::pass_wide(found.unwrap_or(names.len()));
+    found
 }
 
 /// Builds a record from its definition identity and values (definition order).
@@ -184,8 +186,8 @@ pub fn make<A: TermAlloc + ?Sized>(
 }
 
 /// The same for a record of `n` fields: first their names go in, then their values.
-pub(crate) fn begin(a: &mut impl TermAlloc, module: Eterm, name: Eterm, exported: bool, n: usize) -> crate::heap::TupleBuilder {
-    let mut record = crate::heap::TupleBuilder::of(a, header(abi::HDR_NATIVE_RECORD, FIXED + 2 * n), FIXED + 2 * n);
+pub(crate) fn begin(a: &mut impl TermAlloc, module: Eterm, name: Eterm, exported: bool, n: usize) -> TupleBuilder {
+    let mut record = TupleBuilder::of(a, header(abi::HDR_NATIVE_RECORD, FIXED + 2 * n), FIXED + 2 * n);
     record.extend(&[module, name, Eterm::from_bool(exported)]);
     record
 }
@@ -239,6 +241,146 @@ pub fn update<A: TermAlloc + ?Sized>(
     Ok(Eterm::make_boxed(p))
 }
 
+/// The new values of some fields of a record.
+#[derive(Clone, Copy)]
+pub(crate) enum Updates<'a> {
+    Few(&'a [(Eterm, Eterm)]),
+    Map(Eterm),
+}
+
+impl Updates<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Few(updates) => updates.len(),
+            Self::Map(map) => map::size(map),
+        }
+    }
+
+    fn of(self, field: Eterm) -> Option<Eterm> {
+        match self {
+            Self::Few(updates) => updates.iter().rev().find(|(name, _)| *name == field).map(|&(_, value)| value),
+            Self::Map(map) => map::get(map, field),
+        }
+    }
+}
+
+/// A copy of a record that is written in turns.
+struct Updating {
+    record: TupleBuilder,
+    /// How many of its fields have a new value.
+    updated: usize,
+    wrong: Option<Wrong>,
+}
+
+/// The search for the first of the updates that is of no field of the record.
+struct Wrong {
+    entries: map::Entries,
+    /// The fields of the record, and how many were looked at.
+    names: BTreeSet<u32>,
+    named: usize,
+    looked_at: usize,
+    /// Of no field, and still to be compared with the first of these so far.
+    key: Option<Eterm>,
+    first: Option<Eterm>,
+    open: Option<Box<term::Comparison>>,
+}
+
+/// [`update`] for any number of fields and updates, giving up the turn whenever it is over. The first unknown
+/// field of a map is the first in the order of its keys.
+#[cold]
+#[inline(never)]
+pub(crate) fn update_in_turns(p: &mut Process, rec: Eterm, updates: Updates) -> Result<Result<Eterm, RecordError>, Exc> {
+    let (names, values) = (field_atoms(rec), values(rec));
+    let mut state = match take_trap::<Updating>(p, BIF_RECORD_UPDATE) {
+        Some(state) => state,
+        None if !crate::scope::has_room(8 * rec.arity()) => return Err(Exc::system_limit()),
+        None => Box::new(Updating {
+            record: begin(p, module(rec), name(rec), exported(rec), names.len()),
+            updated: 0,
+            wrong: None,
+        }),
+    };
+    let mut walk = term::Turn::new(p);
+    let done = loop {
+        if !walk.words(2) {
+            break false;
+        }
+        let at = state.record.filled() - FIXED;
+        if at < names.len() {
+            state.record.push(Eterm(names[at]));
+        } else if state.record.remaining() != 0 {
+            let at = at - names.len();
+            let value = updates.of(Eterm(names[at]));
+            state.updated += value.is_some() as usize;
+            state.record.push(value.unwrap_or(Eterm(values[at])));
+        } else if state.updated == updates.len() {
+            break true;
+        } else {
+            let wrong = state.wrong.get_or_insert_with(|| Wrong {
+                entries: if let Updates::Map(map) = updates { map::Entries::new(map) } else { map::Entries::Empty },
+                names: BTreeSet::new(),
+                named: 0,
+                looked_at: 0,
+                key: None,
+                first: None,
+                open: None,
+            });
+            match wrong.look(names, updates, &mut walk) {
+                Some(true) => break true,
+                Some(false) => {}
+                None => break false,
+            }
+        }
+    };
+    drop(walk);
+    if !done {
+        return Err(set_trap(p, BIF_RECORD_UPDATE, *state));
+    }
+    Ok(match state.wrong.and_then(|wrong| wrong.first) {
+        Some(field) => Err(RecordError::BadField(field)),
+        None => Ok(state.record.finish()),
+    })
+}
+
+impl Wrong {
+    /// Looks at one more name or update: whether that was all, or `None` if `walk` stops before that is known.
+    fn look(&mut self, names: &[u64], updates: Updates, walk: &mut term::Turn) -> Option<bool> {
+        if let Some(&name) = names.get(self.named) {
+            self.names.insert(Eterm(name).atom_id());
+            self.named += 1;
+            return Some(false);
+        }
+        let key = match self.key {
+            Some(key) => key,
+            None => {
+                let next = match updates {
+                    Updates::Few(updates) => updates.get(self.looked_at).map(|update| update.0),
+                    Updates::Map(_) => self.entries.next().map(|entry| entry.0),
+                };
+                let Some(key) = next else { return Some(true) };
+                self.looked_at += 1;
+                if key.is_atom() && self.names.contains(&key.atom_id()) {
+                    return Some(false);
+                }
+                key
+            }
+        };
+        let earlier = match (self.first, updates) {
+            (None, _) => true,
+            (Some(_), Updates::Few(_)) => return Some(true),
+            (Some(first), Updates::Map(_)) => {
+                self.key = Some(key);
+                term::order_with(key, first, &mut self.open, walk)?.is_lt()
+            }
+        };
+        self.key = None;
+        if earlier {
+            self.first = Some(key);
+        }
+        Some(false)
+    }
+}
+
 /// EEP 79 order of two records' definitions (OTP 29.1.2 `utils.c` `erts_cmp_compound`):
 /// module, name, `is_exported` (false first), field count, field names in definition order.
 /// `Equal` means the same definition; the values are compared next, in definition order.
@@ -273,7 +415,6 @@ mod tests {
     use super::*;
     use crate::atom::atom;
     use crate::heap::HeapFrag;
-    use crate::term;
 
     #[test]
     fn native_record_access_update_order() {

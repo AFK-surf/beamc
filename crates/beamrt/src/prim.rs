@@ -1022,7 +1022,13 @@ fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
         .zip(&args[1..])
         .map(|(k, v)| (Eterm::from_atom(*k), *v))
         .collect();
-    match record::update(p, src, &ups) {
+    let updated = if src.arity() > crate::scope::WIDE {
+        let Ok(updated) = record::update_in_turns(p, src, record::Updates::Few(&ups)) else { return give_up(p) };
+        updated
+    } else {
+        record::update(p, src, &ups)
+    };
+    match updated {
         Ok(t) => ok1(p, t),
         Err(record::RecordError::BadField(f)) => badfield(p, src, f),
         Err(record::RecordError::BadRecord) => badrecord(p, src),

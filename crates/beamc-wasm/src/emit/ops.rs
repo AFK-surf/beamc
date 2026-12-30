@@ -727,7 +727,7 @@ impl Emitter<'_, '_> {
                 self.b.set(self.result_local);
                 return self.primitive_results(dsts, *fail);
             }
-            _ => unreachable!("only comparisons and map operations meet large terms"),
+            _ => unreachable!("only comparisons and operations on maps and records meet large terms"),
         };
         self.b.const_i64(0);
         compare_words(&mut self.b, op);

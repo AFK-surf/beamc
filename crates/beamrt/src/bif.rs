@@ -1006,7 +1006,11 @@ fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() {
         return Err(Exc::badarg());
     }
-    let elems = a[0].tuple_elems();
+    list_of(p, a[0].tuple_elems())
+}
+
+/// The list of so many words of a term that the caller has as its argument.
+fn list_of(p: &mut Process, elems: &[Eterm]) -> BifResult {
     let mut state = take_trap::<TupleListState>(p, BIF_TUPLE_TO_LIST)
         .map(|state| *state)
         .unwrap_or(TupleListState {
@@ -1231,6 +1235,7 @@ pub(crate) const BIF_LARGE_TERMS: usize = 77;
 pub(crate) const BIF_MAP_KEYS: usize = 78;
 /// The process collects its own large heap. Nothing is kept, so there is nothing to scan.
 pub(crate) const BIF_COLLECTED: usize = 79;
+pub(crate) const BIF_RECORD_UPDATE: usize = 80;
 
 /// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
 #[cfg(test)]
@@ -1252,6 +1257,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_RECORD_FIELDS, BIF_RECORD_COPY, BIF_BIGNUM_PARSE_BINARY, BIF_LEADING_ZEROS,
     BIF_ERROR_INFO, BIF_TABLE_OPTIONS, BIF_ALIAS_OPTIONS, BIF_INFO_ITEMS, BIF_INFO_ANSWER,
     BIF_IS_7BIT, BIF_SEND_COPY, BIF_SPAWN_COPY, BIF_ETS_INSERT, BIF_ETS_UPDATE, BIF_MAP_LINKS, BIF_LARGE_TERMS, BIF_MAP_KEYS, BIF_COLLECTED,
+    BIF_RECORD_UPDATE,
 ];
 
 struct SuspendTrap {
@@ -3070,10 +3076,7 @@ fn b_records_get_field_names(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(record_err(p, a[0], record::RecordError::BadRecord));
     }
-    let f: Vec<Eterm> = (0..record::field_count(a[0]))
-        .map(|i| record::field(a[0], i))
-        .collect();
-    Ok(heap::make_list(p, &f))
+    list_of(p, record::names(a[0]))
 }
 /// `records:update(Rec, Module, Name, #{Field => Value})`; `Name = '_'` skips the
 /// module/name check, a mismatch raises `{badrecord, Name}`.
@@ -3092,8 +3095,7 @@ fn b_records_update(p: &mut Process, a: &[Eterm]) -> BifResult {
     if map::size(ups) == 0 {
         return Ok(rec);
     }
-    let ups = map::sorted_entries(ups);
-    record::update(p, rec, &ups).map_err(|e| record_err(p, rec, e))
+    record::update_in_turns(p, rec, record::Updates::Map(ups))?.map_err(|e| record_err(p, rec, e))
 }
 /// `records:create(Module, Name, [{Field, Value}], #{is_exported => Bool})`: builds a
 /// record from the given fields alone (no definition needed), fields in list order.

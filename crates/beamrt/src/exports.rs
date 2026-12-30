@@ -29,7 +29,7 @@ use crate::heap::{self, OwnedTerm};
 use crate::process::{from_ctx, Failure, Process, ProcessCtx, Y_HIBERNATE, Y_WAIT, Y_YIELD};
 use crate::scheduler::{self, SpawnOpts};
 use crate::term::{Eterm, FunEntry};
-use crate::{atom, gc, map, record};
+use crate::{atom, gc, map};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     CodeExportEntry, CompactExportEntry, CompactExportModule, ExportTableEntry,
@@ -2212,66 +2212,8 @@ crate::os_thunk!(
 );
 
 // ------------------------------------------------------------------------------------------
-// Maps, records, binaries
+// Binaries
 // ------------------------------------------------------------------------------------------
-
-extern "C" fn record_get_impl(ctx: *mut ProcessCtx, r: u64, field: u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let rec = Eterm(r);
-    match record::get(rec, Eterm(field)) {
-        Ok(v) => v.0,
-        Err(record::RecordError::BadRecord) => {
-            let e = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADRECORD), rec]);
-            fail(p, Exc::error(e))
-        }
-        Err(record::RecordError::BadField(f)) => {
-            let mn = heap::make_tuple(p, &[record::module(rec), record::name(rec)]);
-            let inner = heap::make_tuple(p, &[mn, f]);
-            let e = heap::make_tuple(p, &[crate::atom!("badfield"), inner]);
-            fail(p, Exc::error(e))
-        }
-    }
-}
-crate::os_thunk!(
-    /// `Rec#Name.Field` for native records.
-    beamrt_record_get => record_get_impl; (ctx: *mut ProcessCtx, r: u64, field: u64)
-);
-
-extern "C" fn record_put_impl(ctx: *mut ProcessCtx, r: u64, field: u64, v: u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let rec = Eterm(r);
-    match record::update(p, rec, &[(Eterm(field), Eterm(v))]) {
-        Ok(t) => t.0,
-        Err(record::RecordError::BadRecord) => {
-            let e = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADRECORD), rec]);
-            fail(p, Exc::error(e))
-        }
-        Err(record::RecordError::BadField(f)) => {
-            let e = heap::make_tuple(p, &[crate::atom!("badfield"), f]);
-            fail(p, Exc::error(e))
-        }
-    }
-}
-crate::os_thunk!(
-    /// `Rec#Name{Field = V}` for native records (copy with one field replaced).
-    beamrt_record_put => record_put_impl; (ctx: *mut ProcessCtx, r: u64, field: u64, v: u64)
-);
-
-extern "C" fn record_make_impl(ctx: *mut ProcessCtx, desc_id: u64, values: *const u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let Some(d) = record::declaration_at(desc_id as usize) else {
-        return fail(p, Exc::badarg());
-    };
-    let vals: Vec<Eterm> = (0..d.fields.len())
-        .map(|i| Eterm(unsafe { *values.add(i) }))
-        .collect();
-    record::make_declared(p, d, &vals).0
-}
-crate::os_thunk!(
-    /// `#Name{...}` construction from a program record declaration's table index (values in
-    /// definition order).
-    beamrt_record_make => record_make_impl; (ctx: *mut ProcessCtx, desc_id: u64, values: *const u64)
-);
 
 extern "C" fn bs_create_impl(ctx: *mut ProcessCtx, segs: *const BsSegment, n: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };

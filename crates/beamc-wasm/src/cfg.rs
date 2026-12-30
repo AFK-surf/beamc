@@ -113,6 +113,8 @@ pub(crate) fn meets_large_terms(fun: &SsaFunction, constant: &[Option<u64>], ins
             PrimOp::MapGetElements | PrimOp::HasMapFields => args[1..].iter().any(large),
             // The keys that are there are put in order, or hashed, too.
             PrimOp::MapPutAssoc | PrimOp::MapPutExact => true,
+            // A record made at run time may have any number of fields.
+            PrimOp::PutRecord { create: false, .. } => true,
             _ => false,
         },
         _ => false,
