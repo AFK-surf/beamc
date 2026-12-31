@@ -5529,6 +5529,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm, work: usize) {
 
 /// What of an exit a scheduler does in the turn that ended the process: all of it for a process with
 /// little. (On a dirty thread none is.)
+#[cfg(not(target_arch = "wasm32"))]
 const EXIT_WORK_AT_ONCE: usize = 32;
 
 /// Does so much of the exit, and leaves the rest to turns of its own.
