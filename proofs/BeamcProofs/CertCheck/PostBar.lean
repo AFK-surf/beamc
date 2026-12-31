@@ -1902,4 +1902,122 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
     · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t ha h); simp at e
 
+/-- A chain of `blkBody` steps ending with `left = none` preserves `env[v]` and `readable[v]`
+for every `v` not defined by any instruction in `sb.instrs`. -/
+theorem blkChain_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb)
+    {s s' : BState}
+    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
+    (hl : s'.2.2.2.2 = none)
+    (hov' : s'.1.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena s'.1).length < BeamcProofs.SsaSym.NONE) :
+    ∀ v : Nat,
+      (∀ si ∈ sb.instrs.val,
+        ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf s'.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf s.2.1)[v]? ∧
+      s'.2.1.readable.val[v]? = s.2.1.readable.val[v]? := by
+  have hstep_b : ∀ {x y : BState},
+      ContStep (blkBody f px b fr n) x y →
+      y.1.overflow = false →
+      (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+      x.1.overflow = false ∧
+      (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE := by
+    intro x y hs hyov hyb
+    obtain ⟨ar, ps, w, k, left⟩ := x
+    obtain ⟨-, -, takes, r, ar1, ps1, w1, left1, st1, k1, -, hrow, -, -, -, rfl⟩ := blk_cont hs
+    have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
+    have hxov : ar.overflow = false := by
+      by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at hyov; cases hyov
+    exact ⟨hxov, Nat.lt_of_le_of_lt (hg.2 hyov hyb).length_le hyb⟩
+  have hchain_b : ∀ {x y : BState},
+      Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x y →
+      y.1.overflow = false →
+      (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+      x.1.overflow = false ∧
+      (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE := by
+    intro x y c
+    induction c with
+    | refl => exact fun h1 h2 => ⟨h1, h2⟩
+    | @tail a b' _ hs ih =>
+      intro hbov hbb
+      obtain ⟨haov, hab⟩ := hstep_b hs hbov hbb
+      exact ih haov hab
+  have hgo : ∀ {x : BState},
+      Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x s' →
+      ∀ v : Nat,
+        (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf s'.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf x.2.1)[v]? ∧
+        s'.2.1.readable.val[v]? = x.2.1.readable.val[v]? := by
+    intro x c
+    refine Relation.ReflTransGen.head_induction_on c (fun _ _ => ⟨rfl, rfl⟩) ?_
+    intro a b' hstep rest ih v hv
+    obtain ⟨ar, ps, w, k, left⟩ := a
+    obtain ⟨-, hleft0, takes, r, ar1, ps1, w1, left1, st1, k1, -, hrow, hleft, -, -, hb'⟩ :=
+      blk_cont hstep
+    subst hleft0; subst hb'
+    have hl1 : left1 = none := by
+      rcases Relation.ReflTransGen.cases_head rest with e | ⟨d, h2, -⟩
+      · subst e; exact hl
+      · exact (blk_cont h2).2.1
+    subst hl1
+    have hr : r = .Next := row_left_none hleft
+    subst hr
+    have htf : takes = false := by
+      cases takes
+      · rfl
+      · exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+    subst htf
+    obtain ⟨hov1, hb1⟩ := hchain_b rest hov' hbound
+    obtain ⟨blk', ins, hb', hi', hkeep⟩ := src_row_next_keeps_outside hrow hov1 hb1
+    have hbeq : blk' = sb := by rw [hsb] at hb'; exact Option.some.inj hb'.symm
+    subst blk'
+    obtain ⟨he1, hr1⟩ := hkeep v (hv ins (List.mem_of_getElem? hi'))
+    obtain ⟨he2, hr2⟩ := ih v hv
+    exact ⟨by rw [he2]; simpa [BeamcProofs.SsaSym.Ext.envOf] using he1,
+           by rw [hr2]; simpa using hr1⟩
+  exact hgo ch
+
+/-- A block body whose rows all returned `Next` (`left = none`) and whose terminator returned
+`Edge` preserves `env[v]` and `readable[v]` for every `v` not defined by `sb.instrs` or
+`sb`'s `Branch.then_bb`. -/
+theorem blockBody_edge_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {bi : Std.Usize} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {b : Std.Usize} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {fr nfail : Std.U32}
+    {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P}
+    {w1 : Std.U64} {k1 : Std.Usize} {ps3 : certcheck_mach.path_check.P} {st3 i2 : Std.U32}
+    (hsb : f.blocks.val[b.val]? = some sb)
+    (hch : Relation.ReflTransGen (ContStep (blkBody f px b fr (alloc.vec.Vec.len sb.instrs)))
+      (ar, ps, w, 0#usize, none) (ar1, ps1, w1, k1, none))
+    (hterm : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 =
+      ok (.Edge t a, ar', ps3, w'))
+    (hps' : ps' = { ps3 with step := st3 })
+    (hov' : ar'.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
+    ∀ v : Nat,
+      (∀ si ∈ sb.instrs.val,
+        ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+      (∀ cond then_bb then_args else_bb else_args tb,
+        sb.term = .Branch cond then_bb then_args else_bb else_args →
+        f.blocks.val[then_bb.val]? = some tb →
+        ∀ si ∈ tb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps'.readable.val[v]? = ps.readable.val[v]? := by
+  intro v hv_ins hv_br
+  subst hps'
+  have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_term _ hterm
+  have hov1 : ar1.overflow = false := by
+    by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at hov'; cases hov'
+  have hbound1 : (BeamcProofs.SsaSym.Ext.absArena ar1).length < BeamcProofs.SsaSym.NONE :=
+    Nat.lt_of_le_of_lt (hg.2 hov' hbound).length_le hbound
+  obtain ⟨he1, hr1⟩ := blkChain_keeps_outside hsb hch rfl hov1 hbound1 v hv_ins
+  obtain ⟨he2, hr2⟩ := src_term_edge_keeps_outside hsb hterm hov' hbound v hv_br
+  exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using he2.trans he1,
+         by simpa using hr2.trans hr1⟩
+
 end BeamcProofs.CertCheck.CutWalk
