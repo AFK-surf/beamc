@@ -463,7 +463,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exact hdenote_val hnode3 (hlink w.val .Term v hlt3 hvnEw)
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', hsr', hal', hpr', htr', hsm', hbc', hbf', hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbc', hsmf', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -473,6 +473,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsmust] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨kenv, krd, knp, kdec⟩ := WalkRun.keep hw2

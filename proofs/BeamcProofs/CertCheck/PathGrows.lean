@@ -400,6 +400,7 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   pb h as tr
   pb h as stM
   pb h as bar_cont
+  pb h as smf_allow
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   isplit h
   · ok_inj h; rename_i hne; simp [h.1] at hne
