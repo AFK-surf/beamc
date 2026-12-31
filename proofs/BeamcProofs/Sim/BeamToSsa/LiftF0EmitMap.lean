@@ -533,6 +533,291 @@ theorem bitstring_create_instr_f0 {d : ssa.ValId} {args : alloc.vec.Vec ssa.ValI
   simp [F0Emit, LiftF0Compact.F0Prim]
 
 /-- Reading one `bs_create_bin` segment only appends reads and leaves the handler stack alone. -/
+private def segOffsetArg (entries : Slice beam.BeamArg) (k off : Usize) : Result beam.BeamArg := do
+  let slot ← k + off
+  Slice.index_usize entries slot
+
+private def segChecked {α : Type} (status : Result (core.result.Result α CompileError)) (state : FnLift) :
+    Result (core.result.Result α CompileError × FnLift) := do
+  let r ← status
+  ok (r, state)
+
+private def segCont {α : Type} (first : Result (core.result.Result α CompileError × FnLift))
+    (args : alloc.vec.Vec ssa.ValId)
+    (next : α → FnLift → Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId)) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let (result, state) ← first
+  let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+  match flow with
+  | .Continue value => next value state
+  | .Break residual =>
+    let error ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      ssa.BsSegment (core.convert.FromSame CompileError) residual
+    ok (error, state, args)
+
+private def segKind (tagText : Str) : Result (Option ssa.BsKind) := do
+  let integer ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "integer")
+  if integer then ok (some .Integer)
+  else
+    let binary ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "binary")
+    if binary then ok (some .Binary)
+    else
+      let real ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "float")
+      if real then ok (some .Float)
+      else
+        let string ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "string")
+        if string then ok (some .String)
+        else
+          let utf8 ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "utf8")
+          if utf8 then ok (some .Utf8)
+          else
+            let utf16 ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "utf16")
+            if utf16 then ok (some .Utf16)
+            else
+              let utf32 ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "utf32")
+              if utf32 then ok (some .Utf32)
+              else
+                let append ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "append")
+                if append then ok (some .Append)
+                else
+                  let privateAppend ← Str.Insts.CoreCmpPartialEqStr.eq tagText (toStr "private_append")
+                  if privateAppend then ok (some .PrivateAppend)
+                  else ok none
+
+private def segBytes (state : FnLift) (input : LiftInput) (desc : ssa.BsSegment)
+    (off len : Usize) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  if off > input.m.strings.len then
+    let error ← FnLift.err state input (toStr "bs_create_bin string outside the string table") index
+    ok (.Err error, state, args)
+  else
+    let available ← input.m.strings.len - off
+    if len > available then
+      let error ← FnLift.err state input (toStr "bs_create_bin string outside the string table") index
+      ok (.Err error, state, args)
+    else
+      let stop ← off + len
+      let source ← alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice U8)
+        input.m.strings { start := off, «end» := stop }
+      let bytes ← alloc.slice.Slice.to_vec core.clone.CloneU8 source
+      ok (.Ok { desc with bytes }, state, args)
+
+private def segReadString (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (desc : ssa.BsSegment) (sizeSlot : Result Usize) (args : alloc.vec.Vec ssa.ValId)
+    (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let offArg ← segOffsetArg entries k 4#usize
+  segCont (segChecked (FnLift.uarg state input offArg index) state) args fun off _ => do
+    let lenSlot ← sizeSlot
+    let lenArg ← Slice.index_usize entries lenSlot
+    segCont (segChecked (FnLift.uarg state input lenArg index) state) args fun len _ =>
+      segBytes state input desc (UScalar.cast .Usize off) (UScalar.cast .Usize len) args index
+
+private def segReadValues (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (desc : ssa.BsSegment) (sizeSlot : Result Usize) (args : alloc.vec.Vec ssa.ValId)
+    (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let valueArg ← segOffsetArg entries k 4#usize
+  segCont (FnLift.read state input valueArg index) args fun value ready => do
+    let args ← alloc.vec.Vec.push args value
+    let slot ← sizeSlot
+    let sizeArg ← Slice.index_usize entries slot
+    segCont (FnLift.read ready input sizeArg index) args fun size ready => do
+      let args ← alloc.vec.Vec.push args size
+      ok (.Ok desc, ready, args)
+
+private def segReadKind (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (kind : ssa.BsKind) (unit : U64) (flags : U32) (sizeSlot : Result Usize)
+    (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let desc : ssa.BsSegment := { kind, unit := UScalar.cast .U32 unit, flags, bytes := alloc.vec.Vec.new U8 }
+  let isString ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .String
+  if isString then segReadString state input entries k desc sizeSlot args index
+  else segReadValues state input entries k desc sizeSlot args index
+
+private def segDefault (kind : ssa.BsKind) : Result (Option Str) := do
+  let binary ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .Binary
+  if binary then ok (some (toStr "all")) else do
+    let utf8 ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .Utf8
+    if utf8 then ok (some (toStr "undefined")) else do
+      let utf16 ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .Utf16
+      if utf16 then ok (some (toStr "undefined")) else do
+        let utf32 ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .Utf32
+        if utf32 then ok (some (toStr "undefined")) else ok none
+
+private def segRead (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (kind : ssa.BsKind) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let unitArg ← segOffsetArg entries k 2#usize
+  segCont (segChecked (FnLift.uarg state input unitArg index) state) args fun unit _ => do
+    let flagArg ← segOffsetArg entries k 3#usize
+    segCont (segChecked (FnLift.bs_flags state input flagArg index) state) args fun flags _ => do
+      let notString ← core.cmp.PartialEq.ne.trait_default
+        BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .String
+      if notString then do
+        let notAppend ← core.cmp.PartialEq.ne.trait_default
+          BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .Append
+        if notAppend then do
+          let notPrivate ← core.cmp.PartialEq.ne.trait_default
+            BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .PrivateAppend
+          if notPrivate then do
+            let default ← segDefault kind
+            let sizeSlot ← k + 5#usize
+            let sizeArg ← Slice.index_usize entries sizeSlot
+            segCont (segChecked (FnLift.bs_default_size_flag state input sizeArg default index) state)
+              args fun sizeFlag _ =>
+                segReadKind state input entries k kind unit (flags ||| sizeFlag) (ok sizeSlot) args index
+          else segReadKind state input entries k kind unit flags (k + 5#usize) args index
+        else segReadKind state input entries k kind unit flags (k + 5#usize) args index
+      else segReadKind state input entries k kind unit flags (k + 5#usize) args index
+
+private def segLift (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId) := do
+  let tag ← Slice.index_usize entries k
+  let tagName ← FnLift.atom_name state input tag
+  let kind ← segKind tagName
+  match kind with
+  | some kind => segRead state input entries k kind args index
+  | none =>
+    let error ← FnLift.err state input (toStr "unknown bs_create_bin segment type") index
+    ok (.Err error, state, args)
+
+private theorem seg_bind_if {α β : Type} (c : Prop) [Decidable c] (t e : Result α) (f : α → Result β) :
+    (if c then t else e) >>= f = if c then t >>= f else e >>= f := by
+  split <;> rfl
+
+set_option maxHeartbeats 900000 in
+private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
+    FnLift.lift_bs_segment state input entries k args index = segLift state input entries k args index := by
+  simp only [FnLift.lift_bs_segment, segLift, segKind, segRead, segOffsetArg, segReadKind,
+    segReadString, segReadValues, segBytes, segDefault, segCont, segChecked,
+    Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair]
+  repeat' first
+    | rfl
+    | (apply congrArg; funext _)
+    | (apply ite_congr rfl <;> intro _)
+    | split
+
+private theorem seg_cont_steps {avoid rows : Nat} {α : Type} {s : FnLift}
+    {first : Result (core.result.Result α CompileError × FnLift)} {args : alloc.vec.Vec ssa.ValId}
+    {next : α → FnLift → Result (core.result.Result ssa.BsSegment CompileError × FnLift × alloc.vec.Vec ssa.ValId)}
+    (hfirst : Post first (fun out => Steps direct made avoid rows s out.2))
+    (hnext : ∀ v st, Steps direct made avoid rows s st →
+      Post (next v st) (fun out => Steps direct made avoid rows s out.2.1)) :
+    Post (segCont first args next) (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segCont at run
+  obtain ⟨⟨r, st⟩, hst, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hst' := hfirst (r, st) hst
+  cases r with
+  | Ok v =>
+    simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    exact hnext v st hst' out run
+  | Err e =>
+    simp only [uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    obtain rfl := Result.ok_injective run
+    exact hst'
+
+private theorem seg_checked_steps {avoid rows : Nat} {α : Type} {s st : FnLift}
+    {status : Result (core.result.Result α CompileError)} (hst : Steps direct made avoid rows s st) :
+    Post (segChecked status st) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro out run
+  unfold segChecked at run
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective run
+  exact hst
+
+private theorem seg_bytes_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
+    {desc : ssa.BsSegment} {off len : Usize} {args : alloc.vec.Vec ssa.ValId} {idx : Usize}
+    (hst : Steps direct made avoid rows s st) :
+    Post (segBytes st input desc off len args idx) (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segBytes at run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run; exact hst
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run; exact hst
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run; exact hst
+
+private theorem seg_read_string_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
+    {entries : Slice beam.BeamArg} {k : Usize} {desc : ssa.BsSegment} {sizeSlot : Result Usize}
+    {args : alloc.vec.Vec ssa.ValId} {idx : Usize} (hst : Steps direct made avoid rows s st) :
+    Post (segReadString st input entries k desc sizeSlot args idx)
+      (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segReadString at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ h1 out1 run1 => ?_) out run
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  exact seg_cont_steps (seg_checked_steps h1) (fun _ _ h2 => seg_bytes_steps h2) out1 run1
+
+private theorem seg_read_values_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
+    {entries : Slice beam.BeamArg} {k : Usize} {desc : ssa.BsSegment} {sizeSlot : Result Usize}
+    {args : alloc.vec.Vec ssa.ValId} {idx : Usize} (hst : Steps direct made avoid rows s st) :
+    Post (segReadValues st input entries k desc sizeSlot args idx)
+      (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segReadValues at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine seg_cont_steps (fun out hr => hst.trans (read_steps st input _ idx hst.1 out hr))
+    (fun _ r1 h1 out1 run1 => ?_) out run
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  refine seg_cont_steps (fun out hr => h1.trans (read_steps r1 input _ idx h1.1 out hr))
+    (fun _ r2 h2 out2 run2 => ?_) out1 run1
+  obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+  obtain rfl := Result.ok_injective run2
+  exact h2
+
+private theorem seg_read_kind_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
+    {entries : Slice beam.BeamArg} {k : Usize} {kind : ssa.BsKind} {unit : U64} {flags : U32}
+    {sizeSlot : Result Usize} {args : alloc.vec.Vec ssa.ValId} {idx : Usize}
+    (hst : Steps direct made avoid rows s st) :
+    Post (segReadKind st input entries k kind unit flags sizeSlot args idx)
+      (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segReadKind at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · exact seg_read_string_steps hst out run
+  · exact seg_read_values_steps hst out run
+
+private theorem seg_read_steps {avoid rows : Nat} {s st : FnLift} {input : LiftInput}
+    {entries : Slice beam.BeamArg} {k : Usize} {kind : ssa.BsKind}
+    {args : alloc.vec.Vec ssa.ValId} {idx : Usize} (hst : Steps direct made avoid rows s st) :
+    Post (segRead st input entries k kind args idx)
+      (fun out => Steps direct made avoid rows s out.2.1) := by
+  rintro out run
+  unfold segRead at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine seg_cont_steps (seg_checked_steps hst) (fun _ _ h1 out1 run1 => ?_) out run
+  obtain ⟨_, _, run1⟩ := (bind_eq_ok _ _ _).mp run1
+  refine seg_cont_steps (seg_checked_steps h1) (fun _ _ h2 out2 run2 => ?_) out1 run1
+  obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+  split at run2
+  · obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+    split at run2
+    · obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+      split at run2
+      · obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+        obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+        obtain ⟨_, _, run2⟩ := (bind_eq_ok _ _ _).mp run2
+        exact seg_cont_steps (seg_checked_steps h2) (fun _ _ h3 => seg_read_kind_steps h3) out2 run2
+      · exact seg_read_kind_steps h2 out2 run2
+    · exact seg_read_kind_steps h2 out2 run2
+  · exact seg_read_kind_steps h2 out2 run2
+
 theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
     (l : Slice beam.BeamArg) (k : Usize) (args : alloc.vec.Vec ssa.ValId) (idx : Usize)
     (good : Good direct made avoid rows s) :
@@ -540,33 +825,18 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
       (fun out => Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack) := by
   have hsteps : Post (FnLift.lift_bs_segment s input l k args idx)
       (fun out => Steps direct made avoid rows s out.2.1) := by
-    have h0 : Steps direct made avoid rows s s := Steps.refl good
-    have bind_read : ∀ {s0 : FnLift} {a : beam.BeamArg} {β : Type}
-        {g : core.result.Result ssa.ValId CompileError × FnLift → Result β} {P : β → Prop},
-        Steps direct made avoid rows s s0 →
-        (∀ r s1, Steps direct made avoid rows s s1 → Post (g (r, s1)) P) →
-        Post (FnLift.read s0 input a idx >>= g) P := by
-      intro s0 a β g P hst hg b hb
-      obtain ⟨⟨r, s1⟩, hr, hgb⟩ := (bind_eq_ok _ _ _).mp hb
-      exact hg r s1 (hst.trans (read_steps s0 input a idx hst.1 (r, s1) hr)) b hgb
-    have bind_any : ∀ {α β : Type} {f : Result α} {g : α → Result β} {P : β → Prop},
-        (∀ a, Post (g a) P) → Post (f >>= g) P := by
-      intro α β f g P hg b hb
-      obtain ⟨a, _, hgb⟩ := (bind_eq_ok _ _ _).mp hb
-      exact hg a b hgb
-    have ret_ok : ∀ {s0 : FnLift} {r : core.result.Result ssa.BsSegment CompileError}
-        {args' : alloc.vec.Vec ssa.ValId},
-        Steps direct made avoid rows s s0 →
-        Post (ok (r, s0, args')) (fun out => Steps direct made avoid rows s out.2.1) := by
-      intro s0 r args' hst out hout
-      obtain rfl := Result.ok_injective hout
-      exact hst
-    unfold FnLift.lift_bs_segment
-    repeat' first
-      | (exact ret_ok (by assumption))
-      | (apply bind_read (by assumption); intro _ _ _)
-      | (apply bind_any; intro _)
-      | split
+    rw [seg_lift_eq]
+    rintro out run
+    unfold segLift at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨kind, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases kind with
+    | some kind => exact seg_read_steps (Steps.refl good) out run
+    | none =>
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact Steps.refl good
   intro out run
   exact ⟨hsteps out run, LiftStackFields.Worker.lift_bs_segment s input l k args idx out run⟩
 
