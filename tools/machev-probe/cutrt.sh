@@ -84,7 +84,7 @@ measure() { # build, program, rows
     "$target/release/sm-dump" "$d/sm.bin" > "$d/sm.json" &&
     python3 "$here/funtab-extract.py" "$d/symfile" "$d/funtab.json" || { echo "the image's tables were not read"; return 2; }
   (cd "$d" && PROBE_CERT_IMAGE=1 PROBE_OUT="$d/events.jsonl" PROBE_ERR="$d/probe.err" PROBE_SM="$d/sm.json" PROBE_LAYOUT="$out/layout.json" \
-    PROBE_GLOBALS="$d/globals.json" PROBE_STACK=4096 timeout 600 gdb -q -batch -ex "symbol-file $d/symfile" -x "$here/probe.py" --args "$d/twin.exe" > "$d/gdb.log" 2>&1) ||
+    PROBE_GLOBALS="$d/globals.json" timeout 600 gdb -q -batch -ex "symbol-file $d/symfile" -x "$here/probe.py" --args "$d/twin.exe" > "$d/gdb.log" 2>&1) ||
     { tail -5 "$d/gdb.log"; echo "gdb failed"; return 2; }
   [ ! -s "$d/probe.err" ] || { cat "$d/probe.err"; return 2; }
   python3 "$here/check.py" "$here/rows.json" "$d/events.jsonl" --stackmap "$d/sm.json" --atoms "$d/atoms.bin" --globals "$d/globals.json" --funtab "$d/funtab.json" \

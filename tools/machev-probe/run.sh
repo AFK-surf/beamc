@@ -154,7 +154,7 @@ python3 "$here/funtab-extract.py" "$out/sfrows.exe" "$out/funtab.json"
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
 # PROBE_DECODE_LIMIT: sfrows passes a 200,000-element list to erlang:nif_error/1
 # (ROW-UNPROBED-NIF-ERROR-1), whose C9 argument check needs the whole term decoded
-(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 \
+(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" \
   PROBE_LITAREAS="$out/litareas.json" PROBE_MAPS="$out/maps.jsonl" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
 # Report self-test results before probe.err / check.py so their precedence matches serial order.
 pt=0
@@ -275,7 +275,7 @@ erlc -o "$out/sfstatic" "$here/sfstatic.erl"
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfstatic:main/0 --runtime "$rt" \
   --embed "sfstatic/priv=$out/sfstatic/priv" -o "$out/sfstatic/sfstatic.exe" "$out/sfstatic/sfstatic.beam" "$prim_file"
 (cd "$out/sfstatic" && ./sfstatic.exe) | tee "$out/sfstatic/out.txt"
-(cd "$out/sfstatic" && PROBE_OUT="$out/sfstatic/events.jsonl" PROBE_ERR="$out/sfstatic/probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
+(cd "$out/sfstatic" && PROBE_OUT="$out/sfstatic/events.jsonl" PROBE_ERR="$out/sfstatic/probe.err" PROBE_LAYOUT="$out/layout.json" \
   gdb -q -batch -x "$here/probe.py" --args "$out/sfstatic/sfstatic.exe" > "$out/sfstatic/gdb.log" 2>&1)
 if [ -s "$out/sfstatic/probe.err" ]; then cat "$out/sfstatic/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfstatic/events.jsonl" --static-bins > "$out/sfstatic/check.txt" || st=$?
@@ -296,7 +296,7 @@ erlc -o "$out/sfrecv" "$here/sfrecv.erl"
 python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "$out/sfrecv/atoms.bin"
 python3 "$here/sm-extract.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/sm.bin" > /dev/null
 "$target/release/sm-dump" "$out/sfrecv/sm.bin" > "$out/sfrecv/sm.json"
-(cd "$out/sfrecv" && PROBE_OUT="$out/sfrecv/events.jsonl" PROBE_ERR="$out/sfrecv/probe.err" PROBE_SM="$out/sfrecv/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/sfrecv/globals.json" PROBE_STACK=4096 PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} \
+(cd "$out/sfrecv" && PROBE_OUT="$out/sfrecv/events.jsonl" PROBE_ERR="$out/sfrecv/probe.err" PROBE_SM="$out/sfrecv/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/sfrecv/globals.json" PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} \
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
 st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --stackmap "$out/sfrecv/sm.json" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?

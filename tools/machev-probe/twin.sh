@@ -124,7 +124,7 @@ case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkimage.py did not measur
 # U-LINK-REST: all the link took from libbeamrt.a, on the symbol file (the gate: the certified image's bytes)
 python3 "$here/linkrest.py" --map "$out/cap/twin.map" --exe "$out/cap/symfile" --runtime "$rt" --run "$out/twin.exe" -o "$out/linkrest.json" | tee "$out/linkrest.txt"
 case "${PIPESTATUS[0]}" in 0) ;; 3) exit 3;; *) die "linkrest.py did not compare";; esac
-(cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
+(cd "$out/wd" && PROBE_OUT="$out/c30-events.jsonl" PROBE_ERR="$out/c30-probe.err" PROBE_LAYOUT="$out/layout.json" \
   PROBE_LITAREAS="$out/areas.json" PROBE_CERT_IMAGE=1 gdb -q -batch -ex "symbol-file $out/cap/symfile" -x "$here/probe.py" --args "$out/twin.exe" > "$out/c30-gdb.log" 2>&1)
 grep -q c30entry "$out/c30-events.jsonl" 2>/dev/null || { cat "$out/c30-probe.err" 2>/dev/null; die "C30: the probe recorded no beamrt_call_xentry"; }
 python3 "$here/globals.py" "$out/cap/symfile" "$out/c30-globals.json" "$out/c30-atoms.bin" || die "the image's atom table was not read"

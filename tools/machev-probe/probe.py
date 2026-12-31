@@ -79,7 +79,10 @@ def xextra_state(ctx):
     return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
-STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
+# Single default for the stack snapshot (bytes above RSP). 4096 truncated deep sfrows
+# frame chains (~82 B/frame; check.py csr_roots walks up to 64 frames -> ~5.2 KiB);
+# 8192 gives ~100 frames of headroom while adding ~+21% (+501 MB) on sfrows events.jsonl.
+STACK_BYTES = int(os.environ.get("PROBE_STACK", "8192"))
 MASK = (1 << 64) - 1
 inf = None
 pending = {}
