@@ -193,11 +193,11 @@ for name, events, want in LATES:
         print("FAIL cutlate, %s: %d %r" % (name, rc, err.getvalue())); bad += 1
 suspends = {m for m, s in check.admitted_builtins().items() if s}
 single = {m for ms in cutrt.SWITCHED.values() for m in ms}
-if single & cutrt.CONCURRENT:
-    print("FAIL: a concurrent-only switch also listed as certified"); bad += 1
-listed = single | cutrt.CONCURRENT
-# In the concurrent program, omitting any one of these calls must fail C11.
-for missing in cutrt.CONCURRENT:
+if single & cutrt.SFROWS_ONLY:
+    print("FAIL: a switch only of sfrows also listed as certified"); bad += 1
+listed = single | cutrt.SFROWS_ONLY
+# In sfrows, omitting any one of these calls must fail C11.
+for missing in cutrt.SFROWS_ONLY:
     seen = {m: [1, 1] for m in listed if m != missing}
     if check.yielding_missing(check.admitted_builtins(), seen, 1) != [missing + " never switched out in a call"]:
         print("FAIL: sfrows does not require a switch in " + missing); bad += 1

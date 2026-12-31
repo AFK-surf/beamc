@@ -151,14 +151,14 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
     return out + ["%s: C18 %s %d" % (c, k, v) for k, v in zip(("undecided", "truncated", "chain-incomplete"), left) if v] + saved_undecided(check, c)
 
 
-# Only sfrows (run.sh, C11) exercises these nine switches. They have
-# not been observed in a certified program. Their only yield is on Busy.
-# A publisher holds every store write lock when setting Busy. Even after
-# dropping those locks its process cannot start another call until the
-# batch completes and the table is Live again (or the process exits).
-# The certified programs cannot spawn a second process to meet it.
-CONCURRENT = {"ets:member/2", "ets:lookup/2", "ets:lookup_element/3", "ets:first/1", "ets:next/2",
-              "ets:delete/2", "ets:delete_object/2", "ets:take/2", "ets:info/2"}
+# Only sfrows (run.sh, C11) exercises these switches: no certified program can come to one.
+# - The nine of ETS yield on Busy alone. A publisher holds every store write lock when setting Busy. Even
+#   after dropping those locks its process cannot start another call until the batch completes and the table
+#   is Live again (or the process exits). The certified programs cannot spawn a second process to meet it.
+# - get/1 yields in the comparison with a large key that the dictionary has. put/2 is not ADMITTED, so the
+#   dictionary of a certified program is empty.
+SFROWS_ONLY = {"ets:member/2", "ets:lookup/2", "ets:lookup_element/3", "ets:first/1", "ets:next/2",
+               "ets:delete/2", "ets:delete_object/2", "ets:take/2", "ets:info/2", "erlang:get/1"}
 
 # Certified programs and the calls in which each must see a switch.
 # test_cutrt.py checks both groups against every pausing ADMITTED row.

@@ -637,7 +637,8 @@ batch_loop(T, Op) ->
 batch_take(T, K) -> ets:take(T, K).
 batch_info(T, I) -> ets:info(T, I).
 
-%% the twentieth batch: integer_to_binary/1,2, decode_unsigned/1,2, bin_is_7bit/1 and system_time/1 give up the processor part-way
+%% the twentieth batch: integer_to_binary/1,2, decode_unsigned/1,2, bin_is_7bit/1 and system_time/1 give up the processor part-way;
+%% get/1, too, with a large key that the dictionary has
 bif_direct_rows25() ->
     IB1 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000))) end),
     IB2 = few_reductions(fun() -> byte_size(integer_to_binary_tail(id(1 bsl 20000), 7)) end),
@@ -656,6 +657,8 @@ bif_direct_rows25() ->
     ST1 = few_reductions(fun() -> is_integer(system_time_tail(1 bsl id(400000))) end),
     OST = is_integer(os:system_time()),
     TS0 = is_tuple(erlang:timestamp()),
+    put(1 bsl id(1000000), sf_bd_large), Large = 1 bsl id(1000000),
+    sf_bd_large = few_reductions(fun() -> get_tail(Large) end), erase(Large),
     {bif_direct_rows25, IB1, IB2, AB2, EU1, EU2, DU1, DU2, RBS, B7, BA2, BEA, LEA, ST0, ST1, OST, TS0}.
 
 rem_tail(A, B) -> A rem B.
