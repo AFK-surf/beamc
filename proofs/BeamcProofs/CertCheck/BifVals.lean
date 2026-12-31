@@ -3489,7 +3489,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨e, he, hes⟩ := paired_results_entry hpr hpz fun a sn r hr => by
               unfold certcheck_mach.path_check.pair_results at hr
               obtain ⟨o, ho, hr⟩ := (bind_eq_ok _ _ _).mp hr
-              obtain ⟨b'', k'', l, hb'', hk'', rfl⟩ := row o ho
+              obtain ⟨b'', k'', l, rfl, hb'', hk''⟩ := row o ho
               dsimp only at hr
               obtain ⟨sb1, hsb1, hr⟩ := (bind_eq_ok _ _ _).mp hr
               obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb1
