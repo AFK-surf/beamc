@@ -320,7 +320,7 @@ theorem step_of_trace {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ss
     {lits : certcheck_word.Lits} {tr : List (Nat × Nat)} (hT : TgtAt X pi ci ar0 w0 i y psT lits)
     (ht : PathTrace X pi ci tr) (hr : y.2.2.2.2 = true) :
     (∃ ch, tr[i]? = some (y.2.2.1.step.val, ch)) ∨ y.2.2.1.step.val = opt_verify.seg.NONE.val := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, al, -, -, -, -, -, -, w⟩ := hT
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, sp, ar4s, st2s, ps0, al, -, -, -, -, -, -, -, -, w⟩ := hT
   obtain ⟨hpc', hs', r⟩ := ht
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by

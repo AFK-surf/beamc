@@ -866,11 +866,13 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
     (cov : Cov L y.1 y.2.1) : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
       ∀ x ∈ alv.val, x.val < y.1.nodes.val.length ∧ L x.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
-  rw [hmf] at fa vu cov ⊢
+  obtain ⟨p4s, o4s, ⟨ts, tg, sz, hst2s⟩, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
+  have g4s : Grows ar4 ar4s := ⟨p4s, o4s⟩
   dsimp only at fa vu cov ⊢
   intro alv ha x hx
   obtain ⟨wf, -, no, sm, -⟩ := fa
@@ -888,7 +890,7 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
   have hxa : x ∈ alive0.val := by
     have e := alive_at_val ha
     have hc : al.val = [(0#u32, alive0)] := by rw [BeamcProofs.CertCheck.WalkRecord.push_val hpush]; simp
-    simp only [startP, hc, lastAl, List.foldl_cons, List.foldl_nil] at e
+    simp only [hps0, startP, hc, lastAl, List.foldl_cons, List.foldl_nil] at e
     split at e
     · rw [e] at hx; exact hx
     · rw [e] at hx; simp [alloc.vec.Vec.new] at hx
@@ -911,28 +913,32 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl⟩ := e
       exact ⟨grows_rfl _, fun _ _ h => h, rfl⟩
-  have g2 : Grows a2 ar4 :=
-    grows_trans gh.1 (grows_trans (startFacts_grows' hfacts) (paired_results_grow hpr))
-  have g1 : Grows arA ar4 := grows_trans gl g2
-  have nov : ∀ {b : XAr}, Grows b ar4 → b.overflow ≠ true := fun g o => by
+  have g2 : Grows a2 ar4s :=
+    grows_trans gh.1 (grows_trans (startFacts_grows' hfacts) (grows_trans (paired_results_grow hpr) g4s))
+  have g1 : Grows arA ar4s := grows_trans gl g2
+  have nov : ∀ {b : XAr}, Grows b ar4s → b.overflow ≠ true := fun g o => by
     have := g.2 o; rw [no] at this; cases this
   -- the leaf is some location's node, and the location holds a node of the same value
   obtain ⟨-, named⟩ := startAlive_named hal0
   obtain ⟨j, v, hlv, hn⟩ := (named x hxa).resolve_left (nov g1)
   obtain ⟨w, hnw, hjl, hh⟩ := (held j v hlv.1 hlv).resolve_left (nov g2)
   have hxw : x.val = w.val := vu _ _ v (prefix_getElem? g1.1 hn) (prefix_getElem? g2.1 hnw)
-  have hsn : BeamcProofs.CertCheck.Live.StateNode { st with tags := stM.tags, sizes := stM.sizes } w.val := by
+  have hsn : BeamcProofs.CertCheck.Live.StateNode st2s w.val := by
     refine HeldBy.stateNode (l := (X.cert.contracts.val[ci.val].mach_locs.val[j]).1) ?_
     subst est
+    rw [hst2s]
     rcases hh with ⟨r, hr, hh⟩ | ⟨e, he, hh⟩
-    · exact .inl ⟨r, hr, gh.2.1 _ _ hh⟩
-    · exact .inr ⟨e, by show e ∈ st2.mem.val; rw [gh.2.2]; exact he, hh⟩
+    · exact .inl ⟨r, hr, by
+        unfold RegHolds at *
+        have := gh.2.1 _ _ hh
+        dsimp only; rw [hmf]; exact this⟩
+    · exact .inr ⟨e, by show e ∈ stM.mem.val; rw [hmf, gh.2.2]; exact he, hh⟩
   have h4 := prefix_getElem? g2.1 hnw
-  have hv : ((BeamcProofs.RouteB.Checker.MachInv.wArena ar4)[w.val]?.any isValueNode) = true := by
+  have hv : ((BeamcProofs.RouteB.Checker.MachInv.wArena ar4s)[w.val]?.any isValueNode) = true := by
     rw [BeamcProofs.CertCheck.SegStep.wArena_plain h4 (by simp [BeamcProofs.RouteB.Checker.MachInv.decodeLeaf])]
     rfl
   rw [hxw]
-  exact ⟨(List.getElem?_eq_some_iff.mp h4).1, cov w.val (.inl hsn) ar4 (grows_rfl _) no sm wf w.val .refl hv⟩
+  exact ⟨(List.getElem?_eq_some_iff.mp h4).1, cov w.val (.inl hsn) ar4s (grows_rfl _) no sm wf w.val .refl hv⟩
 
 /-- **The start's alive value nodes are live** in every live set that covers the start state. -/
 theorem aliveVal_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64}

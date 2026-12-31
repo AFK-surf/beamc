@@ -67,7 +67,7 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (e : opt_verify.seg.SegEnd) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st stM env rd lits ar4 br bf tr al n curE stp psE,
+  ∃ w1 ar3 st stM env rd lits ar4 br bf tr sp ar4s st2s ps0 al n curE stp psE,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
@@ -75,10 +75,12 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
+    certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
+    certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      (ar4, stM, { step := 0#u32, choice := 0#u32 },
+      (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples) n
+      ps0 n
       (arE, stE, curE, .End stp e, false) psE
 
 /-- **The segment end the target walk of path `pi` stops at.** -/
@@ -213,6 +215,8 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync'.symm
   pb h as tr' with htr'
   pb h as stM' with hsm'
+  pb h as sp' with hsp'
+  pb h as ⟨ar4s', st2s', ps0'⟩ with hasp'
   pb h as ⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩ with hloop'
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop'
   simp only at hpc1
@@ -240,11 +244,11 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   have halive : AliveRun X.f X.cert X.abi ci.val ar0 al' := ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩
   obtain ⟨n, stp, e, rfl, hw⟩ := path_loop1_walk hloop'
   have hte : TgtEndAt X pi ci ar0 w0 e ar5' st3' :=
-    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', al', n, cur', stp, ps',
-      hstart, halive, hpr', htr', hsm', hv12, hw⟩
+    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s', st2s', ps0', al', n, cur', stp, ps',
+      hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', hw⟩
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3, e,
-    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', ar5', st3', ps', cur', some e,
-      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart, halive, hpr', htr', hsm', hv12, hloop', hv16, hh1,
+    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s', st2s', ps0', ar5', st3', ps', cur', some e,
+      v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart, halive, hpr', htr', hsm', hv12, hsp', hasp', hloop', hv16, hh1,
       hst0, hh2, hh3, rfl, rfl⟩, hsrc,
     ⟨ar5', st3', hte⟩, ?_⟩
   have key : ∀ {c1 : Std.U8} {k1 : Result (Std.U8 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)},
@@ -319,7 +323,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                   v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch
                   ps1.bifs ps1.mem ps1.heap ps1.heap0 ps1.room ps1.bar_res ps1.decided ps1.term_res ps1.gc_epochs
-                  ps1.stack_lo ps1.stack_hi ps1.alive ps1.moved ps1.past ps1.seed ps1.lit_tuples ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
+                  ps1.stack_lo ps1.stack_hi ps1.alive ps1.moved ps1.past ps1.seed ps1.lit_tuples ps1.src_projs ps1.src_proj_words ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
             EdgeCheck X pi ci ar0 w0 (.Edge block args) ar8 ps1 t a' := by
           intro k1 h3 hk
           rw [hk] at h3
@@ -408,9 +412,9 @@ theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
     e' = e ∧ ar = arE ∧ st = stE := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
-  obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', tr', al', n, curE, stpE, psE, hsr',
-    hal', hpr', htr', hsm', hbf', hw'⟩ := h
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', n, curE, stpE, psE, hsr',
+    hal', hpr', htr', hsm', hbf', hsp', hasp', hw'⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -419,6 +423,11 @@ theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw') end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
   · simp only [Prod.mk.injEq, certcheck_mach.Ev.End.injEq] at h

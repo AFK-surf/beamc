@@ -651,6 +651,12 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have nf : ∀ vn npin, ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
       (P.pw g k0 pi ar0 w0) y psT vn npin → BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn :=
     fun _ _ vo => vo.2.2.2.2
+  have tl_of : ∀ vn npin, ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
+      (P.pw g k0 pi ar0 w0) y psT vn npin → ∀ (t u : U32), y.1.nodes.val[t.val]? = some (.Val u) →
+      (P.X g).f.val_types.val[u.val]? = some .Term → ∀ ty x, vn t.val = some (ty, x) → ty = .Term :=
+    fun _ _ vo _ _ hu hty _ _ hvn =>
+      BeamcProofs.CertCheck.BranchFactsOf.termLeaf_lane R0 CutStepGlue.gcGrows hr.2.1 hT
+        (BeamcProofs.RouteB.Checker.Walk.iter_running hi) vo.1 vo.2.2.2.1 hu hty hvn
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hname : y.2.1.heap_reg.val = Arch.x86.heapReg := by
     rw [(BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT (.inl hy)
@@ -658,9 +664,123 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
       (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep) :=
     prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk)
-  refine gcTgt_of S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
+  have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))
+  have low : (R.T.st k.1).stackLo.toNat ≤ ((R.T.st k.1).m.regs Arch.x86.spReg).toNat := by
+    have hfl := h0.probe.floor
+    have hen0 := h0.probe.entry
+    unfold entrySlot at hen0
+    rw [hfk, eF] at hen0
+    have hfit0 := cs.probe.fits g
+    split at hen0 <;> omega
+  have stub_callRt : sb.sp ≠ opt_verify.seg.NONE →
+      sb.collects = true ∧ ∃ (pos : Nat), ∃ sym, (P.W g).mf.ops.val[pos]? = some (beamc_core.mach.MachOp.CallRt sym sb.sp) := by
+    intro hspn
+    obtain ⟨⟨_, _, _, fr, -, -, i0, sc, -, hrun, -, -, -, hsp, hcol, -⟩, -⟩ :=
+      BeamcProofs.CertCheck.SegprodGcStub.stub_at_full B.stub
+    have hinv : ∀ s, Relation.ReflTransGen (BeamcProofs.CertCheck.SegprodGcStub.ScanStep cl.pB (P.W g).mf fr)
+        (BeamcProofs.CertCheck.SegprodGcStub.scan0 i0) s →
+        (s.called = false → s.sp = opt_verify.seg.NONE ∧ s.collects = false) ∧
+        (s.sp = opt_verify.seg.NONE ∨ (s.collects = true ∧ ∃ (pos : Nat), ∃ sym, (P.W g).mf.ops.val[pos]? = some (beamc_core.mach.MachOp.CallRt sym s.sp))) := by
+      intro s hs
+      induction hs with
+      | refl => exact ⟨fun _ => ⟨rfl, rfl⟩, .inl rfl⟩
+      | tail _ hstep ih =>
+        obtain ⟨_, op, hop, sop⟩ := hstep
+        cases op with
+        | Label _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨-, sk, -, -⟩ := sop
+          refine ⟨fun hc => by rw [sk.called] at hc; exact (ih.1 hc).elim fun h1 h2 => ⟨sk.sp.trans h1, sk.collects.trans h2⟩, ?_⟩
+          rcases ih.2 with h1 | ⟨h1, h2⟩
+          · exact .inl (sk.sp.trans h1)
+          · exact .inr ⟨sk.collects.trans h1, by rwa [sk.sp]⟩
+        | MovRR _ _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨hnc, -, sk, -, -⟩ := sop
+          exact ⟨fun _ => ⟨sk.sp.trans (ih.1 hnc).1, sk.collects.trans (ih.1 hnc).2⟩, .inl (sk.sp.trans (ih.1 hnc).1)⟩
+        | MovRI _ _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨hnc, -, -, -, hca, -, hco, hsp', -⟩ := sop
+          exact ⟨fun _ => ⟨hsp'.trans (ih.1 hnc).1, hco.trans (ih.1 hnc).2⟩, .inl (hsp'.trans (ih.1 hnc).1)⟩
+        | Store _ _ _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨hnc, -, -, -, -, -, hca, -, hco, -, -, hsp', -⟩ := sop
+          exact ⟨fun _ => ⟨hsp'.trans (ih.1 hnc).1, hco.trans (ih.1 hnc).2⟩, .inl (hsp'.trans (ih.1 hnc).1)⟩
+        | Load _ _ _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨hct, -, -, -, hca, -, hco, -, -, hsp', -⟩ := sop
+          refine ⟨fun hc => absurd hc (by rw [hca, hct]; simp), ?_⟩
+          rcases ih.2 with h1 | ⟨h1, h2⟩
+          · exact .inl (hsp'.trans h1)
+          · exact .inr ⟨hco.trans h1, by rwa [hsp']⟩
+        | CallRt sym sp =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨-, -, hca, -, hco, hsp', -⟩ := sop
+          exact ⟨fun hc => absurd hc (by rw [hca]; simp), .inr ⟨hco, _, sym, by rwa [hsp']⟩⟩
+        | GrowStack _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨-, hca, hsp', -⟩ := sop
+          exact ⟨fun hc => absurd hc (by rw [hca]; simp), .inl hsp'⟩
+        | Jmp _ =>
+          simp only [BeamcProofs.CertCheck.SegprodGcStub.ScanOp] at sop
+          obtain ⟨hct, -, hca, -, hco, -, -, hsp', -⟩ := sop
+          refine ⟨fun hc => absurd hc (by rw [hca, hct]; simp), ?_⟩
+          rcases ih.2 with h1 | ⟨h1, h2⟩
+          · exact .inl (hsp'.trans h1)
+          · exact .inr ⟨hco.trans h1, by rwa [hsp']⟩
+        | _ => exact absurd sop id
+    rcases (hinv sc hrun).2 with h1 | ⟨h1, h2⟩
+    · exact absurd (hsp.symm.trans h1) hspn
+    · exact ⟨hcol.symm.trans h1, by obtain ⟨pos, sym, hop'⟩ := h2; exact ⟨pos, sym, by rwa [hsp] at hop'⟩⟩
+  have hrow : sb.sp ≠ opt_verify.seg.NONE → sb.sp.val < (P.W g).mf.safepoints.val.length :=
+    fun hspn => (B.row (stub_callRt hspn).1).2
+  have slotOk : ∀ (x0 : beamc_core.abi.StackMapRoot) (hspn : sb.sp ≠ opt_verify.seg.NONE),
+      x0 ∈ ((P.W g).mf.safepoints.val[sb.sp.val]'(hrow hspn)).roots.val → x0.loc_kind = .StackSlot → 0 ≤ x0.reg_or_slot.val →
+        ((R.T.st k.1).m.regs Arch.x86.spReg).toNat + x0.reg_or_slot.val.toNat + 8 ≤ (R.T.st k.1).stackTop.toNat := by
+    intro x0 hspn hx0 hk0 h0x
+    obtain ⟨hc', pos, sym, hop'⟩ := stub_callRt hspn
+    have mfK : BeamcProofs.Sim.F0.CertBridge.MfIn Arch.x86.csrs P.prog g (P.W g).mf := by
+      rw [← x86]; exact H.mf
+    have hrow_eq := BeamcProofs.CertCheck.SegprodGcInline.stackRoots_callRt mfK hop' hspn (B.row hc').2
+    have hmem_sr : MachEv.FLoc.slot x0.reg_or_slot.val.toNat ∈
+        ((P.W g).mf.safepoints.val[sb.sp.val]'(B.row hc').2).roots.val.filterMap
+          (BeamcProofs.Sim.F0.CertBridge.rootAbs Arch.x86.csrs) := by
+      rw [List.mem_filterMap]
+      exact ⟨x0, hx0, by simp [BeamcProofs.Sim.F0.CertBridge.rootAbs, BeamcProofs.Sim.F0.CertBridge.rootRaw, ite_eq_left h0x, hk0]⟩
+    have hle := S.call.fc.slots g (pos + 1) _ hrow_eq _ hmem_sr _ rfl
+    have hm := here m A.ge (Nat.le_of_lt A.lt)
+    have hfm : (R.T.st m).func = g := by rw [A.moved]; exact A.func
+    have ht := hm.frames.chain.top
+    unfold entrySlot at ht
+    rw [hfm, frame] at ht
+    rw [frame] at hle
+    by_cases hdep : dep g (R.T.st m).m.pc = true
+    · rw [if_pos hdep] at ht; rw [A.moved] at ht
+      change ((R.T.st k.1).m.regs Arch.x86.spReg).toNat + (P.W g).mf.frame_size.val + 8 ≤ (R.T.st k.1).stackTop.toNat at ht
+      omega
+    · by_cases hfz : (P.W g).mf.frame_size = 0#u32
+      · rw [hfz] at hle; change _ ≤ 0 at hle; omega
+      · exfalso
+        have hsp_ne : cl.sp ≠ 0#i64 := by
+          unfold BeamcProofs.CertCheck.SegprodGcInline.Framed at framed
+          rw [ite_eq_right (by rw [B.sp_eq]; exact hspn)] at framed
+          exact framed.resolve_right hfz
+        have hent : (R.T.st m).entered = true := by
+          have ei := (sp_jcc Q ho).2.2.1
+          unfold BeamcProofs.RouteB.E2.EnterInv at ei
+          rcases ei with h0 | ⟨_, he⟩
+          · exact absurd (IScalar.eq_of_val_eq (by simpa using h0)) hsp_ne
+          · rw [A.moved]; exact he
+        rcases hm.up hent with hd | hae
+        · rw [hfm] at hd; exact hdep hd
+        · obtain ⟨op', hop', hkind⟩ := BeamcProofs.RouteB.Checker.StoreRun.afterExit_op hae
+          obtain ⟨_, _, hopM, _⟩ := A.stub
+          dsimp [opOf] at hopM
+          rw [hopM] at hop'; cases hop'
+          rcases hkind with h1 | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> cases h1
+  refine gcTgt_of S r x86 hg G hop hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
-  · exact site_id Q ho B framed moved eC nf prem
+  · exact site_id Q ho B framed moved eC nf tl_of low hrow slotOk prem
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   rw [x86] at htbl
   have T := taken_run S r x86 hg G H frame real cs hs sT ho B A hin fk' here nl lt hpl at' htbl
@@ -672,13 +792,13 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
         have h := fun j => MachEv.abiTable_noBuffer_except (W := World) (P.X g).arch thunkOf unpack exportOf .grow
           (movePc (R.T.st k.1) q).m j nofun nofun nofun
         exact MachEv.AbiRow.not_touchesBuf (fun j => (h j).1) (by rw [(h 0).2]; exact Nat.zero_le _)) eC
-      (fun _ _ => rfl) (fun _ hi => by rw [F.mabi, real]; exact ⟨hi, rfl⟩) hctxAddr nf prem
+      (fun _ _ => rfl) (fun _ hi => by rw [F.mabi, real]; exact ⟨hi, rfl⟩) hctxAddr nf tl_of prem
   · have fc := S.call.fc
     rw [x86] at fc
     have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))
     refine site_collect Q ho B framed hc T (by rw [eP, eF, ← x86]; exact H.mf) H.fits (fun fr hfr => ?_)
       (by rw [eP]; exact fc) (by rw [eP]; exact chain_stub S cs hg T hfk B.stub (B.row hc).1 (fun j hj =>
-        here (m + 1 + j) (by have := A.ge; omega) (by omega))) ?_ eC nf prem
+        here (m + 1 + j) (by have := A.ge; omega) (by omega))) ?_ eC nf tl_of prem
     · rw [StubStays.frameIs_val hfr]
       unfold StubStays.frameOf
       rw [((F.table.inv ci hs).ok _ _ sT.call).pb.2.frame]

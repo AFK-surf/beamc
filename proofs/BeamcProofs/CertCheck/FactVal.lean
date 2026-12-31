@@ -148,7 +148,8 @@ represents where the branch's literal is true and the epoch's memory holds its v
 theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bool}
     (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st')) :
     FactsKept st st' ∨ ∃ w, (∃ e ∈ st'.tags.val, e.1 = w) ∧
-      (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ e.1 = w) ∧ (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ e.1 = w) ∧
+      (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ e.1 = w) ∧
+      (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ (e.1 = w ∧ 1#i64 ≤ e.2)) ∧
       ∀ E ρ m x, PathVal (wArena ar) E ρ → LitTrue ρ c.val taken → E.memAt st.epoch.val = some m →
         (∀ a y, E.view.stable a = some y → BeamcProofs.Sim.Memory.words m a = some y) →
         BeamcProofs.Sim.FullRepr E.view (ρ w.val) x → ObjFacts st w x → ObjFacts st' w x := by
@@ -213,7 +214,8 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
         have pushed : ∀ v tm, alloc.vec.Vec.push st.tags (w, k) = ok v →
             (ok (ar, { st with tags := v, terms := tm }) : Result (Arena × MState)) = ok (ar', st') →
             FactsKept st st' ∨ ∃ w, (∃ e ∈ st'.tags.val, e.1 = w) ∧
-              (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ e.1 = w) ∧ (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ e.1 = w) ∧
+              (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ e.1 = w) ∧
+      (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ (e.1 = w ∧ 1#i64 ≤ e.2)) ∧
               ∀ E ρ m x, PathVal (wArena ar) E ρ → LitTrue ρ c.val taken → E.memAt st.epoch.val = some m →
                 (∀ a y, E.view.stable a = some y → BeamcProofs.Sim.Memory.words m a = some y) →
                 BeamcProofs.Sim.FullRepr E.view (ρ w.val) x → ObjFacts st w x → ObjFacts st' w x := by
@@ -292,7 +294,14 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
             rw [HeapZoneOf.tag_boxed, HeapZoneOf.max_val] at this
             exact absurd this (by decide)
           · exact ⟨f, by simpa [BeamcProofs.Ssa.deref_val] using hf, h1, h2⟩
-        refine .inr ⟨w, ⟨f, hf, hfw⟩, fun e he => .inl he, fun e he => (pmem e he).imp id fun h => by rw [h], ?_⟩
+        refine .inr ⟨w, ⟨f, hf, hfw⟩, fun e he => .inl he,
+          fun e he => (pmem e he).imp id fun h => by
+            rw [h]; refine ⟨rfl, ?_⟩
+            have hi3' : UScalar.hcast .I64 i2 = i3 := Result.ok_injective hi3
+            subst hi3'
+            have hz := size_val hi2 hi4
+            show (1 : Int) ≤ i4.val
+            rw [hz]; omega, ?_⟩
         intro E ρ m x pv lt hm vw r hfx
         refine ⟨hfx.1, fun s hs ht => ?_⟩
         rcases pmem s hs with hs | hs
@@ -356,7 +365,7 @@ theorem branchFacts_obj {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
     exact sem E ρ m x pv lt hm vw (r hw) hf
   · refine ⟨fun f hm' h1 => ?_, fun f hm' h1 => ?_⟩
     · exact hf.1 f ((ht f hm').resolve_right fun h2 => e (h1.symm.trans h2)) h1
-    · exact hf.2 f ((hz f hm').resolve_right fun h2 => e (h1.symm.trans h2)) h1
+    · exact hf.2 f ((hz f hm').resolve_right fun h2 => e (h1.symm.trans h2.1)) h1
 
 /-- **A branch keeps `NodeFacts`**, at the environment the walk has there: its literal is true (`lt`), the epoch's memory
 holds the view (`vw`), and the value nodes the new state's tag facts name are live (`live`, from `Cov`). -/
@@ -377,12 +386,17 @@ theorem nodeFacts_branch {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
     rcases htg e he with h1 | h1
     · exact nf.tagsIn e h1
     · exact lt_of_le_of_lt (TagsWalk.reaches_le wf h1) hc
-  refine ⟨tin, fun e he => ?_, fun t v hv hvn => ?_⟩
+  refine ⟨tin, fun e he => ?_, fun e he => ?_, fun t v hv hvn => ?_⟩
   · rcases branchFacts_new h with k | ⟨w, ⟨f, hf, hfw⟩, -, hz, -⟩
     · exact nf.sizesIn e (k.2 e he)
-    · rcases hz e he with h1 | h1
+    · rcases hz e he with h1 | ⟨h1, -⟩
       · exact nf.sizesIn e h1
       · rw [h1, ← hfw]; exact tin f hf
+  · rcases branchFacts_new h with k | ⟨w, -, -, hz, -⟩
+    · exact nf.sizesPos e (k.2 e he)
+    · rcases hz e he with h1 | ⟨-, hp⟩
+      · exact nf.sizesPos e h1
+      · exact hp
   · refine branchFacts_obj h pv lt hm vw ?_ (nf.val t v hv hvn)
     rintro ⟨e, he, rfl⟩
     obtain ⟨t', v', h1, h2⟩ := pv.value e.1.val (live e he hv) hv

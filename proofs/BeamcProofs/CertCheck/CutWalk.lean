@@ -254,6 +254,7 @@ theorem iter_cursor {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
       split at h
       · peel_bind h as carry
         peel_bind h as st2
+        peel_bind h as st3
         ok_inj h
         obtain ⟨-, -, rfl, rfl, rfl⟩ := h
         obtain ⟨tr', rfl, r⟩ := inv_plain run hs (by rw [hk]; trivial)

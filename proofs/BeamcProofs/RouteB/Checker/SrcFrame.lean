@@ -144,10 +144,12 @@ theorem gt_call_bif_apply_row_loop {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFuncti
     {v13 : alloc.vec.Vec certcheck_mach.Past}
     {v14 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {v15 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64))}
+    {v16 : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    {v17 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {bargs : Slice BeamcCore.Opt.ssa.ValId} {work : Std.U64} {epoch : Std.U32}
     {ok1 : Bool} {i8 : Std.Usize} :
     GT ar (certcheck_mach.path_check.call_bif_apply_row_loop
-      ar f v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 slo shi v11 v12 v13 v14 v15
+      ar f v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 slo shi v11 v12 v13 v14 v15 v16 v17
       bargs work epoch ok1 i8) (fun x => x.1) := by
   have j0 := @gt_arg_ok
   unfold certcheck_mach.path_check.call_bif_apply_row_loop

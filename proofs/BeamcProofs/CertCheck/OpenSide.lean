@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BarrierInArena
 import BeamcProofs.CertCheck.CtxSlotsSub
+import BeamcProofs.CertCheck.InArenaWalk
 import BeamcProofs.CertCheck.NoNewValue
 
 /-!
@@ -194,9 +195,11 @@ theorem openPrem_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr : N
       (fun x hx => by
         obtain ⟨e, he, -, v, hv, rfl⟩ := hx
         exact rv e he v hv)
-    exact (pend_gc_step R hi hte hstp hk fa coh.1 hom pf hcs fun x hx => by
-      obtain ⟨e, he, -, v, hv, rfl⟩ := hx
-      exact rv e he v hv).2
+    exact (pend_gc_step R hi hte hstp hk fa coh.1 hom pf hcs
+      (fun x hx => by
+        obtain ⟨e, he, -, v, hv, rfl⟩ := hx
+        exact rv e he v hv)
+      (BeamcProofs.CertCheck.MovedRec.tgtAt_upTo R ht hr).1).2
   · exact pend_bifcmp_step R gcG hi hte hstp hk coh.1 (swf stp _ _ _ hstp hk) pf
 
 /-- **What the machine and the source's walk owe one path at a paired barrier** (`CallPrem` less what the target's walk
@@ -239,8 +242,13 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
     CallPrem X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur step
       ar2 st2 cur2 := by
   obtain ⟨_, _, _, coh, -, -, -, ⟨pf, al⟩, -⟩ := hb
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have g := BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG)
+    (((BeamcProofs.CertCheck.CutWalk.WalkRun.refl (ps0 := psT)).iter hi).event hte) (.inl rfl)
+  have hpwIn := (BeamcProofs.CertCheck.InArenaWalk.kept_pwIn_tgtAt R gcG ht (.inl hr)
+    (BeamcProofs.CertCheck.Walk.facts_back' g fa2)).2
   obtain ⟨sia, pf2, al2⟩ := BeamcProofs.CertCheck.BarrierInArena.open_barrier' R gcG ht hi hte fa2.2.2.1
-    ⟨coh.1, coh.2.1, coh.2.2.1⟩ pf al
+    ⟨coh.1, coh.2.1, coh.2.2.1⟩ pf al hpwIn
   obtain ⟨n1, n2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte
   exact
     { op := ⟨pf2, al2, P.ctxAddr, P.pc⟩

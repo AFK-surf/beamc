@@ -1676,9 +1676,10 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             simp [certcheck_mach.sp_args, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
         have hstp : (P.X g).segs.val[ci'.val].steps.val[step.val]? = some a := by rw [estp]; exact ha'
         have hT1 : TgtAt (P.X g) pi ci' ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-          obtain ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := ht'
-          exact ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
-            .event (.iter w hi') hte'⟩
+          obtain ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
+            h1, h2, h3, h4, h5, h6, h7, h8, w⟩ := ht'
+          exact ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, sp0, ar4s, st2s, ps0, al,
+            h1, h2, h3, h4, h5, h6, h7, h8, .event (.iter w hi') hte'⟩
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
           exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
@@ -1824,18 +1825,17 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 (tgt_event_grow (barGrows CutStepGlue.gcGrows) hte').1
                 (BeamcProofs.RouteB.Checker.EmptyWire.leaves_at hA ct hlT hT1 rfl)
               have sin : BeamcProofs.CertCheck.RegsIn.SIn (BeamcProofs.CertCheck.BarNcKeepRun.InRoles (P.X g).abi) st := by
-                obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br', bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id ht'
+                obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br', bf, trs, sp0, ar4s, st2s, ps0, _,
+                  hsr, _, _, _, hsm, _, _, hasp, w⟩ := id ht'
                 exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 (w.iter hi') (.inr fun _ h => by cases h)
                   (B.writes ci' hsg) hL (by
-                    have hfr := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+                    have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+                    obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := apply_src_projs_fields hasp
+                    have hr : st2s.regs = st0.regs := by rw [hst2s]; exact congrArg (·.regs) hfM
+                    have hh : st2s.heap_reg = st0.heap_reg := by rw [hst2s]; exact congrArg (·.heap_reg) hfM
                     have hs0 := B.start hsr
-                    refine ⟨?_, ?_⟩
-                    · intro r' y' hr'
-                      exact hs0.1 r' y' (by
-                        unfold BeamcProofs.RouteB.Checker.MachInv.RegHolds at hr' ⊢
-                        rwa [show st0.regs = stM.regs from (congrArg (·.regs) hfr).symm])
-                    · rw [show stM.heap_reg = st0.heap_reg from congrArg (·.heap_reg) hfr]
-                      exact hs0.2)
+                    refine ⟨fun r' y' ⟨e, he, h1, h2⟩ => hs0.1 r' y' ⟨e, by rw [← hr]; exact he, h1, h2⟩,
+                      by rw [hh]; exact hs0.2⟩)
               refine BeamcProofs.CertCheck.BarNcKeep.keepW_callClobbers (p := cl.pB) hri
                 (by rw [(I'.lp _ _ hc').2.ri]; exact B.regs) hroles (BeamcProofs.Ssa.deref_val _)
                 (fun r' y' h => sin.1 r' y' h) hcc (fun w hw => ⟨w, hw, rfl⟩) ?_ r.val x hrx
@@ -1989,7 +1989,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
               F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnoctx) hresR
               (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
               wordsR
-          obtain ⟨fz, hcoh', hfz⟩ := coh_barrier_nc CutStepGlue.gcGrows hA ct hlT ht' hpc hsg hi' hte' fa2' uq2 sia2 hstp hkA hnc hspA
+          obtain ⟨fz, mv, hcoh', hfz, hmv⟩ := coh_barrier_nc CutStepGlue.gcGrows hA ct hlT ht' hpc hsg hi' hte' fa2' uq2 sia2 hstp hkA hnc hspA
             (G.chk ci' hsg) (by rw [eP]; exact M'.omem)
             (by rw [eA, eP]; intro x w h; exact BeamcProofs.CertCheck.CutFrame.heapView_literal M'.sep M'.osep h)
             memOpen (by
@@ -2017,7 +2017,32 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                   unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_MUL; decide
                 simp [h1, h2, h3, h4] at hnc')
             coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
-          exact ⟨Zn', fz, .inr ⟨hcoh', hfz, fun m m' hm hm' => by
+          have hfk : BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
+            obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte'
+            obtain ⟨st1', hfin, cs', hcs'⟩ := bp.2.2.2.1
+            obtain ⟨stp', ws, c0, arA, stA, stN, v0, st3, hs, hg, hst2, -, wi, ⟨v1, -, hst2_eq⟩, -⟩ :=
+              BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec hfin
+                (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 hg coh.1.1)
+            obtain rfl : a = stp' := Option.some.inj (hstp.symm.trans hs)
+            obtain ⟨-, -, estA⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc hg
+              fun op1 imm1 args1 roots1 k1 => by rw [hkA] at k1; cases k1; exact hnc
+            obtain ⟨Tnk, hTnk⟩ := hst2
+            obtain ⟨ie, ve, -, -, estN⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hTnk.2
+            obtain ⟨-, est3, -⟩ := wi
+            have ht : st2.tags = st.tags := by
+              rw [hcs']; dsimp only
+              rw [hst2_eq]; dsimp only
+              rw [est3]; dsimp only
+              rw [estN]; dsimp only
+              exact congrArg certcheck_mach.MState.tags estA
+            have hz : st2.sizes = st.sizes := by
+              rw [hcs']; dsimp only
+              rw [hst2_eq]; dsimp only
+              rw [est3]; dsimp only
+              rw [estN]; dsimp only
+              exact congrArg certcheck_mach.MState.sizes estA
+            exact .of_eq ⟨ht, hz⟩
+          exact ⟨Zn', fz, mv, .inr ⟨hcoh', hfz, hmv, hfk, fun m m' hm hm' => by
             have hvl : (heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
                 (heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
               rw [eA, eP]; exact sat.viewLe_of_nc coll fun _ => hereS.extra
