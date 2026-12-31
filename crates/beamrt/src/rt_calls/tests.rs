@@ -2306,7 +2306,7 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
         let allowed = &*Box::new(AtomicUsize::new(0));
         let [begun, changed, begun_before, changed_after, changed_before, begun_after] = &MEANWHILE;
         // How often a change began or ended while a thunk ran: of get, of a collection.
-        let (mut in_get, mut in_collection, mut answers, mut moved) = (0, 0, std::collections::BTreeSet::new(), 0);
+        let (mut in_get, mut in_collection, mut answers, mut moved, mut later) = (0, 0, std::collections::BTreeSet::new(), 0, 0);
         let mut held: [Option<usize>; HELD] = [None; HELD];
         std::thread::scope(|threads| {
             threads.spawn(|| {
@@ -2376,6 +2376,11 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
                     allowed.fetch_add(9, Ordering::SeqCst);
                     call(p, beamrt_gc_alloc_thunk as *const (), [1, 0, 0]);
                     in_collection += meanwhile();
+                    if p.pending_work & crate::process::WORK_COLLECT != 0 {
+                        // More was retired than is gone through at once: the rest is for the next yield, and there is none here.
+                        later += 1;
+                        crate::gc::collect(p, 0, false);
+                    }
                     moved += slots.iter().zip(before).filter(|(slot, before)| p.dict.get(**slot) != *before).count();
                 }
                 for (slot, what) in slots.iter().zip(&held) {
@@ -2385,7 +2390,7 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
                 }
             }
         });
-        println!("changes {changed:?}: during {in_get} gets, {in_collection} collections; answers {answers:?}; {moved} terms moved");
+        println!("changes {changed:?}: during {in_get} gets, {in_collection} collections, {later} of them left for later; answers {answers:?}; {moved} terms moved");
         assert!(in_get > 0 && in_collection > 0 && answers.len() == stored.len() && moved > 0);
     });
 }
@@ -4131,8 +4136,8 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "integer_to_binary", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000])]),
     ("erlang", "integer_to_binary", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000]), Eterm::small(7)]),
     ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
-    ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
-    ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),
+    ("maps", "from_list", |p| vec![pairs(p, 100_000, Eterm::NIL)]),
+    ("maps", "from_list", |p| vec![pairs(p, 100_000, Eterm::OK)]),
     ("lists", "keysearch", |p| {
         let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)]);
         let last = heap::make_cons(p, row, Eterm::NIL);
