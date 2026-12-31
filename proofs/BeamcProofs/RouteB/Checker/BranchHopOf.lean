@@ -695,10 +695,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
     refine ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨_, _, _, zc⟩ => hne ?_⟩
     rw [f0] at zc
-    have e_ri : ca.pB.ri = (P.W g).p0.ri := by
-      have := ok'.pb.2
-      exact congrArg (fun p => p.ri) this
-    rw [e_ri, zc]
+    rw [ok'.pb.2.ri, zc]
     rfl
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
