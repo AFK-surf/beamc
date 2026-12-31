@@ -343,7 +343,7 @@ pub fn free_stack(s: Stack) {
         let base = slab.base;
         // `pools` stays locked until the pages are released (see above).
         SLAB_RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        unsafe { crate::sys::memory::release_stack_slab(base, reserve * capacity) };
+        unsafe { crate::sys::memory::release_stack_pages(base, reserve * capacity) };
     }
     drop(pools);
 }

@@ -131,6 +131,7 @@ pub enum Signal {
         alias: Option<NonZeroU64>,
         priority: bool,
         msg: OwnedTerm,
+        node: UncountedNode,
     },
     /// EEP-76 priority message (sent with `[priority]` to a priority alias).
     PrioMsg {
@@ -242,7 +243,7 @@ impl NodeDepot {
             let mut added = 0;
             for p in batch {
                 if added < room {
-                    crate::account::allocations::cache_push(&mut parked, RawNodePtr(p));
+                    parked.push(RawNodePtr(p));
                     added += 1;
                 } else {
                     overflow.push(p);
@@ -298,7 +299,8 @@ impl NodePool {
     #[inline(never)]
     fn give_half(&mut self) {
         let n = self.nodes.len().div_ceil(2);
-        NODE_DEPOT.put_batch(self.nodes.drain(..n));
+        // (On Darwin a lock is an allocation, too, when it is first taken.)
+        crate::account::allocations::shared(|| NODE_DEPOT.put_batch(self.nodes.drain(..n)));
         self.taken -= n as isize;
     }
 }
@@ -313,9 +315,20 @@ pub(crate) fn signal_bytes_queued() -> i64 {
     })
 }
 
-/// Counts `n` signals more, or less, when this thread next asks: those that another account pays for.
-pub(crate) fn count_signals(n: isize) {
-    NODE_POOL.with_borrow_mut(|pool| pool.taken += n);
+/// In a signal that the receiver's account does not count, because its sender pays for it.
+pub struct UncountedNode(());
+
+impl UncountedNode {
+    pub(crate) fn new() -> Self {
+        NODE_POOL.with_borrow_mut(|pool| pool.taken -= 1);
+        Self(())
+    }
+}
+
+impl Drop for UncountedNode {
+    fn drop(&mut self) {
+        let _ = NODE_POOL.try_with(|pool| pool.borrow_mut().taken += 1);
+    }
 }
 
 /// Bytes of one queued signal.
@@ -959,16 +972,12 @@ impl MsgQueue {
     /// fragment stays with the queue, whatever [`Self::data`] says.
     pub(crate) fn push_foreign(&mut self, msg: OwnedTerm, priority: bool) {
         self.foreign = true;
-        if let Some(loan) = msg.frag.loan() {
-            // Its sender pays for the growth, and before the queue grows: a scope that is over its
-            // limit for a moment ends.
-            let more = match self.free_head == NIL && self.nodes.len() == self.nodes.capacity() {
-                true => self.nodes.len(),
-                false => 0,
-            };
-            crate::scope::enters_queue(loan, more * (size_of::<ScanNode>() + size_of::<HeapFrag>()));
-            if more != 0 {
+        if self.free_head == NIL && self.nodes.len() == self.nodes.capacity() {
+            if let Some(loan) = msg.frag.loan() {
+                // Before it grows: a scope that is over its limit for a moment ends.
+                let more = self.nodes.len();
                 debug_assert_eq!(self.frags.capacity(), more);
+                crate::scope::queue_grows(loan, more * (size_of::<ScanNode>() + size_of::<HeapFrag>()));
                 self.nodes.reserve_exact(more);
                 self.frags.reserve_exact(more);
             }
@@ -1318,8 +1327,7 @@ impl MsgQueue {
     }
 
     /// The last of the messages there are, for a process that ends; only [`Self::clear`] may follow.
-    /// If others paid for it, the queue shrinks as it grew. The message in the first place that a growth brought is the one
-    /// it grew for, if it was not received: its sender pays for these places no longer than they last.
+    /// If others paid for some of its places, the queue shrinks with them.
     pub(crate) fn take_exit_fragment(&mut self) -> Option<HeapFrag> {
         if self.frags.len() <= 2 {
             return None;
@@ -1330,9 +1338,6 @@ impl MsgQueue {
             self.nodes.shrink_to_fit();
             self.scan_nodes = self.nodes.as_mut_ptr();
             self.frags.shrink_to_fit();
-            if let Some(loan) = frag.loan() {
-                crate::scope::left_queue(loan);
-            }
         }
         Some(frag)
     }

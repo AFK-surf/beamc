@@ -83,8 +83,8 @@ _Unreceived = beamc_scope:stop(Scope).
 - **Memory.** Heaps, stacks, binaries, tables, atoms, messages, timers: all of it counts. A scope that
   passes its limit ends; the program goes on. A message a scope has sent counts for the scope until it
   is received, and so does what the queue it waits in grows by, so that no scope can fill the memory of
-  another by sending. A scope also pays for the pages that its heaps and binaries keep in use, not only
-  for what is live in them; a small one needs a few hundred kilobytes for that. The limit is on what the runtime counts, which is not quite what the
+  another by sending. A scope also pays for the pages that its stacks, heaps and binaries keep in
+  use, not only for what is live in them; a small one needs a few hundred kilobytes for that. The limit is on what the runtime counts, which is not quite what the
   system sees: gaps that small allocations leave behind and the runtime's own caches are not in it, and
   a scope may be over its limit for a moment before it ends. Leave the instance some room.
 - **Processor.** A scope never runs on two cores at once and gets the turns of one process, however many

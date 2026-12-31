@@ -1299,73 +1299,39 @@ fn ret_of(rest: &[Eterm]) -> Result<Ret, Exc> {
     Ok(r)
 }
 
-/// Replacement template: `&` = whole match, `\N` / `\gN` / `\g{N}` = group N, `\\` and
+/// A part of a replacement template: `&` = whole match, `\N` / `\gN` / `\g{N}` = group N, `\\` and
 /// `\&` = literal characters.
-enum Piece {
-    Lit(Vec<u8>),
+enum Piece<'a> {
+    Lit(&'a [u8]),
     Group(usize),
 }
 
-fn parse_template(r: &[u8]) -> Vec<Piece> {
-    let mut out: Vec<Piece> = Vec::new();
-    let mut lit = Vec::new();
-    let mut i = 0;
-    let digits = |s: &[u8], i: usize| {
-        let n = s[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-        (
-            n,
-            std::str::from_utf8(&s[i..i + n])
-                .ok()
-                .and_then(|d| d.parse().ok()),
-        )
+/// The first part of `template`, which is not empty, and what comes after it.
+fn first_piece(template: &[u8]) -> (Piece<'_>, &[u8]) {
+    let group = |from: usize, end: &[u8]| {
+        let text = template.get(from..)?;
+        let digits = text.iter().take_while(|c| c.is_ascii_digit()).count();
+        let rest = text[digits..].strip_prefix(end).filter(|_| digits != 0)?;
+        // No match has as many groups as a number that does not fit.
+        let number = std::str::from_utf8(&text[..digits]).ok()?.parse().unwrap_or(usize::MAX);
+        Some((Piece::Group(number), rest))
     };
-    while i < r.len() {
-        match r[i] {
-            b'&' => {
-                out.push(Piece::Lit(std::mem::take(&mut lit)));
-                out.push(Piece::Group(0));
-                i += 1;
-            }
-            b'\\' if i + 1 < r.len() => {
-                let n = r[i + 1];
-                if n.is_ascii_digit() {
-                    let (len, g) = digits(r, i + 1);
-                    out.push(Piece::Lit(std::mem::take(&mut lit)));
-                    out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                    i += 1 + len;
-                } else if n == b'g' && i + 2 < r.len() && r[i + 2] == b'{' {
-                    let (len, g) = digits(r, i + 3);
-                    if g.is_some() && r.get(i + 3 + len) == Some(&b'}') {
-                        out.push(Piece::Lit(std::mem::take(&mut lit)));
-                        out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                        i += 4 + len;
-                    } else {
-                        lit.push(b'g');
-                        i += 2;
-                    }
-                } else if n == b'g' && i + 2 < r.len() && r[i + 2].is_ascii_digit() {
-                    let (len, g) = digits(r, i + 2);
-                    out.push(Piece::Lit(std::mem::take(&mut lit)));
-                    out.push(Piece::Group(g.unwrap_or(usize::MAX)));
-                    i += 2 + len;
-                } else {
-                    lit.push(n);
-                    i += 2;
-                }
-            }
-            c => {
-                lit.push(c);
-                i += 1;
-            }
+    match *template {
+        [b'&', ref rest @ ..] => (Piece::Group(0), rest),
+        [b'\\', c, ref rest @ ..] => group(1, b"")
+            .or_else(|| group(2, b"").filter(|_| c == b'g'))
+            .or_else(|| group(3, b"}").filter(|_| c == b'g' && rest[0] == b'{'))
+            .unwrap_or((Piece::Lit(&template[1..2]), rest)),
+        _ => {
+            let own = template[1..].iter().position(|c| matches!(c, b'&' | b'\\')).map_or(template.len(), |n| n + 1);
+            (Piece::Lit(&template[..own]), &template[own..])
         }
     }
-    out.push(Piece::Lit(lit));
-    out
 }
 
 struct ReplaceState {
     finder: Finder,
-    template: Vec<Piece>,
+    template: Vec<u8>,
     ret: Ret,
     out: Vec<u8>,
     /// Matches that were replaced, and where the last of them ends.
@@ -1381,6 +1347,15 @@ pub(crate) fn grow(out: &mut Vec<u8>, more: usize) -> bool {
     }
     out.reserve(more);
     true
+}
+
+/// Appends `bytes` to `out`; whether the scope has room for them.
+fn append(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    let roomy = grow(out, bytes.len());
+    if roomy {
+        out.extend_from_slice(bytes);
+    }
+    roomy
 }
 
 impl ReplaceState {
@@ -1400,31 +1375,31 @@ impl ReplaceState {
                 Some(&(from, to)) if (from, to) != UNSET => &subj[from..to],
                 _ => &[],
             };
-            let bytes = |piece: &Piece| match piece {
-                Piece::Lit(own) => own.len(),
-                Piece::Group(own) => group(*own).len(),
-            };
             // A template repeats what it names as often as it likes, for every match.
-            let added = self.template.iter().map(bytes).fold(begin - self.last, usize::saturating_add);
-            if !scope::pass_wide(self.template.len()) || !grow(&mut self.out, added) {
+            if !scope::pass_wide(self.template.len()) || !append(&mut self.out, &subj[self.last..begin]) {
                 return Err(Exc::system_limit());
             }
-            crate::bif::charge(p, 1 + (added / 1024 + self.template.len() / ELEMS_PER_RED) as i64);
-            self.out.extend_from_slice(&subj[self.last..begin]);
-            for piece in &self.template {
-                match piece {
-                    Piece::Lit(own) => self.out.extend_from_slice(own),
-                    Piece::Group(own) => self.out.extend_from_slice(group(*own)),
+            let before = self.out.len();
+            let mut template = &self.template[..];
+            while !template.is_empty() {
+                let (piece, rest) = first_piece(template);
+                let bytes = match piece {
+                    Piece::Lit(own) => own,
+                    Piece::Group(own) => group(own),
+                };
+                if !append(&mut self.out, bytes) {
+                    return Err(Exc::system_limit());
                 }
+                template = rest;
             }
+            let added = begin - self.last + self.out.len() - before;
+            crate::bif::charge(p, 1 + ((added + self.template.len()) / 1024) as i64);
             self.last = end;
             self.replaced += 1;
         }
-        let rest = &subj[self.last..];
-        if !grow(&mut self.out, rest.len()) {
+        if !append(&mut self.out, &subj[self.last..]) {
             return Err(Exc::system_limit());
         }
-        self.out.extend_from_slice(rest);
         if self.ret == Ret::List {
             return Ok(list_of(p, &self.out, finder.compiled.flags.unicode));
         }
@@ -1443,16 +1418,23 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     }
     let ret = ret_of(&rest)?;
     let c = pattern(p, x[1], &ro)?.map_err(|_| Exc::badarg())?;
-    let template = parse_template(&text_bytes(x[2], c.flags.unicode)?);
+    let text = text_bytes(x[2], c.flags.unicode)?;
     crate::bif::charge(p, 10);
-    let whole = template.iter().all(|piece| matches!(piece, Piece::Lit(_) | Piece::Group(0)));
+    let mut rest = &text[..];
+    let mut whole = true;
+    while whole && !rest.is_empty() {
+        let (piece, after) = first_piece(rest);
+        whole = matches!(piece, Piece::Lit(_) | Piece::Group(0));
+        rest = after;
+    }
     let asked = Asked::new(&ro, if whole { Want::Whole } else { Want::Groups });
     let finder = Finder::new(c, x[0], asked)?;
     let len = finder.subject.bytes(x[0]).len();
-    if !crate::scope::has_room(len) {
+    let copied = if matches!(text, Cow::Borrowed(_)) { text.len() } else { 0 };
+    if !crate::scope::has_room(len + copied) {
         return Err(Exc::system_limit());
     }
-    let out = Vec::with_capacity(len);
+    let (template, out) = (text.into_owned(), Vec::with_capacity(len));
     ReplaceState { finder, template, ret, out, replaced: 0, last: 0 }.resume(p, x[0])
 }
 

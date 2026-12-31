@@ -1016,6 +1016,67 @@ fn a_buffer_that_is_large_enough_needs_no_room() {
     assert!(end == "memory_exceeded" && most <= 8 * MB as i64, "{end}, {most}");
 }
 
+/// The parts of a template are not more memory than the template is.
+#[test]
+fn a_template_is_read_in_place() {
+    let replace = builtin("re:replace/4");
+    let (end, most) = ends_after(16 * MB, |h| {
+        let subject = heap::make_binary(h.process(), b"abc");
+        let pattern = heap::make_binary(h.process(), b"b");
+        let template = heap::make_binary(h.process(), &b"&\\g{1}".repeat(1 << 18));
+        let template = h.push_root(template);
+        let template = h.root(template);
+        let options = h.list(&[]);
+        let made = call(h, replace, &[subject, pattern, template, options]).ok();
+        assert!(made.is_some());
+    });
+    assert!(end.starts_with("{returned,") && most <= 8 * MB as i64, "{end}, {most}");
+}
+
+/// The pages of a stack that grew are there, and paid for, as long as the process has it.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_process_that_ends_gives_the_pages_of_its_stack_back() {
+    use crate::scheduler::{spawn_rust, SpawnOpts};
+    use crate::sys::memory::resident_pages;
+    const DEEP: usize = 256 << 10;
+    #[inline(never)]
+    fn deep() -> usize {
+        let used = std::hint::black_box([1u8; DEEP]);
+        used.iter().map(|&b| usize::from(b)).sum()
+    }
+    owner(|h| {
+        let entry = body(|h| {
+            let scope = h.process().scope;
+            let account = scope.account();
+            for _ in 0..16 {
+                let (tell, told) = std::sync::mpsc::channel();
+                let before = account.used();
+                let deep = move |h: &mut Proc| {
+                    let p = h.process();
+                    let (lo, hi) = (p.stack_lo(), p.stack_hi());
+                    // (Compiled code asks for it.)
+                    crate::exports::lower_stack_limit(p, hi - 2 * DEEP);
+                    assert_eq!(deep(), DEEP);
+                    assert!(p.scope.account().used() >= before + 2 * DEEP as i64);
+                    tell.send((lo, hi)).unwrap();
+                };
+                // Of a size that no other test uses: nobody else gets it afterwards.
+                let opts = SpawnOpts { stack_reserve: 4 << 20, ..SpawnOpts::default() };
+                let child = spawn_rust(deep, opts, Some(h.process()));
+                h.monitor(child);
+                h.receive_any(None);
+                let (lo, hi) = told.recv().unwrap();
+                while resident_pages(lo, hi) != 0 {
+                    h.yield_now();
+                }
+            }
+        });
+        let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
 /// What fits where a process has free memory already needs no room.
 #[test]
 fn what_fits_the_heap_needs_no_room() {

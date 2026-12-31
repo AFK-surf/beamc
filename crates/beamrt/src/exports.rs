@@ -954,13 +954,10 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
 
 /// Gives the process the stack down to `limit`, charged to the account of its scope.
 #[cfg(not(target_arch = "wasm32"))]
-fn lower_stack_limit(p: &mut Process, limit: usize) {
-    let before = p.stack_window();
+pub(crate) fn lower_stack_limit(p: &mut Process, limit: usize) {
+    let before = p.stack_pages();
     p.ctx.set_stack_limit(limit as *mut u64);
-    let more = p.stack_window() - before;
-    if more != 0 {
-        crate::account::other(more as i64);
-    }
+    crate::account::other((p.stack_pages() - before) as i64);
 }
 
 /// Who asked for stack that the reservation cannot give.
