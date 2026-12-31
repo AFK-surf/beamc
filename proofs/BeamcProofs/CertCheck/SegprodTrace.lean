@@ -1307,18 +1307,20 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
     obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
     have hmo_get : mf.ops.val[rpos.val + 1]? = some mo := by
-      have hg := vec_index_getElem? hmo
+      rw [alloc.vec.Vec.index_slice_index] at hmo
+      obtain ⟨hlt1, eop1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
       have a := UScalar.add_equiv rpos 1#usize
       rw [hi2] at a; simp at a
-      rwa [show i2.val = rpos.val + 1 by omega] at hg
+      rw [show rpos.val + 1 = i2.val by omega, List.getElem?_eq_getElem hlt1, ← eop1]
     obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hmo1_get : mf.ops.val[rpos.val + 2]? = some mo1 := by
-      have hg := vec_index_getElem? hmo1
+      rw [alloc.vec.Vec.index_slice_index] at hmo1
+      obtain ⟨hlt2, eop2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo1
       have a := UScalar.add_equiv rpos 2#usize
       rw [hi3] at a; simp at a
-      rwa [show i3.val = rpos.val + 2 by omega] at hg
+      rw [show rpos.val + 2 = i3.val by omega, List.getElem?_eq_getElem hlt2, ← eop2]
     obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo2, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1331,6 +1333,7 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨not_stub, hns, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h; swap; · cases Result.ok_injective h
+    rename_i hcmp0t
     split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
     split at h; swap; · cases Result.ok_injective h
@@ -1351,17 +1354,20 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
         cases mo3 <;> simp only at hcmp1 <;> first | (cases Result.ok_injective hcmp1; rfl) | (
           obtain ⟨_, _, hcmp1⟩ := (bind_eq_ok _ _ _).mp hcmp1
           cases Result.ok_injective hcmp1; rfl)
-      subst hp1; subst hp2; subst hp3
+      have hp3p : p3 = p := hp3.trans (hp2.trans hp1)
       have hcmp0_eq : mo = .CmpRI p.ri.cret 0#i32 := by
         cases mo <;> simp only at hcmp0
-        all_goals try (have := Result.ok_injective hcmp0; cases this; rename_i hf; exact absurd rfl hf)
+        all_goals try (have := Result.ok_injective hcmp0; simp only [Prod.mk.injEq] at this; exact absurd this.2 (by simp [hcmp0t]))
+        rename_i a imm
         obtain ⟨b0, hb0, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
-        have := Result.ok_injective hcmp0
-        simp only [Prod.mk.injEq] at this
-        have hb0t : b0 = true := by simpa [this.2] using rfl
+        have heq := Result.ok_injective hcmp0
+        simp only [Prod.mk.injEq] at heq
+        have hb0t : b0 = true := heq.2.trans (by simpa using hcmp0t)
         rw [hb0t] at hb0
         split at hb0
-        · rename_i ha; have hi0 := Result.ok_injective hb0; subst ha; subst hi0; rfl
+        · rename_i ha
+          have hi0 : imm = 0#i32 := by simpa using Result.ok_injective hb0
+          rw [ha, hi0]
         · cases Result.ok_injective hb0
       have hne : h1 ≠ opt_verify.seg.NONE := by
         intro heq; subst heq; simp at hne_none
@@ -1378,7 +1384,12 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
         cases o with
         | none => rfl
         | some _ => simp only at hns; cases Result.ok_injective hns; cases hnst
-      exact ⟨hmo_get ▸ hcmp0_eq ▸ rfl, h1, hne, hmo1_get ▸ hjcc_eq ▸ rfl, hbf ▸ hb, ho_none ▸ ho⟩
+      rw [hp3p] at hb ho
+      rw [hcmp0_eq] at hmo_get
+      rw [hjcc_eq] at hmo1_get
+      rw [hbf] at hb
+      rw [ho_none] at ho
+      exact ⟨hmo_get, h1, hne, hmo1_get, hb, ho⟩
 
 /-- **`one_op` on a `Jcc` that is neither a folded arithmetic check nor an absorbed handler-call check is `jcc`.** -/
 theorem one_op_jcc_plain {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
