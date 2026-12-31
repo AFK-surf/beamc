@@ -491,7 +491,7 @@ set_option maxHeartbeats 1600000 in
 /-- `codeOf` is the encoder's code, in the checker's extraction. -/
 theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} {c : Std.U32}
     (h : BeamcCore.CertCheck.encode.serialize_prim po v = ok (c, bs)) : c.val = codeOf po := by
-  unfold BeamcCore.CertCheck.encode.serialize_prim at h
+  unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h
   cases po
   all_goals dsimp only at h
   all_goals
