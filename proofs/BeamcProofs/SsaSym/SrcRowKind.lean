@@ -27,10 +27,43 @@ theorem is_add_sub_eq (ins : ssa.SsaInstr) :
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.is_add_sub
   cases ins <;> rfl
 
+/-- `is_fun_arity_prim`. -/
+def funArityPrim : ssa.SsaInstr → Bool
+  | .Prim dsts .IsFunctionArity args none => decide (dsts.length = 1 ∧ args.length = 2)
+  | _ => false
+
+theorem is_fun_arity_prim_eq (ins : ssa.SsaInstr) :
+    BeamcCore.CertCheck.certcheck_mach.path_check.is_fun_arity_prim ins = ok (funArityPrim ins) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.is_fun_arity_prim
+  cases ins with
+  | Prim dsts op args fl =>
+    cases op with
+    | IsFunctionArity =>
+      cases fl with
+      | none =>
+        simp only [funArityPrim, alloc.vec.Vec.len]
+        by_cases h1 : dsts.length = 1 <;> by_cases h2 : args.length = 2 <;> simp [h1, h2] <;> rfl
+      | some _ => rfl
+    | _ => rfl
+  | _ => rfl
+
 /-- `s3` is `s0` as `src_row` reads it. -/
 def ReadAs (ins : ssa.SsaInstr) (s0 s3 : ssa_sym.ssa.InstrSym) : Prop :=
   s3.defs = s0.defs ∧ s3.fails = s0.fails ∧ s3.exit = s0.exit ∧
-    (s3.kind = s0.kind ∨ (s0.kind = .Raising ∧ addSub ins = true ∧ (s3.kind = .Effect ∨ s3.kind = .Fallible)))
+    (s3.kind = s0.kind ∨
+      (s0.kind = .Raising ∧ addSub ins = true ∧ (s3.kind = .Effect ∨ s3.kind = .Fallible)) ∨
+      (s0.kind = .Effect ∧ funArityPrim ins = true ∧ (s3.kind = .Effect ∨ s3.kind = .Pure)))
+
+theorem kind_eq {a : ssa_sym.ssa.Kind}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq a .Effect = ok true) : a = .Effect := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.Kind.Insts.CoreCmpPartialEqKind.eq at h
+  have e := of_decide_eq_true (Result.ok_injective h)
+  cases a
+  all_goals first
+    | rfl
+    | (exfalso
+       have e' := congrArg IScalar.val e
+       simp [read_discriminant, BeamcCore.Opt.ssa_sym.ssa.Kind.read_discriminant] at e')
 
 theorem kind_ne {a : ssa_sym.ssa.Kind}
     (h : core.cmp.PartialEq.ne.trait_default
@@ -57,26 +90,50 @@ theorem kind_ne {a : ssa_sym.ssa.Kind}
 theorem arith_kind_cases {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
     {ins : ssa.SsaInstr} {s : ssa_sym.ssa.InstrSym} {k : ssa_sym.ssa.Kind}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.arith_kind ps px ins s = ok k) :
-    k = s.kind ∨ (s.kind = .Raising ∧ addSub ins = true ∧ (k = .Effect ∨ k = .Fallible)) := by
+    k = s.kind ∨
+      (s.kind = .Raising ∧ addSub ins = true ∧ (k = .Effect ∨ k = .Fallible)) ∨
+      (s.kind = .Effect ∧ funArityPrim ins = true ∧ (k = .Effect ∨ k = .Pure)) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.arith_kind at h
+  obtain ⟨paired, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  cases b
-  case true => exact .inl (Result.ok_injective h).symm
-  have hr : s.kind = .Raising := kind_ne hb
-  obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  rw [is_add_sub_eq] at hb1
-  have hb1 := Result.ok_injective hb1
-  cases b1
-  case false => exact .inl (Result.ok_injective h).symm
-  refine .inr ⟨hr, hb1, ?_⟩
-  change (if ps.next_pair < alloc.vec.Vec.len px.pairs then _ else _) = ok k at h
-  split at h
-  · obtain ⟨⟨x, i1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if i1 = ps.step then _ else _) = ok k at h
-    split at h
-    · exact .inl (Result.ok_injective h).symm
-    · exact .inr (Result.ok_injective h).symm
-  · exact .inr (Result.ok_injective h).symm
+  cases b with
+  | true =>
+    have heff : s.kind = .Effect := kind_eq hb
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [is_fun_arity_prim_eq] at hb1
+    have hb1 := Result.ok_injective hb1
+    cases b1 with
+    | true =>
+      refine .inr (.inr ⟨heff, hb1, ?_⟩)
+      cases paired <;> [exact .inr (Result.ok_injective h).symm; exact .inl (Result.ok_injective h).symm]
+    | false =>
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2 with
+      | true => exact .inl (Result.ok_injective h).symm
+      | false =>
+        have hr : s.kind = .Raising := kind_ne hb2
+        obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        rw [is_add_sub_eq] at hb3
+        have hb3 := Result.ok_injective hb3
+        cases b3 with
+        | false => exact .inl (Result.ok_injective h).symm
+        | true =>
+          refine .inr (.inl ⟨hr, hb3, ?_⟩)
+          cases paired <;> [exact .inr (Result.ok_injective h).symm; exact .inl (Result.ok_injective h).symm]
+  | false =>
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases b1 with
+    | true => exact .inl (Result.ok_injective h).symm
+    | false =>
+      have hr : s.kind = .Raising := kind_ne hb1
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      rw [is_add_sub_eq] at hb2
+      have hb2 := Result.ok_injective hb2
+      cases b2 with
+      | false => exact .inl (Result.ok_injective h).symm
+      | true =>
+        refine .inr (.inl ⟨hr, hb2, ?_⟩)
+        cases paired <;> [exact .inr (Result.ok_injective h).symm; exact .inl (Result.ok_injective h).symm]
 
 theorem readAs_exists {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
     {ins : ssa.SsaInstr} {s0 : ssa_sym.ssa.InstrSym} {k : ssa_sym.ssa.Kind}
@@ -86,25 +143,31 @@ theorem readAs_exists {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px
 
 /-- A kind the reading never gives is the row's own. -/
 theorem ReadAs.same {ins : ssa.SsaInstr} {s0 s3 : ssa_sym.ssa.InstrSym} (h : ReadAs ins s0 s3)
-    {k : ssa_sym.ssa.Kind} (hk : s3.kind = k) (h1 : k ≠ .Effect) (h2 : k ≠ .Fallible) : s0.kind = k := by
-  rcases h.2.2.2 with e | ⟨-, -, e | e⟩
+    {k : ssa_sym.ssa.Kind} (hk : s3.kind = k) (h1 : k ≠ .Effect) (h2 : k ≠ .Fallible) (h3 : k ≠ .Pure) :
+    s0.kind = k := by
+  rcases h.2.2.2 with e | ⟨-, -, e | e⟩ | ⟨-, -, e | e⟩
   · rw [← e, hk]
   · exact absurd (hk.symm.trans e) h1
   · exact absurd (hk.symm.trans e) h2
+  · exact absurd (hk.symm.trans e) h1
+  · exact absurd (hk.symm.trans e) h3
 
 /-- A row read as fallible is fallible, or a raising `Add` / `Sub`. -/
 theorem ReadAs.fallible {ins : ssa.SsaInstr} {s0 s3 : ssa_sym.ssa.InstrSym} (h : ReadAs ins s0 s3)
     (hk : s3.kind = .Fallible) : s0.kind = .Fallible ∨ (s0.kind = .Raising ∧ addSub ins = true) := by
-  rcases h.2.2.2 with e | ⟨r, a, -⟩
+  rcases h.2.2.2 with e | ⟨r, a, -⟩ | ⟨-, -, e | e⟩
   · exact .inl (by rw [← e, hk])
   · exact .inr ⟨r, a⟩
+  · exact absurd (hk.symm.trans e) (fun h => by cases h)
+  · exact absurd (hk.symm.trans e) (fun h => by cases h)
 
 /-- A row read as raising or as an effect is one of the two. -/
 theorem ReadAs.effect {ins : ssa.SsaInstr} {s0 s3 : ssa_sym.ssa.InstrSym} (h : ReadAs ins s0 s3)
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect) : s0.kind = .Raising ∨ s0.kind = .Effect := by
-  rcases h.2.2.2 with e | ⟨r, -, -⟩
+  rcases h.2.2.2 with e | ⟨r, -, -⟩ | ⟨heff, -, -⟩
   · rw [← e]; exact hk
   · exact .inl r
+  · exact .inr heff
 
 /-- `h : (do let k ← arith_kind ps px ins s0; rest) = ok y`: continue with `rest` on the result as it is read. -/
 macro "kindv " h:ident " as " s0:ident ", " s3:ident " with " es:ident : tactic =>

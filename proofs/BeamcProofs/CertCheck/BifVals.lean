@@ -1051,17 +1051,20 @@ private theorem prim_none_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · exact hother h
             · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
               split at h
-              · rcases hpop with ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> exact hother h
+              · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
+                  (try dsimp only at h; exact hother h)
               · exact hother h
           · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
             split at h
-            · rcases hpop with ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> exact hother h
+            · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
+                (try dsimp only at h; exact hother h)
             · exact hother h
     unfold ssa_sym.ssa.instr_sym_ext at hext
     dsimp only at hext
     split at hext
     · split at hext
-      · rcases hpop with ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> exact absurd hext hbase
+      · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
+          (try dsimp only at hext; exact absurd hext hbase)
       · exact absurd hext hbase
     · exact absurd hext hbase
 
@@ -1213,7 +1216,8 @@ private theorem pair_at_with_runs (R : Reads) (gcG : GcGrows) (hA : Accepted X p
   obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, coh1, frz, pk⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv
-      BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link eps reach safe
+      BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link
+      (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
       (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk.1
@@ -1651,12 +1655,17 @@ private theorem src_row_mapGet_some_len_bv {ar ar' ara arb : BeamcCore.Opt.ssa_s
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
   obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hk1_eq : k1 = s3.kind := by
-    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩
+    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩ | ⟨-, has, -⟩
     · exact h'
     · simp [BeamcProofs.SsaSym.Ext.addSub] at has
+    · simp [BeamcProofs.SsaSym.Ext.funArityPrim] at has
   rw [hk1_eq] at h
   rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h) <;>
-  · obtain ⟨handler, hhh, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  · obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hb3 : b3
+    case false => exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hb3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_t hb3 h
+    obtain ⟨handler, hhh, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hbt : bt
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
@@ -1759,12 +1768,17 @@ private theorem src_row_mapGet_taken_len_bv {ar ar' ara arb : BeamcCore.Opt.ssa_
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
   obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hk1_eq : k1 = s3.kind := by
-    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩
+    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩ | ⟨-, has, -⟩
     · exact h'
     · simp [BeamcProofs.SsaSym.Ext.addSub] at has
+    · simp [BeamcProofs.SsaSym.Ext.funArityPrim] at has
   rw [hk1_eq] at h
   rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h) <;>
-  · obtain ⟨handler, hhh, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  · obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hb3 : b3
+    case false => exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hb3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_t hb3 h
+    obtain ⟨handler, hhh, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hbt : bt
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
@@ -2138,6 +2152,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (nm : op ≠ mach_verify.segprod.B_MUL)
     (nd : op ≠ mach_verify.segprod.B_CALL_DIRECT)
+    (nf : ¬ BeamcProofs.CertCheck.CutWalk.IsFunArity op imm)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
@@ -2506,7 +2521,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         exact ⟨hm_bv ▸ BeamcProofs.Sim.fullRepr_atom m_at.hmax,
           hf_bv ▸ BeamcProofs.Sim.fullRepr_atom f_at.hmax⟩
       exact ⟨σ1, tr1, st1, er1, pk, at1.md,
-        ⟨b', sb, hsb, .inl ⟨k.val, _, key0, hins, at1.pc, hkey0, rfl⟩⟩, at1.safe,
+        ⟨b', sb, hsb, .inl ⟨k.val, _, key0, hins, at1.pc, hkey0, rfl, rfl⟩⟩, at1.safe,
         .inr (.inr (.inr (.inr ⟨hb2op', hb2imm, b', k.val, sb, dst, m_at, f_at, bargs, vs, hlen_args,
           ⟨rows, hsb, hins, rfl, at1.pc, reads, ty.1⟩,
           hres_ty, hrepr, hmf_repr.1, hmf_repr.2⟩)))⟩
@@ -2587,34 +2602,74 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                 · rw [hov2] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
                   obtain ⟨k1, hk1, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
                   have hk1_eq : k1 = s3.kind := by
-                    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩
+                    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩ | ⟨hse, -, hke | hke⟩
                     · exact h'
                     · simp [BeamcProofs.SsaSym.Ext.addSub] at has
+                    · exact hke.trans hse.symm
+                    · exfalso
+                      rw [hke] at hrow; dsimp only at hrow
+                      split at hrow
+                      · cases Result.ok_injective hrow
+                      · obtain ⟨b3, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                        split at hrow
+                        · obtain ⟨b4, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                          split at hrow
+                          · split at hrow
+                            · cases Result.ok_injective hrow
+                            · obtain ⟨i2, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                              split at hrow
+                              · cases Result.ok_injective hrow
+                              · obtain ⟨i3, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                                split at hrow
+                                · cases Result.ok_injective hrow
+                                · obtain ⟨⟨_, _⟩, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                                  obtain ⟨⟨_, _⟩, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                                  obtain ⟨_, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                                  obtain ⟨⟨_, _⟩, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                                  have heq_p := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hrow)).2).2).1
+                                  have hpe := congrArg (·.next_pair) heq_p.symm
+                                  dsimp only at hpe
+                                  rw [hpe] at hq; omega
+                          · cases Result.ok_injective hrow
+                        · obtain ⟨⟨vi, i1⟩, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                          change (if i1 = ssa_sym.sym.NONE then _ else _) = _ at hrow
+                          split at hrow
+                          · cases Result.ok_injective hrow
+                          · obtain ⟨_, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                            obtain ⟨⟨_, _⟩, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                            have heq_p := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hrow)).2).2).1
+                            have hpe := congrArg (·.next_pair) heq_p.symm
+                            dsimp only at hpe
+                            rw [hpe] at hq; omega
                   rw [hk1_eq] at hrow
                   rcases hkind with hk1e | hk1e <;> (rw [hk1e] at hrow; dsimp only at hrow) <;>
-                  · obtain ⟨h0, hh0, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
-                    obtain ⟨bt, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
-                    cases hbt : bt
-                    · rw [hbt] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
-                      simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at hrow
-                      change (if a3p.overflow = true then _ else _) = _ at hrow
-                      cases hov3 : a3p.overflow
-                      · rw [hov3] at hrow; simp only [Bool.false_eq_true, ↓reduceIte, Std.bind_ok] at hrow
-                        obtain ⟨b4, hb4, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
-                        cases hb4t : b4
-                        · rw [hb4t] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
-                          cases hlr : (s3.defs.len != rr.len)
-                          · have hlen0 : rr.val.length = s3.defs.val.length := by
-                              have : s3.defs.len = rr.len := by simpa [bne] using hlr
-                              simpa [alloc.vec.Vec.len] using (congrArg (·.val) this).symm
-                            omega
-                          · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hrow) (fun h => by have := Result.ok_injective h; cases this)
-                        · rw [hb4t] at hb4
-                          unfold certcheck_mach.path_check.is_prim_branch_only at hb4
-                          rw [if_pos (by simpa [certcheck_mach.path_check.B_PRIM] using hk_prim.1)] at hb4
-                          exact ⟨h0, hh0, by simpa [bne] using Result.ok_injective hb4⟩
-                      · rw [hov3] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
-                    · rw [hbt] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
+                  · obtain ⟨b3, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                    cases hb3 : b3
+                    · rw [hb3] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow; cases Result.ok_injective hrow
+                    · rw [hb3] at hrow; simp only [↓reduceIte] at hrow
+                      obtain ⟨h0, hh0, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                      obtain ⟨bt, -, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                      cases hbt : bt
+                      · rw [hbt] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
+                        simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at hrow
+                        change (if a3p.overflow = true then _ else _) = _ at hrow
+                        cases hov3 : a3p.overflow
+                        · rw [hov3] at hrow; simp only [Bool.false_eq_true, ↓reduceIte, Std.bind_ok] at hrow
+                          obtain ⟨b4, hb4, hrow⟩ := (bind_eq_ok _ _ _).mp hrow
+                          cases hb4t : b4
+                          · rw [hb4t] at hrow; simp only [Bool.false_eq_true, ↓reduceIte] at hrow
+                            cases hlr : (s3.defs.len != rr.len)
+                            · have hlen0 : rr.val.length = s3.defs.val.length := by
+                                have : s3.defs.len = rr.len := by simpa [bne] using hlr
+                                simpa [alloc.vec.Vec.len] using (congrArg (·.val) this).symm
+                              omega
+                            · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hrow) (fun h => by have := Result.ok_injective h; cases this)
+                          · rw [hb4t] at hb4
+                            unfold certcheck_mach.path_check.is_prim_branch_only at hb4
+                            rw [if_pos (by simpa [certcheck_mach.path_check.B_PRIM] using hk_prim.1)] at hb4
+                            exact ⟨h0, hh0, by simpa [bne] using Result.ok_injective hb4⟩
+                        · rw [hov3] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
+                      · rw [hbt] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
                 · rw [hov2] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
               · rw [hb2] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
             · rw [hb1] at hrow; exact absurd (Result.ok_injective hrow) (by simp)
@@ -2671,7 +2726,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         rw [← hop5, spArgs_zero na] at hn
         cases Result.ok_injective hn
         simpa using h
-      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm)⟩⟩, at1.safe,
+      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm), rfl⟩⟩, at1.safe,
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
@@ -2741,6 +2796,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     cases hb1
     have hop5 : op = key.1 := hbop
     have hna := key_arith hkey (hop5 ▸ na) (hop5 ▸ nm)
+    have hnfs := pair_notFunArity hpb hkey hbz nf
     obtain rfl : a = a3 := hbA
     have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
@@ -2837,7 +2893,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [← hop5, spArgs_zero na] at hn
       cases Result.ok_injective hn
       simpa using h
-    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
+    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna, hnfs⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
           fun nb nd => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by
@@ -3177,7 +3233,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         rw [← hop5, spArgs_zero na] at hn
         cases Result.ok_injective hn
         simpa using h
-      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm)⟩⟩, at1.safe,
+      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm), rfl⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
@@ -3258,23 +3314,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             exact hnotSup (congrArg (·.kind) ho.1.symm)
           have hbase : ssa_sym.ssa.instr_sym a1 X.f (.Prim ds1 .MapGetElements pa1 (some t1)) argsv.deref ≠ ok (s3, a2) := by
             intro h'
-            unfold ssa_sym.ssa.instr_sym at h'
-            dsimp only at h'
-            split at h'
-            · exact hother h'
-            · split at h'
-              · exact hother h'
-              · obtain ⟨vi, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                obtain ⟨dt, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                obtain ⟨b1, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                split at h'
-                · obtain ⟨b2, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                  split at h'
-                  · exact hother h'
-                  · obtain ⟨b3, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                    split at h' <;> exact hother h'
-                · obtain ⟨b3, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
-                  split at h' <;> exact hother h'
+            simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
+            exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
           dsimp only at hext
           split at hext
@@ -3375,7 +3416,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       exact ⟨tb, htb, hpar⟩
     obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins edge ns
     subst hkus
-    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.safe,
+    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, rfl, rfl⟩⟩, at1.safe,
       .inr (.inl ⟨hbop.trans hkop, m0, fn0, vs, true, hbimm.trans hkimm,
         .row rfl edge rows h2.hsb hins at1.pc reads ty.1, fun _ => .inr entry,
         fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom
@@ -3440,7 +3481,11 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       decide)
     (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_MUL; decide)
     (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_CALL_DIRECT; decide)
-    hb hseen fa nnv lk lf stat
+    (by
+      rintro ⟨ho, -⟩
+      rw [hopE] at ho
+      unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_BIF at ho
+      exact absurd ho (by decide)) hb hseen fa nnv lk lf stat
     small wf hreg al8 hnc hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
@@ -3541,8 +3586,11 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       decide)
     (by
       rw [hopE]
-      unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT
-      decide) hb hseen fa nnv lk lf stat
+      unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
+    (by
+      rw [hopE]
+      unfold IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM
+      intro ⟨h, _⟩; exact absurd h (by decide)) hb hseen fa nnv lk lf stat
     small wf hreg al8 hnc hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, -, hlen, -, -, -, fin, -⟩ |
     ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_args, row, -, repr, -, -⟩

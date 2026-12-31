@@ -396,7 +396,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     rw [ep, ← e4]
     exact r
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
-  refine ⟨E', ρ', ⟨pv', hepE', vs, fun i u t v hu hv hd => noDead i u t v hu (by rw [← evn]; exact litK.2 i _ hv) hd,
+  refine ⟨E', ρ', ⟨pv', hepE', vs, fun i u t v hu hv hd => noDead i u t v hu (by rw [← evn]; exact (litK.2.2 i _ _ hv).2) hd,
     ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
     fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
     fun sp ctx h => ?_⟩

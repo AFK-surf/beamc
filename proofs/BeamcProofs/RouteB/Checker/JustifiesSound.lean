@@ -274,16 +274,26 @@ theorem EpochOk.run {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : 
     (lin : LitsIn S a) (src : SrcFreshNone V) {i : Nat}
     (hi : (denoteFails (absArena a) V i).isSome ∨ (denote (absArena a) V i).isSome) :
     ∃ (E : WEnv) (ρ : Nat → BitVec 64), EpochRun f V a ps ep E ρ ∧ (E.valNode i).isSome := by
-  obtain ⟨E, ρ, pv, hep, vs, es, al, now, ent, cmp, ltOk⟩ := h
+  obtain ⟨E, ρ, pv, hep, vs, es, al, now, ent, cmp, ltOk, pb⟩ := h
   have pv' : PathVal (wArena a) (fillVal V a E) ρ := fillVal_pathVal pv
   have es' : EnvSpan S V ps.gc_epochs.val (fillVal V a E) := es.keep rfl rfl rfl rfl fun _ _ h => h
   refine ⟨fillVal V a E, ρ,
     { path := pv', epoch := hep, sem := fillVal_valSem vs, now := fun nw hn => ?_,
       lit := fun st l p e => ⟨(ent st l p e).1, (ent st l p e).2.1⟩, entries := fun pre hpre => ?_,
-      facts := RunFacts.of_epoch pv' es'.toEnvSide al lin cmp ltOk fun floor hf y h1 h2 nw hn g alive =>
+      facts := RunFacts.of_epoch pv' es'.toEnvSide al lin cmp ltOk (fun floor hf y h1 h2 nw hn g alive =>
         wexpandSideAt_of (f := g) (pathVal_epoch pv' y.val) small nov
           (es'.at_ (y := y.val) (by rw [show (fillVal V a E).epoch = ep.val from hep]; exact noGc_of_floor hf h1 h2)) lin src
-          rfl (now nw hn).2.2.2 alive }, fillVal_isSome hi⟩
+          rfl (now nw hn).2.2.2 alive)
+        (fun cond v hv hlv hq t w hvn => by
+          have hvnode : ((wArena a)[cond.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true := by
+            simp [wArena, List.getElem?_map, hv, BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+              BeamcProofs.RouteB.Checker.MachInv.decodeLeaf, BeamcProofs.SsaSym.W.ofExtracted,
+              BeamcProofs.SsaSym.W.isValueNode]
+          obtain ⟨t', w', hE, -⟩ := pv.value cond.val hlv hvnode
+          have heq := fillVal_old (V := V) (a := a) hE
+          rw [heq] at hvn
+          cases hvn
+          exact pb cond v hv hlv hq t w hE) }, fillVal_isSome hi⟩
   · obtain ⟨lt, ll, -, lf⟩ := now nw hn
     exact ⟨lt, ll, wexpandSideAt_of pv' small nov es'.toEnvSide lin src hep lf⟩
   · have key : ∀ p ∈ pre.v.val, LitTrue ρ p.1.val p.2 ∧ LiveSub E a p.1 ∧ p.1.val < a.nodes.val.length ∧

@@ -59,6 +59,14 @@ def LitTuplesOk (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P) 
           (elems.val[k].val &&& 15 ≠ 15 →
             (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil)
 
+/-- A `Node.Val` produced by an admitted `PrimResult::Query` `B_PRIM` barrier has lane `.Bool`. -/
+def PrimBoolRun (ps : certcheck_mach.path_check.P) (ep : Std.U32)
+    (T : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv) : Prop :=
+  ∀ cond : Std.U32, ∀ v, T.nodes.val[cond.val]? = some (.Val v) →
+    E.live cond.val →
+    certcheck_mach.path_check.is_prim_query_bar ps cond ep = ok true →
+    ∀ t w, E.valNode cond.val = some (t, w) → t = .Bool
+
 /-- **The recorded src decisions are true** (`Decides`): each is a src condition with that value. The
 src run has executed every one of them, so the value exists; this is not conditional on it. -/
 def DecidedTrue (V : BeamcProofs.SsaSym.Env) (T : BeamcCore.Opt.ssa_sym.sym.Arena)

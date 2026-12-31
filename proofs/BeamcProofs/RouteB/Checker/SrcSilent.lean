@@ -423,9 +423,10 @@ theorem SrcAtPos.atRow {runtime : Runtime World} {code : Program}
     (h : SrcAtPos Ls runtime code f base m entry E b k ar ps s) {blk : BeamcCore.Opt.ssa.SsaBlock}
     {ins : BeamcCore.Opt.ssa.SsaInstr} {key} (hb : f.blocks.val[b]? = some blk)
     (hi : blk.instrs.val[k]? = some ins)
-    (hkey : certcheck_mach.path_check.barrier_key ins = Result.ok (some key)) (na : addSub ins = false) :
+    (hkey : certcheck_mach.path_check.barrier_key ins = Result.ok (some key)) (na : addSub ins = false)
+    (nf : funArityPrim ins = false) :
     AtBarrier f base s :=
-  ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey, na⟩⟩
+  ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey, na, nf⟩⟩
 
 /-- The walk is at a `LeftTerm`: so is the src machine. -/
 theorem SrcAtPos.atBif {runtime : Runtime World} {code : Program}

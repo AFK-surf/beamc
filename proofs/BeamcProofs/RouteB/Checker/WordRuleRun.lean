@@ -58,6 +58,8 @@ structure RunFacts (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.
         Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y
   /-- Every entry of `ps.lit_tuples` describes a tuple literal in `V.literal` with immediate element words. -/
   litTuples : LitTuplesOk V ps
+  /-- A live `Node.Val` produced by an admitted `PrimResult::Query` `B_PRIM` barrier has lane `.Bool`. -/
+  primBool : PrimBoolRun ps ep T E
 
 /-- **`RunFacts` from what `Ok` carries of the epoch**: `EnvSide`, `AliveLive`, the comparisons'
 contract, and the arena's literals linked (`LitsIn`). -/
@@ -73,9 +75,11 @@ theorem RunFacts.of_epoch {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env}
     (carry : ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
       ∀ y : Std.U32, floor.val ≤ y.val → y.val ≤ ep.val → ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now →
         ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (alive : Slice Std.U32),
-          Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y) : RunFacts V ps ep T E ρ where
+          Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y)
+    (primBool : PrimBoolRun ps ep T E) : RunFacts V ps ep T E ρ where
   carry := carry
   litTuples := litTuples
+  primBool := primBool
   view := typeSetRun_of_viewMem es.view
   cmp := cmp
   alive alv h u hu := (al alv h u hu).1
@@ -148,12 +152,16 @@ theorem word_rule_sound_ofRun {Side : SideT}
     (s20 : RuleSound Side certcheck_word.W_TERM_ORDER) (s23 : RuleSound Side certcheck_word.W_I64_ARITH)
     (s26 : RuleSoundRun Side certcheck_word.W_HDR_ARITY RunFacts)
     (s27 : RuleSoundIf Side certcheck_word.W_TYPE_SET TypeSetRun)
-    (s28 : RuleSoundRun Side certcheck_word.W_TERM_CMP RunFacts) (r : Std.U16) :
+    (s28 : RuleSoundRun Side certcheck_word.W_TERM_CMP RunFacts)
+    (s30 : RuleSoundRun Side certcheck_word.W_PRIM_BOOL RunFacts)
+    (s31 : RuleSoundRun Side certcheck_word.W_FUN_ARITY RunFacts) (r : Std.U16) :
     RuleSoundRun Side r RunFacts := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1.toRun
     · rw [← c6]; exact s6.toRun
     · rw [← c11]; exact s11
@@ -164,6 +172,8 @@ theorem word_rule_sound_ofRun {Side : SideT}
     · rw [← c27]; exact s27.toRun fun _ _ _ _ _ _ h => h.view
     · rw [← c28]; exact s28
     · rw [← W_LIT_SAME_eq]; exact rule_sound_W_LIT_SAME.toRun
+    · rw [← c30]; exact s30
+    · rw [← c31]; exact s31
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 

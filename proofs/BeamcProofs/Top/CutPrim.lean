@@ -288,11 +288,9 @@ private theorem serialize_updateRecord_val {sz : U32} {idxs : alloc.vec.Vec U32}
   unfold encode.serialize_prim at h
   obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases ip
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+  · simp only [Bool.false_eq_true, ↓reduceIte, ssa.prim_opcode, bind_ok, ssa.PRIM_UPDATE_RECORD] at h
     obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    unfold BeamcCore.CertCheck.ssa.prim_opcode at h
-    simp only [bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     refine ⟨by simp [BeamcCore.CertCheck.ssa.PRIM_UPDATE_RECORD], ?_⟩
     unfold encode.put_vec_u32 at hb3
@@ -300,11 +298,9 @@ private theorem serialize_updateRecord_val {sz : U32} {idxs : alloc.vec.Vec U32}
     obtain ⟨b2', hb2', hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3
     rw [put_vec_u32_loop_val hb3, put_u32_val hb2', put_u32_val hb2, put_u32_val hb1]
     simp [alloc.vec.Vec.new, alloc.vec.Vec.deref, List.append_assoc]
-  · simp only [↓reduceIte] at h
+  · simp only [↓reduceIte, ssa.prim_opcode, bind_ok, ssa.PRIM_UPDATE_RECORD] at h
     obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    unfold BeamcCore.CertCheck.ssa.prim_opcode at h
-    simp only [bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     refine ⟨by simp [BeamcCore.CertCheck.ssa.PRIM_UPDATE_RECORD], ?_⟩
     unfold encode.put_vec_u32 at hb3
@@ -326,7 +322,7 @@ theorem prim_key_updateRecord_eq {pd : BeamcCore.Opt.ssa.PrimOp} {sz : U32} {idx
   obtain ⟨⟨c2, p2⟩, hs2, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2s
   obtain ⟨rfl, hp⟩ := prim_key_payload_eq hs1 hs2 h1 h2
   obtain ⟨rfl, ep2⟩ := serialize_updateRecord_val hs2
-  have hpd := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hs1).2.1 rfl
+  have hpd := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hs1).2.2.1 rfl
   obtain ⟨sz', idxs', ip', rfl⟩ := hpd
   obtain ⟨-, ep1⟩ := serialize_updateRecord_val hs1
   rw [ep1, ep2] at hp

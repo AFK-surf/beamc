@@ -154,7 +154,8 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ :=
       call_stops R0 CutStepGlue.gcGrows F.call FF.paths FF.acc hp hx hl hsrc hI
         (BeamcProofs.RouteB.Checker.CallResume.noArithAt_of F.table hr0 hn0 A.call
-          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩))
+          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩)
+          (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun))
     obtain ⟨rfl, -⟩ := sil_det run2 run stop2 stop
     exact h nt
   unfold ResumeOk
@@ -211,7 +212,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl (fun R' st2 res held hreg =>
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop rfl (fun R' st2 res held hreg =>
       .inl ⟨.inl (callBack_row hb pc hkRow honeRow ty held land
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩
         (fun d a t => hnmRow d a (some t))), hreg⟩) ?_
@@ -1340,6 +1341,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       H.event (by rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
       (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
+      (by rw [hopE]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
       H.body seenA H.facts H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
       (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE nn
       (argWord := fun q => if q = 0 then mv.bv else if q = 1 then fv.bv else xWord abiReal (R.T.st k.1) (q - 2))
@@ -2184,7 +2186,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       obtain ⟨σ2, tr2, run2, -, stop2, -, -, h'⟩ :=
         call_stops R0 CutStepGlue.gcGrows F.call FF.paths FF.acc hp hx hl hsrc hI
           (BeamcProofs.RouteB.Checker.CallResume.noArithAt_of F.table hr1' hn1 A.call
-            (fun s n' h' => by rw [hcop] at h'; cases h'))
+            (fun s n' h' => by rw [hcop] at h'; cases h')
+            (fun _ _ _ h' _ _ => by rw [hcop] at h'; cases h'))
       obtain ⟨rfl, -⟩ := sil_det run2 runX stop2 stop
       exact h' (by rcases srcRow with bRow | ⟨_, _, cRow⟩ <;> [exact not_atTail bRow.hb bRow.hk bRow.pc; exact not_atTail cRow.hb cRow.hk cRow.pc])
     unfold ResumeOk
@@ -2225,7 +2228,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
         (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
       refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H
-        (fun s n' h' => by rw [hcop] at h'; cases h') runX stop rfl (fun R' st2 res held hreg =>
+        (fun s n' h' => by rw [hcop] at h'; cases h')
+        (fun _ _ _ h' _ _ => by rw [hcop] at h'; cases h') runX stop rfl (fun R' st2 res held hreg =>
           .inl ⟨.inl (by
             rcases srcRow with bRow | ⟨mV, fV, cRow⟩
             · have landB : BeamcProofs.CertCheck.CutWalk.SrcRet (P.X g).runtime (P.X g).code (P.X g).entry
@@ -2338,6 +2342,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
             H'.event (by rw [hopE2]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_MUL; decide)
             (by rw [hopE2]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide)
+            (by rw [hopE2]; unfold BeamcProofs.CertCheck.CutWalk.IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; intro ⟨h, _⟩; exact absurd h (by decide))
             H'.body seenA2 H'.facts H'.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
             (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hresE2 nn2
             (argWord := fun q => if q = 0 then mv2.bv else if q = 1 then fv2.bv else xWord abiReal (R.T.st k.1) (q - 2))

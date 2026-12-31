@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.WordRuleCmp
 import BeamcProofs.RouteB.Checker.WordRuleHdr
+import BeamcProofs.RouteB.Checker.WordRuleFunArity
 
 /-!
 # Every word rule is sound (DECIDE-SOUND (a); B3)
@@ -24,6 +25,8 @@ theorem word_rule_sound (r : Std.U16) : RuleSoundRun Wexpand.WexpandSideAt r Run
     (rule_sound_W_I64_ARITH Wexpand.wexpandSoundThm fun s => s.noOvf)
     (rule_sound_W_HDR_ARITY Wexpand.wexpandSoundThm)
     (rule_sound_W_TYPE_SET_bin Wexpand.wexpandSoundThm)
-    rule_sound_W_TERM_CMP r
+    rule_sound_W_TERM_CMP
+    rule_sound_W_PRIM_BOOL
+    (rule_sound_W_FUN_ARITY Wexpand.wexpandSoundThm) r
 
 end BeamcProofs.RouteB.Cut.Word

@@ -61,13 +61,14 @@ theorem OkBelow.succ {q : certcheck_mach.path_check.P} {ep : Std.U32}
   · obtain rfl : ep' = ep := UScalar.eq_of_val_eq eq
     exact cur
 
-theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hl : q'.lits = q.lits)
+theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hb : q'.bars = q.bars)
+    (hl : q'.lits = q.lits)
     (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (hv : q'.alive = q.alive)
     (hg : q'.gc_epochs = q.gc_epochs) (hlt : q'.lit_tuples = q.lit_tuples) (hd : q'.decided = q.decided)
     (h : OkBelow S f V a q e) :
     OkBelow S f V a q' e := by
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hd),
-    fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv hg hlt ?_⟩
+    fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hb hl ha he hv hg hlt ?_⟩
   refine h.2.2.2.2 step0 lit0 pol0 ep ?_ lt
   rw [← e1]
   simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
@@ -91,7 +92,7 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
     (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a) (kids' : KidsIn a') (wf' : ArenaWF a')
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a')) (envT : EnvTyped f V)
     (h : EpochOk S f V a q ep) : EpochOk S f V a' q ep := by
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk, pb⟩ := h
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -112,7 +113,15 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
     fun floor hf => (cmp floor hf).extend pre kids bdN rfl
       (fun x hx => extV_old (hx.imp id fun hx => by simpa [wArena] using hx))
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1,
-    ltOk⟩
+    ltOk,
+    fun cond v hv hlv hq t w hvn => by
+      obtain ⟨hlv0, hc⟩ := hlv
+      have hvn' : Ew.valNode cond.val = some (t, w) := by
+        simpa [extEnv, restrictEnv, hc] using hvn
+      obtain ⟨tl, htl⟩ := pre
+      have hv0 : a.nodes.val[cond.val]? = some (.Val v) := by
+        rw [← htl, List.getElem?_append_left hc] at hv; exact hv
+      exact pb cond v hv0 hlv0 hq t w hvn'⟩
   · change (if i < a.nodes.val.length then Ew.valNode i else none) = some (t, v) at hv
     split at hv
     · rename_i il
@@ -185,7 +194,8 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
       (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
       (∀ n w, E.literal n = some w → E'.literal n = some w) ∧
-      ∀ i x, E'.valNode i = some x → E.valNode i = some x := by
+      (∀ i, E'.live i ↔ E.live i ∧ i < a.nodes.val.length) ∧
+      (∀ i t w, E'.valNode i = some (t, w) → i < a.nodes.val.length ∧ E.valNode i = some (t, w)) := by
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -222,13 +232,14 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
     fun _ _ h => congrArg some (getD_of_some h), rfl, rfl,
     fun x hx => extV_old (.inr (by simpa [wArena] using hx)),
     fun _ _ h => congrArg some (getD_of_some h),
-    fun i x hv => by
+    fun _ => Iff.rfl,
+    fun i t w hvn => by
       have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
-          (extEnv E a.nodes.val.length).valNode i else none) = some x := hv
+          (extEnv E a.nodes.val.length).valNode i else none) = some (t, w) := hvn
       split at hv'
-      · have h1' : (if i < a.nodes.val.length then E.valNode i else none) = some x := hv'
+      · have h1' : (if i < a.nodes.val.length then E.valNode i else none) = some (t, w) := hv'
         split at h1'
-        · exact h1'
+        · exact ⟨‹_›, h1'⟩
         · cases h1'
       · cases hv'⟩
   · have hv' : (if (extEnv E a.nodes.val.length).live i ∧ ((wArena a')[i]?.any isValueNode) = true then
@@ -278,8 +289,9 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ)
-    (ltTuples : LitTuplesOk V q) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
+    (ltTuples : LitTuplesOk V q)
+    (pb : PrimBoolRun q ep a E) : EpochOk S f V a' q ep := by
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -, hlvE', hvnE'⟩ :=
     coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
@@ -289,7 +301,14 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       (es.view_of_floor hep hf)).extend pre
       kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm),
-    ltTuples⟩
+    ltTuples,
+    fun cond v hv hlv hq t w hvn => by
+      obtain ⟨hlv0, hc⟩ := (hlvE' cond.val).mp hlv
+      obtain ⟨_, hvn0⟩ := hvnE' cond.val t w hvn
+      obtain ⟨tl, htl⟩ := pre
+      have hv0 : a.nodes.val[cond.val]? = some (.Val v) := by
+        rw [← htl, List.getElem?_append_left hc] at hv; exact hv
+      exact pb cond v hv0 hlv0 hq t w hvn0⟩
 
 open Classical in
 /-- **`coh_extend` from the alive value nodes only**, as `epochOk_of_coh_val`. -/
@@ -314,7 +333,8 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       (∀ r w, E.csr r = some w → E'.csr r = some w) ∧ E'.spEntry = E.spEntry ∧ E'.ctx = E.ctx ∧
       (∀ x, a'.nodes.val.length ≤ x → ρ' x = ρ x) ∧
       (∀ n w, E.literal n = some w → E'.literal n = some w) ∧
-      ∀ i x, E'.valNode i = some x → E.valNode i = some x := by
+      (∀ i, ((wArena a)[i]?.any isValueNode) = true → (E'.live i ↔ E.live i ∧ i < a.nodes.val.length)) ∧
+      (∀ i t w, E'.valNode i = some (t, w) → i < a.nodes.val.length ∧ E.valNode i = some (t, w)) := by
   let E1 : WEnv := { E with
     live := fun i => E.live i ∨ ¬ ((wArena a)[i]?.any isValueNode) = true }
   have pv1 : PathVal (wArena a) E1 ρ :=
@@ -322,9 +342,14 @@ theorem coh_extend_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       pv.ctx, pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add,
       pv.sub, pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp,
       pv.loadNarrow⟩
-  exact coh_extend (E := E1) pre kids kids' wf' typed envT pv1 hep link termL lt
-    (fun p hp z hz hv => .inl (live p hp z hz hv)) below (es.keep rfl rfl rfl rfl (fun _ _ h => h))
-    (fun alv e u hu => ⟨(Classical.em _).imp ((al alv e u hu).2) id, (al alv e u hu).1⟩) fv
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', csr', spe', ctx', oldN, lit', hlvE', hvnE'⟩ :=
+    coh_extend (E := E1) pre kids kids' wf' typed envT pv1 hep link termL lt
+      (fun p hp z hz hv => .inl (live p hp z hz hv)) below (es.keep rfl rfl rfl rfl (fun _ _ h => h))
+      (fun alv e u hu => ⟨(Classical.em _).imp ((al alv e u hu).2) id, (al alv e u hu).1⟩) fv
+  refine ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', csr', spe', ctx', oldN, lit',
+    fun i hvn => ?_, hvnE'⟩
+  rw [hlvE' i]
+  exact ⟨fun ⟨h, hl⟩ => ⟨h.resolve_right (fun hx => hx hvn), hl⟩, fun ⟨h, hl⟩ => ⟨.inl h, hl⟩⟩
 
 /-- **`epochOk_of_coh` from the alive value nodes only** (WORD-ALIVE): the walk's live set has value
 nodes only after a collection, while `alive_at` also names an unpaired result's `Fresh` leaf. `live`
@@ -347,8 +372,9 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ)
-    (ltTuples : LitTuplesOk V q) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
+    (ltTuples : LitTuplesOk V q)
+    (pb : PrimBoolRun q ep a E) : EpochOk S f V a' q ep := by
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -, hlvE', hvnE'⟩ :=
     coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
@@ -358,6 +384,179 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
       (es.view_of_floor hep hf)).extend pre
       kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm),
-    ltTuples⟩
+    ltTuples,
+    fun cond v hv hlv hq t w hvn => by
+      obtain ⟨hc, hvn0⟩ := hvnE' cond.val t w hvn
+      obtain ⟨tl, htl⟩ := pre
+      have hv0 : a.nodes.val[cond.val]? = some (.Val v) := by
+        rw [← htl, List.getElem?_append_left hc] at hv; exact hv
+      have hvalN : ((wArena a)[cond.val]?.any isValueNode) = true := by
+        simp [wArena, hv0, ofExtractedLeaf, BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+          ofExtracted, isValueNode]
+      obtain ⟨hlv0, _⟩ := (hlvE' cond.val hvalN).mp hlv
+      exact pb cond v hv0 hlv0 hq t w hvn0⟩
+
+/-! ## `PrimBoolRun` from barrier result typing -/
+
+/-- The only admitted `PrimResult::Query` opcodes are `2` (`IsFunctionArity`) and `8` (`HasMapFields`). -/
+theorem is_query_prim_code_eq_two {code : Std.U32}
+    (h : certcheck_mach.path_check.is_query_prim_code code = ok true) :
+    code = 2#u32 ∨ code = 8#u32 := by
+  unfold certcheck_mach.path_check.is_query_prim_code at h
+  obtain ⟨o, ho, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some r =>
+    have hok := BeamcProofs.SsaSym.Ext.prim_row_ok ho r rfl
+    cases hr : r.result with
+    | Query =>
+      rcases hok.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩ | ⟨-, hx, -⟩
+      · exact .inl hc
+      · exact .inr hc
+      all_goals (simp [hr] at hx)
+    | XRegs _ =>
+      dsimp only at h
+      rw [hr] at h
+      exact absurd (Result.ok_injective h) (by decide)
+    | XRegsTail =>
+      dsimp only at h
+      rw [hr] at h
+      exact absurd (Result.ok_injective h) (by decide)
+
+/-- What `bar_is_prim_query b cond ep = ok true` guarantees. -/
+theorem bar_is_prim_query_spec {b : certcheck_mach.path_check.Bar} {cond ep : Std.U32}
+    (h : certcheck_mach.path_check.bar_is_prim_query b cond ep = ok true) :
+    b.op = certcheck_mach.path_check.B_PRIM ∧ b.epoch.val ≤ ep.val ∧
+      b.results.val = [cond] ∧
+      ∃ h0 : 0 < b.imm.val.length,
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 := by
+  unfold certcheck_mach.path_check.bar_is_prim_query at h
+  by_cases hop : b.op = certcheck_mach.path_check.B_PRIM
+  swap; · simp [hop] at h
+  simp only [hop, ↓reduceIte] at h
+  by_cases hep : b.epoch ≤ ep
+  swap; · simp [hep] at h
+  simp only [hep, ↓reduceIte] at h
+  have hep' : b.epoch.val ≤ ep.val := hep
+  by_cases hlen : alloc.vec.Vec.len b.results = 1#usize
+  swap; · simp [hlen] at h
+  simp only [hlen, ↓reduceIte] at h
+  have hlen' : b.results.val.length = 1 := by
+    have := congrArg UScalar.val hlen
+    simpa [alloc.vec.Vec.len] using this
+  obtain ⟨r0, hr0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hc : r0 = cond
+  swap; · simp [hc] at h
+  subst hc
+  simp only [↓reduceIte] at h
+  obtain ⟨empty, hempty, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases empty with
+  | true => exact absurd (Result.ok_injective h) (by simp)
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨im0, him0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨c, hc0, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hc_eq := is_query_prim_code_eq_two hq
+    have hc_val : UScalar.cast .U32 im0 = c := Result.ok_injective hc0
+    obtain ⟨_, hr0_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hr0
+    obtain ⟨h0, him0_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ him0
+    have hres : b.results.val = [r0] := by
+      cases hv : b.results.val with
+      | nil => simp [hv] at hlen'
+      | cons a tl =>
+        cases tl with
+        | nil =>
+          simp [hv] at hr0_eq
+          simp [hr0_eq]
+        | cons _ _ => simp [hv] at hlen'
+    exact ⟨hop, hep', hres, h0, by rw [show b.imm.val[0] = im0 by simpa using him0_eq.symm, hc_val]; exact hc_eq⟩
+
+/-- What `is_prim_query_bar ps cond ep = ok true` guarantees. -/
+theorem is_prim_query_bar_spec {ps : certcheck_mach.path_check.P} {cond ep : Std.U32}
+    (h : certcheck_mach.path_check.is_prim_query_bar ps cond ep = ok true) :
+    ∃ b ∈ ps.bars.val, b.op = certcheck_mach.path_check.B_PRIM ∧ b.epoch.val ≤ ep.val ∧
+      b.results.val = [cond] ∧
+      ∃ h0 : 0 < b.imm.val.length,
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32 := by
+  unfold certcheck_mach.path_check.is_prim_query_bar
+    certcheck_mach.path_check.is_prim_query_bar_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+    (fun r => r = true → ∃ b ∈ ps.bars.val, b.op = certcheck_mach.path_check.B_PRIM ∧
+      b.epoch.val ≤ ep.val ∧ b.results.val = [cond] ∧
+      ∃ h0 : 0 < b.imm.val.length,
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32)
+    (fun _ _ _ _ => trivial) ?_ _ _ trivial h rfl
+  intro i y _ step
+  unfold certcheck_mach.path_check.is_prim_query_bar_loop.body at step
+  by_cases hlt : i < alloc.vec.Vec.len ps.bars
+  · simp only [hlt, ↓reduceIte] at step
+    obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨b1, hb1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    cases b1 with
+    | true =>
+      simp only [↓reduceIte] at step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      obtain ⟨hlt', hb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
+      have hmem : b ∈ ps.bars.val := by
+        rw [hb_eq]; exact List.getElem_mem hlt'
+      exact fun _ => ⟨b, hmem, bar_is_prim_query_spec hb1⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at step
+      obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      cases e
+  · simp only [hlt, ↓reduceIte] at step
+    have e := Result.ok_injective step
+    simp only [ControlFlow.done.injEq] at e
+    subst e
+    intro hf; cases hf
+
+/-- Derive `PrimBoolRun q ep a E` from `val_types[v] = .Bool` for every `B_PRIM` query barrier
+whose single result is `Node.Val v`. -/
+theorem primBoolRun_of_valTypes {q : certcheck_mach.path_check.P} {ep : Std.U32}
+    {E : WEnv} {ρ : Nat → BitVec 64}
+    (pre : a.nodes.val <+: a'.nodes.val)
+    (pv : PathVal (wArena a) E ρ)
+    (link : ∀ i t v, i < a.nodes.val.length → E.valNode i = some (t, v) →
+      denote (absArena a') V i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v)
+    (noDeadVal : ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw a' V i t v →
+      E.valNode i = some (t, v) → ∀ u, a'.nodes.val[i]? ≠ some (.Val u))
+    (termL : ∀ w v, BeamcProofs.Sim.LaneRepr E.view .Term w v → valLane v = .Term)
+    (envT : EnvTyped f V)
+    (hvt : ∀ (b : certcheck_mach.path_check.Bar) (cond v : Std.U32),
+      b ∈ q.bars.val → b.op = certcheck_mach.path_check.B_PRIM → b.epoch.val ≤ ep.val →
+      b.results.val = [cond] →
+      (∃ h0 : 0 < b.imm.val.length,
+        UScalar.cast .U32 b.imm.val[0] = 2#u32 ∨ UScalar.cast .U32 b.imm.val[0] = 8#u32) →
+      a.nodes.val[cond.val]? = some (.Val v) →
+      f.val_types.val[v.val]? = some .Bool) :
+    PrimBoolRun q ep a E := by
+  intro cond v hv hlv hq t w hvn
+  have hc : cond.val < a.nodes.val.length := (List.getElem?_eq_some_iff.mp hv).1
+  have hvalN : ((wArena a)[cond.val]?.any isValueNode) = true := by
+    simp [wArena, hv, ofExtractedLeaf, BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+      ofExtracted, isValueNode]
+  obtain ⟨t1, w1, hvn1, hr⟩ := pv.value cond.val hlv hvalN
+  rw [hvn] at hvn1; cases hvn1
+  have ht : t = valLane w := lane_of_laneRepr hr (fun e => termL _ _ (e ▸ hr))
+  obtain ⟨tl, htl⟩ := pre
+  have hv' : a'.nodes.val[cond.val]? = some (.Val v) := by
+    rw [← htl, List.getElem?_append_left hc]; exact hv
+  have hd : denote (absArena a') V cond.val = some w := by
+    rcases link cond.val t w hc hvn with h | hdead
+    · exact h
+    · exact absurd hv' (noDeadVal cond.val t w hdead hvn v)
+  have hdn : (absArena a')[cond.val]? = some (.val v.val) := by
+    simp [absArena, hv', BeamcProofs.SsaSym.Ext.absNode]
+  have hev : V.val v.val = some w := by
+    rw [show denote (absArena a') V cond.val = V.val v.val by
+      simp [denote, hdn]] at hd
+    exact hd
+  obtain ⟨b, hb, hop, hep, hres, himm⟩ := is_prim_query_bar_spec hq
+  have hty := hvt b cond v hb hop hep hres himm hv
+  have hlv' := envT.1 v.val .Bool w hty hev
+  rw [ht, hlv'.1]
 
 end BeamcProofs.RouteB.Cut.Word

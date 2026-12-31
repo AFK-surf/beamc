@@ -40,7 +40,7 @@ use beamc_core::certcheck_mach::{
 };
 
 use beamc_core::certcheck_word::{
-    W_EXACT_EQ_IMM, W_I64_ARITH, W_I64_CMP, W_LIT_SAME, W_TERM_ADD, W_TYPE_SET, W_TERM_ORDER, W_UNBOX,
+    W_EXACT_EQ_IMM, W_FUN_ARITY, W_I64_ARITH, W_I64_CMP, W_LIT_SAME, W_PRIM_BOOL, W_TERM_ADD, W_TYPE_SET, W_TERM_ORDER, W_UNBOX,
 };
 use beamc_core::certfmt::{
     Cert, ContractExt, Decision, LocMeaning, MachCarry, MachLoc, PathExt, WordPremise, LANE_BOOL,
@@ -442,8 +442,10 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
                 _ => false,
             }
         });
+        let has_ifa = p.blocks.iter().zip(&p.arms).any(|(&b, &a)| has_fun_arity_row(f, b, a));
+        let want_dual = want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB || **o == B_MUL || (has_ifa && **o == 7)).count();
         for slow in 0..1u32 << n {
-            if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB || **o == B_MUL).count() {
+            if n > 0 && (if has_ifa { slow.count_ones() as usize > want_dual } else { slow.count_ones() as usize != want_dual }) {
                 continue;
             }
             let mut q = p.clone();
@@ -463,12 +465,27 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
     all
 }
 
-/// The term `+` / `-` rows a src path runs in block `b` when it leaves it by `arm`.
+/// The term `+` / `-` and `IsFunctionArity` rows a src path runs in block `b` when it leaves it by `arm`.
 fn arith_rows(f: &SsaFunction, b: u32, arm: u32) -> usize {
     let blk = &f.blocks[b as usize];
     let fr = beamc_core::opt_verify::cut::failure_row(blk, arm);
     let n = if fr == NONE { blk.instrs.len() } else { fr as usize };
-    blk.instrs[..n].iter().filter(|i| is_term_arith(f, i)).count()
+    blk.instrs[..n].iter().filter(|i| is_term_arith(f, i) || is_fun_arity_prim(i)).count()
+}
+
+fn has_fun_arity_row(f: &SsaFunction, b: u32, arm: u32) -> bool {
+    let blk = &f.blocks[b as usize];
+    let fr = beamc_core::opt_verify::cut::failure_row(blk, arm);
+    let n = if fr == NONE { blk.instrs.len() } else { fr as usize };
+    blk.instrs[..n].iter().any(is_fun_arity_prim)
+}
+
+fn is_fun_arity_prim(ins: &SsaInstr) -> bool {
+    matches!(
+        ins,
+        SsaInstr::Prim { dsts, op: beamc_core::ssa::PrimOp::IsFunctionArity, args, fail: None }
+            if dsts.len() == 1 && args.len() == 2
+    )
 }
 
 fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
@@ -488,6 +505,8 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
     let mut bar_ops: Vec<u32> = Vec::new();
     let mut nth = 0u32;
     let mut defop: Vec<(u32, u16)> = Vec::new();
+    let mut query_vals: Vec<u32> = Vec::new();
+    let mut inline_ifa_vals: Vec<u32> = Vec::new();
     let mut row: u32 = 0;
     for bi in 0..p.blocks.len() {
         let blk = &f.blocks[p.blocks[bi] as usize];
@@ -503,6 +522,9 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
             let kind = if s.kind == Kind::Raising && is_term_arith(f, ins) {
                 nth += 1;
                 if nth <= 32 && slow >> (nth - 1) & 1 == 1 { Kind::Raising } else { Kind::Fallible }
+            } else if s.kind == Kind::Effect && is_fun_arity_prim(ins) {
+                nth += 1;
+                if nth <= 32 && slow >> (nth - 1) & 1 == 1 { Kind::Effect } else { Kind::Pure }
             } else {
                 s.kind
             };
@@ -521,7 +543,11 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
                     });
                 }
                 Kind::Pure => {
-                    if s.defs.len() == 1 {
+                    if let SsaInstr::Prim { dsts, op: beamc_core::ssa::PrimOp::IsFunctionArity, fail: None, .. } = ins {
+                        if dsts.len() == 1 {
+                            inline_ifa_vals.push(dsts[0].0);
+                        }
+                    } else if s.defs.len() == 1 {
                         if let Node::Op(op, _, _) = ar.get(s.defs[0].1) {
                             defop.push((s.defs[0].0 .0, op));
                         }
@@ -531,6 +557,17 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
                     if let Some((op, ..)) = barrier_key(ins) {
                         p.barrier_rows.push(row);
                         bar_ops.push(op);
+                    }
+                    if let SsaInstr::Prim { dsts, op, fail: None, .. } = ins {
+                        if dsts.len() == 1 {
+                            let (code, _) = beamc_core::encode::prim_key(op);
+                            if matches!(
+                                beamc_core::mach_verify::linear::table::prim_row(code).map(|r| r.result),
+                                Some(beamc_core::mach_verify::linear::table::PrimResult::Query)
+                            ) {
+                                query_vals.push(dsts[0].0);
+                            }
+                        }
                     }
                     if matches!(
                         ins,
@@ -616,15 +653,19 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tup
                     _ => None,
                 };
                 let op = cv.and_then(|v| defop.iter().rev().find(|d| d.0 == v).map(|d| d.1));
+                let is_q = cv.is_some_and(|v| query_vals.contains(&v));
+                let is_ifa_in = cv.is_some_and(|v| inline_ifa_vals.contains(&v));
                 p.stop(bi, None);
                 p.decisions.push(match op {
                     Some(op) => rules_of_op(op, false),
-                    None => vec![W_I64_CMP, W_TERM_ORDER, W_EXACT_EQ_IMM, W_TYPE_SET],
+                    None if is_ifa_in => vec![W_FUN_ARITY],
+                    None if is_q => vec![W_PRIM_BOOL],
+                    None => vec![W_I64_CMP, W_TERM_ORDER, W_EXACT_EQ_IMM, W_TYPE_SET, W_PRIM_BOOL, W_FUN_ARITY],
                 });
                 // Branch: edge 0 iff `cond` (`src_term` sees the arm past the failure arms).
                 let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
                 p.derive.push(DeriveCand {
-                    rows: derive_rows(op, false),
+                    rows: if is_q || is_ifa_in { Vec::new() } else { derive_rows(op, false) },
                     holds: arm.checked_sub(nfail) == Some(0),
                     nbar: p.barrier_rows.len() as u32,
                 });

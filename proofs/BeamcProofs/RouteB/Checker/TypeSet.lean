@@ -1360,8 +1360,12 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
   obtain ⟨n1, n6, n11, n18, n20, n23, n26, n28⟩ := codes27
   rw [c27] at h
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
-    W_LIT_SAME_eq, (eq_false (by decide) : ((27#u16 : Std.U16) = 29#u16) = False), ↓reduceIte] at h
+  have c30 : certcheck_word.W_PRIM_BOOL = 30#u16 := by unfold certcheck_word.W_PRIM_BOOL; rfl
+  have c31 : certcheck_word.W_FUN_ARITY = 31#u16 := by unfold certcheck_word.W_FUN_ARITY; rfl
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, c30, c31, n1, n6, n11, n18, n20, n23, n26, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((27#u16 : Std.U16) = 29#u16) = False),
+    (eq_false (by decide) : ((27#u16 : Std.U16) = 30#u16) = False),
+    (eq_false (by decide) : ((27#u16 : Std.U16) = 31#u16) = False), ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm

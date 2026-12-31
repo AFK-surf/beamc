@@ -296,7 +296,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨good, bad⟩ := step_arith code reads
   have quiet : Quiet X.f X.base X.m σ1 :=
     ⟨at1.md, b', sb, hsb, .inl ⟨k.val, _, hins, at1.pc, .inr (by
-      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl),
+      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> exact .inl rfl),
       fun ⟨_, _, _, _, h, _⟩ => by cases ho : arithOp op <;> rw [ho] at h <;> cases h⟩⟩
   refine ⟨σ1, tr1, st1, er1, pk, quiet, nl,
     arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩

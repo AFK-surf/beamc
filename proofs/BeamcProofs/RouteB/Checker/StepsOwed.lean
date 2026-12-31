@@ -452,7 +452,15 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               (CF g hg).2 (regs g hg) U
               (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
               stack hs.2.1 hs.2.2 A hna (fun n h => hm ⟨n, h⟩) he ra
-        out := fun hk ci y cl σ1 tr1 A hna he ra run er1 stop pk => by
+        funArity := fun hk ci y cl A hnfa he next_of ra => by
+          have hl : i + 1 < p.shape.len := by
+            have h1 := hx.2.1
+            by_contra h
+            exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
+          exact RtOutFunArity.out_funArity R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+            (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 here1 hop trav ep hI hp hx hl hk arm stack
+            hs.2.1 hs.2.2 A hnfa he next_of ra hsafe
+        out := fun hk ci y cl σ1 tr1 A hna hnfa he ra run er1 stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
@@ -484,7 +492,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                   rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack
-                hs.2.1 hs.2.2 A he ra run stop pk e
+                hs.2.1 hs.2.2 A he ra run stop pk e hnfa
             · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
                 simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                 exact e ▸ cl.atOp

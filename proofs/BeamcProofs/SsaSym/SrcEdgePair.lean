@@ -48,11 +48,30 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · -- Pure
     replace h := iteB_f (c := false) rfl h
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
-    bindv h as ⟨vi, i1⟩ with hx
-    bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    bindv h as b3 with hb3
+    cases b3
+    · replace h := iteB_f rfl h
+      bindv h as ⟨vi, i1⟩ with hx
+      bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+      bindv h as i2 with hi2
+      bindv h as ⟨z, back⟩ with hm
+      exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    · replace h := iteB_t rfl h
+      bindv h as b4 with hb4
+      cases b4
+      · replace h := iteB_f rfl h
+        exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+      · replace h := iteB_t rfl h
+        bad_if (alloc.vec.Vec.len args != 2#usize) as hlen2 in h
+        bindv h as i2 with hi2
+        bad_ifp i2 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne2 in h
+        bindv h as i3 with hi3
+        bad_ifp i3 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne3 in h
+        bindv h as ⟨i4, ar3⟩ with hin
+        bindv h as ⟨vi, u0⟩ with hx
+        bindv h as i5 with hi5
+        bindv h as ⟨z, back⟩ with hm
+        exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Fallible
     bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
     bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
@@ -71,6 +90,10 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ⟨z, back⟩ with hm
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Raising
+    bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t rfl h
     bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h
@@ -98,6 +121,10 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as ps2 with hl
     exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
   · -- Effect
+    bindv h as bt0 with hbt0
+    cases bt0
+    · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t rfl h
     bindv h as handler with hh
     bindv h as bt with hbt
     bad_if bt as hbtf in h

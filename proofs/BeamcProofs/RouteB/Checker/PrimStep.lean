@@ -193,7 +193,9 @@ structure MapPrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep
           mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF))
 
 theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
-    (hc : W.C ci j = some c) {n0 : U32} (hop : c.op = .CallRt .Prim n0) (ha : steps[j]? = some a) :
+    (hc : W.C ci j = some c) {n0 : U32} (hop : c.op = .CallRt .Prim n0) (ha : steps[j]? = some a)
+    (nf : ∀ r1 key, c.pB.ri.args.val[1]? = some r1 →
+      mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (2#u32, key)) → False) :
     (∃ code nr n key xs roots, PrimStep W c a code nr n key xs roots) ∨
     (∃ code n key xs roots, MapPrimStep W c a code n key xs roots) := by
   obtain ⟨hp, op, imm, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inl ⟨.Prim, n0, hop, .inr trivial⟩)
@@ -238,10 +240,14 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
   have hn_cast_val : (UScalar.cast .U32 n_masked).val = n_masked.val := by
     rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
     exact lt_of_le_of_lt hnm_le (by decide)
-  rcases cases_ with ⟨hc8, hqp, hbo_row⟩ | ⟨hc10, hnr, hbo_row⟩ | ⟨hc11, htp, hbo_row⟩ | ⟨hc12, hnr, hbo_row⟩ |
-    ⟨hc13, hnr, hbo_row⟩ | ⟨hc18, hnr, hbo_row⟩ | ⟨hc22, hnr, hbo_row⟩
+  rcases cases_ with ⟨hc2, hqp, hbo_row⟩ | ⟨hc8, hqp, hbo_row⟩ | ⟨hc10, hnr, hbo_row⟩ |
+    ⟨hc11, htp, hbo_row⟩ | ⟨hc12, hnr, hbo_row⟩ | ⟨hc13, hnr, hbo_row⟩ |
+    ⟨hc18, hnr, hbo_row⟩ | ⟨hc22, hnr, hbo_row⟩
+  · -- `Query`: `IsFunctionArity` (2) is ruled out by `nf`
+    subst hc2
+    exact (nf r1 key hr1 hdesc).elim
   · -- `Query`: `HasMapFields` (8)
-    obtain ⟨-, hbo, args', ar1, hx, ws', ar2, roots', hcc, hcr, ho⟩ :=
+    obtain ⟨-, hbo, -, args', ar1, hx, ws', ar2, roots', hcc, hcr, ho⟩ :=
       BeamcProofs.RouteB.E2.prim_query_call_query_ok hqp hq
     have hnm_k := hmask_of_false hbo
     rw [hnm_k] at hnm_le hx
@@ -493,6 +499,90 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
       fun h => absurd (h.symm.trans hc22) (by decide)⟩
 
+/-- **The producer's step `a` at an `IsFunctionArity` primitive's call (`code = 2`, `PrimResult::Query`)**. -/
+structure PrimQueryStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (n : U32)
+    (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (roots : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
+  desc : ∃ r1, W.p0.ri.args.val[1]? = some r1 ∧
+    mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (2#u32, key))
+  count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
+    k.val ≤ 65535 ∧ n = UScalar.cast .U32 k
+  two : n = 2#u32
+  ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
+  kind : a.kind = .Barrier 7#u32 key xs roots
+  words : ∃ ar1, mach_verify.segprod.xreg_words c.arB n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF
+  writes : ∃ ar1 ar2, Grows c.arB ar1 ∧ mach_verify.segprod.call_clobbers c.pB ar1
+      (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 c.pB.ri.cret])) = ok (a.writes, ar2) ∧
+    mach_verify.segprod.call_roots c.pB W.mf ar2 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF
+
+theorem prim_query_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
+    (hc : W.C ci j = some c) {n0 : U32} (hop : c.op = .CallRt .Prim n0) (ha : steps[j]? = some a)
+    {r1 : U8} {key : alloc.vec.Vec U64} (hr1 : c.pB.ri.args.val[1]? = some r1)
+    (hdesc : mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (2#u32, key))) :
+    ∃ n xs roots, PrimQueryStep W c a n key xs roots := by
+  obtain ⟨hp, op, imm, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inl ⟨.Prim, n0, hop, .inr trivial⟩)
+  have e := c.eq
+  rw [hr, hop] at e
+  obtain ⟨nt, r, hnt, hrow, -, -, -, -, hrun⟩ :=
+    BeamcProofs.RouteB.E2.rt_row_call_ok
+      (BeamcProofs.RouteB.E2.one_op_callRt_row (sym := .Prim) trivial e).1
+  have hnt' : nt = .Prim := by
+    unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
+    exact (Result.ok_injective hnt).symm
+  subst hnt'
+  obtain ⟨hres, h2⟩ := prim_row_facts hrow
+  obtain ⟨r2, k, hr2, hcount, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
+  rcases hcase with ⟨hfresh, -⟩ | ⟨-, -, r1', code', key', prow, i3, i4, i5, nm, hr1', hdesc', hprow, hi3, rfl, rfl, rfl, hk, hq⟩
+  · rw [hres] at hfresh; cases hfresh
+  rw [hr1] at hr1'
+  cases Option.some.inj hr1'
+  rw [hdesc] at hdesc'
+  have ep := Result.ok_injective hdesc'
+  cases ep
+  obtain ⟨hpc', bar, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
+  have ⟨hqres, hcode2⟩ : prow.result = .Query ∧ prow.code = 2#u32 := by
+    rcases cases_ with ⟨hc2, hqres, -⟩ | ⟨hc8, -⟩ | ⟨hc10, -⟩ | ⟨hc11, -⟩ | ⟨hc12, -⟩ | ⟨hc13, -⟩ | ⟨hc18, -⟩ | ⟨hc22, -⟩
+    · exact ⟨hqres, hpc'.trans hc2⟩
+    · exact absurd hc8 (by decide)
+    · exact absurd hc10 (by decide)
+    · exact absurd hc11 (by decide)
+    · exact absurd hc12 (by decide)
+    · exact absurd hc13 (by decide)
+    · exact absurd hc18 (by decide)
+    · exact absurd hc22 (by decide)
+  obtain ⟨-, hbo, hn2, xs', ar1, hx, ws', ar2, roots', hcc, hcr, ho⟩ :=
+    BeamcProofs.RouteB.E2.prim_query_call_query_ok hqres hq
+  have hmask : k &&& ~~~i3 = k := by
+    have hbo' : (k &&& i3 != 0#u64) = false := hbo
+    have h0 : k &&& i3 = 0#u64 := by simpa using hbo'
+    have hs : (1#u64 <<< (32#i32 : Std.I32)) = ok 4294967296#u64 := by
+      rw [BeamcProofs.ushl_lit _ 32 _ (by decide) (by decide)]; rfl
+    have hi : i3 = 4294967296#u64 := by
+      unfold abi_names.PRIM_BRANCH_ONLY at hi3
+      exact Result.ok_injective (hi3.symm.trans hs)
+    subst hi
+    apply UScalar.eq_of_val_eq
+    have h0v : (k.bv &&& (4294967296#64 : BitVec 64)) = 0#64 := congrArg UScalar.bv h0
+    change (k.bv &&& ~~~(4294967296#64 : BitVec 64)).toNat = k.bv.toNat
+    congr 1
+    apply BitVec.eq_of_getLsbD_eq
+    intro jj
+    have h0j := congrArg (fun x => x.getLsbD jj) h0v
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, BitVec.getLsbD_zero] at h0j ⊢
+    by_cases hb : (4294967296#64 : BitVec 64).getLsbD jj = true
+    · simp only [hb, Bool.and_true] at h0j; simp [hb, h0j]
+    · simp [Bool.eq_false_iff.mpr hb]; exact fun hj _ => hj
+  rw [hmask] at hk hx hn2
+  rw [bar] at ho
+  simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+  obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+  obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+  have R := (I.lp _ _ hc).2
+  rw [R.ri] at hr1 hr2
+  rw [h2] at hr2
+  refine ⟨_, _, _, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hk, rfl⟩, hn2 hcode2, ⟨ws, hr⟩, hkd,
+    ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩,
+    ⟨ar1, ar2, xreg_words_grows hx, by rw [← hw]; exact hcc, hcr, g⟩⟩
+
 end Producer
 
 /-! ## The source's row of the barrier -/
@@ -568,7 +658,8 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
     (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (hop : key.1 = 7#u32) :
     ∃ ds op args fl code, ins = .Prim ds op args fl ∧ key.2.2 = args ∧ encode.prim_key op = ok (code, key.2.1) ∧
       (fl = none ∨ (op = .MapGetElements ∧ ∃ h, fl = some h)) ∧
-      ((op = .HasMapFields ∧ ds.val.length = 1) ∨
+      ((op = .IsFunctionArity ∧ ds.val.length = 1) ∨
+        (op = .HasMapFields ∧ ds.val.length = 1) ∨
         ((∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∧ ds.val.length = 1) ∨
         (op = .MapGetElements ∧ 2 ≤ args.val.length ∧ ds.val.length = args.val.length - 1) ∨
         (op = .MapPutAssoc ∧ ds.val.length = 1) ∨
