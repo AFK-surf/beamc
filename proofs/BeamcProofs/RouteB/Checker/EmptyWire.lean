@@ -221,6 +221,7 @@ theorem atBack_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
 /-- **At a macro step** on the machine's arm that stays in the function's frame, a path that goes on is at no cut
 point, and `EmptyPos` holds there. -/
 theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
+    (hP : BeamcProofs.RouteB.Checker.MacroWindow.ProducerOf P)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (hg : g < P.nfun) (F : FnFacts P g) (T : TableOf P g) (CL : CutLabels P g)
     (no : (P.W g).arF.overflow = false) {k k' : Nat} (hlt : k < k') (hin : InLen τ.len k') (hB : B P τ.st k')
@@ -242,7 +243,7 @@ theorem step_macro {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
     (hr : RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 tr) :
     ¬ CutAt P τ.st (k', 0) ∧
       EmptyPos (P.X g) (P.W g) (CutAt P τ.st) c (push π i (p.choice i)) (i + 1) (k', 0) := by
-  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hI push_same hr fr np win tail,
+  refine ⟨notCut_macro h0 hz thunk hg F T CL hlt hin hB nB R hP hI push_same hr fr np win tail,
     emptyPos_macro h0 hz thunk hg F T CL hlt hin hB nB R hI ep push_same sf (fun _ => nst)
       (arm_of_onArm T no hI oa pre) ?_⟩
   -- the run is back from the cold stub at the next boundary
@@ -291,6 +292,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
     (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
+    (hP : BeamcProofs.RouteB.Checker.MacroWindow.ProducerOf P)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (abs : ∀ g, g < P.nfun → ∀ i, InLen R.T.len (i + 1) → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (hnd : ∀ i, InLen R.T.len (i + 1) → AtHandlerResolver P (R.T.st i) →
@@ -340,7 +342,7 @@ theorem plain_next (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (h
       rw [← hC, ← h1]
       exact ep
     rw [hRB] at hB nB
-    obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
+    obtain ⟨a, b⟩ := step_macro (τ := trajOf R) h0 hz hP thunk hg (fn g hg) T CL no hlt hin hB nB run hI ep' sf
       (arm he) pre nst fn' (Nat.le_of_eq fr) (not_inProp_of np) win tail hr
     rw [hC]
     exact ⟨⟨a, fr, by rw [hU]; exact np⟩, b⟩

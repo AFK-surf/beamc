@@ -451,7 +451,7 @@ include hg F in
 `(k', 0)`). Named premises: `np` (UNW-BOUNDARY), `win` (a cut's `Label` is none of a resolver's ops) and `tail`
 (a tail resolver's `FrameExit` comes to its `TailJmpInd`, `TailCut.tail_notCut`). -/
 theorem notCut_macro
-    (hP : ProducerOf P)
+    (hP : BeamcProofs.RouteB.Checker.MacroWindow.ProducerOf P)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (τ.st k))
     (same : ∀ j < i, π' j = π j) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
     {tr : List (Nat × Nat)} (hr : RunAt (P.X g) c π' i pi ci ar0 w0 tr)
@@ -536,8 +536,9 @@ theorem notCut_macro
   · obtain ⟨⟨c', hcal, hcr⟩, q, hq, hres⟩ := hnh.1
     have hstepj := τ.step j (hin.le (by omega))
     obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal hstepj
-    obtain ⟨⟨hpc1, hfn1, -⟩, -⟩ := by
-      unfold MachEv.RowSat at hrow; rwa [hP.next c' hcr] at hrow
+    obtain ⟨hres', -, -⟩ := hrow
+    rw [hP.next c' hcr] at hres'
+    obtain ⟨hpc1, hfn1, -⟩ := hres'
     obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st j).func]? = some ops := by
       cases hf' : P.prog.funcs[(τ.st j).func]? with
       | some ops => exact ⟨ops, rfl⟩
