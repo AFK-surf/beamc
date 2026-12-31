@@ -193,7 +193,9 @@ theorem names (i : Nat) (n : String) (h : low.atom_table.val[i]? = some n) : pro
 
 theorem not_f0Builtin {m f a : Nat} : ¬ F0Builtin (prog.atomName m) (prog.atomName f) a := by
   rw [atomName, atomName]
-  simp [F0Builtin, f0Builtins]
+  intro h
+  have hnone : "" ∉ f0Builtins.map Prod.fst := by decide
+  exact hnone (List.mem_map_of_mem (f := Prod.fst) (show ("", "", a) ∈ f0Builtins from h))
 
 /-! ## `ProgStat` and `RunsOwe` -/
 
