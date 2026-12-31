@@ -1228,7 +1228,9 @@ theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
           have hpos2 : 2 ≤ pos.val := by scalar_tac
           have hrpv : p.resolver_pos.val = pos.val - 2 := by
             have h1 : p.resolver_pos = i := hrp
-            rw [h1]; scalar_tac
+            have a := UScalar.sub_equiv pos 2#usize
+            rw [hi] at a; simp at a
+            rw [h1]; omega
           exact .inr (.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpos2, hrpv,
             by rwa [hrp], i1, hi1, rfl⟩)
         | false =>
