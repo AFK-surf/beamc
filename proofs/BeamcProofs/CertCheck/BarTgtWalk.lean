@@ -1232,7 +1232,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
     (hcol' : certcheck_mach.barrier_collects op' = ok true)
-    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH))
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -2070,7 +2070,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
               unfold Slice.index_usize
               simp [BeamcProofs.Ssa.deref_val, h0]
             rw [hidx]
-            have : imm.val[0]'h0 ≠ certcheck_mach.path_check.PRIM_BS_START_MATCH := by
+            unfold certcheck_mach.path_check.PRIM_BS_START_MATCH
+            simp only [bind_ok]
+            have : imm.val[0]'h0 ≠ UScalar.cast .U64 ssa.PRIM_BS_START_MATCH := by
               intro heq
               exact hkey (by rw [himm_eq, List.getElem?_eq_getElem h0, heq])
             simp [this]
@@ -2114,7 +2116,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
     (hcol' : certcheck_mach.barrier_collects op' = ok true)
-    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH))
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -2212,7 +2214,7 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
     (hcol' : certcheck_mach.barrier_collects op' = ok true)
-    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH))
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -2326,7 +2328,7 @@ theorem barTgt_places_mapGet_empty (gcG : GcGrows) {X : CutCtx World} {eC eC' : 
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
     (hcol' : certcheck_mach.barrier_collects op' = ok true)
-    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH))
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -2433,7 +2435,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
     (hcol' : certcheck_mach.barrier_collects op' = ok true)
-    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some certcheck_mach.path_check.PRIM_BS_START_MATCH)
+    (noBsm : op' ≠ certcheck_mach.path_check.B_PRIM ∨ imm'.val[0]? ≠ some (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH))
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')

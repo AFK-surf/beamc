@@ -404,7 +404,7 @@ def abi_names.direct_bif.MODULE_LIMIT : Result Std.U32 :=
 def abi_names.direct_bif.MAX_ARITY : Std.Usize := 3#usize
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.from_rt
   (sym : beamc_core.mach.RtSym) : Result BeamcCore.Mach.abi_names.native_thunk.NativeThunk := do
   match sym with
@@ -431,7 +431,7 @@ def abi_names.native_thunk.NativeThunk.from_rt
   | beamc_core.mach.RtSym.BsMatch => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.ALL
   : Slice BeamcCore.Mach.abi_names.native_thunk.NativeThunk :=
@@ -465,7 +465,7 @@ def abi_names.native_thunk.NativeThunk.ALL
       ])
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::FIRST_FUNC_ID]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   do
@@ -475,7 +475,7 @@ def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   core.num.U32.MAX - i2
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_id]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_id
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) : Result Std.U32 := do
   let self1 := read_discriminant self
@@ -484,7 +484,7 @@ def abi_names.native_thunk.NativeThunk.func_id
   i1 + i
 
 /-- [beamc_core::abi_names::native_thunk::{impl core::cmp::PartialEq<beamc_core::abi_names::native_thunk::NativeThunk> for beamc_core::abi_names::native_thunk::NativeThunk}::eq]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32
     Visibility: public -/
 def abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
@@ -4019,7 +4019,7 @@ def ssa_sym.ssa.all3
   else ok false
 
 /-- [beamc_core::ssa::cmp_op_code]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 859:0-866:2
     Visibility: public -/
 def ssa.cmp_op_code (v : BeamcCore.Opt.ssa.CmpOp) : Result Std.U32 := do
   match v with
@@ -4038,7 +4038,7 @@ def ssa_sym.ssa.cmp_code (c : BeamcCore.Opt.ssa.CmpOp) : Result Std.U16 := do
   ok (UScalar.cast .U16 i)
 
 /-- [beamc_core::ssa::type_test_code]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 825:0-843:2
     Visibility: public -/
 def ssa.type_test_code (v : BeamcCore.Opt.ssa.TypeTest) : Result Std.U32 := do
   match v with
@@ -45901,7 +45901,7 @@ def ssa.prim_opcode (op : BeamcCore.Opt.ssa.PrimOp) : Result Std.U32 := do
   | BeamcCore.Opt.ssa.PrimOp.NifStart => ok ssa.PRIM_NIF_START
 
 /-- [beamc_core::ssa::float_op_code]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 870:0-877:2
     Visibility: public -/
 def ssa.float_op_code (v : BeamcCore.Opt.ssa.FloatOp) : Result Std.U32 := do
   match v with
@@ -45913,52 +45913,52 @@ def ssa.float_op_code (v : BeamcCore.Opt.ssa.FloatOp) : Result Std.U32 := do
   | BeamcCore.Opt.ssa.FloatOp.Sqrt => ok 5#u32
 
 /-- [beamc_core::ssa::BSK_APPEND]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_APPEND : Std.U32 := 7#u32
 
 /-- [beamc_core::ssa::BSK_STRING]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_STRING : Std.U32 := 6#u32
 
 /-- [beamc_core::ssa::BSK_UTF32]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_UTF32 : Std.U32 := 5#u32
 
 /-- [beamc_core::ssa::BSK_UTF16]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_UTF16 : Std.U32 := 4#u32
 
 /-- [beamc_core::ssa::BSK_UTF8]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_UTF8 : Std.U32 := 3#u32
 
 /-- [beamc_core::ssa::BSK_BINARY]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_BINARY : Std.U32 := 2#u32
 
 /-- [beamc_core::ssa::BSK_FLOAT]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_FLOAT : Std.U32 := 1#u32
 
 /-- [beamc_core::ssa::BSK_INTEGER]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_INTEGER : Std.U32 := 0#u32
 
 /-- [beamc_core::ssa::BSK_PRIVATE_APPEND]
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 @[global_simps, irreducible] def ssa.BSK_PRIVATE_APPEND : Std.U32 := 8#u32
 
 /-- [beamc_core::ssa::bs_kind_code]:
-    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs'
+    Source: 'crates/beamc-core/src/ssa/mod.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/mod.rs', lines 846:0-856:2
     Visibility: public -/
 def ssa.bs_kind_code (v : BeamcCore.Opt.ssa.BsKind) : Result Std.U32 := do
   match v with
@@ -47143,7 +47143,8 @@ def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
 /-- [beamc_core::certcheck_mach::path_check::PRIM_BS_START_MATCH]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[global_simps, irreducible]
-def certcheck_mach.path_check.PRIM_BS_START_MATCH : Std.U64 := 35#u64
+def certcheck_mach.path_check.PRIM_BS_START_MATCH : Result Std.U64 :=
+  ok (UScalar.cast .U64 ssa.PRIM_BS_START_MATCH)
 
 /-- [beamc_core::certcheck_mach::path_check::B_PRIM]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
@@ -47162,7 +47163,8 @@ def certcheck_mach.path_check.is_bs_start_match_barrier
     if i = 1#usize
     then
       let i1 ← Slice.index_usize imm 0#usize
-      ok (i1 = certcheck_mach.path_check.PRIM_BS_START_MATCH)
+      let i2 ← certcheck_mach.path_check.PRIM_BS_START_MATCH
+      ok (i1 = i2)
     else ok false
   else ok false
 
@@ -92296,7 +92298,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "unique_integer"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92306,7 +92308,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "get"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92426,7 +92428,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "info"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92436,7 +92438,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92446,7 +92448,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92456,7 +92458,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "first_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92466,7 +92468,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92476,7 +92478,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "next_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92486,7 +92488,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92496,7 +92498,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "rename"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92506,7 +92508,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "setopts"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92516,7 +92518,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92526,7 +92528,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92536,7 +92538,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92546,7 +92548,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add_get"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92556,7 +92558,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "exchange"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92566,7 +92568,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -92576,7 +92578,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,

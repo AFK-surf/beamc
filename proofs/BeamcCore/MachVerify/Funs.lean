@@ -281,7 +281,7 @@ def abi_names.direct_bif.is_inline_bif
     b26) || b27)
 
 /-- [beamc_core::abi_names::direct_bif::MFA_ROWS]
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 520:0-520:32 -/
 @[global_simps, irreducible]
 def abi_names.direct_bif.MFA_ROWS
   : Array abi_names.direct_bif.MfaRow 309#usize :=
@@ -1360,7 +1360,7 @@ def abi_names.direct_bif.MFA_ROWS
     ]
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.ALL
   : Slice BeamcCore.Mach.abi_names.native_thunk.NativeThunk :=
@@ -1394,7 +1394,7 @@ def abi_names.native_thunk.NativeThunk.ALL
       ])
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::FIRST_FUNC_ID]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   do
@@ -1404,7 +1404,7 @@ def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   core.num.U32.MAX - i2
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_id]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_id
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) : Result Std.U32 := do
   let self1 := read_discriminant self
@@ -1413,14 +1413,14 @@ def abi_names.native_thunk.NativeThunk.func_id
   i1 + i
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::is_reserved]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.is_reserved
   (func : Std.U32) : Result Bool := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
   ok (func >= i)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.from_rt
   (sym : beamc_core.mach.RtSym) : Result BeamcCore.Mach.abi_names.native_thunk.NativeThunk := do
   match sym with
@@ -1447,7 +1447,7 @@ def abi_names.native_thunk.NativeThunk.from_rt
   | beamc_core.mach.RtSym.BsMatch => ok BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BsMatch
 
 /-- [beamc_core::abi_names::native_thunk::{impl core::cmp::PartialEq<beamc_core::abi_names::native_thunk::NativeThunk> for beamc_core::abi_names::native_thunk::NativeThunk}::eq]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32
     Visibility: public -/
 def abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
@@ -15578,7 +15578,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "unique_integer"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15588,7 +15588,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erlang"),
        function := (toStr "get"),
        arity := 0#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15708,7 +15708,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "info"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15718,7 +15718,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15728,7 +15728,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15738,7 +15738,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "first_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15748,7 +15748,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "last_lookup"),
        arity := 1#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15758,7 +15758,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "next_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15768,7 +15768,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "prev_lookup"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15778,7 +15778,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "rename"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15788,7 +15788,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "ets"),
        function := (toStr "setopts"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15798,7 +15798,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15808,7 +15808,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15818,7 +15818,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15828,7 +15828,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "add_get"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15838,7 +15838,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "atomics"),
        function := (toStr "exchange"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15848,7 +15848,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_get"),
        arity := 2#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
@@ -15858,7 +15858,7 @@ def mach_verify.linear.table.ADMITTED
        module := (toStr "erts_internal"),
        function := (toStr "counters_put"),
        arity := 3#usize,
-       footprint := 1#u8,
+       footprint := mach_verify.linear.table.FP_WORLD,
        collects := true,
        suspends := false,
        may_exit := true,
