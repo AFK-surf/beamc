@@ -3024,4 +3024,24 @@ theorem hregs_of_srcStart {X : CutCtx World} {pi ci : Std.Usize}
   have hpre0 := srcRows_absPrefix hrows hovS hboundS
   exact hregs_of_srcRows_allow hrows hpc hsmf hovS hboundS hpre0 hden ha hnr (.inl hstart)
 
+/-- `barrier_no_exc ins = ok true` says every handler/fail field of `ins` is `none`. -/
+theorem barrier_no_exc_spec {ins : BeamcCore.Opt.ssa.SsaInstr}
+    (h : certcheck_mach.path_check.barrier_no_exc ins = ok true) :
+    (∀ ds func us exc, ins = .CallDirect ds func us exc → exc = none) ∧
+    (∀ ds m fn us exc, ins = .CallBif ds m fn us exc → exc = none) ∧
+    (∀ ds m fn us exc, ins = .CallApply ds m fn us exc → exc = none) ∧
+    (∀ ds fn us exc, ins = .CallFun ds fn us exc → exc = none) ∧
+    (∀ ds op args fail1, ins = .Prim ds op args fail1 → fail1 = none) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro _ _ _ exc he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
+    have e := Result.ok_injective h; cases exc <;> simp [core.option.Option.is_none] at e ⊢
+  · intro _ _ _ _ exc he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
+    have e := Result.ok_injective h; cases exc <;> simp [core.option.Option.is_none] at e ⊢
+  · intro _ _ _ _ exc he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
+    have e := Result.ok_injective h; cases exc <;> simp [core.option.Option.is_none] at e ⊢
+  · intro _ _ _ exc he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
+    have e := Result.ok_injective h; cases exc <;> simp [core.option.Option.is_none] at e ⊢
+  · intro _ _ _ fail1 he; subst he; unfold certcheck_mach.path_check.barrier_no_exc at h
+    have e := Result.ok_injective h; cases fail1 <;> simp [core.option.Option.is_none] at e ⊢
+
 end BeamcProofs.CertCheck.CutWalk
