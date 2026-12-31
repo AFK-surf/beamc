@@ -2773,9 +2773,9 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨_, hpx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, hk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, hseg, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨hpcl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hpc
-  obtain ⟨hpxl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hpx
-  obtain ⟨hkl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hk
+  obtain ⟨hpcl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpc
+  obtain ⟨hpxl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hpx
+  obtain ⟨hkl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hk
   obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
   obtain ⟨st0, hst0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨vub, hvub, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2803,7 +2803,7 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨v14, hv14, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨v15, hv15, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨ci1, hci1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨hil, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hci1
+  obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hci1
   obtain ⟨⟨ar40, l1⟩, hsf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨o, ar4⟩, hpr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   rcases o with _ | br
