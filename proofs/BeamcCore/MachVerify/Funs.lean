@@ -13712,8 +13712,8 @@ def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array mach_verify.linear.table.Admitted 231#usize :=
-  Array.make 231#usize [
+  : Array mach_verify.linear.table.Admitted 237#usize :=
+  Array.make 237#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -16023,6 +16023,66 @@ def mach_verify.linear.table.ADMITTED
        suspends := true,
        may_exit := true,
        fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "binary"),
+       function := (toStr "compile_pattern"),
+       arity := 1#usize,
+       footprint := 1#u8,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "ets"),
+       function := (toStr "match_spec_run_r"),
+       arity := 3#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_binary"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_binary"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_iovec"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "term_to_iovec"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
      } : mach_verify.linear.table.Admitted)
     ]
 
@@ -16039,7 +16099,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 231#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 237#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

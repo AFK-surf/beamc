@@ -1532,7 +1532,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 393] = [
+        let cases: [Case; 405] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1928,6 +1928,18 @@ fn builtins_answer_through_the_thunks() {
             ("binary", "matches", vec![Eterm::OK, pat], Err((error, "badarg"))),
             ("binary", "matches", vec![hay, pat, Eterm::NIL], Ok("[{1,1},{3,1}]")),
             ("binary", "matches", vec![hay, pat, Eterm::OK], Err((error, "badarg"))),
+            ("binary", "compile_pattern", vec![pat], Ok("a compiled pattern")),
+            ("binary", "compile_pattern", vec![Eterm::small(123)], Err((error, "badarg"))),
+            ("ets", "match_spec_run_r", vec![Eterm::NIL, crate::bif_ext::ets_match_spec_compile(p, &[ms]).unwrap(), Eterm::NIL], Ok("[]")),
+            ("ets", "match_spec_run_r", vec![Eterm::small(123), Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "term_to_binary", vec![Eterm::OK], Ok("<<131,119,2,111,107>>")),
+            ("erlang", "term_to_binary", vec![Eterm::small(1)], Ok("<<131,97,1>>")),
+            ("erlang", "term_to_binary", vec![Eterm::OK, Eterm::NIL], Ok("<<131,119,2,111,107>>")),
+            ("erlang", "term_to_binary", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "term_to_iovec", vec![Eterm::OK], Ok("[<<131,119,2,111,107>>]")),
+            ("erlang", "term_to_iovec", vec![Eterm::small(1)], Ok("[<<131,97,1>>]")),
+            ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::NIL], Ok("[<<131,119,2,111,107>>]")),
+            ("erlang", "term_to_iovec", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1958,6 +1970,7 @@ fn builtins_answer_through_the_thunks() {
                 ("make_ref", _) => &["scheduler.rs:NEXT_REF"],
                 ("match_spec_compile", Ok(_)) => &["scheduler.rs:NEXT_REF"],
                 ("unique_integer", Ok(_)) => &["scheduler.rs:NEXT_REF"],
+                ("compile_pattern", Ok(_)) => &["scheduler.rs:NEXT_REF"],
                 _ => &[],
             };
             let direct = key.map(|key| {
@@ -1990,6 +2003,7 @@ fn builtins_answer_through_the_thunks() {
                             "the caller" => answer == p.pid(),
                             "a reference" => answer.is_local_ref(),
                             "a ref" => show(answer).starts_with("#Ref<"),
+                            "a compiled pattern" => show(answer).starts_with("{bm,#Ref<"),
                             _ => show(answer) == expected,
                         };
                         assert!(as_expected, "{name}: {}", show(answer));
@@ -3537,6 +3551,16 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("binary", "matches", |_| vec![Eterm::OK, Eterm::OK]),
     ("binary", "matches", |p| vec![heap::make_binary(p, b"a,b"), heap::make_binary(p, b","), Eterm::NIL]),
     ("binary", "matches", |_| vec![Eterm::OK, Eterm::OK, Eterm::OK]),
+    ("binary", "compile_pattern", |p| vec![heap::make_binary(p, b"a")]),
+    ("binary", "compile_pattern", |_| vec![Eterm::small(123)]),
+    ("ets", "match_spec_run_r", |p| { let b = heap::make_list(p, &[Eterm::TRUE]); let r = heap::make_tuple(p, &[crate::atom!("_"), Eterm::NIL, b]); let l = heap::make_list(p, &[r]); let ms = crate::bif_ext::ets_match_spec_compile(p, &[l]).unwrap(); let xs = heap::make_list(p, &[Eterm::small(1)]); vec![xs, ms, Eterm::NIL] }),
+    ("ets", "match_spec_run_r", |_| vec![Eterm::small(123), Eterm::OK, Eterm::NIL]),
+    ("erlang", "term_to_binary", |_| vec![Eterm::OK]),
+    ("erlang", "term_to_binary", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "term_to_binary", |_| vec![Eterm::OK, Eterm::OK]),
+    ("erlang", "term_to_iovec", |_| vec![Eterm::OK]),
+    ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "term_to_iovec", |_| vec![Eterm::OK, Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3567,7 +3591,8 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("os", "system_time", "0"), ("erlang", "timestamp", "0"),
       ("erlang", "time_offset", "0"), ("os", "timestamp", "0"), ("os", "perf_counter", "0"),
       ("erlang", "unique_integer", "0"), ("erlang", "get", "0"), ("ets", "is_compiled_ms", "1"),
-      ("erlang", "phash2", "1"), ("erlang", "external_size", "1")];
+      ("erlang", "phash2", "1"), ("erlang", "external_size", "1"),
+      ("erlang", "term_to_binary", "1"), ("erlang", "term_to_iovec", "1")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -4185,6 +4210,11 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("binary", "match", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), Eterm::NIL] }),
     ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y])] }),
     ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), Eterm::NIL] }),
+    ("ets", "match_spec_run_r", |p| { let b = heap::make_list(p, &[Eterm::TRUE]); let r = heap::make_tuple(p, &[crate::atom!("_"), Eterm::NIL, b]); let l = heap::make_list(p, &[r]); let ms = crate::bif_ext::ets_match_spec_compile(p, &[l]).unwrap(); vec![long(p, Eterm::NIL), ms, Eterm::NIL] }),
+    ("erlang", "term_to_binary", |p| vec![long(p, Eterm::NIL)]),
+    ("erlang", "term_to_binary", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
+    ("erlang", "term_to_iovec", |p| vec![long(p, Eterm::NIL)]),
+    ("erlang", "term_to_iovec", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
     ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),

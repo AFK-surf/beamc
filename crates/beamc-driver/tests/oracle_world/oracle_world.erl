@@ -291,6 +291,12 @@ s({binary, match}, [B, P]) -> R = binary:match(B, P), id(R);
 s({binary, match}, [B, P, O]) -> R = binary:match(B, P, O), id(R);
 s({binary, matches}, [B, P]) -> R = binary:matches(B, P), id(R);
 s({binary, matches}, [B, P, O]) -> R = binary:matches(B, P, O), id(R);
+s({binary, compile_pattern}, [P]) -> R = is_reference(element(2, binary:compile_pattern(P))), id(R);
+s({ets, match_spec_run_r}, [L, MS, A]) -> R = ets:match_spec_run_r(L, MS, A), id(R);
+s({erlang, term_to_binary}, [T]) -> R = erlang:term_to_binary(T), id(R);
+s({erlang, term_to_binary}, [T, O]) -> R = erlang:term_to_binary(T, O), id(R);
+s({erlang, term_to_iovec}, [T]) -> R = erlang:term_to_iovec(T), id(R);
+s({erlang, term_to_iovec}, [T, O]) -> R = erlang:term_to_iovec(T, O), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -524,6 +530,12 @@ t({binary, match}, [B, P]) -> binary:match(B, P);
 t({binary, match}, [B, P, O]) -> binary:match(B, P, O);
 t({binary, matches}, [B, P]) -> binary:matches(B, P);
 t({binary, matches}, [B, P, O]) -> binary:matches(B, P, O);
+t({binary, compile_pattern}, [P]) -> is_reference(element(2, binary:compile_pattern(P)));
+t({ets, match_spec_run_r}, [L, MS, A]) -> ets:match_spec_run_r(L, MS, A);
+t({erlang, term_to_binary}, [T]) -> erlang:term_to_binary(T);
+t({erlang, term_to_binary}, [T, O]) -> erlang:term_to_binary(T, O);
+t({erlang, term_to_iovec}, [T]) -> erlang:term_to_iovec(T);
+t({erlang, term_to_iovec}, [T, O]) -> erlang:term_to_iovec(T, O);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1499,7 +1511,14 @@ batch14_cases() ->
     bifs("binary:match/2", {binary, match}, [{ok, [<<"a,b,a">>, <<",">>]}, {bad, [ok, <<",">>]}]),
     bifs("binary:match/3", {binary, match}, [{ok, [<<"a,b,a">>, <<",">>, []]}, {bad, [<<"a,b">>, <<",">>, ok]}]),
     bifs("binary:matches/2", {binary, matches}, [{ok, [<<"a,b,a">>, <<",">>]}, {bad, [ok, <<",">>]}]),
-    bifs("binary:matches/3", {binary, matches}, [{ok, [<<"a,b,a">>, <<",">>, []]}, {bad, [<<"a,b">>, <<",">>, ok]}]).
+    bifs("binary:matches/3", {binary, matches}, [{ok, [<<"a,b,a">>, <<",">>, []]}, {bad, [<<"a,b">>, <<",">>, ok]}]),
+    [record({"binary:compile_pattern/1", ok, Form}, fun() -> R = bif({binary, compile_pattern}, [<<"a">>], Form), case R of {r, {bm, V}} -> {r, is_reference(V)}; _ -> R end end) || Form <- [s, t, a]],
+    bifs("binary:compile_pattern/1", {binary, compile_pattern}, [{bad, [123]}]),
+    bifs("ets:match_spec_run_r/3", {ets, match_spec_run_r}, [{ok, [[], ets:match_spec_compile([{'$1', [], ['$1']}]), [0]]}, {bad, [123, ok, []]}]),
+    bifs("erlang:term_to_binary/1", {erlang, term_to_binary}, [{ok, [ok]}]),
+    bifs("erlang:term_to_binary/2", {erlang, term_to_binary}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]),
+    bifs("erlang:term_to_iovec/1", {erlang, term_to_iovec}, [{ok, [ok]}]),
+    bifs("erlang:term_to_iovec/2", {erlang, term_to_iovec}, [{ok, [ok, [deterministic]]}, {bad, [ok, [bad]]}]).
 
 %% ---- send
 
