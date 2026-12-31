@@ -2762,4 +2762,83 @@ theorem srcRows_absPrefix {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
       exact (ih hxov hxb).trans (hg.2 h1 h2)
   exact (hwalk_pre hch hovB hbB).trans hpre_b
 
+/-- Every accepted path has a `SrcStart` regardless of `X.abi.heap_reg`. -/
+theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    (hA : Accepted X pi ci ar0 w0) :
+    ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
+  obtain ⟨ar', w', h, -⟩ := hA
+  unfold certcheck_mach.path_check.path at h
+  obtain ⟨_, hpc, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, hpx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, hk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, hseg, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hpcl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hpc
+  obtain ⟨hpxl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hpx
+  obtain ⟨hkl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hk
+  obtain ⟨hsegl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
+  obtain ⟨st0, hst0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨vub, hvub, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨vraw, hvraw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨homes, ar1⟩, hhomes, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨alive0, ar1a⟩, hal0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩, h1, h⟩ :=
+    (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, _, _, e1⟩ := BeamcProofs.CertCheck.CutWalk.path_loop0_k h1
+  simp only [Prod.mk.injEq] at e1
+  obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
+  change (if _ then _ else _) = _ at h
+  split at h
+  · have := Result.ok_injective h; simp at this
+  rename_i hcode
+  have hcode' : code = opt_verify.VALID := by
+    by_contra hne; exact hcode (by simp [hne])
+  subst hcode'
+  obtain ⟨⟨ar3, st2⟩, hheap, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v11, hv11, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨l, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v12, hv12, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨al, hal, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v13, hv13, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v14, hv14, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨v15, hv15, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ci1, hci1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hil, rfl⟩ := BeamcProofs.CertCheck.CutWalk.vidx_ok _ _ _ hci1
+  obtain ⟨⟨ar40, l1⟩, hsf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨o, ar4⟩, hpr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rcases o with _ | br
+  · have := Result.ok_injective h; simp [opt_verify.VALID, certcheck_mach.CM_SYNC] at this
+  obtain ⟨tr, htr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨stM, hsm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar_cont, hbc, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨smf_allow, hsmf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩, hloop, h⟩ :=
+    (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hpc1 := BeamcProofs.CertCheck.CutWalk.path_loop1_pc hloop
+  simp only at hpc1
+  subst hpc1
+  change (if _ then _ else _) = _ at h
+  split at h
+  · have := Result.ok_injective h; simp at this
+  rename_i hcode1
+  have hcode1' : code1 = opt_verify.VALID := by
+    by_contra hne; exact hcode1 (by simp [hne])
+  subst hcode1'
+  obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if _ then _ else _) = _ at h
+  split at h
+  · have := Result.ok_injective h; simp [opt_verify.VALID, certcheck_mach.CM_SYNC] at this
+  obtain ⟨v16, hv16, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar7, stH, hpv⟩, hh1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨stH2, hp0⟩, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨stH3, rm⟩, hh3, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨st0', h0'⟩ := BeamcProofs.CertCheck.CutWalk.mstate_new
+  exact ⟨ar7, _, work2, hpcl, hpxl, hsegl, work1, ar40, { st2 with epoch_regs := v11 }, stM,
+    v13, v15, l1, ar4, br, v12, tr, ar5, st3, ps, cur, tend, v16, ar7, stH, hpv, stH2, hp0,
+    st0', stH3, rm, al, bar_cont, smf_allow,
+    ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
+      ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩,
+    ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩,
+    hpr, htr, hsm, hbc, hsmf, hv12, hloop, hv16, hh1, h0', hh2, hh3, rfl, rfl⟩
+
 end BeamcProofs.CertCheck.CutWalk
