@@ -482,8 +482,8 @@ theorem code_verify {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8
     repeat' first
       | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
-              encode.PRIM_OP_CORE_ONLY] <;> done))
+          | (simp [codeOf, ssa.PRIM_GET_EXCEPTION, ssa.PRIM_CATCH_VALUE,
+              ssa.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
@@ -498,8 +498,8 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
     repeat' first
       | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE,
-              BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY] <;> done))
+          | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
+              BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
       | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
