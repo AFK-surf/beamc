@@ -4,14 +4,15 @@
 //! scope gives everything back, no answer holds a pid nobody gave the scope, no process outside is
 //! harmed, and a call stops when its scope does.
 
-use super::promises::Promise;
+use super::promises::{self, Promise};
 use super::runner::tests::{body, owner, started, MB};
-use super::current;
+use super::ScopeRef;
 use crate::bif::{self, BifEntry, BifResult};
 use crate::heap;
 use crate::process::Proc;
 use crate::term::Eterm;
-use beamc_core::safety::bifs::{Ret, Row, ROWS};
+use beamc_core::abi_names::direct_bif;
+use beamc_core::opt::facts::bifs::{Ret, Row};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -177,9 +178,10 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
         }
         "ets:select/3" | "ets:select_reverse/3" | "ets:match/3" | "ets:match_object/3" => {
             let table = named(h, "ets:new/2", &[atom("table"), Eterm::NIL]).expect("a table");
+            let insert = builtin("ets:insert/2");
             for i in 0..1000 {
                 let row = h.tuple(&[small(i)]);
-                named(h, "ets:insert/2", &[table, row]);
+                assert!(call(h, insert, &[table, row]).is_ok());
             }
             let row = h.tuple(&["$1"].map(atom));
             let body = h.list(&["$1"].map(atom));
@@ -190,15 +192,15 @@ fn right(h: &mut Proc, name: &str) -> Vec<Eterm> {
     }
 }
 
-/// The pids in `answer` that are neither the scope's own nor `parent`.
-fn not_given(answer: Eterm, parent: Eterm) -> Vec<Eterm> {
+/// The pids in `answer` that are neither `scope`'s own nor `parent`.
+fn not_given(scope: ScopeRef, answer: Eterm, parent: Eterm) -> Vec<Eterm> {
     let (mut found, mut stack, mut looked) = (Vec::new(), vec![answer], 0);
     while let Some(term) = stack.pop() {
         looked += 1;
         if looked > 100_000 {
             break;
         }
-        if term.is_local_pid() && term != parent && current().is_foreign(term.pid_id()) {
+        if term.is_local_pid() && term != parent && scope.is_foreign(term.pid_id()) {
             found.push(term);
         } else if !term.is_immed() {
             heap::for_each_child(term, |child| stack.push(child));
@@ -218,9 +220,13 @@ fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
     }
 }
 
+fn builtin(name: &str) -> &'static BifEntry {
+    let is = |entry: &&'static BifEntry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name;
+    bif::every_entry().into_iter().find(is).unwrap_or_else(|| panic!("there is no {name}"))
+}
+
 fn named(h: &mut Proc, name: &str, args: &[Eterm]) -> Option<Eterm> {
-    let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
-    call(h, entry.expect("a builtin"), args).ok()
+    call(h, builtin(name), args).ok()
 }
 
 /// What the calls of one builtin have come to.
@@ -257,6 +263,9 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
     }
     let known = h.process().roots.len();
     assert!(known <= POOL);
+    // Not `current()`: a call may give up its turn and go on on another thread, and a function that
+    // does so may keep the address of what was the thread's own.
+    let scope = h.process().scope;
     let entry = calls.entry;
     let arity = entry.arity as usize;
     let mut promise = Promise::of(entry.module, entry.name, entry.arity);
@@ -312,7 +321,7 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             calls.answered.fetch_add(1, Ordering::Relaxed);
             // What ends early for want of room answers anything: nobody is left to read it.
             let broken = promise.as_mut().zip(given.as_ref()).and_then(|(promise, given)| promise.broken(given, *term));
-            if let Some(broken) = broken.filter(|_| !current().is_ending()) {
+            if let Some(broken) = broken.filter(|_| !scope.is_ending()) {
                 let last = calls.last.lock().unwrap();
                 calls.wrong.lock().unwrap().push(format!("{} (call {n}, of {last:?}) {broken}", calls.name));
             }
@@ -326,8 +335,8 @@ fn call_on(h: &mut Proc, calls: &Calls, total: usize) {
             Err(e) if e.class <= beamc_core::abi::EXC_EXIT => e.reason,
             Err(_) => Eterm::NIL,
         };
-        if !current().is_ending() {
-            for pid in not_given(term, parent) {
+        if !scope.is_ending() {
+            for pid in not_given(scope, term, parent) {
                 calls.wrong.lock().unwrap().push(format!("{} (call {n}) tells of {pid}", calls.name));
             }
         }
@@ -436,7 +445,7 @@ fn try_each(total: usize, chosen: fn(&BifEntry) -> bool) -> Vec<Tried> {
 }
 
 fn row(entry: &BifEntry) -> Option<&'static Row> {
-    ROWS.iter().find(|row| (row.module, row.function, row.arity) == (entry.module, entry.name, entry.arity))
+    promises::row(entry.module, entry.name, entry.arity)
 }
 
 /// Every builtin the compiler knows the answers of, with enough calls that each gives some.
@@ -467,8 +476,7 @@ fn what_is_the_programs_alone_is_refused() {
     owner(move |h| {
         let entry = body(move |h| {
             for name in names {
-                let entry = bif::every_entry().into_iter().find(|entry| format!("{}:{}/{}", entry.module, entry.name, entry.arity) == name);
-                let entry = entry.unwrap_or_else(|| panic!("there is no {name}"));
+                let entry = builtin(name);
                 let answer = call(h, entry, &vec![Eterm::NIL; entry.arity as usize]);
                 assert!(answer.is_err_and(|e| e.reason == crate::atom::atom("notsup")), "{name}");
             }
@@ -517,8 +525,8 @@ fn no_scope_makes_what_it_was_not_given() {
             assert_eq!(named(h, "erlang:monitor_node/2", &[atom(node), Eterm::TRUE]), None);
 
             // A pattern whose compilation takes longer than a turn.
-            let long = h.binary(&vec![b'a'; (1 << 13) + 1]);
-            assert_eq!(named(h, "re:compile/1", &[long]).filter(|answer| answer.tuple_elems()[0] == atom("ok")), None);
+            let long = h.binary(&vec![b'a'; 1 << 17]);
+            assert!(named(h, "re:compile/1", &[long]).is_some_and(|answer| answer.tuple_elems()[0] == atom("ok")));
         });
         let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
         assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
@@ -544,12 +552,29 @@ fn no_builtin_does_harm_whatever_it_is_called_with() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Bytes this process has from the C allocator.
+/// Whether nothing else runs in this process, which has a single arena: the test `name` is run again
+/// in one like that, or else what [`allocated`] tells is of everybody, or not of all.
+fn alone(name: &str) -> bool {
+    const ALONE: &str = "BEAMRT_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", &format!("scope::hostile::{name}"), "--nocapture"]).env(ALONE, "1").env("MALLOC_ARENA_MAX", "1");
+    // What a thread's own bins keep counts as taken.
+    command.env("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    false
+}
+
+/// Bytes this process has from the global allocator, if it is [`alone`]: what heap blocks and small
+/// binaries are cut from is not.
 #[cfg(target_env = "gnu")]
 fn allocated() -> i64 {
     // SAFETY: it only reads the allocator's own counts.
     let info = unsafe { libc::mallinfo2() };
-    (info.uordblks + info.hblkhd) as i64
+    (info.uordblks + info.hblkhd) as i64 + crate::fatal::fail_next::MAPPED.load(Ordering::Relaxed)
 }
 
 /// Arguments that `entry` answers for, each by its place on the roots of `h`.
@@ -584,7 +609,7 @@ fn answered(h: &mut Proc, entry: &BifEntry, name: &str) -> Vec<Vec<usize>> {
         let args: Vec<_> = places.iter().map(|&at| h.root(at)).collect();
         h.process().ctx.reds_left = 4000;
         let answer = bif::call_entry(h.process(), entry, &args);
-        if current().is_ending() {
+        if h.process().scope.is_ending() {
             break;
         }
         // One that takes longer than a turn is not gone on with.
@@ -611,12 +636,13 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
             h.bump_reds(4000);
             h.yield_now();
         }
-        (allocated(), current().account().used())
+        (allocated(), h.process().scope.account().used())
     };
     let (taken, charged) = settle(h);
-    let limit = current().limit() as i64;
+    let scope = h.process().scope;
+    let limit = scope.limit() as i64;
     let mut calls = 0;
-    while calls < CALLS as i64 && current().account().used() < limit / 2 {
+    while calls < CALLS as i64 && scope.account().used() < limit / 2 {
         let mut args: Vec<_> = args.iter().map(|&at| h.root(at)).collect();
         // The same number twice is often the same thing.
         if let Some(first) = args.first_mut().filter(|first| first.is_small()) {
@@ -637,11 +663,7 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
 #[test]
 #[cfg(target_env = "gnu")]
 fn what_a_builtin_keeps_is_charged() {
-    const NAME: &str = "scope::hostile::what_a_builtin_keeps_is_charged";
-    if std::env::var_os("BEAMRT_KEEPS").is_none() {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        let out = command.args(["--exact", NAME, "--nocapture"]).env("BEAMRT_KEEPS", "1").output().unwrap();
-        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if !alone("what_a_builtin_keeps_is_charged") {
         return;
     }
     let free = Arc::new(Mutex::new(Vec::new()));
@@ -696,4 +718,299 @@ fn what_a_builtin_keeps_is_charged() {
         assert!(tried.iter().any(|tried| tried == name), "{name} was not tried");
     }
     assert!(free.is_empty(), "{}", free.join("\n"));
+}
+
+/// What becomes of a scope of `limit` bytes that runs `f`.
+fn ends(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
+    let told = Arc::new(Mutex::new(String::new()));
+    let tell = told.clone();
+    owner(move |h| {
+        let entry = body(move |h| {
+            f(h);
+            h.yield_now();
+        });
+        let (s, scope) = started(h, limit, entry, Eterm::NIL);
+        *tell.lock().unwrap() = super::runner::tests::outcome(h, &s, &scope);
+    });
+    let told = told.lock().unwrap().clone();
+    told
+}
+
+/// Tables take memory for places no object is in: for those of objects that are gone, for shards,
+/// and for readers.
+#[test]
+#[cfg(target_env = "gnu")]
+fn what_a_table_takes_is_charged() {
+    if !alone("what_a_table_takes_is_charged") {
+        return;
+    }
+    /// A table of `objects` objects `{I}`, or all `{1}`: its place on the roots.
+    fn filled(h: &mut Proc, kind: &str, objects: i64) -> usize {
+        let options = h.list(&[atom(kind)]);
+        let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        let table = h.push_root(table);
+        let insert = builtin("ets:insert/2");
+        for i in 0..objects {
+            let object = h.tuple(&[Eterm::small(if kind == "duplicate_bag" { 1 } else { i })]);
+            assert!(call(h, insert, &[h.root(table), object]).is_ok());
+            h.gc_if_needed();
+        }
+        table
+    }
+    type Way = (&'static str, usize, fn(&mut Proc));
+    let ways: [Way; 6] = [
+        ("empty", 40, |h| {
+            let on = |h: &mut Proc, name| h.tuple(&[atom(name), Eterm::TRUE]);
+            let options = [on(h, "write_concurrency"), on(h, "read_concurrency")];
+            let options = h.list(&options);
+            named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+        }),
+        ("full", 1, |h| {
+            filled(h, "set", 70_000);
+        }),
+        ("ordered", 1, |h| {
+            filled(h, "ordered_set", 70_000);
+        }),
+        ("one key's", 1, |h| {
+            filled(h, "duplicate_bag", 70_000);
+        }),
+        ("emptied", 3, |h| {
+            let table = filled(h, "set", 70_000);
+            let delete = builtin("ets:delete/2");
+            for i in 0..70_000 {
+                assert!(call(h, delete, &[h.root(table), Eterm::small(i)]).is_ok());
+            }
+            let object = h.tuple(&[Eterm::small(-1)]);
+            named(h, "ets:insert/2", &[h.root(table), object]);
+        }),
+        ("all but one of one key's", 3, |h| {
+            let table = filled(h, "duplicate_bag", 70_000);
+            let kept = h.tuple(&[Eterm::small(1), Eterm::NIL]);
+            named(h, "ets:insert/2", &[h.root(table), kept]);
+            let gone = h.tuple(&[Eterm::small(1)]);
+            named(h, "ets:delete_object/2", &[h.root(table), gone]);
+        }),
+    ];
+    // A thread keeps memory to use again, for terms among others ([`crate::nif::heap::SPARE_WORDS`]).
+    // A table of any of these ways takes many times that, all of them together if it is empty.
+    const KEPT: i64 = 128 << 10;
+    for (name, times, way) in ways {
+        let outcome = ends(256 * MB, move |h| {
+            let settle = |h: &mut Proc| {
+                h.gc(true);
+                for _ in 0..8 {
+                    h.bump_reds(4000);
+                    h.yield_now();
+                }
+                (allocated(), h.process().scope.account().other())
+            };
+            let (taken, charged) = settle(h);
+            for _ in 0..times {
+                way(h);
+            }
+            let (taken_then, charged_then) = settle(h);
+            let (taken, charged) = (taken_then - taken, charged_then - charged);
+            assert!(taken < charged + charged / 4 + KEPT, "{name} tables take {taken} bytes and are charged {charged}");
+        });
+        assert_eq!(outcome, "{returned,normal}", "{name}");
+    }
+}
+
+/// What a builtin takes for itself while it runs counts, too.
+#[test]
+fn a_builtin_takes_no_more_than_there_is_room_for() {
+    type Way = (&'static str, fn(&mut Proc));
+    let ways: [Way; 3] = [
+        ("a record's fields", |h| {
+            // As many fields as the bytes could be of, which they are not.
+            const FIELDS: usize = 340_000;
+            let mut bytes = vec![131, crate::dist::etf::RECORD_EXT];
+            bytes.extend_from_slice(&(FIELDS as u32).to_be_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(b"w\x01aw\x01a");
+            bytes.extend_from_slice(&b"w\x01a".repeat(FIELDS));
+            let bytes = h.binary(&bytes);
+            named(h, "erlang:binary_to_term/1", &[bytes]);
+        }),
+        ("a match specification's terms", |h| {
+            let vars: Vec<_> = (0..200).map(|i| atom(&format!("${i}"))).collect();
+            let head = h.tuple(&vars);
+            let all = atom("$$");
+            let length = h.tuple(&[atom("length"), all]);
+            let guard = h.tuple(&[atom(">"), length, Eterm::small(0)]);
+            let guards = h.list(&vec![guard; 3000]);
+            let result = h.list(&[Eterm::TRUE]);
+            let clause = h.tuple(&[head, guards, result]);
+            let spec = h.list(&[clause]);
+            let object = h.tuple(&vec![Eterm::NIL; 200]);
+            let options = h.list(&[atom("set")]);
+            let table = named(h, "ets:new/2", &[atom("lists"), options]).expect("a table");
+            named(h, "ets:insert/2", &[table, object]).expect("an object");
+            named(h, "ets:select/2", &[table, spec]);
+        }),
+        ("bytes between bytes", |h| {
+            let bytes = h.binary(&vec![b'0'; 5 << 20]);
+            let bytes = heap::make_sub_binary(h.process(), bytes, 4, 8 * ((5 << 20) - 1));
+            named(h, "erts_internal:binary_to_integer/2", &[bytes, Eterm::small(10)]);
+        }),
+    ];
+    let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends(8 * MB, way))).collect();
+    assert!(ends.iter().all(|(_, end)| end == "memory_exceeded"), "{ends:?}");
+}
+
+/// Text is read a part at a time, each of which counts as work.
+#[test]
+fn reading_a_long_number_is_work() {
+    let outcome = ends(256 * MB, |h| {
+        let text = h.list(&vec![Eterm::small(i64::from(b'0')); 1 << 20]);
+        for (name, args) in [
+            ("string:list_to_float/1", vec![text]),
+            ("erts_internal:list_to_integer/2", vec![text, Eterm::small(10)]),
+        ] {
+            h.process().ctx.reds_left = 4000;
+            let _ = bif::call_entry(h.process(), builtin(name), &args);
+            assert!(h.process().ctx.reds_left < 4000 - (1 << 20) / 100, "{name}");
+            h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// What is gone through again for each item of a list or each field is counted each time.
+#[test]
+fn what_is_gone_through_many_times_is_work() {
+    const MANY: usize = 1000;
+    let outcome = ends(256 * MB, |h| {
+        let fields: Vec<_> = (0..MANY).map(|i| Eterm::from_atom(crate::atom::try_intern(&format!("field{i}")).unwrap())).collect();
+        for (i, name) in fields.iter().enumerate() {
+            h.process().scope.names.lock().unwrap().insert(name.atom_id(), Eterm::from_pid((1 << 27) + i as u64));
+            h.alias(false);
+            h.send(h.pid(), Eterm::NIL);
+        }
+        crate::scheduler::fetch_signals(h.process());
+        let record = crate::record::make(h.process(), fields[0], fields[0], true, &fields, &fields);
+        let updates: Vec<_> = fields.iter().map(|&field| (field, Eterm::NIL)).collect();
+        let updates = crate::map::from_pairs(h.process(), &updates);
+        let mut calls = vec![("records:update/4", vec![record, fields[0], fields[0], updates])];
+        for item in ["registered_name", "priority_messages", "memory"] {
+            let items = h.list(&vec![atom(item); MANY]);
+            calls.push(("erlang:process_info/2", vec![h.pid(), items]));
+        }
+        for (i, (name, args)) in calls.iter().enumerate() {
+            h.process().ctx.reds_left = 4000;
+            assert!(bif::call_entry(h.process(), builtin(name), args).is_ok());
+            // Half of them are gone through, at 64 words a reduction.
+            assert!(h.process().ctx.reds_left < 4000 - (MANY * MANY / 2 / 64) as i64 * 9 / 10, "{name} {i}");
+            h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// Ports stay where they are, another node's too.
+#[test]
+fn no_port_crosses() {
+    owner(|h| {
+        let entry = body(|h| {
+            h.receive_any(None);
+        });
+        let (s, scope) = started(h, 32 * MB, entry, Eterm::NIL);
+        let node = "other@host";
+        let port = crate::term::make_ext_port(h.process(), atom(node), 5, 1);
+        assert_eq!(named(h, "erlang:send/2", &[s.entry, port]), None);
+        assert!(named(h, "erlang:send/2", &[s.entry, Eterm::NIL]).is_some());
+        assert_eq!(super::runner::tests::outcome(h, &s, &scope), "{returned,normal}");
+    });
+}
+
+/// However a builtin is called by its name, its right is asked for: whoever answers a call without
+/// having looked into the table makes this fail.
+#[test]
+fn no_call_by_name_goes_round_the_table() {
+    // It tells the instance that there are hooks, and other tests export functions of these names.
+    if !alone("no_call_by_name_goes_round_the_table") {
+        return;
+    }
+    use crate::exports::{resolve_fun_impl, resolve_mfa_by_name, resolve_mfa_impl};
+    type Way = fn(&mut Proc, [Eterm; 2], u8) -> u64;
+    fn give(h: &mut Proc, args: &[Eterm]) -> *mut crate::ProcessCtx {
+        let p = h.process();
+        for (i, &arg) in args.iter().enumerate() {
+            p.set_x(i, arg);
+        }
+        &mut p.ctx
+    }
+    let ways: [(&str, Way); 7] = [
+        ("a call", |h, [m, f], n| resolve_mfa_impl(give(h, &vec![Eterm::NIL; n.into()]), m.0, f.0, n.into())),
+        ("a call by name", |h, [m, f], n| resolve_mfa_by_name(give(h, &vec![Eterm::NIL; n.into()]), m.0, f.0, n.into())),
+        ("apply/3", |h, [m, f], n| {
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            resolve_mfa_by_name(give(h, &[m, f, args]), atom("erlang").0, atom("apply").0, 3)
+        }),
+        ("apply/2", |h, [m, f], n| {
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            let fun = heap::make_export(h.process(), m, f, n.into());
+            resolve_mfa_by_name(give(h, &[fun, args]), atom("erlang").0, atom("apply").0, 2)
+        }),
+        ("a fun", |h, [m, f], n| {
+            let fun = heap::make_export(h.process(), m, f, n.into());
+            resolve_fun_impl(give(h, &vec![Eterm::NIL; n.into()]), fun.0, n.into())
+        }),
+        ("a call that waited", |h, [m, f], n| {
+            let ctx = give(h, &vec![Eterm::NIL; n.into()]);
+            h.process().apply_resume = Some((m, f, n.into()));
+            resolve_mfa_by_name(ctx, m.0, f.0, n.into())
+        }),
+        ("a direct call", |h, [m, f], n| {
+            let is = |&(module, name, arity): &(&str, &str, u8)| (atom(module), atom(name), arity) == (m, f, n);
+            let Some(id) = direct_bif::MFAS.iter().position(is) else {
+                h.process().ctx.exc_reason = atom("notsup").0;
+                return 0;
+            };
+            let key = m.atom_id() | (id as u32) << direct_bif::MODULE_LIMIT.trailing_zeros();
+            crate::bif_fast::call_direct(&mut h.process().ctx, key, Eterm::NIL.0, Eterm::NIL.0, Eterm::NIL.0)
+        }),
+    ];
+    bif::link_all_bif_families();
+    // As in a program whose modules have hooks: there the resolver has more to do.
+    crate::on_load::world(true);
+    let entries: Vec<_> = bif::every_entry().into_iter().filter(|entry| entry.root).collect();
+    assert!(entries.len() > 100, "{}", entries.len());
+    let outcome = ends(32 * MB, move |h| {
+        for entry in entries {
+            let (mf, n) = ([atom(entry.module), atom(entry.name)], entry.arity);
+            let name = format!("{}:{}/{n}", entry.module, entry.name);
+            for (what, way) in &ways {
+                h.process().ctx.exc_reason = 0;
+                let to = way(h, mf, n);
+                assert!([0, beamc_core::abi::TERM_THE_NON_VALUE].contains(&to), "{name} by {what}: {to:#x}");
+                assert_eq!(Eterm(h.process().ctx.exc_reason), atom("notsup"), "{name} by {what}");
+            }
+            h.process().ctx.exc_class = 0;
+            let args = h.list(&vec![Eterm::NIL; n.into()]);
+            let spawned = named(h, "erlang:spawn_monitor/3", &[mf[0], mf[1], args]).expect("a process");
+            let down = h.receive_any(None).expect("a message");
+            let (monitor, reason) = (down.tuple_elems()[1], down.tuple_elems()[4]);
+            assert!(crate::term::eq(monitor, spawned.tuple_elems()[1]));
+            assert_eq!(reason.tuple_elems()[0], atom("notsup"), "{name} by spawn/3");
+            h.process().roots.clear();
+            h.gc_if_needed();
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
+/// The names that a builtin has a right for each of.
+#[test]
+fn what_a_builtin_is_asked_for_is_in_its_table() {
+    let outcome = ends(32 * MB, |h| {
+        for &(name, args, items) in bif::ITEMS {
+            for &(item, root) in items {
+                let args = args(h, atom(item));
+                let refused = call(h, builtin(name), &args).is_err_and(|e| e.reason == atom("notsup"));
+                assert_eq!(refused, root, "{name}, {item}");
+            }
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
 }

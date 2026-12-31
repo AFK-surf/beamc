@@ -99,7 +99,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
         roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.
-        reductions: _, context_switches: _, call_history: _, lists_charged: _,
+        reductions: _, context_switches: _, call_history: _,
         id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
         async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
         monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
@@ -112,8 +112,8 @@ pub(crate) fn own_half(p: &Process) -> Items {
     let monitors: Vec<_> = monitors
         .iter()
         .map(|m| match *m {
-            MonEntry::Out { ref_id, target, registered_name, priority } => ("out", ref_id, show(target), registered_name, priority),
-            MonEntry::In { ref_id, watcher, priority } => ("in", ref_id, show(watcher), None, priority),
+            MonEntry::Out { ref_id, target, registered_name, tag, priority } => ("out", ref_id, show(target), registered_name, Some(show(tag)), priority),
+            MonEntry::In { ref_id, watcher, priority } => ("in", ref_id, show(watcher), None, None, priority),
         })
         .collect();
     let messages: Vec<_> = mbox.terms().map(show).collect();
@@ -217,7 +217,6 @@ visible_words! {
     "os_signals.rs" PENDING = crate::os_signals::PENDING;
     "port.rs" FD_READERS = crate::port::FD_READERS;
     "scheduler.rs" NEXT_REF = crate::scheduler::NEXT_REF;
-    "scheduler.rs" MON_TAGS_N = crate::scheduler::MON_TAGS_N;
     "scheduler_diag.rs" WALL_TIME = crate::scheduler_diag::WALL_TIME;
     "stdio.rs" CURRENT_USER = crate::stdio::CURRENT_USER;
     "system_logger.rs" TARGET = crate::system_logger::TARGET;

@@ -4,7 +4,7 @@
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, OwnedTerm};
 use crate::mailbox::Signal;
-use crate::process::{holds_nothing, Priority, Process, Y_WAIT};
+use crate::process::{Priority, Process, Y_WAIT};
 use crate::scheduler;
 use crate::scope::{current, pass_wide, refuse_foreign};
 use crate::term::Eterm;
@@ -181,7 +181,7 @@ fn group_leader_now(caller: &mut Process, leader: Eterm, target: Eterm) -> Optio
         return Some(Err(e));
     }
     (!target.is_local_pid()).then(|| {
-        if scheduler::reaches_nodes() {
+        if current().reaches_nodes() {
             crate::dist::control::group_leader(leader, target)
         } else {
             Ok(Eterm::TRUE)
@@ -299,7 +299,7 @@ fn backtrace_text<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut 
     let pcs = crate::gc::capture_trace(process, DEPTH);
     // Quoted as ERTS prints them: tools parse these names back (gproc's `info/2`).
     let name = crate::term::format_atom;
-    let addresses = current().is_root();
+    let addresses = current().sees_addresses();
     let text = format_backtrace(&pcs, addresses, |pc| {
         crate::gc::symbolize(&[pc])
             .iter()
@@ -535,7 +535,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 return None;
             }
             // The number is where the binary is.
-            let named = current().is_root();
+            let named = current().sees_addresses();
             let mut items = Vec::with_capacity(objs.len());
             for obj in objs {
                 // SAFETY: MSO entries of `process` stay live while it is inspected.
@@ -599,9 +599,10 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
             .dict
             .get(atom("$process_label"))
             .map_or(Eterm::UNDEFINED, |label| heap::copy_term(label, out)),
-        "parent" if process.spawned_by.is_pid() && was_given(process.spawned_by) => heap::copy_term(process.spawned_by, out),
+        "parent" if process.spawned_by.is_pid() && current().may_name(process.spawned_by) => heap::copy_term(process.spawned_by, out),
         "parent" => Eterm::UNDEFINED,
         // Whether an alias, monitor or link of the process takes priority messages.
+        "priority_messages" if !pass_wide(process.aliases.len() + process.links.len() + process.monitors.len()) => return None,
         "priority_messages" => Eterm::from_bool(
             process.aliases.iter().any(|&(_, priority)| priority)
                 || process.links.iter().any(|link| link.priority)
@@ -636,7 +637,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                     "process"
                 };
                 let object = if let Some(name) = registered_name {
-                    heap::make_tuple(out, &[name, crate::term::local_node()])
+                    heap::make_tuple(out, &[Eterm::from_atom(name), crate::term::local_node()])
                 } else {
                     target
                 };
@@ -653,7 +654,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 .monitors
                 .iter()
                 .filter_map(|entry| match entry {
-                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher).filter(|&w| was_given(w)),
+                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher).filter(|&w| current().may_name(w)),
                     _ => None,
                 })
                 .collect();
@@ -666,6 +667,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "error_handler" => process.error_handler,
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         "group_leader" => group_leader_in(process, out),
+        "memory" if !pass_wide(process.mbox.len()) => return None,
         "memory" => heap::make_uint(out, process.memory_bytes() as u64),
         "total_heap_size" => heap::make_int(out, process.heap_words() as i64),
         "last_calls" => {
@@ -712,12 +714,6 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         _ => return None,
     };
     Some(value)
-}
-
-/// Whether the current scope may be told of `pid`. A process of another scope that watches one
-/// of this or that started it is not to be reached for that alone.
-fn was_given(pid: Eterm) -> bool {
-    current().is_root() || refuse_foreign(pid).is_ok()
 }
 
 /// The process dictionary as `[{Key, Value}]`, built in `out`.
@@ -853,9 +849,6 @@ impl InfoKeys {
 }
 
 type Response = Arc<Mutex<Option<Result<OwnedTerm, Exc>>>>;
-
-// The answer is a term, counted as its block.
-holds_nothing!(Response);
 
 pub(crate) struct Completion {
     id: u64,

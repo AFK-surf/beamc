@@ -7,9 +7,11 @@
 //! code the runtime does not see, so [`check`] refuses a program with a direct call that leaves for
 //! an Island. The one way to name an Island's function from outside is as the entry of a scope.
 
-use crate::pipeline::{wf_check_par, worker_threads};
+use crate::pipeline::{facts_check_par, worker_threads};
 use crate::treeshake::matches_keep_pattern;
 use crate::JoinOnDrop;
+use beamc_core::beam::BeamProgram;
+use beamc_core::opt::facts::Facts;
 use beamc_core::opt::ir::{instr_uses, term_uses};
 use beamc_core::ssa::{FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
 use beamc_core::CompileError;
@@ -142,19 +144,36 @@ pub fn check(ssa: &SsaProgram, islands: &Islands) -> Result<(), CompileError> {
     Err(CompileError::new("islands", errors.join("\n  ")))
 }
 
-/// Proves a program with Islands memory safe (`beamc_core::safety`), every module of it alike, while
+/// Proves a program with Islands memory safe (`facts::safe`), every module of it alike, while
 /// the build goes on; the build joins the result before it gives out any code. A program without
 /// Islands runs no code that is not trusted, so there is nothing to prove of it.
-pub(crate) fn prove_safe(ssa: &Arc<SsaProgram>, islands: &Islands) -> Option<JoinOnDrop<Result<(), CompileError>>> {
+///
+/// `ssa` has passed `opt::wf`, and `facts` is what `facts::check` found of it.
+pub(crate) fn prove_safe(
+    ssa: &Arc<SsaProgram>,
+    facts: &Facts,
+    islands: &Islands,
+) -> Option<JoinOnDrop<Result<(), CompileError>>> {
     if islands.is_empty() {
         return None;
     }
-    let ssa = Arc::clone(ssa);
+    let (ssa, facts) = (Arc::clone(ssa), facts.clone());
     Some(JoinOnDrop::new(std::thread::spawn(move || {
-        // What the proof takes for granted of the code.
-        wf_check_par(&ssa)?;
-        beamc_oracle::safety::prove(&ssa, worker_threads())
+        beamc_oracle::type_infer::fine::prove(&ssa, &facts, worker_threads())
     })))
+}
+
+/// `prove_safe` in a build that infers nothing for itself.
+pub(crate) fn prove_unplanned(
+    beam: &BeamProgram,
+    ssa: &Arc<SsaProgram>,
+    islands: &Islands,
+) -> Option<JoinOnDrop<Result<(), CompileError>>> {
+    if islands.is_empty() {
+        return None;
+    }
+    let (_, value_facts) = beamc_oracle::infer_values(beam, ssa);
+    prove_safe(ssa, &facts_check_par(ssa, &value_facts), islands)
 }
 
 struct Check<'a> {

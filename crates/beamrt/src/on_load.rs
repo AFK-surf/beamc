@@ -218,7 +218,9 @@ pub(crate) fn queue(p: &mut Process, prepared: Eterm) -> BifResult {
     Ok(heap::make_tuple(p, &[atom("on_load"), modules]))
 }
 
-pub(crate) fn start(module: Eterm, process: Eterm) -> Result<usize, Exc> {
+/// `erlang:call_on_load_function/1`: goes on in the hook of the module, as the process it is loaded by.
+pub(crate) fn call(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let module = args[0];
     if !module.is_atom() {
         return Err(Exc::badarg());
     }
@@ -231,8 +233,8 @@ pub(crate) fn start(module: Eterm, process: Eterm) -> Result<usize, Exc> {
     if hook.state != State::Queued {
         return Err(Exc::badarg());
     }
-    hook.state = State::Running(process);
-    Ok(hook.entry)
+    hook.state = State::Running(p.pid());
+    Err(Exc::enter(hook.entry))
 }
 
 pub(crate) fn finish(_: &mut Process, args: &[Eterm]) -> BifResult {

@@ -36,11 +36,16 @@ run(Case) ->
         C = atomics:new(1, []),
         before(Case),
         meanwhile(Case, self(), C),
-        e2e_recv_wake_loop:wait(C),
+        e2e_recv_wake_loop:wait(C, wait_timeout(Case)),
         {message_queue_len, Left} = process_info(self(), message_queue_len),
-        Me ! {done, Case, atomics:get(C, 1), Left}
+        Me ! {done, Case, atomics:exchange(C, 1, -1), Left}
     end),
     receive {done, Case, Wakes, Left} -> {Wakes, Left} end.
+
+%% The three timer-driven sends run in sequence and share a single deadline
+%% in the waiting process. Leave room for timer and scheduler delays.
+wait_timeout(Case) when Case =:= three; Case =:= own_three -> 1000;
+wait_timeout(_) -> 200.
 
 before(own) -> self() ! a, self() ! b;
 before(own_scanned) -> before(own), receive never -> ok after 0 -> ok end;
@@ -59,11 +64,14 @@ meanwhile(one, S, C) -> spawn(fun() -> send(S, C, 0, 1) end);
 meanwhile(Case, S, C) when Case =:= three; Case =:= own_three -> spawn(fun() -> send(S, C, 0, 3) end);
 meanwhile(_, _, _) -> ok.
 
-%% Each once the one before it has woken the process, and it waits again.
+%% Each once the one before it has woken the process, and it waits again. Where the wait was over first (the
+%% timers of a busy machine can be later than the wait is long) the count is -1: there is nobody to wake, and the
+%% case tells what came. (Asking whether the process is alive would be a signal to it, which may wake it.)
 send(_, _, N, N) -> ok;
 send(S, C, I, N) ->
     case atomics:get(C, 1) of
         I -> sleep(20), S ! {m, I}, send(S, C, I + 1, N);
+        -1 -> ok;
         _ -> sleep(1), send(S, C, I, N)
     end.
 

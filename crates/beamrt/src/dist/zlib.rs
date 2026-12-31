@@ -37,11 +37,6 @@ pub(crate) struct Inflater {
 }
 
 impl Inflater {
-    /// Bytes of the output so far.
-    pub(crate) fn held(&self) -> usize {
-        self.out.capacity()
-    }
-
     pub(crate) fn new(limit: usize, wrapped: bool) -> Self {
         Self {
             stream: Inflate::new(wrapped, 15),
@@ -100,11 +95,6 @@ pub(crate) struct Deflater {
 }
 
 impl Deflater {
-    /// Bytes of the output so far.
-    pub(crate) fn held(&self) -> usize {
-        self.out.capacity()
-    }
-
     pub(crate) fn new(prefix: &[u8]) -> Self {
         Self {
             stream: zlib_rs::Deflate::new_with_config(DeflateConfig::default()),

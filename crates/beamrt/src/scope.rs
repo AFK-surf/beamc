@@ -26,7 +26,7 @@ pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
 pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
-pub(crate) use meter::{admit, crowd, has_room, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
+pub(crate) use meter::{admit, admit_sort, crowd, has_room, is_admitted, pass, pass_bytes, pass_wide, Free, Meter, Walk, CROWD, WIDE, WIDE_BYTES};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use runner::tests as testing;
@@ -138,7 +138,7 @@ impl Directory {
     fn give(&self, scope: &Arc<Scope>) -> u64 {
         let first = ROOT_PIDS_END + self.given.fetch_add(1, Ordering::Relaxed) * SEGMENT;
         assert!(first < 2 * ROOT_PIDS_END, "out of pid numbers");
-        self.segments.write().unwrap_or_else(|e| e.into_inner()).insert(first / SEGMENT, scope.clone());
+        account::allocations::shared(|| self.segments.write().unwrap_or_else(|e| e.into_inner()).insert(first / SEGMENT, scope.clone()));
         first
     }
 
@@ -168,21 +168,16 @@ impl Directory {
     }
 }
 
-/// Bytes a scope is charged for a segment of pid numbers after its first, for an entry of its
-/// process table, and for a registered name.
-const SEGMENT_BYTES: usize = 64;
-const PROCESS_BYTES: usize = 32;
-const NAME_BYTES: usize = 32;
-/// Bytes of a timer besides its message: its entry in `timer_refs` and its wheel node.
-const TIMER_BYTES: usize = 160;
-
 impl Scope {
     /// A scope for the modules of Island `runs` that may hold `limit` bytes.
     fn limited(runs: u32, limit: u64) -> Arc<Self> {
+        let scopes = &runtime().scopes;
+        let account = Arc::new(Account::for_scope(limit));
+        let _in = account::switch(Some(&account));
         let scope = Arc::new_cyclic(|me| Self {
             priority_base: PRIORITIES as u8,
             atoms: Some(crate::atom::OwnAtoms::new()),
-            account: Some(Arc::new(Account::limited(limit))),
+            account: Some(account.clone()),
             confined: Some(&confined::CONFINED),
             runs,
             nif_modules: &crate::nif::NO_NIF_MODULES,
@@ -200,7 +195,6 @@ impl Scope {
             }),
             ..Self::new(0)
         });
-        let scopes = &runtime().scopes;
         scopes.confined.get_or_init(|| &confined::CONFINED);
         let first = scopes.give(&scope);
         scope.next_pid.store(first + 1, Ordering::Relaxed);
@@ -291,8 +285,35 @@ impl Scope {
         Eterm::from_pid(self.island().segments.lock().unwrap_or_else(|e| e.into_inner())[0])
     }
 
-    fn table_count(&self) -> usize {
-        self.tables.read().unwrap_or_else(|e| e.into_inner()).len()
+    /// The process that OTP 29 says made every local fun: `init`. Another scope has none, nor may
+    /// its processes name the root's.
+    pub(crate) fn init(&self) -> Eterm {
+        if self.is_root() { Eterm::from_pid(0) } else { self.nobody() }
+    }
+
+    /// Whether its processes reach other nodes: they are the network, which only the program itself
+    /// has, and not on wasm. What is sent to them is dropped otherwise, as by OTP's undistributed
+    /// node, and a link or a monitor finds `noconnection`.
+    pub(crate) fn reaches_nodes(&self) -> bool {
+        cfg!(not(target_arch = "wasm32")) && self.is_root()
+    }
+
+    /// Whether its processes are told where in memory something is: that is the program's own
+    /// business.
+    pub(crate) fn sees_addresses(&self) -> bool {
+        self.is_root()
+    }
+
+    /// Whether its processes may make a pid, a port, a reference or a closure out of bytes. Those of
+    /// another scope have the ones they were given.
+    pub(crate) fn makes_identities(&self) -> bool {
+        self.is_root()
+    }
+
+    /// Whether its processes may be told of `pid`. A process of another scope that watches one of
+    /// this or that started it is not to be reached for that alone.
+    pub(crate) fn may_name(&self, pid: Eterm) -> bool {
+        self.is_root() || refuse_foreign(pid).is_ok()
     }
 
     /// Gives up the numbers of a scope without processes, so that nobody finds it any more.
@@ -307,28 +328,14 @@ impl Scope {
     /// Frees what is left of a scope that is closed. The caller is in the scope.
     fn dissolve(&self) {
         self.patterns.clear();
-        // SAFETY: processes and those who stay ([`Stay`]) are all that has terms of the scope or
-        // is in it. It has none of either ([`Self::close`]).
+        // SAFETY: `close` waits for processes and visitors. Nothing can access
+        // the tables again. Any unpublished fragments that retain this scope's
+        // numeric atom ids can only be discarded without interpreting them.
         unsafe {
             self.terms.clear();
             self.atoms.as_ref().expect("an island has its own atoms").clear();
         }
-    }
-
-    /// Bytes of the scope's own structures that no other count includes.
-    fn footprint(&self) -> usize {
-        let names = self.names.lock().unwrap_or_else(|e| e.into_inner()).len();
-        let timers = self.timer_refs.lock().unwrap_or_else(|e| e.into_inner()).len();
-        let segments = self.island().segments.lock().unwrap_or_else(|e| e.into_inner()).len();
-        let tables = self.tables.read().unwrap_or_else(|e| e.into_inner()).footprint();
-        size_of::<Scope>()
-            + runner::STATE_BYTES
-            + names * NAME_BYTES
-            + timers * TIMER_BYTES
-            + segments * SEGMENT_BYTES
-            + self.process_count() * PROCESS_BYTES
-            + tables
-            + self.terms.footprint()
+        self.account().discard();
     }
 
     pub(crate) fn new(first_pid: u64) -> Self {
@@ -429,7 +436,9 @@ fn home(id: u64) -> Option<border::Visit> {
 /// What `f` makes of live process `id`, whichever scope it is in; `None` if there is none.
 #[cold]
 pub(crate) fn with_process<R>(id: u64, f: impl FnOnce(&ProcRef) -> R) -> Option<R> {
-    home(id)?.with(id, f)
+    let visit = home(id)?;
+    let _in = enter(visit.scope);
+    visit.with(id, f)
 }
 
 /// Whether `pid`, a local pid, is alive, whichever scope it is in.
@@ -613,6 +622,8 @@ fn switch(scope: ScopeRef) -> Outside {
         line: account::switch(scope.account.as_deref()),
         names: crate::atom::take_name_cache(),
         tables: crate::ets::swap_recent_tables(Default::default()),
+        scratch: crate::bignum::swap_scratch(Default::default()),
+        terms: crate::bif_ext::swap_scratch(crate::nif::heap::Heap::new()),
     }
 }
 
@@ -626,9 +637,11 @@ pub(crate) fn rest_in(root: ScopeRef) {
 /// they are: the one it enters starts with empty ones.
 struct Outside {
     scope: Option<ScopeRef>,
-    line: Option<NonNull<Line>>,
+    line: account::Outside,
     names: crate::atom::NameCache,
     tables: crate::ets::RecentTables,
+    scratch: crate::bignum::Scratch,
+    terms: crate::nif::heap::Heap,
 }
 
 pub(crate) struct Entered(Option<Outside>);
@@ -655,9 +668,249 @@ fn settle_signals() {
 #[inline(never)]
 fn leave(outside: Outside) {
     // Before the account: the last reference to a table may be the cache's.
+    drop(crate::bignum::swap_scratch(outside.scratch));
+    drop(crate::bif_ext::swap_scratch(outside.terms));
     drop(crate::ets::swap_recent_tables(outside.tables));
     crate::atom::put_name_cache(outside.names);
     settle_signals();
     CURRENT.with(|c| c.set(outside.scope));
-    account::restore(outside.line);
+    drop(outside.line);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod allocation_tests {
+    use super::*;
+    use std::hint::black_box;
+
+    #[test]
+    fn own_atoms_grow_only_their_scope_account() {
+        let names: Vec<_> = (0..4096).map(|i| format!("accounted-foreign-atom-{i:04}")).collect();
+        let scope = Scope::limited(0, 16 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let owner = scope.account();
+        let mut staged = Account::limited(u64::MAX);
+        let (start_bytes, start_blocks, _) = owner.live_allocations();
+        let (staged_bytes, staged_blocks, _) = staged.live_allocations();
+
+        // Some entries already belong to the target when decoding starts.
+        let first = crate::atom::try_intern(&names[0]).unwrap();
+        for name in &names[1..6] {
+            crate::atom::try_intern(name).unwrap();
+        }
+        {
+            let _borrowed = account::switch(Some(&staged));
+            let before = staged.live_allocations();
+            assert_eq!(crate::atom::try_intern(&names[0]).unwrap(), first);
+            assert_eq!(staged.live_allocations(), before);
+            for name in &names[6..100] {
+                crate::atom::try_intern(name).unwrap();
+            }
+        }
+        let after_decode = staged.live_allocations();
+
+        // A concurrently runnable receiver can grow its table again before the
+        // loan is handed off. Those first two backing allocations have now died.
+        for name in &names[100..] {
+            crate::atom::try_intern(name).unwrap();
+        }
+        let before_transfer = owner.live_allocations();
+        staged.transfer(|_| {});
+        assert_eq!(owner.live_allocations(), before_transfer, "transfer registered addresses that had already been freed");
+        assert_eq!((after_decode.0, after_decode.1), (staged_bytes, staged_blocks));
+        assert_eq!(before_transfer.1 - start_blocks, names.len() + 2);
+        assert!(before_transfer.0 - start_bytes >= names.iter().map(String::len).sum::<usize>() as i64);
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(owner.used(), 0);
+    }
+
+    #[test]
+    fn safe_crossing_can_use_existing_atoms_only() {
+        use crate::dist::etf::{Decoder, EtfError};
+        use crate::nif::heap::TermHeap;
+
+        let encoded = |name: &str| {
+            let mut bytes = vec![119, u8::try_from(name.len()).unwrap()]; // SMALL_ATOM_UTF8_EXT
+            bytes.extend_from_slice(name.as_bytes());
+            bytes
+        };
+        let existing = encoded("known-accounted-atom");
+        let unknown = encoded("unknown-accounted-atom");
+        let scope = Scope::limited(0, 16 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let id = crate::atom::try_intern("known-accounted-atom").unwrap();
+        let account = scope.account();
+        let mut frag = crate::heap::HeapFrag::new();
+        let mut heap = TermHeap::from_alloc(&mut frag);
+        let before = account.live_allocations();
+        let mut decoder = Decoder::new(&existing, &mut heap);
+        decoder.safe = true;
+        assert_eq!(decoder.term(0).unwrap(), crate::term::Eterm::from_atom(id).0);
+        assert_eq!(account.live_allocations(), before);
+        let mut decoder = Decoder::new(&unknown, &mut heap);
+        decoder.safe = true;
+        assert!(matches!(decoder.term(0), Err(EtfError::UnknownAtom(_))));
+        assert!(crate::atom::lookup("unknown-accounted-atom").is_none());
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(account.used(), 0);
+    }
+
+    #[test]
+    fn repeated_allocations_and_reallocations_settle_in_their_scope() {
+        let scope = Scope::limited(0, 8 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let account = scope.account();
+        let cycle = || {
+            let mut bytes = vec![1u8; black_box(333)];
+            bytes.resize(black_box(2048), 2);
+            bytes.truncate(17);
+            bytes.shrink_to_fit();
+            drop(black_box(bytes));
+        };
+        // Warm the table, whose backing storage is itself charged.
+        cycle();
+        let before = account.used();
+        for _ in 0..50_000 {
+            cycle();
+        }
+        assert_eq!(account.used(), before);
+        let allocation = black_box(vec![0u8; black_box(1 << 20)]);
+        assert_eq!(account.used(), before + (1 << 20));
+        drop(allocation);
+        assert_eq!(account.used(), before);
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(account.used(), 0);
+    }
+
+    #[test]
+    fn tables_timers_and_binaries_leave_only_the_warmed_caches() {
+        use crate::binary::RcBinary;
+        use crate::ets;
+        use crate::heap::OwnedTerm;
+        use crate::nif::heap::{local_pid, small, Heap};
+
+        let scope = Scope::limited(0, 8 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let account = scope.account();
+        let mut heap = Heap::new();
+        let tuple = heap.tuple(&[small(1), small(2)]);
+        let owner = local_pid(91);
+        // Without the register: how often it grows depends on the addresses, which other tests share.
+        let used = || account.live_allocations().0;
+        let cycle = || {
+            let table = ets::new_table(crate::atom!("lists").0, Default::default(), owner).unwrap();
+            table.insert(owner, &[tuple]).unwrap();
+            ets::delete_table(&table, owner).unwrap();
+            ets::pterm::put(small(1), small(2));
+            assert!(ets::pterm::erase(small(1)));
+            ets::pterm::reap(current());
+            let msg = OwnedTerm::build(|f| crate::heap::make_tuple(f, &[Eterm::OK]));
+            let timer = scheduler::send_after(60_000, Eterm::NIL, msg);
+            assert!(scheduler::cancel_timer(timer).is_some());
+            let before = used();
+            let binary = RcBinary::from_vec(black_box(vec![3; 1024]));
+            assert_eq!(used() - before, 1024 + size_of::<RcBinary>() as i64);
+            // SAFETY: the constructor returned one reference, held only here.
+            unsafe { RcBinary::dec(binary) };
+        };
+        for _ in 0..64 {
+            cycle();
+        }
+        let before = used();
+        for _ in 0..10_000 {
+            cycle();
+        }
+        assert_eq!(used(), before);
+        drop(heap);
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(account.used(), 0);
+    }
+
+    #[test]
+    fn a_failed_resize_preserves_the_charge_and_the_selection_unwinds() {
+        let scope = Scope::limited(0, 8 << 20);
+        let _in = enter(ScopeRef::new(&scope));
+        let account = scope.account();
+        let mut bytes = black_box(vec![0u8; 256]);
+        let before = account.used();
+        {
+            let _trying = crate::fatal::TryAlloc::begin();
+            crate::fatal::fail_next::arm(4096);
+            assert!(bytes.try_reserve_exact(4096).is_err());
+        }
+        assert_eq!(account.used(), before);
+        let result = std::panic::catch_unwind(|| account::allocations::shared(|| panic!("unwind")));
+        assert!(result.is_err());
+        drop(result);
+        let before = account.used();
+        drop(bytes);
+        assert_eq!(account.used(), before - 256);
+        assert!(scope.close());
+        scope.dissolve();
+        assert_eq!(account.used(), 0);
+    }
+
+    #[test]
+    fn closing_one_scope_leaves_the_others_charging() {
+        let owner = Scope::limited(0, 8 << 20);
+        for _ in 0..256 {
+            let other = Scope::limited(0, 8 << 20);
+            let _in = enter(ScopeRef::new(&owner));
+            {
+                let _other = enter(ScopeRef::new(&other));
+                assert!(other.close());
+                other.dissolve();
+                assert_eq!(other.account().used(), 0);
+            }
+            let before = owner.account().used();
+            let v = black_box(vec![1u8; black_box(128)]);
+            assert!(owner.account().used() >= before + 128);
+            drop(v);
+        }
+        let _in = enter(ScopeRef::new(&owner));
+        assert!(owner.close());
+        owner.dissolve();
+        assert_eq!(owner.account().used(), 0);
+    }
+
+    // A last line of defence only. Normal paths must release storage in its
+    // own scope or transfer its charge, never rely on reuse of its address.
+    #[test]
+    fn a_foreign_free_cannot_discount_live_storage() {
+        let a = Scope::limited(0, 8 << 20);
+        let b = Scope::limited(0, 8 << 20);
+        let allocation = {
+            let _in = enter(ScopeRef::new(&a));
+            black_box(vec![0u8; black_box(1 << 20)])
+        };
+        let before = a.account().used();
+        {
+            let _in = enter(ScopeRef::new(&b));
+            let other = b.account().used();
+            drop(allocation);
+            assert_eq!(other, b.account().used());
+            assert!(b.close());
+            b.dissolve();
+        }
+        assert_eq!(before, a.account().used());
+        let allocation = {
+            let _in = enter(ScopeRef::new(&a));
+            black_box(vec![0u8; black_box(1 << 20)])
+        };
+        let charged = a.account().used();
+        assert!(charged >= before);
+        let owner = a.clone();
+        std::thread::spawn(move || {
+            let _in = enter(ScopeRef::new(&owner));
+            drop(allocation);
+        }).join().unwrap();
+        assert_eq!(a.account().used(), charged - (1 << 20));
+        let _in = enter(ScopeRef::new(&a));
+        assert!(a.close());
+        a.dissolve();
+        assert_eq!(a.account().used(), 0);
+    }
 }

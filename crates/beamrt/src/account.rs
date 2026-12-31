@@ -1,6 +1,8 @@
 //! Memory accounts: what the processes of one [`Scope`](crate::scope::Scope) hold. Every heap
 //! block, off-heap binary and process is counted in the account of the scope whose process
-//! makes it, and taken off in the same account.
+//! makes it, and taken off in the same account. For a limited scope FailStop also records
+//! Rust allocations by address. A free outside their scope conservatively leaves the charge
+//! until address reuse there or teardown (see [`allocations`]).
 //!
 //! An account is one or more lines of counters. A thread writes to one line, whose address it
 //! keeps ([`LINE`], set when it enters a scope), so counting costs the same in every scope: the
@@ -11,7 +13,7 @@ use crate::pad::{stripe, CachePadded, STRIPES};
 use std::cell::Cell;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::Arc;
+pub(crate) mod allocations;
 
 /// Bytes of one kind, and how many of them there may be before the account is looked at as a whole
 /// ([`Line::pass_mark`]).
@@ -124,7 +126,9 @@ impl Line {
         let mark = if limit == i64::MAX { i64::MAX } else { 0 };
         Self {
             blocks: Tally::new(mark),
-            binaries: Tally::new(mark),
+            // A binary takes ownership of allocations made through FailStop.
+            // Reuse the mark test to do that transfer only in limited accounts.
+            binaries: Tally::new(if limit == i64::MAX { mark } else { i64::MIN }),
             other: Gauge::new(mark),
             spawned: AtomicU64::new(0),
             ended: AtomicU64::new(0),
@@ -151,7 +155,7 @@ impl Line {
         let used = self.used();
         self.peak.fetch_max(used, Ordering::Relaxed);
         let room = (self.limit - used).clamp(0, self.limit / PEAK_STEPS);
-        for gauge in self.gauges() {
+        for gauge in [&self.blocks.bytes, &self.other] {
             gauge.mark.store(gauge.live() + room / 3, Ordering::Relaxed);
         }
         if used > self.limit {
@@ -178,8 +182,11 @@ impl Line {
     }
 
     #[inline]
-    fn binary_new(&self, bytes: i64) {
+    fn binary_new<const N: usize>(&self, bytes: i64, adopted: [*mut u8; N]) {
         if self.binaries.add(bytes) {
+            for ptr in adopted {
+                allocations::freeing(ptr);
+            }
             self.pass_mark();
         }
     }
@@ -198,7 +205,11 @@ impl Line {
             tally.calls.fetch_add(made.calls.load(Ordering::Relaxed), Ordering::Relaxed);
             tally.frees.fetch_add(made.frees.load(Ordering::Relaxed), Ordering::Relaxed);
         }
-        self.add_other(made.other.live());
+        self.other.shift(made.other.live());
+        // What another scope lent is taken off before it is here. Whoever allocated meanwhile saw too little.
+        if self.limit != i64::MAX {
+            self.pass_mark();
+        }
     }
 
     #[inline]
@@ -212,6 +223,7 @@ impl Line {
 /// An account: the lines its memory is counted in.
 pub(crate) struct Account<const LINES: usize = 1> {
     lines: [CachePadded<Line>; LINES],
+    register: std::sync::Mutex<allocations::Register>,
 }
 
 /// The root scope's account. It is there before the runtime: what threads allocate outside
@@ -225,16 +237,13 @@ pub(crate) fn root() -> &'static [CachePadded<Line>] {
 
 impl<const LINES: usize> Account<LINES> {
     const fn new(limit: i64) -> Self {
-        Self { lines: [const { CachePadded::new(Line::new(0)) }; LINES] }.with_limit(limit)
-    }
-
-    const fn with_limit(mut self, limit: i64) -> Self {
+        let mut lines = [const { CachePadded::new(Line::new(0)) }; LINES];
         let mut i = 0;
         while i < LINES {
-            self.lines[i].0 = Line::new(limit);
+            lines[i].0 = Line::new(limit);
             i += 1;
         }
-        self
+        Self { lines, register: std::sync::Mutex::new(allocations::Register::new()) }
     }
 
     pub(crate) fn lines(&self) -> &[CachePadded<Line>] {
@@ -245,7 +254,11 @@ impl<const LINES: usize> Account<LINES> {
 impl Account {
     /// An account that may hold `limit` bytes.
     pub(crate) fn limited(limit: u64) -> Self {
-        Self::new(i64::try_from(limit).unwrap_or(i64::MAX))
+        let account = Self::new(limit.min((i64::MAX - 1) as u64) as i64);
+        // On Darwin std pins a pthread mutex in a Box on its first lock.
+        // Initialize it before selecting this account in the global allocator.
+        drop(account.register.lock().unwrap_or_else(|e| e.into_inner()));
+        account
     }
 
     pub(crate) fn line(&self) -> &Line {
@@ -255,6 +268,12 @@ impl Account {
     /// Bytes held now.
     pub(crate) fn used(&self) -> i64 {
         self.line().used()
+    }
+
+    /// Bytes held in neither heap blocks nor binaries.
+    #[cfg(test)]
+    pub(crate) fn other(&self) -> i64 {
+        self.line().other.live()
     }
 
     /// The most bytes it held at any time, to within a part of the limit ([`PEAK_STEPS`]).
@@ -325,22 +344,56 @@ fn own_line() -> &'static Line {
     line
 }
 
-/// Counts in `account` from here on, in the root scope's when `None`. Returns what to give
-/// [`restore`].
+/// The limit of the account that this thread charges: none for what is made for another scope, which
+/// its sender pays.
+pub(crate) fn limit() -> usize {
+    bytes_of(line().limit)
+}
+
+/// Checks the account that the allocation will actually be posted to.
+pub(crate) fn has_room(bytes: usize) -> bool {
+    let line = line();
+    if line.limit == i64::MAX || bytes <= bytes_of(line.limit.saturating_sub(line.used())) {
+        return true;
+    }
+    line.pass_limit();
+    false
+}
+
 /// `n` bytes, none if it is negative. A limit may be more than an address space has.
 fn bytes_of(n: i64) -> usize {
     usize::try_from(n.max(0)).unwrap_or(usize::MAX)
 }
 
-pub(crate) fn switch(account: Option<&Account>) -> Option<NonNull<Line>> {
-    let line = account.map(|account| NonNull::from(account.line()));
-    LINE.with(|l| l.replace(line))
+pub(crate) struct Outside {
+    line: Option<NonNull<Line>>,
+    _allocations: allocations::Previous,
 }
 
-/// Has process `ctx`, which this thread runs from here on (none if null), stop at its next
-/// reduction once the account passes its limit.
-pub(crate) fn preempt_at_limit(ctx: *mut crate::process::ProcessCtx) {
-    RUNNING.with(|running| running.set(ctx));
+impl Drop for Outside {
+    fn drop(&mut self) {
+        LINE.with(|l| l.set(self.line));
+    }
+}
+
+/// Restore both kinds of accounting together, also on unwind.
+pub(crate) fn switch(account: Option<&Account>) -> Outside {
+    let line = account.map(|account| NonNull::from(account.line()));
+    Outside { line: LINE.with(|l| l.replace(line)), _allocations: allocations::select(account) }
+}
+
+/// Preempt this process at its next reduction if an allocation goes over
+/// budget. The runner holds the process alive through the last destructor of
+/// its turn. Restore the pointer also when the turn unwinds.
+pub(crate) fn preempt_at_limit<T>(ctx: *mut crate::process::ProcessCtx, f: impl FnOnce() -> T) -> T {
+    struct Restore(*mut crate::process::ProcessCtx);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RUNNING.with(|running| running.set(self.0));
+        }
+    }
+    let _restore = Restore(RUNNING.with(|running| running.replace(ctx)));
+    f()
 }
 
 /// Charges the process of [`preempt_at_limit`] reductions for work of a builtin's; those it has
@@ -355,10 +408,6 @@ pub(crate) fn charge_running(reds: i64) -> i64 {
         (*ctx).reds_left -= reds;
         (*ctx).reds_left
     }
-}
-
-pub(crate) fn restore(line: Option<NonNull<Line>>) {
-    LINE.with(|l| l.set(line));
 }
 
 /// A `heap::Block` of `bytes` came into use.
@@ -381,8 +430,8 @@ pub(crate) fn block_resized(delta: i64) {
 
 /// A refc binary of `bytes` (header included) was created.
 #[inline]
-pub(crate) fn binary_new(bytes: usize) {
-    line().binary_new(bytes as i64);
+pub(crate) fn binary_new<const N: usize>(bytes: usize, adopted: [*mut u8; N]) {
+    line().binary_new(bytes as i64, adopted);
 }
 
 /// A refc binary of `bytes` was freed.
@@ -409,62 +458,6 @@ pub(crate) fn charge(account: Option<&Account>, delta: i64) {
         Some(account) => account.line().add_other(delta),
         None => ROOT.lines[stripe()].add_other(delta),
     }
-}
-
-/// Memory that is in none of the counted kinds, charged for as long as this is there: to the scope
-/// it is made in, if that has a limit.
-pub(crate) struct Held(Option<Arc<Account>>, i64);
-
-impl Held {
-    pub(crate) fn new(bytes: usize) -> Self {
-        let held = Self(crate::scope::current().account.clone(), bytes as i64);
-        held.count(1);
-        held
-    }
-
-    /// Charged to nobody, whichever scope it is made in.
-    pub(crate) fn uncharged() -> Self {
-        Self(None, 0)
-    }
-
-    /// Charges what `bytes` says, too, which only a scope with a limit asks. Whether that scope
-    /// goes on: it does not if it had no room for this.
-    pub(crate) fn grow(&mut self, bytes: impl FnOnce() -> usize) -> bool {
-        let Self(Some(account), held) = self else {
-            return true;
-        };
-        let bytes = bytes() as i64;
-        *held += bytes;
-        account.line().add_other(bytes);
-        !crate::scope::current().is_ending()
-    }
-
-    pub(crate) fn bytes(&self) -> usize {
-        self.1 as usize
-    }
-
-    fn count(&self, sign: i64) {
-        if let Self(Some(account), bytes) = self {
-            account.line().add_other(sign * bytes);
-        }
-    }
-}
-
-impl std::fmt::Debug for Held {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Held({})", self.1)
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        self.count(-1);
-    }
-}
-
-/// Has the account this thread counts in take over what `made` counts.
-pub(crate) fn merge(made: &Account) {
-    line().merge(made.line());
 }
 
 /// A process was made, with `bytes` outside its heap.
@@ -506,7 +499,7 @@ mod tests {
         let account = Account::limited(1000);
         let before = switch(Some(&account));
         block_new(400);
-        binary_new(400);
+        binary_new(400, []);
         other(200);
         assert_eq!((account.used(), account.is_over()), (1000, false));
         assert!((1000 - 1000 / PEAK_STEPS..=1000).contains(&account.peak()), "{}", account.peak());
@@ -518,11 +511,38 @@ mod tests {
         process_new(10);
         process_new(10);
         process_ended(10);
-        restore(before);
+        drop(before);
         assert_eq!(account.used(), 10);
         assert_eq!(processes(account.lines()), (2, 1));
         assert_eq!(blocks(account.lines()), Totals { count: 0, bytes: 0, calls: 1, frees: 1 });
         assert!(account.is_over(), "going back under the limit does not undo it");
+    }
+
+    /// A loan is taken off before what was lent is there. What another thread allocates in between
+    /// is looked at again.
+    #[test]
+    fn what_is_allocated_while_a_loan_arrives_counts_against_the_limit() {
+        const MB: usize = 1 << 20;
+        for (more, over) in [(6 * MB, false), (8 * MB, true)] {
+            let receiver = Account::limited(9 * MB as u64);
+            receiver.line().add_other(2 * MB as i64);
+            let mut made = Account::limited(u64::MAX);
+            {
+                let _in = switch(Some(&made));
+                block_new(8 * MB);
+            }
+            let _in = switch(Some(&receiver));
+            made.transfer(|bytes| {
+                other(-bytes);
+                let meanwhile = || {
+                    let _in = switch(Some(&receiver));
+                    block_new(more);
+                };
+                allocations::shared(|| std::thread::scope(|threads| drop(threads.spawn(meanwhile))));
+            });
+            assert_eq!(receiver.used(), (2 * MB + more) as i64);
+            assert_eq!(receiver.is_over(), over);
+        }
     }
 
     #[test]
@@ -532,7 +552,7 @@ mod tests {
         assert!(ours().contains(&(line() as *const Line)));
         let before = switch(Some(&account));
         assert!(std::ptr::eq(line(), account.line()));
-        restore(before);
+        drop(before);
         assert!(ours().contains(&(line() as *const Line)));
     }
 }

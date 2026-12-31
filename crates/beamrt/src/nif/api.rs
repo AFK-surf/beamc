@@ -1488,6 +1488,8 @@ pub unsafe extern "C" fn enif_alloc_resource(
     if rtype.is_null() {
         return core::ptr::null_mut();
     }
+    // The native API, unlike Rust allocations, reports failure with null.
+    let _trying = crate::fatal::TryAlloc::begin();
     resource::alloc(rtype, size)
 }
 #[no_mangle]

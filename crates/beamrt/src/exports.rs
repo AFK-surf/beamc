@@ -32,6 +32,7 @@ use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     CodeExportEntry, CompactExportEntry, CompactExportModule, ExportTableEntry,
 };
+use beamc_core::ssa::bifs::{choose_target, CallResolution};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -52,7 +53,7 @@ pub(crate) enum ExcTrace {
 /// The only place that records a new exception in `ctx.exc_class` / `exc_reason` /
 /// `exc_trace` (clearing to `EXC_NONE` aside). Compiled code reads `exc_class` as one of
 /// `EXC_NONE..=EXC_EXIT`; the runtime-internal classes (`bif::EXC_TRAP`, `EXC_WAIT`,
-/// `EXC_HIBERNATE`, `EXC_FALLBACK`, `EXC_KILL`) must be dispatched before they get here,
+/// `EXC_HIBERNATE`, `EXC_FALLBACK`, `EXC_ENTER`, `EXC_KILL`) must be dispatched before they get here,
 /// so one reaching it is a runtime bug and stops the program (fail-stop).
 #[inline]
 pub(crate) fn record_exception(p: &mut Process, class: u64, reason: Eterm, trace: ExcTrace) {
@@ -337,14 +338,6 @@ struct CachedExport {
 
 const _: () = assert!(core::mem::size_of::<CachedExport>() == 32);
 
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum CallResolution {
-    Missing = 0,
-    Export(usize),
-    Bif(usize),
-}
-
 impl CachedExport {
     const EMPTY: Self = Self {
         generation: 0,
@@ -394,7 +387,7 @@ impl LazyExportCache {
     fn table(&self) -> &[Cell<CachedExport>; EXPORT_CACHE_SIZE] {
         let mut ptr = self.0.get();
         if ptr.is_null() {
-            ptr = Self::alloc_table();
+            ptr = crate::account::allocations::shared(Self::alloc_table);
             self.0.set(ptr);
         }
         // SAFETY: `ptr` points to a leaked `Box<[CachedExport; EXPORT_CACHE_SIZE]>` owned by
@@ -652,13 +645,7 @@ pub(crate) mod fast_mfa {
         m != crate::atom!("init")
             && m != crate::atom!("code")
             && (m != crate::atom!("erlang")
-                || ![
-                    crate::atom!("apply"),
-                    crate::atom!("call_on_load_function"),
-                    crate::atom!("has_prepared_code_on_load"),
-                    crate::atom!("finish_after_on_load"),
-                ]
-                .contains(&f))
+                || f != crate::atom!("apply"))
     }
 }
 
@@ -719,17 +706,6 @@ fn lookup_target_miss<const WITH_BIFS: bool>(
     let (generation, code) = snapshot_export(key, generation);
     let code = code.filter(|_| crate::program::is_callable(key.0));
     (generation, choose_target(bif, false, code))
-}
-
-/// The resolver's choice for a name with registered builtin `bif` and program export `export`:
-/// the builtin when the name is `bif_first`, else the export, else the builtin as a fallback.
-fn choose_target(bif: Option<usize>, bif_first: bool, export: Option<usize>) -> CallResolution {
-    match (bif, export) {
-        (Some(idx), _) if bif_first => CallResolution::Bif(idx),
-        (_, Some(code)) => CallResolution::Export(code),
-        (Some(idx), None) => CallResolution::Bif(idx),
-        (None, None) => CallResolution::Missing,
-    }
 }
 
 /// `beamc_core::ssa::bifs::bif_first` on the names of an export key (the resolver's miss path).
@@ -979,9 +955,9 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
 /// Gives the process the stack down to `limit`, charged to the account of its scope.
 #[cfg(not(target_arch = "wasm32"))]
 fn lower_stack_limit(p: &mut Process, limit: usize) {
-    let before = p.bytes_outside_heap();
+    let before = p.stack_window();
     p.ctx.set_stack_limit(limit as *mut u64);
-    let more = p.bytes_outside_heap() - before;
+    let more = p.stack_window() - before;
     if more != 0 {
         crate::account::other(more as i64);
     }
@@ -1516,6 +1492,7 @@ pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
             p.set_x(0, t);
             xret_addr() as u64
         }
+        Err(e) if e.class == bif::EXC_ENTER => e.reason.0,
         Err(e) if e.is_fallback() => {
             let entry = &bif::registered()[idx];
             let m_id = crate::atom::intern(entry.module);
@@ -1737,47 +1714,6 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             continue;
         }
         if crate::on_load::enabled() {
-            // Answered here, not by the BIF index: a certified image gates them here
-            // (R-RT-BIF-GATE; they leave the gate with `load_nif`, N-CLOSED).
-            if crate::certified::enabled() {
-                crate::certified::gate_on_load_control(m, f, arity);
-            }
-            if m == crate::atom!("erlang")
-                && f == crate::atom!("call_on_load_function")
-                && arity == 1
-            {
-                return match crate::on_load::start(p.x(0), p.pid()) {
-                    Ok(entry) => entry as u64,
-                    Err(error) => {
-                        fail(p, error);
-                        0
-                    }
-                };
-            }
-            let lifecycle_bif = if m == crate::atom!("erlang") {
-                if f == crate::atom!("has_prepared_code_on_load") && arity == 1 {
-                    Some(crate::on_load::has_prepared as bif::BifFn)
-                } else if f == crate::atom!("finish_after_on_load") && arity == 2 {
-                    Some(crate::on_load::finish as bif::BifFn)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(call) = lifecycle_bif {
-                let args = [p.x(0), p.x(1)];
-                return match call(p, &args[..arity as usize]) {
-                    Ok(result) => {
-                        p.set_x(0, result);
-                        xret_addr() as u64
-                    }
-                    Err(error) => {
-                        fail(p, error);
-                        0
-                    }
-                };
-            }
             // `code:ensure_loaded/1` of a module still behind its `on_load` hook also goes to
             // the Erlang definition. A certified image has no `on_load` hook
             // (`certified::gate_on_load_hooks`), so there every module is available and this
@@ -1902,7 +1838,7 @@ crate::blocking_thunk!(
 
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars. An export fun
 /// runs what the dynamic call of its name does ([`resolve_mfa_by_name`]).
-extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
+pub(crate) extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     resolve_call(p, CallTarget::Fun(Eterm(fun)), arity, true)
 }
@@ -2004,32 +1940,34 @@ pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
 
 #[cold]
 fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
-    let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    m.entry((code, arity, nfree)).or_insert_with(|| {
-        let (module, name, index, uniq) = match crate::program::local_fun(code, nfree) {
-            Some(fun) => (
-                Eterm::from_atom(fun.mod_atom),
-                Eterm::from_atom(fun.fun_atom),
-                fun.new_index,
-                fun.old_uniq,
-            ),
-            None => {
-                let (module, name) = crate::program::fun_owner(code);
-                // Ends a certified instance: its program has no such fun.
-                crate::certified::gate_local_fun(module, name, arity);
-                (module, name, 0, 0)
-            }
-        };
-        Box::leak(Box::new(FunEntry {
-            code: crate::abi_slot::pack(code),
-            module: module.0,
-            name: name.0,
-            arity,
-            num_free: nfree,
-            index,
-            uniq,
-        }))
+    crate::account::allocations::shared(|| -> &'static FunEntry {
+        let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        m.entry((code, arity, nfree)).or_insert_with(|| {
+            let (module, name, index, uniq) = match crate::program::local_fun(code, nfree) {
+                Some(fun) => (
+                    Eterm::from_atom(fun.mod_atom),
+                    Eterm::from_atom(fun.fun_atom),
+                    fun.new_index,
+                    fun.old_uniq,
+                ),
+                None => {
+                    let (module, name) = crate::program::fun_owner(code);
+                    // Ends a certified instance: its program has no such fun.
+                    crate::certified::gate_local_fun(module, name, arity);
+                    (module, name, 0, 0)
+                }
+            };
+            Box::leak(Box::new(FunEntry {
+                code: crate::abi_slot::pack(code),
+                module: module.0,
+                name: name.0,
+                arity,
+                num_free: nfree,
+                index,
+                uniq,
+            }))
+        })
     })
 }
 
@@ -2825,7 +2763,7 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
             [m, f, a] => heap::make_tuple(p, &[*m, *f, *a]),
             _ => return Err(Exc::badarg()),
         };
-        if scheduler::reaches_nodes() {
+        if p.scope.reaches_nodes() {
             if let Ok(res) = crate::dist::control::spawn_request(
                 p,
                 &[node, mfa, opts_term, crate::atom!("spawn_request")],
@@ -2858,7 +2796,7 @@ pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<E
     // Local requests complete before the caller receives their reference; a request to
     // another node is pending until its reply.
     if args[0].is_local_ref()
-        && scheduler::reaches_nodes()
+        && p.scope.reaches_nodes()
         && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0))
     {
         scheduler::forget_spawn_monitor(p, args[0].word(0));

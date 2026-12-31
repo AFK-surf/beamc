@@ -22,8 +22,6 @@ pub(crate) struct Confined {
     pub(crate) stub: fn(Eterm, &mut dyn TermAlloc) -> Eterm,
     pub(crate) flatten: fn(Eterm, &mut Vec<u8>) -> Result<(), BadArg>,
     pub(crate) chardata: fn(Eterm, &mut Vec<u8>) -> Result<(), Exc>,
-    pub(crate) stepped_pattern: crate::re::BuildStepped,
-    pub(crate) system_info: fn(Eterm) -> Result<(), Exc>,
 
     // The scope itself.
     pub(super) next_segment: fn(ScopeRef) -> u64,
@@ -51,8 +49,6 @@ pub(super) static CONFINED: Confined = Confined {
     stub: crate::heap::stub_of,
     flatten: crate::binary::flatten_metered,
     chardata: crate::bif_ext::chardata_metered,
-    stepped_pattern: crate::re::STEPPED,
-    system_info: crate::bif::may_ask_system_info,
     next_segment: super::next_segment,
     release: super::release,
     send: border::send_across,

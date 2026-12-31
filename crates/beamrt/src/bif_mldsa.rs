@@ -9,7 +9,7 @@ use crate::bif_apps::IodataWalk;
 use crate::bif_crypto::{atom_is, nif_error};
 #[cfg(target_arch = "wasm32")]
 use crate::heap;
-use crate::process::{vec_bytes, Process, Suspended};
+use crate::process::Process;
 use crate::term::Eterm;
 use fips204::ml_dsa_87::{PrivateKey, PublicKey, KG, PK_LEN, SIG_LEN, SK_LEN};
 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
@@ -83,12 +83,6 @@ pub fn generate_key(p: &mut Process, x: &[Eterm]) -> BifResult {
 struct MessageJob {
     walk: IodataWalk,
     message: Vec<u8>,
-}
-
-impl Suspended for MessageJob {
-    fn held(&self) -> usize {
-        self.walk.held() + vec_bytes(&self.message)
-    }
 }
 
 /// Checks the algorithm and digest type, and reads the message: `Msg` or `{digest, Msg}`, which

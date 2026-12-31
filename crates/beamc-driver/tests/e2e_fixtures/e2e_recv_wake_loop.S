@@ -1,24 +1,25 @@
 {module, e2e_recv_wake_loop}.  %% version = 0
 
-{exports, [{module_info,0},{module_info,1},{wait,1}]}.
+{exports, [{module_info,0},{module_info,1},{wait,2}]}.
 
 {attributes, []}.
 
 {labels, 9}.
 
 
-{function, wait, 1, 2}.
+{function, wait, 2, 2}.
   {label,1}.
     {line,[{location,"e2e_recv_wake_loop.erl",3}]}.
-    {func_info,{atom,e2e_recv_wake_loop},{atom,wait},1}.
+    {func_info,{atom,e2e_recv_wake_loop},{atom,wait},2}.
   {label,2}.
-    {allocate,1,1}.
+    {allocate,2,2}.
     {move,{x,0},{y,0}}.
+    {move,{x,1},{y,1}}.
   {label,3}.
-    {wait_timeout,{f,8},{integer,200}}.
+    {wait_timeout,{f,8},{y,1}}.
     timeout.
     {move,{atom,ok},{x,0}}.
-    {deallocate,1}.
+    {deallocate,2}.
     return.
   {label,8}.
     {move,{integer,1},{x,1}}.

@@ -924,6 +924,29 @@ fn ets_ordered_set_bag_duplicate_bag_semantics() {
     );
 }
 
+/// The heir of an unnamed table is told its reference, which is made for the message.
+#[test]
+fn the_heir_of_an_unnamed_table_can_use_what_it_is_told() {
+    let (owner, heir) = (fresh_pid(), fresh_pid());
+    let mut h = Heap::new();
+    let list = h.list(&[heap::small(1), heap::small(2)]);
+    let gift = h.tuple(&[a("gift"), list]);
+    let opts = TableOpts { heir: Some((heir, Some(gift))), ..Default::default() };
+    let table = ets::new_table(a("no_name"), opts, owner).unwrap();
+    let row = h.tuple(&[a("k"), heap::small(7)]);
+    table.insert(owner, &[row]).unwrap();
+    let mut notes = ets::on_process_exit(owner);
+    assert_eq!(notes.len(), 1);
+    let (to, note) = notes.pop().unwrap();
+    assert_eq!(to, heir);
+    let id = ets::tid_term(&table, &mut h).0;
+    assert_eq!(fmt(note.term()), format!("{{'ETS-TRANSFER',{},{},{{gift,[1,2]}}}}", fmt(id), fmt(owner)));
+    let told = heap::tuple_elems(note.term()).unwrap()[1];
+    let found = ets::whereis(told).expect("the table");
+    assert_eq!(found.owner(), heir);
+    assert_eq!(found.lookup(heir, a("k"), &mut h).unwrap().len(), 1);
+}
+
 #[test]
 fn ets_match_specs_select_match_count_delete() {
     let owner = fresh_pid();

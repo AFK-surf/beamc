@@ -5,6 +5,12 @@
 //! it must find the BIF. The one exception is `erlang:apply/2,3`: the resolver unwraps them
 //! itself (`exports.rs` `resolve_call`, `is_apply`) before it reads the registry or the exports.
 
+use std::collections::BTreeSet;
+
+fn unwrapped_by_resolver(module: &str, function: &str, arity: u8) -> bool {
+    module == "erlang" && function == "apply" && (arity == 2 || arity == 3)
+}
+
 #[test]
 fn every_bif_first_name_is_registered() {
     beamrt::bif::link_all_bif_families();
@@ -22,12 +28,40 @@ fn every_bif_first_name_is_registered() {
             usize::from(arity),
         )
         .is_some();
-        let unwrapped_by_resolver = module == "erlang" && function == "apply" && (arity == 2 || arity == 3);
-        if !registered && !unwrapped_by_resolver {
+        if !registered && !unwrapped_by_resolver(module, function, arity) {
             missing.push(format!("{module}:{function}/{arity}"));
         }
     }
     assert!(missing.is_empty(), "BIF-first names the runtime does not register: {missing:?}");
+}
+
+#[test]
+fn every_registered_builtin_has_exactly_one_type_declaration() {
+    use beamc_core::ssa::bifs::ROWS;
+
+    beamrt::bif::link_all_bif_families();
+    let mut registered: BTreeSet<_> = beamrt::bif::registered()
+        .iter()
+        .map(|entry| (entry.module, entry.name, entry.arity))
+        .collect();
+    // The runtime checks the Wasm registry against this same list at compile time.
+    registered.extend(
+        beamc_wasm_abi::WASM_CRYPTO_BIFS.iter().map(|&(name, arity)| ("crypto", name, arity)),
+    );
+
+    let mut names = BTreeSet::new();
+    let mut declared = BTreeSet::new();
+    for row in ROWS {
+        let mfa = (row.module, row.function, row.arity);
+        assert!(names.insert(mfa), "duplicate type declaration: {mfa:?}");
+        if row.runtime {
+            declared.insert(mfa);
+        }
+    }
+    declared.retain(|&(m, f, a)| !unwrapped_by_resolver(m, f, a));
+    let missing: Vec<_> = registered.difference(&declared).collect();
+    let stale: Vec<_> = declared.difference(&registered).collect();
+    assert!(missing.is_empty() && stale.is_empty(), "missing type declarations: {missing:?}; stale type declarations: {stale:?}");
 }
 
 macro_rules! override_names {

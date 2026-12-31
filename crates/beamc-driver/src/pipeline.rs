@@ -903,7 +903,17 @@ pub fn optimize_program_par(
             fx
         }
     };
-    let run = opt_begin_par(prog, witness, fx);
+    optimize_checked_par(prog, witness, fx, t)
+}
+
+/// `optimize_program_par` of a program that `wf_check_par` has accepted.
+pub fn optimize_checked_par(
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    facts: Facts,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
+    let run = opt_begin_par(prog, witness, facts);
     optimize_from(run, prog, witness, None, t)
 }
 
@@ -1357,6 +1367,10 @@ pub fn verify_noescape_par(
 /// Same result as `check`.
 pub fn facts_check_par(prog: &SsaProgram, w: &[beamc_core::witness::FuncFactsWitness]) -> Facts {
     use beamc_core::opt::facts;
+    // Nothing is claimed, so there is nothing to check.
+    if w.is_empty() {
+        return Facts::all_any(prog);
+    }
     let calls = par_map(&prog.functions, |i, _| facts::function_calls(prog, i));
     let info = facts::CallInfo::new(prog, calls);
     let mut fx = facts::check_install_with(prog, w, &info);

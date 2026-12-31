@@ -223,15 +223,18 @@ impl PackedLines {
         let end = start.checked_add(compressed_len)?;
         let input = self.payload.get(start..end)?;
         let len = (self.lengths[slot_index] - index * PCLN_BLOCK_BYTES).min(PCLN_BLOCK_BYTES);
-        let mut decoded = vec![0u8; len + 1];
-        if block.len & PCLN_DELTA_BLOCK != 0 {
-            let mut scratch = Vec::new();
-            decode_delta_block(array, input, &mut scratch, &mut decoded[..len])?;
-        } else if inflate(input, &mut decoded)? != len {
-            return None;
-        }
-        decoded.truncate(len);
-        let _ = slot.set(decoded.into_boxed_slice());
+        let decoded = crate::account::allocations::shared(|| {
+            let mut decoded = vec![0u8; len + 1];
+            if block.len & PCLN_DELTA_BLOCK != 0 {
+                let mut scratch = Vec::new();
+                decode_delta_block(array, input, &mut scratch, &mut decoded[..len])?;
+            } else if inflate(input, &mut decoded)? != len {
+                return None;
+            }
+            decoded.truncate(len);
+            Some(decoded.into_boxed_slice())
+        })?;
+        let _ = slot.set(decoded);
         slot.get().map(Box::as_ref)
     }
 

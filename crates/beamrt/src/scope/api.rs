@@ -35,7 +35,7 @@ fn scope_of(pid: Eterm) -> Result<Option<Visit>, Exc> {
         return Err(Exc::badarg());
     }
     match home(pid.pid_id()) {
-        Some(scope) if scope.is_root() => Err(Exc::badarg()),
+        Some(scope) if scope.island.is_none() => Err(Exc::badarg()),
         scope => Ok(scope),
     }
 }

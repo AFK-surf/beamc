@@ -2,6 +2,9 @@
 //! propagation over the closed-world call graph). Uses the *same* transfer functions as
 //! the `beamc-core` checker, so a converged fixpoint is accepted by `facts::check`;
 //! widening jumps to thresholds collected from compare constants and `Type` chunk bounds.
+//! `fine` does it with the types a proof of memory safety needs.
+
+pub mod fine;
 
 use std::collections::HashMap;
 use std::sync::Mutex;

@@ -147,6 +147,8 @@ fn as_terms(s: &[Eterm]) -> &[Term] {
 // ---------------------------------------------------------------------------
 
 const CHUNK_WORDS: usize = 1024;
+/// Maximum capacity of the thread's reusable scratch heap.
+pub(crate) const SPARE_WORDS: usize = 4096;
 
 /// Bump-allocated term heap with stable addresses (chunks never move) plus an
 /// off-heap ("MSO") list of canonical `HDR_REFC_BIN` / `HDR_RESOURCE_BIN` header pointers.

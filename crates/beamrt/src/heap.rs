@@ -600,7 +600,7 @@ impl BlockPool {
             }
         }
         self.words += block.words;
-        self.blocks.push(block);
+        crate::account::allocations::cache_push(&mut self.blocks, block);
     }
 }
 
@@ -651,7 +651,7 @@ impl SmallBlockPool {
             SMALL_DEPOT.put_class(v, v_words, self.buckets[v].drain(..n));
         }
         self.words += words;
-        self.buckets[cls].push(block);
+        crate::account::allocations::cache_push(&mut self.buckets[cls], block);
     }
 }
 
@@ -764,7 +764,7 @@ impl SmallDepot {
             for block in blocks {
                 debug_assert_eq!(block.words, words);
                 if cur_words + words <= SMALL_DEPOT_CLASS_MAX_WORDS {
-                    parked.push(block);
+                    crate::account::allocations::cache_push(&mut parked, block);
                     cur_words += words;
                 } else {
                     overflow.push(block);
@@ -796,7 +796,7 @@ impl SmallDepot {
         let extra = parked.len().min(room_blocks).min(room_words);
         let start = parked.len() - extra;
         pool.words += extra * words;
-        pool.buckets[cls].extend(parked.drain(start..));
+        crate::account::allocations::shared(|| pool.buckets[cls].extend(parked.drain(start..)));
         class
             .words
             .fetch_sub((extra + 1) * words, Ordering::Relaxed);
@@ -861,7 +861,7 @@ fn cache_shared_block(block: BlockAllocation) {
         *slot = shared.pop_oldest();
     }
     shared.words += block.words;
-    shared.blocks.push_back((Instant::now(), block));
+    crate::account::allocations::shared(|| shared.blocks.push_back((Instant::now(), block)));
     SHARED_BLOCKS_COUNT.store(shared.blocks.len(), Ordering::Release);
 }
 
@@ -1478,6 +1478,21 @@ impl FragMso {
     }
 }
 
+/// A place in a [`HeapFrag`] that is still growing; see [`HeapFrag::take_new`].
+pub(crate) struct FragCursor {
+    /// Null before the first chunk.
+    chunk: *mut MbufHeader,
+    /// Payload words of `chunk` that are behind this place.
+    words: usize,
+}
+
+impl FragCursor {
+    pub(crate) const START: Self = FragCursor {
+        chunk: core::ptr::null_mut(),
+        words: 0,
+    };
+}
+
 struct FragRanges<'a> {
     cur: *const MbufHeader,
     tail: *const MbufHeader,
@@ -1530,6 +1545,16 @@ impl HeapFrag {
             }
         } else {
             Self::new()
+        }
+    }
+
+    /// Reserves space at the tail for a fixed-size addition without growing the preceding chunk.
+    pub(crate) fn reserve_tail(&mut self, words: usize) {
+        // SAFETY: the fragment owns this chunk until its next mutation.
+        let spare = unsafe { self.tail.as_ref() }
+            .map_or(0, |tail| tail.alloc_words as usize - MBUF_HDR_WORDS - tail.used_words as usize);
+        if spare < words {
+            self.absorb(Self::with_capacity(words));
         }
     }
 
@@ -1616,6 +1641,44 @@ impl HeapFrag {
         out
     }
 
+    /// The words allocated since `at` was last moved, in FIFO order, and moves `at` past them;
+    /// `None` when there are none. One call returns words of one chunk only.
+    ///
+    /// The collector asks after every object it finds, so the place is a pointer to the chunk:
+    /// looking a chunk up by its number would walk the list from its head each time.
+    ///
+    /// # Safety
+    ///
+    /// `at` must be [`FragCursor::START`] or have been used with this fragment only, and the
+    /// fragment must have done nothing but allocate since then.
+    #[inline]
+    pub(crate) unsafe fn take_new(&self, at: &mut FragCursor) -> Option<(*mut u64, *mut u64)> {
+        if self.tail.is_null() {
+            return None;
+        }
+        unsafe {
+            if at.chunk.is_null() {
+                at.chunk = (*self.tail).next;
+            }
+            loop {
+                let used = (*at.chunk).used_words as usize;
+                if at.words < used {
+                    let start = MbufHeader::data_start(at.chunk);
+                    let from = start.add(at.words);
+                    at.words = used;
+                    return Some((from, start.add(used)));
+                }
+                // Only the last chunk can grow.
+                if at.chunk == self.tail {
+                    return None;
+                }
+                at.chunk = (*at.chunk).next;
+                at.words = 0;
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn chunk(&self, index: usize) -> Option<(*mut u64, usize)> {
         if self.tail.is_null() {
             return None;
@@ -2027,7 +2090,22 @@ impl HeapFrag {
         }
     }
 
+    /// Takes the loan out of a message that was not received. It ends after the memory of the message is
+    /// given back: until then that is in the account of the scope the message came to.
+    fn take_loan(&mut self) -> Option<Loan> {
+        // SAFETY: the object is in a live chunk, and the loan takes over its reference.
+        unsafe {
+            let last = *self.tail.as_ref()?.mso.as_slice().last()?;
+            if header_subtag(*last) != abi::HDR_RESOURCE_BIN || !self.is_lent() {
+                return None;
+            }
+            (*self.tail).mso.pop();
+            Some(Loan(offheap_of(last)))
+        }
+    }
+
     fn drop_non_empty(&mut self) {
+        let _loan = self.take_loan();
         let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
         let head = unsafe { (*tail).next };
         unsafe { (*tail).next = core::ptr::null_mut() };
@@ -2059,24 +2137,38 @@ impl HeapFrag {
     }
 }
 
+/// The reference that [`HeapFrag::take_loan`] took out.
+struct Loan(*mut OffHeapHeader);
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        // SAFETY: it is this one's.
+        unsafe { offheap_decref(self.0) };
+    }
+}
+
 /// Releases a dead fragment in two passes so MSO pointers may still refer
 /// to headers in earlier chunks while the first pass is running.
 pub(crate) struct FragmentCleanup {
     fragment: HeapFrag,
     scan: *mut MbufHeader,
+    // Ends last.
+    _loan: Option<Loan>,
 }
 
-// SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment.
+// SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment. A loan is counted
+// atomically.
 unsafe impl Send for FragmentCleanup {}
 
 impl FragmentCleanup {
-    pub(crate) fn new(fragment: HeapFrag) -> Self {
+    pub(crate) fn new(mut fragment: HeapFrag) -> Self {
+        let _loan = fragment.take_loan();
         let scan = if fragment.tail.is_null() {
             fragment.tail
         } else {
             unsafe { (*fragment.tail).next }
         };
-        Self { fragment, scan }
+        Self { fragment, scan, _loan }
     }
 
     pub(crate) fn step(&mut self) -> bool {
@@ -4494,8 +4586,8 @@ mod tests {
         let before = p.heap.binary_words();
         let resource = RESOURCE.make_owning(&mut p, 7, OWNED).unwrap();
         let words = unsafe { offheap_binary_words(resource.boxed_ptr()) };
-        // The payload with what the scope is charged by, and what it owns.
-        assert_eq!(words, (8 + size_of::<crate::account::Held>() + OWNED) / 8);
+        // The payload and the bytes it owns count toward the binary GC threshold.
+        assert_eq!(words, (8 + OWNED) / 8);
         assert_eq!(p.heap.binary_words(), before + words);
         // The charge exceeds the default binary heap, so the dropped term is collected.
         assert!(p.heap.binary_gc_due());
@@ -4900,6 +4992,29 @@ mod tests {
         drop(imp_frag);
         assert_eq!(unsafe { RcBinary::refcount(rc_ptr) }, 1);
         unsafe { RcBinary::dec(rc_ptr) };
+    }
+
+    #[test]
+    fn a_frag_cursor_gives_every_word_once_as_the_fragment_grows() {
+        use super::{FragCursor, HeapFrag, TermAlloc};
+        let mut frag = HeapFrag::new();
+        let mut at = FragCursor::START;
+        assert_eq!(unsafe { frag.take_new(&mut at) }, None);
+        let (mut put, mut got) = (Vec::new(), Vec::new());
+        for round in 0..40 {
+            // From nothing new to several chunks between two calls.
+            for i in 0..round % 7 {
+                let words = 1 + (round * 131 + i * 977) % 3000;
+                let start = frag.alloc_words(words) as usize;
+                put.extend((0..words).map(|w| start + w * 8));
+            }
+            while let Some((from, to)) = unsafe { frag.take_new(&mut at) } {
+                assert!(from < to);
+                got.extend((from as usize..to as usize).step_by(8));
+            }
+            assert_eq!(got, put);
+        }
+        assert!(frag.chunk_count() > 3);
     }
 
     #[test]

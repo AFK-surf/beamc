@@ -1,350 +1,45 @@
 //! What the built-in functions return, and what they took if they returned.
 //!
 //! The compiler of the language leaves out a test when it knows what a built-in returns
-//! (`beam_call_types.erl`), so this table says as much, of the functions `beamrt` implements.
+//! (`beam_call_types.erl`), so the BIF registry also declares the types of the functions `beamrt` implements.
 //! A row here is a promise of the runtime, checked against it by
 //! `beamrt::scope::hostile::built_ins_return_what_the_compiler_was_promised`.
 //!
 //! Of a function written in Erlang a row says how its result follows from its arguments, which
 //! what is found in its code cannot say for all callers at once. That is only believed if it is
 //! proved: with sets nothing is known of in place of the arguments (`arguments`) its code must
-//! return no more than the row says. A function that the program does not have either is a
-//! built-in of `beamrt` or does not return.
+//! return no more than the row says. Only entries that beamrt implements can describe a builtin call.
 
-use super::ty::*;
-use crate::ssa::bifs::bif_first;
+use super::types::*;
+use crate::abi_names::{bif_family, ERL_INIT_ON_LOADS, PRIM_TTY_NIF_MODULE};
+use crate::ssa::bifs::{bif_first, choose_target, CallResolution};
+pub use crate::ssa::bifs::{Ret, Row, ROWS};
+use crate::ssa::bifs::{CONSP, LISTP, NUM};
 use crate::ssa::SsaProgram;
 use alloc::string::String;
 use alloc::vec::Vec;
-
-/// What a built-in returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ret {
-    /// Any term.
-    Any,
-    /// Any value of these kinds.
-    Kinds(u32),
-    /// `true` or `false`.
-    Bool,
-    /// It does not return.
-    Never,
-    /// `erlang:raise/3`: nor does it, unless the class or the stack trace is not one: `badarg`.
-    Raise,
-    /// A proper list of any terms; with at least one element.
-    List,
-    Cons,
-    /// A pair of these kinds.
-    Pair(u32, u32),
-    /// `spawn_opt/4`: a process, and a monitor if one is asked for.
-    SpawnOpt,
-    /// The head or the tail of the argument.
-    Hd,
-    Tl,
-    /// `element/2`, `setelement/3`, with a constant index.
-    Element,
-    SetElement,
-    /// `tuple_to_list/1`: a list, of at least one element if the tuple has one.
-    TupleToList,
-    /// `list_to_tuple/1`.
-    ListToTuple,
-    /// `++/2`, `--/2`, `lists:reverse/2`.
-    Append,
-    Subtract,
-    Reverse,
-    /// One of the two arguments (`min/2`, `max/2`).
-    Either,
-    /// The value of a key of the map that is argument 1, 2 of `(Key, Map)`.
-    MapValue,
-    /// `maps:get/3`: that, or the default.
-    MapValueOr,
-    /// `maps:find/2`, `maps:take/2`.
-    MapFind,
-    MapTake,
-    MapKeys,
-    MapValues,
-    MapToList,
-    MapNew,
-    MapPut,
-    MapUpdate,
-    MapMerge,
-    /// The map that is argument 2 of `(Key, Map)`, or less of it.
-    MapRemove,
-    MapFromKeys,
-    MapFromList,
-    /// Elements of the list that is this argument, whatever the list ends in: a proper list, one
-    /// that is only empty if the argument is, or one with the argument's end.
-    Some(u8),
-    All(u8),
-    Rest(u8),
-    /// `{Some, Some}`, `{Some, Rest}`.
-    Partition(u8),
-    Split(u8),
-    /// `{value, Element} | false`.
-    Search(u8),
-    /// A proper list of argument 1.
-    Repeat,
-    Zip,
-    /// `lists:unzip/1`.
-    Unzip,
-    /// The answers of the fun that is argument 0: in a list, only empty if argument 1 is.
-    Mapped,
-    /// Argument 1 if argument 2 may be empty, or the last answer of the fun; `lists:mapfoldl/3`
-    /// with a pair as answer. Of a map an iterator may be given, a cons cell even if empty.
-    Fold,
-    MapFold,
-    /// `maps:update_with/3`: the map that is argument 2, or that with an answer of the fun.
-    MapAnswer,
-    /// The map that is this argument, or part of it; or with other values. The map of an iterator
-    /// if it is one.
-    MapSome(u8),
-    MapOther(u8),
-    /// `lists:keyfind/3`: a tuple with element `N`, or `false`.
-    KeyFind,
-}
-
-/// What an argument was if the function returned: `0` says nothing, else its kinds; `LISTP`
-/// says a proper list, `CONSP` one with an element.
-const LISTP: u32 = 1 << 30;
-const CONSP: u32 = 1 << 31;
-const NUM: u32 = INT | FLOAT;
-/// A map or an iterator of one: `{Key, Value, Next}`, `[Path | Map]` or `none`.
-const ITER: u32 = MAP | TUPLE | CONS | ATOM;
-
-#[derive(Debug, Clone, Copy)]
-pub struct Row {
-    pub module: &'static str,
-    pub function: &'static str,
-    pub arity: u8,
-    pub ret: Ret,
-    pub args: [u32; 3],
-}
-
-const fn row(module: &'static str, function: &'static str, arity: u8, ret: Ret, args: [u32; 3]) -> Row {
-    Row { module, function, arity, ret, args }
-}
-
-const E: &str = "erlang";
-const MATH: &str = "math";
-
-pub const ROWS: &[Row] = &[
-    row(E, "map_size", 1, Ret::Kinds(INT), [MAP, 0, 0]),
-    row(E, "tuple_size", 1, Ret::Kinds(INT), [TUPLE, 0, 0]),
-    row(E, "bit_size", 1, Ret::Kinds(INT), [BITS, 0, 0]),
-    row(E, "byte_size", 1, Ret::Kinds(INT), [BITS, 0, 0]),
-    row(E, "size", 1, Ret::Kinds(INT), [TUPLE | BITS, 0, 0]),
-    row(E, "length", 1, Ret::Kinds(INT), [LISTP, 0, 0]),
-    row(E, "hd", 1, Ret::Hd, [CONS, 0, 0]),
-    row(E, "tl", 1, Ret::Tl, [CONS, 0, 0]),
-    row(E, "not", 1, Ret::Bool, [ATOM, 0, 0]),
-    row(E, "and", 2, Ret::Bool, [ATOM, ATOM, 0]),
-    row(E, "or", 2, Ret::Bool, [ATOM, ATOM, 0]),
-    row(E, "xor", 2, Ret::Bool, [ATOM, ATOM, 0]),
-    row(E, "<", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "=<", 2, Ret::Bool, [0, 0, 0]),
-    row(E, ">", 2, Ret::Bool, [0, 0, 0]),
-    row(E, ">=", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "==", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "/=", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "=:=", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "=/=", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "is_atom", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_binary", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_bitstring", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_boolean", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_float", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_function", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_function", 2, Ret::Bool, [0, INT, 0]),
-    row(E, "is_integer", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_integer", 3, Ret::Bool, [0, INT, INT]),
-    row(E, "is_list", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_map", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_map_key", 2, Ret::Bool, [0, MAP, 0]),
-    row(E, "is_number", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_pid", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_port", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_record", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_record", 2, Ret::Bool, [0, 0, 0]),
-    row(E, "is_record", 3, Ret::Bool, [0, 0, 0]),
-    row(E, "is_reference", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "is_tuple", 1, Ret::Bool, [0, 0, 0]),
-    row(E, "band", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "bor", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "bxor", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "bsl", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "bsr", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "bnot", 1, Ret::Kinds(INT), [INT, 0, 0]),
-    row(E, "div", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "rem", 2, Ret::Kinds(INT), [INT, INT, 0]),
-    row(E, "float", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(E, "round", 1, Ret::Kinds(INT), [NUM, 0, 0]),
-    row(E, "floor", 1, Ret::Kinds(INT), [NUM, 0, 0]),
-    row(E, "ceil", 1, Ret::Kinds(INT), [NUM, 0, 0]),
-    row(E, "trunc", 1, Ret::Kinds(INT), [NUM, 0, 0]),
-    row(E, "/", 2, Ret::Kinds(FLOAT), [NUM, NUM, 0]),
-    // `+`, `-`, `*`, `abs/1` keep integers and floats apart: `arithmetic`.
-    row(E, "+", 2, Ret::Kinds(NUM), [NUM, NUM, 0]),
-    row(E, "-", 2, Ret::Kinds(NUM), [NUM, NUM, 0]),
-    row(E, "*", 2, Ret::Kinds(NUM), [NUM, NUM, 0]),
-    row(E, "+", 1, Ret::Kinds(NUM), [NUM, 0, 0]),
-    row(E, "-", 1, Ret::Kinds(NUM), [NUM, 0, 0]),
-    row(E, "abs", 1, Ret::Kinds(NUM), [NUM, 0, 0]),
-    row(E, "++", 2, Ret::Append, [LISTP, 0, 0]),
-    row(E, "--", 2, Ret::Subtract, [LISTP, LISTP, 0]),
-    row(E, "min", 2, Ret::Either, [0, 0, 0]),
-    row(E, "max", 2, Ret::Either, [0, 0, 0]),
-    row(E, "atom_to_list", 1, Ret::List, [ATOM, 0, 0]),
-    row(E, "atom_to_binary", 1, Ret::Kinds(BYTES), [ATOM, 0, 0]),
-    row(E, "atom_to_binary", 2, Ret::Kinds(BYTES), [ATOM, 0, 0]),
-    row(E, "integer_to_list", 1, Ret::Cons, [INT, 0, 0]),
-    row(E, "integer_to_list", 2, Ret::Cons, [INT, INT, 0]),
-    row(E, "integer_to_binary", 1, Ret::Kinds(BYTES), [INT, 0, 0]),
-    row(E, "integer_to_binary", 2, Ret::Kinds(BYTES), [INT, INT, 0]),
-    row(E, "binary_to_list", 1, Ret::List, [BITS, 0, 0]),
-    row(E, "binary_to_list", 3, Ret::List, [BITS, INT, INT]),
-    row(E, "bitstring_to_list", 1, Ret::List, [BITS, 0, 0]),
-    row(E, "binary_to_integer", 1, Ret::Kinds(INT), [BITS, 0, 0]),
-    row(E, "binary_to_integer", 2, Ret::Kinds(INT), [BITS, INT, 0]),
-    row(E, "iolist_to_binary", 1, Ret::Kinds(BYTES), [NIL | CONS | BITS, 0, 0]),
-    row(E, "iolist_size", 1, Ret::Kinds(INT), [NIL | CONS | BITS, 0, 0]),
-    row(E, "list_to_binary", 1, Ret::Kinds(BYTES), [NIL | CONS, 0, 0]),
-    row(E, "list_to_bitstring", 1, Ret::Kinds(BITS), [NIL | CONS, 0, 0]),
-    row(E, "list_to_integer", 1, Ret::Kinds(INT), [CONSP, 0, 0]),
-    row(E, "list_to_integer", 2, Ret::Kinds(INT), [CONSP, INT, 0]),
-    row(E, "list_to_atom", 1, Ret::Kinds(ATOM), [NIL | CONS, 0, 0]),
-    row(E, "list_to_tuple", 1, Ret::ListToTuple, [LISTP, 0, 0]),
-    row(E, "tuple_to_list", 1, Ret::TupleToList, [TUPLE, 0, 0]),
-    row(E, "term_to_binary", 1, Ret::Kinds(BYTES), [0, 0, 0]),
-    row(E, "term_to_binary", 2, Ret::Kinds(BYTES), [0, 0, 0]),
-    row(E, "element", 2, Ret::Element, [INT, TUPLE, 0]),
-    row(E, "setelement", 3, Ret::SetElement, [INT, TUPLE, 0]),
-    row(E, "map_get", 2, Ret::MapValue, [0, MAP, 0]),
-    row(E, "binary_part", 2, Ret::Kinds(BYTES), [BITS, TUPLE, 0]),
-    row(E, "binary_part", 3, Ret::Kinds(BYTES), [BITS, INT, INT]),
-    row(E, "split_binary", 2, Ret::Pair(BITS, BITS), [BITS, INT, 0]),
-    row(E, "make_ref", 0, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "alias", 0, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "alias", 1, Ret::Kinds(REF), [LISTP, 0, 0]),
-    row(E, "monitor", 2, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "monitor", 3, Ret::Kinds(REF), [0, 0, LISTP]),
-    row(E, "spawn", 1, Ret::Kinds(PID), [FUN, 0, 0]),
-    row(E, "spawn", 2, Ret::Kinds(PID), [ATOM, FUN, 0]),
-    row(E, "spawn", 3, Ret::Kinds(PID), [ATOM, ATOM, LISTP]),
-    row(E, "spawn_link", 1, Ret::Kinds(PID), [FUN, 0, 0]),
-    row(E, "spawn_link", 2, Ret::Kinds(PID), [ATOM, FUN, 0]),
-    row(E, "spawn_link", 3, Ret::Kinds(PID), [ATOM, ATOM, LISTP]),
-    row(E, "spawn_monitor", 1, Ret::Pair(PID, REF), [FUN, 0, 0]),
-    row(E, "spawn_monitor", 2, Ret::Pair(PID, REF), [ATOM, FUN, 0]),
-    row(E, "spawn_monitor", 3, Ret::Pair(PID, REF), [ATOM, ATOM, LISTP]),
-    row(E, "spawn_opt", 4, Ret::SpawnOpt, [ATOM, ATOM, LISTP]),
-    row(E, "spawn_request", 1, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "spawn_request", 2, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "spawn_request", 3, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "spawn_request", 4, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "spawn_request", 5, Ret::Kinds(REF), [0, 0, 0]),
-    row(E, "self", 0, Ret::Kinds(PID), [0, 0, 0]),
-    row(E, "node", 0, Ret::Kinds(ATOM), [0, 0, 0]),
-    row(E, "node", 1, Ret::Kinds(ATOM), [PID | PORT | REF, 0, 0]),
-    row(E, "convert_time_unit", 3, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "monotonic_time", 0, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "phash2", 1, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "phash2", 2, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "unique_integer", 0, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "unique_integer", 1, Ret::Kinds(INT), [0, 0, 0]),
-    row(E, "make_fun", 3, Ret::Kinds(FUN), [ATOM, ATOM, INT]),
-    row(E, "error", 1, Ret::Never, [0, 0, 0]),
-    row(E, "error", 2, Ret::Never, [0, 0, 0]),
-    row(E, "error", 3, Ret::Never, [0, 0, 0]),
-    row(E, "raise", 3, Ret::Raise, [0, 0, 0]),
-    row(E, "exit", 1, Ret::Never, [0, 0, 0]),
-    row(E, "throw", 1, Ret::Never, [0, 0, 0]),
-    row(MATH, "acos", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "acosh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "asin", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "asinh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "atan", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "atan2", 2, Ret::Kinds(FLOAT), [NUM, NUM, 0]),
-    row(MATH, "atanh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "ceil", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "cos", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "cosh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "erf", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "erfc", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "exp", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "floor", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "fmod", 2, Ret::Kinds(FLOAT), [NUM, NUM, 0]),
-    row(MATH, "log", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "log10", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "log2", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "pow", 2, Ret::Kinds(FLOAT), [NUM, NUM, 0]),
-    row(MATH, "sin", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "sinh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "sqrt", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "tan", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row(MATH, "tanh", 1, Ret::Kinds(FLOAT), [NUM, 0, 0]),
-    row("lists", "keyfind", 3, Ret::KeyFind, [0, INT, NIL | CONS]),
-    row("lists", "keymember", 3, Ret::Bool, [0, INT, NIL | CONS]),
-    row("lists", "member", 2, Ret::Bool, [0, NIL | CONS, 0]),
-    row("lists", "reverse", 2, Ret::Reverse, [LISTP, 0, 0]),
-    row("maps", "find", 2, Ret::MapFind, [0, MAP, 0]),
-    row("maps", "from_keys", 2, Ret::MapFromKeys, [LISTP, 0, 0]),
-    row("maps", "from_list", 1, Ret::MapFromList, [LISTP, 0, 0]),
-    row("maps", "get", 2, Ret::MapValue, [0, MAP, 0]),
-    row("maps", "get", 3, Ret::MapValueOr, [0, MAP, 0]),
-    row("maps", "is_key", 2, Ret::Bool, [0, MAP, 0]),
-    row("maps", "keys", 1, Ret::MapKeys, [MAP, 0, 0]),
-    row("maps", "merge", 2, Ret::MapMerge, [MAP, MAP, 0]),
-    row("maps", "new", 0, Ret::MapNew, [0, 0, 0]),
-    row("maps", "put", 3, Ret::MapPut, [0, 0, MAP]),
-    row("maps", "remove", 2, Ret::MapRemove, [0, MAP, 0]),
-    row("maps", "size", 1, Ret::Kinds(INT), [MAP, 0, 0]),
-    row("maps", "take", 2, Ret::MapTake, [0, MAP, 0]),
-    row("maps", "to_list", 1, Ret::MapToList, [ITER, 0, 0]),
-    row("maps", "update", 3, Ret::MapUpdate, [0, 0, MAP]),
-    row("maps", "values", 1, Ret::MapValues, [MAP, 0, 0]),
-    row("lists", "append", 1, Ret::Any, [LISTP, 0, 0]),
-    row("lists", "append", 2, Ret::Append, [LISTP, 0, 0]),
-    row("lists", "subtract", 2, Ret::Subtract, [LISTP, LISTP, 0]),
-    row("lists", "all", 2, Ret::Bool, [0, NIL | CONS, 0]),
-    row("lists", "any", 2, Ret::Bool, [0, NIL | CONS, 0]),
-    row("lists", "prefix", 2, Ret::Bool, [NIL | CONS, NIL | CONS, 0]),
-    row("lists", "suffix", 2, Ret::Bool, [NIL | CONS, NIL | CONS, 0]),
-    row("lists", "foldl", 3, Ret::Fold, [0, 0, LISTP]),
-    row("lists", "foldr", 3, Ret::Fold, [0, 0, LISTP]),
-    row("lists", "droplast", 1, Ret::Some(0), [LISTP, 0, 0]),
-    row("lists", "dropwhile", 2, Ret::Rest(1), [0, NIL | CONS, 0]),
-    row("lists", "duplicate", 2, Ret::Repeat, [INT, 0, 0]),
-    row("lists", "filter", 2, Ret::Some(1), [0, LISTP, 0]),
-    row("lists", "flatten", 1, Ret::List, [LISTP, 0, 0]),
-    row("lists", "map", 2, Ret::Mapped, [0, LISTP, 0]),
-    row("lists", "reverse", 1, Ret::All(0), [LISTP, 0, 0]),
-    row("lists", "sort", 1, Ret::All(0), [LISTP, 0, 0]),
-    row("lists", "takewhile", 2, Ret::Some(1), [0, NIL | CONS, 0]),
-    row("lists", "unzip", 1, Ret::Unzip, [LISTP, 0, 0]),
-    row("lists", "usort", 1, Ret::All(0), [LISTP, 0, 0]),
-    row("lists", "zip", 2, Ret::Zip, [LISTP, LISTP, 0]),
-    row("lists", "zipwith", 3, Ret::Mapped, [0, LISTP, LISTP]),
-    row("lists", "mapfoldl", 3, Ret::MapFold, [0, 0, LISTP]),
-    row("lists", "mapfoldr", 3, Ret::MapFold, [0, 0, LISTP]),
-    row("lists", "partition", 2, Ret::Partition(1), [0, LISTP, 0]),
-    row("lists", "search", 2, Ret::Search(1), [0, NIL | CONS, 0]),
-    row("lists", "splitwith", 2, Ret::Split(1), [0, NIL | CONS, 0]),
-    row("maps", "filter", 2, Ret::MapSome(1), [0, ITER, 0]),
-    row("maps", "map", 2, Ret::MapOther(1), [0, ITER, 0]),
-    row("maps", "fold", 3, Ret::Fold, [0, 0, ITER]),
-    row("maps", "update_with", 3, Ret::MapAnswer, [0, FUN, MAP]),
-    row("maps", "with", 2, Ret::MapSome(1), [LISTP, MAP, 0]),
-    row("maps", "without", 2, Ret::MapSome(1), [LISTP, MAP, 0]),
-];
 
 /// The rows by the atoms of one program: `(module atom, function atom, arity, row)`, ascending.
 #[derive(Debug, Clone, Default)]
 pub struct Bifs {
     rows: Vec<(u32, u32, u32, u32)>,
-    /// The function of the program that is meant by each of `ROWS`, or `u32::MAX` if a call of that
-    /// name is one of `beamrt`'s built-in.
+    /// The program's own function of the name of each row that says something, if a call goes to it.
     pub functions: Vec<u32>,
+    /// Modules that may supply an export or preloaded NIF at runtime, indexed by atom.
+    modules: Vec<bool>,
     /// The atom `monitor`, or `u32::MAX`.
     monitor: u32,
+}
+
+/// What a call of a name comes to that no function of the program is known to have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Called {
+    /// This one of `ROWS` tells of it.
+    Row(usize),
+    /// It raises: there is no such function.
+    Missing,
+    /// Nothing is known of it.
+    Unknown,
 }
 
 fn atom_named(sorted: &[u32], atoms: &[String], name: &str) -> Option<u32> {
@@ -419,18 +114,43 @@ impl Bifs {
             k += 1;
         }
         rows.sort_unstable();
-        let monitor = match atom_named(&sorted, atoms, "monitor") {
-            Some(a) => a,
-            None => u32::MAX,
-        };
-        let mut b = Bifs { rows, functions: Vec::new(), monitor };
+        let monitor = atom_named(&sorted, atoms, "monitor").unwrap_or(u32::MAX);
+        let mut modules = Vec::new();
+        modules.resize(atoms.len(), false);
+        k = 0;
+        while k < ssa.functions.len() {
+            modules[ssa.functions[k].mod_atom as usize] = true;
+            k += 1;
+        }
+        k = 0;
+        while k < ERL_INIT_ON_LOADS.len() {
+            if let Some(m) = atom_named(&sorted, atoms, ERL_INIT_ON_LOADS[k]) {
+                modules[m as usize] = true;
+            }
+            k += 1;
+        }
+        if let Some(m) = atom_named(&sorted, atoms, PRIM_TTY_NIF_MODULE) {
+            modules[m as usize] = true;
+        }
+        k = 0;
+        while k < bif_family::FAMILIES.len() {
+            let family = &bif_family::FAMILIES[k];
+            if family.preloaded_nif {
+                if let Some(m) = atom_named(&sorted, atoms, family.module) {
+                    modules[m as usize] = true;
+                }
+            }
+            k += 1;
+        }
+        let mut b = Bifs { rows, functions: Vec::new(), modules, monitor };
         b.functions.resize(ROWS.len(), u32::MAX);
         k = 0;
         while k < ssa.exports.len() {
             let (m, f, arity, id) = ssa.exports[k];
+            b.modules[m as usize] = true;
             if let Some(r) = b.index(m, f, arity as usize) {
                 // As the call is resolved: the module of these has no more than a stub of them.
-                if !bif_first(ROWS[r].module, ROWS[r].function, arity) {
+                if ROWS[r].says_something() && !bif_first(ROWS[r].module, ROWS[r].function, arity) {
                     b.functions[r] = id.0;
                 }
             }
@@ -446,12 +166,43 @@ impl Bifs {
         n.bits == CONS && n.elem == monitor
     }
 
-    /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has.
+    /// Which of `ROWS` tells of a call of this name: none if it is one of a function the program has,
+    /// or if there is nothing to tell.
     pub fn built_in(&self, module: u32, function: u32, arity: usize) -> Option<usize> {
-        match self.index(module, function, arity) {
-            Some(r) if self.functions[r] == u32::MAX => Some(r),
+        self.tells(self.index(module, function, arity))
+    }
+
+    /// What a call of this name comes to.
+    pub fn called(&self, module: u32, function: u32, arity: usize) -> Called {
+        let row = self.index(module, function, arity);
+        if let Some(r) = self.tells(row) {
+            Called::Row(r)
+        } else if self.missing(module, row) {
+            Called::Missing
+        } else {
+            Called::Unknown
+        }
+    }
+
+    /// `row`, if it tells of a call of its name.
+    fn tells(&self, row: Option<usize>) -> Option<usize> {
+        match row {
+            Some(r) if ROWS[r].runtime && ROWS[r].says_something() && self.functions[r] == u32::MAX => Some(r),
             _ => None,
         }
+    }
+
+    /// The runtime has neither an export nor a builtin for a name in `module` of which `row` is.
+    /// A present or preloaded module may install an export whose definition is not here.
+    fn missing(&self, module: u32, row: Option<usize>) -> bool {
+        if self.modules.get(module as usize).copied().unwrap_or(true) {
+            return false;
+        }
+        let bif = match row {
+            Some(r) if ROWS[r].runtime => Some(r),
+            _ => None,
+        };
+        matches!(choose_target(bif, false, None), CallResolution::Missing)
     }
 
     /// Which of `ROWS` is of this name.
@@ -556,13 +307,10 @@ pub fn sum(t: &mut Types, a: Ty, b: Ty, minus: bool) -> Ty {
     }
     let (lo, hi) = if minus { (negative(b.hi), negative(b.lo)) } else { (b.lo, b.hi) };
     let (lo, hi) = (plus(a.lo, lo), plus(a.hi, hi));
-    // What counts has no bound: there would be no end to finding it.
-    t.ints(if lo < -MAX_COUNT { LEAST } else { lo }, if hi > MAX_COUNT { MOST } else { hi })
+    t.ints(if lo == MOST { LEAST } else { lo }, if hi == LEAST { MOST } else { hi })
 }
 
-const MAX_COUNT: i32 = 8;
-
-fn negative(x: i32) -> i32 {
+fn negative(x: i64) -> i64 {
     if x == LEAST {
         MOST
     } else if x == MOST {
@@ -572,8 +320,8 @@ fn negative(x: i32) -> i32 {
     }
 }
 
-/// The sum of two bounds on the same side: none if either is none.
-fn plus(a: i32, b: i32) -> i32 {
+/// The sum of two bounds on the same side: none if either is none, or if it is past all bounds.
+fn plus(a: i64, b: i64) -> i64 {
     if a == LEAST || a == MOST {
         a
     } else if b == LEAST || b == MOST {
@@ -598,7 +346,8 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
         Ret::Any => ANY,
         Ret::Kinds(NUM) => arithmetic(t, args),
         Ret::Kinds(b) => t.kinds(b),
-        Ret::Bool => boolean(t),
+        Ret::Bool | Ret::Predicate(_) => boolean(t),
+        Ret::TupleSize | Ret::BitstringSize => t.kinds(INT),
         Ret::Never => NONE,
         Ret::Raise => {
             let class = t.atoms(crate::abi::ATOM_ERROR, crate::abi::ATOM_EXIT);
@@ -757,15 +506,6 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let r = rest_of(t, args[a as usize]);
             t.tuple(alloc::vec![l, r])
         }
-        Ret::Search(a) => {
-            let no = t.atom(crate::abi::ATOM_FALSE);
-            let e = t.in_list(args[a as usize]);
-            if e == NONE {
-                return no;
-            }
-            let found = t.tuple(alloc::vec![ANY, e]);
-            t.join(found, no)
-        }
         Ret::Repeat => t.list(args[1]),
         Ret::Zip => {
             let (a, b) = (t.in_list(args[0]), t.in_list(args[1]));
@@ -773,7 +513,7 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 return t.kinds(NIL);
             }
             let pair = t.tuple(alloc::vec![a, b]);
-            t.list(pair)
+            list_as(t, pair, t.bits(args[0]) == CONS || t.bits(args[1]) == CONS)
         }
         Ret::Unzip => {
             let pair = t.tuple_of_size(2, true);
@@ -783,7 +523,8 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 (Some(a), Some(b)) => (a, b),
                 _ => (ANY, ANY),
             };
-            let (a, b) = (t.list(a), t.list(b));
+            let some = t.bits(args[0]) == CONS;
+            let (a, b) = (list_as(t, a, some), list_as(t, b, some));
             t.tuple(alloc::vec![a, b])
         }
         Ret::Mapped => {
@@ -791,12 +532,7 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
                 return t.kinds(NIL);
             }
             let e = answer(t, args[0]);
-            if t.bits(args[1]) == CONS {
-                let nil = t.kinds(NIL);
-                t.cons(e, nil)
-            } else {
-                t.list(e)
-            }
+            list_as(t, e, t.bits(args[1]) == CONS || args.len() == 3 && t.bits(args[2]) == CONS)
         }
         Ret::Fold => {
             let last = answer(t, args[0]);
@@ -829,14 +565,29 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
             let v = t.join(v, new);
             t.map(k, if k == NONE { NONE } else { v })
         }
-        Ret::MapSome(a) | Ret::MapOther(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
+        Ret::MapMapped if t.bits(args[1]) != MAP => t.kinds(MAP),
+        Ret::MapMapped => {
+            let (k, v) = (t.get(args[1]).key, answer(t, args[0]));
+            t.map(k, if k == NONE { NONE } else { v })
+        }
+        // `none` is the only atom it returns. Not asked for an iterator it makes a list.
+        Ret::MapNext if t.bits(args[2]) != ATOM => ANY,
+        Ret::MapNext => {
+            let (k, v) = (t.get(args[1]).key, t.get(args[1]).val);
+            let none = t.kinds(ATOM);
+            if k == NONE || v == NONE {
+                return none;
+            }
+            let map = t.map(k, v);
+            let rest = t.cons(ANY, map);
+            let end = t.join(rest, none);
+            let chain = t.chain(alloc::vec![k, v, end]);
+            t.join(chain, none)
+        }
+        Ret::MapSome(a) if t.bits(args[a as usize]) != MAP => t.kinds(MAP),
         Ret::MapSome(a) => {
             let (k, v) = (t.get(args[a as usize]).key, t.get(args[a as usize]).val);
             t.map(k, v)
-        }
-        Ret::MapOther(a) => {
-            let k = t.get(args[a as usize]).key;
-            t.map(k, if k == NONE { NONE } else { ANY })
         }
         Ret::KeyFind => {
             let no = t.atom(crate::abi::ATOM_FALSE);
@@ -858,6 +609,16 @@ pub fn returned(t: &mut Types, r: &Row, args: &[Ty], index: Option<u32>) -> Ty {
 /// What a fun of type `f` returns, if `f` is one.
 fn answer(t: &Types, f: Ty) -> Ty {
     t.get(f).ret
+}
+
+/// A proper list of `e`: with an element if `some`.
+fn list_as(t: &mut Types, e: Ty, some: bool) -> Ty {
+    if some {
+        let nil = t.kinds(NIL);
+        t.cons(e, nil)
+    } else {
+        t.list(e)
+    }
 }
 
 fn some_of(t: &mut Types, l: Ty) -> Ty {
@@ -891,31 +652,31 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty
     args.resize(r.arity as usize, ANY);
     match r.ret {
         Ret::Rest(a) | Ret::Split(a) if k == 0 => args[a as usize] = t.list_ending(e, e2),
-        Ret::Unzip if k == 0 => {
+        Ret::Unzip if k <= 1 => {
             let pair = t.tuple(alloc::vec![e, e2]);
             let pair = t.any_but_pair(pair);
             args[0] = t.any_list_of(pair);
+            only_cells(t, &mut args, k, 0);
         }
-        Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) if k == 0 => {
+        Ret::Some(a) | Ret::Partition(a) if k == 0 => {
             args[a as usize] = t.any_list_of(e);
         }
         Ret::All(a) if k <= 1 => {
-            let l = t.any_list_of(e);
-            let cells = t.kinds(CONS);
-            args[a as usize] = if k == 0 { l } else { t.meet(l, cells) };
+            args[a as usize] = t.any_list_of(e);
+            only_cells(t, &mut args, k, a as u32);
         }
         Ret::Repeat if k == 0 => args[1] = e,
-        Ret::Zip if k == 0 => {
+        Ret::Zip if k <= 2 => {
             args[0] = t.any_list_of(e);
             args[1] = t.any_list_of(e2);
+            only_cells(t, &mut args, k, k / 2);
         }
-        Ret::Mapped if k <= 2 => {
+        Ret::Mapped if k <= r.arity as u32 => {
             args[0] = t.any_fun_of(e);
-            if k == 1 {
-                args[1] = t.kinds(CONS);
-            }
-            if k == 2 {
+            if k == r.arity as u32 {
                 args[1] = t.kinds(ANY_BITS & !CONS);
+            } else {
+                only_cells(t, &mut args, k, k);
             }
         }
         Ret::Fold if k == 0 || k == 1 && r.args[2] == LISTP => {
@@ -941,16 +702,27 @@ pub fn arguments(t: &mut Types, r: &Row, k: u32, e: Ty, e2: Ty) -> Option<Vec<Ty
             args[2] = t.map(e2, e);
         }
         Ret::Append if k <= 1 => {
-            let l = t.any_list_of(e);
-            let cells = t.kinds(CONS);
-            args[0] = if k == 0 { l } else { t.meet(l, cells) };
+            args[0] = t.any_list_of(e);
             args[1] = t.list_ending(e, e2);
+            only_cells(t, &mut args, k, 0);
+        }
+        Ret::MapMapped if k == 0 => {
+            args[0] = t.any_fun_of(e);
+            args[1] = t.map(e2, ANY);
         }
         Ret::MapSome(a) if k == 0 => args[a as usize] = t.map(e, e2),
         Ret::Subtract if k == 0 => args[0] = t.any_list_of(e),
         _ => return None,
     }
     Some(args)
+}
+
+/// After round 0, only the cons cells of argument `a`.
+fn only_cells(t: &mut Types, args: &mut [Ty], k: u32, a: u32) {
+    if k > 0 {
+        let cells = t.kinds(CONS);
+        args[a as usize] = t.meet(args[a as usize], cells);
+    }
 }
 
 /// Sets that `args` are most likely within round `k` of `r` for: whether they are is another
@@ -962,7 +734,7 @@ fn sets(t: &mut Types, r: &Row, k: u32, args: &[Ty]) -> (Ty, Ty) {
             let e = t.in_list(args[0]);
             pair_of(t, e)
         }
-        Ret::Some(a) | Ret::Partition(a) | Ret::Search(a) | Ret::All(a) => (t.in_list(args[a as usize]), NONE),
+        Ret::Some(a) | Ret::Partition(a) | Ret::All(a) => (t.in_list(args[a as usize]), NONE),
         Ret::Subtract => (t.in_list(args[0]), NONE),
         Ret::Repeat => (args[1], NONE),
         Ret::Zip => (t.in_list(args[0]), t.in_list(args[1])),
@@ -987,6 +759,7 @@ fn sets(t: &mut Types, r: &Row, k: u32, args: &[Ty]) -> (Ty, Ty) {
             (t.join(first, e), end)
         }
         Ret::MapSome(a) => (t.get(args[a as usize]).key, t.get(args[a as usize]).val),
+        Ret::MapMapped => (answer(t, args[0]), t.get(args[1]).key),
         _ => (NONE, NONE),
     }
 }

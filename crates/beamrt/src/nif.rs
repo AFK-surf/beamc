@@ -633,7 +633,7 @@ fn load_static(
 /// (`erl_init:start/2` in OTP's boot, `prim_tty:load/0`).
 fn builtin_library(module: &str) -> Option<&'static ErlNifEntry> {
     match module {
-        "prim_tty" => return Some(crate::prim_tty::entry()),
+        beamc_core::abi_names::PRIM_TTY_NIF_MODULE => return Some(crate::prim_tty::entry()),
         "erl_tracer" => return Some(crate::erl_tracer::entry()),
         _ => {}
     }

@@ -264,10 +264,10 @@ impl PageSource for MmapSource {
 pub(crate) fn binary_carriers() -> &'static crate::carrier::Carriers<MmapSource> {
     static CARRIERS: std::sync::OnceLock<crate::carrier::Carriers<MmapSource>> =
         std::sync::OnceLock::new();
-    CARRIERS.get_or_init(|| {
+    CARRIERS.get_or_init(|| crate::account::allocations::shared(|| {
         let schedulers = crate::scheduler::Config::default().schedulers;
         crate::carrier::Carriers::new(MmapSource::system(), schedulers + 1)
-    })
+    }))
 }
 
 /// The carrier shard of the calling thread: its normal scheduler's index, or, on any other
@@ -443,7 +443,7 @@ impl SlabCarrierPool {
 
     fn insert_carrier(&mut self, aligned: usize) {
         let idx = self.carriers.partition_point(|c| c.base < aligned);
-        self.carriers.insert(
+        crate::account::allocations::shared(|| self.carriers.insert(
             idx,
             SlabCarrier {
                 base: aligned,
@@ -451,7 +451,7 @@ impl SlabCarrierPool {
                 free_mask: !1u32,
                 warm_mask: 0,
             },
-        );
+        ));
         self.first_free = self.first_free.min(idx);
     }
 
@@ -479,7 +479,7 @@ impl SlabCarrierPool {
             self.empty_carriers += 1;
         }
         if keep_warm {
-            self.warm_stack.push(addr);
+            crate::account::allocations::cache_push(&mut self.warm_stack, addr);
         }
         if became_empty && self.empty_carriers > SPARE_CARRIER_CAP {
             let removed = self.carriers.remove(idx);

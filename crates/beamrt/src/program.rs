@@ -296,11 +296,11 @@ impl ModuleReflection {
     }
 
     fn etf(&self) -> Option<&[u8]> {
-        self.etf.get_or_init(|| {
+        self.etf.get_or_init(|| crate::account::allocations::shared(|| {
             let start = self.entry.offset as usize;
             let length = self.entry.attributes_len as usize + self.entry.compile_len as usize;
             self.source.range(start..start.checked_add(length)?)
-        }).as_ref().map(ReflectionBytes::as_slice)
+        })).as_ref().map(ReflectionBytes::as_slice)
     }
 }
 
@@ -975,7 +975,7 @@ pub fn fun_entry_uniq16(fe: &FunEntry) -> [u8; 16] {
 /// The `uniq` to write a fun of `fe` out with. Its last half may be where the code is, which is
 /// nobody's business but the program's own; what another scope writes is never read back as a fun.
 pub(crate) fn written_uniq(fe: &'static FunEntry) -> [u8; 16] {
-    if crate::scope::current().is_root() {
+    if crate::scope::current().sees_addresses() {
         return register_fun_entry(fe);
     }
     let mut uniq = fun_entry_uniq16(fe);

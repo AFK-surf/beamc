@@ -188,8 +188,9 @@ impl Inner {
     }
 }
 
-/// The atoms made in a scope other than the root's. Their names are good for as long as the
-/// scope is, which every term with such an atom is a part of: none of them leaves it.
+/// The atoms made in a scope other than the root's. The names belong to that
+/// scope. An unpublished incoming fragment can retain their numeric ids between
+/// visits; freeing that fragment does not read names or interpret those ids.
 pub(crate) struct OwnAtoms(RwLock<Inner>);
 
 impl OwnAtoms {
@@ -206,14 +207,13 @@ impl OwnAtoms {
     }
 
     #[cold]
-    fn create(&self, name: &str, unknown: Unknown) -> Option<NameEntry> {
+    fn create(&self, account: &crate::account::Account, name: &str, unknown: Unknown) -> Option<NameEntry> {
         let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
-        let before = own.count();
-        let entry = own.create(name, unknown)?;
-        if own.count() != before {
-            crate::account::other((OWN_ATOM_BYTES + name.len()) as i64);
-        }
-        Some(entry)
+        // Decoding a message can bill its allocations to a temporary account.
+        // Interned names and both table buffers belong to this scope from the
+        // instant they are visible, including frees when either buffer grows.
+        let _owner = crate::account::switch(Some(account));
+        own.create(name, unknown)
     }
 
     fn name(&self, id: usize) -> Option<&'static str> {
@@ -227,20 +227,17 @@ impl OwnAtoms {
     /// Frees the names.
     ///
     /// # Safety
-    /// No term of the scope is left, and no thread is in the scope or enters it again.
+    /// No thread is in the scope or enters it again. Retained copies of atom
+    /// IDs must be discarded without interpreting them.
     pub(crate) unsafe fn clear(&self) {
         let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
         own.index = HashMap::new();
         for name in std::mem::take(&mut own.names) {
-            crate::account::other(-((OWN_ATOM_BYTES + name.len()) as i64));
             // SAFETY: `Inner::create` leaked it, and nothing refers to it (above).
             drop(unsafe { Box::from_raw(name as *const str as *mut str) });
         }
     }
 }
-
-/// Bytes an atom of a scope's own is charged for besides its text: its entries in the table.
-const OWN_ATOM_BYTES: usize = 80;
 
 /// Is `id` an atom only one scope knows?
 #[inline]
@@ -251,9 +248,9 @@ pub(crate) fn is_own(id: u32) -> bool {
 /// The atoms the runtime makes of its own (its literals, the names of its builtins, those of OTP's
 /// emulator), which mean the same in every scope.
 fn words() -> &'static HashMap<&'static str, u32> {
-    static WORDS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
+    static WORDS: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| crate::account::allocations::shared(|| {
         ERTS_ATOMS.lines().chain(RUNTIME_ATOMS.lines()).chain(crate::bif::names()).map(|name| (name, intern(name))).collect()
-    });
+    }));
     &WORDS
 }
 
@@ -446,10 +443,12 @@ fn find(name: &str, hash: u64) -> Result<NameEntry, Unknown> {
 
 #[cold]
 fn create(name: &str, hash: u64, unknown: Unknown) -> Option<NameEntry> {
-    match crate::scope::running().as_ref().and_then(|scope| scope.atoms.as_ref()) {
-        None => TABLE.create(name, hash, unknown),
-        Some(own) => own.create(name, unknown),
+    if let Some(scope) = crate::scope::running() {
+        if let Some(own) = &scope.atoms {
+            return own.create(scope.account(), name, unknown);
+        }
     }
+    TABLE.create(name, hash, unknown)
 }
 
 /// Interns the text `name` of the running process in its scope, returning its atom id.
@@ -770,10 +769,11 @@ mod tests {
     #[test]
     fn atoms_of_a_scope_are_its_own_and_end_with_it() {
         let own = OwnAtoms::new();
+        let account = crate::account::Account::limited(u64::MAX);
         assert_eq!(own.find("own").ok(), None);
-        let (_, id) = own.create("own", Unknown { of: MAX_ATOMS }).unwrap();
+        let (_, id) = own.create(&account, "own", Unknown { of: MAX_ATOMS }).unwrap();
         assert!(is_own(id));
-        assert_eq!(own.create("own", Unknown { of: MAX_ATOMS }), Some(("own", id)));
+        assert_eq!(own.create(&account, "own", Unknown { of: MAX_ATOMS }), Some(("own", id)));
         assert_eq!(own.name(id as usize), Some("own"));
         assert_eq!(own.count(), 1);
         // What the runtime names is the same atom everywhere, whether it has been needed yet or not.

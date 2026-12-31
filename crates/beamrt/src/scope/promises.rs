@@ -1,9 +1,9 @@
-//! Whether an answer of a builtin is what the compiler takes it to be (`beamc_core::safety::bifs`):
+//! Whether an answer of a builtin is what the compiler takes it to be (`beamc_core::opt::facts::bifs`):
 //! code is compiled to read it without looking.
 
 use crate::term::Eterm;
-use beamc_core::safety::bifs::{self, Ret, Row, ROWS};
-use beamc_core::safety::ty::*;
+use beamc_core::opt::facts::bifs::{self, Ret, Row, ROWS};
+use beamc_core::opt::facts::types::*;
 
 /// How many elements of a list or a map are looked at.
 const MOST_ELEMENTS: usize = 2000;
@@ -21,10 +21,14 @@ pub(super) struct Given {
     must_fail: Option<usize>,
 }
 
+/// The row that says something of this builtin.
+pub(super) fn row(module: &str, name: &str, arity: u8) -> Option<&'static Row> {
+    ROWS.iter().find(|row| (row.module, row.function, row.arity) == (module, name, arity) && row.says_something())
+}
+
 impl Promise {
     pub(super) fn of(module: &str, name: &str, arity: u8) -> Option<Self> {
-        let row = ROWS.iter().find(|row| (row.module, row.function, row.arity) == (module, name, arity))?;
-        Some(Self { row, types: Types::new() })
+        Some(Self { row: row(module, name, arity)?, types: Types::new() })
     }
 
     /// Whether the builtin may return with `arg` as argument `k`.
@@ -131,7 +135,7 @@ fn holds(t: &Types, ty: Ty, term: Eterm) -> bool {
         n.bits & ATOM != 0 && (n.atoms.is_empty() || n.atoms.contains(&term.atom_id()))
     } else if term.is_integer() {
         let within = match term.as_small() {
-            Some(x) => (n.lo == LEAST || x >= n.lo as i64) && (n.hi == MOST || x <= n.hi as i64),
+            Some(x) => (n.lo..=n.hi).contains(&x),
             None => n.lo == LEAST || n.hi == MOST,
         };
         n.bits & INT != 0 && within
@@ -145,12 +149,26 @@ fn holds(t: &Types, ty: Ty, term: Eterm) -> bool {
         }
         n.bits & CONS != 0 && holds(t, n.term, rest)
     } else if term.is_tuple() {
-        let elems = term.tuple_elems();
+        let one = |shape: &Shape, term: Eterm| {
+            let (size, elems) = (shape.size as usize, term.tuple_elems());
+            let known = shape.elems.len() - shape.again as usize;
+            (if shape.exact { elems.len() == size } else { elems.len() >= size })
+                && shape.elems[..known].iter().zip(elems).all(|(&ty, &e)| holds(t, ty, e))
+        };
         n.bits & TUPLE != 0
             && n.tuples.iter().any(|shape| {
-                let size = shape.size as usize;
-                (if shape.exact { elems.len() == size } else { elems.len() >= size })
-                    && shape.elems.iter().zip(elems).all(|(&ty, &e)| holds(t, ty, e))
+                let mut link = term;
+                while link.is_tuple() && one(shape, link) {
+                    if !shape.again {
+                        return true;
+                    }
+                    // What may end a chain may look like a link of it.
+                    link = link.tuple_elems()[shape.size as usize - 1];
+                    if holds(t, shape.elems[shape.elems.len() - 1], link) {
+                        return true;
+                    }
+                }
+                false
             })
     } else if term.is_map() {
         let mut entries = crate::map::entries(term).into_iter().take(MOST_ELEMENTS);
@@ -183,4 +201,24 @@ fn a_broken_promise_is_noticed() {
     assert!(broken("erlang", "tl", &[cell], one));
     assert!(!broken("erlang", "tl", &[cell], Eterm::NIL));
     assert!(broken("erlang", "integer_to_list", &[one], Eterm::NIL));
+}
+
+#[test]
+fn a_chain_ends_where_it_may() {
+    let mut p = crate::process::Process::new(1, crate::process::Entry::Rust(None), crate::process::MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024));
+    let mut t = Types::new();
+    let (int, atom, nil) = (t.kinds(INT), t.kinds(ATOM), t.kinds(NIL));
+    let end = t.tuple(vec![int, atom, nil]);
+    let chain = t.chain(vec![int, atom, end]);
+    let link = |p: &mut _, last| crate::heap::make_tuple(p, &[Eterm::small(1), crate::atom!("true"), last]);
+    let only_end = link(&mut p, Eterm::NIL);
+    assert!(!holds(&t, chain, only_end));
+    let mut long = only_end;
+    for _ in 0..3 {
+        long = link(&mut p, long);
+        assert!(holds(&t, chain, long), "{long}");
+    }
+    let other = link(&mut p, Eterm::small(1));
+    let other = link(&mut p, other);
+    assert!(!holds(&t, chain, other));
 }

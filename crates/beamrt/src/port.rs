@@ -1261,7 +1261,6 @@ mod host_queue {
     /// The state of a port BIF waiting on a queued op: its own command (`port_command`), or the
     /// last op of the caller that queued before it (`port_close/1`, `port_connect/2`).
     struct HostWait(Option<HostSlot>);
-    crate::process::holds_nothing!(HostWait);
 
     fn wait(p: &mut Process, state: HostWait) -> Exc {
         let mut trap = crate::bif::set_trap(p, crate::bif::BIF_HOST_PORT_WAIT, state);

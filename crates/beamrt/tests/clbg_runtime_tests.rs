@@ -291,8 +291,8 @@ fn re_compile_error_split_and_unicode() {
 #[test]
 fn re_global_run_traps_and_stays_correct_on_many_matches() {
     run(|p| {
-        // 3 * MATCHES_PER_SLICE + 7 matches: the BIF traps between slices.
-        let n = 3 * beamrt::re::MATCHES_PER_SLICE + 7;
+        // So many matches that the BIF traps between slices.
+        let n = 50_000;
         let text = "ab".repeat(n);
         let subj = p.binary(text.as_bytes());
         let pt = bin(p, "b");

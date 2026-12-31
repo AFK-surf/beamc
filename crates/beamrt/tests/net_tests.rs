@@ -610,14 +610,18 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
             }
             assert!(exit && down, "link exit {exit}, down {down}");
 
-            // 2. Sent from here: `link`, `monitor` and a reply tag. The other node gets
+            // 2. Sent from here: distinct tags for the monitor and the reply. The other node gets
             // plain `link` and `monitor`; its reply brings the link, the monitor and the
             // tagged message.
             let peer = arena.ext_pid(remote.0, 3, 4, 32);
             let target = p.list(&[atom("x")]);
             let target = p.tuple(&[atom("erlang"), atom("is_atom"), target]);
             let tag = p.tuple(&[atom("reply_tag"), atom("spawned")]);
-            let options = p.list(&[atom("link"), atom("monitor"), tag]);
+            let down_tag = p.tuple(&[atom("gone"), Eterm::small(42)]);
+            let custom = p.tuple(&[atom("tag"), down_tag]);
+            let custom = p.list(&[custom]);
+            let monitor = p.tuple(&[atom("monitor"), custom]);
+            let options = p.list(&[atom("link"), monitor, tag]);
             let reference = p
                 .call_bif(
                     "erts_internal",
@@ -661,7 +665,7 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
             put(p, &mut arena, down, None);
             let down = p
                 .receive(
-                    |m| m.is_tuple() && m.tuple_elems()[0] == atom("DOWN"),
+                    |m| m.is_tuple() && eq_exact(m.tuple_elems()[0], down_tag),
                     Some(Duration::from_secs(1)),
                 )
                 .expect("the monitor's 'DOWN'");

@@ -11,6 +11,7 @@
 
 use super::{confined, ScopeRef};
 use crate::term::Eterm;
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 pub(crate) trait Walk {
@@ -57,7 +58,16 @@ const WORDS_PER_RED: usize = 64;
 const BYTES_PER_WORD: usize = 64;
 
 pub(super) fn pass_metered(words: usize) -> bool {
-    Meter::new().words(words)
+    is_admitted() || Meter::new().words(words)
+}
+
+thread_local! {
+    /// A sort that [`admit_sort`] let through runs on this thread. (No process gives up its turn in one.)
+    static ADMITTED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn is_admitted() -> bool {
+    ADMITTED.get()
 }
 
 pub(super) fn admit_metered(terms: &mut dyn Iterator<Item = Eterm>) -> bool {
@@ -94,17 +104,11 @@ pub(crate) fn pass_bytes(bytes: usize) -> bool {
     pass(bytes / BYTES_PER_WORD)
 }
 
-/// Whether the scope has room for `bytes` more, which a builtin is about to take all at once. If
-/// not, the scope ends, and what the builtin gives up with does not matter.
+/// Whether the selected account has room for an allocation a builtin is about to make.
 #[cold]
 #[inline(never)]
 pub(crate) fn has_room(bytes: usize) -> bool {
-    let scope = super::current();
-    let room = bytes <= scope.room();
-    if !room {
-        scope.account().line().pass_limit();
-    }
-    room
+    crate::account::has_room(bytes)
 }
 
 impl Meter {
@@ -113,7 +117,7 @@ impl Meter {
         let scope = super::current();
         // The program's constants count for no scope, and any may be compared. What is refused
         // once is refused again.
-        let bytes = if scope.is_ending() { 0 } else { scope.account().limit().saturating_add(crate::heap::literal_bytes()) };
+        let bytes = if scope.is_ending() { 0 } else { crate::account::limit().saturating_add(crate::heap::literal_bytes()) };
         Self { scope, left: bytes / size_of::<u64>(), unpolled: scope.island().unpolled.load(Ordering::Relaxed) }
     }
 
@@ -121,7 +125,7 @@ impl Meter {
     #[inline(never)]
     fn poll(&mut self) -> bool {
         let reds = std::mem::take(&mut self.unpolled) / WORDS_PER_RED;
-        let all = self.scope.account().limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
+        let all = crate::account::limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
         let most = (TIMES_ALL * (all / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
         if crate::account::charge_running(reds as i64) < -(most as i64) {
             return self.refuse();
@@ -161,6 +165,35 @@ impl Meter {
 #[inline]
 pub(crate) fn admit(mut terms: impl Iterator<Item = Eterm>) -> bool {
     confined().is_none_or(|confined| (confined.admit)(&mut terms))
+}
+
+/// [`admit`] for a sort of `terms`: `None` if they are not within the bound. As long as what it returns is there, no
+/// comparison gives up, also when the scope is told to end meanwhile: a sort may end the instance when
+/// comparisons contradict each other.
+#[inline]
+pub(crate) fn admit_sort(terms: impl Iterator<Item = Eterm>) -> Option<Admitted> {
+    // (A key that is a map can have its entries sorted in the midst of it.)
+    if confined().is_none() || is_admitted() {
+        return Some(Admitted { first: false });
+    }
+    admit(terms).then(|| {
+        ADMITTED.set(true);
+        Admitted { first: true }
+    })
+}
+
+/// See [`admit_sort`].
+pub(crate) struct Admitted {
+    first: bool,
+}
+
+impl Drop for Admitted {
+    #[inline]
+    fn drop(&mut self) {
+        if self.first {
+            ADMITTED.set(false);
+        }
+    }
 }
 
 impl Drop for Meter {
@@ -233,7 +266,41 @@ mod tests {
             options.push(capture);
         }
         let options = h.list(&options);
-        let _ = crate::re::run(h.process(), &[subject, pattern, options]);
+        while matches!(crate::re::run(h.process(), &[subject, pattern, options]), Err(e) if e.is_trap()) {
+            h.yield_now();
+        }
+    }
+
+    /// The one that stops a scope can be on another thread, while a sort is under way.
+    #[test]
+    fn no_comparison_of_a_sort_gives_up_when_the_scope_is_stopped() {
+        let ended = outcome(|h| {
+            let [a, b] = [1, 2].map(|last| {
+                let mut bytes = vec![0; 1 << 20];
+                bytes.push(last);
+                h.binary(&bytes)
+            });
+            let nested = [a, b].map(|x| {
+                let inner = h.tuple(&[x]);
+                let inner = h.tuple(&[inner]);
+                h.tuple(&[inner])
+            });
+            let scope = h.process().scope;
+            let sort = super::admit_sort([a, b].into_iter().chain(nested));
+            assert!(sort.is_some());
+            scope.island().stop();
+            // Within one another, too.
+            drop(super::admit_sort([a].into_iter()));
+            assert!(term::cmp_exact(a, b).is_lt() && term::cmp_exact(b, a).is_gt());
+            assert!(term::cmp_exact(nested[0], nested[1]).is_lt() && term::cmp_exact(nested[1], nested[0]).is_gt());
+            let raw = |keys: &[Eterm]| keys.iter().map(|key| key.raw()).collect::<Vec<_>>();
+            assert_eq!(crate::ets::in_order(raw(&[nested[1], nested[0], nested[1]])), raw(&nested));
+            drop(sort);
+            assert!(!super::is_admitted());
+            assert!(crate::ets::in_order(raw(&nested)).is_empty(), "a key would be lost as equal to the other");
+            assert!(term::cmp_exact(nested[0], nested[1]).is_eq(), "outside of one they give up");
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
     }
 
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {

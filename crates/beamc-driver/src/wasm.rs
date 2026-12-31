@@ -557,15 +557,27 @@ pub fn compile_beams(
             timings,
         )?);
         crate::islands::check(&ssa, &options.bundle.islands)?;
-        let safe = crate::islands::prove_safe(&ssa, &options.bundle.islands);
         let original_entries = extract_original_entries(&beam);
-        let witness = if options.use_oracle {
-            beamc_oracle::plan_program_timed(&beam, &ssa, &mut |s| timings.mark(s))
+        pipeline::wf_check_par(&ssa)?;
+        timings.mark("V3.check_input");
+        let islands = &options.bundle.islands;
+        let (witness, facts, safe) = if options.use_oracle {
+            let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+            timings.mark("oracle.type_infer");
+            let facts = pipeline::facts_check_par(&ssa, &value_facts);
+            timings.mark("V3.facts");
+            let safe = crate::islands::prove_safe(&ssa, &facts, islands);
+            let witness = beamc_oracle::plan_with_facts(&ssa, &inf, value_facts, &facts, &mut |s| timings.mark(s));
+            (witness, facts, safe)
         } else {
-            ProgramWitness::default()
+            let safe = crate::islands::prove_unplanned(&beam, &ssa, islands);
+            let witness = ProgramWitness::default();
+            let facts = pipeline::facts_check_par(&ssa, &witness.value_facts);
+            timings.mark("V3.facts");
+            (witness, facts, safe)
         };
         drop_in_background(beam);
-        let (mut optimized, stats) = pipeline::optimize_program_par(&ssa, &witness, None, timings)?;
+        let (mut optimized, stats) = pipeline::optimize_checked_par(&ssa, &witness, facts, timings)?;
         write_fbip_stats(
             fbip_path.as_deref(),
             &ssa,

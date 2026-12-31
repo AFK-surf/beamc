@@ -459,9 +459,8 @@ std::thread_local! {
 }
 
 /// While it lives, a failed allocation on this thread returns null (so `try_reserve` reports
-/// it) instead of ending the instance. Only for a request that has a smaller fallback: the
-/// room `<<Acc/binary, X/binary>>` reserves for later appends. Do not hold it across a point
-/// where the process can yield.
+/// it) instead of ending the instance. Only for requests with a smaller fallback or an
+/// external interface that promises null on failure. Do not hold it over a yield.
 pub(crate) struct TryAlloc {
     was: bool,
 }
@@ -478,6 +477,9 @@ impl Drop for TryAlloc {
     }
 }
 
+// Keep the fallible-allocation TLS read off successful reallocations too.
+#[cold]
+#[inline(never)]
 fn failed(layout: core::alloc::Layout) -> *mut u8 {
     if TRYING.try_with(|t| t.get()).unwrap_or(false) {
         return core::ptr::null_mut();
@@ -492,29 +494,154 @@ fn failed(layout: core::alloc::Layout) -> *mut u8 {
 /// transient buffers alike) is a mapping of its own, given back to the OS when freed; the C
 /// allocator's arenas only ever hold allocations below 512 KiB. The one constant is
 /// `crate::carrier::SINGLE_BLOCK_THRESHOLD` (OTP `binary_alloc`'s `sbct`).
+#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 fn single_block(size: usize, align: usize) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        size >= crate::carrier::SINGLE_BLOCK_THRESHOLD && align <= 4096
+    size >= crate::carrier::SINGLE_BLOCK_THRESHOLD && align <= 4096
+}
+
+// The gate only selects a path. The same layout always selects the same backend,
+// even if another scope opens or closes between allocation and free.
+#[cfg(not(target_arch = "wasm32"))]
+const IDLE: usize = crate::carrier::SINGLE_BLOCK_THRESHOLD;
+
+#[cfg(not(target_arch = "wasm32"))]
+static LIMIT: crate::pad::CachePadded<core::sync::atomic::AtomicUsize> =
+    crate::pad::CachePadded::new(core::sync::atomic::AtomicUsize::new(IDLE));
+#[cfg(not(target_arch = "wasm32"))]
+static SCOPES: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// Owned by a limited scope's register, even while the scope is being built.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct OpenScope(());
+
+/// Serialize first/last transitions. Publishing the scope (including handing
+/// it to a visitor) already synchronizes with its users, and close waits for
+/// them all. Thus every allocation in a scope happens after the store of zero
+/// and before the reset. A racing root can safely see either path: the gate
+/// publishes no data, so Relaxed suffices.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_scope() -> OpenScope {
+    let mut count = SCOPES.lock().unwrap_or_else(|e| e.into_inner());
+    if *count == 0 {
+        LIMIT.store(0, core::sync::atomic::Ordering::Relaxed);
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (size, align);
-        false
+    *count += 1;
+    OpenScope(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OpenScope {
+    fn drop(&mut self) {
+        let mut count = SCOPES.lock().unwrap_or_else(|e| e.into_inner());
+        *count -= 1;
+        if *count == 0 {
+            LIMIT.store(IDLE, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
+use core::alloc::GlobalAlloc;
+use crate::account::{Account, allocations};
+
+/// Below the idle threshold both root paths join at the same System call.
+/// The gate alone cannot tell us whether a large block has its own mapping.
+#[inline(always)]
+#[cfg(not(target_arch = "wasm32"))]
+fn dispatch<T>(size: usize, small: impl FnOnce() -> T, slow: impl FnOnce(Option<&Account>) -> T) -> T {
+    if size >= LIMIT.load(core::sync::atomic::Ordering::Relaxed) {
+        return allocations::with_active(|account| {
+            if size >= IDLE || account.is_some() { slow(account) } else { small() }
+        });
+    }
+    small()
+}
+
+// On single-threaded Wasm the current account is already a plain global,
+// and no layout calls for a separate mapping. One load and one branch.
+#[cfg(target_arch = "wasm32")]
+#[inline(always)]
+fn dispatch<T>(_: usize, small: impl FnOnce() -> T, slow: impl FnOnce(Option<&Account>) -> T) -> T {
+    allocations::with_active(|account| if account.is_some() { slow(account) } else { small() })
+}
+
+// SAFETY: both paths forward the original layout to Backing. Only sizes
+// strictly below the mapping threshold can skip its placement test.
+unsafe impl core::alloc::GlobalAlloc for FailStop {
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        dispatch(layout.size(), || unsafe { Backing::<false>.alloc(layout) },
+            |account| unsafe { allocate::<false>(account, layout) })
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: core::alloc::Layout) -> *mut u8 {
+        dispatch(layout.size(), || unsafe { Backing::<false>.alloc_zeroed(layout) },
+            |account| unsafe { allocate::<true>(account, layout) })
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
+        dispatch(layout.size(), || unsafe { Backing::<false>.dealloc(ptr, layout) },
+            |account| unsafe { free(account, ptr, layout) })
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: core::alloc::Layout, size: usize) -> *mut u8 {
+        dispatch(layout.size().max(size), || unsafe { Backing::<false>.realloc(ptr, layout, size) },
+            |account| unsafe { resize(account, ptr, layout, size) })
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn allocate<const ZERO: bool>(account: Option<&Account>, layout: core::alloc::Layout) -> *mut u8 {
+    let ptr = if ZERO { unsafe { Backing::<true>.alloc_zeroed(layout) } }
+        else { unsafe { Backing::<true>.alloc(layout) } };
+    if let Some(account) = account {
+        account.allocated(ptr, layout.size());
+    }
+    ptr
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn free(account: Option<&Account>, ptr: *mut u8, layout: core::alloc::Layout) {
+    // Remove before another thread can obtain the same address.
+    if let Some(account) = account {
+        account.freeing(ptr);
+    }
+    unsafe { Backing::<true>.dealloc(ptr, layout) }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn resize(account: Option<&Account>, ptr: *mut u8, layout: core::alloc::Layout, size: usize) -> *mut u8 {
+    let Some(account) = account else {
+        return unsafe { Backing::<true>.realloc(ptr, layout, size) };
+    };
+    let old = account.freeing(ptr);
+    let new = unsafe { Backing::<true>.realloc(ptr, layout, size) };
+    if new.is_null() {
+        if old != 0 {
+            account.allocated(ptr, old);
+        }
+    } else {
+        account.allocated(new, size);
+    }
+    new
+}
+
+struct Backing<const CHECK: bool>;
+
 // SAFETY: forwards to `System`, which upholds the `GlobalAlloc` contract, or maps a block of
 // its own (`single_block`), which is page-aligned, zeroed and at least as large as asked.
-unsafe impl core::alloc::GlobalAlloc for FailStop {
+unsafe impl<const CHECK: bool> core::alloc::GlobalAlloc for Backing<CHECK> {
     unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
         #[cfg(test)]
         if fail_next::take(layout.size()) {
             return failed(layout);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if single_block(layout.size(), layout.align()) {
+        if CHECK && single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_add(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             let p = crate::sys::memory::map_single(layout.size());
             return if p.is_null() { failed(layout) } else { p };
         }
@@ -531,7 +658,9 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
             return failed(layout);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if single_block(layout.size(), layout.align()) {
+        if CHECK && single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_add(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             // Fresh anonymous pages are zero.
             let p = crate::sys::memory::map_single(layout.size());
             return if p.is_null() { failed(layout) } else { p };
@@ -545,7 +674,9 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
         #[cfg(not(target_arch = "wasm32"))]
-        if single_block(layout.size(), layout.align()) {
+        if CHECK && single_block(layout.size(), layout.align()) {
+            #[cfg(test)]
+            fail_next::MAPPED.fetch_sub(layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
             // SAFETY: allocated by `map_single` for this size (same rule as `alloc`).
             return unsafe { crate::sys::memory::unmap_single(ptr, layout.size()) };
         }
@@ -554,13 +685,16 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: core::alloc::Layout, new_size: usize) -> *mut u8 {
         #[cfg(not(target_arch = "wasm32"))]
-        if single_block(layout.size(), layout.align()) || single_block(new_size, layout.align()) {
+        if CHECK && (single_block(layout.size(), layout.align()) || single_block(new_size, layout.align())) {
             // Either side is a mapping of its own: move the bytes to a block of the new size
             // (the `GlobalAlloc::realloc` default, through `alloc` and `dealloc` above).
             // SAFETY: `new_size` makes a valid layout with this alignment (caller contract).
             let new_layout =
                 unsafe { core::alloc::Layout::from_size_align_unchecked(new_size, layout.align()) };
             if single_block(layout.size(), layout.align()) && single_block(new_size, layout.align()) {
+                #[cfg(test)]
+                fail_next::MAPPED
+                    .fetch_add(new_size as i64 - layout.size() as i64, core::sync::atomic::Ordering::Relaxed);
                 // Both sides mapped: resize the mapping (`mremap` moves pages, not bytes).
                 // SAFETY: `ptr` is a `map_single` block of `layout.size()` (same rule as `alloc`).
                 let p = unsafe { crate::sys::memory::remap_single(ptr, layout.size(), new_size) };
@@ -601,6 +735,10 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
 #[cfg(test)]
 pub(crate) mod fail_next {
     use core::cell::Cell;
+    use core::sync::atomic::AtomicI64;
+
+    /// Bytes of the blocks that are mappings of their own, which the C allocator knows nothing of.
+    pub(crate) static MAPPED: AtomicI64 = AtomicI64::new(0);
 
     std::thread_local! {
         static AT_LEAST: Cell<usize> = const { Cell::new(usize::MAX) };

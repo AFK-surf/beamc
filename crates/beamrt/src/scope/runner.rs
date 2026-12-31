@@ -4,7 +4,7 @@
 //! function returns, its memory runs out, its owner ends, or it is told to.
 
 use super::border::{self, Request, REASON_BYTES};
-use super::cross::Packed;
+use super::cross::{Packed, Refused};
 use super::{enter, Scope, ScopeRef, REG_SHARDS};
 use crate::bif::Exc;
 use crate::heap::{self, OwnedTerm};
@@ -39,23 +39,13 @@ pub struct Runner {
     entry: Option<ProcRef>,
     /// The runner's monitor on the scope's owner.
     owner: u64,
-    /// What of [`Scope::footprint`] the account has been charged.
-    footprint: usize,
     ending: Option<Ending>,
     /// The processes of other scopes that processes of this one monitor.
     watched: FastIdMap<u64, Watched>,
-    /// Bytes the scope is to be charged for that.
-    watched_bytes: usize,
     /// What the scope's processes found by name: what they may call is not what others may.
     #[cfg(not(target_arch = "wasm32"))]
     mfa_cache: Box<crate::exports::fast_mfa::Cache>,
 }
-
-/// Bytes of a runner's own state.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) const STATE_BYTES: usize = size_of::<Runner>() + size_of::<crate::exports::fast_mfa::Cache>();
-#[cfg(target_arch = "wasm32")]
-pub(super) const STATE_BYTES: usize = size_of::<Runner>();
 
 /// A process of another scope, which the runner monitors for those of its own.
 struct Watched {
@@ -64,11 +54,6 @@ struct Watched {
     /// The monitors it stands for, with their processes and whether their `'DOWN'` has priority.
     monitors: FastIdMap<u64, (Eterm, bool)>,
 }
-
-/// Bytes a scope is charged for a [`Watched`], which includes the runner's monitor and the watched
-/// process's part of it, and for each monitor it stands for.
-const WATCHED_BYTES: usize = 256;
-const MONITOR_BYTES: usize = 48;
 
 /// A scope that ends: its processes are marked dead a shard at a time, and then end the way any
 /// process does, except that none of their own code runs and none of them finds another alive.
@@ -98,10 +83,14 @@ pub(crate) struct Started {
 /// Its first process begins at `entry`, code of one argument, with a copy of `input`.
 pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opts: SpawnOpts, input: Eterm) -> Result<Started, Exc> {
     let input = Packed::new(input, None).map_err(|_| Exc::badarg())?;
+    #[cfg(not(target_arch = "wasm32"))]
     let stack = asm_ctx::try_alloc_stack(opts.stack_reserve).ok_or_else(Exc::system_limit)?;
     let scope = Scope::limited(runs, limit);
     let entry = {
         let _in = enter(ScopeRef::new(&scope));
+        // Unlike the native reservation, the first wasm chunk is a global allocation.
+        #[cfg(target_arch = "wasm32")]
+        let stack = asm_ctx::alloc_stack(opts.stack_reserve);
         let input = match input.unpack() {
             Ok(input) => input,
             Err(_) => {
@@ -135,23 +124,23 @@ pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opt
     // SAFETY: as above.
     let p = unsafe { cell.proc_mut() };
     let watch = scheduler::new_ref_id();
-    p.monitors.push(MonEntry::Out { ref_id: watch, target: owner.pid(), registered_name: None, priority: false });
+    p.monitors.push(MonEntry::Out { ref_id: watch, target: owner.pid(), registered_name: None, tag: crate::atom!("DOWN"), priority: false });
     owner.monitors.push(MonEntry::In { ref_id: watch, watcher: cell.pid(), priority: false });
     scope.island().runner.store(cell.sh.id, Ordering::Release);
     #[cfg(test)]
     let hold = scope.clone();
+    let _in = enter(ScopeRef::new(&scope));
     p.entry = Entry::Scope(Some(Box::new(Runner {
         turn,
         scope,
         entry: Some(entry),
         owner: watch,
-        footprint: 0,
         ending: None,
         watched: FastIdMap::default(),
-        watched_bytes: 0,
         #[cfg(not(target_arch = "wasm32"))]
         mfa_cache: Box::new(crate::exports::fast_mfa::Cache::new()),
     })));
+    drop(_in);
     let runner = cell.pid();
     scheduler::enqueue(cell);
     Ok(Started { runner, monitor: monitor.expect("the runner is monitored"), entry: started_entry, #[cfg(test)] scope: hold })
@@ -240,6 +229,8 @@ impl Runner {
             if let Some((_, pr)) = next {
                 p.ctx.reds_left -= self.turn(p, pr, worked);
             } else if self.ending.is_none() {
+                // What the processes let go of in this turn: nothing brings the scope back for it.
+                crate::ets::pterm::reap(scope);
                 return Some(Y_WAIT);
             } else if !self.cancel_timer(p) {
                 self.entry = None;
@@ -247,7 +238,6 @@ impl Runner {
                     p.ctx.reds_left = 0;
                     return Some(Y_YIELD);
                 }
-                account::other(-(self.footprint as i64));
                 scope.dissolve();
                 return None;
             }
@@ -279,7 +269,6 @@ impl Runner {
             let noproc = crate::atom!("noproc");
             let reason = if reason == noproc { noproc } else { border::exited() };
             let monitors = self.watched.remove(&id).expect("just found").monitors;
-            self.watched_bytes -= WATCHED_BYTES + monitors.len() * MONITOR_BYTES;
             for (ref_id, (watcher, priority)) in monitors {
                 scheduler::send_monitor_down(watcher, ref_id, reason, priority);
             }
@@ -292,84 +281,83 @@ impl Runner {
         if requests.is_empty() || self.ending.is_some() {
             return;
         }
-        // The runner's monitors are those of a process of the root scope.
-        let _in = enter(p.scope);
         for request in requests {
             match request {
                 Request::Watch { target, ref_id, watcher, priority } => {
                     let watched = self.watched.entry(target).or_insert_with(|| {
                         let ref_id = scheduler::new_ref_id();
-                        scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), false);
-                        self.watched_bytes += WATCHED_BYTES;
+                        let _in = enter(p.scope);
+                        scheduler::monitor_as(p, ref_id, Eterm::from_pid(target), None, false);
                         Watched { ref_id, monitors: FastIdMap::default() }
                     });
                     watched.monitors.insert(ref_id, (watcher, priority));
-                    self.watched_bytes += MONITOR_BYTES;
                 }
                 Request::Unwatch { target, ref_id } => {
                     let Some(watched) = self.watched.get_mut(&target) else {
                         continue;
                     };
-                    if watched.monitors.remove(&ref_id).is_some() {
-                        self.watched_bytes -= MONITOR_BYTES;
-                    }
+                    watched.monitors.remove(&ref_id);
                     if watched.monitors.is_empty() {
-                        scheduler::demonitor_id(p, watched.ref_id);
+                        {
+                            let _in = enter(p.scope);
+                            scheduler::demonitor_id(p, watched.ref_id);
+                        }
                         self.watched.remove(&target);
-                        self.watched_bytes -= WATCHED_BYTES;
                     }
                 }
             }
         }
+        let _in = enter(p.scope);
         scheduler::send_late_downs(p);
     }
 
-    /// Gives `pr` a turn and settles what it holds; the reductions both took. `worked` is what the
+    /// Gives `pr` a turn and returns the reductions it took. `worked` is what the
     /// thread's processor time was when the runner got its own turn.
     fn turn(&mut self, p: &mut Process, pr: ProcRef, worked: u64) -> i64 {
         let sched = current_scheduler(p);
         let begun = Instant::now();
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let before = thread_cpu_ns();
-        account::preempt_at_limit(pr.ctx());
-        let used = sched.turn(
+        // SAFETY: the runner alone runs these processes. A timer firing
+        // sets timed_out, not recv_timer. Only the process consumes it.
+        let armed = || unsafe { pr.proc_mut().recv_timer.is_some() };
+        let had_timer = armed();
+        let used = account::preempt_at_limit(pr.ctx(), || sched.turn(
             pr.clone(),
             QUANTUM,
             #[cfg(not(target_arch = "wasm32"))]
             &raw mut *self.mfa_cache,
-        );
-        account::preempt_at_limit(std::ptr::null_mut());
+        ));
+        let has_timer = armed();
+        if had_timer != has_timer {
+            let bytes = size_of::<scheduler::TimerNode>() as i64;
+            self.scope.account().line().add_other(if has_timer { bytes } else { -bytes });
+        }
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.scope.island().longest_turn.fetch_max(thread_cpu_ns() - before, Ordering::Relaxed);
-        if pr.sh.state.load(Ordering::Relaxed) != ST_EXITED {
-            // SAFETY: the process is at rest, and only this thread runs those of the scope.
-            let q = unsafe { pr.proc_mut() };
-            let lists = q.lists_bytes();
-            account::other(lists as i64 - q.lists_charged as i64);
-            q.lists_charged = lists;
-        }
         self.take_requests(p);
-        let footprint = self.scope.footprint() + self.watched_bytes;
-        account::other(footprint as i64 - self.footprint as i64);
-        self.footprint = footprint;
-        // Adding up the tables is work, too. Reductions say little of what builtins did: the scope
-        // is not to take more of a core's time than any process may.
+        // Bound CPU time even when builtins charge few reductions.
         let mut took = begun.elapsed().as_nanos() as u64 / NS_PER_RED;
         if took > QUANTUM as u64 {
             // Some of that the thread may have waited for a core itself, where many want one. The
             // earlier turns of `worked` are less than one of the runner's together.
             took = took.min((thread_cpu_ns() - worked) / NS_PER_RED);
         }
-        used.max(took) as i64 + (self.scope.table_count() / 16) as i64
+        used.max(took) as i64
+    }
+
+    /// The outcome of a scope that is ended from outside: by its owner, or for its memory.
+    fn cut_short(&self) -> Option<Outcome> {
+        if self.scope.island().is_stopping() {
+            return Some(Outcome::Stopped);
+        }
+        self.scope.account().is_over().then(out_of_memory)
     }
 
     /// The scope's outcome, once there is one.
     fn outcome(&mut self) -> Option<Outcome> {
-        if self.scope.island().is_stopping() {
-            return Some(Outcome::Stopped);
-        }
-        if self.scope.account().is_over() {
-            return Some(Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded"))));
+        if let Some(outcome) = self.cut_short() {
+            return Some(outcome);
         }
         if self.entry.as_ref()?.sh.state.load(Ordering::Relaxed) != ST_EXITED {
             return None;
@@ -380,8 +368,11 @@ impl Runner {
         let reason = p.exit_state.as_ref().map_or(Eterm::NORMAL, |state| state.reason.term);
         let returned = reason == Eterm::NORMAL && p.ret_val != abi::TERM_THE_NON_VALUE;
         if returned {
-            if let Some(outcome) = report(crate::atom!("returned"), Eterm(p.ret_val), None) {
-                return Some(outcome);
+            match report(crate::atom!("returned"), Eterm(p.ret_val), None) {
+                // The scope pays for the copy that leaves it.
+                Ok(outcome) if !self.scope.account().is_over() => return Some(outcome),
+                Ok(_) | Err(Refused::Memory) => return Some(self.cut_short().unwrap_or_else(out_of_memory)),
+                Err(Refused::Term) => {}
             }
             // What the function returned cannot leave the scope: it is shown in the reason.
             let shown = OwnedTerm::build(|f| {
@@ -414,13 +405,17 @@ impl Runner {
     }
 }
 
-/// `{Tag, Term}` for the owner, made in the root scope; `None` if `term` cannot leave its scope,
-/// or not as a report of `limit` bytes.
-fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Option<Outcome> {
-    let packed = Packed::new(term, limit).ok()?;
+fn out_of_memory() -> Outcome {
+    Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded")))
+}
+
+/// `{Tag, Term}` for the owner, made in the root scope; or why `term` cannot leave its scope, or
+/// not as a report of `limit` bytes.
+fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Result<Outcome, Refused> {
+    let packed = Packed::new(term, limit)?;
     let _in = enter(runtime().root());
-    let term = packed.unpack().ok()?;
-    Some(Outcome::Known(OwnedTerm::build(|f| {
+    let term = packed.unpack().map_err(|_| Refused::Term)?;
+    Ok(Outcome::Known(OwnedTerm::build(|f| {
         let term = heap::copy_term(term.term, f);
         heap::make_tuple(f, &[tag, term])
     })))
@@ -428,7 +423,7 @@ fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Option<Outcome> {
 
 fn crashed(reason: Eterm) -> Outcome {
     let tag = crate::atom!("crashed");
-    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|| {
+    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|_| {
         let _in = enter(runtime().root());
         Outcome::Known(OwnedTerm::build(|f| heap::make_tuple(f, &[tag, tag])))
     })
@@ -529,6 +524,84 @@ pub(crate) mod tests {
             assert!(crate::atom::lookup("an atom of the scope's own").is_none());
             assert!(scheduler::whereis(crate::atom!("name")).is_none());
             assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    /// A block belongs to the scope of the process that made it, whatever thread it grows and goes on.
+    #[test]
+    fn a_process_that_moves_to_another_thread_is_charged_in_its_own_scope() {
+        use std::hint::black_box;
+        use std::sync::atomic::AtomicUsize;
+        const MOVES: usize = 20;
+        const SIZE: usize = 5000;
+        // Not inline, as `timer_bytes`.
+        #[inline(never)]
+        fn thread() -> Option<usize> {
+            scheduler::current_scheduler_index()
+        }
+        if runtime().schedulers.len() < 2 {
+            return;
+        }
+        owner(|h| {
+            // How often it has been woken, how often it has waited since, and how often that was
+            // on another thread than the time before.
+            let counts: Arc<[AtomicUsize; 3]> = Arc::default();
+            let told = counts.clone();
+            let entry = body(move |h| {
+                let [woken, waited, moved] = &*told;
+                let scope = h.process().scope;
+                let live = || {
+                    let (bytes, blocks, _) = scope.account().live_allocations();
+                    (bytes, blocks as i64)
+                };
+                let block = || black_box(vec![7u8; black_box(SIZE)]);
+                let (mut held, mut last, mut before) = (block(), thread(), None);
+                while moved.load(Ordering::Relaxed) < MOVES {
+                    let turn = waited.fetch_add(1, Ordering::Release) + 1;
+                    while woken.load(Ordering::Acquire) < turn {
+                        h.wait_bif();
+                    }
+                    // (The scope's queue has its first block from the first time on.)
+                    let (bytes, blocks) = *before.get_or_insert_with(live);
+                    // (This function reads it itself, as one does into which the allocator is inlined.)
+                    let own = account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
+                    assert!(own, "another scope's thread");
+                    assert_eq!(live(), (bytes, blocks), "with what it held");
+                    held.reserve_exact(black_box(2 * SIZE - held.len()));
+                    assert_eq!(live(), (bytes + SIZE as i64, blocks), "with what grew");
+                    assert!(held.iter().all(|&b| b == 7));
+                    drop(black_box(held));
+                    assert_eq!(live(), (bytes - SIZE as i64, blocks - 1), "without it");
+                    held = block();
+                    let now = thread();
+                    moved.fetch_add(usize::from(now != last), Ordering::Relaxed);
+                    last = now;
+                }
+                waited.fetch_add(1, Ordering::Release);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            let [woken, waited, moved] = &*counts;
+            let wake = || super::super::with_process(s.entry.pid_id(), scheduler::wake_process);
+            let deadline = Instant::now() + Duration::from_secs(60);
+            for turn in 1.. {
+                while waited.load(Ordering::Acquire) < turn {
+                    assert!(Instant::now() < deadline, "moved {} times", moved.load(Ordering::Relaxed));
+                    h.yield_now();
+                    // (Again: it may not have been waiting yet.)
+                    wake();
+                }
+                if moved.load(Ordering::Relaxed) >= MOVES {
+                    break;
+                }
+                // It is woken here. If this thread stays busy another takes it over, else it goes on here.
+                woken.store(turn, Ordering::Release);
+                wake();
+                let busy = Instant::now() + Duration::from_micros(200);
+                while turn % 2 == 0 && waited.load(Ordering::Acquire) <= turn && Instant::now() < busy {
+                    std::hint::spin_loop();
+                }
+            }
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
         });
     }
 
@@ -699,6 +772,125 @@ pub(crate) mod tests {
             }
         });
         crate::program::mark_islands(&[]);
+    }
+
+    // These processes start with one stack window each. Exclude allocator
+    // storage (including retained capacity), and settle pooled signal nodes
+    // before looking for any borrowed timer nodes.
+    // Not inline: the process may go on in another thread between two calls.
+    #[inline(never)]
+    fn timer_bytes(scope: ScopeRef) -> i64 {
+        super::super::settle_signals();
+        scope.account().outside_register() - (scope.process_count() * asm_ctx::STACK_INITIAL) as i64
+    }
+
+    fn parked(h: &mut Proc, child: Eterm) -> ProcRef {
+        let pr = scheduler::lookup(child.pid_id()).unwrap();
+        while pr.sh.state.load(Ordering::Acquire) != ST_WAITING {
+            h.yield_now();
+        }
+        pr
+    }
+
+    #[test]
+    fn processes_without_timers_pay_only_for_their_stacks_outside_the_allocator() {
+        owner(|h| {
+            let entry = body(|h| {
+                let scope = h.process().scope;
+                let before = timer_bytes(scope);
+                let children: Vec<_> = (0..32).map(|_| h.spawn(|h| {
+                    h.receive_any(None);
+                })).collect();
+                for &child in &children {
+                    parked(h, child);
+                }
+                assert_eq!(timer_bytes(scope), before);
+                for child in children {
+                    h.send(child, Eterm::OK);
+                }
+                while scope.process_count() > 1 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(scope), before);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn a_timer_costs_one_node_only_while_held() {
+        use crate::mailbox::Signal;
+        use crate::process_request::Request;
+        const NODE: i64 = size_of::<scheduler::TimerNode>() as i64;
+
+        extern "C" fn hibernate(ctx: *mut ProcessCtx) -> u64 {
+            let p = unsafe { from_ctx(ctx) };
+            scheduler::recv_wait_body(p, 60_000);
+            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+            let p = unsafe { from_ctx(ctx) };
+            p.yield_reason = Y_HIBERNATE;
+            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+            unreachable!("hibernate discarded the stack");
+        }
+
+        owner(|h| {
+            let entry = body(|h| {
+                let scope = h.process().scope;
+                let before = timer_bytes(scope);
+                for kill in [false, true] {
+                    let child = h.spawn(|h| {
+                        h.receive_any(Some(Duration::from_secs(60)));
+                    });
+                    let pr = parked(h, child);
+                    assert_eq!(timer_bytes(scope), before + NODE);
+                    scheduler::push_signal(&pr, Signal::ProcessRequest(Request::suspend(h.pid())), false);
+                    parked(h, child);
+                    assert_eq!(timer_bytes(scope), before);
+                    scheduler::push_signal(&pr, Signal::ProcessRequest(Request::release(h.pid())), false);
+                    parked(h, child);
+                    assert_eq!(timer_bytes(scope), before + NODE);
+                    if kill {
+                        h.exit_signal(child, crate::atom!("kill"));
+                    } else {
+                        h.send(child, Eterm::OK);
+                    }
+                    while scope.process_count() > 1 {
+                        h.yield_now();
+                    }
+                    assert_eq!(timer_bytes(scope), before);
+                }
+                assert_eq!(h.receive_any(Some(Duration::from_millis(1))), None);
+                h.yield_now();
+                assert_eq!(timer_bytes(scope), before);
+
+                let child = scheduler::spawn_compiled(hibernate as *const () as usize, &[], SpawnOpts::default(), Some(h.process())).pid;
+                let pr = parked(h, child);
+                assert_eq!(timer_bytes(scope), before + NODE);
+                scheduler::wake_process(&pr);
+                parked(h, child);
+                assert_eq!(timer_bytes(scope), before);
+                h.exit_signal(child, crate::atom!("kill"));
+                while scope.process_count() > 1 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(scope), before);
+
+                let id = scheduler::send_after(60_000, h.pid(), OwnedTerm::immediate(Eterm::OK));
+                assert_eq!(timer_bytes(scope), before + NODE);
+                assert!(scheduler::cancel_timer(id).is_some());
+                assert_eq!(timer_bytes(scope), before);
+                scheduler::send_after(1, h.pid(), OwnedTerm::immediate(Eterm::OK));
+                assert_eq!(h.receive_any(None), Some(Eterm::OK));
+                // Delivery wakes us before the firing scheduler drops the owner.
+                while scope.island().visitors.load(Ordering::Acquire) != 0 {
+                    h.yield_now();
+                }
+                assert_eq!(timer_bytes(scope), before);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
     }
 
     #[test]

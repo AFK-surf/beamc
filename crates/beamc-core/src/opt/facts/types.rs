@@ -1,4 +1,6 @@
-//! The types of the memory-safety check: what a value may be, as far as reading it goes.
+//! The types of facts: what a value may be. `ValFact` is the part of them that fits in two words
+//! ([`Types::of`]), which is all that is asked for unless a program is to be proved
+//! memory safe.
 //!
 //! A type is a set of values, written as the union of what it says about each kind of term. The
 //! kinds an ordinary term can have are `ANY_BITS`; `ANY` is all of them. The other kinds are the
@@ -12,6 +14,12 @@
 //! kept: whatever is beyond is forgotten, never guessed. So the lattice has no infinite
 //! ascending chain, and recursion over the structure of a type is bounded by `MAX_DEPTH`.
 
+use super::{FIX_MAX, FIX_MIN};
+use crate::abi::{ATOM_FALSE, ATOM_TRUE};
+pub use crate::ssa::bifs::{
+    ANY_BITS, ATOM, BITS, BYTES, CONS, FLOAT, FUN, INT, MAP, NIL, PART, PID, PORT, RECORD, REF, TUPLE,
+};
+use crate::witness::ValFact;
 use alloc::vec::Vec;
 
 /// A type: the index of its node in a `Types` table.
@@ -22,25 +30,6 @@ pub const NONE: Ty = 0;
 /// Any term.
 pub const ANY: Ty = 1;
 
-pub const ATOM: u32 = 1;
-pub const INT: u32 = 1 << 1;
-pub const FLOAT: u32 = 1 << 2;
-pub const NIL: u32 = 1 << 3;
-pub const CONS: u32 = 1 << 4;
-pub const TUPLE: u32 = 1 << 5;
-pub const MAP: u32 = 1 << 6;
-pub const FUN: u32 = 1 << 7;
-/// A bitstring of whole bytes: a binary.
-pub const BYTES: u32 = 1 << 8;
-pub const PID: u32 = 1 << 9;
-pub const PORT: u32 = 1 << 10;
-pub const REF: u32 = 1 << 11;
-pub const RECORD: u32 = 1 << 12;
-/// Any other bitstring.
-pub const PART: u32 = 1 << 13;
-pub const BITS: u32 = BYTES | PART;
-/// Every kind of term.
-pub const ANY_BITS: u32 = (1 << 14) - 1;
 /// A match context.
 pub const CTX: u32 = 1 << 17;
 /// A position in the match context `Node::pos`.
@@ -61,8 +50,8 @@ pub const MAX_DEPTH: u32 = 5;
 const MAX_ATOMS: usize = 12;
 const MAX_TUPLES: usize = 16;
 const MAX_ELEMS: usize = 32;
-pub const LEAST: i32 = i32::MIN;
-pub const MOST: i32 = i32::MAX;
+pub const LEAST: i64 = i64::MIN;
+pub const MOST: i64 = i64::MAX;
 
 /// One shape of tuple: `size` elements, or at least `size` if not `exact`; the types of the
 /// first `elems.len()` of them (the others are `ANY`).
@@ -71,6 +60,9 @@ pub struct Shape {
     pub size: u32,
     pub exact: bool,
     pub elems: Vec<Ty>,
+    /// The last element may also be a tuple of this shape, as the tail of a list may be a cons cell
+    /// of the same list: `{K1, V1, {K2, V2, none}}`. All elements are in `elems` then, and `exact`.
+    pub again: bool,
 }
 
 /// What a type says. The fields after `bits` matter only for the kinds in `bits`, and hold
@@ -81,8 +73,8 @@ pub struct Node {
     /// `ATOM`: the atoms it may be, ascending; empty for any atom.
     pub atoms: Vec<u32>,
     /// `INT`: the least and the greatest it may be, `LEAST` and `MOST` for no bound.
-    pub lo: i32,
-    pub hi: i32,
+    pub lo: i64,
+    pub hi: i64,
     /// `CONS`: the join of the elements, and what the last tail may be: never a cons cell, so
     /// without `CONS` unless it is `ANY`, which says nothing.
     pub elem: Ty,
@@ -101,7 +93,7 @@ pub struct Node {
     /// `POS`: the context it is a position of.
     pub pos: u32,
     /// Not `0`: only values of a set nothing else is known of. What is proved with such a type
-    /// holds for any set in its place (`bifs::arguments`).
+    /// holds for any set in its place.
     pub var: u32,
     /// Whether `var` is given here or further down.
     pub open: bool,
@@ -132,7 +124,7 @@ impl Node {
 }
 
 fn any_shape() -> Shape {
-    Shape { size: 0, exact: false, elems: Vec::new() }
+    Shape { size: 0, exact: false, elems: Vec::new(), again: false }
 }
 
 /// The table of types.
@@ -153,6 +145,8 @@ struct Memo {
     meet: Vec<(Ty, Ty, Ty)>,
     /// `(type, levels, answer)`.
     limit: Vec<(Ty, Ty, Ty)>,
+    /// `(before, now, answer)`.
+    widened: Vec<(Ty, Ty, Ty)>,
 }
 
 const MEMO: usize = 1 << 13;
@@ -185,7 +179,7 @@ fn mix_all(h: u64, v: &[u32]) -> u64 {
 fn hash_node(n: &Node) -> u64 {
     let mut h = mix(0, n.bits as u64);
     h = mix_all(h, &n.atoms);
-    h = mix(h, ((n.lo as u32 as u64) << 32) | n.hi as u32 as u64);
+    h = mix(mix(h, n.lo as u64), n.hi as u64);
     h = mix(h, n.elem as u64);
     h = mix(h, n.term as u64);
     h = mix(h, n.key as u64);
@@ -196,7 +190,7 @@ fn hash_node(n: &Node) -> u64 {
     h = mix(h, n.arity as u64);
     let mut k = 0;
     while k < n.tuples.len() {
-        h = mix(h, ((n.tuples[k].size as u64) << 1) | n.tuples[k].exact as u64);
+        h = mix(h, ((n.tuples[k].size as u64) << 2) | ((n.tuples[k].again as u64) << 1) | n.tuples[k].exact as u64);
         h = mix_all(h, &n.tuples[k].elems);
         k += 1;
     }
@@ -247,6 +241,7 @@ fn select_atoms(a: &[u32], b: &[u32], keep: bool) -> Vec<u32> {
     out
 }
 
+/// Element `i` of `s`; the last one of a shape that goes on is only what it may end in.
 fn elem_of(s: &Shape, i: usize) -> Ty {
     if i < s.elems.len() {
         s.elems[i]
@@ -270,6 +265,13 @@ fn trimmed(v: &[Ty]) -> Vec<Ty> {
         n -= 1;
     }
     v[..n].to_vec()
+}
+
+/// The shape of so many elements: what may end in anything may as well go on, so that is not said.
+fn shape(size: u32, exact: bool, elems: &[Ty], again: bool) -> Shape {
+    let elems = trimmed(elems);
+    let again = again && exact && elems.len() == size as usize;
+    Shape { size, exact, elems, again }
 }
 
 /// `a ⊑ b`: every value of `a` is a value of `b`.
@@ -335,7 +337,31 @@ fn leq_shape(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, a: &Shape, b: &Shap
     let mut ok = if b.exact { a.exact && a.size == b.size } else { a.size >= b.size };
     let mut k = 0;
     while ok && k < b.elems.len() {
-        ok = leq(nodes, memo, elem_of(a, k), b.elems[k]);
+        let e = elem_of(a, k);
+        ok = leq(nodes, memo, e, b.elems[k]);
+        if b.again && k + 1 == b.elems.len() {
+            // If `a` goes on, it does so as `a`, which is what is asked.
+            ok = ok || leq_last(nodes, memo, e, b);
+        } else if a.again && k + 1 == a.elems.len() {
+            // As deep as `b.elems[k]` is at most.
+            let y = &nodes[b.elems[k] as usize];
+            ok = ok && y.var == 0 && y.bits & TUPLE != 0 && leq_tuples(nodes, memo, core::slice::from_ref(a), &y.tuples);
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// `x ⊑ b.last ∪ b`, of a `b` that goes on. The tuples in `x` are less deep than the one it is of.
+fn leq_last(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, x: Ty, b: &Shape) -> bool {
+    let end = &nodes[b.elems[b.elems.len() - 1] as usize];
+    let mut rest = nodes[x as usize].clone();
+    let shapes = core::mem::take(&mut rest.tuples);
+    rest.bits &= !TUPLE;
+    let mut ok = rest.bits & !end.bits == 0 && (end.var == 0 || rest.var == end.var) && leq_nodes(nodes, memo, &rest, end);
+    let mut k = 0;
+    while ok && k < shapes.len() {
+        ok = leq_shape(nodes, memo, &shapes[k], b) || leq_tuples(nodes, memo, &shapes[k..k + 1], &end.tuples);
         k += 1;
     }
     ok
@@ -359,12 +385,13 @@ fn leq_tuples(nodes: &[Node], memo: &mut Vec<(Ty, Ty, bool)>, a: &[Shape], b: &[
 
 impl Types {
     pub fn new() -> Types {
-        let mut memo = Memo { leq: Vec::new(), join: Vec::new(), meet: Vec::new(), limit: Vec::new() };
+        let mut memo = Memo { leq: Vec::new(), join: Vec::new(), meet: Vec::new(), limit: Vec::new(), widened: Vec::new() };
         // `NONE` is below `NONE`, joined with it and met with it `NONE`: true answers.
         memo.leq.resize(MEMO, (NONE, NONE, true));
         memo.join.resize(MEMO, (NONE, NONE, NONE));
         memo.meet.resize(MEMO, (NONE, NONE, NONE));
         memo.limit.resize(MEMO, (NONE, NONE, NONE));
+        memo.widened.resize(MEMO, (NONE, NONE, NONE));
         let mut t = Types { nodes: Vec::new(), slots: Vec::new(), memo };
         t.slots.resize(1024, u32::MAX);
         t.intern(Node::empty());
@@ -476,6 +503,7 @@ impl Types {
             let mut k = 0;
             while k < n.tuples.len() {
                 n.tuples[k].elems = Vec::new();
+                n.tuples[k].again = false;
                 k += 1;
             }
         } else {
@@ -494,6 +522,14 @@ impl Types {
                 k += 1;
             }
         }
+        // Shapes that nothing tells apart any more are one.
+        let mut shapes = Vec::new();
+        let mut k = 0;
+        while k < n.tuples.len() {
+            self.add_shape(&mut shapes, &n.tuples[k]);
+            k += 1;
+        }
+        n.tuples = shapes;
         self.make(n)
     }
 
@@ -551,13 +587,13 @@ impl Types {
         }
         let mut k = 0;
         while k < n.tuples.len() {
-            n.tuples[k].elems = trimmed(&n.tuples[k].elems);
+            n.tuples[k] = shape(n.tuples[k].size, n.tuples[k].exact, &n.tuples[k].elems, n.tuples[k].again);
             let mut j = 0;
             while j < n.tuples[k].elems.len() {
                 n.tuples[k].elems[j] = self.child(n.tuples[k].elems[j], &mut depth, &mut open);
                 j += 1;
             }
-            n.tuples[k].elems = trimmed(&n.tuples[k].elems);
+            n.tuples[k] = shape(n.tuples[k].size, n.tuples[k].exact, &n.tuples[k].elems, n.tuples[k].again);
             k += 1;
         }
         n.depth = depth;
@@ -583,6 +619,49 @@ impl Types {
 
     // ---- Making types ----
 
+    /// The values of which `f` holds.
+    pub fn of(&mut self, f: ValFact) -> Ty {
+        match f {
+            ValFact::Any => ANY,
+            ValFact::SmallInt { lo, hi } => self.ints(lo, hi),
+            ValFact::Atom { id } => self.atom(id),
+            ValFact::Boolean => self.atoms(ATOM_TRUE, ATOM_FALSE),
+            ValFact::Nil => self.kinds(NIL),
+            ValFact::Tuple { arity } => self.tuple_of_size(arity, true),
+            ValFact::Float => self.kinds(FLOAT),
+        }
+    }
+
+    /// What a value of type `t` is if `f` holds of it as well. `ValFact::Any` holds of all there is,
+    /// also of what is no term.
+    pub fn both(&mut self, t: Ty, f: ValFact) -> Ty {
+        if f == ValFact::Any {
+            return t;
+        }
+        let of = self.of(f);
+        self.meet(t, of)
+    }
+
+    /// The one integer that a `t` is.
+    pub fn constant(&self, t: Ty) -> Option<i64> {
+        let n = &self.nodes[t as usize];
+        if n.bits == INT && n.lo == n.hi {
+            Some(n.lo)
+        } else {
+            None
+        }
+    }
+
+    /// The one atom that a `t` is.
+    pub fn one_atom(&self, t: Ty) -> Option<u32> {
+        let n = &self.nodes[t as usize];
+        if n.bits == ATOM && n.atoms.len() == 1 {
+            Some(n.atoms[0])
+        } else {
+            None
+        }
+    }
+
     /// Every value of the kinds in `bits`.
     pub fn kinds(&mut self, bits: u32) -> Ty {
         let mut n = Node::empty();
@@ -607,7 +686,7 @@ impl Types {
     }
 
     /// The integers from `lo` to `hi`.
-    pub fn ints(&mut self, lo: i32, hi: i32) -> Ty {
+    pub fn ints(&mut self, lo: i64, hi: i64) -> Ty {
         let mut n = Node::empty();
         n.bits = INT;
         n.lo = lo;
@@ -617,13 +696,6 @@ impl Types {
 
     /// The integer `x`.
     pub fn int(&mut self, x: i64) -> Ty {
-        let x = if x < LEAST as i64 {
-            LEAST
-        } else if x > MOST as i64 {
-            MOST
-        } else {
-            x as i32
-        };
         self.ints(x, x)
     }
 
@@ -645,15 +717,49 @@ impl Types {
     pub fn tuple(&mut self, elems: Vec<Ty>) -> Ty {
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size: elems.len() as u32, exact: true, elems }];
+        n.tuples = alloc::vec![Shape { size: elems.len() as u32, exact: true, elems, again: false }];
         self.make(n)
+    }
+
+    /// A tuple of `elems`, the last of which may also be such a tuple again.
+    pub fn chain(&mut self, elems: Vec<Ty>) -> Ty {
+        self.one_shape(Shape { size: elems.len() as u32, exact: true, elems, again: true })
+    }
+
+    fn one_shape(&mut self, s: Shape) -> Ty {
+        let mut n = Node::empty();
+        n.bits = TUPLE;
+        n.tuples = alloc::vec![s];
+        self.make(n)
+    }
+
+    /// Element `i` of a tuple of shape `s`, all of what it may be.
+    fn elem_at(&mut self, s: &Shape, i: usize) -> Ty {
+        let e = elem_of(s, i);
+        if s.again && i + 1 == s.elems.len() {
+            let more = self.one_shape(s.clone());
+            self.join(e, more)
+        } else {
+            e
+        }
+    }
+
+    /// `s` as a shape that does not go on, with the same tuples.
+    fn unrolled(&mut self, s: &Shape) -> Shape {
+        let mut one = s.clone();
+        if s.again {
+            let last = s.elems.len() - 1;
+            one.elems[last] = self.elem_at(s, last);
+            one.again = false;
+        }
+        one
     }
 
     /// A tuple of `size` elements, or at least that many.
     pub fn tuple_of_size(&mut self, size: u32, exact: bool) -> Ty {
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size, exact, elems: Vec::new() }];
+        n.tuples = alloc::vec![Shape { size, exact, elems: Vec::new(), again: false }];
         self.make(n)
     }
 
@@ -775,14 +881,57 @@ impl Types {
         self.make(n)
     }
 
-    /// `t` where it is an integer without its bounds.
-    pub fn unbounded(&mut self, t: Ty) -> Ty {
-        let mut n = self.nodes[t as usize].clone();
-        if n.bits & INT == 0 {
-            return t;
+    /// `now`, which `was` has grown to, with the bounds that grew at the next of a few places,
+    /// also those of what is in it. (`MAX_DEPTH` bounds the recursion.)
+    pub fn widened(&mut self, was: Ty, now: Ty) -> Ty {
+        // `ANY` alone is made of itself, and nothing grows from it or beyond it.
+        if was == now || was == NONE || now == NONE || was == ANY || now == ANY {
+            return now;
         }
-        n.lo = LEAST;
-        n.hi = MOST;
+        let at = place(was, now);
+        if (self.memo.widened[at].0, self.memo.widened[at].1) == (was, now) {
+            return self.memo.widened[at].2;
+        }
+        let more = self.widened_node(was, now);
+        self.memo.widened[at] = (was, now, more);
+        more
+    }
+
+    fn widened_node(&mut self, was: Ty, now: Ty) -> Ty {
+        let old = self.nodes[was as usize].clone();
+        let mut n = self.nodes[now as usize].clone();
+        if old.bits & n.bits & INT != 0 {
+            if n.lo < old.lo {
+                n.lo = if n.lo >= 0 {
+                    0
+                } else if n.lo >= FIX_MIN {
+                    FIX_MIN
+                } else {
+                    LEAST
+                };
+            }
+            if n.hi > old.hi {
+                n.hi = if n.hi <= FIX_MAX { FIX_MAX } else { MOST };
+            }
+        }
+        n.elem = self.widened(old.elem, n.elem);
+        n.term = self.widened(old.term, n.term);
+        n.key = self.widened(old.key, n.key);
+        n.val = self.widened(old.val, n.val);
+        n.ret = self.widened(old.ret, n.ret);
+        let mut k = 0;
+        while k < n.tuples.len() {
+            let mut of = 0;
+            while of < old.tuples.len() && self.shape_key(&old.tuples[of]) != self.shape_key(&n.tuples[k]) {
+                of += 1;
+            }
+            let mut e = 0;
+            while of < old.tuples.len() && e < old.tuples[of].elems.len() && e < n.tuples[k].elems.len() {
+                n.tuples[k].elems[e] = self.widened(old.tuples[of].elems[e], n.tuples[k].elems[e]);
+                e += 1;
+            }
+            k += 1;
+        }
         self.make(n)
     }
 
@@ -920,33 +1069,40 @@ impl Types {
     }
 
     /// What a shape is tagged with, if its first element is one atom or one integer.
-    fn tag_of(&self, s: &Shape) -> (u32, u32) {
+    fn tag_of(&self, s: &Shape) -> (u32, u64) {
         if s.elems.is_empty() {
             return (0, 0);
         }
         let n = &self.nodes[s.elems[0] as usize];
         if n.bits == ATOM && n.atoms.len() == 1 {
-            (ATOM, n.atoms[0])
+            (ATOM, n.atoms[0] as u64)
         } else if n.bits == INT && n.lo == n.hi {
-            (INT, n.lo as u32)
+            (INT, n.lo as u64)
         } else {
             (0, 0)
         }
     }
 
     fn join_shape(&mut self, a: &Shape, b: &Shape) -> Shape {
+        if a.again || b.again {
+            if leq_shape(&self.nodes, &mut self.memo.leq, a, b) {
+                return b.clone();
+            }
+            if leq_shape(&self.nodes, &mut self.memo.leq, b, a) {
+                return a.clone();
+            }
+        }
+        let exact = a.exact && b.exact && a.size == b.size;
         let mut elems = Vec::new();
         let m = elems_max(a, b);
         let mut k = 0;
         while k < m {
-            elems.push(self.join(elem_of(a, k), elem_of(b, k)));
+            let last = (a.again && k + 1 == a.elems.len()) || (b.again && k + 1 == b.elems.len());
+            // What goes on as one of them goes on as both, if they are of one size.
+            elems.push(if last && !exact { ANY } else { self.join(elem_of(a, k), elem_of(b, k)) });
             k += 1;
         }
-        Shape {
-            size: if a.size < b.size { a.size } else { b.size },
-            exact: a.exact && b.exact && a.size == b.size,
-            elems: trimmed(&elems),
-        }
+        shape(if a.size < b.size { a.size } else { b.size }, exact, &elems, a.again || b.again)
     }
 
     /// Shapes of the same size and tag are one; the list is ordered by those, and collapses
@@ -977,7 +1133,7 @@ impl Types {
         alloc::vec![one]
     }
 
-    fn shape_key(&self, s: &Shape) -> (u32, bool, (u32, u32)) {
+    fn shape_key(&self, s: &Shape) -> (u32, bool, (u32, u64)) {
         (s.size, s.exact, self.tag_of(s))
     }
 
@@ -1080,12 +1236,28 @@ impl Types {
         if (a.exact && a.size != size) || (b.exact && b.size != size) {
             return None;
         }
+        if a.again || b.again {
+            if leq_shape(&self.nodes, &mut self.memo.leq, a, b) {
+                return Some(a.clone());
+            }
+            if leq_shape(&self.nodes, &mut self.memo.leq, b, a) {
+                return Some(b.clone());
+            }
+        }
+        let both = a.again && b.again;
         let m = elems_max(a, b);
         let mut elems = Vec::new();
         let mut empty = false;
         let mut k = 0;
         while k < m {
-            let e = self.meet(elem_of(a, k), elem_of(b, k));
+            let (x, y) = (self.elem_at(a, k), self.elem_at(b, k));
+            let e = if both && k + 1 == m {
+                // One ends, as the other ends or goes on; or both go on.
+                let (x, y) = (self.meet(x, elem_of(b, k)), self.meet(elem_of(a, k), y));
+                self.join(x, y)
+            } else {
+                self.meet(x, y)
+            };
             empty |= e == NONE;
             elems.push(e);
             k += 1;
@@ -1093,7 +1265,7 @@ impl Types {
         if empty {
             None
         } else {
-            Some(Shape { size, exact: a.exact || b.exact, elems: trimmed(&elems) })
+            Some(shape(size, a.exact || b.exact, &elems, both))
         }
     }
 
@@ -1186,7 +1358,8 @@ impl Types {
         let mut k = 0;
         while k < n.tuples.len() {
             ok &= n.tuples[k].size > i;
-            out = self.join(out, elem_of(&n.tuples[k], i as usize));
+            let e = self.elem_at(&n.tuples[k], i as usize);
+            out = self.join(out, e);
             k += 1;
         }
         if ok {
@@ -1202,7 +1375,7 @@ impl Types {
         let mut out = NONE;
         let mut k = 0;
         while k < n.tuples.len() {
-            let s = &n.tuples[k];
+            let s = &self.unrolled(&n.tuples[k]);
             if !s.exact || s.size as usize > s.elems.len() {
                 out = ANY;
             }
@@ -1224,7 +1397,7 @@ impl Types {
         let shapes = core::mem::take(&mut n.tuples);
         let mut k = 0;
         while k < shapes.len() {
-            let s = Shape { size: shapes[k].size, exact: shapes[k].exact, elems: Vec::new() };
+            let s = Shape { size: shapes[k].size, exact: shapes[k].exact, elems: Vec::new(), again: false };
             self.add_shape(&mut n.tuples, &s);
             k += 1;
         }
@@ -1241,7 +1414,7 @@ impl Types {
         elems.push(e);
         let mut n = Node::empty();
         n.bits = TUPLE;
-        n.tuples = alloc::vec![Shape { size: i + 1, exact: false, elems }];
+        n.tuples = alloc::vec![Shape { size: i + 1, exact: false, elems, again: false }];
         let want = self.make(n);
         self.meet(t, want)
     }
@@ -1255,7 +1428,7 @@ impl Types {
         let shapes = core::mem::take(&mut n.tuples);
         let mut k = 0;
         while k < shapes.len() {
-            let mut s = shapes[k].clone();
+            let mut s = self.unrolled(&shapes[k]);
             if i < MAX_ELEMS {
                 while s.elems.len() <= i {
                     s.elems.push(ANY);
@@ -1323,5 +1496,153 @@ impl Types {
             k += 1;
         }
         self.make(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{join, leq};
+    use super::*;
+
+    /// A bound that grows inside of a type is widened as one that is a type of its own, whatever
+    /// the rest of the type is.
+    #[test]
+    fn bounds_inside_of_types_are_widened() {
+        let t = &mut Types::new();
+        let (tag, list) = (t.atom(77), t.kinds(NIL | CONS));
+        let (few, more, all) = (t.ints(0, 1), t.ints(0, 2), t.ints(0, FIX_MAX));
+        assert_eq!(t.widened(few, more), all);
+        let mut state = |n: Ty| {
+            let pair = t.tuple(alloc::vec![tag, list, n]);
+            let some = t.cons(pair, NONE);
+            let nil = t.kinds(NIL);
+            t.join(some, nil)
+        };
+        let (was, now, says) = (state(few), state(more), state(all));
+        assert_eq!(t.widened(was, now), says);
+        for other in [NONE, ANY, tag, list, few] {
+            assert_eq!(t.widened(ANY, other), other);
+            assert_eq!(t.widened(NONE, other), other);
+            assert_eq!(t.widened(other, ANY), ANY);
+        }
+    }
+
+    /// A tuple that goes on is of every length, and no other.
+    #[test]
+    fn a_chain_is_what_it_is_made_of() {
+        let t = &mut Types::new();
+        let (k, v, end) = (t.atom(77), t.ints(0, 9), t.atom(78));
+        let chain = t.chain(alloc::vec![k, v, end]);
+        let mut link = end;
+        for _ in 0..4 {
+            link = t.tuple(alloc::vec![k, v, link]);
+            assert!(t.leq(link, chain));
+            assert!(!t.leq(chain, link));
+            assert_eq!(t.join(link, chain), chain);
+            assert_eq!(t.meet(link, chain), link);
+        }
+        let more = t.join(chain, end);
+        assert_eq!(t.element(chain, 0), Some(k));
+        assert_eq!(t.element(chain, 2), Some(more));
+        let once = t.tuple(alloc::vec![k, v, more]);
+        assert!(t.leq(once, chain) && t.leq(chain, once));
+        // Something else at the end, or on the way.
+        let nil = t.kinds(NIL);
+        let bad = t.tuple(alloc::vec![k, v, nil]);
+        let deep = t.tuple(alloc::vec![k, v, bad]);
+        let other = t.tuple(alloc::vec![v, v, end]);
+        let other = t.tuple(alloc::vec![k, v, other]);
+        for x in [bad, deep, other, ANY] {
+            assert!(!t.leq(x, chain));
+            let both = t.join(x, chain);
+            assert!(t.leq(x, both) && t.leq(chain, both));
+        }
+        // Of two that go on, what both may be.
+        let wide = t.chain(alloc::vec![k, ANY, nil]);
+        assert_eq!(t.meet(chain, wide), NONE);
+        let ends = t.join(nil, end);
+        let wide = t.chain(alloc::vec![k, ANY, ends]);
+        assert!(t.leq(chain, wide) && !t.leq(wide, chain));
+        assert_eq!((t.join(chain, wide), t.meet(chain, wide)), (wide, chain));
+        let three = t.tuple_of_size(3, true);
+        assert_eq!((t.meet(chain, three), t.join(chain, three)), (chain, three));
+        assert_eq!(t.limit(chain, 0), three);
+        let anything = t.tuple(alloc::vec![k, v, ANY]);
+        assert_eq!(t.chain(alloc::vec![k, v, ANY]), anything);
+        // Many other tuples are one with it.
+        let mut all = chain;
+        for tag in 100..100 + 2 * MAX_TUPLES as u32 {
+            let tag = t.atom(tag);
+            let one = t.tuple(alloc::vec![tag, all]);
+            all = t.join(all, one);
+        }
+        assert!(t.leq(chain, all));
+    }
+
+    /// What is said of one tuple of a chain is not said of the next.
+    #[test]
+    fn the_tuples_of_a_chain_differ() {
+        let t = &mut Types::new();
+        let (k, one, two, v, end) = (t.ints(0, 9), t.int(1), t.int(2), t.atom(77), t.atom(78));
+        let chain = t.chain(alloc::vec![k, v, end]);
+        let last = t.tuple(alloc::vec![two, v, end]);
+        let term = t.tuple(alloc::vec![one, v, last]);
+        assert!(t.leq(term, chain));
+        // Its first key is looked at, or replaced.
+        let rest = t.join(chain, end);
+        let looked = t.with_element(chain, 0, one);
+        let put = t.set_element(chain, 0, v);
+        let term_put = t.set_element(term, 0, v);
+        assert!(t.leq(term, looked) && t.leq(term_put, put) && !t.leq(chain, looked));
+        assert_eq!((t.element(looked, 0), t.element(looked, 2)), (Some(one), Some(rest)));
+        assert_eq!((t.element(put, 0), t.element(put, 2)), (Some(v), Some(rest)));
+        // So is what comes next: then nothing goes on.
+        let cut = t.set_element(chain, 2, one);
+        assert_eq!(t.element(cut, 2), Some(one));
+        let ends = t.with_element(chain, 2, end);
+        assert_eq!(t.element(ends, 2), Some(end));
+        // Any element is any of the first tuple, which may be the rest of the chain.
+        let any = t.some_element(chain);
+        assert!(t.leq(k, any) && t.leq(v, any) && t.leq(rest, any));
+        let any = t.some_element(term);
+        let of_chain = t.some_element(chain);
+        assert!(t.leq(any, of_chain));
+    }
+
+    /// Tuples that only differed in what is left out are one.
+    #[test]
+    fn a_limited_type_has_no_shape_twice() {
+        let t = &mut Types::new();
+        let (a, b) = (t.atom(77), t.atom(78));
+        let (x, y) = (t.tuple(alloc::vec![a, a]), t.tuple(alloc::vec![b, a]));
+        let both = t.join(x, y);
+        let (less, pair) = (t.limit(both, 0), t.tuple_of_size(2, true));
+        assert_eq!(less, pair);
+    }
+
+    /// Facts and the types of the same values say the same of each other.
+    #[test]
+    fn facts_have_types() {
+        let mut facts = alloc::vec![ValFact::Any, ValFact::Boolean, ValFact::Nil, ValFact::Float];
+        for id in [ATOM_TRUE, ATOM_FALSE, 77] {
+            facts.push(ValFact::Atom { id });
+        }
+        for (lo, hi) in [(FIX_MIN, FIX_MAX), (0, 0), (-5, 9), (9, FIX_MAX)] {
+            facts.push(ValFact::SmallInt { lo, hi });
+        }
+        for arity in [0, 1, 2, 255, 70_000] {
+            facts.push(ValFact::Tuple { arity });
+        }
+        let mut t = Types::new();
+        for a in &facts {
+            let x = t.of(*a);
+            for b in &facts {
+                let y = t.of(*b);
+                assert_eq!(t.leq(x, y), leq(*a, *b), "{a:?} {b:?}");
+                let both = t.join(x, y);
+                let least = t.of(join(*a, *b));
+                assert!(t.leq(both, least), "{a:?} {b:?}");
+            }
+        }
     }
 }

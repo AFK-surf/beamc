@@ -205,6 +205,25 @@ pub fn rpo(f: &SsaFunction) -> Vec<u32> {
     r
 }
 
+/// `rpo(f)`, and whether any block of `f` goes on with the first one: whether
+/// `build(f).preds[0]` has any.
+pub fn rpo_and_entry(f: &SsaFunction) -> (Vec<u32>, bool) {
+    let succs = all_succs(f);
+    let mut entered = false;
+    let mut b = 0;
+    while b < succs.len() {
+        let mut k = 0;
+        while k < succs[b].len() {
+            entered |= succs[b][k] == 0;
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut r = post_order(&succs);
+    reverse_in_place(&mut r);
+    (r, entered)
+}
+
 /// Does a DFS from the entry of `f` (the one `build` performs) meet an edge to a block
 /// still on the DFS stack? Every natural-loop back edge `t -> h` (`h dom t`) is such a
 /// retreating edge, so `false` means `natural_loops(f, &build(f))` has no header.

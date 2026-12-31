@@ -260,7 +260,7 @@ pub fn try_alloc_stack(reserve: usize) -> Option<Stack> {
     let class = match pools.iter().position(|p| p.reserve == reserve) {
         Some(i) => i,
         None => {
-            pools.push(Pool {
+            crate::account::allocations::cache_push(&mut pools, Pool {
                 reserve,
                 slabs: Vec::new(),
                 free: Vec::new(),
@@ -286,14 +286,14 @@ pub fn try_alloc_stack(reserve: usize) -> Option<Stack> {
                 }
             }
             let slab = pool.slabs.len();
-            pool.slabs.push(Slab {
+            crate::account::allocations::cache_push(&mut pool.slabs, Slab {
                 base,
                 free: capacity,
                 touched: false,
             });
             for i in (1..capacity).rev() {
                 let lo = base + i * reserve;
-                pool.free.push(Stack {
+                crate::account::allocations::cache_push(&mut pool.free, Stack {
                     lo: lo + guard,
                     hi: lo + reserve,
                     class,
@@ -333,7 +333,7 @@ pub fn free_stack(s: Stack) {
     let pool = &mut pools[s.class];
     let reserve = pool.reserve;
     let slab_idx = s.slab;
-    pool.free.push(s);
+    crate::account::allocations::cache_push(&mut pool.free, s);
     let hot = pool.free.len();
     let slab = &mut pool.slabs[slab_idx];
     slab.free += 1;

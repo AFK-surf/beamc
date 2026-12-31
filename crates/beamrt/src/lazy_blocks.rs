@@ -96,7 +96,7 @@ impl LazyBlocks {
             return Some(buf.as_ref());
         }
         let input = self.payload.get(off..off + len)?;
-        let decoded = inflate_zlib(input, expected)?.into_boxed_slice();
+        let decoded = crate::account::allocations::shared(|| inflate_zlib(input, expected).map(Vec::into_boxed_slice))?;
         let _ = slot.set(decoded);
         slot.get().map(Box::as_ref)
     }

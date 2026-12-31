@@ -1211,8 +1211,7 @@ impl Collector {
     fn scan(&mut self, old_scan_start: *mut u64) {
         let mut ys = self.to.block.start();
         let mut os = old_scan_start;
-        let mut spill_index = 0;
-        let mut spill_words = 0;
+        let mut spilled = heap::FragCursor::START;
         loop {
             let mut progress = false;
             // Scan newly promoted old-gen objects first and promote their unforwarded
@@ -1247,20 +1246,11 @@ impl Collector {
                 ys = upto;
                 progress = true;
             }
-            while let Some((start, used)) = self.to.spill.chunk(spill_index) {
-                if spill_words < used {
-                    let from = unsafe { start.add(spill_words) };
-                    let to = unsafe { start.add(used) };
-                    unsafe { heap::scan_range_with(from, to, |w| self.evacuate(w)) };
-                    spill_words = used;
-                    progress = true;
-                } else if self.to.spill.chunk(spill_index + 1).is_some() {
-                    // Only the last chunk can grow during evacuation.
-                    spill_index += 1;
-                    spill_words = 0;
-                } else {
-                    break;
-                }
+            // SAFETY: `spilled` has only been used with `to.spill`, which only allocates while
+            // the collector runs.
+            while let Some((from, to)) = unsafe { self.to.spill.take_new(&mut spilled) } {
+                unsafe { heap::scan_range_with(from, to, |w| self.evacuate(w)) };
+                progress = true;
             }
             if !progress {
                 break;
@@ -1923,7 +1913,10 @@ fn collect_inner(
     }
     for monitor in &mut p.monitors {
         let term = match monitor {
-            crate::process::MonEntry::Out { target, .. } => target,
+            crate::process::MonEntry::Out { target, tag, .. } => {
+                c.evacuate(&mut tag.0);
+                target
+            }
             crate::process::MonEntry::In { watcher, .. } => watcher,
         };
         c.evacuate(&mut term.0);

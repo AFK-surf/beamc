@@ -64,6 +64,8 @@ pub const ERL_INIT_ON_LOADS: [&str; 6] =
     ["zlib", "erl_tracer", "prim_buffer", "prim_file", "prim_socket", "prim_net"];
 /// How many of [`ERL_INIT_ON_LOADS`] `erl_init:start/2` calls whatever is loaded.
 pub const ERL_INIT_UNCONDITIONAL: usize = 4;
+/// The preloaded terminal NIF, loaded separately from `erl_init:start/2`.
+pub const PRIM_TTY_NIF_MODULE: &str = "prim_tty";
 
 /// Version bit for the family table after `entry_arity` (see [`bif_family`]).
 /// Older descriptors omit the debug and control families.

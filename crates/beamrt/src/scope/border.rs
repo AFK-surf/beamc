@@ -20,9 +20,6 @@ use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-/// Bytes of a message besides its term: its [`Loan`], its signal and its place in the queue.
-const MESSAGE_BYTES: i64 = 256;
-
 /// Bytes of a message that the receiver's account counts as they come and go: its signal, and
 /// then its place in the queue.
 const PLACE_BYTES: i64 = SIGNAL_BYTES as i64;
@@ -50,13 +47,13 @@ impl Loan {
     fn begin(&self, bytes: i64) {
         self.bytes.store(bytes, Ordering::Relaxed);
         account::other(-(bytes + PLACE_BYTES));
-        account::charge(self.lender.as_deref(), bytes + MESSAGE_BYTES);
+        account::charge(self.lender.as_deref(), bytes + PLACE_BYTES);
     }
 
     fn end(&self) {
         let bytes = self.bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
-            account::charge(self.lender.as_deref(), -(bytes + MESSAGE_BYTES));
+            account::charge(self.lender.as_deref(), -(bytes + PLACE_BYTES));
             account::other(bytes + PLACE_BYTES);
         }
     }
@@ -84,20 +81,23 @@ pub(crate) fn received(obj: Eterm) {
 }
 
 /// The term in `packed`, made in the current scope and charged to `lender`.
+/// The sender pays for the term and its queue position until receipt. An atom
+/// created in the receiving scope belongs to its atom table immediately and
+/// can pass that scope's limit before the message is received.
 fn unpack_lent(packed: &Packed, lender: Option<Arc<Account>>) -> Option<OwnedTerm> {
     // Counted apart: the receiver's limit is not to be passed by what it did not ask for.
-    let made = Account::limited(u64::MAX);
+    let mut made = Account::limited(u64::MAX);
     let line = account::switch(Some(&made));
     let mut message = packed.unpack().ok();
     let loan = message.as_mut().and_then(|message| {
         LOANS.make_in(&mut message.frag, Loan { lender, bytes: AtomicI64::new(0) })
     });
-    account::restore(line);
-    match loan {
-        Some(loan) => LOANS.get(&loan).expect("just made").begin(made.used()),
+    drop(line);
+    let loan = loan.as_ref().map(|loan| LOANS.get(loan).expect("just made"));
+    made.transfer(|bytes| match loan {
+        Some(loan) => loan.begin(bytes),
         None => debug_assert!(message.is_none(), "out of memory"),
-    }
-    account::merge(&made);
+    });
     message
 }
 
@@ -231,9 +231,10 @@ pub(super) fn down_across(watcher: Eterm, ref_id: u64, reason: Eterm, priority: 
     if !current().is_foreign(id) {
         return;
     }
+    // Only borrow the encoding in the watcher's scope. Its buffer belongs here.
     let packed = Packed::new(reason, Some(REASON_BYTES));
     signal(id, priority, || {
-        let reason = packed.ok().and_then(|packed| packed.unpack().ok());
+        let reason = packed.as_ref().ok().and_then(|packed| packed.unpack().ok());
         Signal::MonitorDown { ref_id, reason: reason.unwrap_or_else(|| OwnedTerm::immediate(exited())) }
     });
 }
@@ -289,12 +290,38 @@ mod tests {
     }
 
     fn collect(h: &mut Proc) {
-        for mode in ["minor", "major", "minor"] {
-            let me = h.pid();
-            let options = h.tuple(&[crate::atom!("type"), Eterm::from_atom(crate::atom::intern(mode))]);
-            let options = h.list(&[options]);
-            assert_eq!(h.call_bif("erlang", "garbage_collect", &[me, options]).ok(), Some(Eterm::TRUE));
+        // The BIF only requests a collection at the next compiled safepoint.
+        // These Rust bodies have to run the collector themselves.
+        for major in [false, true, false] {
+            h.gc(major);
         }
+        assert_eq!(h.process().heap.frag_chunks, 0);
+    }
+
+    #[test]
+    fn a_report_has_no_more_bytes_than_it_may() {
+        owner(|h| {
+            // With its tag and length.
+            for (bytes, len) in [(REASON_BYTES - 5, Ok(REASON_BYTES)), (REASON_BYTES - 4, Err(Refused::Memory))] {
+                let reason = h.binary(&vec![0; bytes]);
+                assert_eq!(Packed::new(reason, Some(REASON_BYTES)).map(|packed| packed.len()), len);
+            }
+        });
+    }
+
+    #[test]
+    fn a_scope_without_room_still_tells_how_its_processes_ended() {
+        owner(|h| {
+            let entry = body(|h| {
+                let scope = h.process().scope;
+                account::other(4 * MB as i64);
+                let told = Packed::new(Eterm::KILLED, Some(REASON_BYTES)).is_ok();
+                assert!(told && scope.room() == 0 && scope.is_ending());
+                account::other(-4 * MB as i64);
+            });
+            let (s, scope) = started(h, 2 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "memory_exceeded");
+        });
     }
 
     #[test]
@@ -347,7 +374,8 @@ mod tests {
                 }
             });
             let me = h.pid();
-            let (s, scope) = started(h, 64 * MB, entry, me);
+            let (mut s, scope) = started(h, 64 * MB, entry, me);
+            h.push_root(s.monitor);
             // Collections leave it the sender's.
             while scheduler::is_alive(s.runner) {
                 h.yield_now();
@@ -370,7 +398,97 @@ mod tests {
             let numbers = h.pop_root().unwrap();
             assert_eq!(numbers.proper_list_len(), Some(20_000));
             assert!(numbers.list_iter().eq((0..20_000).map(Eterm::small)));
+            s.monitor = h.pop_root().unwrap();
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn the_loan_marker_keeps_a_full_fragment_from_growing() {
+        owner(|_| {
+            let words = 256 * 1024;
+            let payload = vec![Eterm::OK; words - 1];
+            let mut frag = heap::HeapFrag::with_capacity(words);
+            heap::make_tuple(&mut frag, &payload);
+            let original = frag.allocated_bytes();
+            LOANS.make_in(&mut frag, Loan { lender: None, bytes: AtomicI64::new(0) })
+                .expect("loan resource");
+            assert!(frag.is_lent());
+            assert!(frag.allocated_bytes() - original < 4096, "{} extra bytes", frag.allocated_bytes() - original);
+        });
+    }
+
+    #[test]
+    fn received_fragments_are_reclaimed_after_each_round_trip() {
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                for _ in 0..3 {
+                    for i in 0..128 {
+                        let msg = next(h);
+                        if i != 0 {
+                            assert_eq!(msg, Eterm::small(i));
+                        }
+                        assert_eq!(sent(h, parent, msg), Ok(()));
+                    }
+                    assert_ne!(h.process().heap.frag_chunks, 0);
+                    collect(h);
+                    assert!(h.process().heap.mso.is_empty());
+                    assert!(h.process().heap.old_mso.is_empty());
+                }
+            });
+            let me = h.pid();
+            let (mut s, scope) = started(h, 8 * MB, entry, me);
+            h.push_root(s.monitor);
+            for byte in 1..=3 {
+                let bytes = vec![byte; 100_000];
+                let big = heap::make_binary(h.process(), &bytes);
+                assert_eq!(sent(h, s.entry, big), Ok(()));
+                assert_eq!(crate::binary::to_bytes(next(h)), bytes);
+                for i in 1..128 {
+                    assert_eq!(sent(h, s.entry, Eterm::small(i)), Ok(()));
+                    assert_eq!(next(h), Eterm::small(i));
+                }
+                collect(h);
+            }
+            s.monitor = h.pop_root().unwrap();
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+            assert_eq!(lent(&scope), 0);
+        });
+    }
+
+    #[test]
+    fn an_unread_wide_message_uses_the_loan_account_during_decoding() {
+        owner(|_| {
+            let sender = Arc::new(Account::limited(64 * MB));
+            let target = Scope::limited(0, 64 * MB);
+            let fields: Vec<_> = (0..1024)
+                .map(|i| format!("crossing-field-{i}"))
+                .collect();
+            let named_fields: Vec<_> = fields.iter().map(|name| crate::atom::atom(name)).collect();
+            let values = vec![Eterm::OK; fields.len()];
+            let mut storage = heap::HeapFrag::new();
+            let tuple = heap::make_tuple(&mut storage, &values);
+            let record = crate::record::make(
+                &mut storage, Eterm::OK, Eterm::OK, true, &named_fields, &values,
+            );
+            let packed = [tuple, record].map(|term| Packed::new(term, None).unwrap());
+            let _in = enter(ScopeRef::new(&target));
+            for name in &fields {
+                crate::atom::try_intern(name).unwrap();
+            }
+            for encoded in &packed {
+                let padding = target.room() as i64 - 4096;
+                account::other(padding);
+                let message = unpack_lent(encoded, Some(sender.clone())).expect("the sender pays until receipt");
+                assert!(sender.used() > 4096);
+                assert!(!target.account().is_over());
+                account::other(-padding);
+                drop(message);
+                assert_eq!(sender.used(), 0);
+            }
+            assert!(target.close());
+            target.dissolve();
         });
     }
 
@@ -431,6 +549,35 @@ mod tests {
     }
 
     #[test]
+    fn discarding_an_unread_message_does_not_charge_the_receiver() {
+        owner(|_| {
+            let sender = Arc::new(Account::limited(64 * MB));
+            let mut storage = heap::HeapFrag::new();
+            let list = (0..100_000).fold(Eterm::NIL, |tail, i| {
+                heap::make_cons(&mut storage, Eterm::small(i), tail)
+            });
+            let encoded = Packed::new(list, None).unwrap();
+            for process_exit in [false, true] {
+                let target = Scope::limited(0, MB);
+                let _in = enter(ScopeRef::new(&target));
+                let message = unpack_lent(&encoded, Some(sender.clone())).expect("an unread loan");
+                assert!(sender.used() > MB as i64);
+                assert!(!target.account().is_over(), "the loan itself must not pass the limit");
+                if process_exit {
+                    let mut cleanup = heap::FragmentCleanup::new(message.frag);
+                    while !cleanup.step() {}
+                } else {
+                    drop(message);
+                }
+                assert_eq!(sender.used(), 0);
+                assert!(!target.account().is_over(), "discard passed the limit, process_exit={process_exit}");
+                assert!(target.close());
+                target.dissolve();
+            }
+        });
+    }
+
+    #[test]
     fn scopes_send_to_each_other_and_through_aliases() {
         owner(|h| {
             let echo = body(|h| {
@@ -479,6 +626,95 @@ mod tests {
             h.send(a.entry, Eterm::OK);
             assert_eq!(outcome(h, &a, &a_scope), "{returned,normal}");
             assert_eq!((lent(&a_scope), lent(&b_scope)), (0, 0));
+        });
+    }
+
+    #[test]
+    fn exit_reports_leave_no_encoding_in_a_live_scope() {
+        const WARM: usize = super::super::REG_SHARDS;
+        const ROUNDS: usize = WARM + 128;
+        fn length(i: usize) -> usize {
+            if i < WARM { 80 } else { 257 + (i - WARM) * 431 }
+        }
+        owner(|h| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                let scope = current();
+                let mut start = None;
+                for i in 0..ROUNDS {
+                    h.spawn(move |child| {
+                        child.send(parent, child.pid());
+                        assert_eq!(next(child), Eterm::OK);
+                        let reason = child.binary(&vec![42; length(i)]);
+                        child.exit(reason);
+                    });
+                    // The parent's send can wake the child before the sending
+                    // scheduler has settled its signal nodes and left this scope.
+                    while scope.process_count() > 1 || scope.island().visitors.load(Ordering::Acquire) != 0 {
+                        h.yield_now();
+                    }
+                    // The pid and the reply have both been received. There are no loans.
+                    // Count the register's retained capacity separately from live storage.
+                    super::super::settle_signals();
+                    // A lock of the runtime that is taken here for the first time is charged here: 64 bytes on macOS.
+                    let (live, _, capacity) = scope.account().live_allocations();
+                    if i + 1 == WARM {
+                        start = Some(live);
+                    } else if let Some(start) = start {
+                        assert!(live < start + 1024, "{live} from {start} after DOWN {i}, register holds {capacity} bytes");
+                    }
+                }
+            });
+            let me = h.pid();
+            let (s, scope) = started(h, 64 * MB, entry, me);
+            for i in 0..ROUNDS {
+                let child = next(h);
+                let reference = h.monitor(child);
+                h.send(child, Eterm::OK);
+                let down = next(h);
+                let &[tag, monitor, _, pid, reason] = down.tuple_elems() else { panic!("{down}") };
+                assert_eq!((tag, pid), (crate::atom!("DOWN"), child));
+                assert!(crate::term::eq(monitor, reference));
+                assert_eq!(crate::binary::to_bytes(reason), vec![42; length(i)]);
+            }
+            assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+        });
+    }
+
+    #[test]
+    fn only_the_watcher_can_remove_a_down_tag() {
+        owner(|h| {
+            for foreign in [false, true] {
+                let target = h.spawn(|h| { next(h); });
+                let tag = h.tuple(&[Eterm::OK, Eterm::small(42)]);
+                let reference = scheduler::monitor_tagged(h.process(), target, Some(tag), false);
+                if foreign {
+                    let entry = body(|h| {
+                        let reference = h.x(0);
+                        assert!(!scheduler::demonitor(h.process(), reference));
+                    });
+                    let (s, scope) = started(h, 64 * MB, entry, reference);
+                    assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+                } else {
+                    let other = h.spawn(|h| {
+                        let msg = next(h);
+                        let &[parent, reference] = msg.tuple_elems() else { panic!("{msg}") };
+                        assert!(!scheduler::demonitor(h.process(), reference));
+                        h.send(parent, Eterm::OK);
+                    });
+                    let input = h.tuple(&[h.pid(), reference]);
+                    h.send(other, input);
+                    assert_eq!(next(h), Eterm::OK);
+                }
+                h.push_root(reference);
+                collect(h);
+                let reference = h.pop_root().unwrap();
+                h.send(target, Eterm::OK);
+                let down = next(h);
+                let expected = h.tuple(&[Eterm::OK, Eterm::small(42)]);
+                assert!(crate::term::eq(down.tuple_elems()[0], expected), "{down}");
+                assert!(crate::term::eq(down.tuple_elems()[1], reference));
+            }
         });
     }
 
@@ -573,7 +809,10 @@ mod tests {
         // Of one that is not of the scope this tells what it does of one that is not there.
         for flag in [crate::atom!("save_calls"), crate::atom!("priority")] {
             let answer = h.call_bif("erts_internal", "process_flag", &[pid, flag, Eterm::small(10)]);
-            assert_eq!(answer.ok(), Some(crate::atom!("badtype")));
+            match flag == crate::atom!("save_calls") && !h.process().scope.is_root() {
+                true => assert_eq!(answer.unwrap_err().reason, crate::atom!("notsup")),
+                false => assert_eq!(answer.ok(), Some(crate::atom!("badtype"))),
+            }
         }
         assert!(h.process().links.is_empty() && h.process().call_history.is_none());
     }

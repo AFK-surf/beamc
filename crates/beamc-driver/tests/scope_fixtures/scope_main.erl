@@ -44,7 +44,22 @@ run() ->
     ?IS({error, timed_out}, beamc_scope:run(#{memory => 4_000_000, timeout => 50}, fun plugin:spin/1, 0)),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_fun/1, 1),
     {error, {crashed, _}} = beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "an atom of the plugin alone"),
-    ?IS({ok, mainland}, beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "mainland")).
+    ?IS({ok, mainland}, beamc_scope:run(?LIMITS, fun plugin:makes_atom/1, "mainland")),
+    results().
+
+%% What a scope returns has to fit in what it may hold, together with the copy that leaves it. If it
+%% does not, the scope ends for its memory, and not for a bad result.
+results() ->
+    L = lists:seq(1, 10_000),
+    ?IS({true, true}, results({ok, [L, L, L, L, L, L, L, L]}, lists:seq(100_000, 6_100_000, 200_000), false, false)).
+
+%% Whether any limit was enough, and whether any was not.
+results(_, [], Enough, Short) -> {Enough, Short};
+results(All, [Limit | Limits], Enough, Short) ->
+    case beamc_scope:run(#{memory => Limit}, fun plugin:repeats/1, 10_000) of
+        All -> results(All, Limits, true, Short);
+        {error, memory_exceeded} -> results(All, Limits, Enough, true)
+    end.
 
 %% What a scope can not reach.
 cut_off() ->

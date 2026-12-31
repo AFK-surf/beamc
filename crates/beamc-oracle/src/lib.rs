@@ -21,7 +21,6 @@ pub mod escape;
 pub mod parallel;
 pub mod plan;
 pub mod regalloc;
-pub mod safety;
 pub mod type_chunk;
 pub mod type_infer;
 

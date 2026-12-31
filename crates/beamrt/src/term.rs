@@ -873,6 +873,9 @@ pub fn ext_ref_parts(t: Eterm) -> (Eterm, u32, [u32; 5], usize) {
     (node, creation, words, n)
 }
 
+/// Space for the resource header and its two payload words.
+pub(crate) const RESOURCE_BOX_WORDS: usize = 3;
+
 /// Builds a canonical 2-word `HDR_RESOURCE_BIN` (`[OffHeapHeader*, 0]`), incrementing its refcount
 /// and registering the object on `a`'s MSO list.
 ///
@@ -883,8 +886,8 @@ pub unsafe fn make_resource_box<A: crate::heap::TermAlloc + ?Sized>(
     oh: *mut OffHeapHeader,
 ) -> Eterm {
     crate::heap::offheap_incref(oh);
-    let p = a.alloc_words(3);
-    *p = header(abi::HDR_RESOURCE_BIN, 2);
+    let p = a.alloc_words(RESOURCE_BOX_WORDS);
+    *p = header(abi::HDR_RESOURCE_BIN, RESOURCE_BOX_WORDS - 1);
     *p.add(1) = oh as u64;
     *p.add(2) = 0;
     a.track_offheap(p);
@@ -1084,8 +1087,7 @@ pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
 /// per closure and allocator type.
 #[inline(never)]
 pub fn sort_pairs_by_key_exact(entries: &mut [(Eterm, Eterm)]) {
-    // A sort may end the instance when comparisons contradict each other: none may give up.
-    if scope::admit(entries.iter().map(|entry| entry.0)) {
+    if let Some(_within) = scope::admit_sort(entries.iter().map(|entry| entry.0)) {
         entries.sort_by(|a, b| cmp_exact(a.0, b.0));
     }
 }
@@ -1383,10 +1385,9 @@ type MapOrders = HashMap<Eterm, Vec<(Eterm, Eterm)>>;
 /// A key's structure can contain maps that themselves need sorting. Compute
 /// those orders bottom-up so the sort comparator never starts another sort.
 pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
-    // As in `sort_pairs_by_key_exact`.
-    if !scope::admit(entries.iter().map(|entry| entry.0)) {
+    let Some(_within) = scope::admit_sort(entries.iter().map(|entry| entry.0)) else {
         return;
-    }
+    };
     let mut pending: Vec<_> = entries
         .iter()
         .filter(|(key, _)| key.is_boxed() || key.is_cons())
@@ -1514,11 +1515,6 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
         }
     }
 
-    /// Bytes it holds besides itself.
-    pub(crate) fn held(&self) -> usize {
-        self.spill.capacity() * size_of::<T>()
-    }
-
     #[inline]
     pub(crate) fn pop(&mut self) -> Option<T> {
         if let Some(last) = self.spill.pop() {
@@ -1582,7 +1578,10 @@ fn cmp_impl<const EQUALITY: bool>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 
 /// [`cmp_impl`] in a scope with a limit.
 pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool) -> Ordering {
-    if equality {
+    if scope::is_admitted() {
+        // For equality the order serves as well.
+        cmp_walk::<false, _>(a, b, exact, None, Free)
+    } else if equality {
         cmp_walk::<true, _>(a, b, exact, None, Meter::new())
     } else {
         cmp_walk::<false, _>(a, b, exact, None, Meter::new())

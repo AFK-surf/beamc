@@ -6,9 +6,8 @@
 //!
 //! All traversals (head variable collection, groundness checks, guard/body
 //! validation, pattern matching, and expression evaluation) use explicit work
-//! stacks with zero OS-stack recursion and a per-object step budget.
+//! stacks with zero OS-stack recursion and charge the scope as they go.
 
-use crate::account::Held;
 use crate::map::Entries;
 use crate::nif::atom;
 use crate::scope;
@@ -17,7 +16,8 @@ use crate::term::{Eterm, ExactKey, InlineStack};
 use core::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
-pub const STEP_LIMIT: usize = 1_000_000;
+/// After how many steps the scope is asked whether to go on.
+const STEPS_ASKED: usize = 1 << 14;
 
 /// Match-specification context (`table` for ETS, `trace` for `match_spec_test/3`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +46,6 @@ impl Clause {
 #[derive(Debug)]
 pub struct MatchSpec {
     clauses: Vec<Clause>,
-    /// The clauses without their terms, and the keys a scan takes from them.
-    _held: Held,
     mode: MatchSpecMode,
     /// See [`MatchSpec::weight`].
     weight: usize,
@@ -365,8 +363,7 @@ impl MatchSpec {
         }
         let items = heap::list_to_vec(ms)
             .ok_or_else(|| BadMatchSpec("Match specification is not a proper list.".into()))?;
-        let mut held = Held::new(0);
-        if !held.grow(|| items.len() * (size_of::<Clause>() + size_of::<OwnedTerm>())) {
+        if !crate::scope::has_room(items.len() * (size_of::<Clause>() + size_of::<OwnedTerm>())) {
             return Err(too_large());
         }
         let mut clauses = Vec::with_capacity(items.len());
@@ -405,7 +402,7 @@ impl MatchSpec {
                 validate_expr(b, &bound, true, mode)?;
             }
             let vars = head_vars.capacity();
-            if !held.grow(|| (guards.len() + body.len()) * size_of::<OwnedTerm>() + vars * size_of::<usize>()) {
+            if !crate::scope::has_room((guards.len() + body.len()) * size_of::<OwnedTerm>() + vars * size_of::<usize>()) {
                 return Err(too_large());
             }
             clauses.push(Clause {
@@ -421,7 +418,7 @@ impl MatchSpec {
             .map(OwnedTerm::used_words)
             .sum();
         let weight = 1 + (clauses.len() + words) / scope::WIDE;
-        Ok(MatchSpec { clauses, _held: held, mode, weight })
+        Ok(MatchSpec { clauses, mode, weight })
     }
 
     /// How many times as long as an ordinary specification this one may take to run.
@@ -546,7 +543,9 @@ impl MatchSpec {
                 self_pid,
                 mode: self.mode,
                 steps: 0,
-                total: steps,
+                ask_at: STEPS_ASKED.saturating_sub(*steps),
+                asked: 0,
+                unasked: steps,
                 flags: Vec::new(),
                 trace_message: None,
             };
@@ -619,8 +618,12 @@ struct Eval<'c> {
     self_pid: Term,
     mode: MatchSpecMode,
     steps: usize,
-    /// Of all clauses so far.
-    total: &'c mut usize,
+    /// How many there may be until the scope is asked ([`Self::ask`]).
+    ask_at: usize,
+    /// Steps of this clause the scope knows of.
+    asked: usize,
+    /// Steps of the clauses before that it does not.
+    unasked: &'c mut usize,
     flags: Vec<&'static str>,
     trace_message: Option<Term>,
 }
@@ -628,7 +631,7 @@ struct Eval<'c> {
 impl Drop for Eval<'_> {
     #[inline]
     fn drop(&mut self) {
-        *self.total += 1 + self.steps;
+        *self.unasked += 1 + self.steps - self.asked;
     }
 }
 
@@ -636,7 +639,16 @@ impl Eval<'_> {
     #[inline]
     fn tick(&mut self) -> bool {
         self.steps += 1;
-        self.steps <= STEP_LIMIT
+        self.steps <= self.ask_at || self.ask()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ask(&mut self) -> bool {
+        let steps = core::mem::take(self.unasked) + self.steps - self.asked;
+        self.asked = self.steps;
+        self.ask_at = self.steps + STEPS_ASKED;
+        scope::pass(steps)
     }
 
     /// Iterative pattern matching using a work stack that spills for wide terms.
@@ -1063,7 +1075,7 @@ fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         }
         ("hd", [l]) if heap::is_list(*l) => heap::cons_parts(*l).0,
         ("tl", [l]) if heap::is_list(*l) => heap::cons_parts(*l).1,
-        ("length", [l]) => heap::small(heap::list_to_vec(*l)?.len() as i64),
+        ("length", [l]) => heap::small(Eterm(*l).proper_list_len()? as i64),
         ("tuple_size", [t]) => heap::small(heap::tuple_elems(*t)?.len() as i64),
         ("size", [t]) => match heap::tuple_elems(*t) {
             Some(e) => heap::small(e.len() as i64),
@@ -1179,6 +1191,15 @@ mod tests {
     }
 
     #[test]
+    fn a_match_can_take_more_than_a_million_steps() {
+        let mut h = Heap::new();
+        let part = h.tuple(&[atom("_"); 1000]);
+        let row = h.tuple(&[part; 1000]);
+        let spec = MatchSpec::from_object_pattern(row).unwrap();
+        assert_eq!(spec.run(row, &mut h), Some(row));
+    }
+
+    #[test]
     fn iterative_match_spec_handles_deep_nesting_without_stack_overflow() {
         // 1. Direct iterative engine test at 10,000-deep nesting (bypasses `nif::heap::copy_term`,
         //    which is being de-recursed separately by SSOT-P0, proving `ets/ms.rs` itself uses
@@ -1217,7 +1238,9 @@ mod tests {
             self_pid: 0,
             mode: MatchSpecMode::Table,
             steps: 0,
-            total: &mut 0,
+            ask_at: STEPS_ASKED,
+            asked: 0,
+            unasked: &mut 0,
             flags: Vec::new(),
             trace_message: None,
         };

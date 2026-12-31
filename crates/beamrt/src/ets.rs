@@ -419,15 +419,6 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(crate) fn len(&self) -> usize {
-        self.by_tid.len()
-    }
-
-    /// Bytes the tables hold besides their objects' terms.
-    pub(crate) fn footprint(&self) -> usize {
-        self.by_tid.values().map(|table| table.footprint()).sum()
-    }
-
     fn remove_owner(&mut self, owner: Term, tid: u64) {
         if let Some(tables) = self.by_owner.get_mut(&owner) {
             tables.remove(&tid);
@@ -490,16 +481,13 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     if !heap::is_atom(name) {
         return Err(EtsError::Badarg);
     }
+    let decentralized = opts.write_concurrency.is_enabled();
+    let shards = if opts.ty != TableType::OrderedSet && decentralized { SHARDS_WRITE_CONCURRENT } else { 1 };
     let store = match opts.ty {
         TableType::OrderedSet => Store::Ordered(TableLock::new(BTreeSet::new(), opts.read_concurrency)),
         t => {
-            let n = if opts.write_concurrency.is_enabled() {
-                SHARDS_WRITE_CONCURRENT
-            } else {
-                1
-            };
             Store::Hashed {
-                shards: (0..n)
+                shards: (0..shards)
                     .map(|_| TableLock::new(HashShard::new(opts.keypos), opts.read_concurrency))
                     .collect(),
                 bag: t != TableType::Set,
@@ -511,7 +499,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         .heir
         .map(|(p, d)| (OwnedTerm::new(p), d.map(OwnedTerm::new)));
     let access = AtomicU8::new(opts.access.as_u8());
-    let size = Size::new(opts.write_concurrency.is_enabled());
+    let size = Size::new(decentralized);
     let tab = Arc::new(Table {
         tid: crate::scheduler::new_ref_id(),
         name: AtomicU64::new(name),
@@ -750,15 +738,9 @@ fn exit_table_with_heir(pid: Term, can_inherit: impl FnOnce(Term) -> bool) -> Op
             r.transfer(&tab, to);
             drop(r);
             let note = data.map(|data| {
-                let mut h = Heap::new();
+                let mut h = Heap::new(); // has `id` until it is copied
                 let id = tab_id_term(&tab, &mut h).0;
-                let msg = h.tuple(&[
-                    heap::mk_atom("ETS-TRANSFER"),
-                    id,
-                    pid,
-                    data.term(),
-                ]);
-                OwnedTerm::from_heap(h, msg)
+                OwnedTerm::from_tuple_elems(&[heap::mk_atom("ETS-TRANSFER"), id, pid, data.term()])
             });
             return Some(ExitTable::Transfer(to, note));
         }
@@ -784,6 +766,17 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
         }
     }
     notes
+}
+
+/// The keys a match specification names, as an ordered table has them: sorted, and of equal ones the first. None if
+/// the scope they are in is to end because of them.
+pub(crate) fn in_order(mut keys: Vec<Term>) -> Vec<Term> {
+    let Some(_within) = crate::scope::admit_sort(keys.iter().map(|&key| Eterm(key))) else {
+        return Vec::new();
+    };
+    keys.sort_by(|a, b| heap::compare(*a, *b));
+    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+    keys
 }
 
 /// The hash of a `set`/`bag` key: picks its shard (low bits) and its bucket in the shard.
@@ -957,17 +950,6 @@ impl Table {
             return 0;
         }
         self.size.get()
-    }
-
-    /// Bytes besides the objects' terms, which are counted as heap blocks: the table, and what
-    /// its index takes for each object.
-    fn footprint(&self) -> usize {
-        const PER_OBJECT: usize = 96;
-        let index = match &self.store {
-            Store::Hashed { shards, .. } => size_of_val(&**shards),
-            Store::Ordered(_) => 0,
-        };
-        size_of::<Table>() + size_of_val(&*self.size.0) + index + self.size.get() * PER_OBJECT
     }
 
     /// Approximate memory in words (`ets:info(T, memory)`).
@@ -1321,7 +1303,9 @@ impl Table {
                             return Ok(false);
                         };
                         let new = f(d, &mut scratch)?;
-                        m.insert_new(h, key, Objs::One(OwnedTerm::new(new)));
+                        if !m.insert_new(h, key, Objs::One(OwnedTerm::new(new))) {
+                            return Ok(false);
+                        }
                         self.size.add(1);
                     }
                 }
@@ -1899,9 +1883,7 @@ impl Table {
                     }
                 }
                 Store::Ordered(m) => {
-                    let mut keys = keys;
-                    keys.sort_by(|a, b| heap::compare(*a, *b));
-                    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+                    let keys = in_order(keys);
                     let m = m.read().unwrap_or_else(|e| e.into_inner());
                     for k in keys {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
@@ -1943,11 +1925,10 @@ impl Table {
         let mut res = Vec::new();
         match &self.store {
             Store::Ordered(m) => {
+                let keys = spec.bound_keys(self.opts.keypos).map(in_order);
                 let m = m.read().unwrap_or_else(|e| e.into_inner());
-                if let Some(mut keys) = spec.bound_keys(self.opts.keypos) {
-                    keys.sort_by(|a, b| heap::compare(*b, *a));
-                    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
-                    for k in keys {
+                if let Some(keys) = keys {
+                    for k in keys.into_iter().rev() {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
                             if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
                                 res.push(heap::copy_term(r, out));
@@ -2013,8 +1994,7 @@ impl Table {
     pub(crate) fn scan_cursor(&self, spec: Option<&MatchSpec>, reverse: bool) -> ScanCursor {
         if let Some(mut keys) = spec.and_then(|spec| spec.bound_keys(self.opts.keypos)) {
             if matches!(self.store, Store::Ordered(_)) {
-                keys.sort_by(|a, b| heap::compare(*a, *b));
-                keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+                keys = in_order(keys);
                 if reverse {
                     keys.reverse();
                 }

@@ -1,13 +1,14 @@
-//! Finds what `beamc_core::safety` checks: the types every function is called with, those that
-//! hold around its loops, and what it returns. They start from nothing and grow until a visit
-//! of every function adds nothing. If that is not enough to prove the program safe, `check`
-//! says where.
+//! Finds what a proof of memory safety needs (`facts::safe`) besides the facts of the program: what
+//! is in the lists, tuples and maps that functions are called with and return, and what they return
+//! for which arguments. That starts from nothing and grows until a visit of every function adds
+//! nothing. If it is not enough to prove the program safe, `safe::Proof` says where.
 
 use crate::parallel;
-use beamc_core::safety::bifs::{self, Bifs, ROWS};
-use beamc_core::safety::flow::{self, Answer, Calls, Claims, Program, Shape, NEW};
-use beamc_core::safety::ty::*;
-use beamc_core::safety::{self, Safety};
+use beamc_core::opt::facts::bifs::{self, Bifs, ROWS};
+use beamc_core::opt::facts::fine::{self, grown, Answer, Calls, Claims, Local, Program, Shape, NEW};
+use beamc_core::opt::facts::safe::{self, Proof, Safety};
+use beamc_core::opt::facts::types::*;
+use beamc_core::opt::facts::Facts;
 use beamc_core::ssa::SsaProgram;
 use beamc_core::CompileError;
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,7 @@ const ROOM: usize = 24;
 struct Solver<'a> {
     ssa: &'a SsaProgram,
     bifs: &'a Bifs,
+    facts: &'a Facts,
     rows: Vec<u32>,
     types: Types,
     claims: Vec<Calls>,
@@ -38,22 +40,6 @@ struct Solver<'a> {
 
 /// Types that still grow after they grew this many times say less and less.
 const PATIENCE: u32 = 64;
-
-/// `a` joined with `b`, one of the types of a claim that grew `times` times.
-fn grown(t: &mut Types, a: Ty, b: Ty, times: u32) -> Ty {
-    let both = t.join(a, b);
-    if both == a {
-        return a;
-    }
-    let depth = MAX_DEPTH - (times / PATIENCE).min(MAX_DEPTH);
-    let mut less = t.limit(both, depth);
-    let (was, now) = (t.get(a), t.get(both));
-    if times >= PATIENCE && was.bits & INT != 0 && (was.lo, was.hi) != (now.lo, now.hi) {
-        less = t.unbounded(less);
-    }
-    // Of a type that already says less.
-    t.join(a, less)
-}
 
 impl Solver<'_> {
     fn queue(&mut self, c: Claim) {
@@ -71,12 +57,22 @@ impl Solver<'_> {
     }
 
     fn call(&mut self, f: u32, args: &[Ty]) {
+        let ssa = self.ssa;
+        let new = || Claims {
+            params: args.to_vec(),
+            answers: Vec::new(),
+            local: Local::new(&ssa.functions[f as usize]),
+        };
         let c = &mut self.claims[f as usize];
-        let new = || Claims { params: args.to_vec(), answers: Vec::new(), loops: Vec::new() };
-        if self.types.open(args) && c.open.len() < ROOM {
-            c.open.push(new());
-            let k = c.open.len() as u32;
-            return self.queue((f, k));
+        if self.types.open(args) {
+            if c.open.iter().any(|o| o.params == args) {
+                return; // asked for before
+            }
+            if c.open.len() < ROOM {
+                c.open.push(new());
+                let k = c.open.len() as u32;
+                return self.queue((f, k));
+            }
         }
         match &mut c.general {
             None => c.general = Some(new()),
@@ -84,7 +80,7 @@ impl Solver<'_> {
                 let times = self.grew.entry((f, 0)).or_default();
                 let mut more = false;
                 for (p, a) in c.params.iter_mut().zip(args) {
-                    let now = grown(&mut self.types, *p, *a, *times);
+                    let now = grown(&mut self.types, *p, *a, *times, PATIENCE);
                     more |= now != *p;
                     *p = now;
                 }
@@ -100,29 +96,24 @@ impl Solver<'_> {
             self.queued.remove(&this);
             let f = this.0 as usize;
             let shape = self.shapes[f].take().unwrap_or_else(|| Shape::new(&self.ssa.functions[f]));
+            let local = std::mem::take(&mut self.claims(this).local);
             let mut c = self.claims(this).clone();
-            let p = Program { ssa: self.ssa, bifs: self.bifs, claims: &self.claims, rows: &self.rows, room: ROOM };
-            let out = flow::visit(&p, &mut self.types, &mut lits, f, &shape, &c);
+            let p = Program {
+                ssa: self.ssa,
+                bifs: self.bifs,
+                facts: self.facts,
+                claims: &self.claims,
+                rows: &self.rows,
+                room: ROOM,
+            };
+            let (out, local) = fine::learn(&p, &mut self.types, &mut lits, f, &shape, &c, local);
+            c.local = local;
             self.shapes[f] = Some(shape);
             let times = self.grew.get(&this).copied().unwrap_or(0);
             for g in &out.used {
                 let cs = &mut self.callers[*g as usize];
                 if !cs.contains(&this) {
                     cs.push(this);
-                }
-            }
-            let mut again = false;
-            for (v, ty) in &out.loops {
-                match c.loops.binary_search_by_key(v, |x| x.0) {
-                    Ok(i) => {
-                        let now = grown(&mut self.types, c.loops[i].1, *ty, times);
-                        again |= now != c.loops[i].1;
-                        c.loops[i].1 = now;
-                    }
-                    Err(i) => {
-                        c.loops.insert(i, (*v, *ty));
-                        again = true;
-                    }
                 }
             }
             let mut grew = false;
@@ -135,23 +126,19 @@ impl Solver<'_> {
                 grew |= same != was.same;
                 was.same = same;
                 for (p, new) in was.params.iter_mut().zip(a.params).chain([(&mut was.ret, a.ret)]) {
-                    let now = grown(&mut self.types, *p, new, times);
+                    let now = grown(&mut self.types, *p, new, times, PATIENCE);
                     grew |= now != *p;
                     *p = now;
                 }
             }
             *self.claims(this) = c;
-            if grew || again {
-                self.grew.insert(this, times + 1);
-            }
             if grew {
+                self.grew.insert(this, times + 1);
                 for k in 0..self.callers[f].len() {
                     self.queue(self.callers[f][k]);
                 }
             }
-            if again {
-                self.queue(this);
-            } else if !out.wanted.is_empty() {
+            if !out.wanted.is_empty() {
                 self.queue(this);
                 for (g, args) in out.wanted.iter().rev() {
                     self.call(*g, args);
@@ -175,15 +162,17 @@ impl Solver<'_> {
             }
         }
         self.run();
-        self.rows = safety::proved_rows(self.ssa, self.bifs, &self.claims, &mut self.types);
+        self.rows = safe::proved_rows(self.ssa, self.bifs, &self.claims, &mut self.types);
     }
 }
 
-pub fn solve(ssa: &SsaProgram, bifs: &Bifs, root: &[bool]) -> Safety {
+/// `facts` is what `facts::check` found of `ssa`.
+pub fn solve(ssa: &SsaProgram, bifs: &Bifs, facts: &Facts, root: &[bool]) -> Safety {
     let n = ssa.functions.len();
     let mut s = Solver {
         ssa,
         bifs,
+        facts,
         types: Types::new(),
         rows: vec![u32::MAX; n],
         claims: vec![Calls::default(); n],
@@ -204,11 +193,13 @@ pub fn solve(ssa: &SsaProgram, bifs: &Bifs, root: &[bool]) -> Safety {
 /// Functions checked at a time by one thread.
 const STEP: usize = 256;
 
-/// Refuse a program that is not proved memory safe, on `threads` threads.
-pub fn prove(ssa: &SsaProgram, threads: usize) -> Result<(), CompileError> {
+/// Refuse a program that is not proved memory safe, on `threads` threads. `opt::wf` accepts it, and
+/// `facts` is what `facts::check` found of it.
+pub fn prove(ssa: &SsaProgram, facts: &Facts, threads: usize) -> Result<(), CompileError> {
     let bifs = Bifs::new(ssa);
-    let root = safety::roots(ssa);
-    let found = solve(ssa, &bifs, &root);
+    let root = safe::roots(ssa);
+    let found = solve(ssa, &bifs, facts, &root);
+    let proof = Proof::new(ssa, &bifs, facts, &root, &found);
     let n = ssa.functions.len();
     let next = AtomicUsize::new(0);
     // The first function that is refused, whichever thread comes to it.
@@ -220,7 +211,7 @@ pub fn prove(ssa: &SsaProgram, threads: usize) -> Result<(), CompileError> {
             if from >= n {
                 return;
             }
-            if let Err(r) = safety::check(ssa, &bifs, &root, &found.claims, &mut types, from, (from + STEP).min(n)) {
+            if let Err(r) = proof.check(&mut types, from, (from + STEP).min(n)) {
                 let mut bad = bad.lock().unwrap();
                 if bad.as_ref().is_none_or(|b| r.function < b.0) {
                     *bad = Some((r.function, format!("{}: it is `{}`", r.message, text(&types, r.ty, &ssa.atom_table))));
@@ -272,7 +263,8 @@ pub fn text(t: &Types, ty: Ty, atoms: &[String]) -> String {
     }
     for x in &n.tuples {
         let e: Vec<_> = x.elems.iter().map(|e| text(t, *e, atoms)).collect();
-        s.push(format!("{{{}}}{}{}", e.join(", "), if x.exact { "/" } else { "/>=" }, x.size));
+        let again = if x.again { " or itself" } else { "" };
+        s.push(format!("{{{}{again}}}{}{}", e.join(", "), if x.exact { "/" } else { "/>=" }, x.size));
     }
     if s.is_empty() { "none".into() } else { s.join(" | ") }
 }
