@@ -1114,6 +1114,17 @@ unsafe extern "C" fn return_or_suspend() {
     );
 }
 
+/// Has a function begin with a cache line, where it has a section of its own. In a Mach-O object it has none, and what fills
+/// the line would come after its first address: up to 15 instructions of each call that do nothing.
+#[cfg(target_vendor = "apple")]
+macro_rules! aligned_entry {
+    () => { "" };
+}
+#[cfg(not(target_vendor = "apple"))]
+macro_rules! aligned_entry {
+    () => { ".p2align 6" };
+}
+
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 macro_rules! mfa_generation_address {
     () => { "adrp x9, {generation}@PAGE\nadd x9, x9, {generation}@PAGEOFF" };
@@ -1191,7 +1202,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 // key must be immediate
                 "mov eax, edx",
                 "and eax, {primary_mask}",
@@ -1285,7 +1296,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 // key must be immediate
                 "and x0, x2, #{primary_mask}",
                 "cmp x0, #{primary_immed}",
@@ -1402,7 +1413,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "mov eax, esi",
                 "and eax, {primary_mask}",
                 "cmp eax, {primary_boxed}",
@@ -1474,7 +1485,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "and x0, x1, #{primary_mask}",
                 "cmp x0, #{primary_boxed}",
                 "b.ne 8f",
@@ -1558,7 +1569,7 @@ macro_rules! compiled_thunks {
             // after it enqueues a priority signal.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp qword ptr [r15 + {hint}], 0",
                 "jne 2f",
                 "cmp qword ptr [r15 + {prio_len}], 0",
@@ -1625,7 +1636,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "add x9, x28, #{hint}",
                 "ldar x9, [x9]",
                 "cbnz x9, 2f",
@@ -1707,7 +1718,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "mov r10, [r15 + {next}]",
                 "mov rcx, r10",
                 "shr rcx, 32",
@@ -1735,7 +1746,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "add x9, x28, #{mailbox}",
                 "ldr x11, [x9, #{next}]",
                 "lsr x10, x11, #32",
@@ -1784,7 +1795,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp rsi, rdx",
                 "je 4f",
                 "test rcx, rcx",
@@ -2316,7 +2327,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp x1, x2",
                 "b.eq 4f",
                 "cbz x3, 12f",
@@ -2827,7 +2838,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp rcx, {max_inline}",
                 "ja 9f",
                 "lea r10, [r13 + rcx * 8 + 16]",
@@ -2891,7 +2902,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp x3, #{max_inline}",
                 "b.hi 9f",
                 "add x10, x26, x3, lsl #3",
@@ -2973,7 +2984,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "mov eax, esi",
                 "shr eax, 20",
                 "cmp eax, 64",
@@ -3125,7 +3136,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "lsr w9, w1, #20",
                 "cmp w9, #64",
                 "b.hs 10f",
@@ -3303,7 +3314,7 @@ macro_rules! compiled_thunks {
             // Option<Box<NifCall>> uses a null pointer for None.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "cmp r13, [r15 + {limit}]",
                 "jae 4f",
                 "cmp qword ptr [r15 + {nif_call}], 0",
@@ -3385,7 +3396,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "ldr x9, [x28, #{limit}]",
                 "cmp x26, x9",
                 "b.hs 4f",
@@ -3486,7 +3497,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "mov rcx, rsi",
                 "shr rcx, 32",
                 "mov edx, esi",
@@ -3503,7 +3514,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "lsr x3, x1, #32",
                 "ubfx x2, x1, #16, #16",
                 "and x1, x1, #0xFFFF",
@@ -3716,7 +3727,7 @@ macro_rules! compiled_thunks {
         $($declaration)* unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "pop r11",
                 "mov [r15 + {spc}], r11",
                 "mov [r15 + {ssp}], rsp",
@@ -3741,7 +3752,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                ".p2align 6",
+                aligned_entry!(),
                 "str x30, [x28, #{spc}]",
                 "mov x9, sp",
                 "str x9, [x28, #{ssp}]",
