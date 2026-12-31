@@ -6143,10 +6143,16 @@ mod path_check {
         out
     }
 
-    /// Is `key` a `bif_first` key not in `out` yet? (Loop-free, apart from `has_key`.)
+    /// Is `key` a `bif_first` and admitted builtin (`f0_builtin`) key not in `out` yet? (Loop-free,
+    /// apart from `has_key`.) `segprod` emits `B_CALL_BIF` only for `admitted_builtin` targets; a
+    /// `TailCallBif` whose name is `bif_first` but not `f0_builtin` lowers to `B_TAIL_APPLY`.
     fn new_bif_key(abi: &Abi, out: &[(u32, u32, usize)], key: Option<(u32, u32, usize)>) -> bool {
         match key {
-            Some((m, n, a)) => bif_first(&abi.names, m, n, a) && !has_key(out, (m, n, a)),
+            Some((m, n, a)) => {
+                bif_first(&abi.names, m, n, a)
+                    && crate::mach_verify::linear::table::f0_builtin(&abi.names[m as usize], &abi.names[n as usize], a)
+                    && !has_key(out, (m, n, a))
+            }
             None => false,
         }
     }
@@ -11112,9 +11118,9 @@ mod path_check {
             return src_switch(ar, f, px, ps, *val, *kind, cases, *default, default_args, arm, work);
         }
         if let SsaTerm::TailCallBif { mod_atom, fun_atom, args } = t {
-            // A tail call to a BIF-first name: one BIF barrier `(B_CALL_BIF, [m, f], args)`,
-            // paired like a `CallBif` row, or (when not an admitted builtin) a static tail apply
-            // barrier `(B_TAIL_APPLY, [m, f], args)`, then a return of its result.
+            // A tail call to an admitted builtin (`f0_builtin`): one BIF barrier
+            // `(B_CALL_BIF, [m, f], args)`, paired like a `CallBif` row, or otherwise a static
+            // tail apply barrier `(B_TAIL_APPLY, [m, f], args)`, then a return of its result.
             if arm != 0 {
                 return SrcOut::Bad(CC_FORMAT);
             }
@@ -13256,11 +13262,12 @@ mod path_check {
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c_bad, &one), CC_DECIDE);
         }
 
-        /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
-        /// does not (a call into another module).
+        /// The atom table of the BIF tests: `erlang:length/1` resolves BIF first and is
+        /// `f0_builtin`, `lists:reverse/1` does not resolve BIF first (a call into another module),
+        /// and `erts_internal:garbage_collect/1` resolves BIF first but is not `f0_builtin`.
         fn bif_abi() -> Abi {
             let mut names = Vec::new();
-            for n in ["erlang", "abs", "lists", "reverse", "apply"] {
+            for n in ["erlang", "length", "lists", "reverse", "apply", "erts_internal", "garbage_collect"] {
                 names.push(String::from(n));
             }
             Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() }
@@ -13463,6 +13470,18 @@ mod path_check {
                 *op = B_TAIL_APPLY;
             }
             assert_eq!(check_mach(&mut ar4b, &g, &any_facts(&g), &[seg4b], &bif_cert(), &bif_abi()), VALID);
+            // A `bif_first` name that is not `f0_builtin` (`erts_internal:garbage_collect/1`) also
+            // pairs `(B_TAIL_APPLY, [m, f], args)`, not `B_CALL_BIF`.
+            let h = bif_fn(5, 6, true);
+            let mut ar4c = Arena::new();
+            let seg4c = bif_seg(&mut ar4c, 5, 6, 0);
+            assert_eq!(check_mach(&mut ar4c, &h, &any_facts(&h), &[seg4c], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar4d = Arena::new();
+            let mut seg4d = bif_seg(&mut ar4d, 5, 6, 0);
+            if let StepKind::Barrier { op, .. } = &mut seg4d.steps[0].kind {
+                *op = B_TAIL_APPLY;
+            }
+            assert_eq!(check_mach(&mut ar4d, &h, &any_facts(&h), &[seg4d], &bif_cert(), &bif_abi()), VALID);
             let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);

@@ -965,88 +965,90 @@ private theorem one_op_packed_export_not_admitted {p p' : mach_verify.segprod.Pr
   · -- `TailMfa`: its only `Ok` is `Done`, never a `Step`.
     exfalso
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · have e := Result.ok_injective h; simp at e
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     swap
     · have e := Result.ok_injective h; simp at e
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨cf, hcf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
     swap
-    · try dsimp only at h
-      obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
-      have e := Result.ok_injective h; simp at e
-    try dsimp only at h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨cf1, hcf1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rcases BeamcProofs.RouteB.E2.branch_cases hcf1 with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+    split at h
     swap
-    · try dsimp only at h
-      obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
-      have e := Result.ok_injective h; simp at e
-    try dsimp only at h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases mo <;> try dsimp only at h
-    case FrameExit frame =>
-      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨_, hcf2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rcases BeamcProofs.RouteB.E2.branch_cases hcf2 with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
-      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨_, hcf4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        rcases BeamcProofs.RouteB.E2.branch_cases hcf4 with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
-        · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          have e := Result.ok_injective h; simp at e
-        · obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
-          have e := Result.ok_injective h; simp at e
-      · obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
-        have e := Result.ok_injective h; simp at e
+    · have e := Result.ok_injective h; simp at e
     all_goals
-      obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       try dsimp only at h
-      obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨_, hcf3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      rcases BeamcProofs.RouteB.E2.branch_cases hcf3 with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
-      · try dsimp only at h
-        obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        try dsimp only at h
-        have e := Result.ok_injective h; simp at e
+      obtain ⟨cf, hcf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+      swap
       · try dsimp only at h
         obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
         have e := Result.ok_injective h; simp at e
+      try dsimp only at h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨cf1, hcf1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      rcases BeamcProofs.RouteB.E2.branch_cases hcf1 with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+      swap
+      · try dsimp only at h
+        obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
+        have e := Result.ok_injective h; simp at e
+      try dsimp only at h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨mo, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases mo <;> try dsimp only at h
+      all_goals
+        first
+        | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           try dsimp only at h
+           obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           try dsimp only at h
+           obtain ⟨_, hcf2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           rcases BeamcProofs.RouteB.E2.branch_cases hcf2 with ⟨_, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+           · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨_, hcf4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             rcases BeamcProofs.RouteB.E2.branch_cases hcf4 with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+             · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+               have e := Result.ok_injective h; simp at e
+             · obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+               obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
+               have e := Result.ok_injective h; simp at e
+           · obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
+             have e := Result.ok_injective h; simp at e)
+        | (obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           try dsimp only at h
+           obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           try dsimp only at h
+           obtain ⟨_, hcf3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+           rcases BeamcProofs.RouteB.E2.branch_cases hcf3 with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+           · try dsimp only at h
+             obtain ⟨⟨_, _⟩, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             try dsimp only at h
+             have e := Result.ok_injective h; simp at e
+           · try dsimp only at h
+             obtain ⟨_, hr1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr1
+             have e := Result.ok_injective h; simp at e)
   obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   swap

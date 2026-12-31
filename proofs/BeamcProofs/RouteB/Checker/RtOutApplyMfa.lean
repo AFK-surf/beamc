@@ -1673,8 +1673,8 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, (∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
+        RetSite P fr.func fr.retOp) ∨ LocalCheck P fr.func (fr.retOp - 1))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -1758,7 +1758,10 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     have h := BeamcProofs.RouteB.Checker.GuardPreRun.arg1_run (σ := R.T.st) (ev := R.T.ev) (n := j) (g := g)
       (fun q hq => R.T.step q (hinj.le (by omega))) init
       (by rw [hsj]; exact stack.1.1) (by rw [hsj]; exact fk) (S.facts g hg).code (c := cl)
-      (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call) (fun cal h => cs.run.noPoll _ _ _ h) h1 h2
+      (congrArg (fun s => s.m.pc) hsj) hcop (F.args _ _ cl A.call)
+      (cs.run.noPoll_at_of (op := cl.op)
+        (by rw [hsj, fk]; simp [MachEv.Prog.opAt, (S.facts g hg).code, movePc, MState.goto, cl.atOp])
+        (by rw [hcop]; simp)) h1 h2
     rw [hsj] at h; exact h
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
@@ -2128,7 +2131,8 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
               exact effect_of_call pk called ⟨us', outcome', by simpa using (List.Forall₂.length_eq repr').symm,
                 Or.inl (by simpa [show us'.length = nr.val by simpa using (List.Forall₂.length_eq repr').symm] using adm), repr', hstep'⟩ adm hmod same, tailW_xret S.shared hg hgone exit (hr.trans ans.1)⟩
           exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev)
-            R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_tailBif hb pcs held gone), hreg⟩) tgt) ent
+            R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h)
+            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_tailBif hb pcs held gone), hreg⟩) tgt) ent
       · rw [if_neg fun h => h.elim adm notArg] at hh
         cases he : exportOf m.val fn.val nr.val with
         | none =>
@@ -2160,7 +2164,8 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
               exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂,
               tailW_entered S.shared hg hstep enter⟩
           exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev)
-            R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h) run stop hQ (fun R' st2 res _ hreg =>
+            R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h)
+            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop hQ (fun R' st2 res _ hreg =>
               .inl ⟨.inl (callBack_left hb pcs safe (.inr ⟨_, _, _, _, hstep⟩)), hreg⟩) tgt) ent
 
 end Call

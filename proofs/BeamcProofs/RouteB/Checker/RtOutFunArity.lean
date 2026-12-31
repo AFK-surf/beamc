@@ -1052,13 +1052,18 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
     exfalso
     have hsb_u : (P.X g).f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
     rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
-    · obtain ⟨_, _, _, _, _, _, hpb, -⟩ := BeamcProofs.CertCheck.BifVals.term_bif_syms hst hsb_u hterm
+    · obtain ⟨_, _, _, _, _, _, -, hpb, -, hkind⟩ := BeamcProofs.CertCheck.BifVals.term_bif_syms hst hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      have h' : op = certcheck_mach.path_check.B_CALL_BIF := hbop
-      rw [h'] at hopE
-      unfold certcheck_mach.path_check.B_CALL_BIF at hopE
-      exact absurd hopE (by decide)
+      rcases hkind with hopk | hopk
+      · have h' : op = certcheck_mach.path_check.B_CALL_BIF := hbop.trans hopk
+        rw [h'] at hopE
+        unfold certcheck_mach.path_check.B_CALL_BIF at hopE
+        exact absurd hopE (by decide)
+      · have h' : op = certcheck_mach.path_check.B_TAIL_APPLY := hbop.trans hopk
+        rw [h'] at hopE
+        unfold certcheck_mach.path_check.B_TAIL_APPLY at hopE
+        exact absurd hopE (by decide)
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
@@ -1572,11 +1577,14 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
     exfalso
     have hsb_u : (P.X g).f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
     rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
-    · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb_u hterm
+    · obtain ⟨_, _, _, _, _, hpb, -, -, hkind⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      have hne := hbop.symm.trans hopE
-      simp [certcheck_mach.path_check.B_CALL_BIF] at hne
+      rcases hkind with ⟨hopk, -⟩ | ⟨hopk, -⟩
+      · have hne := (hbop.trans hopk).symm.trans hopE
+        simp [certcheck_mach.path_check.B_CALL_BIF] at hne
+      · have hne := (hbop.trans hopk).symm.trans hopE
+        simp [certcheck_mach.path_check.B_TAIL_APPLY] at hne
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
@@ -2040,11 +2048,14 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             rw [show z''.2.1.bars = psS0.bars from congrArg (·.1) logZ'', curZ'', hn'']; exact hbar''
           have hsb_u : (P.X g).f.blocks.val[bu''.val]? = some sb'' := by rw [h2''.hbu]; exact h2''.hsb
           rcases id hleft'' with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
-          · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst'' hsb_u hterm
+          · obtain ⟨_, _, _, _, _, hpb, -, -, hkind⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst'' hsb_u hterm
             obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
             rw [hbz''] at hb1; cases hb1
-            have hne := hbop.symm.trans hopE''
-            simp [certcheck_mach.path_check.B_CALL_BIF] at hne
+            rcases hkind with ⟨hopk, -⟩ | ⟨hopk, -⟩
+            · have hne := (hbop.trans hopk).symm.trans hopE''
+              simp [certcheck_mach.path_check.B_CALL_BIF] at hne
+            · have hne := (hbop.trans hopk).symm.trans hopE''
+              simp [certcheck_mach.path_check.B_TAIL_APPLY] at hne
           · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
               BeamcProofs.SsaSym.Ext.src_term_apply hst'' (fun _ h => by cases h) hsb_u hterm
             obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
