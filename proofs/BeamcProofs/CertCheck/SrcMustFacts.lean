@@ -1944,11 +1944,14 @@ theorem barrier_conts_mem {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.P
           if b1 then ok (f1, out1) else do
             let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock) f1.blocks b
             let si ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr) sb.instrs k
-            let o1 ← certcheck_mach.path_check.barrier_key si
-            let b2 := core.option.Option.is_some o1
+            let b2 ← certcheck_mach.path_check.barrier_no_exc si
             let v ← if b2 then do
-              let i2 ← k + 1#usize
-              alloc.vec.Vec.push out1 (ts, b, i2)
+              let o1 ← certcheck_mach.path_check.barrier_key si
+              let b3 := core.option.Option.is_some o1
+              if b3 then do
+                let i2 ← k + 1#usize
+                alloc.vec.Vec.push out1 (ts, b, i2)
+              else ok out1
             else ok out1
             ok (f1, v)
       let i2 ← i1 + 1#usize
