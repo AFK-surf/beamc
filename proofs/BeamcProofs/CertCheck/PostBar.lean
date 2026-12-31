@@ -1831,15 +1831,22 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           rw [htm] at hte
           simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
           obtain ⟨b0, hb0, -⟩ := hte.2
-          have hlen := congrArg List.length hb0
-          have := (List.getElem?_eq_some_iff.mp he1).1
+          have hlen : edges.val.length = 1 := by simpa using congrArg List.length hb0
+          have hlt1 := (List.getElem?_eq_some_iff.mp he1).1
+          simp only [BeamcProofs.Ssa.deref_val] at hlt1
           omega
         · rw [htm] at hte
-          simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at hte
           have he0_eq : e0.1.val = t1.val := by
-            obtain ⟨b0, hb0, -⟩ := hte.2
-            rw [he0] at hb0
-            exact congrArg (·.1.val) (Option.some.inj hb0)
+            have he0' : edges.val[0]? = some e0 := by simpa [BeamcProofs.Ssa.deref_val] using he0
+            have hlist : (edges.val.map (fun e => (e.1, e.2.val.map (·.val))))[0]? =
+                ([(t1, BeamcProofs.SsaSym.take (ops.val.map (·.val)) 1 a1.val.length),
+                  (t2, BeamcProofs.SsaSym.take (ops.val.map (·.val)) (1 + a1.val.length) a2.val.length)])[0]? := by
+              rw [← by
+                simp only [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym,
+                  BeamcProofs.Ssa.deref_val] at hte
+                exact hte.2]
+            simp only [List.getElem?_map, he0', Option.map_some, List.getElem?_cons_zero] at hlist
+            exact congrArg (·.1.val) (Option.some.inj hlist)
           have hsb' : f.blocks.val[t1.val]? = some sb := by rwa [← he0_eq, ← ht0]
           exact hv c0 t1 a1 t2 a2 sb htm hsb'
       have hovJ' : arJ.overflow = false := hovJ
@@ -1855,7 +1862,8 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         obtain ⟨si, hsi, d, hd, hdv⟩ := hsaved x hx
         rw [← hdv]; exact hno si hsi d hd
       obtain ⟨he0', hr0'⟩ := hkeep0 v hno
-      refine ⟨by rw [henv1 v hnot_saved, he0'], by rw [hread1, hr0']⟩
+      exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using (henv1 v hnot_saved).trans he0',
+             by rw [hread1]; simpa using hr0'⟩
   · unfold certcheck_mach.path_check.src_term at h
     peel_bind h as sb with hsb
     obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
