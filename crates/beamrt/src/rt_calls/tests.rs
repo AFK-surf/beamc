@@ -2844,13 +2844,16 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         // One that arrives while the process waits ends the wait.
         clear_signals(p);
         let me = p.pid();
+        // (The runtime makes an atom at the end of the first process.)
+        scheduler::spawn_rust(|_| (), SpawnOpts::default(), None);
+        yield_slice(p);
         scheduler::spawn_rust(move |_| scheduler::send(None, me, Eterm::small(4), false).ok().unwrap(), SpawnOpts::default(), None);
         let (answer, seen) = look(p, wait, [Eterm::small(600_000).0, 0, 0]);
         assert_eq!(answer, 0);
         assert_eq!(seen.events, [Event::SwitchedOut(crate::process::Y_WAIT)]);
         assert_eq!(seen.after.0["mailbox"], "[\"4\"]");
         // The sender is no more, and the timer runs until the message is taken.
-        assert_eq!(seen.changed, ["mailbox", "processes", "recv_timer", "timer_wheel", "wait_generation"]);
+        assert_eq!(seen.changed, ["mailbox", "processes", "recv_timer", "spawned", "timer_wheel", "wait_generation"]);
     });
 }
 
@@ -2888,7 +2891,7 @@ fn a_wait_polls_again_as_it_was_asked() {
             looked_at(p);
             let (answer, seen) = wait(p, timeout);
             assert_eq!((answer, seen.events), (0, vec![out()]));
-            assert_eq!(seen.changed, ["mailbox", "processes"]);
+            assert_eq!(seen.changed, ["mailbox", "processes", "spawned"]);
             assert!(p.mbox.scan_position().starts_with("(0, 2) 0 "));
             assert_eq!(p.mbox.peek(), Some(Eterm::small(4)));
         }

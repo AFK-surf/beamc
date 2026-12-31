@@ -2467,7 +2467,8 @@ impl Scheduler {
         }
     }
 
-    fn prepare_slice(&self, pr: ProcRef) -> Option<ProcRef> {
+    /// `exit_work` is what of an exit may be done at once.
+    fn prepare_slice(&self, pr: ProcRef, exit_work: usize) -> Option<ProcRef> {
         let cell: &ProcCell = &pr;
         cell.sh.state.store(ST_RUNNING, Ordering::SeqCst);
         cell.sh.home.store(self.id, Ordering::Relaxed);
@@ -2488,12 +2489,12 @@ impl Scheduler {
         }
         if p.pending_exit.is_some() && !p.ends_by_itself() {
             let r = p.pending_exit.take().expect("pending exit");
-            finalize(pr, r);
+            finalize(pr, r, exit_work);
             return None;
         }
         if run_system_tasks(p) && !p.ends_by_itself() {
             if let Some(reason) = p.pending_exit.take() {
-                finalize(pr, reason);
+                finalize(pr, reason, exit_work);
                 return None;
             }
             if p.gc.is_some() {
@@ -2546,7 +2547,9 @@ impl Scheduler {
             let used = finalize_slice(pr, work as usize) as u64;
             return used.max(1) * EXIT_REDS_PER_WORK;
         }
-        let Some(pr) = self.prepare_slice(pr) else {
+        // A scope's runner looks at how its first process ended before that goes on with its exit.
+        const EXIT_WORK: usize = 0;
+        let Some(pr) = self.prepare_slice(pr, EXIT_WORK) else {
             return 1;
         };
         #[cfg(target_arch = "wasm32")]
@@ -2584,7 +2587,7 @@ impl Scheduler {
         // theirs would have the process while the runner ends the scope.
         #[cfg(not(target_arch = "wasm32"))]
         assert!(p.yield_reason != Y_DIRTY, "a process of an island for the dirty pools");
-        after_switch_out(pr, false, budget);
+        after_switch_out(pr, false, budget, EXIT_WORK);
         used
     }
 
@@ -2600,7 +2603,7 @@ impl Scheduler {
             }
             return;
         }
-        let Some(pr) = self.prepare_slice(pr) else {
+        let Some(pr) = self.prepare_slice(pr, EXIT_WORK_AT_ONCE) else {
             return;
         };
         let cell: &ProcCell = &pr;
@@ -2641,7 +2644,7 @@ impl Scheduler {
             }
             break;
         }
-        after_switch_out(pr, false, budget);
+        after_switch_out(pr, false, budget, EXIT_WORK_AT_ONCE);
     }
 
     /// Returns `true` when a process that just yielded on reduction exhaustion (`Y_YIELD`) is
@@ -2851,7 +2854,7 @@ fn run_waiting_tasks(p: &mut Process) -> bool {
 }
 
 /// Handles a process that just switched out (normal or dirty scheduler).
-fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
+fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64, exit_work: usize) {
     let p = unsafe { pr.proc_mut() };
     #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
@@ -2860,7 +2863,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     match p.yield_reason {
         Y_EXIT => {
             let (reason, long) = exit_reason_at_exit(p);
-            finalize_with(pr, reason, long);
+            let ending = begin_exit(&pr, reason, long);
+            finalize_with(pr, ending, exit_work);
         }
         Y_WAIT => {
             if p.hibernating {
@@ -3295,7 +3299,7 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 // The dirty worker inherits the remainder of the departing slice.
                 let budget = p.ctx.reds_left;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-                after_switch_out(pr, true, budget);
+                after_switch_out(pr, true, budget, 0);
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
@@ -5517,13 +5521,29 @@ fn exit_reason_at_exit(p: &mut Process) -> (OwnedTerm, Option<Box<LongReason>>) 
     (reason, None)
 }
 
-fn finalize(pr: ProcRef, reason: OwnedTerm) {
+fn finalize(pr: ProcRef, reason: OwnedTerm, work: usize) {
     let long = LongReason::of(&reason);
-    finalize_with(pr, reason, long);
+    let ending = begin_exit(&pr, reason, long);
+    finalize_with(pr, ending, work);
+}
+
+/// What of an exit a scheduler does in the turn that ended the process: all of it for a process with
+/// little. (On a dirty thread none is.)
+const EXIT_WORK_AT_ONCE: usize = 32;
+
+/// Does so much of the exit, and leaves the rest to turns of its own.
+fn finalize_with(pr: ProcRef, mut ending: ExitState, mut work: usize) {
+    if work == 0 || !ending.run(&pr, &mut work) {
+        let p = unsafe { pr.proc_mut() };
+        p.exit_state = Some(Box::new(ending));
+        // Keep the registry entry pinned for literal-slab reclamation until the
+        // last notification, while live process lookups already exclude it.
+        enqueue(pr);
+    }
 }
 
 /// `long` if the reason is, or is still in the heap of the process.
-fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason>>) {
+fn begin_exit(pr: &ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason>>) -> ExitState {
     let p = unsafe { pr.proc_mut() };
     #[cfg(all(test, not(target_arch = "wasm32")))]
     crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Ended);
@@ -5562,7 +5582,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
     let trapped = p.trap.is_some();
     let unfinished = trapped.then(|| Unfinished::of(p));
     let (table, insertion, update) = if trapped { unfinished_tables(p) } else { (None, None, None) };
-    p.exit_state = Some(Box::new(ExitState {
+    ExitState {
         reason,
         long,
         table,
@@ -5581,10 +5601,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
         signals: None,
         cleanup: false,
         rest: None,
-    }));
-    // Keep the registry entry pinned for literal-slab reclamation until the
-    // last notification, while live process lookups already exclude it.
-    enqueue(pr);
+    }
 }
 
 fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
@@ -5594,18 +5611,7 @@ fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
         .exit_state
         .take()
         .expect("exiting process has a continuation");
-    let mut done = false;
-    if state.rest.is_none() && state.step(&pr.sh, p, &mut budget) {
-        let reason = core::mem::replace(&mut state.reason, OwnedTerm::immediate(Eterm::NORMAL));
-        state.rest = finish_exit(&pr, reason).map(heap::FragmentCleanup::new);
-        done = state.rest.is_none();
-        // What is small goes with the process, whatever is left of the turn.
-        budget = budget.max(REST_WORK);
-    }
-    if let Some(rest) = &mut state.rest {
-        done = rest.run(&mut budget, EXIT_BYTES_PER_WORK);
-    }
-    if !done {
+    if !state.run(&pr, &mut budget) {
         p.exit_state = Some(state);
         enqueue(pr);
     }
@@ -5669,6 +5675,20 @@ fn unfinished_tables(
 }
 
 impl ExitState {
+    /// Goes on with the exit; whether it is over.
+    fn run(&mut self, pr: &ProcRef, budget: &mut usize) -> bool {
+        if self.rest.is_none() {
+            if !self.step(&pr.sh, unsafe { pr.proc_mut() }, budget) {
+                return false;
+            }
+            let reason = core::mem::replace(&mut self.reason, OwnedTerm::immediate(Eterm::NORMAL));
+            self.rest = finish_exit(pr, reason).map(heap::FragmentCleanup::new);
+            // What is small goes with the process, whatever is left of the turn.
+            *budget = (*budget).max(REST_WORK);
+        }
+        self.rest.as_mut().is_none_or(|rest| rest.run(budget, EXIT_BYTES_PER_WORK))
+    }
+
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
         if let Some(unfinished) = &mut self.unfinished {
             if !unfinished.give_back(budget) {
@@ -6485,7 +6505,7 @@ mod tests {
             assert_eq!(recv_wait_body(p, timeout), waited);
             assert!(p.recv_timer.is_none());
             assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
-            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         }
     }
 
@@ -6563,7 +6583,7 @@ mod tests {
             assert!(!gc::idle_heap_gc_candidate(p));
             scheduler.collect_waiting_heap(pr.clone(), 1000);
             assert_eq!(unsafe { pr.proc_mut() }.heap.gc_count, 1);
-            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         }
     }
 
@@ -6593,17 +6613,17 @@ mod tests {
 
             // Inside a suspended call the task stays: nothing may be collected there.
             p.trap = Some(crate::process::Trap { bif: 0, state: Box::new(Eterm::NIL), within: None });
-            after_switch_out(pr.clone(), false, 0);
+            after_switch_out(pr.clone(), false, 0, 0);
             assert_eq!((p.system_tasks.len(), answered()), (1, 0));
             p.trap = None;
 
             p.yield_reason = reason;
-            after_switch_out(pr.clone(), false, 0);
+            after_switch_out(pr.clone(), false, 0, 0);
             assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
             assert_eq!((p.system_tasks.len(), answered()), (0, 1), "yield reason {reason}");
-            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         }
-        finalize(asker, OwnedTerm::immediate(Eterm::NORMAL));
+        finalize(asker, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
     }
 
     /// Two processes that each wait in `garbage_collect(Other)`: each does the other's task while it waits.
@@ -6636,12 +6656,12 @@ mod tests {
             p.started = true;
             p.ctx.x_regs[0] = Eterm::NIL.0;
             p.yield_reason = Y_HIBERNATE;
-            after_switch_out(pr.clone(), false, 0);
+            after_switch_out(pr.clone(), false, 0, 0);
             assert!(p.system_tasks.is_empty() && p.heap.gc_count > 0);
         }
         for pr in pair {
             assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING, "it is in no run queue");
-            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         }
     }
 
@@ -6691,7 +6711,7 @@ mod tests {
             }
             assert_eq!(recv_wait_body(p, -1), BLOCK);
             assert!(p.pending_work & WORK_LITERAL_SWEEP != 0 && pr.sh.inbound.is_empty());
-            after_switch_out(pr.clone(), false, 0);
+            after_switch_out(pr.clone(), false, 0, 0);
 
             assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
             let p = unsafe { pr.proc_mut() };
@@ -6700,7 +6720,7 @@ mod tests {
             let kept = Eterm(unsafe { sp.read() });
             assert!(kept != borrowed && kept.tuple_elems() == [Eterm::small(7), Eterm::small(8)]);
             pterm::erase_term(None, key);
-            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         }
     }
 

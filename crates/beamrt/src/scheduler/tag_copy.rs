@@ -228,7 +228,7 @@ mod tests {
                 if stopped {
                     p.scope.island().stop();
                 }
-                finalize(watcher.clone(), OwnedTerm::immediate(Eterm::KILLED));
+                finalize(watcher.clone(), OwnedTerm::immediate(Eterm::KILLED), 0);
                 let mut state = p.exit_state.take().unwrap();
                 for steps in 0.. {
                     if state.unfinished.is_none() && state.monitor == p.monitors.len() && p.copy_cleanup.is_empty() {

@@ -311,7 +311,7 @@ mod tests {
             watch(pid, &ending, link);
         }
         let watchers = watchers.map(cell);
-        finalize(ending.clone(), long_reason());
+        finalize(ending.clone(), long_reason(), 0);
         let mut before = 0;
         step_until(&ending, |state| {
             let copying = state.long.as_ref().is_some_and(|long| long.progress.is_copying());
@@ -395,7 +395,8 @@ mod tests {
             p.ctx.exc_reason = term.0;
             let (reason, copied) = crate::exports::uncaught_exit_reason(p, SHORT_COPY);
             assert!(!copied && reason.term.tuple_elems()[0] == term);
-            finalize_with(ending.clone(), reason, Some(LongReason::uncaught(true)));
+            let state = begin_exit(&ending, reason, Some(LongReason::uncaught(true)));
+            finalize_with(ending.clone(), state, 0);
             let mut messages = (0..3).map(|_| h.receive_any(None).unwrap()).map(|m| m.tuple_elems().to_vec());
             let of = |t: Eterm| is_long_reason(t.tuple_elems()[0]) && t.tuple_elems()[1].is_nil();
             let report = messages.next().unwrap();
@@ -440,7 +441,7 @@ mod tests {
             }
             assert_eq!(cell(to).sh.inbound.pending(), 1);
             assert!(resume_exit(p, reason).is_none());
-            finalize(sender, OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(sender, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
         });
     }
 
@@ -453,7 +454,7 @@ mod tests {
                 let (reason, before) = half_sent(h, &sender, to);
                 let p = unsafe { sender.proc_mut() };
                 if sender_ends {
-                    finalize(sender.clone(), OwnedTerm::immediate(Eterm::KILLED));
+                    finalize(sender.clone(), OwnedTerm::immediate(Eterm::KILLED), 0);
                     step_until(&sender, |state| state.unfinished.is_none());
                     // Its continuation and the state of its exit are no part of what is compared.
                     assert!(held(h.process()) < before + 4096);
@@ -465,7 +466,7 @@ mod tests {
                     }
                     assert_eq!(held(h.process()), before);
                     target.sh.alive.store(true, Ordering::SeqCst);
-                    finalize(sender, OwnedTerm::immediate(Eterm::NORMAL));
+                    finalize(sender, OwnedTerm::immediate(Eterm::NORMAL), EXIT_WORK_AT_ONCE);
                 }
                 assert_eq!(cell(to).sh.inbound.pending(), 0);
             });
