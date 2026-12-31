@@ -85,9 +85,60 @@ counter = [0]
 symcache = {}
 LIMIT = int(os.environ.get("PROBE_LIMIT", "200000"))
 
+_U64_LIMIT = 1 << 64
+_OOB_SEEN = set()
+_OOB_CTX = [None]
+_DIRECT_BIFS = None
+
+def _load_direct_bifs():
+    global _DIRECT_BIFS
+    if _DIRECT_BIFS is None:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/direct_bif.rs")
+        try:
+            src = open(p).read()
+        except OSError:
+            _DIRECT_BIFS = {}
+        else:
+            _DIRECT_BIFS = {int(m.group(1)): ("%s:%s" % (m.group(2), m.group(3)), int(m.group(4)))
+                            for m in re.finditer(r'(\d+) => "([^"]+)", "([^"]+)", (\d+);', src)}
+    return _DIRECT_BIFS
+
+def _bif_diag(callee, key, slot):
+    if callee == "thunk.bifDirect" and key is not None:
+        bif_id = key >> 20
+        info = _load_direct_bifs().get(bif_id)
+        bif_desc = ("key=%#x bif_id=%d bif=%s/%d" % (key, bif_id, info[0], info[1])
+                    if info is not None else "key=%#x bif_id=%d bif=?" % (key, bif_id))
+    elif key is not None:
+        bif_desc = "key=%#x" % key
+    else:
+        bif_desc = "bif=-"
+    return (callee, bif_desc, slot)
+
+def _report_oob(addr, n):
+    ctx = _OOB_CTX[0]
+    if ctx is None:
+        return
+    callee, bif_desc, slot, w, nested = ctx
+    dedup = (callee, bif_desc, slot, nested, w, addr, n)
+    if dedup in _OOB_SEEN:
+        return
+    _OOB_SEEN.add(dedup)
+    sys.stderr.write(
+        "probe: oob64 callee=%s %s slot=%s nested=%s w=%#x addr=%#x n=%d\n"
+        % (callee, bif_desc, slot, nested, w, addr, n)
+    )
+    sys.stderr.flush()
+
 def rd(addr, n):
+    if addr < 0 or n < 0 or addr + n > _U64_LIMIT:
+        _report_oob(addr, n)
+        return None
     try:
         return bytes(inf.read_memory(addr, n))
+    except OverflowError:
+        _report_oob(addr, n)
+        return None
     except gdb.MemoryError:
         return None
 
@@ -159,23 +210,38 @@ def maps_note(label, maps, words, blobs, undecided):
     MAPS_OUT.write(json.dumps({"id": label[0], "side": label[1], "maps": maps, "undecided": undecided, "lits": lits,
                                "mem": [[a, bytes(b).hex()] for a, b in runs]}) + "\n")
 
-def decode(w, label=None):
+def decode(w, label=None, diag=None):
     """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
     "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
-    plain_word = term_reader()
+    raw_word = term_reader()
+    def plain_word(a, raw=raw_word):
+        if a < 0 or a + 8 > _U64_LIMIT:
+            _report_oob(a, 8)
+            return None
+        return raw(a)
     word, rdk = plain_word, rd
+    callee, bif_desc, slot = diag if diag is not None else (None, "bif=-", label[1] if label is not None else None)
     kinds, work, n, trunc, exports = set(), [(w, False)], 0, False, set()
     maps, words, blobs = [], set(), []
     if MAPS_OUT is not None and label is not None:
         # every word and byte range the decoder reads
-        def word(a, plain=word):
+        def word(a, plain=plain_word):
             words.add(a)
             return plain(a)
         def rdk(a, k):
             blobs.append((a, k))
             return rd(a, k)
+    try:
+        return _decode_walk(w, label, callee, bif_desc, slot, plain_word, word, rdk,
+                            kinds, work, n, trunc, exports, maps, words, blobs)
+    finally:
+        _OOB_CTX[0] = None
+
+def _decode_walk(w, label, callee, bif_desc, slot, plain_word, word, rdk,
+                 kinds, work, n, trunc, exports, maps, words, blobs):
     while work:
         w, nested = work.pop()
+        _OOB_CTX[0] = (callee, bif_desc, slot, w, nested)
         n += 1
         if n > DEC_LIMIT:
             trunc = True; break
@@ -1143,7 +1209,8 @@ class Entry(gdb.Breakpoint):
             s["spec_args"] = [value(s["regs"]["rsi"]), value(s["regs"]["rdx"])]
         if self.callee == "rt.Send":
             # beamrt_send_thunk(ctx, dest, msg)
-            s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rsi", "rdx"))]
+            s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i), diag=_bif_diag(self.callee, None, "arg%d" % i))
+                         for i, r in enumerate(("rsi", "rdx"))]
         if self.callee in RECV_ROWS:
             s["mq"] = mq_state(s["regs"]["r15"], fp_word, fp_cache)
         if self.callee == "rt.RecvWait":
@@ -1156,7 +1223,8 @@ class Entry(gdb.Breakpoint):
                 # arguments 2..4, not the x registers (those hold whatever the caller left there).
                 # All three are recorded; a BIF of arity n has only the first n, and readers take
                 # [:n] with n from the BIF id (check.py rt_note; undecided when the id is unknown).
-                s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rdx", "rcx", "r8"))]
+                s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i), diag=_bif_diag(self.callee, s["regs"]["rsi"], "arg%d" % i))
+                             for i, r in enumerate(("rdx", "rcx", "r8"))]
             elif s["ctx"]:
                 # applyMfaPacked: the packed arity (rsi bits 32..47) names the arguments
                 s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"], eid)
@@ -1182,7 +1250,8 @@ class Entry(gdb.Breakpoint):
             s["bifcmp"] = {"exact": s["regs"]["rcx"],
                            "a": cmpval.tree(s["regs"]["rsi"], fp_word, rd, DEC_LIMIT),
                            "b": cmpval.tree(s["regs"]["rdx"], fp_word, rd, DEC_LIMIT),
-                           "da": decode(s["regs"]["rsi"], (eid, "a")), "db": decode(s["regs"]["rdx"], (eid, "b"))}
+                           "da": decode(s["regs"]["rsi"], (eid, "a"), diag=_bif_diag(self.callee, None, "a")),
+                           "db": decode(s["regs"]["rdx"], (eid, "b"), diag=_bif_diag(self.callee, None, "b"))}
         if self.callee == "rt.Prim" and s["ctx"]:
             _op = prim_op(s["regs"]["rsi"])
             if _op in bsmatch.BS_OPS:
@@ -1198,7 +1267,7 @@ class Entry(gdb.Breakpoint):
             s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, s["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
-            s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))
+            s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"), diag=_bif_diag(self.callee, None, "reason"))
         FRAMES.purge_restores(rsp, s["regs"]["r15"])
         s["xextra"] = xextra_state(s["regs"]["r15"])
         walk = None

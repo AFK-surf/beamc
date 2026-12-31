@@ -35,9 +35,11 @@ n, ended, errors, collections_of = [0], collections.Counter(), [], collections.C
 
 
 def rd(a, k):
+    if a < 0 or k < 0 or a + k > (1 << 64):
+        return None
     try:
         return bytes(inf.read_memory(a, k))
-    except gdb.MemoryError:
+    except (gdb.MemoryError, OverflowError):
         return None
 
 

@@ -723,6 +723,130 @@ class ProbeFastpathTest(unittest.TestCase):
         self.assertEqual(purged, [(rsp, r15)])
         self.assertEqual(g["counter"], [0])
 
+    def test_u64_oob_guard_and_decode_diagnostics(self):
+        import io
+        mem, rd_mem, rd64_mem, _wr, w64, alloc_heap = _make_mem()
+        alloc_heap(2)
+
+        class FakeMemoryError(Exception):
+            pass
+
+        calls = []
+
+        class FakeInf:
+            def read_memory(self, addr, n):
+                calls.append((addr, n))
+                if addr < 0 or n < 0 or addr + n > (1 << 64):
+                    raise OverflowError("int too big to convert")
+                if addr == 0xDEAD0000:
+                    raise OverflowError("int too big to convert")
+                raw = rd_mem(addr, n)
+                if raw is None:
+                    raise FakeMemoryError("unreadable")
+                return raw
+
+        err = io.StringIO()
+        g = dict(
+            gdb=types.SimpleNamespace(MemoryError=FakeMemoryError),
+            sys=types.SimpleNamespace(stderr=err),
+            os=os,
+            re=re,
+            struct=struct,
+            inf=FakeInf(),
+            MAPS_OUT=None,
+            DEC_LIMIT=20000,
+            HDR={0x00: "tuple"},
+            _U64_LIMIT=1 << 64,
+            _OOB_SEEN=set(),
+            _OOB_CTX=[None],
+            _DIRECT_BIFS={0: ("erlang:integer_to_binary", 1)},
+        )
+        for name in ("_load_direct_bifs", "_bif_diag", "_report_oob", "rd", "rd64", "term_reader", "decode", "_decode_walk"):
+            exec(_extract_fn(name), g)
+
+        # Direct rd() guards out-of-range without calling inferior.
+        self.assertIsNone(g["rd"](-8, 8))
+        self.assertIsNone(g["rd"](0x1000, -1))
+        self.assertIsNone(g["rd"](1 << 64, 8))
+        self.assertIsNone(g["rd"]((1 << 64) - 4, 8))
+        self.assertEqual(calls, [])
+        # OverflowError from GDB is caught and returned as None.
+        self.assertIsNone(g["rd"](0xDEAD0000, 8))
+        self.assertEqual(calls, [(0xDEAD0000, 8)])
+
+        # termfp.term_reader().word() guards out-of-range before calling rd/rd64.
+        old = termfp.rd, termfp.rd64
+        seen = []
+        termfp.rd = lambda a, n: seen.append((a, n))
+        termfp.rd64 = lambda a: seen.append((a, 8))
+        try:
+            tw = termfp.term_reader()
+            self.assertIsNone(tw(-8))
+            self.assertIsNone(tw(1 << 64))
+            self.assertIsNone(tw((1 << 64) - 4))
+            self.assertEqual(seen, [])
+        finally:
+            termfp.rd, termfp.rd64 = old
+
+        # Non-nested -7 (0xFFFFFFFFFFFFFFF9) and -3 (0xFFFFFFFFFFFFFFFD).
+        diag = g["_bif_diag"]("thunk.bifDirect", (0 << 20) | 1, "arg2")
+        for bad_w in (0xFFFFFFFFFFFFFFF9, 0xFFFFFFFFFFFFFFFD):
+            res = g["decode"](bad_w, (1, "arg2"), diag=diag)
+            self.assertTrue(res["truncated"])
+            # Second call with same inputs is deduplicated.
+            res2 = g["decode"](bad_w, (1, "arg2"), diag=diag)
+            self.assertTrue(res2["truncated"])
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 3, lines)
+        self.assertIn("callee=thunk.bifDirect", lines[0])
+        self.assertIn("key=0x1 bif_id=0 bif=erlang:integer_to_binary/1", lines[0])
+        self.assertIn("slot=arg2", lines[0])
+        self.assertIn("nested=False", lines[0])
+        self.assertIn("w=0xfffffffffffffff9", lines[0])
+        self.assertIn("addr=0x10000000000000000", lines[0])
+        self.assertIn("w=0xfffffffffffffffd", lines[1])
+        self.assertIn("addr=0xfffffffffffffffc", lines[1])
+        self.assertIn("w=0xfffffffffffffffd", lines[2])
+        self.assertIn("addr=0x10000000000000004", lines[2])
+
+        # Nested -7 and -3 inside cons cells.
+        err.seek(0)
+        err.truncate(0)
+        w64(BASE, 0xFFFFFFFFFFFFFFF9)
+        w64(BASE + 8, 0xFFFFFFFFFFFFFFFD)
+        res_nested = g["decode"](BASE + 1, (2, "arg2"), diag=diag)
+        self.assertTrue(res_nested["truncated"])
+        self.assertEqual(res_nested["kinds"], [["cons", False]])
+        nlines = err.getvalue().splitlines()
+        self.assertEqual(len(nlines), 3, nlines)
+        for line in nlines:
+            self.assertIn("nested=True", line)
+            self.assertIn("slot=arg2", line)
+
+        # Normal in-range term emits zero diagnostics.
+        err.seek(0)
+        err.truncate(0)
+        w64(BASE + 16, 0x1F)
+        w64(BASE + 24, 0x1B)
+        ok_res = g["decode"](BASE + 17, (3, "arg0"), diag=diag)
+        self.assertFalse(ok_res["truncated"])
+        self.assertEqual(err.getvalue(), "")
+
+        # aprobe.py, xprobe.py, orc/orc.py rd() guards.
+        for rel in ("aprobe.py", "xprobe.py", "orc/orc.py"):
+            with open(os.path.join(HERE, rel), encoding="utf-8") as f:
+                src = f.read()
+            m = re.search(r"^def rd\(.*?(?=^\S)", src, re.S | re.M)
+            self.assertIsNotNone(m, rel)
+            ns = dict(gdb=types.SimpleNamespace(MemoryError=FakeMemoryError), inf=FakeInf())
+            exec(m.group(0), ns)
+            calls.clear()
+            self.assertIsNone(ns["rd"](-1, 8), rel)
+            self.assertIsNone(ns["rd"](1 << 64, 8), rel)
+            self.assertIsNone(ns["rd"]((1 << 64) - 4, 8), rel)
+            self.assertEqual(calls, [], rel)
+            self.assertIsNone(ns["rd"](0xDEAD0000, 8), rel)
+
 
 if __name__ == "__main__":
     unittest.main()

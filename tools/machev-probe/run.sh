@@ -163,6 +163,7 @@ pytests_pid=""
 cat "$out/pytests.log"
 [ "$pt" -eq 0 ] || exit "$pt"
 if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
+grep "^probe: oob64 " "$out/gdb.log" || true
 # sfrows' main must finish under the probe as it does without: a crash there skips every row after
 # it, so the checks would read a shorter run than sfrows.out shows
 if grep -q "^beamrt: init process exited" "$out/gdb.log"; then

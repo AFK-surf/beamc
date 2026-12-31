@@ -37,6 +37,8 @@ def term_reader():
     u64 = struct.unpack_from
 
     def word(addr):
+        if addr < 0 or addr + 8 > (1 << 64):
+            return None
         base = addr & ~4095
         if base not in pages:
             pages[base] = rd(base, 4096)

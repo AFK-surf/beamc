@@ -127,11 +127,17 @@ def _children(sub, ar):
     return range(0)
 WALK_LIMIT = int(os.environ.get("XPROBE_WALK_LIMIT", "200000"))
 
-def rd64s(a):
-    try:
-        return rd64(a)
-    except gdb.MemoryError:
+def rd(a, n):
+    if a < 0 or n < 0 or a + n > (1 << 64):
         return None
+    try:
+        return bytes(inf.read_memory(a, n))
+    except (gdb.MemoryError, OverflowError):
+        return None
+
+def rd64s(a):
+    raw = rd(a, 8)
+    return None if raw is None else struct.unpack("<Q", raw)[0]
 
 def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image, xlo):
     """The G1 heap clauses over the term graph of `roots`: {clause: True / False}, the failures
@@ -179,11 +185,10 @@ def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image, xlo):
                     fails.append(("entered_valid", "a match context %#x as an argument" % p))
             if kind == "fun":
                 fe = rd64s(p + 8)
-                try:
-                    code_, module_, name_, arity_, nfree_, index_, _uniq = struct.unpack("<QQQIIII", bytes(inf.read_memory(fe, 40)))
+                raw_fe = rd(fe, 40) if fe is not None else None
+                if raw_fe is not None:
+                    code_, module_, name_, arity_, nfree_, index_, _uniq = struct.unpack("<QQQIIII", raw_fe)
                     closures.append({"code": code_, "module": module_, "name": name_, "arity": arity_, "num_free": nfree_, "index": index_})
-                except (gdb.MemoryError, TypeError):
-                    pass
                 code = rd64s(fe) if fe is not None else None
                 mod = rd64s(fe + 8) if fe is not None else None
                 aw = rd64s(fe + 24) if fe is not None else None
@@ -195,10 +200,7 @@ def heap_walk(roots, young_lo, htop, hlimit, slo, shi, ctx, image, xlo):
                 if sz is None or rc is None or d is None:
                     fails.append(("binsMem", "refc binary %#x: RcBinary unreadable" % p))
                 else:
-                    try:
-                        if sz:
-                            inf.read_memory(d, 1); inf.read_memory(d + sz - 1, 1)
-                    except gdb.MemoryError:
+                    if sz and (rd(d, 1) is None or rd(d + sz - 1, 1) is None):
                         fails.append(("binsMem", "refc binary %#x: payload [%#x, +%d) unreadable" % (p, d, sz)))
                     if not apart(rc, rc + 40) or (sz and not apart(d, d + sz)):
                         fails.append(("binsSep", "refc binary %#x: RcBinary %#x or payload %#x overlaps young / stack / ctx" % (p, rc, d)))
@@ -243,20 +245,25 @@ def mbox_terms(ctx):
         return None
     out, lanes = [], []
     for head in MBOX_HEADS:
-        try:
-            nxt = struct.unpack("<I", bytes(inf.read_memory(nodes + head * sz + nxo, 4)))[0]
-            steps = 0
-            while nxt != MBOX_NIL:
-                steps += 1
-                if nxt >= nn or steps > nn:
-                    return None
-                t = rd64(nodes + nxt * sz)
-                if t != NON_VALUE:
-                    out.append(t)
-                    lanes.append("prio" if head == 0 else "ord")
-                nxt = struct.unpack("<I", bytes(inf.read_memory(nodes + nxt * sz + nxo, 4)))[0]
-        except gdb.MemoryError:
+        raw_nxt = rd(nodes + head * sz + nxo, 4)
+        if raw_nxt is None:
             return None
+        nxt = struct.unpack("<I", raw_nxt)[0]
+        steps = 0
+        while nxt != MBOX_NIL:
+            steps += 1
+            if nxt >= nn or steps > nn:
+                return None
+            t = rd64s(nodes + nxt * sz)
+            if t is None:
+                return None
+            if t != NON_VALUE:
+                out.append(t)
+                lanes.append("prio" if head == 0 else "ord")
+            raw_nxt = rd(nodes + nxt * sz + nxo, 4)
+            if raw_nxt is None:
+                return None
+            nxt = struct.unpack("<I", raw_nxt)[0]
     return out, lanes
 
 def first_small(w, limit=256):

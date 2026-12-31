@@ -28,6 +28,8 @@ LIMIT = int(os.environ.get("ORC_LIMIT", "400000"))         # nodes of a result
 ARG_LIMIT = int(os.environ.get("ORC_ARG_LIMIT", "20000"))  # nodes of an argument
 inf = None
 def rd(a, n):
+    if a < 0 or n < 0 or a + n > (1 << 64):
+        return None
     try:
         return bytes(inf.read_memory(a, n))
     except Exception:
