@@ -2359,7 +2359,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
 | `CallRt ApplyMfa` | resolver | yes (`collect_at_call`) | no | yes (`exit_helper`) |
-| `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
+| `CallRt BifCmp` | specSign | no | yes (may yield; charges `reds_left`, does not keep `redsReg`) | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
 | `CallRt BifAdd` / `CallRt BifSub` | specValue | no | no | no (`add` / `sub` build on free words only, `alloc_words`; no pending exit is read) |
 | `CallRt Send` | rtSend | no | yes (copying a message can take several turns) | yes (killed while suspended) |
 | `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
@@ -2459,13 +2459,11 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
         { osBodyRow e.collects e.mayExit e.ctxWrites (fun m => (arch.arg m 3).toNat)
             (.applyMfa .terms exportOf) with bufWrites := fun _ => true }
       | _ => unmodeledRow
-    -- BifCmp keeps the pinned heap-top and reductions registers (BIFCMP-ROW-TRUSTED (b)): the
-    -- fast path of `beamrt_bif_cmp_thunk` does not touch them (`asm_ctx.rs:1816-2347`, x86-64;
-    -- `:2350-2845`, AArch64) and the slow path `cmp_on_os` (`:1678-`) stores them into the context
-    -- and reloads them; `bif_cmp_thunk_preserves_gp_and_fp_sentinels_across_fast_and_slow_paths`
-    -- (`asm_ctx.rs:4580`) tests it.
+    -- BifCmp keeps the pinned heap-top register (`heapReg`) only: it may yield mid-comparison
+    -- and charges `reds_left` (`redsReg`: `r14` on x86-64, `x27` on AArch64), so `redsReg` is
+    -- not in `regsKept` (`entryOf` has `suspends := true`).
     | .specSign => { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp with
-        regsKept := [arch.heapReg, arch.redsReg] }
+        regsKept := [arch.heapReg] }
     | .rtSend => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .send
     -- `liveX = 0`: `GetException` reads no x register (`nargs = 0`); `ReRaise` never collects.
     | .primDispatch => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .prim
@@ -2518,7 +2516,7 @@ admitted, the receive rows' `fpMailbox`, need not be), and a `Spec` kind does no
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧
-    (e.kind.isSpec = true → e.suspends = false ∨ e.key = .rt .BifMul) := by
+    (e.kind.isSpec = true → e.suspends = false ∨ e.key = .rt .BifMul ∨ e.key = .rt .BifCmp) := by
   intro e he
   simp only [rtEntries, List.filterMap_cons, List.filterMap_nil, entryOf, List.mem_cons, List.not_mem_nil,
     or_false] at he
@@ -2528,7 +2526,8 @@ theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &
     refine ⟨by decide, ?_⟩
     first
     | exact fun _ => .inl rfl
-    | exact fun _ => .inr rfl
+    | exact fun _ => .inr (.inl rfl)
+    | exact fun _ => .inr (.inr rfl)
     | exact fun h => by cases h
 
 /-- **Only `ApplyFun` writes or roots the overflow buffer** (tripwire, Fable on the nparams item 3
