@@ -467,6 +467,9 @@ pub fn ets_prev_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_match_spec_compile(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_cons() {
+        return Err(Exc::badarg());
+    }
     let mut h = Scratch::take();
     let spec = Arc::new(match_spec(x[0], &mut h)?);
     compiled_ms_type().make(p, spec)
@@ -3353,5 +3356,25 @@ mod tests {
         let decoded_used = binary_to_term(&mut p, &[etf_unaligned, used_opt]).unwrap();
         assert_eq!(decoded_used.tuple_elems()[1], Eterm::small(etf_len as i64));
         assert_eq!(binary_to_term(&mut p, &[non_binary_bits]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn ets_match_spec_compile_rejects_empty_and_non_list() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        assert_eq!(ets_match_spec_compile(&mut p, &[Eterm::NIL]), Err(Exc::badarg()));
+        assert_eq!(ets_match_spec_compile(&mut p, &[a("ok")]), Err(Exc::badarg()));
+        assert_eq!(ets_match_spec_compile(&mut p, &[Eterm::small(123)]), Err(Exc::badarg()));
+        let body = heap::make_list(&mut p, &[a("ok")]);
+        let clause = heap::make_tuple(&mut p, &[a("ok"), Eterm::NIL, body]);
+        let ms = heap::make_list(&mut p, &[clause]);
+        let compiled = ets_match_spec_compile(&mut p, &[ms]).expect("valid match spec");
+        assert_eq!(ets_is_compiled_ms(&mut p, &[compiled]), Ok(Eterm::TRUE));
+        let improper = heap::make_cons(&mut p, clause, a("bad"));
+        assert_eq!(ets_match_spec_compile(&mut p, &[improper]), Err(Exc::badarg()));
     }
 }
