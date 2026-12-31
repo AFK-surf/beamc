@@ -109,7 +109,8 @@ theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
 /-! ## The target's record -/
 
 theorem bars_grow (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {a b : RState} (h : Relation.ReflTransGen (MStep s ch f bar_cont) a b) :
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
+    {a b : RState} (h : Relation.ReflTransGen (MStep s ch f bar_cont smf_allow) a b) :
     ∃ C, b.2.bars.val = a.2.bars.val ++ C := by
   induction h with
   | refl => exact ⟨[], by simp⟩
