@@ -706,7 +706,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 37 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 38 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -735,7 +735,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 33
+    iterate 32
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -1173,7 +1173,6 @@ private theorem bs_create_bin_narrow_true {args : Slice beam.BeamArg}
         simp only [alloc.vec.Vec.len] at h
         obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have hi2z : i2 = 0#usize := by simpa using Result.ok_injective h
-        subst hi2z
         have sp := UScalar.rem_spec (alloc.vec.Vec.len l) (y := 6#usize) (by decide)
         rw [hi2] at sp
         simp only [Aeneas.Std.WP.spec_ok] at sp
