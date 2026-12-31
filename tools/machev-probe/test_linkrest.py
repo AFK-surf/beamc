@@ -3,10 +3,10 @@
 on two pages. Each name's page and low bits are of one word; a page of one with the low bits of the other is a difference.
 
 usage: test_linkrest.py   (needs ld.lld and an assembler for AArch64: $AARCH64_CC, else cc)"""
-import os, shlex, struct, subprocess, sys, tempfile
+import os, shlex, struct, subprocess, sys, tempfile, types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linkrest import Image, Link, map_sections, merged_sections  # noqa: E402
+from linkrest import ALLOC, Image, Link, gaps, map_sections, merged_sections  # noqa: E402
 
 FILL = 520  # words between the two: more than a page of them, and not a whole number of pages
 
@@ -30,7 +30,26 @@ def compared(link):
     return link.bad
 
 
+def test_gaps():
+    """Keep the map's order when empty inputs share an address so an aligning empty section
+    before a less-aligned empty section still explains its padding, while a real gap is reported."""
+    def check(entries):
+        with tempfile.NamedTemporaryFile("w", suffix=".map") as f:
+            for addr, size, align in entries:
+                f.write(f" {addr:016x} {addr:016x} {size:8x} {align:5d}         libt.a(t.o):(.data.rel.ro)\n")
+            f.flush()
+            elf = types.SimpleNamespace(sections=[(".data.rel.ro", 1, ALLOC, 0x1000, 0, 0x18)])
+            return gaps(f.name, elf)
+
+    base = [(0x1000, 8, 8)]
+    tail = [(0x1010, 8, 8)]
+    assert check(base + [(0x1010, 0, 16)] + tail) == [], "required gutter"
+    assert check(base + [(0x1010, 0, 16), (0x1010, 0, 8)] + tail) == [], "required gutter plus empty"
+    assert check(base + tail) == [".data.rel.ro: 0x8 bytes at 0x1008 that the map gives to no input"], "real missing input"
+
+
 def main():
+    test_gaps()
     with tempfile.TemporaryDirectory(prefix="linkrest-") as tmp:
         def run(*cmd):
             subprocess.run(cmd, cwd=tmp, check=True)

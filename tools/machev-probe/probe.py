@@ -8,6 +8,8 @@ from scopes import pterm_store  # noqa: E402  (what a process's scope holds)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
 import mqstate  # noqa: E402  (C34: the message queue; no gdb)
 import procroots  # noqa: E402  (C36: the roots outside the stack and ctx; no gdb)
+from check import direct_bifs  # noqa: E402  (single source of truth for thunk.bifDirect arity)
+DIRECT_BIFS = direct_bifs()
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -1142,20 +1144,24 @@ class Entry(gdb.Breakpoint):
             if self.callee == "thunk.bifDirect":
                 # beamrt_call_bif_direct(ctx, key, arg0, arg1, arg2): the BIF's arguments are C
                 # arguments 2..4, not the x registers (those hold whatever the caller left there).
-                # All three are recorded; a BIF of arity n has only the first n, and readers take
-                # [:n] with n from the BIF id (check.py rt_note; undecided when the id is unknown).
-                s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rdx", "rcx", "r8"))]
+                # Decode only the arity arguments named by the BIF id (`check.direct_bifs()`);
+                # registers past arity are not terms (mach/inline_bif.rs passes only 2 + args.len()).
+                # An unknown id or arity > 3 is left undecided (None).
+                mfa = DIRECT_BIFS.get((s["regs"]["rsi"] & 0xFFFFFFFF) >> 20)
+                n_args = int(mfa.rsplit("/", 1)[1]) if mfa and "/" in mfa else None
+                if n_args is not None and 0 <= n_args <= 3:
+                    s["args"] = [decode(s["regs"][r], (eid, "arg%d" % i)) for i, r in enumerate(("rdx", "rcx", "r8")[:n_args])]
+                    s["argw"] = [arg_shallow(s["regs"][r]) for r in ("rdx", "rcx")[:n_args]]
+                else:
+                    s["args"] = None
+                    s["argw"] = None
             elif s["ctx"]:
                 # applyMfaPacked: the packed arity (rsi bits 32..47) names the arguments
-                s["args"] = args_of(s["ctx"], (s["regs"]["rsi"] >> 32) & 0xFFFF, s["regs"]["r15"], eid)
-            # argument rows (`ARG_ADMITTED`, check.py `arg_rows`): the first ARG_PATS (2) argument
-            # words, each with the first element of a 2-tuple (`ArgPat::Pair`), read at the call
-            if self.callee == "thunk.bifDirect":
-                s["argw"] = [arg_shallow(s["regs"][r]) for r in ("rdx", "rcx")]
-            elif s["ctx"]:
-                s["argw"] = [arg_shallow(struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["x%d" % i])[0]) for i in range(2)]
-            if self.callee == "thunk.applyMfaPacked" and s["ctx"]:
                 ar = (s["regs"]["rsi"] >> 32) & 0xFFFF
+                s["args"] = args_of(s["ctx"], ar, s["regs"]["r15"], eid)
+                # argument rows (`ARG_ADMITTED`, check.py `arg_rows`): up to the first ARG_PATS (2)
+                # argument words, each with the first element of a 2-tuple (`ArgPat::Pair`), read at the call
+                s["argw"] = [arg_shallow(struct.unpack_from("<Q", bytes.fromhex(s["ctx"]), CTXOFF["x%d" % i])[0]) for i in range(min(2, ar))]
                 if ar > 16:
                     s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"], fp_word, fp_cache)
         if self.callee in FUN_ROWS and s["ctx"]:
