@@ -2238,10 +2238,9 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
         refine hstep' aMid (fun v hv => ?_) step
         have hval : aMid.val = a1.val.set vv.val false := by
           have hvlt' : vv.val < a1.val.length := by scalar_tac
-          unfold Slice.update at hupd
-          have hget : a1.val[vv.val]? = some (a1.val[vv.val]'hvlt') := List.getElem?_eq_getElem hvlt'
-          rw [hget] at hupd
-          have := Result.ok_injective hupd; subst this; simp [Slice.from]
+          have hsp := Slice.update_spec a1 vv false hvlt'
+          rw [hupd] at hsp
+          exact (WP.spec_ok aMid).mp hsp
         by_cases hveq : v = vv.val
         · subst hveq
           rw [hval, List.getElem?_set_self (by scalar_tac)] at hv; cases hv
@@ -2261,12 +2260,9 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
     · rw [if_pos hlt] at step
       rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
       rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-      split at step
-      · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        nomatch Result.ok_injective step
-      · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        nomatch Result.ok_injective step
+      rw [bind_eq_ok] at step; obtain ⟨allow1, -, step⟩ := step
+      rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      nomatch Result.ok_injective step
     · rw [if_neg hlt] at step
       have hr := ControlFlow.done.inj (Result.ok_injective step)
       subst hr
@@ -2439,7 +2435,7 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
           have := UScalar.add_equiv bi1 1#usize; rw [hbiNext] at this; simp at this; omega
         have hdm' : (s, back) = alloc.vec.Vec.deref_mut a1 := (Result.ok_injective hdm).symm
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm'
-        have hback_val : (alloc.vec.Vec.deref_mut a1).2 s1 |>.val = s1.val := rfl
+        have hback_val : ((alloc.vec.Vec.deref_mut a1).2 s1).val = s1.val := rfl
         have hs_val : (alloc.vec.Vec.deref_mut a1).1.val = a1.val := rfl
         intro v hv
         rw [hback_val] at hv
