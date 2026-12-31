@@ -181,7 +181,7 @@ theorem not_srcOff_of_stop (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     ¬ SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin := by
   intro h
   obtain ⟨arS0, psS0, wS0, hs⟩ := hss
-  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, sent, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
   exact (stop_lits R ht hs hpc hsg hi hev hl _ (List.mem_append_right _ List.mem_cons_self) he).elim
 
 /-- **A path has no `SrcOff` at a branch the machine takes its way** (same proof as `srcPart_of_branch`). -/
@@ -201,7 +201,7 @@ theorem not_srcOff_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World}
     ¬ SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin := by
   intro h
   obtain ⟨arS0, psS0, wS0, hs⟩ := hss
-  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, w, arF, hl, hA, he, preF, hc, hi1, hnv, hpin, hne⟩ := h arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, sent, w, arF, hl, hA, he, preF, hc, hi1, hnv, hpin, hne⟩ := h arS0 psS0 wS0 hs
   obtain ⟨e', l', heq, he'⟩ := branch_lits R ht hs hpc hsg hi hl
   have hd : (stp, c1, tk, e) = (step, cc, taken, e') := by
     cases A with
@@ -230,9 +230,7 @@ theorem not_srcOff_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World}
   simp only [ofExtracted] at hnw
   obtain ⟨E, ρ, pv, lt, pn⟩ := tr
   have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
-  have h2 : ρ nv.val = BeamcProofs.Sim.MachEv.theNonValue := by
-    refine (pv.imm _ _ hnw).trans ?_
-    first | rfl | (unfold abi.TERM_THE_NON_VALUE; rfl) | (simp only [abi.TERM_THE_NON_VALUE]; decide)
+  have h2 : ρ nv.val = BitVec.ofNat 64 sent.val := pv.imm _ _ hnw
   have h3 : ρ r.val = w := (pn _ _ hpin).2
   unfold LitTrue at lt
   have bw : ∀ a b : Bool, BeamcProofs.Sim.boolWord a = BeamcProofs.Sim.boolWord b → a = b := by decide
