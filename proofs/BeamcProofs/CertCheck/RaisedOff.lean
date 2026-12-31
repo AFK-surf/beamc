@@ -66,7 +66,7 @@ theorem barrier_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨st3, hp3, rest⟩ := rtg_rest_event run hi hte ne1 ne2
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      X.f (alloc.vec.Vec.deref bar_cont)) (y, psT)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) (y, psT)
       ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp3)
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)

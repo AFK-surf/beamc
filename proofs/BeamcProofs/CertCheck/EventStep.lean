@@ -412,7 +412,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
     fun hng m m' hm hm' => by
       rcases hng with hnot | hnc
       · exact ⟨fun x w hx => more x w ((carry0 hnot m m' hm hm').1 x w hx), (carry0 hnot m m' hm hm').2⟩
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
         have hblt := walkRun_bars_lt (Reads.ofState σt.m) (fun _ hb => by cases hb) hwr
           (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
         have hbars_eq : ps'.bars = psT.bars := by
