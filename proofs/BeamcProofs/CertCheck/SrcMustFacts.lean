@@ -2483,7 +2483,16 @@ theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verif
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨sb, hsb, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, hdm, step⟩ := step
+        change (do
+          let s1 ← certcheck_mach.path_check.clear_block_defs sb (decide (bi1 > 0#usize)) s
+          let allow1 := back s1
+          let (s2, back1) ← lift (alloc.vec.Vec.deref_mut allow1)
+          let s3 ← certcheck_mach.path_check.clear_branch_join_defs f sb s2
+          let bi1 ← bi1 + 1#usize
+          let allow2 := back1 s3
+          ok (cont (allow2, bi1))) = ok (cont (a2, bi2)) at step
         rw [bind_eq_ok] at step; obtain ⟨s1, hcbd, step⟩ := step
+        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, hdm1, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨s3, hcbj, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨biNext, hbiNext, step⟩ := step
@@ -2528,9 +2537,18 @@ theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verif
         subst hr
         intro v hv; simp [alloc.vec.Vec.new] at hv
       · rw [if_neg hge] at step
-        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨sb, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, -, step⟩ := step
+        change (do
+          let s1 ← certcheck_mach.path_check.clear_block_defs sb (decide (bi1 > 0#usize)) s
+          let allow1 := back s1
+          let (s2, back1) ← lift (alloc.vec.Vec.deref_mut allow1)
+          let s3 ← certcheck_mach.path_check.clear_branch_join_defs f sb s2
+          let bi1 ← bi1 + 1#usize
+          let allow2 := back1 s3
+          ok (cont (allow2, bi1))) = ok (done r) at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
