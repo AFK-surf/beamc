@@ -1442,6 +1442,7 @@ fn data_opcode(op: u16) -> bool {
             || op == 164
             || op == 169
             || op == 171
+            || op == 177
             || op == 180
             || op == 181
     }
@@ -1510,6 +1511,8 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
         map_keys_narrow(args)
     } else if op == 158 {
         get_map_narrow(args)
+    } else if op == 177 {
+        bs_create_bin_narrow(args)
     } else if op == 181 {
         update_record_narrow(args)
     } else {
@@ -1590,6 +1593,23 @@ fn map_pairs_narrow(items: &[BeamArg]) -> bool {
         k += 1;
     }
     all
+}
+
+/// The operands of `bs_create_bin Fail Heap Live Unit Dst [Seg...]`
+/// (`LiftAdmit.bsCreateBinShape`): fail label 0, so an error is raised, an unsigned live count,
+/// a unit fitting a `u32`, and a segment list whose length is a multiple of 6.
+fn bs_create_bin_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 6
+        && zero_label(&args[0])
+        && matches!(args[2], BeamArg::Unsigned(_))
+        && match &args[3] {
+            BeamArg::Unsigned(u) => *u <= u32::MAX as u64,
+            _ => false,
+        }
+        && match &args[5] {
+            BeamArg::List(l) => l.len() % 6 == 0,
+            _ => false,
+        }
 }
 
 /// The operands of `update_record Hint Size Src Dst [Pos, Val, ...]`
@@ -4093,6 +4113,22 @@ mod frames_tests {
         }
         assert!(narrow_instr(&ins(179, alloc::vec![])));
         assert!(!narrow_instr(&ins(179, alloc::vec![Unsigned(0)])));
+        assert!(narrow_instr(&ins(
+            177,
+            alloc::vec![Label(0), Unsigned(0), Unsigned(1), Unsigned(8), XReg(0), List(alloc::vec![])]
+        )));
+        assert!(!narrow_instr(&ins(
+            177,
+            alloc::vec![Label(3), Unsigned(0), Unsigned(1), Unsigned(8), XReg(0), List(alloc::vec![])]
+        )));
+        assert!(!narrow_instr(&ins(
+            177,
+            alloc::vec![Label(0), Unsigned(0), Unsigned(1), Unsigned(u32::MAX as u64 + 1), XReg(0), List(alloc::vec![])]
+        )));
+        assert!(!narrow_instr(&ins(
+            177,
+            alloc::vec![Label(0), Unsigned(0), Unsigned(1), Unsigned(8), XReg(0), List(alloc::vec![Unsigned(0)])]
+        )));
         for op in [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 156] {
             assert!(narrow_instr(&ins(op, alloc::vec![Label(3), typed()])), "{op}");
         }

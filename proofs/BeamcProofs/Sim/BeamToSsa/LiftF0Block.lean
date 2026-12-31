@@ -120,7 +120,7 @@ theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins
   · simp only [LiftAdmit.wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
       e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
-      e | e | e | e | e | e | e | e | e | e | e
+      e | e | e | e | e | e | e | e | e | e | e | e
     all_goals
       try (rw [e]; decide)
       try exact absurd e nt.1
