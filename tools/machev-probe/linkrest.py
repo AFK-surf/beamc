@@ -118,14 +118,15 @@ def gaps(path, elf):
     """What the map leaves unsaid of the image's loaded sections: more room between two inputs than the second one's
     alignment takes, or behind the last"""
     out = []
-    lines = sorted((int(m[1], 16), int(m[2], 16), int(m[3])) for m in map(INPUT.match, open(path)) if m)  # an empty one aligns, too
+    lines = sorted(((int(m[1], 16), int(m[2], 16), int(m[3])) for m in map(INPUT.match, open(path)) if m), key=lambda r: r[0])  # keep the map's order at one address; an empty one aligns, too
+    addrs = [r[0] for r in lines]
     for sec in elf.sections:
         if not sec[2] & ALLOC or sec[2] & TLS and sec[1] == NOBITS or not sec[5] or sec[0] == ".relro_padding":
             continue  # .tbss takes no addresses; the padding is the linker's, to the page's end
         at, end = sec[3], sec[3] + sec[5]
         if sec[0] == ".eh_frame" and elf.content(sec)[-4:] == bytes(4):
             end -= 4  # the zero that ends it
-        for lo, size, align in lines[bisect.bisect_left(lines, (at, 0, 0)):]:
+        for lo, size, align in lines[bisect.bisect_left(addrs, at):]:
             if lo >= end:
                 break
             if lo + size > end:
