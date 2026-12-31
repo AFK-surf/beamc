@@ -264,7 +264,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     · rw [h0] at hin; cases hin
     have before := bars_before R ht hy hs
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', -, -, hpr, -, hsm, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', smf_allow', -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
@@ -294,7 +294,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
     rintro ⟨e, he, -, v, hv, hvr⟩
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', -, -, hpr, -, hsm, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', smf_allow', -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
     have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
       (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
