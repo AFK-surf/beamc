@@ -504,10 +504,11 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
           homeCsr Arch.x86 P { s with m := m0 } r = homeCsr Arch.x86 P s r ∧
           homeCsr Arch.x86 P { s' with m := mF } r = homeCsr Arch.x86 P s' r := by
   have h := c.eq
+  have hat := c.atOp
   rw [hr] at h
-  generalize c.op = op at h hop
+  generalize c.op = op at h hop hat
   subst hop
-  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst c.atOp (by simp) h
+  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst hat (by simp) h
   obtain ⟨roots, kept, hgc, hroots, hok, hcs, -⟩ := jcc_stub_gc hst hj
   obtain ⟨hn, hl⟩ := hcs hcolS
   obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc

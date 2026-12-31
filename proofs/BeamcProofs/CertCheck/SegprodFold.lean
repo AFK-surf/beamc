@@ -316,7 +316,7 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
       · cases h
   have hj := (one_op_jcc_plain e hc hnh).1
   rcases one_op_jcc_split e' with ⟨-, -, -, -, -, -, -, hc', -⟩ | ⟨hpA', -, -, -, -, -, -, -, -, -, i1, -, hr'⟩ | ⟨hj', -, -⟩
-  · exact absurd (by rwa [← rr.ri] at hc') hc
+  · exact absurd (by rwa [rr.ri] at hc') hc
   · exact ⟨⟨i1, hr'⟩, by rw [hpA']⟩
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
