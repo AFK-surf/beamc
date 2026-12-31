@@ -1268,4 +1268,179 @@ theorem tailNext_keeps_outside {px : BeamcCore.Opt.certfmt.PathExt}
   · have hne : vi.val ≠ v := hv (vi, i1) (by rw [hdefs]; simp)
     exact ⟨by rw [henv, List.getElem?_set_ne hne], by rw [hread]⟩
 
+/-- `Binds` preserves `env[w]` and `readable[w]` for every `w` not in `vs`. -/
+theorem binds_keeps_outside {ps ps' : certcheck_mach.path_check.P}
+    {vs : List BeamcCore.Opt.ssa.ValId} {rs : List Std.U32}
+    (h : BeamcProofs.SsaSym.Ext.Binds ps ps' vs rs) :
+    ∀ w : Nat, (∀ d ∈ vs, d.val ≠ w) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[w]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w]? ∧
+      ps'.readable.val[w]? = ps.readable.val[w]? := by
+  have hfold : ∀ (l : List (BeamcCore.Opt.ssa.ValId × Std.U32)) (e : List Nat) (w : Nat),
+      (∀ p ∈ l, p.1.val ≠ w) →
+      (l.foldl (fun acc p => acc.set p.1.val p.2.val) e)[w]? = e[w]? := by
+    intro l
+    induction l with
+    | nil => intro e w _; rfl
+    | cons hd tl ih =>
+      intro e w hw
+      simp only [List.foldl_cons]
+      rw [ih _ w (fun p hp => hw p (List.mem_cons_of_mem hd hp))]
+      exact List.getElem?_set_ne (hw hd (List.mem_cons_self ..))
+  intro w hw
+  refine ⟨?_, by rw [h.2]⟩
+  rw [h.1]
+  exact hfold (vs.zip rs) (BeamcProofs.SsaSym.Ext.envOf ps) w fun p hp =>
+    hw p.1 (List.of_mem_zip hp).1
+
+/-- `prim_bo_row_loop` preserves `env[w]` and `readable[w]` for every `w` not in `defs`. -/
+theorem prim_bo_row_loop_keeps_outside
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)} {res : Slice Std.U32}
+    {p0 p1 : certcheck_mach.path_check.P} {d0 : Std.Usize}
+    (h : certcheck_mach.path_check.prim_bo_row_loop p0 defs res d0 = ok p1) :
+    ∀ w : Nat, (∀ q ∈ defs.val, q.1.val ≠ w) →
+      (BeamcProofs.SsaSym.Ext.envOf p1)[w]? = (BeamcProofs.SsaSym.Ext.envOf p0)[w]? ∧
+      p1.readable.val[w]? = p0.readable.val[w]? := by
+  unfold certcheck_mach.path_check.prim_bo_row_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : certcheck_mach.path_check.P × Std.Usize => ∀ w : Nat, (∀ q ∈ defs.val, q.1.val ≠ w) →
+      (BeamcProofs.SsaSym.Ext.envOf x.1)[w]? = (BeamcProofs.SsaSym.Ext.envOf p0)[w]? ∧
+      x.1.readable.val[w]? = p0.readable.val[w]?)
+    (fun y : certcheck_mach.path_check.P => ∀ w : Nat, (∀ q ∈ defs.val, q.1.val ≠ w) →
+      (BeamcProofs.SsaSym.Ext.envOf y)[w]? = (BeamcProofs.SsaSym.Ext.envOf p0)[w]? ∧
+      y.readable.val[w]? = p0.readable.val[w]?)
+    ?_ ?_ (p0, d0) p1 (fun _ _ => ⟨rfl, rfl⟩) h
+  · rintro ⟨p, d⟩ ⟨p', d'⟩ inv step
+    unfold certcheck_mach.path_check.prim_bo_row_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i hlt
+      peel_bind step as i1 with hi1
+      peel_bind step as i2 with hi2
+      peel_bind step as ⟨vi, ci⟩ with hvi
+      peel_bind step as i3 with hi3
+      peel_bind step as ⟨_, back⟩ with hm
+      obtain ⟨-, hback⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hm
+      have heq := ControlFlow.cont.inj (Result.ok_injective step)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+      obtain ⟨hdlt, hdeq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+      have hi3v : i3.val = vi.val := by
+        have := Result.ok_injective hi3; subst this; exact BeamcProofs.Ssa.cast_usize vi
+      intro w hw
+      have hne : i3.val ≠ w := by
+        rw [hi3v]
+        exact hw (vi, ci) (hdeq ▸ List.getElem_mem hdlt)
+      obtain ⟨he0, hr0⟩ := inv w hw
+      refine ⟨?_, hr0⟩
+      simp only [BeamcProofs.SsaSym.Ext.envOf, hback i2, List.map_set, List.getElem?_set_ne hne]
+      exact he0
+    · nomatch Result.ok_injective step
+  · rintro ⟨p, d⟩ y inv step
+    unfold certcheck_mach.path_check.prim_bo_row_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as i1
+      peel_bind step as i2
+      peel_bind step as ⟨vi, ci⟩
+      peel_bind step as i3
+      peel_bind step as ⟨_, back⟩
+      nomatch Result.ok_injective step
+    · have hy := ControlFlow.done.inj (Result.ok_injective step)
+      subst hy; exact inv
+
+/-- `prim_bo_row` with `RowOut.Next` preserves `env[w]` and `readable[w]` outside `defs`. -/
+theorem prim_bo_row_next_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)} {res : Slice Std.U32}
+    {handler : Std.U32} {work w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler false work =
+      ok (.Next, ar', ps', w')) :
+    ∀ w : Nat, (∀ q ∈ defs.val, q.1.val ≠ w) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[w]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w]? ∧
+      ps'.readable.val[w]? = ps.readable.val[w]? := by
+  unfold certcheck_mach.path_check.prim_bo_row at h
+  peel_bind h as i2 with hi2
+  split at h
+  · nomatch Result.ok_injective h
+  · peel_bind h as ⟨zero, ar1⟩ with h0
+    peel_bind h as i3 with h3
+    peel_bind h as i4 with h4
+    peel_bind h as ⟨raised, ar2⟩ with hr
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · nomatch Result.ok_injective h
+    · peel_bind h as ⟨b1, ar3, w1⟩ with hj1
+      peel_bind h as ⟨b2, ar4, w2⟩ with hj2
+      split at h
+      · split at h
+        · peel_bind h as ps1 with hloop
+          have heq := Result.ok_injective h
+          obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj heq
+          exact prim_bo_row_loop_keeps_outside hloop
+        · nomatch Result.ok_injective h
+      · split at h
+        · nomatch Result.ok_injective h
+        · nomatch Result.ok_injective h
+
+/-- A `RowOut.Next` row of `src_row` (with `takes = false`) preserves `env[w]` and `readable[w]`
+for every `w` not in `CoreToFullSsa.instrDests ins`. -/
+theorem src_row_next_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
+    ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
+      ∀ v : Nat, (∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        ps'.readable.val[v]? = ps.readable.val[v]? := by
+  by_cases hnp : ps'.next_pair = ps.next_pair
+  · obtain ⟨blk, ins, uses, args, ar1, hb, hi, -, -, -, -, -, s3, ar2, hsym, hov2, htail⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_next h hnp
+    refine ⟨blk, ins, hb, hi, fun v hv => ?_⟩
+    have hsup : s3.kind ≠ .Unsupported := by
+      intro hk
+      rcases htail with ⟨hns, -⟩ | ⟨hkind, -⟩ | ⟨hkind, -⟩
+      · simp [hk] at hns
+      · simp [hk] at hkind
+      · simp [hk] at hkind
+    have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE := by
+      rcases htail with ⟨-, har, -⟩ | ⟨-, har, -⟩ | ⟨-, _, _, _, _, _, _, hj, -⟩
+      · subst har; exact hbound
+      · subst har; exact hbound
+      · have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_just _ hj
+        exact Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using hg.len) hbound
+    have hdefs : ∀ p ∈ s3.defs.val, p.1.val ≠ v := fun p hp => by
+      obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup p hp
+      rw [← hdv]; exact hv d hd
+    exact tailNext_keeps_outside htail v hdefs
+  · obtain ⟨blk, ins, uses, args, ar1, hb, hi, -, -, -, -, -, s3, ar2, hsym, hov2, hbar⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier h hnp
+    refine ⟨blk, ins, hb, hi, fun v hv => ?_⟩
+    have hsup : s3.kind ≠ .Unsupported := by
+      rcases hbar with ⟨hk, -⟩ | ⟨hk, -⟩ <;> rcases hk with hk | hk <;> simp [hk]
+    rcases hbar with ⟨-, key, ps1, ar3, r, w1, ps2, ar4, -, hpb, hov3, -, hexc, hbb⟩ |
+      ⟨-, key, ps1, ar3, r, w1, handler, -, hpb, hov3, -, -, hbo⟩
+    · have g := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hexc.choose_spec.2)
+      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE := by
+        rw [hbb.arena] at hbound
+        exact Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using g.len) hbound
+      have hdefs : ∀ p ∈ s3.defs.val, p.1.val ≠ v := fun p hp => by
+        obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup p hp
+        rw [← hdv]; exact hv d hd
+      obtain ⟨-, -, -, henv1, hread1, -⟩ := pair_barrier_shape hpb
+      obtain ⟨⟨n, hps2⟩, -⟩ := hexc.shape hov3
+      obtain ⟨he2, hr2⟩ := binds_keeps_outside hbb.binds v fun d hd => by
+        simp only [List.mem_map] at hd; obtain ⟨p, hp, rfl⟩ := hd; exact hdefs p hp
+      exact ⟨by rw [he2, hps2, henv1], by rw [hr2, hps2, hread1]⟩
+    · have g := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hbo)
+      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE :=
+        Nat.lt_of_le_of_lt (by simpa [BeamcProofs.SsaSym.Ext.absArena] using g.len) hbound
+      have hdefs : ∀ p ∈ s3.defs.val, p.1.val ≠ v := fun p hp => by
+        obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup p hp
+        rw [← hdv]; exact hv d hd
+      obtain ⟨-, -, -, henv1, hread1, -⟩ := pair_barrier_shape hpb
+      obtain ⟨he2, hr2⟩ := prim_bo_row_next_keeps_outside hbo v hdefs
+      exact ⟨by rw [he2, henv1], by rw [hr2, hread1]⟩
+
 end BeamcProofs.CertCheck.CutWalk
