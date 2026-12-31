@@ -1311,7 +1311,9 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
       obtain ⟨hlt1, eop1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
       have a := UScalar.add_equiv rpos 1#usize
       rw [hi2] at a; simp at a
-      rw [show rpos.val + 1 = i2.val by omega, List.getElem?_eq_getElem hlt1, ← eop1]
+      rw [show rpos.val + 1 = i2.val by omega]
+      change mf.ops.slice.val[i2.val]? = some mo
+      rw [List.getElem?_eq_getElem hlt1, ← eop1]
     obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1320,7 +1322,9 @@ theorem resolver_handler_call_spec {p : mach_verify.segprod.Prod} {mf : BeamcCor
       obtain ⟨hlt2, eop2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo1
       have a := UScalar.add_equiv rpos 2#usize
       rw [hi3] at a; simp at a
-      rw [show rpos.val + 2 = i3.val by omega, List.getElem?_eq_getElem hlt2, ← eop2]
+      rw [show rpos.val + 2 = i3.val by omega]
+      change mf.ops.slice.val[i3.val]? = some mo1
+      rw [List.getElem?_eq_getElem hlt2, ← eop2]
     obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨mo2, -, h⟩ := (bind_eq_ok _ _ _).mp h
