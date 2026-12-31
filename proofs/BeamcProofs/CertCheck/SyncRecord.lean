@@ -381,7 +381,7 @@ theorem srcStart_seed {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : psS0.seed.val = [] := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, bar_cont, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+    heap, st5, heap0, st0, st6, room, al, bar_cont, smf_allow, -, -, -, -, -, -, -, hsmf, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   show ps.seed.val = []
   rw [WalkRun.seed hw]
@@ -493,7 +493,7 @@ theorem srcStart_stack {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     psS0.stack_lo = X.abi.stack_lo ∧ psS0.stack_hi = X.abi.stack_hi := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, bar_cont, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+    heap, st5, heap0, st0, st6, room, al, bar_cont, smf_allow, -, -, -, -, -, -, -, hsmf, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   exact WalkRun.stack hw
 
@@ -509,17 +509,17 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState)
       (curE : certcheck_mach.Cursor) (stp : Std.U32) (e : opt_verify.seg.SegEnd)
       (psE : certcheck_mach.path_check.P),
-      (∃ bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),
+      (∃ (bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)) (smf_allow : alloc.vec.Vec Bool),
         Relation.ReflTransGen (MStep X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-          X.f (alloc.vec.Vec.deref bar_cont)) (y, psT)
+          X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) (y, psT)
           ((arE, stE, curE, .End stp e, false), psE)) ∧
       Log psS0 = Log psE ∧ arE.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', hsr', hal', hpr', htr', hsm', hbc', hbf', hloop, hmem, hh1,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbc', hsmf', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -530,6 +530,7 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨-, -, knp, -⟩ := WalkRun.keep hw2
   have knb := WalkRun.nextBar hw2
@@ -544,7 +545,7 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   have ee := he1.of_run hy
   simp only at ee
   subst ee
-  refine ⟨hpc, hsg, _, _, _, stp, e, ps, ⟨bar_cont, rtg_rest r1 (rtg_of_walkRun hw2) end_stuck⟩, rfl,
+  refine ⟨hpc, hsg, _, _, _, stp, e, ps, ⟨bar_cont, smf_allow, rtg_rest r1 (rtg_of_walkRun hw2) end_stuck⟩, rfl,
     heapRead_prefix hh1, rk, ?_⟩
   simp only
   rw [knp, knb]
@@ -558,7 +559,7 @@ theorem gcs_sub (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (hl : Log psS = Log psS0) :
     ∀ g ∈ psT.gc_epochs.val, g ∈ psS.gc_epochs.val := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, -, -, -⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, -, -, -⟩ := tgt_rest R ht hy hs
   have hl' := hl.trans hlog
   simp only [Prod.mk.injEq] at hl'
   rw [hl'.2.2.2.2.2]
@@ -592,7 +593,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
         (∀ stp lit pol, (stp, lit, pol, st.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
         ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
           certcheck_mach.path_check.alive_at psT st.epoch = ok alv := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
   have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
     intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [hy] at this; cases this
   have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠
@@ -601,7 +602,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
   obtain ⟨st3, hp3, rest⟩ := rtg_rest_event run hi hte ne1 ne2
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      X.f (alloc.vec.Vec.deref bar_cont)) (y, psT)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) (y, psT)
       ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp3)
   have hst3_ep : st3.epoch = st2.epoch := by

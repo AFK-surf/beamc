@@ -1115,21 +1115,23 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
       exact congrArg (fun p => p.2.val) heq4
     unfold certcheck_mach.path_check.src_must_facts at hsmust
     unfold certcheck_mach.path_check.src_must_facts_at at hsmust
-    unfold certcheck_mach.path_check.src_must_facts_at_loop0 at hsmust
+    rw [BeamcProofs.Ssa.bind_eq_ok] at hsmust; obtain ⟨sEmpty, -, hsmust⟩ := hsmust
+    unfold certcheck_mach.path_check.src_must_facts_at_in at hsmust
+    unfold certcheck_mach.path_check.src_must_facts_at_in_loop0 at hsmust
     have hblk_ge : ¬ (i5 < alloc.vec.Vec.len X.f.blocks) := by
       intro hlt; have : i5.val < X.f.blocks.val.length := hlt; omega
     have hst_eq : stM = st := by
       refine BeamcProofs.Opt.Escape.loop_success
         (fun (x : certcheck_mach.MState × Std.Usize × Std.Usize ×
             alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize × Std.Usize × Bool) =>
-          certcheck_mach.path_check.src_must_facts_at_loop0.body ar4 X.f x.1 x.2.1 x.2.2.1 x.2.2.2.1
+          certcheck_mach.path_check.src_must_facts_at_in_loop0.body ar4 X.f false sEmpty x.1 x.2.1 x.2.2.1 x.2.2.2.1
             x.2.2.2.2.1 x.2.2.2.2.2.1 x.2.2.2.2.2.2)
         (fun x => x.1 = st ∧ x.2.1 = i5)
         (fun r => r = st)
         ?_ ?_ (st, i5, 0#usize, alloc.vec.Vec.new _, 0#usize, 0#usize, false) stM
         ⟨rfl, rfl⟩ hsmust
       · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ ⟨s2, b2, i2, al2, sp2, jp2, d2⟩ ⟨rfl, rfl⟩ step
-        unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at step
+        unfold certcheck_mach.path_check.src_must_facts_at_in_loop0.body at step
         dsimp only at step
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at step
@@ -1141,7 +1143,7 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         · simp only [ite_true] at step
           cases Result.ok_injective step
       · rintro ⟨s1, b1, i1, al1, sp1, jp1, d1⟩ r ⟨rfl, rfl⟩ done
-        unfold certcheck_mach.path_check.src_must_facts_at_loop0.body at done
+        unfold certcheck_mach.path_check.src_must_facts_at_in_loop0.body at done
         dsimp only at done
         cases d1
         · simp only [Bool.false_eq_true, ite_false] at done
