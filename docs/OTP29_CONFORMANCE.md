@@ -523,6 +523,25 @@ With `unicode` and an `offset` above zero, PCRE2 checks the subject, and looks a
 
 In OTP, too, both calls answer as in beamrt without `unicode`, or if `(?:(?<=zzzz)y)?`, which matches nothing here, is added to the pattern.
 
+## `re`: other known differences
+
+Measured against OTP 29.1.2.
+
+| Call | OTP 29.1.2 | beamrt |
+|---|---|---|
+| `re:run("ab", "(a)\\K\|()\|(z)", [global, dupnames, {capture, [0,1]}])` | `{match,[[{1,0},{0,1}],[{1,0},{-1,0}],[{2,0},{-1,0}]]}` | `{match,[[{1,0},{0,1}],[{2,0},{-1,0}]]}` |
+| `re:run("a\nb", "b", [firstline, {newline, cr}])` | `{match,[{2,1}]}` | `nomatch` |
+| `re:run("a\rb", "b", [firstline, {newline, cr}])` | `nomatch` | `{match,[{2,1}]}` |
+| `re:run("a", "(*NOTEMPTY)^", [global])` | `nomatch` | `{match,[[{0,0}]]}` |
+| 1000 groups `(?<n>a)` and 1000 references `\k<n>`, with `dupnames` | compiles | `{error,{"regular expression is too large",0}}` |
+| 5000 calls of groups in one lookbehind | `{error,{"lookbehind is too complicated",15000}}` | compiles |
+
+- **Empty matches at one place.** With `global`, `\K` can make two empty matches end at one place. OTP tells both if the groups it was asked for differ; beamrt tells the first only.
+- **`firstline`** ends the first line at `\n`, whatever the `newline` option says.
+- **`(*NOTEMPTY)` and `(*NOTEMPTY_ATSTART)`** at the start of a pattern are accepted and do nothing. The options `notempty` and `notempty_atstart` work.
+- **References to a name that groups share** are written out for each group, and a compiled pattern has at most 8 MiB of instructions.
+- **Lookbehinds** that call groups or refer back to them are compiled in some cases where OTP refuses the pattern as too complicated or not limited in length.
+
 ## Exit signals of ports
 
 A port that ends `normal`, however it ends, tells the linked processes that trap exits. A message a port does not take leaves it open and sends its connected process the exit signal `badsig`. Both as OTP 29.1.2 (`e2e_port_signals.erl`), and so is what a port says when its program ends: `{exit_status, N}`, then `eof` (`e2e_port_eof.erl`).
