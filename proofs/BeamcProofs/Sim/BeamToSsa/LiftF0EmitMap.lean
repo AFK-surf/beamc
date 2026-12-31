@@ -538,26 +538,37 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
     (good : Good direct made avoid rows s) :
     Post (FnLift.lift_bs_segment s input l k args idx)
       (fun out => Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack) := by
-  rintro ⟨res, after, outArgs⟩ run
-  have hs : after.hstack = s.hstack :=
-    LiftStackFields.Worker.lift_bs_segment s input l k args idx (res, after, outArgs) run
-  refine ⟨?_, hs⟩
-  have hcur : Steps direct made avoid rows s s := Steps.refl good
-  unfold FnLift.lift_bs_segment at run
-  have step_ok : ∀ {α β : Type} {f : Result α} {g : α → Result β} {b : β},
-      f >>= g = ok b → ∃ a, f = ok a ∧ g a = ok b := fun h => (bind_eq_ok _ _ _).mp h
-  have close_ok : ∀ {a : core.result.Result ssa.BsSegment CompileError} {b : FnLift} {c : alloc.vec.Vec ssa.ValId},
-      ok (a, b, c) = ok (res, after, outArgs) → Steps direct made avoid rows s b →
-      Steps direct made avoid rows s after := by
-    intro a b c heq h
-    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective heq)).2).1 ▸ h
-  repeat first
-    | (exact close_ok run hcur)
-    | (obtain ⟨⟨r, s1⟩, readRun, run⟩ := step_ok run
-       have hcur := hcur.trans (read_steps _ _ _ _ hcur.1 _ readRun)
-       clear readRun)
-    | (obtain ⟨_, _, run⟩ := step_ok run)
-    | (split at run)
+  have hsteps : Post (FnLift.lift_bs_segment s input l k args idx)
+      (fun out => Steps direct made avoid rows s out.2.1) := by
+    have h0 : Steps direct made avoid rows s s := Steps.refl good
+    have bind_read : ∀ {s0 : FnLift} {a : beam.BeamArg} {β : Type}
+        {g : core.result.Result ssa.ValId CompileError × FnLift → Result β} {P : β → Prop},
+        Steps direct made avoid rows s s0 →
+        (∀ r s1, Steps direct made avoid rows s s1 → Post (g (r, s1)) P) →
+        Post (FnLift.read s0 input a idx >>= g) P := by
+      intro s0 a β g P hst hg b hb
+      obtain ⟨⟨r, s1⟩, hr, hgb⟩ := (bind_eq_ok _ _ _).mp hb
+      exact hg r s1 (hst.trans (read_steps s0 input a idx hst.1 (r, s1) hr)) b hgb
+    have bind_any : ∀ {α β : Type} {f : Result α} {g : α → Result β} {P : β → Prop},
+        (∀ a, Post (g a) P) → Post (f >>= g) P := by
+      intro α β f g P hg b hb
+      obtain ⟨a, _, hgb⟩ := (bind_eq_ok _ _ _).mp hb
+      exact hg a b hgb
+    have ret_ok : ∀ {s0 : FnLift} {r : core.result.Result ssa.BsSegment CompileError}
+        {args' : alloc.vec.Vec ssa.ValId},
+        Steps direct made avoid rows s s0 →
+        Post (ok (r, s0, args')) (fun out => Steps direct made avoid rows s out.2.1) := by
+      intro s0 r args' hst out hout
+      obtain rfl := Result.ok_injective hout
+      exact hst
+    unfold FnLift.lift_bs_segment
+    repeat' first
+      | (exact ret_ok (by assumption))
+      | (apply bind_read (by assumption); intro _ _ _)
+      | (apply bind_any; intro _)
+      | split
+  intro out run
+  exact ⟨hsteps out run, LiftStackFields.Worker.lift_bs_segment s input l k args idx out run⟩
 
 /-- Walking the segment list of `bs_create_bin` only appends reads and leaves the handler stack alone. -/
 theorem lift_bs_segments_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
