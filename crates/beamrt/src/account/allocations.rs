@@ -7,6 +7,50 @@ use std::hash::BuildHasherDefault;
 
 type Blocks = hashbrown::HashMap<usize, usize, BuildHasherDefault<FastIdHasher>, System>;
 
+/// The live allocations of a decoded message, moved while its fragment is still private.
+pub(crate) struct MovingAllocations {
+    entries: hashbrown::hash_map::IntoIter<usize, usize, System>,
+    bytes: i64,
+}
+
+impl MovingAllocations {
+    /// Moves a bounded number of entries into the current account. Each increase in the
+    /// receiving account is covered before it takes effect. The caller keeps the sender's
+    /// charge until it can put the loan in the message.
+    pub(crate) fn lend_step(&mut self, made: &Account, budget: &mut usize) -> Option<i64> {
+        if *budget == 0 {
+            return None;
+        }
+        with_active(|receiver| match receiver {
+            Some(receiver) => receiver.change(|r| {
+                let before = r.used();
+                while *budget != 0 {
+                    let Some((address, size)) = self.entries.next() else { break };
+                    r.put(address, size);
+                    *budget -= 1;
+                }
+                let moved = r.used() - before;
+                super::other(-moved);
+                self.bytes += moved;
+            }),
+            None => {
+                // The root does not keep an allocation register.
+                for (_, size) in self.entries.by_ref().take(*budget) {
+                    self.bytes += size as i64;
+                    *budget -= 1;
+                }
+            }
+        });
+        if self.entries.len() != 0 {
+            return None;
+        }
+        let direct = made.used();
+        super::other(-direct);
+        super::line().merge(made.line());
+        Some(self.bytes + direct)
+    }
+}
+
 pub(super) struct Register {
     blocks: Blocks,
     bytes: i64,
@@ -141,6 +185,19 @@ impl Account {
             self.line().add_other(delta);
         }
         result
+    }
+
+    /// Freezes a temporary account so its register can be moved without holding a lock
+    /// across turns. Only the still-private fragment may refer to these allocations.
+    pub(crate) fn move_allocations(&mut self) -> MovingAllocations {
+        let made = self.register.get_mut().unwrap_or_else(|e| e.into_inner());
+        self.lines[0].other.shift(-made.used());
+        made.bytes = 0;
+        let empty = Blocks::with_hasher_in(BuildHasherDefault::new(), System);
+        MovingAllocations {
+            entries: core::mem::replace(&mut made.blocks, empty).into_iter(),
+            bytes: 0,
+        }
     }
 
     /// Transfer the live allocations, excluding the temporary register itself.

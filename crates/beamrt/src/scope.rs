@@ -25,7 +25,7 @@ mod runner;
 pub(crate) use runner::runner_entry;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use runner::step;
-pub(crate) use border::{down, is_loan, received, refuse_foreign, send, unwatch, watch};
+pub(crate) use border::{begin_across_down, begin_across_send, AcrossDown, AcrossSend, down, is_loan, received, refuse_foreign, send, unwatch, watch};
 pub(crate) use meter::{admit, crowd, has_room, pass, pass_bytes, pass_wide, Free, Meter, Paced, Walk, CROWD, PER_RED, STRETCH_BITS, WIDE, WIDE_BYTES, WORD, WORDS_PER_RED};
 pub(crate) use runner::Runner;
 #[cfg(all(test, not(target_arch = "wasm32")))]

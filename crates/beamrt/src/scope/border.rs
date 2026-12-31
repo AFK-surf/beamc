@@ -5,12 +5,12 @@
 //! All of this is where a process number was not found in the current scope, which is why a
 //! process pays for it only with a pid of another scope.
 
-use super::cross::{Packed, Refused};
+use super::cross::{release_encoding, Packed, Packing, Refused, ReportCopy, Unpacking};
 use super::confined::Confined;
 use super::{current, enter, home, ScopeRef, Stay};
 use crate::account::{self, Account};
 use crate::bif::Exc;
-use crate::heap::OwnedTerm;
+use crate::heap::{FragmentCleanup, OwnedTerm};
 use crate::mailbox::{Signal, SIGNAL_BYTES};
 use crate::nif::builtin::MagicRef;
 use crate::process::Process;
@@ -146,6 +146,244 @@ pub(super) fn send_across(
     Ok(())
 }
 
+/// A send through a scope boundary. The dynamic entry keeps this code out of
+/// programs that cannot open an island.
+pub(crate) trait AcrossSend: Send {
+    fn step(&mut self, budget: &mut usize) -> Result<bool, Exc>;
+    fn publish(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool;
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool;
+}
+
+/// # Safety
+/// The sending process keeps the term live and unmoved (as with a local copy).
+pub(crate) unsafe fn begin_across_send(
+    id: u64, alias: Option<u64>, priority: bool, term: Eterm,
+) -> Option<Box<dyn AcrossSend>> {
+    let begin = confined()?.begin_send;
+    // SAFETY: the caller keeps the source term live.
+    unsafe { begin(id, alias, priority, term) }
+}
+
+pub(super) unsafe fn begin_send(
+    id: u64, alias: Option<u64>, priority: bool, term: Eterm,
+) -> Option<Box<dyn AcrossSend>> {
+    let there = home(id)?;
+    Some(Box::new(SendAcross {
+        id,
+        alias: alias.and_then(NonZeroU64::new),
+        priority,
+        // SAFETY: the source remains live in the sending process.
+        packing: Some(unsafe { Packing::new(term, None) }),
+        packed: None,
+        there,
+        message: None,
+    }))
+}
+
+struct SendAcross {
+    id: u64,
+    alias: Option<NonZeroU64>,
+    priority: bool,
+    packing: Option<Packing>,
+    packed: Option<Packed>,
+    message: Option<Box<LentMessage>>,
+    // The visit outlives every use of terms created in that scope.
+    there: Visit,
+}
+
+impl AcrossSend for SendAcross {
+    fn step(&mut self, budget: &mut usize) -> Result<bool, Exc> {
+        if let Some(packing) = &mut self.packing {
+            self.packed = packing.step(budget).map_err(|error| match error {
+                Refused::Term => Exc::badarg(),
+                Refused::Memory => {
+                    let here = current();
+                    if !here.is_root() {
+                        here.account().line().pass_limit();
+                    }
+                    Exc::system_limit()
+                }
+            })?;
+            if self.packed.is_none() {
+                return Ok(false);
+            }
+            self.packing = None;
+        }
+        if *budget == 0 {
+            return Ok(false);
+        }
+        let message = self.message.get_or_insert_with(|| Box::new(LentMessage::new(current().account.clone())));
+        let done = {
+            let _in = enter(self.there.scope);
+            if self.there.is_ending() {
+                return Ok(true);
+            }
+            message.step(self.packed.as_ref().expect("encoded message"), budget)?
+        };
+        Ok(done && release_encoding(&mut self.packed, budget, scheduler::COPY_BYTES_PER_WORK))
+    }
+
+    fn publish(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if let Some(message) = &mut self.message {
+            let _in = enter(self.there.scope);
+            if !self.there.is_ending() && message.moving.is_none() {
+                if let Some(msg) = message.ready.take() {
+                    let signal = Signal::Foreign { alias: self.alias, priority: self.priority, msg };
+                    if let Err(Signal::Foreign { msg, .. }) = scheduler::deliver_to_pid(
+                        self.there.scope, self.id, signal, self.priority,
+                    ) {
+                        message.cleanup = Some(FragmentCleanup::new(msg.frag));
+                    }
+                }
+            }
+        }
+        self.abort_step(budget, bytes_per_work)
+    }
+
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if let Some(packing) = &mut self.packing {
+            if !packing.abort_step(budget, bytes_per_work) {
+                return false;
+            }
+            self.packing = None;
+        }
+        if !release_encoding(&mut self.packed, budget, bytes_per_work) {
+            return false;
+        }
+        if let Some(message) = &mut self.message {
+            let done = {
+                let _in = enter(self.there.scope);
+                message.abort_step(budget, bytes_per_work)
+            };
+            if !done {
+                return false;
+            }
+            self.message = None;
+        }
+        true
+    }
+}
+
+impl Drop for SendAcross {
+    fn drop(&mut self) {
+        // Normally the sender gives up the state only after the final cleanup turn.
+        // An unwind still has to drop the fragment in its own scope and settle its loan.
+        loop {
+            let mut budget = usize::MAX;
+            if self.abort_step(&mut budget, crate::bulk::COPY_BYTES_PER_RED) {
+                break;
+            }
+        }
+    }
+}
+
+struct LentMessage {
+    made: Account,
+    lender: Option<Arc<Account>>,
+    charged: i64,
+    decoding: Option<Unpacking>,
+    ready: Option<OwnedTerm>,
+    loan: Option<Eterm>,
+    moving: Option<account::allocations::MovingAllocations>,
+    cleanup: Option<FragmentCleanup>,
+    transferred: bool,
+}
+
+impl LentMessage {
+    fn new(lender: Option<Arc<Account>>) -> Self {
+        Self {
+            made: Account::limited(u64::MAX),
+            lender,
+            charged: 0,
+            decoding: Some(Unpacking::default()),
+            ready: None,
+            loan: None,
+            moving: None,
+            cleanup: None,
+            transferred: false,
+        }
+    }
+
+    fn set_charge(&mut self, bytes: i64) {
+        account::charge(self.lender.as_deref(), bytes - self.charged);
+        self.charged = bytes;
+    }
+
+    fn step(&mut self, packed: &Packed, budget: &mut usize) -> Result<bool, Exc> {
+        if let Some(decoder) = &mut self.decoding {
+            let active = account::switch(Some(&self.made));
+            let decoded = decoder.step(packed, budget);
+            if let Ok(Some(term)) = decoded {
+                let mut frag = core::mem::take(&mut decoder.frag);
+                self.decoding = None;
+                self.loan = Some(LOANS.make_in(&mut frag, Loan {
+                    lender: self.lender.clone(),
+                    bytes: AtomicI64::new(0),
+                }).unwrap_or_else(|| crate::fatal::out_of_memory(size_of::<Loan>())));
+                self.ready = Some(OwnedTerm { term, frag });
+            }
+            drop(active);
+            self.set_charge(self.made.used());
+            match decoded {
+                Ok(None) => return Ok(false),
+                Ok(Some(_)) => self.moving = Some(self.made.move_allocations()),
+                Err(_) => return Err(Exc::badarg()),
+            }
+        }
+        Ok(self.lend_step(budget))
+    }
+
+    fn lend_step(&mut self, budget: &mut usize) -> bool {
+        let Some(moving) = &mut self.moving else { return true };
+        let offered = (*budget).min(256);
+        let mut left = offered;
+        let moved = moving.lend_step(&self.made, &mut left);
+        *budget -= offered - left;
+        let Some(bytes) = moved else { return false };
+        self.moving = None;
+        let key = self.loan.take().expect("unpublished loan");
+        let loan = LOANS.get(&key).expect("loan belongs to the fragment");
+        // The fragment's allocations are already covered. Charge its queue position
+        // and leave the whole charge with the loan before exposing the message.
+        account::other(-PLACE_BYTES);
+        self.set_charge(bytes + PLACE_BYTES);
+        loan.bytes.store(bytes, Ordering::Relaxed);
+        self.charged = 0;
+        self.transferred = true;
+        true
+    }
+
+    fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if !self.lend_step(budget) {
+            return false;
+        }
+        if let Some(ready) = self.ready.take() {
+            self.cleanup = Some(FragmentCleanup::new(ready.frag));
+        }
+        if !self.transferred {
+            // Partially decoded data have no loan yet. Free them in their own account.
+            let active = account::switch(Some(&self.made));
+            if let Some(decoder) = self.decoding.take() {
+                self.cleanup = Some(FragmentCleanup::new(decoder.frag));
+            }
+            let done = self.cleanup.as_mut().is_none_or(|cleanup| cleanup.run(budget, bytes_per_work));
+            drop(active);
+            self.set_charge(if done { 0 } else { self.made.used() });
+            if !done {
+                return false;
+            }
+            self.cleanup = None;
+        }
+        if let Some(cleanup) = &mut self.cleanup {
+            if !cleanup.run(budget, bytes_per_work) {
+                return false;
+            }
+            self.cleanup = None;
+        }
+        true
+    }
+}
+
 /// Gives process `id`, of whichever scope, the signal `make` makes in that scope. Whether there is
 /// such a process.
 fn signal(id: u64, priority: bool, make: impl FnOnce() -> Signal) -> bool {
@@ -241,6 +479,71 @@ pub(super) fn down_across(watcher: Eterm, ref_id: u64, reason: Eterm, priority: 
     });
 }
 
+/// Delivers a monitor report while the exiting process still owns its reason.
+pub(crate) trait AcrossDown: Send {
+    fn step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool;
+}
+
+/// # Safety
+/// The caller keeps the original reason alive and unmoved until the report ends.
+pub(crate) unsafe fn begin_across_down(
+    watcher: Eterm, ref_id: u64, reason: Eterm, priority: bool,
+) -> Option<Box<dyn AcrossDown>> {
+    let begin = confined()?.begin_down;
+    // SAFETY: the caller holds the reason while the report is in progress.
+    unsafe { begin(watcher, ref_id, reason, priority) }
+}
+
+pub(super) unsafe fn begin_down(
+    watcher: Eterm, ref_id: u64, reason: Eterm, priority: bool,
+) -> Option<Box<dyn AcrossDown>> {
+    let id = watcher.pid_id();
+    let there = home(id)?;
+    Some(Box::new(DownAcross {
+        id,
+        ref_id,
+        priority,
+        // SAFETY: the exit state holds the reason.
+        report: Some(unsafe { ReportCopy::new(reason, Some(REASON_BYTES)) }),
+        cleanup: None,
+        there,
+    }))
+}
+
+struct DownAcross {
+    id: u64,
+    ref_id: u64,
+    priority: bool,
+    report: Option<ReportCopy>,
+    cleanup: Option<FragmentCleanup>,
+    there: Visit,
+}
+
+impl AcrossDown for DownAcross {
+    fn step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if let Some(report) = &mut self.report {
+            let reason = match report.step(self.there.scope, budget, bytes_per_work) {
+                Ok(None) => return false,
+                Ok(Some(reason)) => reason,
+                Err(_) => OwnedTerm::immediate(exited()),
+            };
+            self.report = None;
+            let _in = enter(self.there.scope);
+            let signal = Signal::MonitorDown { ref_id: self.ref_id, reason };
+            if let Err(Signal::MonitorDown { reason, .. }) = scheduler::deliver_to_pid(
+                self.there.scope, self.id, signal, self.priority,
+            ) {
+                if !reason.frag.is_empty() {
+                    self.cleanup = Some(FragmentCleanup::new(reason.frag));
+                }
+            }
+        }
+        let Some(cleanup) = &mut self.cleanup else { return true };
+        let _in = enter(self.there.scope);
+        cleanup.run(budget, bytes_per_work)
+    }
+}
+
 /// Stands for a reason that is not told.
 pub(super) fn exited() -> Eterm {
     crate::atom!("exited")
@@ -279,7 +582,18 @@ mod tests {
     }
 
     fn sent(h: &mut Proc, to: Eterm, msg: Eterm) -> Result<(), BadDest> {
-        scheduler::send(Some(h.process()), to, msg, false)
+        h.push_root(msg);
+        loop {
+            let msg = h.pop_root().unwrap();
+            h.push_root(msg);
+            match scheduler::send_compiled(h.process(), to, msg) {
+                Err(error) if error.is_trap() => h.yield_now(),
+                result => {
+                    h.pop_root();
+                    return result.map_err(|_| BadDest);
+                }
+            }
+        }
     }
 
     /// Waits until `h` has `n` messages it has not received.
@@ -361,6 +675,97 @@ mod tests {
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
             assert_eq!(lent(&scope), 0);
             assert_eq!(sent(h, s.entry, reply), Ok(()), "to a process that ended");
+        });
+    }
+
+    #[test]
+    fn a_crossing_send_can_be_given_up_during_count_decode_or_loan() {
+        owner(|owner| {
+            let entry = body(|h| {
+                let parent = h.x(0);
+                let mut list = Eterm::NIL;
+                for i in 0..4096 {
+                    let binary = heap::make_binary(h.process(), &[i as u8; 512]);
+                    list = heap::make_cons(h.process(), binary, list);
+                }
+                for phase in 0..4 {
+                    let mut send = SendAcross {
+                        id: parent.pid_id(),
+                        alias: None,
+                        priority: false,
+                        // No other process can touch this heap, and this loop does not yield.
+                        packing: Some(unsafe { Packing::new(list, None) }),
+                        packed: None,
+                        there: home(parent.pid_id()).unwrap(),
+                        message: None,
+                    };
+                    let reached = |send: &SendAcross| match phase {
+                        0 => send.packing.is_some(),
+                        1 => send.message.as_ref().is_some_and(|msg| msg.decoding.is_some() && msg.charged > 0),
+                        2 => send.message.as_ref().is_some_and(|msg| msg.moving.is_some()),
+                        _ => send.packed.is_some() && send.message.as_ref().is_some_and(|msg| msg.transferred),
+                    };
+                    assert!(!send.step(&mut 1).unwrap());
+                    while !reached(&send) {
+                        assert!(!send.step(&mut 1).unwrap());
+                    }
+                    while !send.abort_step(&mut 1, 512) {}
+                    assert!(send.message.is_none() && send.packing.is_none());
+                }
+            });
+            let parent = owner.pid();
+            let (s, scope) = started(owner, 64 * MB, entry, parent);
+            assert_eq!(outcome(owner, &s, &scope), "{returned,normal}");
+            assert_eq!(lent(&scope), 0);
+            assert_eq!(owner.receive_any(Some(Duration::ZERO)), None);
+        });
+    }
+
+    #[test]
+    fn a_map_with_long_keys_crosses_one_work_unit_at_a_time() {
+        owner(|_| {
+            let mut source = heap::HeapFrag::new();
+            let mut bytes = [0; 8192];
+            let pairs: Vec<_> = (0..48).rev().map(|i| {
+                bytes[8191] = i as u8;
+                (heap::make_binary(&mut source, &bytes), Eterm::small(i))
+            }).collect();
+            let map = crate::map::from_pairs(&mut source, &pairs);
+            // SAFETY: source stays alive and unmoved throughout the encoding.
+            let mut packing = unsafe { Packing::new(map, None) };
+            let packed = (0..200_000).find_map(|_| packing.step(&mut 1).unwrap()).unwrap();
+            let mut decoding = Unpacking::default();
+            let copy = (0..200_000).find_map(|_| decoding.step(&packed, &mut 1).unwrap()).unwrap();
+            assert!(crate::term::eq(map, copy));
+        });
+    }
+
+    #[test]
+    fn a_wide_record_and_large_integer_cross_in_order() {
+        owner(|owner| {
+            let entry = body(|h| {
+                let message = next(h);
+                let parent = h.x(0);
+                let result = sent(h, parent, message);
+                assert_eq!(result, Ok(()));
+            });
+            let parent = owner.pid();
+            let (s, scope) = started(owner, 64 * MB, entry, parent);
+            let mut fields = Vec::new();
+            for i in 0..513 {
+                fields.push(Eterm::from_atom(crate::atom::intern(&format!("cross_record_{i}"))));
+            }
+            let integer = heap::make_bignum(owner.process(), true, &[u64::MAX; 2048]);
+            let mut values = [Eterm::NIL; 513];
+            values[512] = integer;
+            let record = crate::record::make(
+                owner.process(), crate::atom!("erlang"), crate::atom!("ok"), true, &fields, &values,
+            );
+            assert_eq!(sent(owner, s.entry, record), Ok(()));
+            let message = next(owner);
+            assert_eq!(crate::record::names(message), fields);
+            assert!(crate::term::eq(crate::record::value(message, 512), integer));
+            assert_eq!(outcome(owner, &s, &scope), "{returned,normal}");
         });
     }
 

@@ -39,6 +39,13 @@ pub(crate) const COPY_BYTES_PER_RED: usize = 1024;
 /// Bytes handled between budget checks.
 const CHUNK: usize = 64 * COPY_BYTES_PER_RED;
 
+/// Charges completed work, returning any remainder to charge on later turns.
+pub(crate) fn debit_work(budget: &mut usize, used: usize) -> usize {
+    let due = used.saturating_sub(*budget);
+    *budget = budget.saturating_sub(used);
+    due
+}
+
 /// How an output whose length the input determines (`list_to_bitstring/1`, the large-output
 /// path of `iolist_to_binary/1`) gets its buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +92,12 @@ struct Chunks {
 
 struct Join {
     out: Vec<u8>,
-    /// The next sealed chunk to copy and the bytes of it already copied.
+    position: JoinPosition,
+}
+
+/// The next sealed chunk to copy and the bytes of it already copied.
+#[derive(Default)]
+pub(crate) struct JoinPosition {
     chunk: usize,
     offset: usize,
 }
@@ -150,38 +162,71 @@ impl OutBuf {
         let Some(chunks) = self.chunks.as_deref_mut() else {
             return Ok(Some(core::mem::take(&mut self.head)));
         };
-        if chunks.join.is_none() {
-            chunks.join = Some(Join {
-                out: exact_vec(total)?,
-                chunk: 0,
-                offset: 0,
-            });
+        let mut join = match chunks.join.take() {
+            Some(join) => join,
+            None => Join { out: exact_vec(total)?, position: JoinPosition::default() },
+        };
+        if self.drain_join(&mut join.position, budget, |src| join.out.extend_from_slice(src)) {
+            return Ok(Some(join.out));
         }
-        let join = chunks.join.as_mut().expect("join started");
-        while join.chunk <= chunks.sealed.len() {
-            let src = chunks.sealed.get(join.chunk).unwrap_or(&self.head);
-            let n = (src.len() - join.offset).min(CHUNK);
-            join.out
-                .extend_from_slice(&src[join.offset..join.offset + n]);
-            join.offset += n;
-            if join.offset == src.len() {
-                if let Some(done) = chunks.sealed.get_mut(join.chunk) {
+        self.chunks.as_mut().expect("a partial join has chunks").join = Some(join);
+        Ok(None)
+    }
+
+    pub(crate) fn take_small(&mut self) -> Option<Vec<u8>> {
+        self.chunks.is_none().then(|| core::mem::take(&mut self.head))
+    }
+
+    /// Copies a large output into storage chosen by the caller and releases each
+    /// sealed chunk as it becomes unnecessary.
+    pub(crate) fn drain_join(
+        &mut self, position: &mut JoinPosition, budget: &mut usize, mut copy: impl FnMut(&[u8]),
+    ) -> bool {
+        let chunks = self.chunks.as_deref_mut().expect("a large join has chunks");
+        while *budget != 0 && position.chunk <= chunks.sealed.len() {
+            let src = chunks.sealed.get(position.chunk).unwrap_or(&self.head);
+            let n = (src.len() - position.offset)
+                .min(CHUNK)
+                .min(budget.saturating_mul(COPY_BYTES_PER_RED));
+            copy(&src[position.offset..position.offset + n]);
+            position.offset += n;
+            if position.offset == src.len() {
+                if let Some(done) = chunks.sealed.get_mut(position.chunk) {
                     *done = Vec::new();
                 }
-                join.chunk += 1;
-                join.offset = 0;
+                position.chunk += 1;
+                position.offset = 0;
             }
-            let units = n.div_ceil(COPY_BYTES_PER_RED);
-            if *budget <= units && join.chunk <= chunks.sealed.len() {
-                *budget = 0;
-                return Ok(None);
-            }
-            *budget = budget.saturating_sub(units);
+            *budget -= n.div_ceil(COPY_BYTES_PER_RED);
         }
-        let out = chunks.join.take().map(|join| join.out).unwrap_or_default();
+        if position.chunk <= chunks.sealed.len() {
+            return false;
+        }
         self.chunks = None;
         self.head = Vec::new();
-        Ok(Some(out))
+        true
+    }
+
+    /// Gives back the chunks of an output that no longer has a reader.
+    pub(crate) fn discard_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if let Some(chunks) = &mut self.chunks {
+            while !chunks.sealed.is_empty() {
+                if *budget == 0 {
+                    return false;
+                }
+                let chunk = chunks.sealed.pop().unwrap();
+                *budget = budget.saturating_sub(1 + chunk.capacity() / bytes_per_work);
+            }
+            self.chunks = None;
+        }
+        if self.head.capacity() != 0 {
+            if *budget == 0 {
+                return false;
+            }
+            *budget = budget.saturating_sub(1 + self.head.capacity() / bytes_per_work);
+            self.head = Vec::new();
+        }
+        true
     }
 
     /// Joins in place ([`OutBuf::join`] charged to `p`'s reductions): true once the output
@@ -944,6 +989,13 @@ mod tests {
             assert_eq!(chunk.capacity(), OUT_CHUNK);
         }
         assert_eq!(out.len(), want.len());
+        let mut budget = 1;
+        assert!(out.join(&mut budget).expect("joined").is_none());
+        assert_eq!(budget, 0);
+        assert_eq!(
+            out.chunks.as_ref().unwrap().join.as_ref().unwrap().out.len(),
+            COPY_BYTES_PER_RED,
+        );
         let joined = loop {
             let mut budget = 3;
             if let Some(joined) = out.join(&mut budget).expect("joined") {

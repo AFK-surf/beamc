@@ -224,18 +224,7 @@ impl EncodeJob {
         while budget != 0 {
             match &mut self.stage {
                 EncodeStage::Terms => {
-                    // At most UNIT_BYTES a unit, so `room / UNIT_BYTES` units never make a
-                    // large chunk reallocate. A fun's size is patched in after its
-                    // environment: its bytes stay in the chunk being written until then.
-                    let units = if self.cursor.patches == 0 {
-                        self.out
-                            .tail(UNIT_BYTES)
-                            .map_err(|_| EtfError::SystemLimit)?;
-                        budget.min((self.out.room() / UNIT_BYTES).max(1))
-                    } else {
-                        budget
-                    };
-                    let (used, done) = self.cursor.step(units, self.out.head())?;
+                    let (used, done) = self.cursor.write_terms::<false>(&mut self.out, budget)?;
                     spend(&mut budget, used);
                     if done {
                         self.stage = EncodeStage::Join;
@@ -303,6 +292,126 @@ impl EncodeJob {
     }
 }
 
+/// An encoding going from one scope to another. Large joined outputs use a heap
+/// block so that the sender can relinquish a mapped output in steps.
+pub(crate) struct ScopeEncode {
+    cursor: EncodeState,
+    out: crate::bulk::OutBuf,
+    terms_done: bool,
+    work_due: usize,
+    join: Option<ScopeJoin>,
+}
+
+struct ScopeJoin {
+    block: crate::heap::Block,
+    position: crate::bulk::JoinPosition,
+    written: usize,
+}
+
+pub(crate) enum ScopeBytes {
+    Small(Vec<u8>),
+    Large { block: crate::heap::Block, len: usize },
+}
+
+impl ScopeBytes {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Small(bytes) => bytes,
+            Self::Large { block, len } => {
+                // SAFETY: a joined encoding exposes only the bytes written by the encoder.
+                unsafe { core::slice::from_raw_parts(block.start().cast(), *len) }
+            }
+        }
+    }
+
+    pub(crate) fn discard_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if *budget == 0 {
+            return false;
+        }
+        match self {
+            Self::Small(bytes) => {
+                *budget = budget.saturating_sub(1 + bytes.capacity() / bytes_per_work);
+                *bytes = Vec::new();
+                true
+            }
+            Self::Large { block, len } => {
+                // There is no reader after reclamation begins.
+                *len = 0;
+                let returned = block.release_step(budget.saturating_mul(bytes_per_work));
+                *budget = budget.saturating_sub(1 + returned.bytes / bytes_per_work);
+                returned.done
+            }
+        }
+    }
+}
+
+impl ScopeEncode {
+    pub(crate) fn new(term: Eterm, report: Option<usize>) -> Self {
+        Self {
+            cursor: EncodeState::crossing(term.0, report),
+            out: crate::bulk::OutBuf::new(Vec::with_capacity(64)),
+            terms_done: false,
+            work_due: 0,
+            join: None,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.out.len()
+    }
+
+    pub(crate) fn step(&mut self, budget: &mut usize) -> Result<Option<ScopeBytes>, EtfError> {
+        self.work_due = crate::bulk::debit_work(budget, self.work_due);
+        while !self.terms_done && *budget != 0 {
+            let (used, done) = self.cursor.write_terms::<true>(&mut self.out, *budget)?;
+            self.work_due = crate::bulk::debit_work(budget, used);
+            self.terms_done = done;
+        }
+        if *budget == 0 {
+            return Ok(None);
+        }
+        if let Some(bytes) = self.out.take_small() {
+            return Ok(Some(ScopeBytes::Small(bytes)));
+        }
+        if self.join.is_none() {
+            let words = self.out.len().div_ceil(size_of::<u64>());
+            let block = crate::heap::Block::try_new(words).ok_or(EtfError::SystemLimit)?;
+            self.join = Some(ScopeJoin { block, position: Default::default(), written: 0 });
+        }
+        let join = self.join.as_mut().expect("joining a large encoding");
+        let done = self.out.drain_join(&mut join.position, budget, |src| {
+            // SAFETY: the block has room for all the encoded bytes, and the input
+            // chunks are owned by a separate allocation.
+            unsafe {
+                core::ptr::copy_nonoverlapping(src.as_ptr(), join.block.start().cast::<u8>().add(join.written), src.len());
+            }
+            join.written += src.len();
+        });
+        Ok(done.then(|| {
+            let join = self.join.take().unwrap();
+            ScopeBytes::Large { block: join.block, len: join.written }
+        }))
+    }
+
+    pub(crate) fn discard_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if !self.out.discard_step(budget, bytes_per_work) {
+            return false;
+        }
+        if let Some(join) = &mut self.join {
+            if *budget == 0 {
+                return false;
+            }
+            let returned = join.block.release_step(budget.saturating_mul(bytes_per_work));
+            *budget = budget.saturating_sub(1 + returned.bytes / bytes_per_work);
+            if !returned.done {
+                return false;
+            }
+            self.join = None;
+        }
+        true
+    }
+}
+
 #[derive(Clone, Copy)]
 enum EncodeOp {
     Term(Eterm),
@@ -336,6 +445,7 @@ enum EncodeOp {
         bytes: usize,
     },
     Map,
+    StandIn,
     PatchFunSize {
         start: usize,
     },
@@ -355,6 +465,11 @@ struct Ordering {
     sorting: Sorting,
 }
 
+struct StandIn {
+    text: term::Printer,
+    written: Option<usize>,
+}
+
 pub(crate) struct EncodeState {
     stack: crate::term::InlineStack<EncodeOp, 32>,
     maps: Row<MapEncode>,
@@ -367,28 +482,35 @@ pub(crate) struct EncodeState {
     legacy_minor: Option<u8>,
     /// Of a term for another scope: put text in place of what must stay in this one, instead of
     /// refusing it.
-    lossy: bool,
+    report: Option<usize>,
+    stand_in: Option<Box<StandIn>>,
 }
 
 impl EncodeState {
-    /// Encodes `term` for another scope ([`crate::scope`]): funs, ports and handles of the
-    /// runtime's objects stay in theirs. Without them the term is refused, unless it is `lossy`.
-    pub(crate) fn crossing(term: Term, lossy: bool) -> Self {
-        Self { lossy, ..Self::new(term) }
+    /// Funs, ports and handles of the runtime's objects stay in their scope. Reports can
+    /// describe them within the report size limit.
+    fn crossing(term: Term, report: Option<usize>) -> Self {
+        Self { report, ..Self::new(term) }
     }
 
-    /// The text that stands for `term`, which cannot leave its scope.
-    fn stand_in(&self, term: Eterm, out: &mut Vec<u8>) -> Result<(), EtfError> {
-        let text = match term.is_atom() {
-            true => atom::name(term.atom_id()).unwrap_or("").to_owned(),
-            false => heap::format_term(term.0),
-        };
-        if !self.lossy {
-            return Err(EtfError::Unencodable(text));
+    fn stand_in(&mut self, term: Eterm, out: &mut Vec<u8>) -> Result<(), EtfError> {
+        if self.report.is_none() {
+            // The caller only needs the refusal. Formatting a forbidden term could itself
+            // take longer than all the permitted encoding work.
+            return Err(EtfError::Unencodable(String::new()));
         }
-        out.push(BINARY_EXT);
-        out.extend_from_slice(&(text.len() as u32).to_be_bytes());
-        out.extend_from_slice(text.as_bytes());
+        if term.is_atom() {
+            let text = atom::name(term.atom_id()).unwrap_or("");
+            out.push(BINARY_EXT);
+            out.extend_from_slice(&(text.len() as u32).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
+        } else {
+            self.stand_in = Some(Box::new(StandIn {
+                text: term::Printer::new(term, term::Style::Plain, None),
+                written: None,
+            }));
+            self.stack.push(EncodeOp::StandIn);
+        }
         Ok(())
     }
 
@@ -406,8 +528,24 @@ impl EncodeState {
             ordering: None,
             patches: 0,
             legacy_minor,
-            lossy: false,
+            report: None,
+            stand_in: None,
         }
+    }
+
+    #[inline]
+    fn write_terms<const CROSSING: bool>(
+        &mut self, out: &mut crate::bulk::OutBuf, budget: usize,
+    ) -> Result<(usize, bool), EtfError> {
+        // One unit writes at most UNIT_BYTES. Keep a local fun's environment in
+        // the current chunk until the encoder has filled in its ETF size field.
+        let units = if self.patches == 0 {
+            out.tail(UNIT_BYTES).map_err(|_| EtfError::SystemLimit)?;
+            budget.min((out.room() / UNIT_BYTES).max(1))
+        } else {
+            budget
+        };
+        self.run::<CROSSING>(units, out.head())
     }
 
     pub(crate) fn step(&mut self, budget: usize, out: &mut Vec<u8>) -> Result<(usize, bool), EtfError> {
@@ -602,6 +740,31 @@ impl EncodeState {
                     }
                     continue;
                 }
+                EncodeOp::StandIn => {
+                    let text = self.stand_in.as_mut().expect("stand-in in progress");
+                    if let Some(start) = text.written {
+                        let end = (start + 256).min(text.text.out.len());
+                        out.extend_from_slice(&text.text.out[start..end]);
+                        if end == text.text.out.len() {
+                            self.stand_in = None;
+                            continue;
+                        }
+                        text.written = Some(end);
+                    } else {
+                        let done = text.text.go_on(256);
+                        let len = text.text.out.len();
+                        if len > self.report.expect("stand-ins are for reports") {
+                            return Err(EtfError::SystemLimit);
+                        }
+                        if done {
+                            out.push(BINARY_EXT);
+                            out.extend_from_slice(&(len as u32).to_be_bytes());
+                            text.written = Some(0);
+                        }
+                    }
+                    stack.push(EncodeOp::StandIn);
+                    continue;
+                }
                 EncodeOp::PatchFunSize { start } => {
                     self.patches -= 1;
                     let size = (out.len() - start - 1) as u32;
@@ -618,7 +781,7 @@ impl EncodeState {
                 continue;
             }
             if cur.is_atom() {
-                if CROSSING && self.lossy && crate::atom::is_own(cur.atom_id()) {
+                if CROSSING && self.report.is_some() && crate::atom::is_own(cur.atom_id()) {
                     self.stand_in(cur, out)?;
                     continue;
                 }
@@ -970,6 +1133,14 @@ enum DecodeLeaf {
         negative: bool,
         limbs: Vec<u64>,
     },
+    InternalBig {
+        end: usize,
+        integer: crate::heap::BignumBuilder,
+    },
+    RecordFields {
+        left: usize,
+        record: crate::heap::TupleBuilder,
+    },
     Map { outer: usize },
 }
 
@@ -997,6 +1168,9 @@ pub struct Decoder<'a, 'h> {
     /// bytes are those of a scope other than the root's. `fun M:F/A` is a name anybody may write;
     /// whether the scope may call it is asked when it does (`program::is_callable`).
     data_only: bool,
+    /// Input produced by the runtime's own crossing encoder: boxed integers and
+    /// record definitions were already canonical in the source scope.
+    scope_encoding: bool,
 }
 
 impl<'a, 'h> Decoder<'a, 'h> {
@@ -1008,7 +1182,17 @@ impl<'a, 'h> Decoder<'a, 'h> {
             safe: false,
             atom_cache: None,
             data_only: false,
+            scope_encoding: false,
         }
+    }
+
+    pub(crate) fn for_scope(
+        data: &'a [u8], heap: &'h mut TermHeap<impl TermAlloc>, known_atoms: bool,
+    ) -> Self {
+        let mut decoder = Self::new(data, heap);
+        decoder.safe = known_atoms;
+        decoder.scope_encoding = true;
+        decoder
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], EtfError> {
@@ -1302,6 +1486,29 @@ impl<'a, 'h> Decoder<'a, 'h> {
                             state.value = Some(self.heap.big_from_mag(*negative, limbs));
                         }
                     }
+                    DecodeLeaf::InternalBig { end, integer } => {
+                        let raw = self.take((*end - self.pos).min(256))?;
+                        let mut words = [0; 32];
+                        for (word, raw) in words.iter_mut().zip(raw.chunks(8)) {
+                            let mut bytes = [0; 8];
+                            bytes[..raw.len()].copy_from_slice(raw);
+                            *word = u64::from_le_bytes(bytes);
+                        }
+                        if integer.write_limbs(&words[..raw.len().div_ceil(8)]) {
+                            let DecodeLeaf::InternalBig { integer, .. } = leaf else { unreachable!() };
+                            state.value = Some(integer.finish().0);
+                            continue;
+                        }
+                    }
+                    DecodeLeaf::RecordFields { left, record } => {
+                        record.push(Eterm(self.atom()?));
+                        *left -= 1;
+                        if *left == 0 {
+                            let DecodeLeaf::RecordFields { record, .. } = leaf else { unreachable!() };
+                            frames.push(DecodeFrame::Tuple { tuple: record });
+                            continue;
+                        }
+                    }
                     DecodeLeaf::Map { outer } => {
                         let left = budget - work;
                         let (used, done) = state.map.step(&mut self.heap, left);
@@ -1352,6 +1559,17 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     }
                     let neg = self.u8()? != 0;
                     let end = self.checked_end(n)?;
+                    if self.scope_encoding && n > 256 {
+                        let words = n.div_ceil(8);
+                        if !scope::has_room((words + 1) * size_of::<u64>()) {
+                            return Err(EtfError::SystemLimit);
+                        }
+                        state.leaf = Some(DecodeLeaf::InternalBig {
+                            end,
+                            integer: crate::heap::BignumBuilder::new(&mut self.heap, neg, words),
+                        });
+                        continue;
+                    }
                     state.leaf = Some(DecodeLeaf::Big {
                         end,
                         negative: neg,
@@ -1411,11 +1629,11 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     let bits = (n != 0 && last_bits != 8)
                         .then(|| (n as u64 - 1) * 8 + u64::from(last_bits));
                     let end = self.checked_end(n)?;
-                    state.leaf = Some(DecodeLeaf::Bytes {
-                        end,
-                        bits,
-                        bytes: Vec::new(),
-                    });
+                    let mut bytes = Vec::new();
+                    if self.scope_encoding {
+                        bytes.try_reserve_exact(n).map_err(|_| EtfError::SystemLimit)?;
+                    }
+                    state.leaf = Some(DecodeLeaf::Bytes { end, bits, bytes });
                     continue;
                 }
                 PID_EXT | NEW_PID_EXT => {
@@ -1545,6 +1763,16 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     };
                     let module = self.atom()?;
                     let name = self.atom()?;
+                    if self.scope_encoding && n > scope::WIDE {
+                        if !scope::has_room((2 * n + 4) * size_of::<Term>()) {
+                            return Err(EtfError::SystemLimit);
+                        }
+                        state.leaf = Some(DecodeLeaf::RecordFields {
+                            left: n,
+                            record: record::begin(&mut self.heap, Eterm(module), Eterm(name), exported, n),
+                        });
+                        continue;
+                    }
                     // Of the fields, of those sorted, and of the values.
                     if n > scope::WIDE && !(scope::has_room(3 * size_of::<Term>() * n) && scope::pass(n)) {
                         return Err(EtfError::SystemLimit);

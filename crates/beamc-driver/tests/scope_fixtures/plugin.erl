@@ -102,7 +102,15 @@ nests(Limits) -> why(catch beamc_scope:run(Limits, fun ?MODULE:answer/1, 1)).
 
 serve(Owner) -> Owner ! {serving, self()}, loop().
 
-loop() -> receive {From, {add, A, B}} -> From ! {self(), A + B}, loop() end.
+loop() ->
+    receive
+        {From, {add, A, B}} ->
+            From ! {self(), A + B},
+            loop();
+        {From, {echo, Payload}} ->
+            ok = erlang:send(From, {self(), Payload}, []),
+            loop()
+    end.
 
 otp(_) ->
     {ok, Server} = gen_server:start(?MODULE, [], []),

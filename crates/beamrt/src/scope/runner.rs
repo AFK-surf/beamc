@@ -4,7 +4,7 @@
 //! function returns, its memory runs out, its owner ends, or it is told to.
 
 use super::border::{self, Request, REASON_BYTES};
-use super::cross::{Packed, Refused};
+use super::cross::{Packed, Refused, ReportCopy};
 use super::{enter, Scope, ScopeRef, REG_SHARDS};
 use crate::bif::Exc;
 use crate::heap::{self, OwnedTerm};
@@ -40,6 +40,7 @@ pub struct Runner {
     /// The runner's monitor on the scope's owner.
     owner: u64,
     ending: Option<Ending>,
+    reporting: Option<Reporting>,
     /// The processes of other scopes that processes of this one monitor.
     watched: FastIdMap<u64, Watched>,
     /// What the scope's processes found by name: what they may call is not what others may.
@@ -60,6 +61,14 @@ struct Watched {
 struct Ending {
     outcome: Outcome,
     shard: usize,
+}
+
+/// What the runner is still copying from the entry process, which cannot run
+/// its exit cleanup until the reason or returned term is no longer borrowed.
+struct Reporting {
+    tag: Eterm,
+    copy: ReportCopy,
+    _shown: Option<OwnedTerm>,
 }
 
 /// What the owner is told, as the runner's exit reason.
@@ -136,6 +145,7 @@ pub(super) fn open(owner: &mut Process, runs: u32, limit: u64, entry: Entry, opt
         entry: Some(entry),
         owner: watch,
         ending: None,
+        reporting: None,
         watched: FastIdMap::default(),
         #[cfg(not(target_arch = "wasm32"))]
         mfa_cache: Box::new(crate::exports::fast_mfa::Cache::new()),
@@ -207,7 +217,10 @@ impl Runner {
         let worked = thread_cpu_ns();
         loop {
             if self.ending.is_none() {
-                let outcome = if p.pending_exit.is_some() { Some(Outcome::Stopped) } else { self.outcome() };
+                let outcome = match self.outcome(p) {
+                    Ok(outcome) => outcome,
+                    Err(()) => return Some(Y_YIELD),
+                };
                 self.ending = outcome.map(|outcome| Ending { outcome, shard: 0 });
             }
             if p.ctx.reds_left <= 0 {
@@ -352,34 +365,80 @@ impl Runner {
         self.scope.account().is_over().then(out_of_memory)
     }
 
-    /// The scope's outcome, once there is one.
-    fn outcome(&mut self) -> Option<Outcome> {
-        if let Some(outcome) = self.cut_short() {
-            return Some(outcome);
-        }
-        if self.entry.as_ref()?.sh.state.load(Ordering::Relaxed) != ST_EXITED {
-            return None;
-        }
-        let entry = self.entry.take()?;
-        // SAFETY: as in `turn`.
-        let p = unsafe { entry.proc_mut() };
-        let reason = p.exit_state.as_ref().map_or(Eterm::NORMAL, |state| state.reason.term);
-        let returned = reason == Eterm::NORMAL && p.ret_val != abi::TERM_THE_NON_VALUE;
-        if returned {
-            match report(crate::atom!("returned"), Eterm(p.ret_val), None) {
-                // The scope pays for the copy that leaves it.
-                Ok(outcome) if !self.scope.account().is_over() => return Some(outcome),
-                Ok(_) | Err(Refused::Memory) => return Some(self.cut_short().unwrap_or_else(out_of_memory)),
-                Err(Refused::Term) => {}
+    /// The scope's outcome, once there is one. A partially written report yields the runner
+    /// before the entry process or any of its exit work can run.
+    fn outcome(&mut self, runner: &mut Process) -> Result<Option<Outcome>, ()> {
+        const WORK: usize = 256;
+        let mut budget = WORK;
+        let result = self.outcome_step(runner, &mut budget);
+        runner.ctx.reds_left -= (WORK - budget).div_ceil(16) as i64;
+        result
+    }
+
+    fn outcome_step(&mut self, runner: &Process, budget: &mut usize) -> Result<Option<Outcome>, ()> {
+        let root = runtime().root();
+        let stopped = runner.pending_exit.is_some().then_some(Outcome::Stopped).or_else(|| self.cut_short());
+        if let Some(stopped) = stopped {
+            if let Some(reporting) = &mut self.reporting {
+                if !reporting.copy.abort_step(root, budget, scheduler::EXIT_BYTES_PER_WORK) {
+                    return Err(());
+                }
+                self.reporting = None;
             }
-            // What the function returned cannot leave the scope: it is shown in the reason.
-            let shown = OwnedTerm::build(|f| {
-                let value = heap::copy_term(Eterm(p.ret_val), f);
-                heap::make_tuple(f, &[crate::atom!("bad_return_value"), value])
-            });
-            return Some(crashed(shown.term));
+            return Ok(Some(stopped));
         }
-        Some(crashed(reason))
+        let Some(entry) = &self.entry else { return Ok(None) };
+        if entry.sh.state.load(Ordering::Relaxed) != ST_EXITED {
+            return Ok(None);
+        }
+        // SAFETY: this runner is the only thread that can run the entry process.
+        let entry = unsafe { entry.proc_mut() };
+        let reason = entry.exit_state.as_ref().map_or(Eterm::NORMAL, |state| state.reason.term);
+        let returned = crate::atom!("returned");
+        let crashed = crate::atom!("crashed");
+        let reporting = self.reporting.get_or_insert_with(|| {
+            let (tag, term, cap) = if reason == Eterm::NORMAL && entry.ret_val != abi::TERM_THE_NON_VALUE {
+                (returned, Eterm(entry.ret_val), None)
+            } else {
+                (crashed, reason, Some(REASON_BYTES))
+            };
+            // SAFETY: a reporting runner yields without scheduling any exit work in its scope.
+            Reporting { tag, copy: unsafe { ReportCopy::new(term, cap) }, _shown: None }
+        });
+        let tag = reporting.tag;
+        let result = match reporting.copy.step(root, budget, scheduler::EXIT_BYTES_PER_WORK) {
+            Ok(None) => return Err(()),
+            Ok(Some(term)) if tag == returned && self.scope.account().is_over() => {
+                reporting.copy.discard(term);
+                return Err(());
+            }
+            Ok(Some(term)) => {
+                let _in = enter(root);
+                Outcome::Known(term.wrap(|frag, term| heap::make_tuple(frag, &[tag, term])))
+            }
+            Err(Refused::Term) if tag == returned => {
+                // Build only the wrapper. Its value remains in the entry process until
+                // the reporting state is dropped.
+                let shown = OwnedTerm::build(|frag| {
+                    heap::make_tuple(frag, &[crate::atom!("bad_return_value"), Eterm(entry.ret_val)])
+                });
+                *reporting = Reporting {
+                    tag: crashed,
+                    // SAFETY: the report owns the wrapper and the entry process is still here.
+                    copy: unsafe { ReportCopy::new(shown.term, Some(REASON_BYTES)) },
+                    _shown: Some(shown),
+                };
+                return Err(());
+            }
+            Err(_) if tag == returned => out_of_memory(),
+            Err(_) => {
+                let _in = enter(root);
+                Outcome::Known(OwnedTerm::build(|f| heap::make_tuple(f, &[crashed, crashed])))
+            }
+        };
+        self.reporting = None;
+        self.entry = None;
+        Ok(Some(result))
     }
 
     /// Cancels one of the scope's timers, if there is one.
@@ -405,26 +464,6 @@ impl Runner {
 
 fn out_of_memory() -> Outcome {
     Outcome::Known(OwnedTerm::immediate(crate::atom!("memory_exceeded")))
-}
-
-/// `{Tag, Term}` for the owner, made in the root scope; or why `term` cannot leave its scope, or
-/// not as a report of `limit` bytes.
-fn report(tag: Eterm, term: Eterm, limit: Option<usize>) -> Result<Outcome, Refused> {
-    let packed = Packed::new(term, limit)?;
-    let _in = enter(runtime().root());
-    let term = packed.unpack().map_err(|_| Refused::Term)?;
-    Ok(Outcome::Known(OwnedTerm::build(|f| {
-        let term = heap::copy_term(term.term, f);
-        heap::make_tuple(f, &[tag, term])
-    })))
-}
-
-fn crashed(reason: Eterm) -> Outcome {
-    let tag = crate::atom!("crashed");
-    report(tag, reason, Some(REASON_BYTES)).unwrap_or_else(|_| {
-        let _in = enter(runtime().root());
-        Outcome::Known(OwnedTerm::build(|f| heap::make_tuple(f, &[tag, tag])))
-    })
 }
 
 /// Marks the processes in a shard of `scope` dead and has each run once more, to end; how many

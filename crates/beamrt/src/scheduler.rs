@@ -5436,6 +5436,7 @@ pub(crate) struct ExitState {
     cancel_monitor: usize,
     link: usize,
     monitor: usize,
+    foreign_down: Option<Box<dyn scope::AcrossDown>>,
     port: usize,
     fragment: Option<heap::FragmentCleanup>,
     /// A large block of the heap that is given back in steps.
@@ -5539,6 +5540,7 @@ fn finalize_with(pr: ProcRef, reason: OwnedTerm, mut long: Option<Box<LongReason
         cancel_monitor: 0,
         link: 0,
         monitor: 0,
+        foreign_down: None,
         port: 0,
         fragment: None,
         block: None,
@@ -5616,7 +5618,8 @@ impl ExitState {
         if !p.copy_cleanup.is_empty() && !p.drain_copy_cleanup(budget) {
             return false;
         }
-        if self.long.is_some() && !self.prepare_reason(p, budget) {
+        // A report in progress still borrows the exit reason.
+        if self.foreign_down.is_none() && self.long.is_some() && !self.prepare_reason(p, budget) {
             return false;
         }
         let me = p.pid();
@@ -5696,14 +5699,16 @@ impl ExitState {
                     watcher,
                     priority,
                 } => {
-                    if let Some(long) = self.long.as_mut().filter(|_| watcher.is_local_pid()) {
+                    if watcher.is_local_pid() && p.scope.is_foreign(watcher.pid_id()) {
+                        if !self.tell_foreign(watcher, ref_id, reason, priority, budget) {
+                            return false;
+                        }
+                    } else if let Some(long) = self.long.as_mut().filter(|_| watcher.is_local_pid()) {
                         let told = long.tell(watcher.pid_id(), reason, budget, |to, reason| {
                             push_signal(to, Signal::MonitorDown { ref_id, reason }, priority);
                         });
-                        match told {
-                            Told::Yes => {}
-                            Told::Nobody => scope::down(watcher, ref_id, reason, priority),
-                            Told::Later => return false,
+                        if matches!(told, Told::Later) {
+                            return false;
                         }
                     } else if watcher.is_local_pid() {
                         send_monitor_down(watcher, ref_id, reason, priority);
@@ -5762,6 +5767,22 @@ impl ExitState {
             *budget = budget.saturating_sub(1);
         }
         false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn tell_foreign(&mut self, watcher: Eterm, ref_id: u64, reason: Eterm, priority: bool, budget: &mut usize) -> bool {
+        if self.foreign_down.is_none() {
+            // SAFETY: the exit state keeps the reason alive at a fixed address.
+            self.foreign_down = unsafe { scope::begin_across_down(watcher, ref_id, reason, priority) };
+        }
+        if let Some(down) = &mut self.foreign_down {
+            if !down.step(budget, EXIT_BYTES_PER_WORK) {
+                return false;
+            }
+            self.foreign_down = None;
+        }
+        true
     }
 
     /// One step of releasing what the process owned; whether nothing is left. The caller charges

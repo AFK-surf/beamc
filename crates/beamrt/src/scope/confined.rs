@@ -35,13 +35,17 @@ pub(crate) struct Confined {
 
     // What goes on between scopes ([`border`]).
     pub(super) send: Send,
+    pub(super) begin_send: BeginSend,
     pub(super) watch: fn(Eterm, u64, u64, bool) -> bool,
     pub(super) unwatch: fn(Eterm, u64, u64),
     pub(super) down: fn(Eterm, u64, Eterm, bool),
+    pub(super) begin_down: BeginDown,
 }
 
 type Sorted = fn(usize, &dyn Fn(usize, usize) -> cmp::Ordering) -> Option<Vec<usize>>;
 type Send = fn(Option<&mut Process>, u64, Option<u64>, bool, Eterm) -> Result<(), BadDest>;
+type BeginDown = unsafe fn(Eterm, u64, Eterm, bool) -> Option<Box<dyn border::AcrossDown>>;
+type BeginSend = unsafe fn(u64, Option<u64>, bool, Eterm) -> Option<Box<dyn border::AcrossSend>>;
 
 pub(super) static CONFINED: Confined = Confined {
     pass: meter::pass_metered,
@@ -56,7 +60,9 @@ pub(super) static CONFINED: Confined = Confined {
     next_segment: super::next_segment,
     release: super::release,
     send: border::send_across,
+    begin_send: border::begin_send,
     watch: border::watch_across,
     unwatch: border::unwatch_across,
     down: border::down_across,
+    begin_down: border::begin_down,
 };

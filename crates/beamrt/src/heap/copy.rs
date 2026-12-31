@@ -453,6 +453,7 @@ pub(crate) struct TermCopy {
     references: usize,
     binary_words: usize,
     limit: usize,
+    refuse_scope: bool,
     refused: bool,
     output: OwnedTerm,
     cleanup: Option<FragmentCleanup>,
@@ -484,15 +485,27 @@ impl TermCopy {
             references: 0,
             binary_words: 0,
             limit,
+            refuse_scope: true,
             refused: false,
             output: OwnedTerm { term: root, frag: HeapFrag::new() },
             cleanup: None,
         }
     }
 
+    /// Counts against a caller's bound without allocating a copy or ending the scope.
+    ///
+    /// # Safety
+    /// The term must stay live and unmoved until counting ends, as in [`Self::new`].
+    pub(crate) unsafe fn for_count(root: Eterm, limit: usize) -> Self {
+        let mut copy = unsafe { Self::new(root, false) };
+        copy.limit = limit.min(REFUSED - 1);
+        copy.refuse_scope = false;
+        copy
+    }
+
     fn refuse(&mut self) -> CopyStep {
         self.refused = true;
-        if let Some(scope) = scope::running().filter(|scope| !scope.is_root()) {
+        if let Some(scope) = scope::running().filter(|scope| self.refuse_scope && !scope.is_root()) {
             scope.account().line().pass_limit();
         }
         CopyStep::Refused

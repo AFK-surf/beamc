@@ -3356,16 +3356,21 @@ impl BignumBuilder {
     pub(crate) fn extend(&mut self, limbs: &[u64]) -> bool {
         assert_eq!(limbs.len(), self.count);
         let end = (self.filled + 64).min(self.count);
+        self.write_limbs(&limbs[self.filled..end])
+    }
+
+    pub(crate) fn write_limbs(&mut self, limbs: &[u64]) -> bool {
+        assert!(limbs.len() <= self.count - self.filled);
         // The builder is unpublished and its backing heap stays fixed.
         unsafe {
             core::ptr::copy_nonoverlapping(
-                limbs.as_ptr().add(self.filled),
+                limbs.as_ptr(),
                 self.term.boxed_ptr().add(1 + self.filled),
-                end - self.filled,
+                limbs.len(),
             )
         };
-        self.filled = end;
-        end == self.count
+        self.filled += limbs.len();
+        self.filled == self.count
     }
 
     pub(crate) fn finish(self) -> Eterm {

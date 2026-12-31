@@ -306,6 +306,7 @@ pub(super) struct SendCopy {
     options: SendOptions,
     msg: Option<OwnedTerm>,
     trace: Option<OwnedTerm>,
+    cross: Option<Box<dyn scope::AcrossSend>>,
     failure: Option<Exc>,
     checkpoint: bool,
 }
@@ -318,6 +319,12 @@ impl CopyFirst for SendCopy {
     }
 
     fn abort_step(&mut self, budget: &mut usize, bytes_per_work: usize) -> bool {
+        if let Some(cross) = &mut self.cross {
+            if !cross.abort_step(budget, bytes_per_work) {
+                return false;
+            }
+            self.cross = None;
+        }
         self.progress.abort_step(budget, bytes_per_work, || {
             self.trace.take().or_else(|| self.msg.take()).map(|term| term.frag)
         })
@@ -328,6 +335,9 @@ impl SendCopy {
     fn advance(&mut self, p: &mut Process, dest: Eterm, msg: Eterm, budget: &mut usize) -> Result<Sent, Exc> {
         if p.pending_exit.is_some() || p.scope.is_ending() {
             return Err(Exc::trap());
+        }
+        if self.cross.is_some() {
+            return self.advance_across(p, dest, msg, budget);
         }
         if self.msg.is_none() {
             self.msg = Some(self.progress.step(msg, budget)?.0);
@@ -354,6 +364,34 @@ impl SendCopy {
             return Err(Exc::badarg());
         }
         publish_local(p, dest, msg, recipient, self.msg.take().unwrap(), self.trace.take(), self.options)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn advance_across(&mut self, p: &mut Process, dest: Eterm, msg: Eterm, budget: &mut usize) -> Result<Sent, Exc> {
+        let cross = self.cross.as_mut().expect("crossing send in progress");
+        if !self.checkpoint {
+            if self.progress.is_copying()
+                || (p.shared().trace.flags() & crate::trace::procs::SEND != 0 && self.trace.is_none())
+            {
+                self.trace = Some(self.progress.step(msg, budget)?.0);
+            }
+            if cross.step(budget)? {
+                self.checkpoint = true;
+            }
+            return Err(Exc::trap());
+        }
+        if let Some(trace) = self.trace.take() {
+            crate::trace::procs::send_copied(p, trace, dest, true);
+        }
+        if !cross.publish(budget, COPY_BYTES_PER_WORK) {
+            return Err(Exc::trap());
+        }
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        crate::rt_calls::happened(p.id, || {
+            crate::rt_calls::Event::Sent(crate::rt_calls::show(dest), crate::rt_calls::show(msg))
+        });
+        Ok(Sent::Yes)
     }
 }
 
@@ -548,6 +586,24 @@ fn send_compound(
     options: SendOptions,
 ) -> Result<Sent, Exc> {
     if !local_destination(p.scope, dest) {
+        let foreign = if dest.is_local_pid() {
+            Some((dest.pid_id(), None))
+        } else if dest.is_local_ref() && dest.word(1) != 0 {
+            Some((dest.word(1), Some(dest.word(0))))
+        } else {
+            None
+        };
+        if let Some((id, alias)) = foreign {
+            // SAFETY: the send's original term remains rooted until the trap resumes or
+            // is taken for exit. Only the copy cursors refer to the original storage.
+            let cross = unsafe { scope::begin_across_send(id, alias, options.priority, msg) };
+            if cross.is_some() {
+                let initial = copy_budget(p);
+                let state = Box::new(SendCopy { cross, options, ..SendCopy::default() });
+                return advance_send(p, dest, msg, state, initial);
+            }
+            return Ok(Sent::Yes);
+        }
         return send_with(Some(p), dest, msg, options.priority, options.nosuspend, options.connect)
             .map_err(|_| Exc::badarg());
     }
