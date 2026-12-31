@@ -76,8 +76,9 @@ set_option maxHeartbeats 1000000 in
 homes are stack addresses (`HomesSp.homesSp_of_inv`). -/
 theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
     {L : Nat → Prop} (homes : ar1.overflow = false → ∀ r a, (r, a) ∈ st1.csr_homes.val →
-      SpTerm (wArena ar1) a.val) (c : Cov L ar1 st1) : Cov L ar2 st2 ∧ Cov L arF stF := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, -, -, her,
+      SpTerm (wArena ar1) a.val) (hMv : ∀ m ∈ st1.moved.val, m.1.val ≤ st1.epoch.val)
+    (c : Cov L ar1 st1) : Cov L ar2 st2 ∧ Cov L arF stF := by
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, -, -, rfl, ⟨-, hrec⟩, -, -, -, hcar, g12, hlen, hreg, hG, hT, -, -, her,
     -, fin⟩ := out
   have g2 : Grows ar1 ar2 := ⟨g12.1, g12.2.1⟩
   -- a node the collected state names, in a later arena
@@ -94,7 +95,7 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
     intro e he
     refine ⟨fun T' g no sm wf => ?_, fun T' g no sm wf => ?_⟩ <;>
       (have no1 := ovf_of_grows (grows_trans g2 g) no)
-    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
+    · rcases hcar e he with hr | ⟨-, -, ⟨r, hr, hne, -⟩, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
       · exact rl_spTerm hr.1.2 T' (grows_trans g2 g) no sm wf
       · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
         exact rl_spTerm (homes no1 r' _ hm) T' (grows_trans g2 g) no sm wf
@@ -124,8 +125,8 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
           simp [hnv y w hy1 hw] at hv
         exact rl_noVal hcx.2.2.2.2.1 hcx.2.2.2.2.2.1 T' g no sm wf
       · exact rl_spTerm hsp T' (grows_trans g2 g) no sm wf
-    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx | ⟨-, -, -, -, hfr⟩
-      · obtain ⟨e', he', eq⟩ := hr.2.2.1 no1
+    · rcases hcar e he with hr | ⟨-, -, ⟨r, -, -, hn⟩, -⟩ | hcx | ⟨-, -, -, -, hfr⟩
+      · obtain ⟨e', he', eq, -⟩ := hr.2.2.1 no1
         rw [← eq]
         exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
       · exact rl_csr (hn no1) T' (grows_trans g2 g) no sm wf
@@ -134,10 +135,32 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
         exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
       · obtain ⟨-, -, f, hf⟩ := hfr (ovf_of_grows g no)
         exact rl_fresh hf T' g no sm wf
-  have tag : ∀ e ∈ G.val, RL L ar2 e.1.val := fun e he =>
-    (c _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
-  have trm : ∀ t ∈ T.val, RL L ar2 t.val := fun t ht =>
-    (c _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
+  have moved_fresh : ∀ {ep' w0 x : U32}, ep'.val = st1.epoch.val + 1 → (ep', w0, x) ∈ Mv.val →
+      RL L ar2 x.val := by
+    intro ep' w0 x hep' hm T' g no sm wf
+    have no2 := ovf_of_grows g no
+    obtain ⟨-, nw, hnw, hall⟩ := hrec
+    have hmnw : (ep', w0, x) ∈ nw := by
+      rw [hnw] at hm
+      rcases List.mem_append.mp hm with h0 | h1
+      · have hle0 := hMv _ h0; dsimp only at hle0; omega
+      · exact h1
+    rcases hall _ hmnw with ⟨-, hne, j, hj, hj', h2B, h2v, -⟩ | ⟨-, hsq⟩
+    · dsimp only at h2B h2v
+      rcases (hreg j hj hj').2 with ⟨heq, -⟩ | hf
+      · exact absurd (by rw [← h2B, ← heq, h2v]) hne
+      · obtain ⟨-, k, hk⟩ := hf no2
+        rw [← h2v]; exact rl_fresh hk T' g no sm wf
+    · obtain ⟨u, -, -, hcmem⟩ := hsq.2.2.2
+      exact (mem _ hcmem).2 T' g no sm wf
+  have tag : ∀ e ∈ G.val, RL L ar2 e.1.val := fun e he => by
+    rcases hG e he with ⟨he', -⟩ | ⟨ep', w0, sz, hep', hm, -, -⟩
+    · exact (c _ (.inl (.inr (.inr (.inl ⟨e, he', rfl⟩))))).mono g2
+    · exact moved_fresh hep' hm
+  have trm : ∀ t ∈ T.val, RL L ar2 t.val := fun t ht => by
+    rcases hT t ht with ⟨ht', -⟩ | ⟨ep', w0, tag0, sz0, hep', hm, -⟩
+    · exact (c _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht', rfl⟩)))))).mono g2
+    · exact moved_fresh hep' hm
   have all : ∀ (arE : Arena) (rs : alloc.vec.Vec (U32 × U32)) (h0 : U32) (rm : I64), Grows ar2 arE →
       (arE.overflow = false → ∀ e ∈ rs.val, e ∈ v.val ∨ ∃ k, arE.nodes.val[e.2.val]? = some (.Fresh k)) →
       Cov L arE { BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z Mv Pa C with
@@ -170,7 +193,8 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     (hcs : ∀ b ∈ st2.ctx_slots.val, (∃ k, ar.nodes.val[b.val]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) →
       ¬ Pend ps b.val)
     (pendVal : ∀ y, Pend ps y → (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
-      ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j)) :
+      ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j))
+    (hMv : ∀ m ∈ st1.moved.val, m.1.val ≤ st1.epoch.val) :
     BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps) lits ar1 st1 st2 ∧ PendFree ps lits (arF, stF) := by
   have hom1 := (BeamcProofs.CertCheck.HomesSp.homesInv_gc out hom).1
   have c1 : Cov (fun i => ¬ Pend ps i) ar1 st1 := by
@@ -183,13 +207,14 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     · exact BeamcProofs.CertCheck.AddSound.grows_refl _
     · exact (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1.1
   obtain ⟨g01, g12, g2F⟩ := gr
-  obtain ⟨c2, cF⟩ := cov_gcOut out (fun no => BeamcProofs.CertCheck.HomesSp.homesSp_of_inv hom1 no) c1
+  obtain ⟨c2, cF⟩ := cov_gcOut out (fun no => BeamcProofs.CertCheck.HomesSp.homesSp_of_inv hom1 no) hMv c1
   have fa2 : BeamcProofs.CertCheck.Walk.Facts ar2 :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar2, st)) (b := (arF, st)) g2F fa
   have fa1 : BeamcProofs.CertCheck.Walk.Facts ar1 :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (ar2, st)) g12 fa2
-  have lr : LitsRL (fun i => ¬ Pend ps i) ar1 lits := fun p hp => (pf.2 p hp).mono g01
-  refine ⟨fun y hy => ?_, cF, fun p hp => (lr p hp).mono (grows_trans g12 g2F)⟩
+  have lr : LitsRL (fun i => ¬ Pend ps i) ar1 lits := fun p hp => (pf.2.1 p hp).mono g01
+  refine ⟨fun y hy => ?_, cF, fun p hp => (lr p hp).mono (grows_trans g12 g2F),
+    fun q hq => (pf.2.2 q hq).mono (grows_trans g01 (grows_trans g12 g2F))⟩
   rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
   · have hk1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hk
     have hv1 := BeamcProofs.CertCheck.PendFree.val_isValue hk1

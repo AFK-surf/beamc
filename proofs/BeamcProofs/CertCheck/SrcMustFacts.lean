@@ -958,7 +958,7 @@ def TagsSound (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st0 : certcheck_mach.MStat
 def SizesSound (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st0 : certcheck_mach.MState)
     (entryVal : Std.U32 → Option FullVal) (sizes : List (Std.U32 × Std.I64)) : Prop :=
   ∀ e ∈ sizes, e ∈ st0.sizes.val ∨
-    (e.1 ∈ st0.terms.val ∧ ∃ ov, ar.nodes.val[e.1.val]? = some (.Val ov) ∧
+    (1#i64 ≤ e.2 ∧ e.1 ∈ st0.terms.val ∧ ∃ ov, ar.nodes.val[e.1.val]? = some (.Val ov) ∧
       ov ≠ ssa_sym.sym.NONE ∧ st0.raw.val[ov.val]? ≠ some true ∧
       ∀ v, entryVal ov = some v → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1)
 
@@ -999,15 +999,19 @@ theorem nodeFacts_of_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       ov ≠ ssa_sym.sym.NONE → st0.raw.val[ov.val]? ≠ some true →
       vn w.val = some (.Term, v) → entryVal ov = some v) :
     NodeFacts ar st' vn := by
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro e he
     rcases ht e he with h | ⟨hm, _⟩
     · rw [ht0] at h; cases h
     · exact hterm e.1 hm
   · intro e he
-    rcases hz e he with h | ⟨hm, _⟩
+    rcases hz e he with h | ⟨_, hm, _⟩
     · rw [hz0] at h; cases h
     · exact hterm e.1 hm
+  · intro e he
+    rcases hz e he with h | ⟨hp, _⟩
+    · rw [hz0] at h; cases h
+    · exact hp
   · intro w v _ hvn
     refine ⟨?_, ?_⟩
     · intro e he hweq
@@ -1017,7 +1021,7 @@ theorem nodeFacts_of_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       · exact (hp v (hcorr e.1 ov v hm hnode hne hnotraw hvn)).2
     · intro e he hweq
       subst hweq
-      rcases hz e he with h | ⟨hm, ov, hnode, hne, hnotraw, hsz⟩
+      rcases hz e he with h | ⟨_, hm, ov, hnode, hne, hnotraw, hsz⟩
       · rw [hz0] at h; cases h
       · exact hsz v (hcorr e.1 ov v hm hnode hne hnotraw hvn)
 
@@ -1045,7 +1049,7 @@ theorem record_must_tag_sound
   · rcases hz' e he with hold | ⟨hm, hnode, heq, hpos, hne, hnr⟩
     · exact hz e hold
     · rw [htm] at hm; rw [hraw] at hnr; subst heq
-      exact .inr ⟨hm, orig_v, hnode, hne, hnr, hsz hpos hne hnr⟩
+      exact .inr ⟨by scalar_tac, hm, orig_v, hnode, hne, hnr, hsz hpos hne hnr⟩
 
 /-- Abstract execution contract for the straight-line SSA prefix walked by `src_must_facts`.
 Each step consumes one instruction or unconditional `Jump` in `f` and yields the facts implied

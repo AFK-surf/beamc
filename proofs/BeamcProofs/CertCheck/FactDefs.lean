@@ -64,6 +64,7 @@ structure NodeFacts (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) : Prop where
   tagsIn : ∀ e ∈ st.tags.val, e.1.val < ar.nodes.val.length
   sizesIn : ∀ e ∈ st.sizes.val, e.1.val < ar.nodes.val.length
+  sizesPos : ∀ e ∈ st.sizes.val, 1#i64 ≤ e.2
   val : ∀ (t : Std.U32) v, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
     vn t.val = some (.Term, v) → ObjFacts st t v
 
@@ -71,7 +72,7 @@ structure NodeFacts (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.
 theorem NodeFacts.nil {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} (ht : st.tags.val = []) (hz : st.sizes.val = []) :
     NodeFacts ar st vn := by
-  refine ⟨fun e he => ?_, fun e he => ?_, fun t v _ _ => ⟨fun e he => ?_, fun e he => ?_⟩⟩ <;>
+  refine ⟨fun e he => ?_, fun e he => ?_, fun e he => ?_, fun t v _ _ => ⟨fun e he => ?_, fun e he => ?_⟩⟩ <;>
     first
       | (rw [ht] at he; cases he)
       | (rw [hz] at he; cases he)
@@ -88,7 +89,8 @@ theorem NodeFacts.keep {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : cert
     rwa [BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix pre)
       (List.getElem?_eq_getElem hl), ← List.getElem?_eq_getElem hl] at hv
   refine ⟨fun e he => lt_of_lt_of_le (h.tagsIn e (k.1 e he)) pre.length_le,
-    fun e he => lt_of_lt_of_le (h.sizesIn e (k.2 e he)) pre.length_le, fun t v hv hvn => ⟨?_, ?_⟩⟩
+    fun e he => lt_of_lt_of_le (h.sizesIn e (k.2 e he)) pre.length_le,
+    fun e he => h.sizesPos e (k.2 e he), fun t v hv hvn => ⟨?_, ?_⟩⟩
   · rintro e he rfl
     exact (h.val e.1 v (old _ (h.tagsIn e (k.1 e he)) hv) hvn).1 e (k.1 e he) rfl
   · rintro e he rfl

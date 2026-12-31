@@ -193,7 +193,8 @@ theorem prim_query_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat 
       ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Bool)
-    (nmd : ResNamed ar psT ps' step) :
+    (nmd : ResNamed ar psT ps' step)
+    (stOk : BeamcProofs.RouteB.Checker.BarTgtRun.BarStackOk P g cl.pos.val (R.T.st k.1)) :
     (CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
     ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
@@ -223,7 +224,7 @@ theorem prim_query_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat 
         obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
         have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
         rw [← hii, h11] at h1
-        cases h1)), seenB⟩
+        cases h1)) stOk, seenB⟩
 
 end Tgt
 
@@ -1024,13 +1025,20 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
         · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
             have ht' := ht
             unfold TgtAt at ht'
-            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', -, -, hpr, -, hsm', -, hw⟩ := ht'
-            have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-              (walkRun_grow R0 CutStepGlue.gcGrows (barGrows CutStepGlue.gcGrows)
-                ((hw.iter hi).event hte) (.inl rfl)) no2
+            obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, sp, ar4s, st2s, ps0, al', -, -, hpr, -, hsm', -, -, hasp, hw⟩ := ht'
+            obtain ⟨p4s, -, -, ⟨ws0, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+            have no4 : ar4.overflow = false := by
+              cases h0 : ar4.overflow
+              · rfl
+              · exfalso
+                obtain ⟨-, o4s, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+                have := (walkRun_grow R0 CutStepGlue.gcGrows (barGrows CutStepGlue.gcGrows)
+                  ((hw.iter hi).event hte) (.inl rfl)).2 (o4s h0)
+                rw [no2] at this; cases this
+            have rv4 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4 :=
+              BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := ps0) (by rw [hps0]; rfl) hpr no4
             exact BeamcProofs.CertCheck.ResVal.resVal_run R0 CutStepGlue.gcGrows (WalkRun.iter hw hi)
-              (.inr fun _ h => by cases h)
-              (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env' rd' lits bf br trs al') rfl hpr no4)
+              (.inr fun _ h => by cases h) (rv4.mono p4s)
           rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV q hv with ⟨u, hu⟩ | ⟨j, hj⟩
           · exact absurd (List.getElem?_eq_some_iff.mp hu).1 hlt
           · exact absurd (List.getElem?_eq_some_iff.mp hj).1 hlt
@@ -1300,7 +1308,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
     {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
-    {npin fz : Nat → Option (BitVec 64)} {rv : Std.U32 → FullVal → Prop}
+    {npin fz mv : Nat → Option (BitVec 64)} {rv : Std.U32 → FullVal → Prop}
     (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnvV (P.X g) eC pin (ma pi ar0 w0) Zn npin y psT) Zn
       (Reads.ofState (seen (P.X g) (P.W g) ci σt y).m) (heapView (P.X g).arch (P.X g).prog σt)
       (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits (y.1, y.2.1))
@@ -1345,7 +1353,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
       ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r.val) :
     SrcPart (P.X g) c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
       (LeftWord (heapView (P.X g).arch (P.X g).prog σt')
-        (barPin ps' npin fz st2 (Reads.ofState (seen (P.X g) (P.W g) ci σt' (restart ar2 st2 cur2)).m))) := by
+        (barPin ps' npin fz st2 (Reads.ofState (seen (P.X g) (P.W g) ci σt' (restart ar2 st2 cur2)).m) mv)) := by
   intro arS0 psS0 wS0 hss
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, e5, -⟩ := S.shared g hg
@@ -2171,7 +2179,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     obtain ⟨⟨T', RR', HH', pw1', pw2', pw3'⟩, seenB'⟩ := prim_query_tgt R0 S r x86 hg G B hmf frame epo pwo H' hcop
       named ha' BS' (Nat.le_of_lt hlt) hin' trav' coll cb hret01 cretEq
       (fun bar hbT q hq => heldW bar hbT q (by rw [hq]; exact List.mem_singleton_self _))
-      hresOk.1 hresOk.2
+      hresOk.1 hresOk.2 (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
     have P' := BeamcProofs.CertCheck.CallMove.callPrem_of R0 CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs
       hb hi hte fa2 T'
     refine BeamcProofs.CertCheck.CutWalk.invBody_event CutStepGlue.gcGrows CutStepGlue.gcGrows.2 hr.2.1 ht hpc hs hb
@@ -2182,7 +2190,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     refine ⟨P'.sia, P'.nnv, P'.nnv2, P'.tgt, ?_⟩
-    intro Zn vn npin fz coh zin mvi al pp src
+    intro Zn vn npin fz mv coh zin mvi al pp src
     have ba := (BeamcProofs.CertCheck.CutWalk.stop_coh
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faA nnv coh).1
     have pfB : BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (ar, st) := by
@@ -2191,7 +2199,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have hpx_c : pin.ctx = (R.T.st k.1).proc.ctxAddr := by
       obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id hb
       exact h
-    exact .inl (prim_query_srcPart R0 S hg hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hi hte coh zin mvi al hpx_c src seenA
+    exact .inl (prim_query_srcPart (mv := mv) R0 S hg hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hi hte coh zin mvi al hpx_c src seenA
       faA fa2 nnv hc' hcop hr1 hdesc al8 hnc pfB ba pw1' pw2' pw3' stack.2.2.2.2.2.pos
       (fun bar hbT r hrEq q hq => by
         obtain ⟨estp, -⟩ := BeamcProofs.RouteB.Checker.BarTgtRun.barrier_at hi

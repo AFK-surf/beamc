@@ -158,12 +158,12 @@ theorem gt_raise_ok {ar : Arena} {ps : certcheck_mach.path_check.P} {c : Std.U64
 
 theorem gt_path_loop3 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
     {s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21}
-    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19}
+    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 v20 v21}
     {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
     {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop3 ar fi i i1 i2 cc v v1 v2 v3 work s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21
       v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 ek held code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 v20 v21 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop3
   refine gt_loop (ga := fun (x : Arena × Std.U64 ×
@@ -176,12 +176,12 @@ theorem gt_path_loop3 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
 
 theorem gt_path_loop5 {ar : Arena} {fi i i1 i2 cc v v1 v2 v3} {work : Std.U64}
     {s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21}
-    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19}
+    {v4 v5 l v6 v7 v8 i3 i4 i5 i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 v20 v21}
     {ek : BeamcCore.Opt.certfmt.ContractExt} {held : alloc.vec.Vec (Std.U32 × Std.U32)} {code : Std.U8}
     {i11 : Std.Usize} :
     GT ar (certcheck_mach.path_check.path_loop5 ar fi i i1 i2 cc v v1 v2 v3 work s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 s17 s18 s19 s20 s21
       v4 v5 l v6 v7 v8 i3 i4 i5
-      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 ek held code i11) (fun x => x.2.1) := by
+      i6 i7 v9 v10 i8 i9 i10 v11 v12 v13 v14 sLo sHi v15 v16 v17 v18 v19 v20 v21 ek held code i11) (fun x => x.2.1) := by
   have j0 := @gt_end_loc
   unfold certcheck_mach.path_check.path_loop5
   refine gt_loop (ga := fun (x : Arena × Std.U64 ×
@@ -400,6 +400,8 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 BeamcProofs.SsaSym.Ext.nv_sync
   pb h as tr
   pb h as stM
+  pb h as sp
+  pb h as ⟨ar4s, st2s, ps0⟩ with hasp
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   isplit h
   · ok_inj h; rename_i hne; simp [h.1] at hne
@@ -425,8 +427,54 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     kcrawl
   have g5 : Fr ar3 ar40 := fr_grows (BeamcProofs.CertCheck.StartGrows.startFacts_grows hsf)
   have g6 : Fr ar40 ar4 := fr_grows (paired_results_grow hpr)
+  have g6s : Fr ar4 ar4s := by
+    unfold certcheck_mach.path_check.apply_src_projs at hasp
+    obtain ⟨⟨_, _, _⟩, hl', hasp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hasp
+    have e' := Result.ok_injective hasp
+    simp only [Prod.mk.injEq] at e'; obtain ⟨rfl, -, -⟩ := e'
+    unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y => Fr ar4 y.1) (fun y => Fr ar4 y.1) ?_ ?_ _ _ (.refl _) hl'
+    · rintro ⟨a', s', ws', kl', i'⟩ x' hfr step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+      dsimp only at step
+      split at step
+      · pb step as p
+        pb step as ⟨a1', s1', ws1, kl1⟩ with hbr
+        pb step as i1'
+        ok_inj step; subst step
+        split at hbr
+        · pb hbr as bk
+          pb hbr as ⟨s2', w1'⟩
+          change (if (w1' != ssa_sym.sym.NONE) = true then _ else _) = ok (a1', s1', ws1, kl1) at hbr
+          split at hbr
+          · pb hbr as b'; pb hbr as v3'; pb hbr as b1'
+            pb hbr as v4'; pb hbr as v5'; pb hbr as i1''
+            obtain ⟨⟨k', a2'⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨ad', a3'⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨l', a4'⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+            pb hbr as v6'
+            have e3 := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3
+            have h1 := fr_grows (BeamcProofs.CertCheck.AddSound.imm_grows himm)
+            have haddS := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
+            have h2 := Fr.of_grows ⟨haddS.1, haddS.2.1⟩
+            have h3 := fr_grows (BeamcProofs.CertCheck.AddSound.intern_grows hint)
+            exact ((hfr.trans h1).trans h2).trans h3
+          · pb hbr as kl2
+            have e3 := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact hfr
+        · have e3 := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -, -⟩ := e3; exact hfr
+      · simp at step
+    · rintro ⟨a', s', ws', kl', i'⟩ y hfr step
+      unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+      dsimp only at step
+      split at step
+      · pb step as p; pb step as ⟨a1', s1', ws1, kl1⟩; pb step as i1'; simp at step
+      · ok_inj step; subst step; exact hfr
   -- the target walk
-  have g7 : Fr ar4 ar5 := by
+  have g7 : Fr ar4s ar5 := by
     obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
     have g := walkRun_grow ⟨fun _ => 0, fun _ => 0, none, none, none⟩ gcG (barGrows gcG) hw
       (.inr fun k hk => by cases hk)
@@ -441,6 +489,6 @@ theorem path_fr (gcG : GcGrows) {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     refine gt_apply (f := fun x => x.2.1) h ?_
     clear * - j0 j1 j2 j3 j4 j5
     kcrawl
-  exact ((((((((g1.trans g2).trans g3).trans g4).trans g5).trans g6).trans g7).trans g8).trans g9).trans g10
+  exact (((((((((g1.trans g2).trans g3).trans g4).trans g5).trans g6).trans g6s).trans g7).trans g8).trans g9).trans g10
 
 end BeamcProofs.CertCheck.PathGrows

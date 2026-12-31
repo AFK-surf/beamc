@@ -180,6 +180,7 @@ theorem iter_heap0 (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -357,6 +358,8 @@ theorem finishBarrier_heap0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_
       | none => first | simp_all | (ok_inj h <;> simp_all) | simp at h
       | some c =>
         try simp only at h
+        peel_bind h as nc
+        peel_bind h as st2a
         peel_bind h as st2 with hne
         peel_bind h
         peel_bind h

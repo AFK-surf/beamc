@@ -106,23 +106,52 @@ theorem zone_of_heapZone {Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lit
     (newT : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨ ar0.nodes.val.length ≤ t.val)
     {E : WEnv} {ρ : Nat → BitVec 64} {g : BitVec 64 → BitVec 64}
     (resNew : ∀ y ∈ results.val, TermNode (wArena arB) E y.val → ¬ StateNode stB y.val)
-    (hz : SegprodGcSite.HeapZone Zn' arB stB st' E ρ g) :
+    (hz : SegprodGcSite.HeapZone Zn' arB stB st' E ρ g)
+    (hcol : ∃ op imm args roots, stp.kind = .Barrier op imm args roots ∧
+      certcheck_mach.barrier_collects op = ok true)
+    (hMv : ∀ m ∈ stB.moved.val, m.1.val ≤ stB.epoch.val)
+    (no : ar'.overflow = false) :
     ∀ b k w, 0 < w.val → TermWord b k w st' → b.val < arB.nodes.val.length →
       (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
       Zn'.heap (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat w.val := by
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, est'⟩, -⟩ := run
-  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, -, ch, -, -, -, g12, -, -, hG, hT, -⟩ := out
-  obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨-, est3, -⟩ := wi
+  obtain ⟨fg2, est3, -, -, -⟩ := wi
+  obtain ⟨vv, T, G, Z, Mv, Pa, C, hstA, ⟨-, hl2r⟩, ch, -, -, -, g12, -, hreg, hG, hT, -⟩ := out
+  obtain ⟨Tnk, -, hTnk, hne2⟩ := hst2
+  obtain ⟨opC, immC, argsC, rootsC, hkC, hcC⟩ := hcol
+  rw [hTnk opC immC argsC rootsC hkC hcC] at hne2
+  obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne2
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
   have tagsB : stB.tags = st.tags := TagsWalk.step_tags (a := (ar, st)) (b := (arB, stB)) ch.1
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by
     rw [est', est3]; show v.val = _; rw [hvt, est2, hstA]
+  have moved_ge : ∀ {ep' w0 x : U32}, ep'.val = stB.epoch.val + 1 → (ep', w0, x) ∈ Mv.val →
+      arB.nodes.val.length ≤ x.val := by
+    intro ep' w0 x hep' hm
+    obtain ⟨-, nw, hnw, hall⟩ := hl2r
+    have hmnw : (ep', w0, x) ∈ nw := by
+      rw [hnw] at hm
+      rcases List.mem_append.mp hm with h0 | h1
+      · have hle0 : ep'.val ≤ stB.epoch.val := hMv _ h0; omega
+      · exact h1
+    have noA : arA.overflow = false := by
+      cases hA : arA.overflow
+      · rfl
+      · rw [fg2.2.1 hA] at no; cases no
+    rcases hall _ hmnw with ⟨-, hne, j, hj, hj', h2B, h2v, -⟩ | ⟨-, hsq⟩
+    · dsimp only at h2B h2v
+      rcases (hreg j hj hj').2 with ⟨heq, -⟩ | hf
+      · exact absurd (by rw [← h2B, ← heq, h2v]) hne
+      · exact h2v ▸ (hf noA).1
+    · exact hsq.2.2.2.1 noA
   intro b k w hw tw hb
   obtain ⟨e, he, rfl⟩ := termWord_tag tw
   rw [tags'] at he
-  have heB := (hG e he).1
+  have heB : e ∈ stB.tags.val := by
+    rcases hG e he with ⟨heB, _⟩ | ⟨ep', w0, sz, hep', hm, -, -⟩
+    · exact heB
+    · have := moved_ge hep' hm; omega
   have lt0 : e.1.val < ar0.nodes.val.length := below e (tagsB ▸ heB)
   have sn : StateNode stB e.1.val := .inr (.inr (.inl ⟨e, heB, rfl⟩))
   have hbt : e.1 ∈ st'.terms.val := by
@@ -130,8 +159,9 @@ theorem zone_of_heapZone {Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lit
   have val : ((wArena arB)[e.1.val]?.any isValueNode) = true := by
     rw [terms'] at hbt
     rcases List.mem_append.mp hbt with h | h
-    · obtain ⟨-, ⟨u, hu⟩, -⟩ := hT _ h
-      rw [← wArena_getElem?_of_lt g12.1 hb, hu]; rfl
+    · rcases hT _ h with ⟨-, ⟨u, hu⟩, -⟩ | ⟨ep', w0, tag0, sz0, hep', hm, -⟩
+      · rw [← wArena_getElem?_of_lt g12.1 hb, hu]; rfl
+      · have := moved_ge hep' hm; omega
     · rcases newT _ h with ⟨u, hu⟩ | h
       · rw [wArena_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? pB hu) (by simp [decodeLeaf])]
         rfl

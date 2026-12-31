@@ -60,6 +60,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : HeapView} 
 theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st E ρ φ)
     (srt : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (pre : ar.nodes.val <+: a.nodes.val) (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena a))
     (pv : PathVal (wArena a) E' ρ') (small : a.nodes.val.length ≤ 4294967295)
     (spE : E'.spEntry = E.spEntry) (ctxE : E'.ctx = E.ctx)
     (old : ∀ x, x < ar.nodes.val.length → ρ' x = ρ x) {M : Memory} (hM : E.memAt st.epoch.val = some M)
@@ -72,7 +73,7 @@ theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st 
   have rpos' : st.room > 0#i64 := by
     show (0#i64 : I64).val < st.room.val
     exact rpos
-  obtain ⟨⟨h, hold⟩, -⟩ := H.from_.2.2 n0 rpos' hn
+  obtain ⟨⟨h, hold⟩, hfrom⟩ := H.from_.2.2 n0 rpos' hn
   obtain rfl := hall h hold
   have low := youngBelow_of_region hc.region H.above n0 rpos'
   have mid := heap0_le_of_heapRegFrom hc.pv hc.region H.above H.from_ n0 rpos' hn hold
@@ -84,7 +85,8 @@ theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st 
   obtain rfl : M = M' := Option.some.inj (hM.symm.trans hM')
   have memw : applyWrites ρ' M st.mem.val = applyWrites ρ M st.mem.val :=
     BeamcProofs.CertCheck.SegStep.applyWrites_congr _ M fun e he => ⟨old _ (bm e he).1, old _ (bm e he).2⟩
-  refine ⟨hc.mem8, ?_, by rw [ehp, eh0]; exact mid, by rw [eh0, ← m8, ← hreg]; exact H.al8 hn, fun x h1 h2 => ?_,
+  refine ⟨hc.mem8, ?_, by rw [ehp, eh0]; exact mid, by rw [eh0, ← m8, ← hreg]; exact H.al8 hn,
+    fun x h1 h2 => ?_, fun arX x b hx preX ⟨off0, hbo⟩ hbc x' hx1 hx2 => ?_,
     fun x w hca rel hr hrel hle' => by
       obtain ⟨o2, z2⟩ := hc.region.alloc st.heap0 rel 8#u8 (by decide) ⟨rfl, hr, hrel, hle'⟩
       rcases hca with hca | hsa
@@ -119,12 +121,65 @@ theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st 
   · rw [eh0] at h1
     rw [ehp, ← hreg] at h2
     rw [H.stab hn x (le_trans low h1) h2, hMr, memw]
+  · have hxb := bm x hx
+    have hboA : certcheck_mach.base_off a x.1 = ok (b, off0) :=
+      BeamcProofs.CertCheck.Coh.base_off_prefix' preX hbo
+    have hbcA : a.nodes.val[b.val]? = some .SpEntry ∨ a.nodes.val[b.val]? = some .Ctx :=
+      hbc.imp (BeamcProofs.CertCheck.AddSound.prefix_getElem? preX)
+              (BeamcProofs.CertCheck.AddSound.prefix_getElem? preX)
+    have hscA : BeamcProofs.CertCheck.Coh.MemSpCtx Zn a ρ' st.mem.val :=
+      hc.memSpCtx.extend pre wf (fun y hy => (bm y hy).1) old
+    obtain ⟨hadd, hsc⟩ := hscA x b off0 hx hboA hbcA
+    rw [eh0] at hx1
+    rw [ehp] at hx2
+    have hroom_b := room_le_of_heapRegFrom H.from_
+    have hle_room : (ρ heap.val).toNat ≤ (ρ st.heap0.val).toNat + st.room.val.toNat := by
+      rcases hfrom heap hold with rfl | ⟨k0, hk0, k0_0, k0_1, -⟩
+      · exact Nat.le_add_right _ _
+      · have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) hc.pv
+        have hxw : ρ heap.val = ρ st.heap0.val + k0.bv :=
+          BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ u.val) val hk0
+        rw [hxw, BitVec.toNat_add, BeamcProofs.CertCheck.HeapBump.i64_bv_toNat k0_0]
+        have := Nat.mod_le ((ρ st.heap0.val).toNat + k0.val.toNat) (2 ^ 64)
+        omega
+    have hdiff_nat : x' - (ρ st.heap0.val).toNat + 8 ≤ st.room.val.toNat := by omega
+    have hdiff_i64 : x' - (ρ st.heap0.val).toNat < 2 ^ 63 := by omega
+    let kk : I64 := ⟨BitVec.ofNat 64 (x' - (ρ st.heap0.val).toNat)⟩
+    have hkk_val : kk.val = ↑(x' - (ρ st.heap0.val).toNat) := by
+      show (BitVec.ofNat 64 (x' - (ρ st.heap0.val).toNat)).toInt = _
+      rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega),
+        if_pos (by omega)]
+    have hkk_nonneg : 0 ≤ kk.val := by rw [hkk_val]; omega
+    have hsat : core.num.I64.saturating_add kk (UScalar.hcast .I64 8#u8) <= st.room := by
+      show (core.num.I64.saturating_add kk (UScalar.hcast .I64 8#u8)).val ≤ st.room.val
+      rw [BeamcProofs.CertCheck.GcOpening.sat_val,
+        BeamcProofs.CertCheck.GcOpening.hcast_val _ (by simp), hkk_val]
+      simp; omega
+    have hhw : BeamcProofs.CertCheck.Region.HeapWord st.heap0 kk 8#u8 st :=
+      ⟨rfl, rpos', by show (0#i64 : Std.I64).val ≤ kk.val; rw [hkk_val]; simp, hsat⟩
+    have hal := hc.region.alloc st.heap0 kk 8#u8 (by decide) hhw
+    have haddr : (ρ st.heap0.val + kk.bv).toNat = x' := by
+      rw [BitVec.toNat_add, BeamcProofs.CertCheck.HeapBump.i64_bv_toNat hkk_nonneg, hkk_val]
+      have hx'lt : x' < 2 ^ 64 := by have := (ρ heap.val).isLt; omega
+      simp only [Int.toNat_natCast]
+      rw [Nat.add_sub_of_le hx1, Nat.mod_eq_of_lt hx'lt]
+    rw [haddr] at hal
+    have hsep : BeamcProofs.CertCheck.Region.Sep (ρ' x.1.val).toNat x.2.1.val x' 8 := by
+      rcases hsc with hs | hct
+      · exact Zn.stack_alloc _ _ _ _ hs hal.2
+      · exact Zn.ctx_alloc _ _ _ _ hct hal.2
+    have hx'lt : x' < 2 ^ 64 := by have := (ρ heap.val).isLt; omega
+    have hbx : (BitVec.ofNat 64 x').toNat = x' := Nat.mod_eq_of_lt hx'lt
+    unfold BeamcProofs.CertCheck.MemReadSem.ByteApart
+    rcases hsep with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+    · constructor <;> (rw [BitVec.toNat_sub, hbx]; omega)
 
 /-- **The epoch's own valuation as a look asks it.** `(E', ρ')` is `coh_extend_val`'s, of the src walk's arena `a`. -/
 theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : Env} {psT q : P}
     (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st E ρ φ)
     (srt : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
-    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length) (fF : EndFacts f S a) {E' : WEnv}
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length) (fF : EndFacts f S a)
+    (pre : ar.nodes.val <+: a.nodes.val) {E' : WEnv}
     (pv : PathVal (wArena a) E' ρ') (hep : E'.epoch = st.epoch.val) (vs : ValSem f V a E') (es : EnvSpan S V psT.gc_epochs.val E')
     (al : AliveLive a psT st.epoch E')
     (one : ∀ p ∈ psT.lits.v.val, BeamcProofs.RouteB.Checker.MachInv.LitTrue ρ' p.1.val p.2 ∧
@@ -159,8 +214,8 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
   refine ⟨Ew, ⟨pvw, vsw, trim_le, by show E'.memAt st.epoch.val = some m; rw [em]; exact hM,
     fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun lits alv hl ha y hy ar0 arW u w work work1 h ne pre nov x hx => ?_,
-    fun e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pv fF.1.2.2.2.1 spE ctxE old hM H (r.now e),
-    fun ne p hp e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pv fF.1.2.2.2.1 spE ctxE old hM H (r.past ne p hp e)⟩, rfl, le, rfl, rfl⟩
+    fun e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pre fF.1.1 pv fF.1.2.2.2.1 spE ctxE old hM H (r.now e),
+    fun ne p hp e => by rw [r.slo, r.shi]; exact regionOK_of hc srt bm rb pre fF.1.1 pv fF.1.2.2.2.1 spE ctxE old hM H (r.past ne p hp e)⟩, rfl, le, rfl, rfl⟩
   all_goals have el := r.lits lits hl
   swap
   · obtain ⟨s, hs, h'⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_eq h

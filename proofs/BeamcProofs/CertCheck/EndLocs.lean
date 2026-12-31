@@ -222,7 +222,7 @@ theorem endLocs_of_loop {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach
       f.blocks f.val_types w st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.raw
       st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past st.ctx_slots st.ctx_rem_bounds ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
       ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided ps.term_res
-      ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ek (alloc.vec.Vec.new (U32 × U32)) opt_verify.VALID 0#usize =
+      ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words ek (alloc.vec.Vec.new (U32 × U32)) opt_verify.VALID 0#usize =
         ok (opt_verify.VALID, arF, wF)) :
     ∃ wd, EndLocs f ps wd ek.mach_locs.val ar st arF := by
   classical
