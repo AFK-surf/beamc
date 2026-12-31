@@ -428,5 +428,28 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
   moved := moved
   notEdge := notEdge
   tail := tail_owed hP F h0 hz hin R.thunk func fun g hg => (T g hg).code
+  hnd i hi hr z := by
+    have h1 : NoTrapRun.NoTrap P (τ.st (i + 1)) := by
+      obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hr
+      obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
+      obtain ⟨hres', -, -⟩ := hrow
+      rw [hP.next c hcr] at hres'
+      obtain ⟨hpc1, hfn1, -⟩ := hres'
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+      have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
+        intro m; simp [MachEv.Prog.opAt, hops]
+      have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+          some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+        rw [hfn1, hpc1, at_, hq]; exact hcmp
+      intro ht; unfold opOf at ht; rw [ho1] at ht; cases ht
+    refine ⟨h1, fun hi2 => ?_⟩
+    have hj := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr z).2.2 rfl
+    exact ⟨fun ht => by obtain ⟨_, ho, -⟩ := hj; rw [ho] at ht; cases ht, hj⟩
 
 end BeamcProofs.RouteB.Checker.AbsorbedOf
