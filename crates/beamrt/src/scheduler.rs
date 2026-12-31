@@ -724,12 +724,13 @@ pub(crate) fn whereis_in(scope: ScopeRef, name: Eterm) -> Option<Eterm> {
 }
 
 pub(crate) fn registered_name(id: Eterm) -> Option<Eterm> {
-    scope::current()
-        .names
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find_map(|(&name, &target)| (target == id).then(|| Eterm::from_atom(name)))
+    let scope = scope::current();
+    let names = scope.names.lock().unwrap_or_else(|e| e.into_inner());
+    let found = names.iter().find_map(|(&name, &target)| (target == id).then(|| Eterm::from_atom(name)));
+    let looked_at = names.len();
+    drop(names);
+    scope::pass_wide(looked_at);
+    found
 }
 
 pub fn registered() -> Vec<Eterm> {

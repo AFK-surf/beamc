@@ -876,6 +876,37 @@ fn reading_a_long_number_is_work() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// What is gone through again for each item of a list or each field is counted each time.
+#[test]
+fn what_is_gone_through_many_times_is_work() {
+    const MANY: usize = 1000;
+    let outcome = ends(256 * MB, |h| {
+        let fields: Vec<_> = (0..MANY).map(|i| Eterm::from_atom(crate::atom::try_intern(&format!("field{i}")).unwrap())).collect();
+        for (i, name) in fields.iter().enumerate() {
+            h.process().scope.names.lock().unwrap().insert(name.atom_id(), Eterm::from_pid((1 << 27) + i as u64));
+            h.alias(false);
+            h.send(h.pid(), Eterm::NIL);
+        }
+        crate::scheduler::fetch_signals(h.process());
+        let record = crate::record::make(h.process(), fields[0], fields[0], true, &fields, &fields);
+        let updates: Vec<_> = fields.iter().map(|&field| (field, Eterm::NIL)).collect();
+        let updates = crate::map::from_pairs(h.process(), &updates);
+        let mut calls = vec![("records:update/4", vec![record, fields[0], fields[0], updates])];
+        for item in ["registered_name", "priority_messages", "memory"] {
+            let items = h.list(&vec![atom(item); MANY]);
+            calls.push(("erlang:process_info/2", vec![h.pid(), items]));
+        }
+        for (i, (name, args)) in calls.iter().enumerate() {
+            h.process().ctx.reds_left = 4000;
+            assert!(bif::call_entry(h.process(), builtin(name), args).is_ok());
+            // Half of them are gone through, at 64 words a reduction.
+            assert!(h.process().ctx.reds_left < 4000 - (MANY * MANY / 2 / 64) as i64 * 9 / 10, "{name} {i}");
+            h.process().ctx.reds_left = 4000;
+        }
+    });
+    assert_eq!(outcome, "{returned,normal}");
+}
+
 /// Ports stay where they are, another node's too.
 #[test]
 fn no_port_crosses() {

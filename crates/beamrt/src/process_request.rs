@@ -602,6 +602,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "parent" if process.spawned_by.is_pid() && current().may_name(process.spawned_by) => heap::copy_term(process.spawned_by, out),
         "parent" => Eterm::UNDEFINED,
         // Whether an alias, monitor or link of the process takes priority messages.
+        "priority_messages" if !pass_wide(process.aliases.len() + process.links.len() + process.monitors.len()) => return None,
         "priority_messages" => Eterm::from_bool(
             process.aliases.iter().any(|&(_, priority)| priority)
                 || process.links.iter().any(|link| link.priority)
@@ -666,6 +667,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         "error_handler" => process.error_handler,
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         "group_leader" => group_leader_in(process, out),
+        "memory" if !pass_wide(process.mbox.len()) => return None,
         "memory" => heap::make_uint(out, process.memory_bytes() as u64),
         "total_heap_size" => heap::make_int(out, process.heap_words() as i64),
         "last_calls" => {
