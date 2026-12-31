@@ -776,6 +776,8 @@ struct Asking {
     seen: ProcDict,
     keys: heap::ListBuilder,
     copies: Copies,
+    /// There is something in the list that is no item.
+    is_bad: bool,
 }
 
 impl Asking {
@@ -786,6 +788,7 @@ impl Asking {
             seen: Default::default(),
             keys: heap::ListBuilder::new(),
             copies: Copies::default(),
+            is_bad: false,
         }
     }
 }
@@ -831,10 +834,8 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
     use crate::bif::{budget_chunk, set_trap, take_trap, BIF_INFO_ITEMS};
     let begun = take_trap::<Asking>(process, BIF_INFO_ITEMS);
     let mut asking = begun.map_or_else(|| Asking::new(items), |asking| *asking);
-    if asking.copies.is_refused {
-        let all = is_given_back(process, &mut asking.seen)
-            && with_copy_budget(process, |budget| asking.copies.abort_step(budget, scheduler::COPY_BYTES_PER_WORK));
-        return Err(if all { Exc::system_limit() } else { set_trap(process, BIF_INFO_ITEMS, asking) });
+    if asking.copies.is_refused || asking.is_bad {
+        return Err(answer_none(process, asking));
     }
     let mut steps = 0;
     let end = loop {
@@ -875,14 +876,27 @@ fn read_items(process: &mut Process, items: Eterm) -> Result<(Question, OwnedTer
             return Err(set_trap(process, BIF_INFO_ITEMS, asking));
         }
     };
+    if !end.is_nil() {
+        asking.is_bad = true;
+        return Err(answer_none(process, asking));
+    }
     if !is_given_back(process, &mut asking.seen) {
         return Err(set_trap(process, BIF_INFO_ITEMS, asking));
     }
-    if !end.is_nil() {
-        return Err(Exc::badarg());
-    }
     let keys = asking.keys.finish(Eterm::NIL);
     Ok((Question::Values { items: asking.items, keys }, OwnedTerm { term: keys, frag: asking.copies.out }))
+}
+
+/// Gives back what was read of items that get no answer, in turns, and says why they get none.
+#[cold]
+fn answer_none(process: &mut Process, mut asking: Asking) -> Exc {
+    let all = is_given_back(process, &mut asking.seen)
+        && with_copy_budget(process, |budget| asking.copies.abort_step(budget, scheduler::COPY_BYTES_PER_WORK));
+    match all {
+        false => crate::bif::set_trap(process, crate::bif::BIF_INFO_ITEMS, asking),
+        true if asking.is_bad => Exc::badarg(),
+        true => Exc::system_limit(),
+    }
 }
 
 /// The answer to items, as far as it is made.

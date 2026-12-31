@@ -569,6 +569,38 @@ mod tests {
         });
     }
 
+    /// Items of which the last is none are refused, and what was read of those before goes in turns.
+    #[test]
+    fn long_items_before_one_that_is_none_go_in_turns() {
+        use crate::bif::{set_trap, take_trap, BIF_INFO_ITEMS};
+        owner(|h| {
+            let p = h.process();
+            let mut items: Vec<_> = (0..40)
+                .map(|i| {
+                    let key = heap::make_list(p, &vec![Eterm::small(i); 10_000]);
+                    heap::make_tuple(p, &[atom("dictionary"), key])
+                })
+                .collect();
+            items.push(atom("none_of_them"));
+            let items = heap::make_list(p, &items);
+            let mut turns = [0, 0];
+            let refused = loop {
+                p.ctx.reds_left = 100;
+                match read_items(p, items) {
+                    Err(e) if e.is_trap() => {
+                        let asking = take_trap::<Asking>(p, BIF_INFO_ITEMS).expect("what was read");
+                        turns[usize::from(asking.is_bad)] += 1;
+                        set_trap(p, BIF_INFO_ITEMS, *asking);
+                    }
+                    Err(e) => break e,
+                    Ok(_) => panic!("read"),
+                }
+            };
+            assert_eq!(refused, Exc::badarg());
+            assert!(turns[0] > 40 && turns[1] > 1, "{turns:?}");
+        });
+    }
+
     /// Those that ask are told in the order in which they came, and what is little at once, whoever waits.
     #[test]
     fn a_short_answer_does_not_wait_for_a_long_one() {
