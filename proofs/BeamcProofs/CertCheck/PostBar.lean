@@ -2662,13 +2662,13 @@ theorem hregs_of_srcRows_allow {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
   obtain ⟨he, hr⟩ := srcRows_allow_keeps_outside hrows hpc hsmf hovS hboundS ov.val (by scalar_tac) ha
   rcases hstart with ⟨he0, hr0⟩ | ⟨w, he0, hwne, hnode0⟩
   · have hreg := hden.2.1 ov (he.trans he0) (hr.trans hr0)
-    exact hreg.1 hnr
+    exact (hreg.1 hnr).symm
   · have hreg := (hden.1 ov w (he.trans he0) hwne).2
     have hnodeS := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre0 hnode0
     have hd : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w =
         Es.val ov.val := by
       rw [BeamcProofs.SsaSym.denote]
       simp [BeamcProofs.SsaSym.Ext.absArena, hnodeS, BeamcProofs.SsaSym.Ext.absNode]
-    exact (hreg.1 hnr).trans hd
+    exact (hreg.1 hnr).symm.trans hd
 
 end BeamcProofs.CertCheck.CutWalk
