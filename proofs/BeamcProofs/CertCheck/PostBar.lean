@@ -2020,14 +2020,17 @@ theorem blockBody_edge_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
   exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using he2.trans he1,
          by simpa using hr2.trans hr1⟩
 
-/-- `prim_bo_row` returning `RowOut.Left` preserves `env` and `readable`. -/
-private theorem prim_bo_row_left_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+/-- `prim_bo_row` returning `RowOut.Left` preserves `env[v]` and `readable[v]` outside `defs`. -/
+private theorem prim_bo_row_left_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
     {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)} {res : Slice Std.U32}
     {handler t : Std.U32} {a : alloc.vec.Vec Std.U32} {work w' : Std.U64}
     (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler true work =
       ok (.Left t a, ar', ps', w')) :
-    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+    ∀ v : Nat, (∀ q ∈ defs.val, q.1.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps'.readable.val[v]? = ps.readable.val[v]? := by
+  intro v hv
   unfold certcheck_mach.path_check.prim_bo_row at h
   peel_bind h as i2
   split at h
@@ -2051,10 +2054,19 @@ private theorem prim_bo_row_left_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sy
           split at h
           · nomatch Result.ok_injective h
           · split at h
-            · simp only [Bool.false_eq_true, ↓reduceIte] at h
-              nomatch Result.ok_injective h
-            · have e := Result.ok_injective h
-              simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+            · simp only [↓reduceIte] at h
+              peel_bind h as s
+              peel_bind h as b1
+              split at h
+              · peel_bind h as ps2 with hcl
+                have e := Result.ok_injective h
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl, -⟩ := e
+                obtain ⟨he_cl, hr_cl⟩ := clear_defs_keeps_outside hcl v hv
+                exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf, List.getElem?_map] using he_cl,
+                       by simpa using hr_cl⟩
+              · nomatch Result.ok_injective h
+            · nomatch Result.ok_injective h
         · nomatch Result.ok_injective h
 
 /-- `srcTail` returning `RowOut.Left` (with `takes = true`) preserves `env[v]` and `readable[v]`
@@ -2081,45 +2093,56 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   cases hov2 : ar2.overflow
   case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun e => by cases Result.ok_injective e)
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
-  have hfail_out : ∀ {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym},
-      (s3.kind = .Fallible ∨ s3.kind = .Raising ∨ s3.kind = .Effect) →
+  have hbar_out : ∀ {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym},
+      (s3.kind = .Raising ∨ s3.kind = .Effect) →
       s3.defs = s0.defs →
       (do
         let handler ← certcheck_mach.path_check.exit_block s3.exit
-        let b3 ← certcheck_mach.path_check.handler_edge_ok f ins handler true
-        if b3 then ok (.Bad certcheck.CC_FORMAT, ar2, ps, w)
-        else do
+        let b3 ← certcheck_mach.path_check.takes_without_edge true handler
+        if b3 then
+          ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_END, ar2, ps, w)
+        else
           let o ← certcheck_mach.path_check.barrier_key ins
           match o with
-          | none => ok (.Bad certcheck.CC_FORMAT, ar2, ps, w)
-          | some key => do
-            let (paired, ar3, ps1, w1) ← certcheck_mach.path_check.pair_barrier ar2 f px ps key w
-            if ar3.overflow then ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
+          | none => ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_UNDEF, ar2, ps, w)
+          | some x =>
+            let (paired, ar3, ps1, work1) ← certcheck_mach.path_check.pair_barrier ar2 f px ps x w
+            if ar3.overflow then
+              ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE, ar3, ps1, work1)
             else match paired with
-              | none => ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
-              | some r => do
-                let b4bo ← certcheck_mach.path_check.is_prim_branch_only key.1 handler
-                if b4bo then
-                  certcheck_mach.path_check.prim_bo_row ar3 ps1 px (alloc.vec.Vec.deref s3.defs)
-                    (alloc.vec.Vec.deref r) handler true w1
-                else if alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r then
-                  ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
-                else do
-                  let b4 ← certcheck_mach.path_check.results_named ar3 (alloc.vec.Vec.deref s3.defs)
-                    (alloc.vec.Vec.deref r) true
-                  if b4 then do
-                    let (ex, ar4, ps2, w2) ← certcheck_mach.path_check.exc_decide ar3 ps1 px
-                      (alloc.vec.Vec.deref r) handler true w1
-                    if ex = certcheck_mach.path_check.EXC_RAISED then do
-                      let ps3c ← certcheck_mach.path_check.clear_defs ps2 (alloc.vec.Vec.deref s3.defs)
-                      ok (.Left handler (alloc.vec.Vec.new Std.U32), ar4, ps3c, w2)
-                    else if ex != opt_verify.VALID then
-                      ok (.Bad certcheck.CC_FORMAT, ar4, ps2, w2)
-                    else do
-                      let ps3 ← certcheck_mach.path_check.bind_results ps2 (alloc.vec.Vec.deref s3.defs)
-                        (alloc.vec.Vec.deref r)
-                      ok (.Next, ar4, ps3, w2)
-                  else ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)) =
+              | none => ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar3, ps1, work1)
+              | some r =>
+                let (i, _, _) := x
+                let b4 ← certcheck_mach.path_check.is_prim_branch_only i handler
+                if b4 then
+                  let s4 := alloc.vec.Vec.deref s3.defs
+                  let s5 := alloc.vec.Vec.deref r
+                  certcheck_mach.path_check.prim_bo_row ar3 ps1 px s4 s5 handler true work1
+                else
+                  let i1 := alloc.vec.Vec.len s3.defs
+                  let i2 := alloc.vec.Vec.len r
+                  if i1 != i2 then
+                    ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar3, ps1, work1)
+                  else
+                    let s4 := alloc.vec.Vec.deref s3.defs
+                    let s5 := alloc.vec.Vec.deref r
+                    let b5 ← certcheck_mach.path_check.results_named ar3 s4 s5 true
+                    if b5 then
+                      let s6 := alloc.vec.Vec.deref r
+                      let (ex, ar4, ps2, work2) ←
+                        certcheck_mach.path_check.exc_decide ar3 ps1 px s6 handler true work1
+                      if ex = certcheck_mach.path_check.EXC_RAISED then
+                        let s7 := alloc.vec.Vec.deref s3.defs
+                        let ps3 ← certcheck_mach.path_check.clear_defs ps2 s7
+                        ok (certcheck_mach.path_check.RowOut.Left handler
+                          (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
+                      else if ex != opt_verify.VALID then
+                        ok (certcheck_mach.path_check.RowOut.Bad ex, ar4, ps2, work2)
+                      else
+                        let ps3 ← certcheck_mach.path_check.src_row_loop0 ps2 s3.defs r 0#usize
+                        ok (certcheck_mach.path_check.RowOut.Next, ar4, ps3, work2)
+                    else
+                      ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC, ar3, ps1, work1)) =
       ok (.Left t a, ar', ps', w') →
       (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
       ps'.readable.val[v]? = ps.readable.val[v]? := by
@@ -2138,20 +2161,31 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hov3 hdo
     rcases paired with _ | r
     · nomatch Result.ok_injective hdo
-    peel_bind hdo as b4bo with hb4bo
-    cases b4bo
+    peel_bind hdo as b4 with hb4
+    cases hb4v : b4
     case true =>
-      replace hdo := BeamcProofs.SsaSym.Ext.iteB_t rfl hdo
-      obtain ⟨he2, hr2⟩ := prim_bo_row_left_env_readable hdo
+      replace hdo := BeamcProofs.SsaSym.Ext.iteB_t hb4v hdo
+      have g := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hdo)
+      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE :=
+        Nat.lt_of_le_of_lt (g.2 hov' hbound).length_le hbound
+      have hsup : s0.kind ≠ .Unsupported := by
+        intro hbad
+        rcases hk with h0 | h0 <;> simp [hdefs] at h0 hbad
+      have hdefs_v : ∀ p ∈ (alloc.vec.Vec.deref s3.defs).val, p.1.val ≠ v := fun p hp => by
+        have hp' : p ∈ s0.defs.val := by rw [← hdefs]; simpa [BeamcProofs.Ssa.deref_val] using hp
+        obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hq hov2 hlen2 hsup p hp'
+        rw [← hdv]; exact hv d hd
+      obtain ⟨he2, hr2⟩ := prim_bo_row_left_keeps_outside hdo v hdefs_v
       obtain ⟨-, -, -, henv1, hread1, -⟩ := pair_barrier_shape hp
-      exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf, he2] using congrArg (·[v]?) henv1,
-             by simpa [hr2] using congrArg (fun x => x.val[v]?) hread1⟩
-    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f rfl hdo
+      exact ⟨by rw [he2]; simpa [BeamcProofs.SsaSym.Ext.envOf] using congrArg (·[v]?) henv1,
+             by rw [hr2]; simpa using congrArg (fun x => x.val[v]?) hread1⟩
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hb4v hdo
     cases hlr : (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r)
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hdo) (fun e => by cases Result.ok_injective e)
     replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hlr hdo
-    peel_bind hdo as b4
-    cases b4
+    peel_bind hdo as b5
+    cases b5
     · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hdo) (fun e => by cases Result.ok_injective e)
     replace hdo := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl hdo
     peel_bind hdo as ⟨ex, ar4, ps2, w2⟩ with hex
@@ -2167,7 +2201,7 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         Nat.lt_of_le_of_lt (g.2 (har4 ▸ hov') (har4 ▸ hbound)).length_le (har4 ▸ hbound)
       have hsup : s0.kind ≠ .Unsupported := by
         intro hbad
-        rcases hk with h0 | h0 | h0 <;> simp [hdefs] at h0 hbad
+        rcases hk with h0 | h0 <;> simp [hdefs] at h0 hbad
       have hdefs_v : ∀ p ∈ (alloc.vec.Vec.deref s3.defs).val, p.1.val ≠ v := fun p hp => by
         have hp' : p ∈ s0.defs.val := by rw [← hdefs]; simpa [BeamcProofs.Ssa.deref_val] using hp
         obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hq hov2 hlen2 hsup p hp'
@@ -2212,9 +2246,9 @@ theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       | some tt =>
         have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
   · -- Raising
-    exact hfail_out (.inr (.inl (by assumption))) rfl h
+    exact hbar_out (.inl (by assumption)) rfl h
   · -- Effect
-    exact hfail_out (.inr (.inr (by assumption))) rfl h
+    exact hbar_out (.inr (by assumption)) rfl h
   · exact absurd h (fun e => by cases Result.ok_injective e)
   · exact absurd h (fun e => by cases Result.ok_injective e)
 
