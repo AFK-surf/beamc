@@ -620,7 +620,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · obtain ⟨_, hc', -⟩ := rs0.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases hi with ⟨-, -, h⟩ | h | h
-    · exact h ⟨i, hij, hj, rs, wt⟩
+    · exact h.1 ⟨i, hij, hj, rs, wt⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
       · exact (mid i0 h' (by omega)).noEnd h
       · obtain ⟨op, h1, h2⟩ := h

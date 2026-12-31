@@ -626,8 +626,7 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
       | some ops =>
         have hmf := hP.ops _ _ hf'
         subst hmf
-        unfold opOf MachEv.Prog.opAt
-        rw [hf']
+        simp [opOf, MachEv.Prog.opAt, hf']
       | none =>
         unfold opOf MachEv.Prog.opAt at ho2
         rw [hf'] at ho2
@@ -635,8 +634,7 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
     rw [hpc2, hq] at ho2
     have heq := Option.some.inj (ho2.symm.trans (hjcc : _ = some (.Jcc .Eq l1')))
     cases heq
-    rw [hns] at hst
-    cases hst
+    cases Result.ok_injective (hns.symm.trans hst)
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/
