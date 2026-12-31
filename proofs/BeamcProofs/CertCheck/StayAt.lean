@@ -76,7 +76,7 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
       (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
     exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
       BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
-  · intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont ht hi hte _ hpost _ hb2
+  · intro pi ci ar0 w0 tr hr hpc _ hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hi hte _ _ hpost _ hb2
     have hnb := noBarrier_of_stay hP hp hext hsrc hr hpc hs ht hi hte
     have hnone : certcheck_mach.path_check.ev_barrier_step ev = ok ssa_sym.sym.NONE := by
       cases ev with
