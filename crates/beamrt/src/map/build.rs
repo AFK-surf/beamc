@@ -17,15 +17,37 @@ type Hashed = (u64, Eterm, Eterm);
 struct ByPath;
 
 impl Rank<Hashed> for ByPath {
-    const AT_ONCE: usize = 64;
+    const AT_ONCE: usize = 128;
 
     #[inline]
     fn is_before<W: Walk>(&mut self, right: &Hashed, left: &Hashed, _: &mut W) -> Option<bool> {
         Some(right.0 < left.0)
     }
 
+    /// They are put with those that have the same first digit, and then in the order of the others. (If one digit has
+    /// them all, that takes as many steps as each of them has others before it, which are few enough.)
     fn sort(&mut self, some: &mut [Hashed]) {
-        some.sort_by_key(|entry| entry.0);
+        let digit = |entry: &Hashed| path_slot(entry.0, 0) as usize;
+        let mut places = [0u8; 32];
+        some.iter().for_each(|entry| places[digit(entry)] += 1);
+        let mut before = 0;
+        for place in &mut places {
+            before += core::mem::replace(place, before);
+        }
+        let mut by_digit = [(0, Eterm::NIL, Eterm::NIL); Self::AT_ONCE];
+        for &entry in &*some {
+            let place = &mut places[digit(&entry)];
+            by_digit[usize::from(*place)] = entry;
+            *place += 1;
+        }
+        for (at, &entry) in by_digit[..some.len()].iter().enumerate() {
+            let mut to = at;
+            while to > 0 && entry.0 < some[to - 1].0 {
+                some[to] = some[to - 1];
+                to -= 1;
+            }
+            some[to] = entry;
+        }
     }
 }
 
@@ -104,13 +126,19 @@ fn path_shared(a: u64, b: u64) -> usize {
 
 /// The digits of a hash, the lowest first.
 #[inline]
-fn path_of(mut hash: u64) -> u64 {
-    let mut path = 0;
-    for _ in 0..MAX_DEPTH {
-        path = path << BITS | hash & 31;
-        hash >>= BITS;
-    }
-    path
+fn path_of(hash: u64) -> u64 {
+    /// One bit of each digit, which has five.
+    const LOW: u64 = {
+        let (mut bits, mut digit) = (0, 0);
+        while digit < MAX_DEPTH {
+            bits |= 1 << (digit * BITS);
+            digit += 1;
+        }
+        bits
+    };
+    // All bits the other way round, and then those of each digit again.
+    let turned = hash.reverse_bits() >> (64 - PATH_BITS);
+    (turned & LOW) << 4 | (turned & LOW << 1) << 2 | turned & LOW << 2 | (turned & LOW << 3) >> 2 | (turned & LOW << 4) >> 4
 }
 
 fn path_slot(path: u64, depth: usize) -> u32 {
@@ -169,9 +197,6 @@ impl MapBuilder {
         let mut left = all;
         let given = |at| self.given[self.from + at];
         let map = making.go_on(out, n, given, &mut crate::scope::Few(&mut left));
-        if map.is_none() {
-            crate::scope::pass(all - left);
-        }
         ((all - left).div_ceil(WORDS_PER_RED), map)
     }
 }
@@ -276,6 +301,18 @@ fn alike_up_to<W: Walk>(entries: &[Hashed], at: usize, end: &mut usize, walk: &m
 impl Alike {
     fn go_on<W: Walk>(&mut self, entries: &mut [Hashed], walk: &mut W) -> Option<()> {
         while self.next < entries.len() {
+            // Most are alone.
+            let some = &entries[self.next..entries.len().min(self.next + 64)];
+            let alone = some.windows(2).take_while(|two| two[0].0 != two[1].0).count();
+            if alone > 1 {
+                if self.kept != self.next {
+                    entries.copy_within(self.next..self.next + alone, self.kept);
+                }
+                (self.kept, self.next) = (self.kept + alone, self.next + alone);
+                if !walk.words(alone) {
+                    return None;
+                }
+            }
             alike_up_to(entries, self.next, &mut self.end, walk)?;
             if self.end - self.next == 1 {
                 entries[self.kept] = entries[self.next];
@@ -426,7 +463,7 @@ mod tests {
     fn a_map_is_the_same_whatever_its_keys_hash_to_and_however_long_a_turn_is() {
         let mut h = HeapFrag::new();
         let wide: Vec<_> = (0..700).map(Eterm::small).collect();
-        let spreads: [fn(u64) -> u64; 4] = [|hash| hash, |hash| hash % 3, |_| 7, |hash| (hash % 5) << 55 | hash % 40];
+        let spreads: [fn(u64) -> u64; 4] = [|hash| hash, |hash| hash % 3, |_| 7, |hash| ((hash % 5) << 55) | (hash % 40)];
         for (n, distinct) in [(33, 33), (40, 20), (64, 33), (400, 150)] {
             let entries: Vec<_> = (0..n)
                 .map(|i| {

@@ -209,7 +209,7 @@ impl Place {
 }
 
 /// Where a key of this hash is in the HAMT map `m`, if it has it.
-#[inline]
+#[inline(always)]
 pub(crate) fn place_of(m: Eterm, mut hash: u64) -> Place {
     let bucket = |node: Eterm| Place::Bucket(node.payload()[1..].as_chunks::<2>().0);
     // (The root has its size before the children. Debug BIFs can expose other nodes as maps, too.)
@@ -452,15 +452,24 @@ fn is_tuple_key(knows: &mut impl Knows, a: Eterm, b: Eterm) -> Option<bool> {
 #[inline(never)]
 fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
     if k.is_bitstring() {
-        if let Some(kb) = crate::binary::as_bytes(k).filter(|kb| kb.len() <= WIDE_BYTES && knows.takes(keys.len() * (kb.len() / WORD as usize))) {
+        let is_short = |kb: &&[u8]| kb.len() < WORD as usize || kb.len() <= WIDE_BYTES && knows.takes(keys.len() * (kb.len() / WORD as usize));
+        if let Some(kb) = crate::binary::as_bytes(k).filter(is_short) {
             let k_prefix = read_prefix8(kb);
+            let bits = 8 * kb.len() as u64;
             for (i, &word) in keys.iter().enumerate() {
                 let term = Eterm(word);
                 let same = word == k.0
-                    || term.is_bitstring()
-                        && match crate::binary::as_bytes(term) {
-                            Some(b) => b.len() == kb.len() && read_prefix8(b) == k_prefix && (kb.len() <= 8 || b[8..] == kb[8..]),
-                            None => knows.equal(term, k)?,
+                    || term.is_boxed()
+                        && if term.subtag() == abi::HDR_HEAP_BIN {
+                            term.word(0) == bits
+                                && read_heap_bin_prefix8(term, kb.len()) == k_prefix
+                                && (kb.len() <= 8 || crate::binary::as_bytes(term) == Some(kb))
+                        } else {
+                            term.is_bitstring()
+                                && match crate::binary::as_bytes(term) {
+                                    Some(b) => b == kb,
+                                    None => knows.equal(term, k)?,
+                                }
                         };
                 if same {
                     return Some(Some(i));
@@ -533,7 +542,7 @@ fn look_up(knows: &mut impl Knows, m: Eterm, k: Eterm) -> Option<Option<Eterm>> 
 
 fn look_up_in_tree(knows: &mut impl Knows, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
     Some(match place_of(m, knows.hash(k)?) {
-        Place::Leaf(leaf) => is_key(knows, leaf.head(), k)?.then(|| leaf.tail()),
+        Place::Leaf(leaf) => (leaf.head() == k || is_key(knows, leaf.head(), k)?).then(|| leaf.tail()),
         Place::Bucket(entries) => knows.among(entries, k)?.map(|i| Eterm(entries[i][1])),
     })
 }
@@ -761,6 +770,7 @@ pub(crate) fn order_literal<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm) -> Optio
     unordered.then(|| make_flat(a, &sorted_entries(m)))
 }
 
+#[inline]
 fn alloc_flat(a: &mut (impl TermAlloc + ?Sized), n: usize) -> *mut u64 {
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
@@ -999,9 +1009,23 @@ struct BinKeyEntry {
     idx: u32,
 }
 
+/// The order of two binaries of more than eight bytes, of which these are the same.
 #[cold]
 fn cmp_bin_tail(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Option<Ordering> {
     let (ka, kb) = (pairs[a_idx as usize].0, pairs[b_idx as usize].0);
+    if ka.subtag() == abi::HDR_HEAP_BIN && kb.subtag() == abi::HDR_HEAP_BIN {
+        // The next eight bytes tell most apart, without a call.
+        let [(la, a), (lb, b)] = [ka, kb].map(|k| {
+            let len = (k.word(0) >> 3) as usize;
+            (len, u64::from_be(k.word(2)) & (!0 << (8 * 16usize.saturating_sub(len))))
+        });
+        if a != b {
+            return Some(a.cmp(&b));
+        }
+        if la <= 16 || lb <= 16 {
+            return Some(la.cmp(&lb));
+        }
+    }
     let a = crate::binary::as_bytes(ka).unwrap_or(&[]);
     if a.len() > WIDE_BYTES {
         return knows.order(ka, kb);
@@ -1203,7 +1227,7 @@ fn sort_flat_pairs_indices(knows: &mut impl Knows, pairs: &[(Eterm, Eterm)], out
     let mut kept = 0usize;
     for (i, &pair) in pairs.iter().enumerate() {
         insert_sorted_dedup(&mut sorted, &mut kept, (pair.0, i as u32), |l, r| {
-            or_any(knows.order(l.0, r.0))
+            or_any(cmp_flat_key(knows, l.0, r.0))
         });
     }
     for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
@@ -2915,6 +2939,8 @@ mod tests {
         let b9_a = make_dirty_heap_bin(b"12345678a");
         let b9_b = make_dirty_heap_bin(b"12345678b");
         let b7_dup = make_dirty_heap_bin(b"1234567");
+        // Those that differ only in how many zeros they end with, or after sixteen bytes.
+        let more = [&b"12345678a\0"[..], b"12345678a\0\0", b"12345678abcdefgh", b"12345678abcdefgh\0", b"12345678abcdefghi", b"12345678abcdefg"].map(&mut make_dirty_heap_bin);
         let bin_pairs = [
             (b9_b, Eterm::small(1)),
             (b7, Eterm::small(2)),
@@ -2924,9 +2950,15 @@ mod tests {
             (b9_a, Eterm::small(6)),
             (b1_a, Eterm::small(7)),
             (b7_dup, Eterm::small(88)), // duplicate 7B key with dirty tail: last wins
+            (more[4], Eterm::small(8)),
+            (more[1], Eterm::small(9)),
+            (more[3], Eterm::small(10)),
+            (more[0], Eterm::small(11)),
+            (more[5], Eterm::small(12)),
+            (more[2], Eterm::small(13)),
         ];
         let kept_bin = sort_flat_pairs_indices(&mut AtOnce, &bin_pairs, &mut out).unwrap();
-        assert_eq!(kept_bin, 7);
+        assert_eq!(kept_bin, 13);
         for w in 0..kept_bin - 1 {
             let ka = bin_pairs[out[w] as usize].0;
             let kb = bin_pairs[out[w + 1] as usize].0;

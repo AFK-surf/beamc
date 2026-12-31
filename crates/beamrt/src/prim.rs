@@ -1653,6 +1653,7 @@ const fn may_create_offheap_binary(op: u32) -> bool {
     beamc_core::ssa::prim_opcode_may_collect(op)
 }
 
+#[inline(always)]
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let desc = descriptor(desc);
