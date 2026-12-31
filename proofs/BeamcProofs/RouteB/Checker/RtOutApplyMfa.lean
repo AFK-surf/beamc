@@ -384,7 +384,7 @@ structure CallApplyCaughtRow {World : Type} (X : CutCtx World) (σ : State World
     (sb : BeamcCore.Opt.ssa.SsaBlock) (dst m fn : BeamcCore.Opt.ssa.ValId)
     (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (eg : BeamcCore.Opt.ssa.BlockId)
     (vm vf : FullVal) (vs : List FullVal) : Prop where
-  code : BeamcProofs.SsaSym.SrcWalk.RowsAt X.names X.code X.m X.f X.base X.entry X.link b
+  code : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b
   hb : X.f.blocks.val[b]? = some sb
   hk : sb.instrs.val[k]? = some (.CallApply dst m fn us (some eg))
   pc : σ.frame.point.pc = blockPc X.f X.base b + k
