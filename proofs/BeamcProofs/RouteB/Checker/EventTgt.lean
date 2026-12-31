@@ -359,7 +359,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
       · obtain ⟨n, hop⟩ := ham
         have e := c.eq
         rw [hop, hr] at e
-        obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        obtain ⟨-, -, -, _, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
           (.inr (.inl ⟨n, hop⟩)) hr ret' (xa (.inl ⟨n, .inl hop⟩))

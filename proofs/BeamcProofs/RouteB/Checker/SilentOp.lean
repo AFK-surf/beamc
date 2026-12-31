@@ -300,7 +300,7 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
       rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
       · exfalso
         rw [hr, hop] at e
-        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        obtain ⟨-, hp, -, _, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         have hlen : c.pA.steps = c.pB.steps := by rw [hp]
         obtain ⟨c1, h1, o, -⟩ := I.get j a ha

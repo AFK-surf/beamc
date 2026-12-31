@@ -513,7 +513,7 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact ⟨op, imm, args, roots, ws, hr⟩
       · rw [hop, hr] at e
-        obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyMfa_step e
+        obtain ⟨-, -, -, _, args, roots, h⟩ := one_op_applyMfa_step e
         exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
       · rw [hop, hr] at e
         obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyFun_step e

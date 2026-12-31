@@ -74,7 +74,7 @@ theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
       · exfalso
         have e := c.eq
         rw [hr, hop] at e
-        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        obtain ⟨-, hp, -, _, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         have same : c.pA.steps = c.pB.steps := by rw [hp]
         obtain ⟨c1, hc1, o, -⟩ := I.get j a ha

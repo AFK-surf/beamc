@@ -477,7 +477,7 @@ theorem resOp_answer {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs
       obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws rfl
       exact .inl ⟨_, _, _, _, _, hr⟩
     · rw [hr, h] at e
-      obtain ⟨-, -, -, -, args, roots, eq⟩ := one_op_applyMfa_step e
+      obtain ⟨-, -, -, _, args, roots, eq⟩ := one_op_applyMfa_step e
       exact .inl ⟨_, _, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩
     · rw [hr, h] at e
       obtain ⟨-, -, -, -, args, roots, eq⟩ := one_op_applyFun_step e

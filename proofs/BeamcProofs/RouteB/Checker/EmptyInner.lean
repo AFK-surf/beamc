@@ -170,7 +170,7 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
   · rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       rw [hr, hop] at e
-      have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyMfa_step e).2.2.1]
+      have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyMfa_step e).2.1]
       rw [hlen] at hjA
       omega
     · exact .inl (tailRes_of hr ho)
