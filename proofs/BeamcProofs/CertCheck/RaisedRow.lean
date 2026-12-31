@@ -467,8 +467,8 @@ private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
       obtain ⟨i, hi, hser⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hser
       simp only [Result.ok.injEq, Prod.mk.injEq] at hser
       rw [← hser.1]
-      unfold ssa.prim_opcode at hi
-      exact Result.ok_injective hi
+      simp only [ssa.prim_opcode, Result.ok.injEq] at hi
+      exact hi.symm
     subst hc1
     obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
     obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
