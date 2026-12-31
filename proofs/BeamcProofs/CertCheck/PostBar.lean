@@ -2671,4 +2671,74 @@ theorem hregs_of_srcRows_allow {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
       simp [BeamcProofs.SsaSym.Ext.absArena, hnodeS, BeamcProofs.SsaSym.Ext.absNode]
     exact (hreg.1 hnr).symm.trans hd
 
+/-- `absNode` is injective on `.Val`. -/
+theorem absNode_eq_val_iff (n : BeamcCore.Opt.ssa_sym.sym.Node) (ov : Std.U32) :
+    BeamcProofs.SsaSym.Ext.absNode n = .val ov.val ↔ n = .Val ov := by
+  constructor
+  · intro h
+    cases n <;> simp only [BeamcProofs.SsaSym.Ext.absNode] at h
+    · exact congrArg BeamcCore.Opt.ssa_sym.sym.Node.Val (UScalar.eq_of_val_eq (by injection h))
+    all_goals try (split at h <;> cases h)
+    all_goals cases h
+  · intro h; subst h; rfl
+
+/-- Along any `SrcRows` prefix, the abstract arena grows monotonically. -/
+theorem srcRows_absPrefix {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
+    {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
+    {wS0 : Std.U64} {b k : Nat}
+    (hrows : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS)
+    (hovS : arS.overflow = false)
+    (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE) :
+    BeamcProofs.SsaSym.Ext.absArena arS0 <+: BeamcProofs.SsaSym.Ext.absArena arS := by
+  obtain ⟨-, -, hbody⟩ := hrows
+  rcases hbody with ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, hch, -, hrest⟩
+  · exact List.prefix_refl _
+  have hblk_pre : ∀ {x y : BState} {bu : Std.Usize} {fr : Bool} {len : Std.Usize},
+      Relation.ReflTransGen (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr len)) x y →
+      y.1.overflow = false →
+      (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+      x.1.overflow = false ∧
+      (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE ∧
+      BeamcProofs.SsaSym.Ext.absArena x.1 <+: BeamcProofs.SsaSym.Ext.absArena y.1 := by
+    intro x y bu fr len c
+    induction c with
+    | refl => exact fun h1 h2 => ⟨h1, h2, List.prefix_refl _⟩
+    | @tail a b' _ hs ih =>
+      intro h1 h2
+      obtain ⟨ar, ps, w, kk', left⟩ := a
+      obtain ⟨-, -, _, _, _, _, _, _, _, _, -, hrow, -, -, -, rfl⟩ := blk_cont hs
+      have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
+      have hxov : ar.overflow = false := by
+        by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at h1; cases h1
+      have hxb := Nat.lt_of_le_of_lt (hg.2 h1 h2).length_le h2
+      obtain ⟨h0, hb0, hp0⟩ := ih hxov hxb
+      exact ⟨h0, hb0, hp0.trans (hg.2 h1 h2)⟩
+  have ⟨hovB, hbB, hpre_b⟩ :
+      arB.overflow = false ∧
+      (BeamcProofs.SsaSym.Ext.absArena arB).length < BeamcProofs.SsaSym.NONE ∧
+      BeamcProofs.SsaSym.Ext.absArena arB <+: BeamcProofs.SsaSym.Ext.absArena arS := by
+    rcases hrest with ⟨-, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, -, -, -, -, hblk_ch, -⟩
+    · exact ⟨hovS, hboundS, List.prefix_refl _⟩
+    · exact hblk_pre hblk_ch hovS hboundS
+  have hwalk_pre : ∀ {x y : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      Std.U64 × certcheck_mach.path_check.SrcOut × Std.Usize × Bool},
+      Relation.ReflTransGen
+        (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val])) x y →
+      y.1.overflow = false →
+      (BeamcProofs.SsaSym.Ext.absArena y.1).length < BeamcProofs.SsaSym.NONE →
+      BeamcProofs.SsaSym.Ext.absArena x.1 <+: BeamcProofs.SsaSym.Ext.absArena y.1 := by
+    intro x y cw
+    induction cw with
+    | refl => exact fun _ _ => List.prefix_refl _
+    | @tail a b' _ hs ih =>
+      intro h1 h2
+      obtain ⟨ar, ps, w, o, bi', going⟩ := a
+      obtain ⟨-, -, o', more, ar1, ps1, w1, bi1, hsb_w, -, rfl⟩ := walk_cont hs
+      have hg := BeamcProofs.CertCheck.PathGrows.gt_src_block _ hsb_w
+      have hxov : ar.overflow = false := by
+        by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at h1; cases h1
+      have hxb := Nat.lt_of_le_of_lt (hg.2 h1 h2).length_le h2
+      exact (ih hxov hxb).trans (hg.2 h1 h2)
+  exact (hwalk_pre hch hovB hbB).trans hpre_b
+
 end BeamcProofs.CertCheck.CutWalk
