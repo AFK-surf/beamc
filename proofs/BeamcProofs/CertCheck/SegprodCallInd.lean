@@ -1091,15 +1091,11 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         dsimp only at hcmp0 ⊢
         rw [(Prod.mk.inj (Result.ok_injective hcmp0)).2]
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hi3, bind_ok]
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hmo1, bind_ok]
     obtain ⟨h1, hh1, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hh1, bind_ok]
     obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hi4, bind_ok]
     obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hmo2, bind_ok]
+    simp only [hi3, hmo1, hh1, hi4, hmo2, bind_ok]
     obtain ⟨⟨p2, call_ok⟩, hcall, h⟩ := (bind_eq_ok _ _ _).mp h
     have hp2 : p2 = ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := by
       cases mo2 <;> exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
@@ -1109,9 +1105,8 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
     · cases mo2 <;>
         exact congrArg (fun b => ok (_, b)) (Prod.mk.inj (Result.ok_injective hcall)).2
     obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hi5, bind_ok]
     obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hmo3, bind_ok]
+    simp only [hi5, hmo3, bind_ok]
     obtain ⟨⟨p3, cmp1_ok⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hp3 : p3 = ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := by
       cases mo3 with
@@ -1133,9 +1128,8 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
         dsimp only at hcmp1 ⊢
         rw [(Prod.mk.inj (Result.ok_injective hcmp1)).2]
     obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hmo4, bind_ok]
     obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
-    rw [hh2, bind_ok]
+    simp only [hmo4, hh2, bind_ok]
     have hr : Rest ⟨ri', lp', co', fr', st, en, re, rp, lc, eb⟩
         ⟨ri', lp', co', fr', st', en', re', rp', lc', eb'⟩ := ⟨rfl, rfl, rfl, rfl⟩
     rw [stub_at_congr hr, propBlock_congr hr] at h
