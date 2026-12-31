@@ -143,8 +143,10 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
   obtain ⟨l, h1, h2⟩ : ∃ l, (P.W (τ.st j).func).mf.ops.val[q.val + 1]? =
         some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) ∧
       (P.W (τ.st j).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-    rcases hshape with h | h
+    rcases hshape with (h | h) | h
     · obtain ⟨l, _, a, b, -⟩ := resolver_ops h
+      exact ⟨l, a, b⟩
+    · obtain ⟨a, l, -, b, -, -⟩ := resolver_handler_call_spec h
       exact ⟨l, a, b⟩
     · obtain ⟨l, _, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩

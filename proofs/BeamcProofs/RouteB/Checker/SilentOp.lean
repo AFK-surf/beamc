@@ -91,23 +91,23 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
     (hg : sym ≠ .GcAlloc)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym n) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : StepBar r := by
-  unfold mach_verify.segprod.one_op at h
   cases sym with
   | Yield => exact absurd rfl hy
   | GcAlloc => exact absurd rfl hg
   | ApplyMfa =>
-    intro k ws hr
+    intro kind ws hr
     rw [hr] at h
     obtain ⟨-, -, -, imm, args, roots, h'⟩ := one_op_applyMfa_step h
     cases h'
     exact ⟨_, imm, args, roots, rfl⟩
   | ApplyFun =>
-    intro k ws hr
+    intro kind ws hr
     rw [hr] at h
     obtain ⟨-, -, -, -, args, roots, h'⟩ := one_op_applyFun_step h
     cases h'
     exact ⟨_, _, args, roots, rfl⟩
   | _ =>
+    unfold mach_verify.segprod.one_op at h
     try simp only at h
     repeat' (first
       | bar_leaf

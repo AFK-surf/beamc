@@ -388,8 +388,10 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
   obtain ⟨l, h1, h2⟩ : ∃ l, (P.W (R.T.st k).func).mf.ops.val[q.val + 1]? =
         some (.CmpRI (P.W (R.T.st k).func).p0.ri.cret 0#i32) ∧
       (P.W (R.T.st k).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-    rcases hshape with h | h
+    rcases hshape with (h | h) | h
     · obtain ⟨l, _, a, b, -⟩ := resolver_ops h
+      exact ⟨l, a, b⟩
+    · obtain ⟨a, l, -, b, -, -⟩ := resolver_handler_call_spec h
       exact ⟨l, a, b⟩
     · obtain ⟨l, _, a, b, -⟩ := tail_ops h
       exact ⟨l, a, b⟩

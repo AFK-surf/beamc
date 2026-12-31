@@ -228,6 +228,7 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
       exact absurd hop key_ne.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    try (split at h <;> try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first
