@@ -104,17 +104,11 @@ pub(crate) fn pass_bytes(bytes: usize) -> bool {
     pass(bytes / BYTES_PER_WORD)
 }
 
-/// Whether the scope has room for `bytes` more, which a builtin is about to take all at once. If
-/// not, the scope ends, and what the builtin gives up with does not matter.
+/// Whether the selected account has room for an allocation a builtin is about to make.
 #[cold]
 #[inline(never)]
 pub(crate) fn has_room(bytes: usize) -> bool {
-    let scope = super::current();
-    let room = bytes <= scope.room();
-    if !room {
-        scope.account().line().pass_limit();
-    }
-    room
+    crate::account::has_room(bytes)
 }
 
 impl Meter {

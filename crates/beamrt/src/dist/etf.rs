@@ -1460,7 +1460,11 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     let module = self.atom()?;
                     let name = self.atom()?;
                     // Of the fields, of those sorted, and of the values.
-                    if n > scope::WIDE && !(scope::has_room(3 * size_of::<Term>() * n) && scope::pass(n)) {
+                    // An incoming loan's decode is part of the sender's turn.
+                    if n > scope::WIDE
+                        && (!scope::has_room(3 * size_of::<Term>() * n)
+                            || (crate::account::limits_allocations() && !scope::pass(n)))
+                    {
                         return Err(EtfError::SystemLimit);
                     }
                     let mut fields = Vec::with_capacity(n);

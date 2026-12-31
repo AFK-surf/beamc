@@ -344,6 +344,20 @@ fn own_line() -> &'static Line {
     line
 }
 
+pub(crate) fn limits_allocations() -> bool {
+    line().limit < i64::MAX
+}
+
+/// Checks the account that the allocation will actually be posted to.
+pub(crate) fn has_room(bytes: usize) -> bool {
+    let line = line();
+    if line.limit == i64::MAX || bytes <= bytes_of(line.limit.saturating_sub(line.used())) {
+        return true;
+    }
+    line.pass_limit();
+    false
+}
+
 /// `n` bytes, none if it is negative. A limit may be more than an address space has.
 fn bytes_of(n: i64) -> usize {
     usize::try_from(n.max(0)).unwrap_or(usize::MAX)

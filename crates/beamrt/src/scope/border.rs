@@ -443,6 +443,41 @@ mod tests {
     }
 
     #[test]
+    fn an_unread_wide_message_uses_the_loan_account_during_decoding() {
+        owner(|_| {
+            let sender = Arc::new(Account::limited(64 * MB));
+            let target = Scope::limited(0, 64 * MB);
+            let fields: Vec<_> = (0..1024)
+                .map(|i| format!("crossing-field-{i}"))
+                .collect();
+            let named_fields: Vec<_> = fields.iter().map(|name| crate::atom::atom(name)).collect();
+            let values = vec![Eterm::OK; fields.len()];
+            let mut storage = heap::HeapFrag::new();
+            let tuple = heap::make_tuple(&mut storage, &values);
+            let record = crate::record::make(
+                &mut storage, Eterm::OK, Eterm::OK, true, &named_fields, &values,
+            );
+            let packed = [tuple, record].map(|term| Packed::new(term, None).unwrap());
+            let _in = enter(ScopeRef::new(&target));
+            for name in &fields {
+                crate::atom::try_intern(name).unwrap();
+            }
+            for encoded in &packed {
+                let padding = target.room() as i64 - 4096;
+                account::other(padding);
+                let message = unpack_lent(encoded, Some(sender.clone())).expect("the sender pays until receipt");
+                assert!(sender.used() > 4096);
+                assert!(!target.account().is_over());
+                account::other(-padding);
+                drop(message);
+                assert_eq!(sender.used(), 0);
+            }
+            assert!(target.close());
+            target.dissolve();
+        });
+    }
+
+    #[test]
     fn a_flood_of_messages_ends_the_sender() {
         owner(|h| {
             for big in [false, true] {
