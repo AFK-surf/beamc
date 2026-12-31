@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15(), bif_direct_rows16(), bif_direct_rows17(), bif_direct_rows18(), bif_direct_rows19(), bif_direct_rows20(), bif_direct_rows21(), bif_direct_rows22(), bif_direct_rows23()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -586,6 +586,30 @@ bif_direct_rows22() ->
     ES1 = few_reductions(fun() -> external_size_tail(L) end),
     ES2 = few_reductions(fun() -> external_size_tail(L, id([])) end),
     {bif_direct_rows22, UI, G0, ICM, MFK, MT2, MT3, CP1, CP2, PH2_1, PH2_2, PH_2, ES1, ES2}.
+
+bif_direct_rows23() ->
+    T = ets:new(sf_b23, [ordered_set, named_table]),
+    true = ets:insert(T, [{1, a}, {2, b}]),
+    I1 = is_list(ets:info(T)),
+    L1 = ets:last(T),
+    P2 = ets:prev(T, id(2)),
+    FL = ets:first_lookup(T),
+    LL = ets:last_lookup(T),
+    NL = ets:next_lookup(T, id(1)),
+    PL = ets:prev_lookup(T, id(2)),
+    SO = ets:setopts(T, id({heir, none})),
+    RN = ets:rename(T, id(sf_b23_r)),
+    true = ets:delete(RN),
+    AR = atomics:new(2, []),
+    AP = atomics:put(AR, id(1), id(7)),
+    AG = atomics:get(AR, id(1)),
+    AA = atomics:add(AR, id(1), id(3)),
+    AAG = atomics:add_get(AR, id(1), id(3)),
+    AEX = atomics:exchange(AR, id(1), id(9)),
+    CR = counters:new(2, []),
+    CP = erts_internal:counters_put(CR, id(1), id(5)),
+    CG = erts_internal:counters_get(CR, id(1)),
+    {bif_direct_rows23, I1, L1, P2, FL, LL, NL, PL, SO, RN, AP, AG, AA, AAG, AEX, CP, CG}.
 
 from_keys_tail(Ks, V) -> maps:from_keys(Ks, V).
 make_tuple_tail(N, D) -> erlang:make_tuple(N, D).

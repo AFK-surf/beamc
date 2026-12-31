@@ -529,7 +529,14 @@ def f0Builtins : List (String × String × Nat) :=
     ("maps", "from_keys", 2), ("erlang", "make_tuple", 2), ("erlang", "make_tuple", 3),
     ("binary", "copy", 1), ("binary", "copy", 2),
     ("erlang", "phash2", 1), ("erlang", "phash2", 2), ("erlang", "phash", 2),
-    ("erlang", "external_size", 1), ("erlang", "external_size", 2)]
+    ("erlang", "external_size", 1), ("erlang", "external_size", 2),
+    ("ets", "info", 1), ("ets", "last", 1), ("ets", "prev", 2),
+    ("ets", "first_lookup", 1), ("ets", "last_lookup", 1),
+    ("ets", "next_lookup", 2), ("ets", "prev_lookup", 2),
+    ("ets", "rename", 2), ("ets", "setopts", 2),
+    ("atomics", "get", 2), ("atomics", "put", 3), ("atomics", "add", 3),
+    ("atomics", "add_get", 3), ("atomics", "exchange", 3),
+    ("erts_internal", "counters_get", 2), ("erts_internal", "counters_put", 3)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
