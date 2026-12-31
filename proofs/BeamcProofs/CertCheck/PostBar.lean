@@ -2933,4 +2933,56 @@ theorem mark_readable_len {f : BeamcCore.Opt.ssa.SsaFunction}
       injection eq with eq'
       rw [← eq']; exact hlen
 
+/-- `path_loop1` preserves `ps.env` and `ps.readable`. -/
+theorem path_loop1_keep {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {fi i i1 i2 cc v v1 v2 v3 work work' pc pc' seg st st' code code' ps ps' cur cur' e e' running}
+    {bar_cont : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : alloc.vec.Vec Bool}
+    (h : certcheck_mach.path_check.path_loop1 ar fi i i1 i2 cc v v1 v2 v3 work pc seg st code ps
+      bar_cont smf_allow cur e running = ok (ar', work', pc', st', code', ps', cur', e')) :
+    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+  unfold certcheck_mach.path_check.path_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x => x.2.2.2.2.1.env = ps.env ∧ x.2.2.2.2.1.readable = ps.readable)
+    (fun r => r.2.2.2.2.2.1.env = ps.env ∧ r.2.2.2.2.2.1.readable = ps.readable)
+    ?_ ?_ (ar, work, st, code, ps, cur, e, running)
+    (ar', work', pc', st', code', ps', cur', e') ⟨rfl, rfl⟩ h
+  · rintro ⟨a, w, s, c, p, cr, en, rn⟩ x' ⟨he, hr⟩ step
+    unfold certcheck_mach.path_check.path_loop1.body at step
+    dsimp only at he hr step
+    split at step
+    · split at step
+      · obtain ⟨⟨ev, a1, s1, cr1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨bs, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨w1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨⟨c2, e2⟩, a2, s2, p1, cr2⟩, hte, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨c1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨s3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have hk := tgt_event_keep hte
+        cases e2 with
+        | none =>
+          have eq := Result.ok_injective step; injection eq with eq'
+          rw [← eq']; exact ⟨hk.1.trans he, hk.2.1.trans hr⟩
+        | some _ =>
+          have eq := Result.ok_injective step; injection eq with eq'
+          rw [← eq']; exact ⟨hk.1.trans he, hk.2.1.trans hr⟩
+      · cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨a, w, s, c, p, cr, en, rn⟩ r ⟨he, hr⟩ step
+    unfold certcheck_mach.path_check.path_loop1.body at step
+    dsimp only at he hr step
+    split at step
+    · split at step
+      · obtain ⟨⟨ev, a1, s1, cr1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨bs, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨w1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨⟨c2, e2⟩, a2, s2, p1, cr2⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨c1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨s3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases e2 <;> cases Result.ok_injective step
+      · have eq := Result.ok_injective step; injection eq with eq'
+        rw [← eq']; exact ⟨he, hr⟩
+    · have eq := Result.ok_injective step; injection eq with eq'
+      rw [← eq']; exact ⟨he, hr⟩
+
 end BeamcProofs.CertCheck.CutWalk
