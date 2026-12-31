@@ -296,16 +296,17 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     unfold TgtAt at ht
     obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', -, -, hpr, -, hsm, -, -, hw⟩ := ht
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-    have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
-    have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
+    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+    have g4y := walkRun_grow R gcG (barGrows gcG) hw (.inl hy)
+    have gEv := BeamcProofs.CertCheck.CutWalk.tgt_event_grow (barGrows gcG) hte
+    have g4 : ar4.nodes.val <+: y.1.nodes.val := g4y.1
     have no4 : ar4.overflow = false := by
       cases h0 : ar4.overflow
       · rfl
       · exfalso
-        have := g42.2 h0
+        have := gEv.2 (gy.2 (g4y.2 h0))
         simp [no2] at this
-    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
-      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
     obtain ⟨_, hfr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr
     have hlen : v.val < ar4.nodes.val.length := by
       rcases hfr e (by rw [hbr] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
