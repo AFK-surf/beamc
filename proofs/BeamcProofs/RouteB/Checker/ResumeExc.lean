@@ -243,7 +243,17 @@ theorem not_atFail_of_localCheck {s : MachEv.State World} {pc : Nat}
     rw [hq', ← heq, hcmp0] at h1
     cases h1
     unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value at hc1
-    simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at hc1
+    dsimp only at hc1
+    split at hc1
+    · obtain ⟨i1, hi1, hc1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hc1
+      obtain ⟨u1, hu1, hc1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hc1
+      have h0 : i1 = 0#i64 := by simpa [lift] using hi1.symm
+      subst h0
+      have hu0 : u1 = 0#u64 := by simpa [lift] using hu1.symm
+      subst hu0
+      have := Result.ok_injective hc1
+      simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at this
+    · cases Result.ok_injective hc1
 
 /-- After a `Ret` step, `Raising` holds at `n + 1` only if `AtFail` holds there. -/
 theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}
