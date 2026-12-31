@@ -634,7 +634,7 @@ theorem apply_operands_val {m fn : BeamcCore.Opt.ssa.ValId} {args : Slice BeamcC
   obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
   -- the two crates' slices have the same loop
-  have h' : BeamcCore.Opt.opt.ir.push_all args a1 = ok us := h
+  have h' : BeamcCore.Opt.opt.ir.push_all a1 args = ok us := h
   rw [BeamcProofs.Opt.Extracted.FactOperands.append_uses h', BeamcProofs.Ssa.push_ok _ _ _ ha1,
     BeamcProofs.Ssa.push_ok _ _ _ ha]
   simp [alloc.vec.Vec.new]

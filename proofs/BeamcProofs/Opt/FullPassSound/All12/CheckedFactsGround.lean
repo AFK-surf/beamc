@@ -26,21 +26,13 @@ theorem verifySegments_fit_of_len_eval {f : ssa.SsaFunction} {n : Nat}
   exact hfit
 
 /-- Discharges `∀ cfg, opt.cfg.build_seg f = ok cfg → Gvn.SegmentEdgesFit f cfg`
-from a single length evaluation of the `build_seg` + `build_seg_loop2` edge buffer
-with `n < 2 ^ 32`. -/
+from a single length evaluation of `ssa.verify.build_segments` with `n < 2 ^ 32`. -/
 theorem segmentEdgesFit_of_len_eval {f : ssa.SsaFunction} {n : Nat}
-    (heval : (do
-      let cfg ← opt.cfg.build_seg f
-      let cap ← (UScalar.cast .Usize cfg.total) + 1#usize
-      let dedup ← opt.cfg.Dedup.new cap
-      let (_, edges) ← opt.cfg.build_seg_loop2 f.blocks f.blocks.len cfg.seg_start cfg.ibase
-        0#usize cfg.iseg (alloc.vec.Vec.with_capacity U32 cap)
-        (alloc.vec.Vec.new U32) (UScalar.cast .U32 f.blocks.len) dedup
-      ok edges.val.length) = ok n)
+    (heval : (do let g ← ssa.verify.build_segments f; ok g.slist.val.length) = ok n)
     (hfit : n < 2 ^ 32) :
     ∀ cfg, opt.cfg.build_seg f = ok cfg → Gvn.SegmentEdgesFit f cfg := by
-  intro cfg hcfg cap dedup starts edges hcap hdedup hloop
-  simp only [hcfg, hcap, hdedup, hloop, Aeneas.Std.bind_ok] at heval
+  intro _ _ g hg
+  simp only [hg, Aeneas.Std.bind_ok] at heval
   cases Result.ok_injective heval
   exact hfit
 

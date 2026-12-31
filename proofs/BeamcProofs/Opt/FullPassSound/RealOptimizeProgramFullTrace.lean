@@ -321,8 +321,7 @@ structure SinkRankedSweep {World : Type} (runtime : Runtime World)
 
 Note: `PipelineDriverBoundary.lean`, `PipelineSroa.lean`, and `PipelineDriverLinks.lean`
 are transitive dependencies of legacy `*Cbv` modules, so the small structural preservation
-helpers (`begin_loop_preserves_program_ft`, `sroa_origins_preserve_program_ft`,
-`dualabi_origins_preserve_program_ft`, `selected_after_replacement_ft`,
+helpers (`begin_loop_preserves_program_ft`, `selected_after_replacement_ft`,
 `replace_same_slot_ft`) remain local here to strictly preserve **0 legacy `*Cbv` rebuilds**. -/
 
 private theorem result_fullTraceRefines {World : Type} (runtime : Runtime World)
@@ -382,8 +381,7 @@ private theorem begin_with_facts_fullTraceRefines {World : Type} (runtime : Runt
     obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     exact FullTraceRefines.refl runtime _ _
-  · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    simp only [clone_program, bind_ok] at ran
+  · simp only [clone_program, bind_ok] at ran
     obtain ⟨⟨_, _, _, _, _, fromLoop⟩, loopRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
     have same := begin_loop_preserves_program_ft loopRun
     subst fromLoop
@@ -492,7 +490,7 @@ private theorem scalar_round_fullTraceRefines {World : Type} (runtime : Runtime 
     {run out : opt.OptRun} {round : U32} (ran : opt.scalar_round run round = ok out) :
     BetweenFullTrace runtime program initial run.p out.p := by
   unfold opt.scalar_round at ran
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, last⟩ :=
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, last⟩ :=
     (bind_eq_ok _ _ _).mp ran
   exact (scalar_loop_fullTraceRefines runtime program initial stages loopRun).trans
     (stages.endRound last)
@@ -564,7 +562,7 @@ private theorem finish_fullTraceRefines {World : Type} (runtime : Runtime World)
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   split at ran
   · exact result_fullTraceRefines runtime ran program initial (fun _ => prior)
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, ran⟩ :=
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, ran⟩ :=
       (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, flags, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨_, _, selected⟩ := (bind_eq_ok _ _ _).mp ran
@@ -695,7 +693,7 @@ private theorem fold_fullTraceRefines {World : Type} (runtime : Runtime World)
   split at ran
   · cases ok_injective ran
     exact FullTraceRefines.refl runtime _ _
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
+  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
       (bind_eq_ok _ _ _).mp ran
     rw [fold_done_preserves_program done]
     exact fold_loop_fullTraceRefines runtime program initial loopRun
@@ -712,12 +710,12 @@ private theorem inline_fullTraceRefines {World : Type} (runtime : Runtime World)
   split at ran
   · cases ok_injective ran
     exact FullTraceRefines.refl runtime _ _
-  · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp ran
+  · obtain ⟨⟨_, _, _, _, _, _, _, _⟩, loopRun, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     unfold opt.opt_inline_loop at loopRun
     refine loop_partial _ (fun (current, _) =>
       BetweenFullTrace runtime program initial run.p current.p)
-      (fun (p, _, _, _, _, _, _, _, _, _) =>
+      (fun (p, _, _, _, _, _, _, _) =>
         BetweenFullTrace runtime program initial run.p p)
       ?_ _ (FullTraceRefines.refl runtime _ _) _ loopRun
     rintro ⟨current, index⟩ prior
@@ -838,50 +836,11 @@ private theorem inline_tco_fullTraceRefines {World : Type} (runtime : Runtime Wo
   · cases ok_injective ran
     exact FullTraceRefines.refl runtime _ _
   · obtain ⟨_, inlineRun, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
+    obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _⟩, loopRun, done⟩ :=
       (bind_eq_ok _ _ _).mp ran
     rw [tco_done_preserves_program done]
     exact (inlined inlineRun).trans (tco_loop_fullTraceRefines runtime program initial loopRun
       (fun pass => tco_one_fullTraceRefines runtime pass program initial resume tco hoist clean))
-
-private abbrev OriginResultFT :=
-  alloc.vec.Vec String × alloc.vec.Vec ssa.SsaFunction ×
-    alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId) × alloc.vec.Vec ssa.LitNode ×
-    alloc.vec.Vec ssa.FuncId × alloc.vec.Vec ssa.SsaRecordDef × alloc.vec.Vec U32
-
-private def originProgramFT : OriginResultFT → ssa.SsaProgram
-  | (atoms, functions, exports, literals, onLoad, records, _) =>
-    ⟨atoms, functions, exports, literals, onLoad, records⟩
-
-private theorem sroa_origins_preserve_program_ft {p : ssa.SsaProgram} {rows : OriginResultFT}
-    {origin wrappers : alloc.vec.Vec U32} {i w : Usize}
-    (ran : opt.opt_sroa_dualabi_loop0 p origin wrappers i w = ok rows) :
-    originProgramFT rows = p := by
-  unfold opt.opt_sroa_dualabi_loop0 at ran
-  refine loop_partial _ (fun _ => True) (fun rows => originProgramFT rows = p) ?_ _ trivial _ ran
-  rintro ⟨_, _, _⟩ _
-  refine ⟨?_, fun _ _ => trivial⟩
-  intro out stop
-  simp only [opt.opt_sroa_dualabi_loop0.body] at stop
-  split at stop
-  · split at stop
-    · simp [bind_eq_ok] at stop
-    · cases ok_injective stop; cases p; rfl
-  · cases ok_injective stop; cases p; rfl
-
-private theorem dualabi_origins_preserve_program_ft {p : ssa.SsaProgram} {rows : OriginResultFT}
-    {origin : alloc.vec.Vec U32} {specs : alloc.vec.Vec opt.dualabi.Spec} {i : Usize}
-    (ran : opt.opt_sroa_dualabi_loop1 p origin i specs = ok rows) :
-    originProgramFT rows = p := by
-  unfold opt.opt_sroa_dualabi_loop1 at ran
-  refine loop_partial _ (fun _ => True) (fun rows => originProgramFT rows = p) ?_ _ trivial _ ran
-  rintro ⟨_, _⟩ _
-  refine ⟨?_, fun _ _ => trivial⟩
-  intro out stop
-  simp only [opt.opt_sroa_dualabi_loop1.body] at stop
-  split at stop
-  · simp [bind_eq_ok] at stop
-  · cases ok_injective stop; cases p; rfl
 
 private theorem sroa_dualabi_fullTraceRefines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {plan : witness.ProgramWitness}
@@ -903,17 +862,9 @@ private theorem sroa_dualabi_fullTraceRefines {World : Type} (runtime : Runtime 
     exact FullTraceRefines.refl runtime _ _
   · obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨⟨_, _, _, _, _⟩, replace, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, sroaOrigin, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨⟨_, _, _, _⟩, specialize, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
-    obtain ⟨⟨_, _, _, _, _, _, _⟩, dualOrigin, saved⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    have beforeDual := sroa_origins_preserve_program_ft sroaOrigin
-    have afterDual := dualabi_origins_preserve_program_ft dualOrigin
-    simp only [originProgramFT] at beforeDual afterDual
-    rw [beforeDual] at specialize
-    dsimp only
-    rw [afterDual]
     exact (extracted_sroa_fullTraceRefines runtime replace program initial sroa).trans
       (extracted_dual_abi_fullTraceRefines runtime specialize program initial dual)
 
@@ -960,7 +911,7 @@ private theorem scalar_spec_fullTraceRefines {World : Type} (runtime : Runtime W
     BetweenFullTrace runtime program initial run.p out.p := by
   unfold opt.scalar_spec at ran
   obtain ⟨⟨_, _, _⟩, speculated, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨⟨_, _⟩, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
@@ -1014,20 +965,20 @@ private theorem scalar_post_fullTraceRefines {World : Type} (runtime : Runtime W
 private theorem return_loop_fullTraceRefines {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {st stats : opt.OptStats}
-    {origin outOrigin : alloc.vec.Vec U32} {specs : alloc.vec.Vec opt.dualabi.Spec}
+    {specs : alloc.vec.Vec opt.dualabi.Spec}
     {noSpec outNoSpec keep : opt.util.BitSet} {selected outSelected : alloc.vec.Vec Usize} {i : Usize}
-    (run : opt.opt_end_round_skipping_loop p facts st origin specs noSpec keep selected i =
-      ok (q, next, stats, outOrigin, outNoSpec, outSelected))
+    (run : opt.opt_end_round_skipping_loop p facts st specs noSpec keep selected i =
+      ok (q, next, stats, outNoSpec, outSelected))
     (specReturn : ∀ {p q facts next worker result st st'},
       opt.specret.spec_return p facts worker st = ok (result, q, next, st') →
       BetweenFullTrace runtime program initial p q) :
     BetweenFullTrace runtime program initial p q := by
   unfold opt.opt_end_round_skipping_loop at run
-  refine loop_partial _ (fun (current, _, _, _, _, _, _) =>
+  refine loop_partial _ (fun (current, _, _, _, _, _) =>
       BetweenFullTrace runtime program initial p current)
-    (fun (out, _, _, _, _, _) => BetweenFullTrace runtime program initial p out)
+    (fun (out, _, _, _, _) => BetweenFullTrace runtime program initial p out)
     ?_ _ (FullTraceRefines.refl runtime _ _) _ run
-  rintro ⟨current, _, _, _, _, _, _⟩ prior
+  rintro ⟨current, _, _, _, _, _⟩ prior
   constructor
   · intro rows stop
     simp only [opt.opt_end_round_skipping_loop.body] at stop
@@ -1035,19 +986,19 @@ private theorem return_loop_fullTraceRefines {World : Type} (runtime : Runtime W
     · simp [bind_eq_ok] at stop
     · cases ok_injective stop
       exact prior
-  · rintro ⟨after, _, _, _, _, _, _⟩ advanced
+  · rintro ⟨after, _, _, _, _, _⟩ advanced
     simp only [opt.opt_end_round_skipping_loop.body] at advanced
     split at advanced
     · obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
-      obtain ⟨⟨_, _, _, _, _, _⟩, chosen, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨⟨_, _, _, _, _⟩, chosen, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       cases ok_injective saved
       split at chosen
       · cases ok_injective chosen
         exact prior
       · obtain ⟨⟨_, _, _⟩, applied, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
-        obtain ⟨⟨_, _, _, _⟩, _, saved⟩ := (bind_eq_ok _ _ _).mp chosen
+        obtain ⟨⟨_, _, _⟩, _, saved⟩ := (bind_eq_ok _ _ _).mp chosen
         cases ok_injective saved
         exact prior.trans (specReturn applied)
     · cases ok_injective advanced
@@ -1067,7 +1018,7 @@ private theorem end_round_skipping_fullTraceRefines {World : Type} (runtime : Ru
   have beforeReturns :=
     extracted_dual_abi_redirect_fullTraceRefines runtime redirected program initial redirect
   split at ran
-  · obtain ⟨⟨_, _, _, _, _, _⟩, applied, saved⟩ := (bind_eq_ok _ _ _).mp ran
+  · obtain ⟨⟨_, _, _, _, _⟩, applied, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
     apply beforeReturns.trans (return_loop_fullTraceRefines runtime program initial applied ?_)
     intro p q facts next worker result st st' checked

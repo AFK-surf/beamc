@@ -1208,8 +1208,8 @@ def mach.reg_info (t : Target) : Result mach.RegInfo := do
 def mach.alloc_gprs_ordered (t : Target) : Result (Slice Std.U8) := do
   match t with
   | Target.LinuxX86_64 => ok (Array.to_slice mach.X86_ALLOC_ORDERED)
-  | Target.LinuxAArch64 => ok (Array.to_slice mach.A64_ALLOC)
-  | Target.MacOSAArch64 => ok (Array.to_slice mach.A64_ALLOC)
+  | Target.LinuxAArch64 => ok (Array.to_slice beamc_core.mach.A64_ALLOC)
+  | Target.MacOSAArch64 => ok (Array.to_slice beamc_core.mach.A64_ALLOC)
 
 /-- [beamc_core::mach::csr_regs]:
     Source: 'crates/beamc-core/src/mach.rs'
@@ -13099,7 +13099,8 @@ def mach.hot_path.finish_sub_binary
   mach.put s1 dst scratch
 
 /-- [beamc_core::mach::hot_path::prim_branch_only]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
 @[rust_loop_body]
 def mach.hot_path.prim_branch_only_loop0_loop0.body
   (block : ssa.SsaBlock) (i : Std.Usize) (transparent : Bool) :
@@ -13325,7 +13326,8 @@ def mach.hot_path.prim_branch_only_loop0_loop0.body
   else ok (done (block.term, transparent, false))
 
 /-- [beamc_core::mach::hot_path::prim_branch_only]: loop 1:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
 @[rust_loop]
 def mach.hot_path.prim_branch_only_loop0_loop0
   (block : ssa.SsaBlock) (i : Std.Usize) (transparent : Bool) :
@@ -13337,7 +13339,8 @@ def mach.hot_path.prim_branch_only_loop0_loop0
     (i, transparent)
 
 /-- [beamc_core::mach::hot_path::prim_branch_only]: loop body 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
 @[rust_loop_body]
 def mach.hot_path.prim_branch_only_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (target : ssa.BlockId)
@@ -13374,7 +13377,8 @@ def mach.hot_path.prim_branch_only_loop0.body
   else ok (done (remaining = 0#usize))
 
 /-- [beamc_core::mach::hot_path::prim_branch_only]: loop 0:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
 @[rust_loop]
 def mach.hot_path.prim_branch_only_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (target : ssa.BlockId)
@@ -13387,7 +13391,8 @@ def mach.hot_path.prim_branch_only_loop0
     (target, remaining)
 
 /-- [beamc_core::mach::hot_path::prim_branch_only]:
-    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
 def mach.hot_path.prim_branch_only
   (f : ssa.SsaFunction) (fail1 : Option ssa.BlockId) : Result Bool := do
   match fail1 with
@@ -13396,6 +13401,84 @@ def mach.hot_path.prim_branch_only
     let remaining := alloc.vec.Vec.len f.blocks
     mach.hot_path.prim_branch_only_loop0 f.blocks target remaining
 
+/-- [beamc_core::mach::hot_path::prim_supports_branch_only]:
+    Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
+def mach.hot_path.prim_supports_branch_only
+  (op : ssa.PrimOp) : Result Bool := do
+  match op with
+  | ssa.PrimOp.TypeTest _ => ok false
+  | ssa.PrimOp.IsFunctionArity => ok false
+  | ssa.PrimOp.TestArity _ => ok false
+  | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+  | ssa.PrimOp.IsNativeRecord _ => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
+  | ssa.PrimOp.Cmp _ => ok false
+  | ssa.PrimOp.HasMapFields => ok false
+  | ssa.PrimOp.TupleSetElement _ => ok false
+  | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+  | ssa.PrimOp.MapGetElements => ok true
+  | ssa.PrimOp.MapPutAssoc => ok false
+  | ssa.PrimOp.MapPutExact => ok false
+  | ssa.PrimOp.PutRecord _ _ _ => ok false
+  | ssa.PrimOp.GetRecordElements _ => ok false
+  | ssa.PrimOp.GetRecordField _ _ => ok false
+  | ssa.PrimOp.GetException => ok false
+  | ssa.PrimOp.CatchValue => ok false
+  | ssa.PrimOp.BuildStacktrace => ok false
+  | ssa.PrimOp.RawRaise => ok false
+  | ssa.PrimOp.ReRaise => ok false
+  | ssa.PrimOp.Raise _ => ok false
+  | ssa.PrimOp.FloatFromTerm => ok false
+  | ssa.PrimOp.FloatUnbox => ok false
+  | ssa.PrimOp.FloatBox => ok false
+  | ssa.PrimOp.FloatArith _ => ok false
+  | ssa.PrimOp.FloatArithUnchecked _ => ok false
+  | ssa.PrimOp.FloatCmp _ => ok false
+  | ssa.PrimOp.FloatTrunc _ _ => ok false
+  | ssa.PrimOp.IntBitOp _ => ok false
+  | ssa.PrimOp.Bif _ _ _ => ok false
+  | ssa.PrimOp.CheckTimeout => ok false
+  | ssa.PrimOp.RecvNext => ok false
+  | ssa.PrimOp.RecvTimeout => ok false
+  | ssa.PrimOp.RecvMarkerReserve => ok false
+  | ssa.PrimOp.RecvMarkerBind => ok false
+  | ssa.PrimOp.RecvMarkerUse => ok false
+  | ssa.PrimOp.RecvMarkerClear => ok false
+  | ssa.PrimOp.BsStartMatch => ok true
+  | ssa.PrimOp.BsGetPosition => ok false
+  | ssa.PrimOp.BsSetPosition => ok false
+  | ssa.PrimOp.BsGetTail => ok false
+  | ssa.PrimOp.BsTestTail _ => ok false
+  | ssa.PrimOp.BsTestUnit _ => ok false
+  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+  | ssa.PrimOp.BsEnsureExactly _ => ok false
+  | ssa.PrimOp.BsMatchString _ _ => ok false
+  | ssa.PrimOp.BsEqual _ _ => ok false
+  | ssa.PrimOp.BsGet _ _ _ => ok true
+  | ssa.PrimOp.BsSkip _ _ _ => ok true
+  | ssa.PrimOp.BsInitWritable => ok false
+  | ssa.PrimOp.BsCreateBin _ _ => ok false
+  | ssa.PrimOp.NifStart => ok false
+
+/-- [beamc_core::mach::hot_path::prim_call_nargs]:
+    Source: 'crates/beamc-core/src/mach/hot_path.rs'
+    Visibility: public -/
+def mach.hot_path.prim_call_nargs
+  (f : ssa.SsaFunction) (op : ssa.PrimOp) (nargs : Std.Usize)
+  (fail1 : Option ssa.BlockId) :
+  Result Std.U64
+  := do
+  let n ← lift (UScalar.cast .U64 nargs)
+  let b ← mach.hot_path.prim_supports_branch_only op
+  if b
+  then
+    let b1 ← mach.hot_path.prim_branch_only f fail1
+    if b1
+    then let i ← abi_names.PRIM_BRANCH_ONLY
+         ok (n ||| i)
+    else ok n
+  else ok n
+
 /-- [beamc_core::mach::hot_path::prim_nargs]:
     Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
 def mach.hot_path.prim_nargs
@@ -13403,81 +13486,7 @@ def mach.hot_path.prim_nargs
   (fail1 : Option ssa.BlockId) :
   Result Std.U64
   := do
-  let n ← lift (UScalar.cast .U64 nargs)
-  match op with
-  | ssa.PrimOp.TypeTest _ => ok n
-  | ssa.PrimOp.IsFunctionArity => ok n
-  | ssa.PrimOp.TestArity _ => ok n
-  | ssa.PrimOp.IsTaggedTuple _ _ => ok n
-  | ssa.PrimOp.IsNativeRecord _ => ok n
-  | ssa.PrimOp.IsRecordAccessible _ => ok n
-  | ssa.PrimOp.Cmp _ => ok n
-  | ssa.PrimOp.HasMapFields => ok n
-  | ssa.PrimOp.TupleSetElement _ => ok n
-  | ssa.PrimOp.UpdateRecord _ _ _ => ok n
-  | ssa.PrimOp.MapGetElements =>
-    let b ← mach.hot_path.prim_branch_only s.f fail1
-    if b
-    then let i ← abi_names.PRIM_BRANCH_ONLY
-         ok (n ||| i)
-    else ok n
-  | ssa.PrimOp.MapPutAssoc => ok n
-  | ssa.PrimOp.MapPutExact => ok n
-  | ssa.PrimOp.PutRecord _ _ _ => ok n
-  | ssa.PrimOp.GetRecordElements _ => ok n
-  | ssa.PrimOp.GetRecordField _ _ => ok n
-  | ssa.PrimOp.GetException => ok n
-  | ssa.PrimOp.CatchValue => ok n
-  | ssa.PrimOp.BuildStacktrace => ok n
-  | ssa.PrimOp.RawRaise => ok n
-  | ssa.PrimOp.ReRaise => ok n
-  | ssa.PrimOp.Raise _ => ok n
-  | ssa.PrimOp.FloatFromTerm => ok n
-  | ssa.PrimOp.FloatUnbox => ok n
-  | ssa.PrimOp.FloatBox => ok n
-  | ssa.PrimOp.FloatArith _ => ok n
-  | ssa.PrimOp.FloatArithUnchecked _ => ok n
-  | ssa.PrimOp.FloatCmp _ => ok n
-  | ssa.PrimOp.FloatTrunc _ _ => ok n
-  | ssa.PrimOp.IntBitOp _ => ok n
-  | ssa.PrimOp.Bif _ _ _ => ok n
-  | ssa.PrimOp.CheckTimeout => ok n
-  | ssa.PrimOp.RecvNext => ok n
-  | ssa.PrimOp.RecvTimeout => ok n
-  | ssa.PrimOp.RecvMarkerReserve => ok n
-  | ssa.PrimOp.RecvMarkerBind => ok n
-  | ssa.PrimOp.RecvMarkerUse => ok n
-  | ssa.PrimOp.RecvMarkerClear => ok n
-  | ssa.PrimOp.BsStartMatch =>
-    let b ← mach.hot_path.prim_branch_only s.f fail1
-    if b
-    then let i ← abi_names.PRIM_BRANCH_ONLY
-         ok (n ||| i)
-    else ok n
-  | ssa.PrimOp.BsGetPosition => ok n
-  | ssa.PrimOp.BsSetPosition => ok n
-  | ssa.PrimOp.BsGetTail => ok n
-  | ssa.PrimOp.BsTestTail _ => ok n
-  | ssa.PrimOp.BsTestUnit _ => ok n
-  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok n
-  | ssa.PrimOp.BsEnsureExactly _ => ok n
-  | ssa.PrimOp.BsMatchString _ _ => ok n
-  | ssa.PrimOp.BsEqual _ _ => ok n
-  | ssa.PrimOp.BsGet _ _ _ =>
-    let b ← mach.hot_path.prim_branch_only s.f fail1
-    if b
-    then let i ← abi_names.PRIM_BRANCH_ONLY
-         ok (n ||| i)
-    else ok n
-  | ssa.PrimOp.BsSkip _ _ _ =>
-    let b ← mach.hot_path.prim_branch_only s.f fail1
-    if b
-    then let i ← abi_names.PRIM_BRANCH_ONLY
-         ok (n ||| i)
-    else ok n
-  | ssa.PrimOp.BsInitWritable => ok n
-  | ssa.PrimOp.BsCreateBin _ _ => ok n
-  | ssa.PrimOp.NifStart => ok n
+  mach.hot_path.prim_call_nargs s.f op nargs fail1
 
 /-- [beamc_core::mach::hot_path::boxed_word_offset]:
     Source: 'crates/beamc-core/src/mach/hot_path.rs' -/
@@ -17889,10 +17898,45 @@ def
     mach.match_read.facts.Verifier.check_instr.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once
 }
 
-/-- [beamc_core::mach::match_read::facts::defines_val]:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
-def mach.match_read.facts.defines_val
-  (ins : ssa.SsaInstr) (v : ssa.ValId) : Result Bool := do
+/-- [beamc_core::ssa::val_in_slice]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+@[rust_loop_body]
+def ssa.val_in_slice_loop.body
+  (vs : Slice ssa.ValId) (v : ssa.ValId) (found : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len vs
+  if k < i
+  then
+    let vi ← Slice.index_usize vs k
+    let b ← ssa.ValId.Insts.CoreCmpPartialEqValId.eq vi v
+    let found1 ← if b
+                   then ok true
+                   else ok found
+    let k1 ← k + 1#usize
+    ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::ssa::val_in_slice]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+@[rust_loop]
+def ssa.val_in_slice_loop
+  (vs : Slice ssa.ValId) (v : ssa.ValId) (found : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, k1) => ssa.val_in_slice_loop.body vs v found1 k1)
+    (found, k)
+
+/-- [beamc_core::ssa::val_in_slice]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+@[reducible]
+def ssa.val_in_slice (vs : Slice ssa.ValId) (v : ssa.ValId) : Result Bool := do
+  ssa.val_in_slice_loop vs v false 0#usize
+
+/-- [beamc_core::ssa::instr_defines]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+def ssa.instr_defines (ins : ssa.SsaInstr) (v : ssa.ValId) : Result Bool := do
   match ins with
   | ssa.SsaInstr.ConstSmall dst _ =>
     ssa.ValId.Insts.CoreCmpPartialEqValId.eq dst v
@@ -17930,7 +17974,7 @@ def mach.match_read.facts.defines_val
     ssa.ValId.Insts.CoreCmpPartialEqValId.eq dst v
   | ssa.SsaInstr.CallDirect dsts _ _ _ =>
     let s := alloc.vec.Vec.deref dsts
-    core.slice.Slice.contains ssa.ValId.Insts.CoreCmpPartialEqValId s v
+    ssa.val_in_slice s v
   | ssa.SsaInstr.CallBif dst _ _ _ _ =>
     ssa.ValId.Insts.CoreCmpPartialEqValId.eq dst v
   | ssa.SsaInstr.CallApply dst _ _ _ _ =>
@@ -17955,7 +17999,13 @@ def mach.match_read.facts.defines_val
     ssa.ValId.Insts.CoreCmpPartialEqValId.eq dst v
   | ssa.SsaInstr.Prim dsts _ _ _ =>
     let s := alloc.vec.Vec.deref dsts
-    core.slice.Slice.contains ssa.ValId.Insts.CoreCmpPartialEqValId s v
+    ssa.val_in_slice s v
+
+/-- [beamc_core::mach::match_read::facts::defines_val]:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+def mach.match_read.facts.defines_val
+  (ins : ssa.SsaInstr) (v : ssa.ValId) : Result Bool := do
+  ssa.instr_defines ins v
 
 /-- [beamc_core::mach::match_read::facts::{beamc_core::mach::match_read::facts::Verifier<'_0>}::check_instr]:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
@@ -84688,40 +84738,58 @@ def mach.match_read.facts.join_origin
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop_body]
 def mach.match_read.facts.join_edge_args_loop.body
-  (args : Slice ssa.ValId) (bparams : alloc.vec.Vec ssa.ValId) (n : Std.Usize)
+  (args : Slice ssa.ValId) (bparams : alloc.vec.Vec ssa.ValId)
   (states : Slice Std.U8) (params : Slice Std.U64) (changed : Bool)
   (i : Std.Usize) :
   Result (ControlFlow ((Slice Std.U8) × (Slice Std.U64) × Bool × Std.Usize)
     (Bool × (Slice Std.U8) × (Slice Std.U64)))
   := do
-  if i < n
+  let i1 := alloc.vec.Vec.len bparams
+  if i < i1
   then
-    let vi ← Slice.index_usize args i
-    let src ← lift (UScalar.cast .Usize vi)
-    let vi1 ←
+    let vi ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
         bparams i
-    let dst ← lift (UScalar.cast .Usize vi1)
-    let i1 := Slice.len states
+    let dst ← lift (UScalar.cast .Usize vi)
+    let i2 := Slice.len states
     let (states1, params1, changed1) ←
-      if src < i1
+      if dst < i2
       then
-        let i2 := Slice.len states
-        if dst < i2
+        let i3 := Slice.len args
+        if i < i3
         then
           do
-          let ss ← Slice.index_usize states src
-          let sp ← Slice.index_usize params src
+          let vi1 ← Slice.index_usize args i
+          let src ← lift (UScalar.cast .Usize vi1)
+          let i4 := Slice.len states
+          if src < i4
+          then
+            let ss ← Slice.index_usize states src
+            let sp ← Slice.index_usize params src
+            let (b, states2, params2) ←
+              mach.match_read.facts.join_origin states params dst ss sp
+            let b1 ← if b
+                       then ok true
+                       else ok changed
+            ok (states2, params2, b1)
+          else
+            let (b, states2, params2) ←
+              mach.match_read.facts.join_origin states params dst 2#u8 0#u64
+            let b1 ← if b
+                       then ok true
+                       else ok changed
+            ok (states2, params2, b1)
+        else
+          do
           let (b, states2, params2) ←
-            mach.match_read.facts.join_origin states params dst ss sp
+            mach.match_read.facts.join_origin states params dst 2#u8 0#u64
           let b1 ← if b
                      then ok true
                      else ok changed
           ok (states2, params2, b1)
-        else ok (states, params, changed)
       else ok (states, params, changed)
-    let i2 ← i + 1#usize
-    ok (cont (states1, params1, changed1, i2))
+    let i3 ← i + 1#usize
+    ok (cont (states1, params1, changed1, i3))
   else ok (done (changed, states, params))
 
 /-- [beamc_core::mach::match_read::facts::join_edge_args]: loop 0:
@@ -84729,13 +84797,12 @@ def mach.match_read.facts.join_edge_args_loop.body
 @[rust_loop]
 def mach.match_read.facts.join_edge_args_loop
   (states : Slice Std.U8) (params : Slice Std.U64) (args : Slice ssa.ValId)
-  (bparams : alloc.vec.Vec ssa.ValId) (n : Std.Usize) (changed : Bool)
-  (i : Std.Usize) :
+  (bparams : alloc.vec.Vec ssa.ValId) (changed : Bool) (i : Std.Usize) :
   Result (Bool × (Slice Std.U8) × (Slice Std.U64))
   := do
   loop
     (fun (states1, params1, changed1, i1) =>
-      mach.match_read.facts.join_edge_args_loop.body args bparams n states1
+      mach.match_read.facts.join_edge_args_loop.body args bparams states1
       params1 changed1 i1)
     (states, params, changed, i)
 
@@ -84754,13 +84821,7 @@ def mach.match_read.facts.join_edge_args
     let sb ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         f.blocks tb
-    let i1 := Slice.len args
-    let i2 := alloc.vec.Vec.len sb.params
-    let n ←
-      if i1 < i2
-      then ok (Slice.len args)
-      else ok (alloc.vec.Vec.len sb.params)
-    mach.match_read.facts.join_edge_args_loop states params args sb.params n
+    mach.match_read.facts.join_edge_args_loop states params args sb.params
       false 0#usize
 
 /-- [beamc_core::mach::match_read::facts::mark_block_params_bottom]: loop body 0:
@@ -84898,767 +84959,307 @@ def mach.match_read.facts.record_direct_call
       callee limit 0#usize
   ok (call_args1, direct_callees1)
 
-/-- [beamc_core::mach::match_read::facts::mark_vals_bottom]: loop body 0:
+/-- [beamc_core::mach::match_read::facts::init_non_entry_term_params]: loop body 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop_body]
-def mach.match_read.facts.mark_vals_bottom_loop.body
-  (dsts : Slice ssa.ValId) (states : Slice Std.U8) (di : Std.Usize) :
+def mach.match_read.facts.init_non_entry_term_params_loop0_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
+  (b : Std.Usize) (states : Slice Std.U8) (p : Std.Usize) :
   Result (ControlFlow ((Slice Std.U8) × Std.Usize) (Slice Std.U8))
   := do
-  let i := Slice.len dsts
-  if di < i
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i := alloc.vec.Vec.len sb.params
+  if p < i
   then
-    let vi ← Slice.index_usize dsts di
-    let d ← lift (UScalar.cast .Usize vi)
-    let i1 := Slice.len states
-    let states1 ← if d < i1
-                    then Slice.update states d 2#u8
-                    else ok states
-    let di1 ← di + 1#usize
-    ok (cont (states1, di1))
+    let v2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        sb.params p
+    let s := alloc.vec.Vec.deref v1
+    let b1 ← opt.bsm.is_term_parameter s v2
+    let states1 ←
+      if b1
+      then
+        do
+        let i1 ← lift (UScalar.cast .Usize v2)
+        Slice.update states i1 0#u8
+      else ok states
+    let p1 ← p + 1#usize
+    ok (cont (states1, p1))
   else ok (done states)
 
-/-- [beamc_core::mach::match_read::facts::mark_vals_bottom]: loop 0:
+/-- [beamc_core::mach::match_read::facts::init_non_entry_term_params]: loop 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop]
-def mach.match_read.facts.mark_vals_bottom_loop
-  (dsts : Slice ssa.ValId) (states : Slice Std.U8) (di : Std.Usize) :
+def mach.match_read.facts.init_non_entry_term_params_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
+  (states : Slice Std.U8) (b : Std.Usize) (p : Std.Usize) :
   Result (Slice Std.U8)
   := do
   loop
-    (fun (states1, di1) => mach.match_read.facts.mark_vals_bottom_loop.body
-      dsts states1 di1)
-    (states, di)
+    (fun (states1, p1) =>
+      mach.match_read.facts.init_non_entry_term_params_loop0_loop0.body v v1 b
+      states1 p1)
+    (states, p)
 
-/-- [beamc_core::mach::match_read::facts::mark_vals_bottom]:
+/-- [beamc_core::mach::match_read::facts::init_non_entry_term_params]: loop body 0:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
-@[reducible]
-def mach.match_read.facts.mark_vals_bottom
-  (dsts : Slice ssa.ValId) (states : Slice Std.U8) :
+@[rust_loop_body]
+def mach.match_read.facts.init_non_entry_term_params_loop0.body
+  (f : ssa.SsaFunction) (states : Slice Std.U8) (b : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U8) × Std.Usize) (Slice Std.U8))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let states1 ←
+      mach.match_read.facts.init_non_entry_term_params_loop0_loop0 f.blocks
+        f.val_types states b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (states1, b1))
+  else ok (done states)
+
+/-- [beamc_core::mach::match_read::facts::init_non_entry_term_params]: loop 0:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+@[rust_loop]
+def mach.match_read.facts.init_non_entry_term_params_loop0
+  (f : ssa.SsaFunction) (states : Slice Std.U8) (b : Std.Usize) :
   Result (Slice Std.U8)
   := do
-  mach.match_read.facts.mark_vals_bottom_loop dsts states 0#usize
+  loop
+    (fun (states1, b1) =>
+      mach.match_read.facts.init_non_entry_term_params_loop0.body f states1 b1)
+    (states, b)
 
-/-- [beamc_core::mach::match_read::facts::init_instr_state]:
+/-- [beamc_core::mach::match_read::facts::init_non_entry_term_params]:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
-def mach.match_read.facts.init_instr_state
+@[reducible]
+def mach.match_read.facts.init_non_entry_term_params
+  (f : ssa.SsaFunction) (states : Slice Std.U8) : Result (Slice Std.U8) := do
+  mach.match_read.facts.init_non_entry_term_params_loop0 f states 1#usize
+
+/-- [beamc_core::mach::match_read::facts::init_instr_start_and_side_exit]:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+def mach.match_read.facts.init_instr_start_and_side_exit
   (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (states : Slice Std.U8)
   (params : Slice Std.U64) :
   Result ((Slice Std.U8) × (Slice Std.U64))
   := do
-  let nv := Slice.len states
-  match ins with
-  | ssa.SsaInstr.ConstSmall dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.ConstAtom dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.ConstNil dst =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.ConstFloatBits dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.BoxI64 dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.UnboxI64 dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.Add dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.Sub dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.Mul dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.IntDiv dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.IntRem dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.CmpEq dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.CmpLt dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.MakeTuple dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.TupleGet dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.MakeCons dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.ConsHead dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.ConsTail dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.CallDirect dsts _ _ exc =>
-    let s := alloc.vec.Vec.deref dsts
-    let states1 ← mach.match_read.facts.mark_vals_bottom s states
-    match exc with
-    | none => ok (states1, params)
-    | some eb =>
-      mach.match_read.facts.mark_block_params_bottom f states1 params eb
-  | ssa.SsaInstr.CallBif dst _ _ _ exc =>
-    let d ← lift (UScalar.cast .Usize dst)
-    let states1 ← if d < nv
-                    then Slice.update states d 2#u8
-                    else ok states
-    match exc with
-    | none => ok (states1, params)
-    | some eb =>
-      mach.match_read.facts.mark_block_params_bottom f states1 params eb
-  | ssa.SsaInstr.CallApply dst _ _ _ exc =>
-    let d ← lift (UScalar.cast .Usize dst)
-    let states1 ← if d < nv
-                    then Slice.update states d 2#u8
-                    else ok states
-    match exc with
-    | none => ok (states1, params)
-    | some eb =>
-      mach.match_read.facts.mark_block_params_bottom f states1 params eb
-  | ssa.SsaInstr.Send dst _ _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.RecvPeek dst has_msg =>
-    let d ← lift (UScalar.cast .Usize dst)
-    let states1 ← if d < nv
-                    then Slice.update states d 2#u8
-                    else ok states
-    let h ← lift (UScalar.cast .Usize has_msg)
-    if h < nv
-    then let states2 ← Slice.update states1 h 2#u8
-         ok (states2, params)
-    else ok (states1, params)
-  | ssa.SsaInstr.RecvWait _ _ => ok (states, params)
-  | ssa.SsaInstr.RecvRemove => ok (states, params)
-  | ssa.SsaInstr.RedsCheck _ => ok (states, params)
-  | ssa.SsaInstr.HeapCheck _ => ok (states, params)
-  | ssa.SsaInstr.Line _ => ok (states, params)
-  | ssa.SsaInstr.ConstLiteral dst _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.MakeFun dst _ _ =>
-    let d ← lift (UScalar.cast .Usize dst)
-    if d < nv
-    then let states1 ← Slice.update states d 2#u8
-         ok (states1, params)
-    else ok (states, params)
-  | ssa.SsaInstr.CallFun dst _ _ exc =>
-    let d ← lift (UScalar.cast .Usize dst)
-    let states1 ← if d < nv
-                    then Slice.update states d 2#u8
-                    else ok states
-    match exc with
-    | none => ok (states1, params)
-    | some eb =>
-      mach.match_read.facts.mark_block_params_bottom f states1 params eb
-  | ssa.SsaInstr.Prim dsts po _ fail1 =>
-    match po with
-    | ssa.PrimOp.TypeTest _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.IsFunctionArity =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.TestArity _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.IsTaggedTuple _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.IsNativeRecord _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.IsRecordAccessible _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.Cmp _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.HasMapFields =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.TupleSetElement _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.UpdateRecord _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.MapGetElements =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.MapPutAssoc =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.MapPutExact =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.PutRecord _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.GetRecordElements _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.GetRecordField _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.GetException =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.CatchValue =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BuildStacktrace =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RawRaise =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.ReRaise =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.Raise _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatFromTerm =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatUnbox =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatBox =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatArith _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatArithUnchecked _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatCmp _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.FloatTrunc _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.IntBitOp _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.Bif _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.CheckTimeout =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvNext =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvTimeout =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvMarkerReserve =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvMarkerBind =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvMarkerUse =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.RecvMarkerClear =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsStartMatch =>
-      let i := alloc.vec.Vec.len dsts
-      let (f1, states1, params1) ←
-        if i = 1#usize
+  let o ← opt.bsm.start_destination ins
+  let (f1, states1, params1) ←
+    match o with
+    | none => ok (f, states, params)
+    | some dst =>
+      do
+      let s := alloc.vec.Vec.deref f.val_types
+      let b ← opt.bsm.is_term_parameter s dst
+      let (s1, s2) ←
+        if b
         then
           do
-          let vi ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              ssa.ValId) dsts 0#usize
-          let d ← lift (UScalar.cast .Usize vi)
-          if d < nv
-          then
-            let vt ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                ssa.ValType) f.val_types d
-            let b ←
-              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
-            let (s, s1) ←
-              if b
-              then
-                do
-                let s2 ← Slice.update states d 1#u8
-                let s3 ← Slice.update params d 0#u64
-                ok (s2, s3)
-              else
-                do
-                let s2 ←
-                  if d < nv
-                  then Slice.update states d 2#u8
-                  else ok states
-                ok (s2, params)
-            ok (f, s, s1)
-          else
-            let s ← if d < nv
-                      then Slice.update states d 2#u8
-                      else ok states
-            ok (f, s, params)
-        else
-          do
-          let s := alloc.vec.Vec.deref dsts
-          let states2 ← mach.match_read.facts.mark_vals_bottom s states
-          ok (f, states2, params)
-      match fail1 with
-      | none => ok (states1, params1)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f1 states1 params1 fb
-    | ssa.PrimOp.BsGetPosition =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsSetPosition =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsGetTail =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsTestTail _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsTestUnit _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsEnsureAtLeast _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsEnsureExactly _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsMatchString _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsEqual _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsGet _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsSkip _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsInitWritable =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.BsCreateBin _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
-    | ssa.PrimOp.NifStart =>
-      let s := alloc.vec.Vec.deref dsts
-      let states1 ← mach.match_read.facts.mark_vals_bottom s states
-      match fail1 with
-      | none => ok (states1, params)
-      | some fb =>
-        mach.match_read.facts.mark_block_params_bottom f states1 params fb
+          let d ← lift (UScalar.cast .Usize dst)
+          let s3 ← Slice.update states d 1#u8
+          let s4 ← Slice.update params d 0#u64
+          ok (s3, s4)
+        else ok (states, params)
+      ok (f, s1, s2)
+  let o1 ← opt.ir.instr_side_exit ins
+  match o1 with
+  | none => ok (states1, params1)
+  | some target =>
+    mach.match_read.facts.mark_block_params_bottom f1 states1 params1 target
 
-/-- [beamc_core::mach::match_read::facts::init_block_instr_states]: loop body 0:
+/-- [beamc_core::mach::match_read::facts::init_instr_starts_and_side_exits]: loop body 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop_body]
-def mach.match_read.facts.init_block_instr_states_loop.body
-  (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (states : Slice Std.U8)
+def mach.match_read.facts.init_instr_starts_and_side_exits_loop0_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (b : Std.Usize) (states : Slice Std.U8)
   (params : Slice Std.U64) (k : Std.Usize) :
   Result (ControlFlow ((Slice Std.U8) × (Slice Std.U64) × Std.Usize) ((Slice
     Std.U8) × (Slice Std.U64)))
   := do
-  let i := Slice.len instrs
-  if k < i
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v2
+      b
+  let i3 := alloc.vec.Vec.len sb.instrs
+  if k < i3
   then
-    let si ← Slice.index_usize instrs k
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs k
     let (states1, params1) ←
-      mach.match_read.facts.init_instr_state f si states params
+      mach.match_read.facts.init_instr_start_and_side_exit
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } si states params
     let k1 ← k + 1#usize
     ok (cont (states1, params1, k1))
   else ok (done (states, params))
 
-/-- [beamc_core::mach::match_read::facts::init_block_instr_states]: loop 0:
+/-- [beamc_core::mach::match_read::facts::init_instr_starts_and_side_exits]: loop 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop]
-def mach.match_read.facts.init_block_instr_states_loop
-  (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (states : Slice Std.U8)
-  (params : Slice Std.U64) (k : Std.Usize) :
+def mach.match_read.facts.init_instr_starts_and_side_exits_loop0_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (states : Slice Std.U8)
+  (params : Slice Std.U64) (b : Std.Usize) (k : Std.Usize) :
   Result ((Slice Std.U8) × (Slice Std.U64))
   := do
   loop
     (fun (states1, params1, k1) =>
-      mach.match_read.facts.init_block_instr_states_loop.body f instrs states1
-      params1 k1)
+      mach.match_read.facts.init_instr_starts_and_side_exits_loop0_loop0.body
+      fi i i1 i2 cc v v1 v2 v3 b states1 params1 k1)
     (states, params, k)
 
-/-- [beamc_core::mach::match_read::facts::init_block_instr_states]:
+/-- [beamc_core::mach::match_read::facts::init_instr_starts_and_side_exits]: loop body 0:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
-@[reducible]
-def mach.match_read.facts.init_block_instr_states
-  (f : ssa.SsaFunction) (instrs : Slice ssa.SsaInstr) (states : Slice Std.U8)
-  (params : Slice Std.U64) :
+@[rust_loop_body]
+def mach.match_read.facts.init_instr_starts_and_side_exits_loop0.body
+  (f : ssa.SsaFunction) (states : Slice Std.U8) (params : Slice Std.U64)
+  (b : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U8) × (Slice Std.U64) × Std.Usize) ((Slice
+    Std.U8) × (Slice Std.U64)))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let (states1, params1) ←
+      mach.match_read.facts.init_instr_starts_and_side_exits_loop0_loop0
+        f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
+        f.blocks f.val_types states params b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (states1, params1, b1))
+  else ok (done (states, params))
+
+/-- [beamc_core::mach::match_read::facts::init_instr_starts_and_side_exits]: loop 0:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+@[rust_loop]
+def mach.match_read.facts.init_instr_starts_and_side_exits_loop0
+  (f : ssa.SsaFunction) (states : Slice Std.U8) (params : Slice Std.U64)
+  (b : Std.Usize) :
   Result ((Slice Std.U8) × (Slice Std.U64))
   := do
-  mach.match_read.facts.init_block_instr_states_loop f instrs states params
+  loop
+    (fun (states1, params1, b1) =>
+      mach.match_read.facts.init_instr_starts_and_side_exits_loop0.body f
+      states1 params1 b1)
+    (states, params, b)
+
+/-- [beamc_core::mach::match_read::facts::init_instr_starts_and_side_exits]:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+@[reducible]
+def mach.match_read.facts.init_instr_starts_and_side_exits
+  (f : ssa.SsaFunction) (states : Slice Std.U8) (params : Slice Std.U64) :
+  Result ((Slice Std.U8) × (Slice Std.U64))
+  := do
+  mach.match_read.facts.init_instr_starts_and_side_exits_loop0 f states params
     0#usize
+
+/-- [beamc_core::mach::match_read::facts::join_arm]:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
+def mach.match_read.facts.join_arm
+  (f : ssa.SsaFunction) (term : ssa.SsaTerm) (arm : Std.U32)
+  (target : ssa.BlockId) (states : Slice Std.U8) (params : Slice Std.U64) :
+  Result (Bool × (Slice Std.U8) × (Slice Std.U64))
+  := do
+  let o ← opt.ir.arm_args term arm
+  match o with
+  | none => ok (false, states, params)
+  | some args =>
+    let s := alloc.vec.Vec.deref args
+    mach.match_read.facts.join_edge_args f states params target s
 
 /-- [beamc_core::mach::match_read::facts::propagate_term_edges]: loop body 0:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop_body]
 def mach.match_read.facts.propagate_term_edges_loop.body
-  (f : ssa.SsaFunction) (cases : alloc.vec.Vec ssa.SwitchCase)
+  (f : ssa.SsaFunction) (term : ssa.SsaTerm)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (limit : Std.Usize)
   (states : Slice Std.U8) (params : Slice Std.U64) (changed : Bool)
-  (ci : Std.Usize) :
+  (i : Std.Usize) :
   Result (ControlFlow ((Slice Std.U8) × (Slice Std.U64) × Bool × Std.Usize)
-    (Bool × (Slice Std.U8) × (Slice Std.U64)))
+    ((Slice Std.U8) × (Slice Std.U64) × Bool))
   := do
-  let i := alloc.vec.Vec.len cases
-  if ci < i
+  if i < limit
   then
-    let sc ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        ssa.SwitchCase) cases ci
-    let s := alloc.vec.Vec.deref sc.args
+    let (arm, target) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        ssa.BlockId)) arms i
     let (b, states1, params1) ←
-      mach.match_read.facts.join_edge_args f states params sc.target s
+      mach.match_read.facts.join_arm f term arm target states params
     let changed1 ← if b
                      then ok true
                      else ok changed
-    let ci1 ← ci + 1#usize
-    ok (cont (states1, params1, changed1, ci1))
-  else ok (done (changed, states, params))
+    let i1 ← i + 1#usize
+    ok (cont (states1, params1, changed1, i1))
+  else ok (done (states, params, changed))
 
 /-- [beamc_core::mach::match_read::facts::propagate_term_edges]: loop 0:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 @[rust_loop]
 def mach.match_read.facts.propagate_term_edges_loop
-  (f : ssa.SsaFunction) (cases : alloc.vec.Vec ssa.SwitchCase)
-  (states : Slice Std.U8) (params : Slice Std.U64) (changed : Bool)
-  (ci : Std.Usize) :
-  Result (Bool × (Slice Std.U8) × (Slice Std.U64))
+  (f : ssa.SsaFunction) (term : ssa.SsaTerm)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (states : Slice Std.U8)
+  (params : Slice Std.U64) (changed : Bool) (limit : Std.Usize) (i : Std.Usize)
+  :
+  Result ((Slice Std.U8) × (Slice Std.U64) × Bool)
   := do
   loop
-    (fun (states1, params1, changed1, ci1) =>
-      mach.match_read.facts.propagate_term_edges_loop.body f cases states1
-      params1 changed1 ci1)
-    (states, params, changed, ci)
+    (fun (states1, params1, changed1, i1) =>
+      mach.match_read.facts.propagate_term_edges_loop.body f term arms limit
+      states1 params1 changed1 i1)
+    (states, params, changed, i)
 
 /-- [beamc_core::mach::match_read::facts::propagate_term_edges]:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 def mach.match_read.facts.propagate_term_edges
-  (f : ssa.SsaFunction) (term : ssa.SsaTerm) (states : Slice Std.U8)
+  (f : ssa.SsaFunction) (term : ssa.SsaTerm)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (states : Slice Std.U8)
   (params : Slice Std.U64) :
-  Result (Bool × (Slice Std.U8) × (Slice Std.U64))
+  Result (Bool × (alloc.vec.Vec (Std.U32 × ssa.BlockId)) × (Slice Std.U8) ×
+    (Slice Std.U64))
   := do
-  match term with
-  | ssa.SsaTerm.Return _ => ok (false, states, params)
-  | ssa.SsaTerm.Jump target args =>
-    let s := alloc.vec.Vec.deref args
-    let (b, states1, params1) ←
-      mach.match_read.facts.join_edge_args f states params target s
-    if b
-    then ok (true, states1, params1)
-    else ok (false, states1, params1)
-  | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
-    let s := alloc.vec.Vec.deref then_args
-    let (b, states1, params1) ←
-      mach.match_read.facts.join_edge_args f states params then_bb s
-    let s1 := alloc.vec.Vec.deref else_args
-    let (b1, states2, params2) ←
-      mach.match_read.facts.join_edge_args f states1 params1 else_bb s1
-    if b1
-    then ok (true, states2, params2)
-    else ok (b, states2, params2)
-  | ssa.SsaTerm.TailCallDirect _ _ => ok (false, states, params)
-  | ssa.SsaTerm.Raise _ _ => ok (false, states, params)
-  | ssa.SsaTerm.Unreachable => ok (false, states, params)
-  | ssa.SsaTerm.Switch _ _ cases default default_args =>
-    let s := alloc.vec.Vec.deref default_args
-    let (b, states1, params1) ←
-      mach.match_read.facts.join_edge_args f states params default s
-    mach.match_read.facts.propagate_term_edges_loop f cases states1 params1 b
-      0#usize
-  | ssa.SsaTerm.TailCallApply _ _ _ => ok (false, states, params)
-  | ssa.SsaTerm.TailCallFun _ _ => ok (false, states, params)
-  | ssa.SsaTerm.TailCallBif _ _ _ => ok (false, states, params)
+  let arms1 ←
+    alloc.vec.Vec.resize (BuiltinClone (Std.U32 × ssa.BlockId)) arms 0#usize
+      (0#u32, 0#u32)
+  let arms2 ← opt.ir.term_arms term arms1
+  let limit := alloc.vec.Vec.len arms2
+  let (states1, params1, changed, limit1) ←
+    if limit > 0#usize
+    then
+      do
+      let i ← limit - 1#usize
+      let (i1, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          ssa.BlockId)) arms2 i
+      if i1 = opt.ir.ARM_DEFAULT
+      then
+        let (arm, target) ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
+            × ssa.BlockId)) arms2 i
+        let (b, states2, params2) ←
+          mach.match_read.facts.join_arm f term arm target states params
+        ok (states2, params2, b, i)
+      else ok (states, params, false, limit)
+    else ok (states, params, false, limit)
+  let (states2, params2, changed1) ←
+    mach.match_read.facts.propagate_term_edges_loop f term arms2 states1
+      params1 changed limit1 0#usize
+  ok (changed1, arms2, states2, params2)
 
 /-- [beamc_core::mach::match_read::facts::collect_call_instr]:
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
@@ -85832,78 +85433,22 @@ def mach.match_read.facts.init_entry_param
           let params1 ← Slice.update params value bit
           ok (bit, states1, params1)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 0:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop0.body
+def mach.match_read.facts.match_ctx_summary_loop0_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (b : Std.Usize) :
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (changed : Bool)
+  (bi : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Std.Usize) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64)))
-  := do
-  let i3 := alloc.vec.Vec.len v2
-  if b < i3
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v2 b
-    let s := alloc.vec.Vec.deref sb.instrs
-    let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states)
-    let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut params)
-    let (s3, s4) ←
-      mach.match_read.facts.init_block_instr_states
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } s s1 s2
-    let b1 ← b + 1#usize
-    let params1 := deref_mut_back1 s4
-    let states1 := deref_mut_back s3
-    ok (cont (states1, params1, b1))
-  else ok (done (states, params))
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 0:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (b : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64))
-  := do
-  loop
-    (fun (states1, params1, b1) =>
-      mach.match_read.facts.match_ctx_summary_loop0.body fi i i1 i2 cc v v1 v2
-      v3 states1 params1 b1)
-    (states, params, b)
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 2:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop1_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (changed : Bool) (bi : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool × Std.Usize) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool))
+    (alloc.vec.Vec (Std.U32 × ssa.BlockId)) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × (alloc.vec.Vec
+    (Std.U32 × ssa.BlockId)) × Bool))
   := do
   let i3 := alloc.vec.Vec.len v2
   if bi < i3
@@ -85913,7 +85458,7 @@ def mach.match_read.facts.match_ctx_summary_loop1_loop0.body
         v2 bi
     let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states)
     let (s1, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut params)
-    let (b, s2, s3) ←
+    let (b, arms1, s2, s3) ←
       mach.match_read.facts.propagate_term_edges
         {
           id := fi,
@@ -85925,7 +85470,7 @@ def mach.match_read.facts.match_ctx_summary_loop1_loop0.body
           ret_types := v1,
           blocks := v2,
           val_types := v3
-        } sb.term s s1
+        } sb.term arms s s1
     let (states1, params1, changed1) ←
       if b
       then
@@ -85937,76 +85482,83 @@ def mach.match_read.facts.match_ctx_summary_loop1_loop0.body
         let states2 := deref_mut_back s2
         ok (states2, params2, changed)
     let bi1 ← bi + 1#usize
-    ok (cont (states1, params1, changed1, bi1))
-  else ok (done (states, params, changed))
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 2:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop1_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (changed : Bool) (bi : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool)
-  := do
-  loop
-    (fun (states1, params1, changed1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop1_loop0.body fi i i1 i2 cc v
-      v1 v2 v3 states1 params1 changed1 bi1)
-    (states, params, changed, bi)
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 1:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop1.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (iter : Std.I32) (changed : Bool) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Std.I32 × Bool) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool))
-  := do
-  if changed
-  then
-    if iter < 16#i32
-    then
-      let (states1, params1, changed1) ←
-        mach.match_read.facts.match_ctx_summary_loop1_loop0 fi i i1 i2 cc v v1
-          v2 v3 states params false 0#usize
-      let iter1 ← iter + 1#i32
-      ok (cont (states1, params1, iter1, changed1))
-    else ok (done (states, params, changed))
-  else ok (done (states, params, changed))
+    ok (cont (states1, params1, arms1, changed1, bi1))
+  else ok (done (states, params, arms, changed))
 
 /-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 1:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop1
+def mach.match_read.facts.match_ctx_summary_loop0_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (iter : Std.I32) (changed : Bool) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool)
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (changed : Bool)
+  (bi : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × (alloc.vec.Vec
+    (Std.U32 × ssa.BlockId)) × Bool)
   := do
   loop
-    (fun (states1, params1, iter1, changed1) =>
-      mach.match_read.facts.match_ctx_summary_loop1.body fi i i1 i2 cc v v1 v2
-      v3 states1 params1 iter1 changed1)
-    (states, params, iter, changed)
+    (fun (states1, params1, arms1, changed1, bi1) =>
+      mach.match_read.facts.match_ctx_summary_loop0_loop0.body fi i i1 i2 cc v
+      v1 v2 v3 states1 params1 arms1 changed1 bi1)
+    (states, params, arms, changed, bi)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 3:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 0:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop2.body
+def mach.match_read.facts.match_ctx_summary_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (iter : Std.I32)
+  (changed : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
+    (alloc.vec.Vec (Std.U32 × ssa.BlockId)) × Std.I32 × Bool)
+    ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool))
+  := do
+  if changed
+  then
+    if iter < 16#i32
+    then
+      let (states1, params1, arms1, changed1) ←
+        mach.match_read.facts.match_ctx_summary_loop0_loop0 fi i i1 i2 cc v v1
+          v2 v3 states params arms false 0#usize
+      let iter1 ← iter + 1#i32
+      ok (cont (states1, params1, arms1, iter1, changed1))
+    else ok (done (states, params, changed))
+  else ok (done (states, params, changed))
+
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 0:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach.match_read.facts.match_ctx_summary_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (iter : Std.I32)
+  (changed : Bool) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool)
+  := do
+  loop
+    (fun (states1, params1, arms1, iter1, changed1) =>
+      mach.match_read.facts.match_ctx_summary_loop0.body fi i i1 i2 cc v v1 v2
+      v3 states1 params1 arms1 iter1 changed1)
+    (states, params, arms, iter, changed)
+
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 2:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach.match_read.facts.match_ctx_summary_loop1.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
@@ -86040,11 +85592,11 @@ def mach.match_read.facts.match_ctx_summary_loop2.body
     ok (cont (states1, params1, bi1))
   else ok (done (states, params))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 3:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 2:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop2
+def mach.match_read.facts.match_ctx_summary_loop1
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
@@ -86054,9 +85606,58 @@ def mach.match_read.facts.match_ctx_summary_loop2
   := do
   loop
     (fun (states1, params1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop2.body fi i i1 i2 cc v v1 v2
+      mach.match_read.facts.match_ctx_summary_loop1.body fi i i1 i2 cc v v1 v2
       v3 states1 params1 bi1)
     (states, params, bi)
+
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 3:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def mach.match_read.facts.match_ctx_summary_loop2.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
+  (params : alloc.vec.Vec Std.U64)
+  (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
+  (make_funs : alloc.vec.Vec Std.U32) (direct_callees : alloc.vec.Vec Std.U32)
+  (bi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Std.Usize)
+    ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len v
+  if bi < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v bi
+    let s := alloc.vec.Vec.deref states
+    let s1 := alloc.vec.Vec.deref params
+    let (call_args1, make_funs1, direct_callees1) ←
+      mach.match_read.facts.collect_block_calls sb s s1 call_args make_funs
+        direct_callees
+    let bi1 ← bi + 1#usize
+    ok (cont (call_args1, make_funs1, direct_callees1, bi1))
+  else ok (done (call_args, make_funs, direct_callees))
+
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 3:
+    Source: 'crates/beamc-core/src/mach/match_facts.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach.match_read.facts.match_ctx_summary_loop2
+  (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
+  (params : alloc.vec.Vec Std.U64)
+  (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
+  (make_funs : alloc.vec.Vec Std.U32) (direct_callees : alloc.vec.Vec Std.U32)
+  (bi : Std.Usize) :
+  Result ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (call_args1, make_funs1, direct_callees1, bi1) =>
+      mach.match_read.facts.match_ctx_summary_loop2.body v states params
+      call_args1 make_funs1 direct_callees1 bi1)
+    (call_args, make_funs, direct_callees, bi)
 
 /-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 4:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
@@ -86112,55 +85713,6 @@ def mach.match_read.facts.match_ctx_summary_loop3
     Visibility: public -/
 @[rust_loop_body]
 def mach.match_read.facts.match_ctx_summary_loop4.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64)
-  (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
-  (make_funs : alloc.vec.Vec Std.U32) (direct_callees : alloc.vec.Vec Std.U32)
-  (bi : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) ×
-    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Std.Usize)
-    ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) × (alloc.vec.Vec
-    Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len v
-  if bi < i
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v bi
-    let s := alloc.vec.Vec.deref states
-    let s1 := alloc.vec.Vec.deref params
-    let (call_args1, make_funs1, direct_callees1) ←
-      mach.match_read.facts.collect_block_calls sb s s1 call_args make_funs
-        direct_callees
-    let bi1 ← bi + 1#usize
-    ok (cont (call_args1, make_funs1, direct_callees1, bi1))
-  else ok (done (call_args, make_funs, direct_callees))
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 5:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop4
-  (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64)
-  (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
-  (make_funs : alloc.vec.Vec Std.U32) (direct_callees : alloc.vec.Vec Std.U32)
-  (bi : Std.Usize) :
-  Result ((alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg) ×
-    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (call_args1, make_funs1, direct_callees1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop4.body v states params
-      call_args1 make_funs1 direct_callees1 bi1)
-    (call_args, make_funs, direct_callees, bi)
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 6:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop5.body
   (v : alloc.vec.Vec ssa.ValType) (b0 : ssa.SsaBlock)
   (states : alloc.vec.Vec Std.U8) (params : alloc.vec.Vec Std.U64)
   (term_params : Std.U64) (i : Std.Usize) :
@@ -86186,11 +85738,11 @@ def mach.match_read.facts.match_ctx_summary_loop5.body
     ok (cont (states1, params1, term_params1, i3))
   else ok (done (states, params, term_params))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 6:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 5:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop5
+def mach.match_read.facts.match_ctx_summary_loop4
   (v : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
   (params : alloc.vec.Vec Std.U64) (term_params : Std.U64) (b0 : ssa.SsaBlock)
   (i : Std.Usize) :
@@ -86198,7 +85750,7 @@ def mach.match_read.facts.match_ctx_summary_loop5
   := do
   loop
     (fun (states1, params1, term_params1, i1) =>
-      mach.match_read.facts.match_ctx_summary_loop5.body v b0 states1 params1
+      mach.match_read.facts.match_ctx_summary_loop4.body v b0 states1 params1
       term_params1 i1)
     (states, params, term_params, i)
 
@@ -86206,74 +85758,18 @@ def mach.match_read.facts.match_ctx_summary_loop5
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop6.body
+def mach.match_read.facts.match_ctx_summary_loop5_loop0.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (b : Std.Usize) :
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (changed : Bool)
+  (bi : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Std.Usize) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64)))
-  := do
-  let i3 := alloc.vec.Vec.len v2
-  if b < i3
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v2 b
-    let s := alloc.vec.Vec.deref sb.instrs
-    let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states)
-    let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut params)
-    let (s3, s4) ←
-      mach.match_read.facts.init_block_instr_states
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } s s1 s2
-    let b1 ← b + 1#usize
-    let params1 := deref_mut_back1 s4
-    let states1 := deref_mut_back s3
-    ok (cont (states1, params1, b1))
-  else ok (done (states, params))
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 7:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop6
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (b : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64))
-  := do
-  loop
-    (fun (states1, params1, b1) =>
-      mach.match_read.facts.match_ctx_summary_loop6.body fi i i1 i2 cc v v1 v2
-      v3 states1 params1 b1)
-    (states, params, b)
-
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 9:
-    Source: 'crates/beamc-core/src/mach/match_facts.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop7_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (changed : Bool) (bi : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool × Std.Usize) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool))
+    (alloc.vec.Vec (Std.U32 × ssa.BlockId)) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × (alloc.vec.Vec
+    (Std.U32 × ssa.BlockId)) × Bool))
   := do
   let i3 := alloc.vec.Vec.len v2
   if bi < i3
@@ -86283,7 +85779,7 @@ def mach.match_read.facts.match_ctx_summary_loop7_loop0.body
         v2 bi
     let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states)
     let (s1, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut params)
-    let (b, s2, s3) ←
+    let (b, arms1, s2, s3) ←
       mach.match_read.facts.propagate_term_edges
         {
           id := fi,
@@ -86295,7 +85791,7 @@ def mach.match_read.facts.match_ctx_summary_loop7_loop0.body
           ret_types := v1,
           blocks := v2,
           val_types := v3
-        } sb.term s s1
+        } sb.term arms s s1
     let (states1, params1, changed1) ←
       if b
       then
@@ -86307,76 +85803,83 @@ def mach.match_read.facts.match_ctx_summary_loop7_loop0.body
         let states2 := deref_mut_back s2
         ok (states2, params2, changed)
     let bi1 ← bi + 1#usize
-    ok (cont (states1, params1, changed1, bi1))
-  else ok (done (states, params, changed))
+    ok (cont (states1, params1, arms1, changed1, bi1))
+  else ok (done (states, params, arms, changed))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 9:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 7:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop7_loop0
+def mach.match_read.facts.match_ctx_summary_loop5_loop0
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (changed : Bool) (bi : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool)
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (changed : Bool)
+  (bi : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × (alloc.vec.Vec
+    (Std.U32 × ssa.BlockId)) × Bool)
   := do
   loop
-    (fun (states1, params1, changed1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop7_loop0.body fi i i1 i2 cc v
-      v1 v2 v3 states1 params1 changed1 bi1)
-    (states, params, changed, bi)
+    (fun (states1, params1, arms1, changed1, bi1) =>
+      mach.match_read.facts.match_ctx_summary_loop5_loop0.body fi i i1 i2 cc v
+      v1 v2 v3 states1 params1 arms1 changed1 bi1)
+    (states, params, arms, changed, bi)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 8:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 6:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop7.body
+def mach.match_read.facts.match_ctx_summary_loop5.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (iter : Std.I32) (changed : Bool) :
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (iter : Std.I32)
+  (changed : Bool) :
   Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Std.I32 × Bool) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) ×
-    Bool))
+    (alloc.vec.Vec (Std.U32 × ssa.BlockId)) × Std.I32 × Bool)
+    ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool))
   := do
   if changed
   then
     if iter < 16#i32
     then
-      let (states1, params1, changed1) ←
-        mach.match_read.facts.match_ctx_summary_loop7_loop0 fi i i1 i2 cc v v1
-          v2 v3 states params false 0#usize
+      let (states1, params1, arms1, changed1) ←
+        mach.match_read.facts.match_ctx_summary_loop5_loop0 fi i i1 i2 cc v v1
+          v2 v3 states params arms false 0#usize
       let iter1 ← iter + 1#i32
-      ok (cont (states1, params1, iter1, changed1))
+      ok (cont (states1, params1, arms1, iter1, changed1))
     else ok (done (states, params, changed))
   else ok (done (states, params, changed))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 8:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 6:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop7
+def mach.match_read.facts.match_ctx_summary_loop5
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
   (v3 : alloc.vec.Vec ssa.ValType) (states : alloc.vec.Vec Std.U8)
-  (params : alloc.vec.Vec Std.U64) (iter : Std.I32) (changed : Bool) :
+  (params : alloc.vec.Vec Std.U64)
+  (arms : alloc.vec.Vec (Std.U32 × ssa.BlockId)) (iter : Std.I32)
+  (changed : Bool) :
   Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U64) × Bool)
   := do
   loop
-    (fun (states1, params1, iter1, changed1) =>
-      mach.match_read.facts.match_ctx_summary_loop7.body fi i i1 i2 cc v v1 v2
-      v3 states1 params1 iter1 changed1)
-    (states, params, iter, changed)
+    (fun (states1, params1, arms1, iter1, changed1) =>
+      mach.match_read.facts.match_ctx_summary_loop5.body fi i i1 i2 cc v v1 v2
+      v3 states1 params1 arms1 iter1 changed1)
+    (states, params, arms, iter, changed)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 10:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 8:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop8.body
+def mach.match_read.facts.match_ctx_summary_loop6.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
@@ -86410,11 +85913,11 @@ def mach.match_read.facts.match_ctx_summary_loop8.body
     ok (cont (states1, params1, bi1))
   else ok (done (states, params))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 10:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 8:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop8
+def mach.match_read.facts.match_ctx_summary_loop6
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
   (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
   (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
@@ -86424,15 +85927,15 @@ def mach.match_read.facts.match_ctx_summary_loop8
   := do
   loop
     (fun (states1, params1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop8.body fi i i1 i2 cc v v1 v2
+      mach.match_read.facts.match_ctx_summary_loop6.body fi i i1 i2 cc v v1 v2
       v3 states1 params1 bi1)
     (states, params, bi)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 11:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 9:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop9.body
+def mach.match_read.facts.match_ctx_summary_loop7.body
   (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
   (params : alloc.vec.Vec Std.U64)
   (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
@@ -86458,11 +85961,11 @@ def mach.match_read.facts.match_ctx_summary_loop9.body
     ok (cont (call_args1, make_funs1, direct_callees1, bi1))
   else ok (done (call_args, make_funs, direct_callees))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 11:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 9:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop9
+def mach.match_read.facts.match_ctx_summary_loop7
   (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
   (params : alloc.vec.Vec Std.U64)
   (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
@@ -86473,15 +85976,15 @@ def mach.match_read.facts.match_ctx_summary_loop9
   := do
   loop
     (fun (call_args1, make_funs1, direct_callees1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop9.body v states params
+      mach.match_read.facts.match_ctx_summary_loop7.body v states params
       call_args1 make_funs1 direct_callees1 bi1)
     (call_args, make_funs, direct_callees, bi)
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 12:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop body 10:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.match_read.facts.match_ctx_summary_loop10.body
+def mach.match_read.facts.match_ctx_summary_loop8.body
   (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
   (params : alloc.vec.Vec Std.U64)
   (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
@@ -86507,11 +86010,11 @@ def mach.match_read.facts.match_ctx_summary_loop10.body
     ok (cont (call_args1, make_funs1, direct_callees1, bi1))
   else ok (done (call_args, make_funs, direct_callees))
 
-/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 12:
+/-- [beamc_core::mach::match_read::facts::match_ctx_summary]: loop 10:
     Source: 'crates/beamc-core/src/mach/match_facts.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.match_read.facts.match_ctx_summary_loop10
+def mach.match_read.facts.match_ctx_summary_loop8
   (v : alloc.vec.Vec ssa.SsaBlock) (states : alloc.vec.Vec Std.U8)
   (params : alloc.vec.Vec Std.U64)
   (call_args : alloc.vec.Vec mach.match_read.facts.MatchCtxCallArg)
@@ -86522,7 +86025,7 @@ def mach.match_read.facts.match_ctx_summary_loop10
   := do
   loop
     (fun (call_args1, make_funs1, direct_callees1, bi1) =>
-      mach.match_read.facts.match_ctx_summary_loop10.body v states params
+      mach.match_read.facts.match_ctx_summary_loop8.body v states params
       call_args1 make_funs1 direct_callees1 bi1)
     (call_args, make_funs, direct_callees, bi)
 
@@ -86532,33 +86035,38 @@ def mach.match_read.facts.match_ctx_summary_loop10
 def mach.match_read.facts.match_ctx_summary
   (f : ssa.SsaFunction) : Result mach.match_read.facts.MatchCtxSummary := do
   let nv := alloc.vec.Vec.len f.val_types
-  let states ← alloc.vec.from_elem_global core.clone.CloneU8 0#u8 nv
+  let states ← alloc.vec.from_elem_global core.clone.CloneU8 2#u8 nv
   let params ← alloc.vec.from_elem_global core.clone.CloneU64 0#u64 nv
   let b ← alloc.vec.Vec.is_empty f.blocks
   if b
   then
-    let (states1, params1) ←
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states)
+    let s1 ← mach.match_read.facts.init_non_entry_term_params f s
+    let states1 := deref_mut_back s1
+    let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut states1)
+    let (s3, deref_mut_back2) ← lift (alloc.vec.Vec.deref_mut params)
+    let (s4, s5) ←
+      mach.match_read.facts.init_instr_starts_and_side_exits f s2 s3
+    let params1 := deref_mut_back2 s5
+    let states2 := deref_mut_back1 s4
+    let (states3, params2, changed) ←
       mach.match_read.facts.match_ctx_summary_loop0 f.id f.mod_atom f.fun_atom
-        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states
-        params 0#usize
-    let (states2, params2, changed) ←
-      mach.match_read.facts.match_ctx_summary_loop1 f.id f.mod_atom f.fun_atom
-        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states1
-        params1 0#i32 true
+        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states2
+        params1 (alloc.vec.Vec.new (Std.U32 × ssa.BlockId)) 0#i32 true
     if changed
     then
-      let (states3, params3) ←
-        mach.match_read.facts.match_ctx_summary_loop2 f.id f.mod_atom
+      let (states4, params3) ←
+        mach.match_read.facts.match_ctx_summary_loop1 f.id f.mod_atom
           f.fun_atom f.arity f.conv f.param_types f.ret_types f.blocks
-          f.val_types states2 params2 0#usize
+          f.val_types states3 params2 0#usize
       let (call_args, make_funs, direct_callees) ←
-        mach.match_read.facts.match_ctx_summary_loop3 f.blocks states3 params3
+        mach.match_read.facts.match_ctx_summary_loop2 f.blocks states4 params3
           (alloc.vec.Vec.new mach.match_read.facts.MatchCtxCallArg)
           (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Std.U32) 0#usize
       ok { term_params := 0#u64, call_args, make_funs, direct_callees }
     else
       let (call_args, make_funs, direct_callees) ←
-        mach.match_read.facts.match_ctx_summary_loop4 f.blocks states2 params2
+        mach.match_read.facts.match_ctx_summary_loop3 f.blocks states3 params2
           (alloc.vec.Vec.new mach.match_read.facts.MatchCtxCallArg)
           (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Std.U32) 0#usize
       ok { term_params := 0#u64, call_args, make_funs, direct_callees }
@@ -86567,30 +86075,35 @@ def mach.match_read.facts.match_ctx_summary
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         f.blocks 0#usize
     let (states1, params1, term_params) ←
-      mach.match_read.facts.match_ctx_summary_loop5 f.param_types states params
+      mach.match_read.facts.match_ctx_summary_loop4 f.param_types states params
         0#u64 b0 0#usize
-    let (states2, params2) ←
-      mach.match_read.facts.match_ctx_summary_loop6 f.id f.mod_atom f.fun_atom
-        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states1
-        params1 0#usize
-    let (states3, params3, changed) ←
-      mach.match_read.facts.match_ctx_summary_loop7 f.id f.mod_atom f.fun_atom
-        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states2
-        params2 0#i32 true
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut states1)
+    let s1 ← mach.match_read.facts.init_non_entry_term_params f s
+    let states2 := deref_mut_back s1
+    let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut states2)
+    let (s3, deref_mut_back2) ← lift (alloc.vec.Vec.deref_mut params1)
+    let (s4, s5) ←
+      mach.match_read.facts.init_instr_starts_and_side_exits f s2 s3
+    let params2 := deref_mut_back2 s5
+    let states3 := deref_mut_back1 s4
+    let (states4, params3, changed) ←
+      mach.match_read.facts.match_ctx_summary_loop5 f.id f.mod_atom f.fun_atom
+        f.arity f.conv f.param_types f.ret_types f.blocks f.val_types states3
+        params2 (alloc.vec.Vec.new (Std.U32 × ssa.BlockId)) 0#i32 true
     if changed
     then
-      let (states4, params4) ←
-        mach.match_read.facts.match_ctx_summary_loop8 f.id f.mod_atom
+      let (states5, params4) ←
+        mach.match_read.facts.match_ctx_summary_loop6 f.id f.mod_atom
           f.fun_atom f.arity f.conv f.param_types f.ret_types f.blocks
-          f.val_types states3 params3 0#usize
+          f.val_types states4 params3 0#usize
       let (call_args, make_funs, direct_callees) ←
-        mach.match_read.facts.match_ctx_summary_loop9 f.blocks states4 params4
+        mach.match_read.facts.match_ctx_summary_loop7 f.blocks states5 params4
           (alloc.vec.Vec.new mach.match_read.facts.MatchCtxCallArg)
           (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Std.U32) 0#usize
       ok { term_params, call_args, make_funs, direct_callees }
     else
       let (call_args, make_funs, direct_callees) ←
-        mach.match_read.facts.match_ctx_summary_loop10 f.blocks states3 params3
+        mach.match_read.facts.match_ctx_summary_loop8 f.blocks states4 params3
           (alloc.vec.Vec.new mach.match_read.facts.MatchCtxCallArg)
           (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Std.U32) 0#usize
       ok { term_params, call_args, make_funs, direct_callees }
@@ -97156,118 +96669,309 @@ def mach.prim_is_bounded_leaf
   Result Bool
   := do
   match op with
-  | ssa.PrimOp.TypeTest _ => ok true
-  | ssa.PrimOp.IsFunctionArity => ok false
-  | ssa.PrimOp.TestArity _ => ok true
-  | ssa.PrimOp.IsTaggedTuple _ _ => ok true
-  | ssa.PrimOp.IsNativeRecord _ => ok false
-  | ssa.PrimOp.IsRecordAccessible _ => ok false
-  | ssa.PrimOp.Cmp co =>
-    match co with
-    | ssa.CmpOp.EqExact =>
-      let i := Slice.len args
-      if i = 2#usize
-      then
-        let vi ← Slice.index_usize args 0#usize
-        let o ← lower_rt.term_immediate consts vi
-        let b := core.option.Option.is_some o
-        if b
-        then ok true
-        else
-          let vi1 ← Slice.index_usize args 1#usize
-          let o1 ← lower_rt.term_immediate consts vi1
-          ok (core.option.Option.is_some o1)
-      else ok false
-    | ssa.CmpOp.NeExact =>
-      let i := Slice.len args
-      if i = 2#usize
-      then
-        let vi ← Slice.index_usize args 0#usize
-        let o ← lower_rt.term_immediate consts vi
-        let b := core.option.Option.is_some o
-        if b
-        then ok true
-        else
-          let vi1 ← Slice.index_usize args 1#usize
-          let o1 ← lower_rt.term_immediate consts vi1
-          ok (core.option.Option.is_some o1)
-      else ok false
-    | ssa.CmpOp.Eq =>
-      let i := Slice.len args
-      if i = 2#usize
-      then
-        let vi ← Slice.index_usize args 0#usize
-        let o ← lower_rt.term_non_numeric_immediate consts vi
-        let b := core.option.Option.is_some o
-        if b
-        then ok true
-        else
-          let vi1 ← Slice.index_usize args 1#usize
-          let o1 ← lower_rt.term_non_numeric_immediate consts vi1
-          ok (core.option.Option.is_some o1)
-      else ok false
-    | ssa.CmpOp.Ne =>
-      let i := Slice.len args
-      if i = 2#usize
-      then
-        let vi ← Slice.index_usize args 0#usize
-        let o ← lower_rt.term_non_numeric_immediate consts vi
-        let b := core.option.Option.is_some o
-        if b
-        then ok true
-        else
-          let vi1 ← Slice.index_usize args 1#usize
-          let o1 ← lower_rt.term_non_numeric_immediate consts vi1
-          ok (core.option.Option.is_some o1)
-      else ok false
-    | ssa.CmpOp.Lt => ok false
-    | ssa.CmpOp.Ge => ok false
-  | ssa.PrimOp.HasMapFields => ok false
-  | ssa.PrimOp.TupleSetElement _ => ok false
-  | ssa.PrimOp.UpdateRecord _ _ _ => ok false
-  | ssa.PrimOp.MapGetElements => ok false
-  | ssa.PrimOp.MapPutAssoc => ok false
-  | ssa.PrimOp.MapPutExact => ok false
-  | ssa.PrimOp.PutRecord _ _ _ => ok false
-  | ssa.PrimOp.GetRecordElements _ => ok false
-  | ssa.PrimOp.GetRecordField _ _ => ok false
-  | ssa.PrimOp.GetException => ok false
-  | ssa.PrimOp.CatchValue => ok false
-  | ssa.PrimOp.BuildStacktrace => ok false
-  | ssa.PrimOp.RawRaise => ok false
-  | ssa.PrimOp.ReRaise => ok false
-  | ssa.PrimOp.Raise _ => ok false
+  | ssa.PrimOp.TypeTest _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.IsFunctionArity =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.IsFunctionArity args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.TestArity _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.IsTaggedTuple _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.IsNativeRecord _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.IsRecordAccessible _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.Cmp _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.HasMapFields =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.HasMapFields args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.TupleSetElement _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.UpdateRecord _ _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.MapGetElements =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.MapGetElements args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.MapPutAssoc =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.MapPutAssoc args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.MapPutExact =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.MapPutExact args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.PutRecord _ _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.GetRecordElements _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.GetRecordField _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.GetException =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.GetException args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.CatchValue =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.CatchValue args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BuildStacktrace =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BuildStacktrace args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RawRaise =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RawRaise args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.ReRaise =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.ReRaise args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.Raise _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
   | ssa.PrimOp.FloatFromTerm => ok true
   | ssa.PrimOp.FloatUnbox => ok true
-  | ssa.PrimOp.FloatBox => ok true
+  | ssa.PrimOp.FloatBox =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.FloatBox args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
   | ssa.PrimOp.FloatArith _ => ok true
-  | ssa.PrimOp.FloatArithUnchecked _ => ok true
-  | ssa.PrimOp.FloatCmp _ => ok true
-  | ssa.PrimOp.FloatTrunc _ _ => ok false
-  | ssa.PrimOp.IntBitOp _ => ok true
-  | ssa.PrimOp.Bif _ _ _ => ok false
-  | ssa.PrimOp.CheckTimeout => ok false
-  | ssa.PrimOp.RecvNext => ok false
-  | ssa.PrimOp.RecvTimeout => ok false
-  | ssa.PrimOp.RecvMarkerReserve => ok false
-  | ssa.PrimOp.RecvMarkerBind => ok false
-  | ssa.PrimOp.RecvMarkerUse => ok false
-  | ssa.PrimOp.RecvMarkerClear => ok false
-  | ssa.PrimOp.BsStartMatch => ok false
-  | ssa.PrimOp.BsGetPosition => ok false
-  | ssa.PrimOp.BsSetPosition => ok false
-  | ssa.PrimOp.BsGetTail => ok false
-  | ssa.PrimOp.BsTestTail _ => ok false
-  | ssa.PrimOp.BsTestUnit _ => ok false
-  | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
-  | ssa.PrimOp.BsEnsureExactly _ => ok false
-  | ssa.PrimOp.BsMatchString _ _ => ok false
-  | ssa.PrimOp.BsEqual _ _ => ok false
-  | ssa.PrimOp.BsGet _ _ _ => ok false
-  | ssa.PrimOp.BsSkip _ _ _ => ok false
-  | ssa.PrimOp.BsInitWritable => ok false
-  | ssa.PrimOp.BsCreateBin _ _ => ok false
-  | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatArithUnchecked _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.FloatCmp _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.FloatTrunc _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.IntBitOp _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.Bif _ _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.CheckTimeout =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.CheckTimeout args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvNext =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvNext args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvTimeout =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvTimeout args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvMarkerReserve =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvMarkerReserve args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvMarkerBind =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvMarkerBind args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvMarkerUse =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvMarkerUse args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.RecvMarkerClear =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.RecvMarkerClear args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsStartMatch =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BsStartMatch args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsGetPosition =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BsGetPosition args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsSetPosition =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BsSetPosition args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsGetTail =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BsGetTail args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsTestTail _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsTestUnit _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsEnsureExactly _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsMatchString _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsEqual _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsGet _ _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsSkip _ _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsInitWritable =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.BsInitWritable args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.BsCreateBin _ _ =>
+    let pc ← lower_rt.prim_class consts op args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
+  | ssa.PrimOp.NifStart =>
+    let pc ← lower_rt.prim_class consts ssa.PrimOp.NifStart args
+    match pc with
+    | lower_rt.PrimClass.Pure => ok true
+    | lower_rt.PrimClass.Cold => ok false
+    | lower_rt.PrimClass.Call => ok false
 
 /-- [beamc_core::mach::instr_blocks_acyclic_leaf]:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -97587,7 +97291,8 @@ def mach.block_allows_entry_reds_elision
   else ok false
 
 /-- [beamc_core::mach::can_elide_entry_reds]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
 @[rust_loop_body]
 def mach.can_elide_entry_reds_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -97621,7 +97326,8 @@ def mach.can_elide_entry_reds_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::mach::can_elide_entry_reds]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
 @[rust_loop]
 def mach.can_elide_entry_reds_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -97637,7 +97343,8 @@ def mach.can_elide_entry_reds_loop
     (ok1, b)
 
 /-- [beamc_core::mach::can_elide_entry_reds]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
 def mach.can_elide_entry_reds
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64)) : Result Bool := do
   let b ← alloc.vec.Vec.is_empty f.blocks
@@ -99953,153 +99660,148 @@ def mach.compute_nothrow
 @[global_simps, irreducible]
 def mach.COMPACT_COLD_MIN_INSTRS : Std.Usize := 64#usize
 
-/-- [beamc_core::mach::record_compact_call]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-def mach.record_compact_call
-  (ins : ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
+/-- [beamc_core::ssa::push_if_some]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+def ssa.push_if_some
+  (target : Option Std.U32) (out : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  match target with
+  | none => ok out
+  | some id => alloc.vec.Vec.push out id
+
+/-- [beamc_core::ssa::append_block_func_refs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+@[rust_loop_body]
+def ssa.append_block_func_refs_loop.body
+  (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
+  (make_funs : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) (ssa.SsaTerm × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len blk.instrs
+  if i < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs i
+    let (direct, made) ← ssa.instr_func_refs si
+    let callees1 ← ssa.push_if_some direct callees
+    let make_funs1 ← ssa.push_if_some made make_funs
+    let i2 ← i + 1#usize
+    ok (cont (callees1, make_funs1, i2))
+  else ok (done (blk.term, callees, make_funs))
+
+/-- [beamc_core::ssa::append_block_func_refs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+@[rust_loop]
+def ssa.append_block_func_refs_loop
+  (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
+  (make_funs : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ssa.SsaTerm × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (callees1, make_funs1, i1) => ssa.append_block_func_refs_loop.body blk
+      callees1 make_funs1 i1)
+    (callees, make_funs, i)
+
+/-- [beamc_core::ssa::append_block_func_refs]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
+def ssa.append_block_func_refs
+  (blk : ssa.SsaBlock) (callees : alloc.vec.Vec Std.U32)
   (make_funs : alloc.vec.Vec Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
   := do
-  match ins with
-  | ssa.SsaInstr.ConstSmall _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConstAtom _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConstNil _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.BoxI64 _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.UnboxI64 _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Add _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Sub _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Mul _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.IntDiv _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.IntRem _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.CmpEq _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.CmpLt _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.TupleGet _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.MakeCons _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConsHead _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConsTail _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.CallDirect _ callee _ _ =>
-    let callees1 ← alloc.vec.Vec.push callees callee
-    ok (callees1, make_funs)
-  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Send _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.RecvPeek _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.RecvWait _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.RecvRemove => ok (callees, make_funs)
-  | ssa.SsaInstr.RedsCheck _ => ok (callees, make_funs)
-  | ssa.SsaInstr.HeapCheck _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Line _ => ok (callees, make_funs)
-  | ssa.SsaInstr.ConstLiteral _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.MakeFun _ callee _ =>
-    let make_funs1 ← alloc.vec.Vec.push make_funs callee
-    ok (callees, make_funs1)
-  | ssa.SsaInstr.CallFun _ _ _ _ => ok (callees, make_funs)
-  | ssa.SsaInstr.Prim _ _ _ _ => ok (callees, make_funs)
+  let (st, callees1, make_funs1) ←
+    ssa.append_block_func_refs_loop blk callees make_funs 0#usize
+  let o ← ssa.term_direct_callee st
+  let callees2 ← ssa.push_if_some o callees1
+  ok (callees2, make_funs1)
 
-/-- [beamc_core::mach::collect_compact_calls]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+/-- [beamc_core::ssa::function_func_refs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[rust_loop_body]
-def mach.collect_compact_calls_loop.body
-  (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
-  (make_funs : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+def ssa.function_func_refs_loop.body
+  (f : ssa.SsaFunction) (callees : alloc.vec.Vec Std.U32)
+  (make_funs : alloc.vec.Vec Std.U32) (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
     Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
   := do
-  let i1 := Slice.len instrs
-  if i < i1
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
   then
-    let si ← Slice.index_usize instrs i
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
     let (callees1, make_funs1) ←
-      mach.record_compact_call si callees make_funs
-    let i2 ← i + 1#usize
-    ok (cont (callees1, make_funs1, i2))
+      ssa.append_block_func_refs sb callees make_funs
+    let b1 ← b + 1#usize
+    ok (cont (callees1, make_funs1, b1))
   else ok (done (callees, make_funs))
 
-/-- [beamc_core::mach::collect_compact_calls]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+/-- [beamc_core::ssa::function_func_refs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[rust_loop]
-def mach.collect_compact_calls_loop
-  (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
-  (make_funs : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+def ssa.function_func_refs_loop
+  (f : ssa.SsaFunction) (callees : alloc.vec.Vec Std.U32)
+  (make_funs : alloc.vec.Vec Std.U32) (b : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (callees1, make_funs1, i1) => mach.collect_compact_calls_loop.body
-      instrs callees1 make_funs1 i1)
-    (callees, make_funs, i)
+    (fun (callees1, make_funs1, b1) => ssa.function_func_refs_loop.body f
+      callees1 make_funs1 b1)
+    (callees, make_funs, b)
 
-/-- [beamc_core::mach::collect_compact_calls]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
+/-- [beamc_core::ssa::function_func_refs]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
-def mach.collect_compact_calls
-  (instrs : Slice ssa.SsaInstr) (callees : alloc.vec.Vec Std.U32)
+def ssa.function_func_refs
+  (f : ssa.SsaFunction) (callees : alloc.vec.Vec Std.U32)
   (make_funs : alloc.vec.Vec Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
   := do
-  mach.collect_compact_calls_loop instrs callees make_funs 0#usize
+  ssa.function_func_refs_loop f callees make_funs 0#usize
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 0:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compact_cold_summary_loop0.body
-  (f : ssa.SsaFunction) (ninstr : Std.Usize) (callees : alloc.vec.Vec Std.U32)
-  (make_funs : alloc.vec.Vec Std.U32) (b : Std.Usize) :
-  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32) × Std.Usize) (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 ×
-    ssa.CallConv × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType)
-    × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.Usize
-    × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  (f : ssa.SsaFunction) (ninstr : Std.Usize) (b : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) (ssa.FuncId × Std.U32 ×
+    Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.ValType) × Std.Usize))
   := do
   let i := alloc.vec.Vec.len f.blocks
   if b < i
   then
-    let blk ←
+    let sb ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         f.blocks b
-    let i1 := alloc.vec.Vec.len blk.instrs
+    let i1 := alloc.vec.Vec.len sb.instrs
     let i2 ← i1 + 1#usize
     let ninstr1 ← ninstr + i2
-    let s := alloc.vec.Vec.deref blk.instrs
-    let (callees1, make_funs1) ←
-      mach.collect_compact_calls s callees make_funs
-    let callees2 ←
-      match blk.term with
-      | ssa.SsaTerm.Return _ => ok callees1
-      | ssa.SsaTerm.Jump _ _ => ok callees1
-      | ssa.SsaTerm.Branch _ _ _ _ _ => ok callees1
-      | ssa.SsaTerm.TailCallDirect callee _ =>
-        alloc.vec.Vec.push callees1 callee
-      | ssa.SsaTerm.Raise _ _ => ok callees1
-      | ssa.SsaTerm.Unreachable => ok callees1
-      | ssa.SsaTerm.Switch _ _ _ _ _ => ok callees1
-      | ssa.SsaTerm.TailCallApply _ _ _ => ok callees1
-      | ssa.SsaTerm.TailCallFun _ _ => ok callees1
-      | ssa.SsaTerm.TailCallBif _ _ _ => ok callees1
     let b1 ← b + 1#usize
-    ok (cont (ninstr1, callees2, make_funs1, b1))
+    ok (cont (ninstr1, b1))
   else
     ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
-      f.ret_types, f.blocks, f.val_types, ninstr, callees, make_funs))
+      f.ret_types, f.blocks, f.val_types, ninstr))
 
 /-- [beamc_core::mach::compact_cold_summary]: loop 0:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
 def mach.compact_cold_summary_loop0
-  (f : ssa.SsaFunction) (ninstr : Std.Usize) (callees : alloc.vec.Vec Std.U32)
-  (make_funs : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (f : ssa.SsaFunction) (ninstr : Std.Usize) (b : Std.Usize) :
   Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
     (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
-    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.Usize ×
-    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.Usize)
   := do
   loop
-    (fun (ninstr1, callees1, make_funs1, b1) =>
-      mach.compact_cold_summary_loop0.body f ninstr1 callees1 make_funs1 b1)
-    (ninstr, callees, make_funs, b)
+    (fun (ninstr1, b1) => mach.compact_cold_summary_loop0.body f ninstr1 b1)
+    (ninstr, b)
 
 /-- [beamc_core::mach::compact_cold_summary]: loop body 1:
     Source: 'crates/beamc-core/src/mach.rs'
@@ -100140,9 +99842,21 @@ def mach.compact_cold_summary_loop1
     Visibility: public -/
 def mach.compact_cold_summary
   (f : ssa.SsaFunction) : Result mach.CompactColdSummary := do
-  let (fi, i, i1, i2, cc, v, v1, v2, v3, ninstr, callees, make_funs) ←
-    mach.compact_cold_summary_loop0 f 0#usize (alloc.vec.Vec.new Std.U32)
-      (alloc.vec.Vec.new Std.U32) 0#usize
+  let (fi, i, i1, i2, cc, v, v1, v2, v3, ninstr) ←
+    mach.compact_cold_summary_loop0 f 0#usize 0#usize
+  let (callees, make_funs) ←
+    ssa.function_func_refs
+      {
+        id := fi,
+        mod_atom := i,
+        fun_atom := i1,
+        arity := i2,
+        conv := cc,
+        param_types := v,
+        ret_types := v1,
+        blocks := v2,
+        val_types := v3
+      } (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new Std.U32)
   let g ←
     opt.cfg.build
       {
@@ -100178,263 +99892,52 @@ def mach.compact_cold_summary
       make_funs
     }
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 2:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body
-  (vu : Std.Usize) (on_stack : opt.util.BitSet)
-  (scc_stack : opt.util.Stack Std.U32) (members : alloc.vec.Vec Std.U32)
-  (done1 : Bool) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    (alloc.vec.Vec Std.U32) × Bool) (opt.util.BitSet × (opt.util.Stack
-    Std.U32) × (alloc.vec.Vec Std.U32)))
+/-- [beamc_core::mach::{impl beamc_core::opt::callgraph::CallGraph for beamc_core::mach::CompactColdGraph<'_0>}::edge_target]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.edge_target
+  (self : mach.CompactColdGraph) (node : Std.Usize) (edge : Std.Usize) :
+  Result Std.Usize
   := do
-  if done1
-  then ok (done (on_stack, scc_stack, members))
-  else
-    let (x, scc_stack1) ← opt.util.Stack.take core.marker.CopyU32 scc_stack
-    let i ← lift (UScalar.cast .Usize x)
-    let on_stack1 ← opt.util.BitSet.clear_bit on_stack i
-    let members1 ← alloc.vec.Vec.push members x
-    let i1 ← lift (UScalar.cast .Usize x)
-    if i1 = vu
-    then ok (cont (on_stack1, scc_stack1, members1, true))
-    else ok (cont (on_stack1, scc_stack1, members1, done1))
+  let ccs ← Slice.index_usize self node
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      ccs.callees edge
+  ok (UScalar.cast .Usize i)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 2:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.compute_compact_cold_from_summaries_loop0_loop0_loop0
-  (on_stack : opt.util.BitSet) (scc_stack : opt.util.Stack Std.U32)
-  (vu : Std.Usize) (members : alloc.vec.Vec Std.U32) (done1 : Bool) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32) × (alloc.vec.Vec
-    Std.U32))
-  := do
-  loop
-    (fun (on_stack1, scc_stack1, members1, done2) =>
-      mach.compute_compact_cold_from_summaries_loop0_loop0_loop0.body vu
-      on_stack1 scc_stack1 members1 done2)
-    (on_stack, scc_stack, members, done1)
+/-- [beamc_core::mach::{impl beamc_core::opt::callgraph::CallGraph for beamc_core::mach::CompactColdGraph<'_0>}::edge_count]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.edge_count
+  (self : mach.CompactColdGraph) (node : Std.Usize) : Result Std.Usize := do
+  let ccs ← Slice.index_usize self node
+  ok (alloc.vec.Vec.len ccs.callees)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 3:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body
-  (members : alloc.vec.Vec Std.U32) (hot_seed : opt.util.BitSet)
-  (m : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
-  := do
-  let i := alloc.vec.Vec.len members
-  if m < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        members m
-    let i2 ← lift (UScalar.cast .Usize i1)
-    let (_, hot_seed1) ← opt.util.BitSet.insert hot_seed i2
-    let m1 ← m + 1#usize
-    ok (cont (hot_seed1, m1))
-  else ok (done hot_seed)
+/-- [beamc_core::mach::{impl beamc_core::opt::callgraph::CallGraph for beamc_core::mach::CompactColdGraph<'_0>}::node_count]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.node_count
+  (self : mach.CompactColdGraph) : Result Std.Usize := do
+  ok (Slice.len self)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 3:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.compute_compact_cold_from_summaries_loop0_loop0_loop1
-  (hot_seed : opt.util.BitSet) (members : alloc.vec.Vec Std.U32)
-  (m : Std.Usize) :
-  Result opt.util.BitSet
-  := do
-  loop
-    (fun (hot_seed1, m1) =>
-      mach.compute_compact_cold_from_summaries_loop0_loop0_loop1.body members
-      hot_seed1 m1)
-    (hot_seed, m)
-
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 1:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def mach.compute_compact_cold_from_summaries_loop0_loop0.body
-  (sums : Slice mach.CompactColdSummary) (n : Std.Usize) (none1 : Std.U32)
-  (index : alloc.vec.Vec Std.U32) (low : alloc.vec.Vec Std.U32)
-  (on_stack : opt.util.BitSet) (scc_stack : opt.util.Stack Std.U32)
-  (hot_seed : opt.util.BitSet) (counter : Std.U32)
-  (work : opt.util.Stack (Std.U32 × Std.U32)) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    opt.util.BitSet × (opt.util.Stack Std.U32) × opt.util.BitSet × Std.U32
-    × (opt.util.Stack (Std.U32 × Std.U32))) ((alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32) × opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    opt.util.BitSet × Std.U32))
-  := do
-  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) work
-  if b
-  then ok (done (index, low, on_stack, scc_stack, hot_seed, counter))
-  else
-    let ((v, k), top_mut_back) ←
-      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) work
-    let vu ← lift (UScalar.cast .Usize v)
-    let ccs ← Slice.index_usize sums vu
-    let i ← lift (UScalar.cast .Usize k)
-    let i1 := alloc.vec.Vec.len ccs.callees
-    if i < i1
-    then
-      let i2 ← k + 1#u32
-      let i3 ← lift (UScalar.cast .Usize k)
-      let i4 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          ccs.callees i3
-      let w ← lift (UScalar.cast .Usize i4)
-      if w < n
-      then
-        let hot_seed1 ←
-          if w = vu
-          then
-            do
-            let (_, hot_seed2) ← opt.util.BitSet.insert hot_seed vu
-            ok hot_seed2
-          else ok hot_seed
-        let i5 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            index w
-        if i5 = none1
-        then
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) index w
-          let (_, index_mut_back1) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) low w
-          let counter1 ← counter + 1#u32
-          let i6 ← lift (UScalar.cast .U32 w)
-          let scc_stack1 ←
-            opt.util.Stack.push core.marker.CopyU32 scc_stack i6
-          let (_, on_stack1) ← opt.util.BitSet.insert on_stack w
-          let work1 := top_mut_back (v, i2)
-          let i7 ← lift (UScalar.cast .U32 w)
-          let work2 ←
-            opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) work1 (i7,
-              0#u32)
-          let low1 := index_mut_back1 counter
-          let index1 := index_mut_back counter
-          ok (cont (index1, low1, on_stack1, scc_stack1, hot_seed1, counter1,
-            work2))
-        else
-          let b1 ← opt.util.BitSet.contains on_stack w
-          if b1
-          then
-            let i6 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) low vu
-            if i5 < i6
-            then
-              let (_, index_mut_back) ←
-                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                  Std.U32) low vu
-              let low1 := index_mut_back i5
-              let work1 := top_mut_back (v, i2)
-              ok (cont (index, low1, on_stack, scc_stack, hot_seed1, counter,
-                work1))
-            else
-              let work1 := top_mut_back (v, i2)
-              ok (cont (index, low, on_stack, scc_stack, hot_seed1, counter,
-                work1))
-          else
-            let work1 := top_mut_back (v, i2)
-            ok (cont (index, low, on_stack, scc_stack, hot_seed1, counter,
-              work1))
-      else
-        let work1 := top_mut_back (v, i2)
-        ok (cont (index, low, on_stack, scc_stack, hot_seed, counter, work1))
-    else
-      let work1 := top_mut_back (v, k)
-      let (_, work2) ←
-        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) work1
-      let b1 ←
-        opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) work2
-      let (low1, work3) ←
-        if b1
-        then ok (low, work2)
-        else
-          do
-          let ((i2, i3), top_mut_back1) ←
-            opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) work2
-          let parent ← lift (UScalar.cast .Usize i2)
-          let i4 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              low vu
-          let i5 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              low parent
-          if i4 < i5
-          then
-            let (_, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) low parent
-            let low2 := index_mut_back i4
-            let work4 := top_mut_back1 (i2, i3)
-            ok (low2, work4)
-          else let work4 := top_mut_back1 (i2, i3)
-               ok (low, work4)
-      let i2 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          low1 vu
-      let i3 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          index vu
-      if i2 = i3
-      then
-        let (on_stack1, scc_stack1, members) ←
-          mach.compute_compact_cold_from_summaries_loop0_loop0_loop0 on_stack
-            scc_stack vu (alloc.vec.Vec.new Std.U32) false
-        let i4 := alloc.vec.Vec.len members
-        if i4 > 1#usize
-        then
-          let hot_seed1 ←
-            mach.compute_compact_cold_from_summaries_loop0_loop0_loop1 hot_seed
-              members 0#usize
-          ok (cont (index, low1, on_stack1, scc_stack1, hot_seed1, counter,
-            work3))
-        else
-          ok (cont (index, low1, on_stack1, scc_stack1, hot_seed, counter,
-            work3))
-      else
-        ok (cont (index, low1, on_stack, scc_stack, hot_seed, counter, work3))
-
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 1:
-    Source: 'crates/beamc-core/src/mach.rs'
-    Visibility: public -/
-@[rust_loop]
-def mach.compute_compact_cold_from_summaries_loop0_loop0
-  (sums : Slice mach.CompactColdSummary) (n : Std.Usize) (none1 : Std.U32)
-  (index : alloc.vec.Vec Std.U32) (low : alloc.vec.Vec Std.U32)
-  (on_stack : opt.util.BitSet) (scc_stack : opt.util.Stack Std.U32)
-  (hot_seed : opt.util.BitSet) (counter : Std.U32)
-  (work : opt.util.Stack (Std.U32 × Std.U32)) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × opt.util.BitSet
-    × (opt.util.Stack Std.U32) × opt.util.BitSet × Std.U32)
-  := do
-  loop
-    (fun (index1, low1, on_stack1, scc_stack1, hot_seed1, counter1, work1) =>
-      mach.compute_compact_cold_from_summaries_loop0_loop0.body sums n none1
-      index1 low1 on_stack1 scc_stack1 hot_seed1 counter1 work1)
-    (index, low, on_stack, scc_stack, hot_seed, counter, work)
+/-- Trait implementation: [beamc_core::mach::{impl beamc_core::opt::callgraph::CallGraph for beamc_core::mach::CompactColdGraph<'_0>}]
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[reducible]
+def mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph :
+  opt.callgraph.CallGraph mach.CompactColdGraph := {
+  node_count :=
+    mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.node_count
+  edge_count :=
+    mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.edge_count
+  edge_target :=
+    mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph.edge_target
+}
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 0:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
 def mach.compute_compact_cold_from_summaries_loop0.body
-  (sums : Slice mach.CompactColdSummary) (n : Std.Usize) (none1 : Std.U32)
-  (index : alloc.vec.Vec Std.U32) (low : alloc.vec.Vec Std.U32)
-  (on_stack : opt.util.BitSet) (scc_stack : opt.util.Stack Std.U32)
-  (hot_seed : opt.util.BitSet) (counter : Std.U32) (root : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    opt.util.BitSet × (opt.util.Stack Std.U32) × opt.util.BitSet × Std.U32
-    × Std.Usize) opt.util.BitSet)
+  (sums : Slice mach.CompactColdSummary) (n : Std.Usize)
+  (hot_seed : opt.util.BitSet) (root : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
   := do
   if root < n
   then
@@ -100446,36 +99949,8 @@ def mach.compute_compact_cold_from_summaries_loop0.body
         let (_, hot_seed2) ← opt.util.BitSet.insert hot_seed root
         ok hot_seed2
       else ok hot_seed
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) index
-        root
-    if i = none1
-    then
-      let work ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
-      let i1 ← lift (UScalar.cast .U32 root)
-      let work1 ←
-        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) work (i1, 0#u32)
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          index root
-      let (_, index_mut_back1) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          low root
-      let counter1 ← counter + 1#u32
-      let i2 ← lift (UScalar.cast .U32 root)
-      let scc_stack1 ← opt.util.Stack.push core.marker.CopyU32 scc_stack i2
-      let (_, on_stack1) ← opt.util.BitSet.insert on_stack root
-      let low1 := index_mut_back1 counter
-      let index1 := index_mut_back counter
-      let (index2, low2, on_stack2, scc_stack2, hot_seed2, counter2) ←
-        mach.compute_compact_cold_from_summaries_loop0_loop0 sums n none1
-          index1 low1 on_stack1 scc_stack1 hot_seed1 counter1 work1
-      let root1 ← root + 1#usize
-      ok (cont (index2, low2, on_stack2, scc_stack2, hot_seed2, counter2,
-        root1))
-    else
-      let root1 ← root + 1#usize
-      ok (cont (index, low, on_stack, scc_stack, hot_seed1, counter, root1))
+    let root1 ← root + 1#usize
+    ok (cont (hot_seed1, root1))
   else ok (done hot_seed)
 
 /-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 0:
@@ -100483,19 +99958,17 @@ def mach.compute_compact_cold_from_summaries_loop0.body
     Visibility: public -/
 @[rust_loop]
 def mach.compute_compact_cold_from_summaries_loop0
-  (sums : Slice mach.CompactColdSummary) (n : Std.Usize) (none1 : Std.U32)
-  (index : alloc.vec.Vec Std.U32) (low : alloc.vec.Vec Std.U32)
-  (on_stack : opt.util.BitSet) (scc_stack : opt.util.Stack Std.U32)
-  (hot_seed : opt.util.BitSet) (counter : Std.U32) (root : Std.Usize) :
+  (sums : Slice mach.CompactColdSummary) (n : Std.Usize)
+  (hot_seed : opt.util.BitSet) (root : Std.Usize) :
   Result opt.util.BitSet
   := do
   loop
-    (fun (index1, low1, on_stack1, scc_stack1, hot_seed1, counter1, root1) =>
-      mach.compute_compact_cold_from_summaries_loop0.body sums n none1 index1
-      low1 on_stack1 scc_stack1 hot_seed1 counter1 root1)
-    (index, low, on_stack, scc_stack, hot_seed, counter, root)
+    (fun (hot_seed1, root1) =>
+      mach.compute_compact_cold_from_summaries_loop0.body sums n hot_seed1
+      root1)
+    (hot_seed, root)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 5:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 2:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100534,7 +100007,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0.body
     ok (cont (hop11, hot1, calls_seed1, k1))
   else ok (done (hop1, hot, calls_seed))
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 5:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 2:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100550,7 +100023,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop0
       is_seed cs hop11 hot1 calls_seed1 k1)
     (hop1, hot, calls_seed, k)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 6:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 3:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100575,7 +100048,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1.body
     ok (cont (hot1, m1))
   else ok (done hot)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 6:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 3:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100589,7 +100062,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop1
       mach.compute_compact_cold_from_summaries_loop1_loop1.body n mfs hot1 m1)
     (hot, m)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 7:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 4:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100614,7 +100087,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2.body
     ok (cont (hot1, m1))
   else ok (done hot)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 7:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 4:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100628,7 +100101,7 @@ def mach.compute_compact_cold_from_summaries_loop1_loop2
       mach.compute_compact_cold_from_summaries_loop1_loop2.body n mfs hot1 m1)
     (hot, m)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 4:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 1:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100673,7 +100146,7 @@ def mach.compute_compact_cold_from_summaries_loop1.body
            ok (cont (hop11, hot2, u1))
   else ok (done (hop1, hot))
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 4:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 1:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100689,7 +100162,7 @@ def mach.compute_compact_cold_from_summaries_loop1
       hot1 u1)
     (hop1, hot, u)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 9:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 6:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100714,7 +100187,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop0.body
     ok (cont (hot1, k1))
   else ok (done hot)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 9:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 6:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100728,7 +100201,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop0
       mach.compute_compact_cold_from_summaries_loop2_loop0.body n cs hot1 k1)
     (hot, k)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 10:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 7:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100753,7 +100226,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop1.body
     ok (cont (hot1, m1))
   else ok (done hot)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 10:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 7:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100767,7 +100240,7 @@ def mach.compute_compact_cold_from_summaries_loop2_loop1
       mach.compute_compact_cold_from_summaries_loop2_loop1.body n mfs hot1 m1)
     (hot, m)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 8:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 5:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100795,7 +100268,7 @@ def mach.compute_compact_cold_from_summaries_loop2.body
          ok (cont (hot, h11))
   else ok (done hot)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 8:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 5:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100809,7 +100282,7 @@ def mach.compute_compact_cold_from_summaries_loop2
       sums n hop1 hot1 h11)
     (hot, h1)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 11:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop body 8:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
@@ -100833,7 +100306,7 @@ def mach.compute_compact_cold_from_summaries_loop3.body
       ok (cont (cold1, i1))
   else ok (done cold)
 
-/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 11:
+/-- [beamc_core::mach::compute_compact_cold_from_summaries]: loop 8:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
@@ -100853,20 +100326,14 @@ def mach.compute_compact_cold_from_summaries_loop3
 def mach.compute_compact_cold_from_summaries
   (sums : Slice mach.CompactColdSummary) : Result (alloc.vec.Vec Bool) := do
   let n := Slice.len sums
-  let index ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      core.num.U32.MAX
-  let low ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      0#u32
-  let on_stack ← opt.util.BitSet.new n
-  let scc_stack ← opt.util.Stack.new core.marker.CopyU32
   let hot_seed ←
-    mach.compute_compact_cold_from_summaries_loop0 sums n core.num.U32.MAX
-      index low on_stack scc_stack on_stack 0#u32 0#usize
+    opt.callgraph.recursive_nodes
+      mach.CompactColdGraph.Insts.Beamc_coreOptCallgraphCallGraph sums
+  let hot_seed1 ←
+    mach.compute_compact_cold_from_summaries_loop0 sums n hot_seed 0#usize
   let hop1 ← opt.util.BitSet.new n
   let (hop11, hot) ←
-    mach.compute_compact_cold_from_summaries_loop1 sums n hot_seed hop1 hop1
+    mach.compute_compact_cold_from_summaries_loop1 sums n hot_seed1 hop1 hop1
       0#usize
   let hot1 ←
     mach.compute_compact_cold_from_summaries_loop2 sums n hop11 hot 0#usize

@@ -3821,7 +3821,7 @@ theorem push_ex (v : alloc.vec.Vec ssa.ValId) (x : ssa.ValId) (h : v.val.length 
 
 theorem push_all_ex (s : Slice ssa.ValId) (out : alloc.vec.Vec ssa.ValId)
     (fits : out.val.length + s.val.length ≤ Usize.max) :
-    ∃ r, opt.ir.push_all s out = ok r ∧ r.val = out.val ++ s.val := by
+    ∃ r, opt.ir.push_all out s = ok r ∧ r.val = out.val ++ s.val := by
   obtain ⟨r, run, val⟩ := BeamcProofs.Opt.FullPassSound.Dce.push_all_suffix s out 0#usize (by simpa using fits)
   exact ⟨r, by unfold opt.ir.push_all; exact run, by simpa using val⟩
 
