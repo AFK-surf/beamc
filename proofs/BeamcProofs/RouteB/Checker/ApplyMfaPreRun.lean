@@ -195,7 +195,7 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
           exact BeamcProofs.RouteB.E2.from_residual_not_ok hr'
         have hia3 : ia.val = 3 := by
           have := BeamcProofs.RouteB.E2.uadd_val' hia
-          omega
+          simpa [show (2#usize : Usize).val = 2 from rfl, show (1#usize : Usize).val = 1 from rfl] using this
         have ha3' := BeamcProofs.RouteB.E2.vidx_some ha3
         rw [hia3] at ha3'
         obtain ⟨a1, a2, w1, w2, xs, ara, arb, ha1, ha2, hw1, hw2, hx, hav⟩ :=
@@ -206,14 +206,15 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         obtain ⟨⟨ws, ar2⟩, hcc, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         obtain ⟨⟨roots, ar3⟩, hcr, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         obtain ⟨imm1, himm1, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
-        obtain ⟨eq, hpA, harA⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        have hres_e := Result.ok_injective hcall
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+          opt_verify.seg.StepKind.Barrier.injEq, true_and] at hres_e
+        obtain ⟨⟨⟨rfl, rfl, rfl⟩, rfl⟩, hpA, harA⟩ := hres_e
         have r32e : r32 = UScalar.cast .U32 r8 := by simpa [lift] using hr32.symm
         subst r32e
         have hretse : rets = Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r8]) := by
           simpa [lift] using hrets.symm
         subst hretse
-        have heq := opt_verify.seg.StepKind.Barrier.inj (core.result.Result.Ok.inj eq |> mach_verify.segprod.Op.Step.inj).1
-        obtain ⟨rfl, rfl, rfl⟩ := heq
         obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [hpA])
         have himmv : imm1.val = [1#u64] := by
           unfold mach_verify.segprod.one at himm1
