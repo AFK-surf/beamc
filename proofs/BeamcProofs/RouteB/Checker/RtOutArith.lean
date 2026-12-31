@@ -138,15 +138,7 @@ theorem noFail_arith {P : WProg World} {g q0 : Nat} {s : MachEv.State World} {sy
     (hat : (P.W g).mf.ops.val[q0]? = some (.CallRt sym n0))
     (hv : FullRepr (heapView P.arch P.prog s) (s.m.regs P.arch.retReg) v) : ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, ho, hreg⟩
-  swap
-  · have hq : q.val = q0 := by omega
-    rw [hq, hat] at hopR
-    cases hopR
-    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩
-    · cases h
-    · cases h; rcases hs with h' | h' <;> cases h'
-    · cases h; rcases hs with h' | h' <;> cases h'
+  rintro ⟨-, q, l, im, K, hpc, ho, hreg⟩
   obtain ⟨im', k, hcmp, ⟨i1, h1, h2⟩, exc⟩ := K.cmp
   have hq : q.val = q0 := by omega
   have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt sym n0) := by rwa [hq]

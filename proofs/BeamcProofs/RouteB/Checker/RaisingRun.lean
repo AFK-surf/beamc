@@ -305,7 +305,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
     intro j
     simp [MachEv.Prog.opAt, T.code]
-  rintro (⟨l, hop, np, hcond⟩ | ⟨l, p, sf, hop, hp, hcall⟩)
+  rintro (⟨l, hop, np, nhj, hcond⟩ | ⟨l, p, sf, hop, hp, hcall⟩)
   · obtain ⟨-, hs, c, d, -, I, hc, pos, -⟩ := hpc
     have hop1 : (P.W g).mf.ops.val[(τ.st k).m.pc]? = some (.Jcc .Eq l) := by
       rw [← at_, ← hf]
@@ -344,7 +344,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
           rw [hP.cret g] at hreg
           refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, imm, ?_⟩⟩))
           rw [hfi]
-          exact ⟨.inl K, hpi, hopi, hreg⟩
+          exact ⟨K, hpi, hopi, hreg⟩
         · have hlt := (List.getElem?_eq_some_iff.mp ca.atOp).1
           obtain ⟨c0, y0, n0, l0, hcall, hy, w⟩ := arith_check_window hac hlt
           have hl : l0 = l := by
@@ -355,27 +355,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
           subst hl
           rw [hp] at w
           exact nr (.inl (inProp_arith h0 hz hin run T hf (hP.cret g) hcall hy w hb hcond))
-        · have oj : P.prog.opAt g (q.val + 1 + 1) = some (.Jcc .Eq l) := by
-            rw [at_, show q.val + 1 + 1 = (τ.st k).m.pc by omega]
-            exact hop1
-          have oc : P.prog.opAt g (q.val + 1) = some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by rw [at_]; exact o1
-          obtain ⟨i, rfl, hfi, hpi⟩ := pred_at (p := q.val + 1) h0 hz hin run hf (by omega)
-            (by simp [MachEv.AbiTable.calleeAt, oj]) (fun _ h => by cases oj.symm.trans h) (by
-              rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> cases oc.symm.trans h)
-          have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by
-            rw [hfi, hpi]
-            exact oc
-          obtain ⟨-, e1⟩ := BeamcProofs.RouteB.E2.step_cmpRI hopi (τ.step i hin)
-          rw [e1, MState.condition_of_flags _ .Eq nofun
-            (a := (τ.st i).m.regs (P.W g).p0.ri.cret.val) (b := (0#i32).bv.signExtend 64) rfl] at hcond
-          have hreg : (τ.st i).m.regs (P.W g).p0.ri.cret.val = (0#i32).bv.signExtend 64 := by
-            simpa [cmpCond] using hcond
-          rw [hP.cret g] at hreg
-          have hj2 : (P.W g).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) := by
-            rw [show q.val + 2 = (τ.st (i + 1)).m.pc by omega]; exact hop1
-          refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, 0#i32, ?_⟩⟩))
-          rw [hfi]
-          exact ⟨.inr ⟨op, hrc, hop_r, hrhc, o1, hj2, rfl⟩, hpi, hopi, hreg⟩
+        · exact absurd ⟨q, hpos, by rw [hf]; exact hrhc⟩ nhj
     · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3
@@ -405,31 +385,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
 theorem retSafe_of (hP : ProducerOf P)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {R : WRun P mabi} (h0 : (R.T.st 0).frames = []) : RetSafe P R := by
-  rintro i hin hop h v hv ⟨run, q, l, imm, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, hopc, hreg⟩
-  swap
-  · have code : P.prog.funcs[(R.T.st (i + 1)).func]? = some (P.W (R.T.st (i + 1)).func).mf.ops.val := by
-      cases hfs : P.prog.funcs[(R.T.st (i + 1)).func]? with
-      | none => simp [MachEv.Prog.opAt, hfs] at hopc
-      | some ops => rw [hP.ops _ _ hfs]
-    have at_ : ∀ j, P.prog.opAt (R.T.st (i + 1)).func j = (P.W (R.T.st (i + 1)).func).mf.ops.val[j]? := by
-      intro j
-      simp [MachEv.Prog.opAt, code]
-    rcases pred_step (R.T.step i hin) (framesOk_run (τ := trajOf R) h0 i (hin.le (Nat.le_succ i))) run
-        (by simp [MachEv.AbiTable.calleeAt, hopc]) (by omega) (fun _ h => by cases hopc.symm.trans h) with
-      ⟨a, b⟩ | ⟨pc, a, b⟩
-    · have h1 : opOf P (R.T.st i) = some opR := by
-        show P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some opR
-        rw [a, show (R.T.st i).m.pc = q.val by omega, at_]
-        exact hopR
-      rcases hop with h2 | ⟨r, h2⟩ <;>
-        rcases hrc with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases h1.symm.trans h2
-    · obtain rfl : pc = q.val := by omega
-      rcases hrc with ⟨f, n, hp, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
-      · have h1 := b.1
-        have h2 : P.prog.opAt (R.T.st (i + 1)).func q.val = some (.CallFunc f n) := by rw [at_]; exact hopR
-        simp [MachEv.AbiTable.calleeAt, h2, thunk f hp] at h1
-      · rcases b.2 with ⟨_, _, h1⟩ | ⟨_, _, h1⟩ <;> rw [at_, hopR] at h1 <;> cases h1
-      · rcases b.2 with ⟨_, _, h1⟩ | ⟨_, _, h1⟩ <;> rw [at_, hopR] at h1 <;> cases h1
+  rintro i hin hop h v hv ⟨run, q, l, imm, K, hpc, hopc, hreg⟩
   obtain ⟨imm', k, o1, conv, exc⟩ := K.cmp
   have hopc : P.prog.opAt (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc =
     some (.CmpRI (P.W (R.T.st (i + 1)).func).p0.ri.cret imm) := hopc

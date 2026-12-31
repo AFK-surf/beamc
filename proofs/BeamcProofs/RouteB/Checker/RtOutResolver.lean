@@ -285,12 +285,7 @@ theorem noFail_ind {g q0 : Nat} (T : TableOf P g) {s : MachEv.State World} (hf :
     {r : U8} {n : U32} (o3 : (P.W g).mf.ops.val[q0]? = some (.CallInd r n)) {h : HeapView} {v : FullVal}
     (hv : FullRepr h (s.m.regs P.arch.retReg) v) : ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, hopc, hreg⟩
-  swap
-  · have hq : q.val = q0 := by omega
-    rw [hq, o3] at hopR
-    cases hopR
-    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  rintro ⟨-, q, l, im, K, hpc, hopc, hreg⟩
   obtain ⟨im', k, o1, conv, exc⟩ := K.cmp
   have hopc : P.prog.opAt s.func s.m.pc = some (.CmpRI (P.W s.func).p0.ri.cret im) := hopc
   have at_ : ∀ j, P.prog.opAt s.func j = (P.W s.func).mf.ops.val[j]? := by

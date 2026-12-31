@@ -49,14 +49,7 @@ variable {World : Type} {P : WProg World} {st : Nat → MachEv.State World}
 /-- **The state is at the `CmpRI` of a call's check that fails**: the return register holds what the call signals an
 exception by. -/
 def AtFail (P : WProg World) (s : MachEv.State World) : Prop :=
-  s.outcome = .running ∧ ∃ (q : Usize) (l : U32) (imm : I32),
-    (CheckAt (P.W s.func).p0 (P.W s.func).mf q l ∨
-      (∃ op, BeamcProofs.CertCheck.SegprodTrace.ResCall op ∧
-        (P.W s.func).mf.ops.val[q.val]? = some op ∧
-        BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∧
-        (P.W s.func).mf.ops.val[q.val + 1]? = some (.CmpRI (P.W s.func).p0.ri.cret 0#i32) ∧
-        (P.W s.func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
-        imm = 0#i32)) ∧
+  s.outcome = .running ∧ ∃ (q : Usize) (l : U32) (imm : I32), CheckAt (P.W s.func).p0 (P.W s.func).mf q l ∧
     s.m.pc = q.val + 1 ∧ opOf P s = some (.CmpRI (P.W s.func).p0.ri.cret imm) ∧
     s.m.regs P.arch.retReg = imm.bv.signExtend 64
 

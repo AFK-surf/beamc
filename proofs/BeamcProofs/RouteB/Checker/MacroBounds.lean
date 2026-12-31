@@ -95,10 +95,16 @@ def StubBack (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Pro
   ∃ i sb, i < j ∧ AtStub P (st i) sb ∧ AtBack P (st j) sb ∧
     ∀ m, i < m → m < j → ¬ AtBack P (st m) sb
 
-/-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call), taken, or the `Jmp` after
-`CallRt Raise`. -/
+/-- A `Jcc Eq` that is the failure branch of a `try/catch` `ApplyMfa` handler call (`resolver_handler_call_at`):
+it jumps to a local handler (`!prop_block`), not to a propagation block. -/
+def IsHandlerJcc (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (q : Usize), s.m.pc = q.val + 2 ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
+/-- **An unwinding jump**: the folded check's `Jcc Eq` (no producer call, not a `try/catch` handler branch), taken,
+or the `Jmp` after `CallRt Raise`. -/
 def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
-  (∃ l, opOf P s = some (.Jcc .Eq l) ∧ ¬ Produced P s ∧ s.m.condition .Eq = some true) ∨
+  (∃ l, opOf P s = some (.Jcc .Eq l) ∧ ¬ Produced P s ∧ ¬ IsHandlerJcc P s ∧ s.m.condition .Eq = some true) ∨
   ∃ l p safepoint, opOf P s = some (.Jmp l) ∧ s.m.pc = p + 1 ∧
     P.prog.opAt s.func p = some (.CallRt .Raise safepoint)
 

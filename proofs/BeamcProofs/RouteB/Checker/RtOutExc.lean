@@ -1638,17 +1638,12 @@ private theorem noFail_hasMapFields {P : WProg World} {g : Nat} {q0 : Usize} {s 
     (desc : mach_verify.segprod.prim_desc_before (P.W g).mf q0 r1 = ok (some (8#u32, key))) :
     ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, -, -⟩
-  · obtain ⟨im', k, -, -, exc⟩ := K.cmp
-    have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-    subst hq
-    exact hasMapFields_noExc o3 h1 desc
-      (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
-  · have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-    subst hq
-    rw [o3] at hopR
-    cases hopR
-    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  rintro ⟨-, q, l, im, K, hpc, -, -⟩
+  obtain ⟨im', k, -, -, exc⟩ := K.cmp
+  have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
+  subst hq
+  exact hasMapFields_noExc o3 h1 desc
+    (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
 
 /-- A branch-only `MapGetElements` call (`PRIM_BRANCH_ONLY` bit set) signals no exception. -/
 private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1731,17 +1726,12 @@ private theorem noFail_mapGet_branchOnly {P : WProg World} {g : Nat} {q0 : Usize
     (hbo : (raw.val / 2 ^ 32) % 2 = 1) :
     ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, -, -⟩
-  · obtain ⟨im', k, -, -, exc⟩ := K.cmp
-    have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-    subst hq
-    exact mapGet_branchOnly_noExc o3 h1 h2 desc hcnt hbo
-      (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
-  · have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-    subst hq
-    rw [o3] at hopR
-    cases hopR
-    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  rintro ⟨-, q, l, im, K, hpc, -, -⟩
+  obtain ⟨im', k, -, -, exc⟩ := K.cmp
+  have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
+  subst hq
+  exact mapGet_branchOnly_noExc o3 h1 h2 desc hcnt hbo
+    (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
 
 /-- `xArgsRepr` is functional in its decoded argument list. -/
 theorem xArgsRepr_eq {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.Prog}

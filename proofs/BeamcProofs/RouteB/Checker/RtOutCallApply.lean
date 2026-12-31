@@ -449,9 +449,13 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have eqc := cl.eq
     rw [hr] at eqc
     obtain ⟨-, -, hrA⟩ := barrier_of_resOp ho eqc
-    have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
-      resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
-    obtain ⟨l, n1, o1, o2, o3⟩ := MacroWindow.resolver_ops hres
+    obtain ⟨l, n1, o1, o2, o3⟩ : ∃ l n1,
+        (P.W g).mf.ops.val[cl.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret 0#i32) ∧
+        (P.W g).mf.ops.val[cl.pos.val + 2]? = some (.Jcc .Eq l) ∧
+        (P.W g).mf.ops.val[cl.pos.val + 3]? = some (.CallInd (P.W g).p0.ri.cret n1) := by
+      rcases hrA with h | h
+      · exact MacroWindow.resolver_ops (resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) h)
+      · exact MacroWindow.resolver_handler_ops (resolver_handler_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) h)
     have up1 : dep g (cl.pos.val + 1) = true := by
       have u3 := cs.run.depth.callInd _ _ _ _ ((opP _).trans o3)
       have u2 := (cs.run.depth.next _ _ _ ((opP _).trans o2) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u3
