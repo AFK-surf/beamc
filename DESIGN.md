@@ -256,11 +256,15 @@ and Gleam and says what they are held to. The code of an Island is taken to be h
   untrusted `type_infer::fine`, and checked block by block: a block starts from what is claimed of it, and
   every edge into it has to bring that. A program without Islands needs only the optimizer's facts.
 - **Built-in functions.** Each entry of the table in `bif.rs` says who may call it: `any` for all
-  scopes, `root` for the Mainland. One that `any` may call works in bounded steps and has the scope's
-  account charged before it allocates.
+  scopes, `root` for the Mainland. One that `any` may call has the scope's account charged before
+  it allocates. It may go through its arguments in one go, however large they are, but what it goes
+  through is counted at its unfolded size, and more than fits in the scope's memory ends the scope
+  (`scope/meter.rs`). A search with a regular expression, which can take far longer than its text is
+  long, gives up its turn and goes on.
 - **Running and ending.** The processes of a scope take turns inside one process of the Mainland, its
   runner. The scope never runs on two cores at once and gets the share of one process. To end it, the
-  runner is stopped at the next yield point and frees all that the account holds.
+  runner is stopped at the next yield point and frees all that the account holds. That can take
+  as long as what the scope holds is large: a builtin that has begun is not cut short.
 - **Between scopes.** A message to another scope is copied and stays in the sender's account until it is
   received. A pid from another scope can be sent to and monitored, nothing else.
 
