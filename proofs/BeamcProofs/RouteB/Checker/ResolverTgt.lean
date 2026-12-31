@@ -293,7 +293,7 @@ theorem noStep_cmp (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   simp only [bind_ok] at h
   have hgoto : (do
       let i1 ← c.pos + 1#usize
-      ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i1), c.pB, c.ar,
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i1), c.pB, c.arB,
         c.sp, c.onPath, c.first, c.prev, c.sub)) =
     ok (c.r, c.pA, c.arA, c.sp', c.onPath', c.first', c.prev', c.sub') := by
     rcases hresB with hrC | hrH
@@ -345,15 +345,27 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
     exfalso
     -- `arith_check` requires `is_arith_call` on `ops[pos+1]`, contradicting `o1 : CmpRI cret 0#i32`.
     have hgt : c.pos > 0#usize := by scalar_tac
-    have hsub : c.pos - 1#usize = ok (pos + 1#usize) := by
-      have h1 : pos.val + 1 < mf.ops.val.length := (List.getElem?_eq_some_iff.mp o1).1
-      scalar_tac
-    have hget1 : mf.ops.val[(pos + 1#usize).val]? = some (.CmpRI p0.ri.cret 0#i32) := by
-      have h1 : pos.val + 1 < mf.ops.val.length := (List.getElem?_eq_some_iff.mp o1).1
-      have : (pos + 1#usize).val = pos.val + 1 := by scalar_tac
-      rw [this]; exact o1
-    have hidx : Slice.index_usize (alloc.vec.Vec.deref mf.ops) (pos + 1#usize) =
-        ok (.CmpRI p0.ri.cret 0#i32) := index_of hget1
+    have hsub : ∃ i1 : Usize, c.pos - 1#usize = ok i1 ∧ i1.val = pos.val + 1 := by
+      have hge : 1 ≤ c.pos.val := by omega
+      exact ⟨Usize.ofNat (c.pos.val - 1),
+        by
+          have := UScalar.sub_equiv c.pos 1#usize
+          simp only [UScalar.val_ofNat, UScalar.val_one] at *
+          have hlt : c.pos.val - 1 < Usize.max + 1 := by
+            have := c.pos.hbounds; omega
+          have heq : (Usize.ofNat (c.pos.val - 1)).val = c.pos.val - 1 := by
+            exact UScalar.val_ofNat_of_lt (by omega)
+          exact sub_of (by omega),
+        by
+          have := c.pos.hbounds
+          have heq : (Usize.ofNat (c.pos.val - 1)).val = c.pos.val - 1 :=
+            UScalar.val_ofNat_of_lt (by omega)
+          omega⟩
+    obtain ⟨i1, hsub, hi1v⟩ := hsub
+    have hget1 : mf.ops.val[i1.val]? = some (beamc_core.mach.MachOp.CmpRI p0.ri.cret 0#i32) := by
+      rw [hi1v]; exact o1
+    have hidx : Slice.index_usize (alloc.vec.Vec.deref mf.ops) i1 =
+        ok (beamc_core.mach.MachOp.CmpRI p0.ri.cret 0#i32) := index_of hget1
     have hloop : mach_verify.segprod.arith_check_loop (alloc.vec.Vec.deref mf.ops) c.pos = ok c.pos := by
       rw [mach_verify.segprod.arith_check_loop, Aeneas.Std.loop.unfold]
       unfold mach_verify.segprod.arith_check_loop.body
@@ -409,7 +421,7 @@ theorem noStep_jcc (hresC : mach_verify.segprod.resolver_call_at p0 mf pos = ok 
   · refine ⟨past_check_noStep hr, by rw [hpA], fun g h => ?_⟩
     rcases past_check_cases hr with ⟨-, g', h', hg⟩ | ⟨-, h'⟩ <;> rw [h] at h' <;> cases h'
     omega
-  · refine ⟨fun _ _ h => by rw [hr] at h; cases h, by rw [hpA], fun g h => ?_⟩
+  · refine ⟨(fun _ _ h => by rw [hr] at h; cases h), by rw [hpA], fun g h => ?_⟩
     rw [hr] at h; cases h
     have := congrArg UScalar.val (Result.ok_injective hi1)
     scalar_tac
