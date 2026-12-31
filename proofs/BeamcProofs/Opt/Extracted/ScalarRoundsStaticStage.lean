@@ -86,7 +86,7 @@ theorem scalar_spec_unchanged {run out : opt.OptRun} {fi : Usize}
   obtain ⟨facts, checked⟩ := checked
   unfold opt.scalar_spec at ran
   rw [checked, bind_ok] at ran
-  obtain ⟨⟨_, _⟩, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   have empty : alloc.vec.Vec.is_empty (alloc.vec.Vec.new Usize) = ok true := rfl

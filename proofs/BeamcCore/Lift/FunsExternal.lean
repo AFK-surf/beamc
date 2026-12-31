@@ -35,15 +35,6 @@ def core.num.U32.saturating_mul (x y : U32) : Result U32 :=
 def core.option.Option.as_ref {T : Type u} (x : Option T) : Result (Option T) :=
   ok x
 
-def core.option.Option.Insts.CoreOpsTry_traitTry.branch {T : Type u} :
-    Option T → Result (core.ops.control_flow.ControlFlow (Option Never) T)
-  | some value => ok (.Continue value)
-  | none => ok (.Break none)
-
-def core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-    (T : Type u) : Option Never → Result (Option T)
-  | none => ok none
-  | some impossible => nomatch impossible
 
 def Str.Insts.CoreCmpPartialEqStr.eq (x y : Str) : Result Bool :=
   ok (x.val == y.val)

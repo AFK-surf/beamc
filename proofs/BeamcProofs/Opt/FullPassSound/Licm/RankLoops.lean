@@ -49,74 +49,83 @@ theorem reverse_order_read {post order : Words} (reverse : order.val = post.val.
   have same : old = new := oldVal.trans ((Option.some.inj actual).trans newVal.symm)
   simp only [alloc.vec.Vec.index_slice_index, oldRead, newRead, same]
 
-theorem block_child_count_shared {post reversed : Words} (reverse : reversed.val = post.val.reverse)
-    (parents counts : Words) (rank : Usize) :
-    opt.cfg.build_graph_loop5 reversed rank parents counts =
-      opt.cfg.dom_intervals_loop6 post post.len rank parents counts := by
-  unfold opt.cfg.build_graph_loop5 opt.cfg.dom_intervals_loop6
-  congr 1
-  funext ⟨index, counts⟩
-  simp only [opt.cfg.build_graph_loop5.body, opt.cfg.dom_intervals_loop6.body]
-  have sameLen : reversed.len = post.len := by
-    apply UScalar.eq_of_val_eq
-    change reversed.val.length = post.val.length
-    rw [reverse, List.length_reverse]
-  by_cases valid : index < reversed.len
-  · have inPost : index < post.len := sameLen ▸ valid
-    simp only [ite_eq_left valid, ite_eq_left inPost]
-    obtain ⟨last, atIndex, ends, offset, agrees⟩ := reverse_order_read reverse valid
-    rw [ends, bind_ok, offset, bind_ok, agrees]
-  · have outside : ¬ index < post.len := sameLen ▸ valid
-    simp only [ite_eq_right valid, ite_eq_right outside]
-
-theorem block_rank_loop_shared {post reversed : Words} (reverse : reversed.val = post.val.reverse)
-    (indices : Words) (rank : Usize) :
-    opt.cfg.build_graph_loop3 reversed indices rank =
-      opt.cfg.dom_intervals_loop1 post post.len indices rank := by
-  unfold opt.cfg.build_graph_loop3 opt.cfg.dom_intervals_loop1
-  congr 1
-  funext ⟨indices, index⟩
-  simp only [opt.cfg.build_graph_loop3.body, opt.cfg.dom_intervals_loop1.body]
-  have sameLen : reversed.len = post.len := by
-    apply UScalar.eq_of_val_eq
-    change reversed.val.length = post.val.length
-    rw [reverse, List.length_reverse]
-  by_cases valid : index < reversed.len
-  · have inPost : index < post.len := sameLen ▸ valid
-    simp only [ite_eq_left valid, ite_eq_left inPost]
-    obtain ⟨last, atIndex, ends, offset, agrees⟩ := reverse_order_read reverse valid
-    rw [ends, bind_ok, offset, bind_ok, agrees]
-  · have outside : ¬ index < post.len := sameLen ▸ valid
-    simp only [ite_eq_right valid, ite_eq_right outside]
-
-/-- Both solvers scan the same predecessor row, using different
-representations of its cursor. This form places one row at offset zero. -/
-theorem block_predecessor_row_shared
-    {preds : alloc.vec.Vec Words} {row starts indices parents : Words}
-    {block : Usize} {count : U32}
-    (atRow : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Words) preds block = ok row)
-    (readCount : alloc.vec.Vec.index WordIndex starts 1#usize = ok count)
-    (size : count.val = row.val.length) (choice : U32) (cursor : Usize) :
-    opt.cfg.build_graph_loop4_loop0_loop0 preds indices parents block choice cursor =
-      opt.cfg.dom_intervals_loop5_loop0_loop0 indices starts row parents 0#usize choice cursor := by
-  unfold opt.cfg.build_graph_loop4_loop0_loop0 opt.cfg.dom_intervals_loop5_loop0_loop0
-  congr 1
-  funext ⟨candidate, index⟩
-  simp only [opt.cfg.build_graph_loop4_loop0_loop0.body, opt.cfg.dom_intervals_loop5_loop0_loop0.body,
-    atRow, bind_ok]
-  have next : (0#usize : Usize) + 1#usize = ok 1#usize := by
-    obtain ⟨sum, ran, _⟩ := (spec_iff_ok _ _).mp
-      (Usize.add_spec (x := 0#usize) (y := 1#usize) (by scalar_tac))
-    have sumAt := BeamcProofs.Ssa.add1_ok _ _ ran
-    have equal : sum = 1#usize := by
-      apply UScalar.eq_of_val_eq
-      simpa only [UScalar.ofNatCore_val_eq, Nat.zero_add] using sumAt
-    exact ran.trans (congrArg Result.ok equal)
-  rw [next, bind_ok, readCount, bind_ok]
-  simp only [lift, bind_ok]
-  have width : UScalar.cast .Usize count = row.len := by
-    apply UScalar.eq_of_val_eq
-    simpa only [BeamcProofs.Ssa.cast_usize, alloc.vec.Vec.len_val] using size
-  rw [width]
+theorem production_block_reverse_indices {rpo initial output : Words} {begin : Usize}
+    (unique : rpo.val.Nodup)
+    (run : opt.cfg.build_graph_loop3 rpo initial begin = ok output) :
+    output.val.length = initial.val.length ∧
+    (∀ node : U32, node ∉ rpo.val → output.val[node.val]? = initial.val[node.val]?) ∧
+    ∀ rank : Nat, begin.val ≤ rank → rank < rpo.val.length → ∀ node : U32,
+      rpo.val[rank]? = some node →
+      (output.val[node.val]?).map UScalar.val = some (rank % 2 ^ 32) := by
+  let good (table : Words) (cursor : Nat) :=
+    begin.val ≤ cursor ∧ table.val.length = initial.val.length ∧
+    (∀ node : U32, node ∉ rpo.val → table.val[node.val]? = initial.val[node.val]?) ∧
+    ∀ rank : Nat, begin.val ≤ rank → rank < cursor → ∀ node : U32,
+      rpo.val[rank]? = some node →
+      (table.val[node.val]?).map UScalar.val = some (rank % 2 ^ 32)
+  unfold opt.cfg.build_graph_loop3 at run
+  refine Extracted.loop_partial _
+    (fun (table, i) => good table i.val)
+    (fun out => out.val.length = initial.val.length ∧
+      (∀ node : U32, node ∉ rpo.val → out.val[node.val]? = initial.val[node.val]?) ∧
+      ∀ rank : Nat, begin.val ≤ rank → rank < rpo.val.length → ∀ node : U32,
+        rpo.val[rank]? = some node →
+        (out.val[node.val]?).map UScalar.val = some (rank % 2 ^ 32))
+    ?_ _ ⟨le_rfl, rfl, fun _ _ => rfl, fun _ lo hi => (Nat.not_lt_of_ge lo hi).elim⟩ _ run
+  rintro ⟨table, i⟩ ⟨began, sized, untouched, recorded⟩
+  constructor
+  · intro out done
+    simp only [opt.cfg.build_graph_loop3.body] at done
+    split at done
+    · simp [bind_eq_ok, lift, bind_ok] at done
+    · rename_i outside
+      cases ControlFlow.done.inj (Result.ok_injective done)
+      have closed : rpo.val.length ≤ i.val := by
+        simpa only [alloc.vec.Vec.len_val] using Nat.le_of_not_gt outside
+      exact ⟨sized, untouched, fun rank lo hi node atNode =>
+        recorded rank lo (hi.trans_le closed) node atNode⟩
+  · rintro ⟨nextTable, nextI⟩ step
+    simp only [opt.cfg.build_graph_loop3.body] at step
+    split at step
+    · rename_i inside
+      simp only [bind_eq_ok, lift, bind_ok] at step
+      obtain ⟨node, nodeRead, ⟨_, put⟩, slot, step⟩ := step
+      obtain ⟨later, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨inTable, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ slot
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      obtain ⟨inRpo, atNode⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ nodeRead
+      have nodeAt : rpo.val[i.val]? = some node := by
+        rw [List.getElem?_eq_getElem inRpo, ← atNode]
+      have nextAt := BeamcProofs.Ssa.add1_ok _ _ advanced
+      have tableIdx : (UScalar.cast .Usize node).val = node.val := BeamcProofs.Ssa.cast_usize node
+      have nodeIn : node.val < table.val.length := tableIdx ▸ inTable
+      have castVal : (UScalar.cast .U32 i).val = i.val % 2 ^ 32 := by
+        rw [UScalar.cast_val_eq]; rfl
+      refine ⟨by omega, by simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using sized, ?_, ?_⟩
+      · intro other missing
+        have ne : node.val ≠ other.val := fun eq =>
+          missing (UScalar.eq_of_val_eq eq ▸ List.mem_of_getElem? nodeAt)
+        rw [alloc.vec.Vec.set_val_eq, tableIdx, List.getElem?_set_ne ne]
+        exact untouched other missing
+      · intro rank lo hi other otherAt
+        by_cases same : rank = i.val
+        · subst rank
+          have eq := Option.some.inj (nodeAt.symm.trans otherAt)
+          subst other
+          rw [alloc.vec.Vec.set_val_eq, tableIdx, List.getElem?_set_self nodeIn, Option.map_some,
+            castVal]
+        · have otherNe : node.val ≠ other.val := by
+            intro eq
+            have sameNode : node = other := UScalar.eq_of_val_eq eq
+            subst other
+            have h1 := List.getElem?_eq_some_iff.mp nodeAt
+            have h2 := List.getElem?_eq_some_iff.mp otherAt
+            have finEq : (⟨i.val, h1.1⟩ : Fin rpo.val.length) = ⟨rank, h2.1⟩ := by
+              apply List.nodup_iff_injective_getElem.mp unique
+              exact h1.2.trans h2.2.symm
+            exact same (congrArg Fin.val finEq).symm
+          rw [alloc.vec.Vec.set_val_eq, tableIdx, List.getElem?_set_ne otherNe]
+          exact recorded rank lo (by omega) other otherAt
+    · simp at step
 
 end BeamcProofs.Opt.FullPassSound.Licm

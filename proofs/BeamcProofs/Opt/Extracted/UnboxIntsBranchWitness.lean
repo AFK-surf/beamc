@@ -484,6 +484,8 @@ private theorem intBranchUnbox_in_edges :
   rw [loop.eq_1]; simp only [opt.rewrite.in_edges_loop1.body, k_vec_len3,
     show (0#usize < 3#usize) by decide, ↓reduceIte, hr0, k_vec_idx0, bind_ok,
     intBranchUnboxBlk0, opt.ir.term_arms, k_vec_push0, k_vec_push1]
+  simp only [show ssa.TERM_ARM_THEN = opt.ir.ARM_THEN by unfold opt.ir.ARM_THEN; rfl,
+    show ssa.TERM_ARM_ELSE = opt.ir.ARM_ELSE by unfold opt.ir.ARM_ELSE; rfl]
   unfold opt.rewrite.in_edges_loop1_loop0
   rw [loop.eq_1]; simp only [opt.rewrite.in_edges_loop1_loop0.body, k_vec_len2,
     show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases, lift,
@@ -1446,13 +1448,15 @@ theorem intBranchUnbox_unbox_ints :
   rw [loop.eq_1]; simp only [opt.unbox.unbox_ints_loop10.body, show (0#usize < 3#usize) by decide,
     ↓reduceIte, k_vec_idx_mut0, opt.unbox.remap_terminator, opt.ir.term_arms, k_vec_new,
     k_vec_push0, k_vec_push1, opt.unbox.remap_terminator_loop, bind_ok, k_prod_cases]
+  simp only [show ssa.TERM_ARM_THEN = opt.ir.ARM_THEN by unfold opt.ir.ARM_THEN; rfl,
+    show ssa.TERM_ARM_ELSE = opt.ir.ARM_ELSE by unfold opt.ir.ARM_ELSE; rfl]
   rw [loop.eq_1]; simp only [opt.unbox.remap_terminator_loop.body, k_vec_len2,
     show (0#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx0, bind_ok, k_prod_cases,
     opt.ir.arm_args_mut, lift, k_cast_u32_usize 1#u32 1#usize rfl,
     k_vec_deref, k_slice_idx1, hremap1, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show (1#usize < 2#usize) by decide, ↓reduceIte, k_vec_idx1, bind_ok,
     k_prod_cases, opt.ir.arm_args_mut,
-    show ¬ (opt.ir.ARM_ELSE = opt.ir.ARM_THEN) by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide,
+    show ¬ (opt.ir.ARM_ELSE = opt.ir.ARM_THEN) by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide,
     k_cast_u32_usize 2#u32 2#usize rfl, k_vec_deref,
     k_slice_idx2, hremap0, k_usize_add 1#usize 1#usize 2#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (2#usize < 2#usize) by decide, ↓reduceIte, bind_ok,

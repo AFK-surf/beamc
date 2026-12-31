@@ -16,11 +16,7 @@ attribute [local cbv_opaque] tcoAtomTable
 theorem codeVerified : opt.verify_all stable.p = ok true := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
-private theorem reductionsPreserved :
-    opt.soft_rt_preserved stable.input_bad stable.p stable.origin.deref = ok true := by
-  rcases System.Platform.numBits_eq with h | h <;> cbv
-
 theorem verifyFinal : opt.opt_verify_final stable = ok true := by
-  simp [opt.opt_verify_final, wellFormedFinal, codeVerified, reductionsPreserved, bind_ok]
+  simp [opt.opt_verify_final, wellFormedFinal, codeVerified, bind_ok]
 
 end BeamcProofs.Opt.FullPassSound.InlineAndTco.TailCall

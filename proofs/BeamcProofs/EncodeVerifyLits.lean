@@ -2444,7 +2444,7 @@ theorem check_spec {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   have mAll : Mono c0 cF := (ks.1.trans m1).trans mF
   have hareas : cF.areas = areas := mAll.1
   have hpure : encode.verify.objlits.pure_offset out = ok (.Ok ds.offset) := by
-    unfold encode.verify.objlits.pure_offset encode.verify.objlits.PURE
+    unfold encode.verify.objlits.pure_offset
     rw [ho]; simp only [bind_ok]; rw [hds, bind_ok]
   have hH' : okH = true := ((hs hok1).1)
   subst hH'

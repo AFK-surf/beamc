@@ -2134,7 +2134,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                       ⟨fArgs, by simp [htm, Dce.referenceArms]⟩)
                     (fun margs hma => by
                       rw [htm] at hma; unfold opt.ir.arm_args at hma
-                      have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+                      have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
                       simp only [hne, ↓reduceIte] at hma
                       cases Result.ok_injective hma; exact ⟨fArgs, rfl, rfl⟩)
                     hfe hctx hdef hstep'
@@ -2372,7 +2372,7 @@ theorem hoistReachable_invariants {runtime : Runtime World} {source target : Pro
         refine ⟨opt.ir.ARM_ELSE, (Dce.lists_reference_arm htermNoSw).mpr ⟨f, by simp [Dce.referenceArms]⟩,
           fun margs hma => ?_⟩
         unfold opt.ir.arm_args at hma
-        have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN]
+        have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by simp [opt.ir.ARM_ELSE, opt.ir.ARM_THEN, ssa.TERM_ARM_ELSE, ssa.TERM_ARM_THEN]
         simp only [hne, ↓reduceIte] at hma
         cases Result.ok_injective hma; exact ⟨f, rfl, rfl⟩
     obtain ⟨arm, harm, harmArgs⟩ := harmEx

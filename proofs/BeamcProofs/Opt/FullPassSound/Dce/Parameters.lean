@@ -42,7 +42,7 @@ private theorem no_arguments_to_filter {before after : ssa.SsaTerm} {selected : 
   exact (Result.ok_injective run).symm
 
 private theorem yes_ne_no : opt.ir.ARM_THEN ≠ opt.ir.ARM_ELSE := by
-  simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE]
+  simp [opt.ir.ARM_THEN, opt.ir.ARM_ELSE, ssa.TERM_ARM_THEN, ssa.TERM_ARM_ELSE]
 
 /-- Rewriting one reference arm preserves the terminator and every other
 arm. The selected argument vector is exactly the production filter output. -/

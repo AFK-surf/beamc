@@ -54,6 +54,7 @@ private theorem produced_branch_arms {cond yes no : U32} {ys ns : alloc.vec.Vec 
   simp only [opt.ir.term_arms, bind_eq_ok] at result
   obtain ⟨first, pushed, added⟩ := result
   rw [push_ok _ _ _ added, push_ok _ _ _ pushed]
+  unfold opt.ir.ARM_THEN opt.ir.ARM_ELSE
   rfl
 
 private theorem checked_arm {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
@@ -138,6 +139,7 @@ theorem reference_executable_term {program : Program} {runtime : Runtime World} 
     obtain ⟨arms, computed, validated⟩ := checked
     have onlyJump : arms.val = [(opt.ir.ARM_JUMP, destination)] := by
       rw [terminatorEq] at computed
+      unfold opt.ir.ARM_JUMP
       exact push_ok _ _ _ computed
     have arm : (opt.ir.ARM_JUMP, destination) ∈ arms.val := by simp [onlyJump]
     obtain ⟨refined, checkedRefinement⟩ := checked_arm computed ⟨arms, computed, validated⟩ arm

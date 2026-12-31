@@ -41,8 +41,8 @@ private theorem switch_targets {cases : alloc.vec.Vec ssa.SwitchCase}
     simp only [opt.ir.term_arms_loop.body] at advanced
     split at advanced
     · simp only [lift, bind_ok] at advanced
-      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, read, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, pushed, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, moved, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       cases Result.ok_injective advanced
@@ -176,9 +176,10 @@ private theorem prefix_path {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg} {seen
           instructionCount (f.blocks.val.take row) + instructionCount (block :: later) by
             simp [instructionCount, List.sum_append]] at fits
         omega
-      obtain ⟨base, tag, startAt, tagAt, tagValue⟩ :=
+      obtain ⟨sstart, base, rel, sstartAt, baseAt, relAt, sstartVal, relVal⟩ :=
         production_instruction_segment_read built shape valid earlierFit
-      have same : tag = old := UScalar.eq_of_val_eq (tagValue.trans value.symm)
+      have same : sstart.val + rel.val = old.val := by
+        rw [sstartVal, relVal, value]
       have total := count_fits built
       rw [shape, segment_count_append] at total
       have localSize : segmentCount (block :: later) =
@@ -194,7 +195,9 @@ private theorem prefix_path {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg} {seen
       have byOne : following.val = old.val + 1 := by
         rw [valNext, value]
         simp [n, advance, exit, Nat.add_assoc]
-      have edge := source_success_segment_edge shape split exit value startAt (by simpa only [List.length_take, Nat.min_eq_left (Nat.le_of_lt valid), same] using tagAt) byOne
+      have edge := source_success_segment_edge shape split exit value
+        sstartAt baseAt (by simpa only [List.length_take, Nat.min_eq_left (Nat.le_of_lt valid)] using relAt)
+        same.symm byOne
       exact ⟨following, valNext, prior.tail ⟨edge, row, alive, point_owns found valNext⟩⟩
 
 
@@ -319,22 +322,23 @@ theorem executable_structurally_reachable {f : ssa.SsaFunction} {graph : opt.cfg
   obtain ⟨chosen, chosenAt, _, owner⟩ := entry_owns built found
   have chosenEq := Option.some.inj (chosenAt.symm.trans atEntry)
   subst chosen
-  obtain ⟨starts, edges, solved, size, layout, _⟩ := production_segment_csr_bounded built edgesFit
+  have hasSegment := owns_bounded built owner
+  have nonempty : 0 < f.blocks.val.length := lt_of_le_of_lt (Nat.zero_le _) (List.getElem?_eq_some_iff.mp found).1
+  obtain ⟨g, count, idom, rpoIdx, _, countEq, nodesOk, domOk, intOk, trans, size, layout, _⟩ :=
+    production_segment_csr_bounded built edgesFit nonempty fits
   have toCsr {target : U32} (route : Path f graph seen target) :
-      Relation.ReflTransGen (CsrSuccessor starts.deref edges.deref) 0#u32 target := by
+      Relation.ReflTransGen (CsrSuccessor g.sstart.deref g.slist.deref) 0#u32 target := by
     induction route with
     | refl => exact .refl
     | tail _ edge prior => exact prior.tail ((layout _ _).mpr edge.1)
   have raw := toCsr path
-  have hasSegment := owns_bounded built owner
   have fit : (UScalar.cast .Usize graph.total).val ≤ opt.cfg.NONE.val := by
     rw [cast_usize]
     have range : graph.total.val < 2 ^ 32 := graph.total.bv.isLt
     have maximum : opt.cfg.NONE.val = 4294967295 := by simp [opt.cfg.NONE, U32.rMax]
     omega
-  have nonempty : 0 < (UScalar.cast .Usize graph.total).val := by rw [cast_usize]; omega
-  obtain ⟨label, preorder⟩ := FactDominatorReach.reachable_numbered solved
-    (by simp only [cast_usize, BeamcProofs.Ssa.deref_val, size]; omega) fit nonempty raw
+  obtain ⟨label, preorder⟩ := FactDominatorReach.reachable_numbered nodesOk domOk intOk trans
+    (by simpa [countEq] using fit) raw
   have inStarts := (List.getElem?_eq_some_iff.mp atEntry).1
   unfold opt.cfg.SegCfg.block_reachable
   have bound : row < graph.seg_start.len := by simpa using inStarts
@@ -392,7 +396,7 @@ private theorem point_value {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg} {row 
     rw [segmentNumbers_get inside] at value
     exact (Option.some.inj value).symm
   · have last : pos.val = block.instrs.val.length := by omega
-    have offsets := (production_segments built).2.2.2
+    have offsets := (production_segments built).2.2.2 (by rw [shape]; simp)
     rw [shape] at offsets
     have ⟨lo, hi⟩ := offsets_at_block (f.blocks.val.take row.val) later block 0
     rw [Nat.zero_add, Nat.mod_eq_of_lt beforeFit] at lo
@@ -429,14 +433,14 @@ private theorem point_value {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg} {row 
 
 private theorem seen_by_dominance {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg} {seen : Nat → Prop}
     {defRow : Nat} {definition use : U32} {root : ssa.SsaBlock}
-    (built : opt.cfg.build_seg f = ok graph) (edgesFit : SegmentEdgesFit f graph)
+    (built : opt.cfg.build_seg f = ok graph) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : SegmentEdgesFit f graph)
     (entry : f.blocks.val[0]? = some root) (entrySeen : seen 0)
     (owner : Owns f defRow definition) (path : Path f graph seen use)
     (dominates : graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true) :
     seen defRow := by
   classical
-  obtain ⟨starts, edges, _, _, layout, certified⟩ := production_segment_csr_bounded built edgesFit
-  rcases certified _ _ dominates with rfl | unavoidable
+  rcases production_checked_source_dominates_bounded built fits edgesFit dominates with rfl | unavoidable
   · obtain ⟨first, _, value, owned⟩ := entry_owns built entry
     have zero : first = 0#u32 := UScalar.eq_of_val_eq (by simpa [segmentCount] using value)
     subst first
@@ -450,14 +454,7 @@ private theorem seen_by_dominance {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
       | tail _ edge prior =>
         obtain ⟨step, row, visible, ownership⟩ := edge
         exact prior.tail ⟨step, fun same => dead ((owner.unique (same ▸ ownership)).symm ▸ visible)⟩
-    have toCsr {target : U32}
-        (route : Relation.ReflTransGen (fun src dst => SegmentSuccessor f graph src dst ∧ dst ≠ definition) 0#u32 target) :
-        Relation.ReflTransGen (fun src dst => CsrSuccessor starts.deref edges.deref src dst ∧ dst ≠ definition)
-          0#u32 target := by
-      induction route with
-      | refl => exact .refl
-      | tail _ edge prior => exact prior.tail ⟨(layout _ _).mpr edge.1, edge.2⟩
-    exact unavoidable (toCsr (avoids path))
+    exact unavoidable (avoids path)
 
 private theorem segment_starts_size (blocks : List ssa.SsaBlock) (start : Nat) :
     (numberBlocks start blocks).1.length = blocks.length := by
@@ -503,11 +500,13 @@ theorem available_definition_seen {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     rw [startsLen] at inBounds
     obtain ⟨start, atStart, _, owned⟩ := entry_owns built (List.getElem?_eq_getElem (l := f.blocks.val) inBounds)
     cases Option.some.inj (atStart.symm.trans defAt)
-    exact ⟨defRow, slot, seen_by_dominance built edgesFit entry entrySeen owned (usePath _ useRead) dominates, .inl rfl⟩
+    exact ⟨defRow, slot, seen_by_dominance built fits edgesFit entry entrySeen owned (usePath _ useRead) dominates, .inl rfl⟩
   | Instr defRow slot =>
-    obtain ⟨defBlock, instr, side, base, offset, tag, definition, use, useRead, blockRead,
-      instrRead, sideRead, baseRead, offsetAdded, tagRead, defAt, order⟩ :=
+    obtain ⟨defBlock, instr, side, tag, definition, use, useRead, blockRead,
+      instrRead, sideRead, tagRead, defAt, order⟩ :=
       production_instruction_availability available
+    simp only [opt.cfg.SegCfg.instr_seg, lift, bind_ok, bind_eq_ok] at tagRead
+    obtain ⟨start, startRead, base, baseRead, offset, offsetAdded, rel, relRead, addTag⟩ := tagRead
     refine ⟨defRow, slot, ?_, .inr rfl⟩
     rcases order with ⟨_, rfl, _⟩ | ⟨_, dominates⟩
     · exact alive
@@ -519,34 +518,52 @@ theorem available_definition_seen {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
       have flatFit : instructionCount (f.blocks.val.take defRow.val) < 2 ^ 32 := by
         rw [shape, instruction_count_append] at fits
         omega
-      obtain ⟨actualBase, actualTag, atBase, atTag, tagVal⟩ :=
+      obtain ⟨actualStart, actualBase, actualRel, atStart, atBase, atRel, startVal, relVal⟩ :=
         production_instruction_segment_read built shape (List.getElem?_eq_some_iff.mp instrAt).1 flatFit
+      have startAt : graph.seg_start.val[defRow.val]? = some start :=
+        by simpa only [cast_usize] using index_value startRead
       have baseAt : graph.ibase.val[defRow.val]? = some base :=
         by simpa only [cast_usize] using index_value baseRead
+      have sameStart := Option.some.inj ((rowAt ▸ atStart).symm.trans startAt)
       have sameBase := Option.some.inj ((rowAt ▸ atBase).symm.trans baseAt)
-      subst actualBase
+      subst actualStart; subst actualBase
       have offsetVal : offset.val = base.val + slot.val := by
         have spec := UScalar.add_equiv base slot
         rw [offsetAdded] at spec
         simpa using spec.2.1
-      have actualTagRead : graph.iseg.val[base.val + slot.val]? = some tag := by
-        simpa only [cast_usize, offsetVal] using index_value tagRead
-      cases Option.some.inj (atTag.symm.trans actualTagRead)
+      have actualRelRead : graph.seg.val[base.val + slot.val]? = some rel := by
+        simpa only [cast_usize, offsetVal] using index_value relRead
+      cases Option.some.inj (atRel.symm.trans actualRelRead)
       have sideSame : edgeOf instr = side := by cases instr <;> exact Result.ok_injective sideRead
-      have tagVal' : tag.val = segmentCount (f.blocks.val.take defRow.val) +
-          sideExitCount (defBlock.instrs.val.take slot.val) := tagVal
       have defOwner : Owns f defRow.val definition := by
         by_cases sideExit : side.isSome = true
         · rw [ite_eq_left sideExit] at defAt
-          have value := UScalar.add_equiv tag 1#u32
-          rw [defAt] at value
-          have numeric : definition.val = tag.val + 1 := by simpa using value.2.1
-          apply point_owns (column := slot.val + 1) defFound
-          rw [numeric, tagVal', side_count_next instrAt, sideSame, sideExit]
-          simp [Nat.add_assoc]
+          have hdef : definition.val = tag.val + 1 := by
+            have h := UScalar.add_equiv tag 1#u32
+            rw [defAt] at h
+            simpa using h.2.1
+          have hsum : tag.val = start.val + rel.val := by
+            have h := UScalar.add_equiv start rel
+            rw [addTag] at h
+            simpa using h.2.1
+          have defVal : definition.val =
+              segmentCount (f.blocks.val.take defRow.val) +
+                sideExitCount (defBlock.instrs.val.take (slot.val + 1)) := by
+            have htake : defBlock.instrs.val.take (slot.val + 1) =
+                defBlock.instrs.val.take slot.val ++ [instr] :=
+              List.take_succ_eq_append_getElem (List.getElem?_eq_some_iff.mp instrAt).1 |>.trans
+                (by simp [(List.getElem?_eq_some_iff.mp instrAt).2])
+            rw [htake, sideExitCount, List.filter_append, List.length_append]
+            simp only [List.filter_cons, List.filter_nil, sideSame, sideExit, ite_true,
+              List.length_singleton]
+            unfold sideExitCount at relVal
+            omega
+          exact point_owns (column := slot.val + 1) defFound defVal
         · rw [ite_eq_right sideExit] at defAt
-          cases Result.ok_injective defAt
-          exact point_owns (column := slot.val) defFound tagVal'
-      exact seen_by_dominance built edgesFit entry entrySeen defOwner (usePath _ useRead) dominates
+          have hadd := UScalar.add_equiv start rel
+          rw [addTag] at hadd
+          rw [← Result.ok_injective defAt]
+          exact point_owns (column := slot.val) defFound (by rw [hadd.2.1, startVal, relVal])
+      exact seen_by_dominance built fits edgesFit entry entrySeen defOwner (usePath _ useRead) dominates
 
 end BeamcProofs.Opt.Extracted.FactSegments

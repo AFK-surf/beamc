@@ -67,24 +67,6 @@ private theorem arms_two_invI {masks : Slice (alloc.vec.Vec Bool)} {shadow : Sli
     obtain ⟨arm0, dst0, hat0, harm0⟩ := arms_one_invI h1
     exact ⟨arm0, dst0, _, _, _, hat0, harm0, hat1, harm1⟩
 
-private theorem term_arms_jump_valI {dst : ssa.BlockId} {args : Specret.Values}
-    {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
-    (h : opt.ir.term_arms (.Jump dst args) (alloc.vec.Vec.new _) = ok arms) :
-    arms.val = [(opt.ir.ARM_JUMP, dst)] := by
-  unfold opt.ir.term_arms at h
-  simpa [alloc.vec.Vec.new] using push_ok _ _ _ h
-
-private theorem term_arms_branch_valI {cond : ssa.ValId} {yes no : ssa.BlockId}
-    {ys ns : Specret.Values} {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
-    (h : opt.ir.term_arms (.Branch cond yes ys no ns) (alloc.vec.Vec.new _) = ok arms) :
-    arms.val = [(opt.ir.ARM_THEN, yes), (opt.ir.ARM_ELSE, no)] := by
-  unfold opt.ir.term_arms at h
-  obtain ⟨v1, h1, h2⟩ := (bind_eq_ok _ _ _).mp h
-  have hp1 := push_ok _ _ _ h1
-  have hp2 := push_ok _ _ _ h2
-  simp [alloc.vec.Vec.new] at hp1
-  simpa [hp1] using hp2
-
 private theorem term_arms_empty_otherI {tm : ssa.SsaTerm} {arms : alloc.vec.Vec (U32 × ssa.BlockId)}
     (h : opt.ir.term_arms tm (alloc.vec.Vec.new _) = ok arms)
     (hother : (∃ vs, tm = .Return vs) ∨ (∃ c args, tm = .TailCallDirect c args) ∨
@@ -102,7 +84,7 @@ private theorem terminatorRewrite_jumpI {masks : Unbox.Masks} {shadow : Specret.
       Unbox.Arguments mask.deref shadow.deref oldArgs.deref oldArgs.val.length newArgs.val ∧
       newBlk.term = .Jump dst newArgs := by
   have hlisted := htr.listed; rw [hm] at hlisted
-  have hval := term_arms_jump_valI hlisted
+  have hval := Unbox.term_arms_jump_val hlisted
   have hed := htr.edits; rw [hm, hval] at hed
   obtain ⟨arm0, dst0, hat0, harm0⟩ := arms_one_invI hed
   rw [hval] at hat0; simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hat0
@@ -127,7 +109,7 @@ private theorem terminatorRewrite_branchI {masks : Unbox.Masks} {shadow : Specre
       Unbox.Arguments mN.deref shadow.deref oldNs.deref oldNs.val.length newNs.val ∧
       newBlk.term = .Branch cond yes newYs no newNs := by
   have hlisted := htr.listed; rw [hm] at hlisted
-  have hval := term_arms_branch_valI hlisted
+  have hval := Unbox.term_arms_branch_val hlisted
   have hed := htr.edits; rw [hm, hval] at hed
   obtain ⟨arm0, dst0, t1, arm1, dst1, hat0, harm0, hat1, harm1⟩ := arms_two_invI hed
   rw [hval] at hat0 hat1
@@ -144,7 +126,7 @@ private theorem terminatorRewrite_branchI {masks : Unbox.Masks} {shadow : Specre
     cases harm1 with
     | noArgs hopen => simp [opt.ir.arm_args_mut, opt.ir.ARM_ELSE] at hopen
     | withArgs hopen1 hmaskN hargsN =>
-      have hneTE : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+      have hneTE : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
       simp only [opt.ir.arm_args_mut, hneTE, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hopen1
       rcases hopen1 with ⟨h2, hput1⟩; cases Option.some.inj h2
       refine ⟨_, _, _, _, by simpa [BeamcProofs.Ssa.deref_val] using hmaskY,
@@ -247,7 +229,7 @@ private theorem known_of_masked_armI (env : UnboxIntsEnv edit hpwf hsrc htgt)
         rw [htm] at harm; simp only [referenceArms, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at harm
         rcases harm with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
         · simp [opt.ir.arm_args, opt.ir.ARM_THEN]
-        · have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN; decide
+        · have hne : opt.ir.ARM_ELSE ≠ opt.ir.ARM_THEN := by unfold opt.ir.ARM_ELSE opt.ir.ARM_THEN ssa.TERM_ARM_ELSE ssa.TERM_ARM_THEN; decide
           simp [opt.ir.arm_args, hne]
       | _ => rw [htm] at harm; simp [referenceArms] at harm
     rw [hopen, bind_ok]; dsimp only
