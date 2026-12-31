@@ -618,8 +618,25 @@ theorem hnd_of (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P mabi) s0} :
       unfold opOf; rw [hfn1, hpc1]; simp [MachEv.Prog.opAt, hops, hq]; exact hcmp
     rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [ho1] at h <;> cases h
   · obtain rfl : m = i + 2 := by omega
-    obtain ⟨_, ho2, -⟩ := hj hm
-    rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> rw [ho2] at h <;> cases h
+    obtain ⟨l1, ho2, ⟨q, hq, hshape⟩, -⟩ := hj hm
+    rcases hl with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨sb, _, l, h, hst⟩ <;> rw [ho2] at h <;> cases h
+    obtain ⟨-, l1', -, hjcc, -, hns⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
+    have hpc2 : opOf P (τ.st (i + 2)) = (P.W (τ.st (i + 2)).func).mf.ops.val[(τ.st (i + 2)).m.pc]? := by
+      cases hf' : P.prog.funcs[(τ.st (i + 2)).func]? with
+      | some ops =>
+        have hmf := hP.ops _ _ hf'
+        subst hmf
+        unfold opOf MachEv.Prog.opAt
+        rw [hf']
+      | none =>
+        unfold opOf MachEv.Prog.opAt at ho2
+        rw [hf'] at ho2
+        cases ho2
+    rw [hpc2, hq] at ho2
+    have heq := Option.some.inj (ho2.symm.trans (hjcc : _ = some (.Jcc .Eq l1')))
+    cases heq
+    rw [hns] at hst
+    cases hst
 
 /-- **`BoundaryOwes` of a followed run** whose empty steps are EMPTY-STEPS' (`EmptySteps.E`): left is T6's
 `stubB`, outside the propagation codes. -/
@@ -641,7 +658,7 @@ theorem boundaryOwes_empty (hP : MacroWindow.ProducerOf P) {τ : Traj (edgeW P m
     AbsorbedOf.absorbed_inside hP h0 hz R (T g hg) hi nb
   have fn' : ∀ g, g < P.nfun → FnFacts (CutWholeBootRun.withProph P F.cm F.ma F.pw) g :=
     fun g hg => (fn g hg).withProph _ _ _
-  have hnd := hnd_of (P := CutWholeBootRun.withProph P F.cm F.ma F.pw) hP (τ := τ)
+  have hnd := hnd_of (P := CutWholeBootRun.withProph P F.cm F.ma F.pw) ⟨hP.ops, hP.cret, hP.next⟩ (τ := τ)
   refine AbsorbedOf.boundaryOwes_of hP F h0 hz hin R (fun g hg => (fn g hg).func) T ?_ ?_
   · intro k hk hb g pin ci y h c hc hp
     exact moved_of (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) fn' hB hC hE abs hnd (stubB k hk hb (np h)) h hc hp

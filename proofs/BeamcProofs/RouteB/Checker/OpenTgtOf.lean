@@ -469,7 +469,7 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     (hki : k ≤ i) (hf : (st i).func = g) (hp : (st i).m.pc = c.pos.val) (nl : ∀ l, c.op ≠ .Label l)
     (out : ¬ InRes P st i) (pass : ∀ m, k ≤ m → m < i → Passed P st m) (nstub : ∀ sb, ¬ AtStub P (st i) sb)
     (nres : ¬ AtResolver P (st i)) : B P st (i + 1) := by
-  refine b_of_produced ?_ ?_ ?_ (fun h => nres h.1.1)
+  refine b_of_produced ?_ ?_ ?_ (fun h => nres ⟨h.1.1, let ⟨q, hq, hs⟩ := h.1.2; ⟨q, hq, .inl (.inr hs)⟩⟩)
   · unfold Produced
     rw [hf]
     exact ⟨hg, ci, hs, j, c, hj, hc, hp.symm, nl⟩
