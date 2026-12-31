@@ -2877,4 +2877,61 @@ theorem hstart_of_smf_allow {X : CutCtx World} {pi ci : Std.Usize}
     simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE, core.num.U32.MAX, Std.U32.rMax]
   · rw [hkeep_rd]; exact hrd_ov
 
+/-- `mark_readable` preserves the vector length (without requiring `SimpleMean`). -/
+theorem mark_readable_len {f : BeamcCore.Opt.ssa.SsaFunction}
+    {k : BeamcCore.Opt.certfmt.ContractExt} {rd0 rd : alloc.vec.Vec Bool}
+    (h : certcheck_mach.path_check.mark_readable f k rd0 = ok rd) :
+    rd.val.length = rd0.val.length := by
+  have mark_mean_len : ∀ {m : BeamcCore.Opt.certfmt.Mean} {f1 : BeamcCore.Opt.ssa.SsaFunction}
+      {rd1 rd2 : alloc.vec.Vec Bool} {f2 : BeamcCore.Opt.ssa.SsaFunction},
+      certcheck_mach.path_check.mark_readable_loop.body.mark_val f1 m rd1 = ok (f2, rd2) →
+      rd2.val.length = rd1.val.length := by
+    intro m f1 rd1 rd2 f2 hm
+    induction m generalizing f1 rd1 rd2 f2 with
+    | Val _ v =>
+      unfold certcheck_mach.path_check.mark_readable_loop.body.mark_val at hm
+      cases v with
+      | Val u =>
+        simp only [Aeneas.Std.bind_ok] at hm
+        split at hm
+        · obtain ⟨iu, hiu, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+          obtain ⟨v3, hv3, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
+          split at hv3
+          · obtain ⟨i4, -, hv3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv3
+            obtain ⟨⟨_, back⟩, hmut, hv3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv3
+            obtain ⟨-, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hmut
+            have e3 : back true = v3 := Result.ok_injective hv3
+            rw [← e3, hset true, List.length_set]
+          · rw [← Result.ok_injective hv3]
+        · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm); rfl
+      | _ =>
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm); rfl
+    | _ =>
+      unfold certcheck_mach.path_check.mark_readable_loop.body.mark_val at hm
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm); rfl
+  unfold certcheck_mach.path_check.mark_readable certcheck_mach.path_check.mark_readable_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x => x.2.1.val.length = rd0.val.length)
+    (fun y => y.val.length = rd0.val.length) ?_ ?_ (f, rd0, 0#usize) rd rfl h
+  · rintro ⟨f1, rd1, i⟩ x' hlen step
+    unfold certcheck_mach.path_check.mark_readable_loop.body at step
+    dsimp only at hlen step
+    split at step
+    · obtain ⟨⟨l, m⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨f2, rd2⟩, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      rw [← Result.ok_injective step]
+      exact (mark_mean_len hu).trans hlen
+    · rw [← Result.ok_injective step]; exact hlen
+  · rintro ⟨f1, rd1, i⟩ y hlen step
+    unfold certcheck_mach.path_check.mark_readable_loop.body at step
+    dsimp only at hlen step
+    split at step
+    · obtain ⟨⟨l, m⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨f2, rd2⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases step
+    · rw [← Result.ok_injective step]; exact hlen
+
 end BeamcProofs.CertCheck.CutWalk
