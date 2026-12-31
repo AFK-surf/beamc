@@ -975,7 +975,7 @@ theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
                 bindv h as x with hx
                 have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
                 have hc' : c.val = typeTestCode t := by
-                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; dsimp only [bind, Result.bind] at hc; rw [← Result.ok_injective hc]; rfl)
                 have hi3' : i3.val = 100 + typeTestCode t := by
                   have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
                   rw [hi3] at this
@@ -1007,7 +1007,7 @@ theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               bindv h as x with hx
               have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
               have hc' : c.val = typeTestCode t := by
-                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; dsimp only [bind, Result.bind] at hc; rw [← Result.ok_injective hc]; rfl)
               have hi3' : i3.val = 100 + typeTestCode t := by
                 have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
                 rw [hi3] at this
@@ -2159,7 +2159,7 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
-    all_goals simp [BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE, BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY]
+    all_goals simp [BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
 
 /-- `serialize_prim`'s admitted codes (8, 11, 12, 13, 18, 22) name their exact `PrimOp`s. -/
 theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.U8} {code : Std.U32}
@@ -2209,12 +2209,12 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
         · by_cases h18 : op = .GetException
           · subst h18; unfold BeamcCore.CertCheck.encode.serialize_prim at h
             have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-            exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION]),
-              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION]),
-              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION]),
-              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION]),
+            exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION]),
+              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION]),
+              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION]),
+              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION]),
               fun _ => rfl,
-              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION])⟩
+              fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION])⟩
           · by_cases h22 : op = .ReRaise
             · subst h22; unfold BeamcCore.CertCheck.encode.serialize_prim at h
               have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e

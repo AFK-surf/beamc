@@ -1245,6 +1245,16 @@ theorem apply_mfa_tail_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.M
   unfold mach_verify.segprod.apply_tail at h
   grows_auto4
 
+set_option maxHeartbeats 3000000 in
+/-- **`apply_handler_call`** (`CallRt ApplyMfa` inside a `try/catch` handler) only grows the arena. -/
+theorem apply_handler_call_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
+    Grows ar ar' := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  grows_auto4
+
 theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1252,7 +1262,9 @@ theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : Bea
     {r : core.result.Result mach_verify.segprod.Op U16} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_grows h.2) fun h => apply_mfa_call_grows h.2.1
+  exact (one_op_applyMfa h).1.elim
+    (fun h => apply_mfa_tail_grows h.2.2)
+    (fun h => h.elim (fun h => apply_handler_call_grows h.2.2) fun h => apply_mfa_call_grows h.2.1)
 
 theorem one_op_grows_CallRt_ApplyFun {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}

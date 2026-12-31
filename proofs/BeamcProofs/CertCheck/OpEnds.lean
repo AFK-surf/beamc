@@ -112,6 +112,7 @@ macro "oe_step" : tactic => `(tactic| (
     | refine (NoEdge.of_new (rt_row_call_new hx)).trans ?_
     | refine (apply_mfa_tail_noEdge hx).trans ?_
     | refine (NoEdge.of_new (apply_mfa_call_new hx)).trans ?_
+    | refine (NoEdge.of_new (apply_handler_call_new hx)).trans ?_
     | refine (NoEdge.of_new (call_ind_new hx)).trans ?_
     | skip))
 

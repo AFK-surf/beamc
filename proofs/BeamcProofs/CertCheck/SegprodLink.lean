@@ -893,6 +893,17 @@ theorem apply_mfa_tail_lk {op : beamc_core.mach.MachOp} {sub : alloc.vec.Vec mac
   unfold mach_verify.segprod.apply_tail at h
   lk_auto5
 
+set_option maxHeartbeats 3000000 in
+/-- **`apply_handler_call`**: a `B_CALL_APPLY` barrier linked after the pending step, jumping to `pos + 4`. -/
+theorem apply_handler_call_lk {op : beamc_core.mach.MachOp} {sub : alloc.vec.Vec mach_verify.segprod.Task}
+    {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
+    Lk p first prev op pos s r p' first' prev' sub sub := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  lk_auto5
+
 /-- **`apply_call`** pushes no step: the pending one and the first stay. -/
 theorem apply_mfa_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {p p' : mach_verify.segprod.Prod}
@@ -912,6 +923,32 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
   {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {k : U32}
 
+/-- **`apply_handler_call`** never hands a `Step` back (it returns `Err` or `Goto (pos + 4)`). -/
+theorem apply_handler_call_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev'))
+    (k : StepKind) (ws : alloc.vec.Vec opt_verify.seg.Write) : r ≠ .Ok (.Step k ws) := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  simp only [Result.ok.injEq, Prod.mk.injEq] at h
+  repeat' first
+    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
+    | (split at h)
+    | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; intro hk; cases e.1.symm.trans hk)
+
+/-- **`apply_handler_call`** never hands `Done` back (it returns `Err` or `Goto (pos + 4)`). -/
+theorem apply_handler_call_ndone {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
+    r ≠ .Ok .Done := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  simp only [Result.ok.injEq, Prod.mk.injEq] at h
+  repeat' first
+    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
+    | (split at h)
+    | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; intro hk; cases e.1.symm.trans hk)
+
 /-- **A `CallRt ApplyMfa` that hands a step back** is a dynamic call's: its step is the `B_CALL_APPLY` barrier, and the
 call pushed nothing itself. -/
 theorem one_op_applyMfa_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
@@ -923,8 +960,9 @@ theorem one_op_applyMfa_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.se
       p' = { p with resolved := none, resolver_pos := pos } ∧ sp' = sp ∧
       ∃ args roots, mach_verify.segprod.Op.Step kind ws =
         .Step (.Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws := by
-  obtain ⟨⟨-, h1⟩ | ⟨hb, h1, -, -⟩, hs, -, -⟩ := one_op_applyMfa h
+  obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1⟩ | ⟨hb, h1, -, -⟩, hs, -, -⟩ := one_op_applyMfa h
   · exact absurd rfl (apply_mfa_tail_nst h1 _ _)
+  · exact absurd rfl (apply_handler_call_nst h1 _ _)
   · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨args, roots, ws', e, hp⟩
     · cases e
     · cases e
@@ -937,8 +975,9 @@ theorem one_op_applyMfa_done
     mach_verify.segprod.apply_tail p mf ar pos sp first prev mach_verify.segprod.B_TAIL_APPLY 2#usize =
       ok (.Ok .Done, p', ar', first', prev') ∧
       sp' = sp ∧ onPath' = onPath ∧ sub' = sub := by
-  obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyMfa h
+  obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyMfa h
   · exact ⟨h1, hs⟩
+  · exact absurd rfl (apply_handler_call_ndone h1)
   · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, -⟩ <;> cases e
 
 /-- **A `CallRt ApplyFun` that hands a step back** is a dynamic call's: its step is the `B_CALL_FUN` barrier. -/
@@ -1546,8 +1585,9 @@ theorem one_op_lk_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     Lk p first prev (.CallRt x0 x1) pos sp r p' first' prev' sub sub' := by
   cases x0 with
   | ApplyMfa =>
-    obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
     · exact apply_mfa_tail_lk h1
+    · exact apply_handler_call_lk h1
     · exact apply_mfa_call_lk h1
   | ApplyFun =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyFun h

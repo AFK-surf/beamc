@@ -304,7 +304,9 @@ theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
   cases x0 with
   | ApplyMfa =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
-    exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_newEnds (.inl rfl) h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
+    exact (one_op_applyMfa h).1.elim
+      (fun h => apply_mfa_tail_newEnds (.inl rfl) h.2.2)
+      (fun h => h.elim (fun h => .of_new (apply_handler_call_new h.2.2)) fun h => .of_new (apply_mfa_call_new h.2.1))
   | ApplyFun =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
     exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_newEnds (.inr rfl) h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
