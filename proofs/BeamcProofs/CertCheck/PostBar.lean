@@ -969,11 +969,11 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
       have hu_eq : u.val = vi.val := by
         have := Result.ok_injective hu; subst this; exact BeamcProofs.Ssa.cast_usize vi
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back⟩, hbm, step⟩ := step
-      obtain ⟨hult, hback⟩ := BeamcProofs.Ssa.vec_index_mut_ok _ _ _ _ hbm
+      obtain ⟨hult, hback⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm
       by_cases hr : u < alloc.vec.Vec.len p1.readable
       · rw [if_pos hr] at step
         rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back1⟩, hbm1, step⟩ := step
-        obtain ⟨hrlt, hback1⟩ := BeamcProofs.Ssa.vec_index_mut_ok _ _ _ _ hbm1
+        obtain ⟨hrlt, hback1⟩ := BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbm1
         rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
