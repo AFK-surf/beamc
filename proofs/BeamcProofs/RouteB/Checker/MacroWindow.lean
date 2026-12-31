@@ -466,7 +466,7 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
       | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal
     have hmf := hP.ops _ _ hops
     subst hmf
-    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := resolver_handler_call_spec hshape
+    obtain ⟨hcmp, l1, -, hjcc, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hshape
     have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
       intro m; simp [MachEv.Prog.opAt, hops]
     have ho1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
