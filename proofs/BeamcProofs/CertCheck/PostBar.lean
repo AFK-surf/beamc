@@ -2784,7 +2784,7 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨⟨alive0, ar1a⟩, hal0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩, h1, h⟩ :=
     (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, _, _, e1⟩ := BeamcProofs.CertCheck.CutWalk.path_loop0_k h1
+  obtain ⟨_, _, _, _, e1⟩ := BeamcProofs.CertCheck.PathRank.path_loop0_k h1
   simp only [Prod.mk.injEq] at e1
   obtain ⟨-, -, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, -⟩ := e1
   change (if _ then _ else _) = _ at h
@@ -2814,7 +2814,7 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨smf_allow, hsmf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩, hloop, h⟩ :=
     (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have hpc1 := BeamcProofs.CertCheck.CutWalk.path_loop1_pc hloop
+  have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop
   simp only at hpc1
   subst hpc1
   change (if _ then _ else _) = _ at h
@@ -2832,13 +2832,12 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨⟨ar7, stH, hpv⟩, hh1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨stH2, hp0⟩, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨stH3, rm⟩, hh3, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  obtain ⟨st0', h0'⟩ := BeamcProofs.CertCheck.CutWalk.mstate_new
   exact ⟨ar7, _, work2, hpcl, hpxl, hsegl, work1, ar40, { st2 with epoch_regs := v11 }, stM,
     v13, v15, l1, ar4, br, v12, tr, ar5, st3, ps, cur, tend, v16, ar7, stH, hpv, stH2, hp0,
-    st0', stH3, rm, al, bar_cont, smf_allow,
+    st0, stH3, rm, al, bar_cont, smf_allow,
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩,
     ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩,
-    hpr, htr, hsm, hbc, hsmf, hv12, hloop, hv16, hh1, h0', hh2, hh3, rfl, rfl⟩
+    hpr, htr, hsm, hbc, hsmf, hv12, hloop, hv16, hh1, hst0, hh2, hh3, rfl, rfl⟩
 
 end BeamcProofs.CertCheck.CutWalk
