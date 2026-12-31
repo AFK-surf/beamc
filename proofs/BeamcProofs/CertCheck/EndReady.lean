@@ -78,7 +78,7 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       (ar4, stM, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) n
+      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples) n
       (arE, stE, curE, .End stp e, false) psE
 
 /-- **The segment end the target walk of path `pi` stops at.** -/
@@ -197,6 +197,10 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   pb h as v11 with hv11
   pb h as l with hl
   pb h as v12 with hv12
+  pb h as lt with hlt
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hlt
+  have hlt_eq := (Result.ok_injective hlt).symm
+  subst hlt_eq
   pb h as al' with hal'
   pb h as v13 with hv13
   pb h as v14 with hv14
@@ -315,7 +319,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                   v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch
                   ps1.bifs ps1.mem ps1.heap ps1.heap0 ps1.room ps1.bar_res ps1.decided ps1.term_res ps1.gc_epochs
-                  ps1.stack_lo ps1.stack_hi ps1.alive ps1.moved ps1.past ps1.seed ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
+                  ps1.stack_lo ps1.stack_hi ps1.alive ps1.moved ps1.past ps1.seed ps1.lit_tuples ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
             EdgeCheck X pi ci ar0 w0 (.Edge block args) ar8 ps1 t a' := by
           intro k1 h3 hk
           rw [hk] at h3
@@ -1199,7 +1203,9 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
       ∀ u ∈ alv.val, u.val < y.1.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
-    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
+    (ltOk : ∀ ps : certcheck_mach.path_check.P, ps.lit_tuples = X.abi.lit_tuples →
+      BeamcProofs.RouteB.Cut.Word.LitTuplesOk Es ps) :
     Ok X.linked X.f Es arS psS := by
   obtain ⟨hlog, pre0, rk, hnb⟩ := end_epochs R ht hs hpc hsg hi
   obtain ⟨okS, preS, hlS, -, -⟩ := src_sync_facts_of hA hs sy hnb (fun _ he => absurd he hne)
@@ -1220,8 +1226,9 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     simp only [certcheck_mach.path_check.lits_at, hl.2.1, hl.2.2.2.1]
   have cur : EpochOk X.linked X.f Es arS psS y.2.1.epoch := by
     refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ ?_
-      (es.sub fun g hg => by rw [hl.2.2.2.2.2]; exact hg)
+      (es.sub fun g hg => by rw [hl.2.2.2.2.2.1]; exact hg)
       (fun alv ha u hu => ⟨aliveLt alv (sameA _ ▸ ha) u hu, hlv alv (sameA _ ▸ ha) u hu⟩) hc.fv ci.1
+      (ltOk psS ((congrArg (·.2.2.2.2.2.2) hlS).trans (srcStart_litTuples hs)))
     · intro j t v hj hv
       rw [evn] at hv
       exact link j t v (Nat.lt_of_lt_of_le hj pre.length_le) hv
@@ -1283,7 +1290,9 @@ theorem last_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
-    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
+    (ltOk : ∀ ps : certcheck_mach.path_check.P, ps.lit_tuples = X.abi.lit_tuples →
+      BeamcProofs.RouteB.Cut.Word.LitTuplesOk Es ps) :
     (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] →
     ((∀ t a, fo ≠ .Edge t a) ∧ ∃ (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState)
       (σ1 : State World) (tr : BeamcProofs.Spec.Trace),
@@ -1299,7 +1308,7 @@ theorem last_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b k arS psS σs := by
   obtain ⟨hlog, -, -, hnb⟩ := end_epochs R ht hs hpc hsg hi
   intro hne
-  have ok0 := ok_at_end R gcG hA ht hs hpc hsg hi coh fa termL (.inl sy) hne side aliveLt S.envT link eps typed
+  have ok0 := ok_at_end R gcG hA ht hs hpc hsg hi coh fa termL (.inl sy) hne side aliveLt S.envT link eps typed ltOk
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   -- every barrier was paired when the walk ended
   obtain ⟨_, _, arS0', psS0', wS0', fo', arE', psE', wE', hs', hwalk', -, hall⟩ := src_walk_of_accepted hA
@@ -1375,7 +1384,9 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
     (reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs)
-    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
+    (ltOk : ∀ ps : certcheck_mach.path_check.P, ps.lit_tuples = X.abi.lit_tuples →
+      BeamcProofs.RouteB.Cut.Word.LitTuplesOk Es ps) :
     ∃ (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState) (σ1 : State World)
       (tr : BeamcProofs.Spec.Trace),
       bu.val = b' ∧ X.f.blocks.val[b']? = some sb ∧
@@ -1394,7 +1405,7 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   · obtain ⟨t, a, h, -⟩ := src_over_end ov hwalk nb
     exact absurd h (nedge t a)
   rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
-    reach safe typed hne with h | ⟨t, a, _, _, _, _, h, -⟩
+    reach safe typed ltOk hne with h | ⟨t, a, _, _, _, _, h, -⟩
   · exact h.2
   · exact absurd h (nedge t a)
 
@@ -1500,6 +1511,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, ar', ps', w', hterm, -⟩, -, -, -, at1, -, -⟩ :=
       end_ready R gcG hA ht (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpc hpx hwalk hsg hi coh fa termL
         side aliveLt sy hnp hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+        (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
     subst hbu
     obtain ⟨uses, ops, -, -, -, -, hts, -, hsh⟩ := src_term_exit hterm hsb nbif
     have hrt : sb.term = .Unreachable := by

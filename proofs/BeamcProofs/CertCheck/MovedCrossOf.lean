@@ -728,7 +728,7 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
     · obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest (Reads.ofState σt.m) ht hr hs
       have hl' := (congrArg Prod.fst hq).trans hlog
       simp only [Prod.mk.injEq] at hl'
-      refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
+      refine .inl ⟨hl'.2.2.2.2.2.1 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, -⟩
       rw [hl'.1] at hb
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
@@ -823,7 +823,7 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
     · obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest (Reads.ofState σt.m) ht hr hs
       have hl' := (congrArg Prod.fst hq).trans hlog
       simp only [Prod.mk.injEq] at hl'
-      refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
+      refine .inl ⟨hl'.2.2.2.2.2.1 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, -⟩
       rw [hl'.1] at hb
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht
@@ -1113,7 +1113,7 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
     · obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest (Reads.ofState σt.m) ht hr hs
       have hl' := (congrArg Prod.fst hq).trans hlog
       simp only [Prod.mk.injEq] at hl'
-      refine .inl ⟨hl'.2.2.2.2.2 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
+      refine .inl ⟨hl'.2.2.2.2.2.1 ▸ run_gcs (rtg_rest hz run end_stuck) _ hgc, ?_⟩
       rintro ⟨_, b, hb, hbe, hbf⟩
       rw [hl'.1] at hb
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwr⟩ := ht

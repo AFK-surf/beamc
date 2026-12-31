@@ -5608,7 +5608,7 @@ mod tests {
 // =============================================================================================
 
 pub use path_check::{
-    barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
+    barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, collect_lit_tuples, csr_slots_of, cut_abi, cut_abi_lits, cut_arg_loc,
     cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, B_ADD, B_CALL_BIF, B_MUL, B_SUB, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
     CUT_NO_SEGMENTS,
 };
@@ -5795,6 +5795,9 @@ mod path_check {
         /// The registers a read leaf may name (trusted ABI data, `segprod::reg_roles`: the
         /// target's register roles, not `sp` / `ctx`), for `reg_leaves_ok` (BAR-NC-KEEP).
         pub reg_roles: Vec<u32>,
+        /// Constant tuples of immediate words (`(lit_id, elem_words)`) from `low.literals`
+        /// (`collect_lit_tuples`), used by `exact_eq_lit_tuple_rule` for inlined `=:=`/`=/=`/`==`/`/=`.
+        pub lit_tuples: Vec<(u32, Vec<u64>)>,
     }
 
     /// The save slots of the CSRs in `mask` (bit k: `mach::X86_CSR[k]`), as the x86-64 prologue
@@ -6084,6 +6087,8 @@ mod path_check {
         /// `(node, word)`, sorted: the value nodes whose word in `epoch` the record gives. Empty
         /// on the path's own `P`; filled in the view of one epoch (`epoch_view`).
         seed: Vec<(u32, u32)>,
+        /// Constant immediate-element tuples from `Abi.lit_tuples` (`exact_eq_lit_tuple_rule`).
+        lit_tuples: Vec<(u32, Vec<u64>)>,
     }
 
     /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
@@ -6553,7 +6558,82 @@ mod path_check {
     /// `cut_args_fit`) under: the BEAM argument locations, the program's atom table, the
     /// heap-top register and the function's stack region (its frame and the encoder's slack
     /// below the entry stack pointer, the return address above).
+    /// Constant tuples (arity `1..=4`) of immediate literals (`Atom`, `Nil`, `Small`) in `lits`,
+    /// encoded as target immediate words.
+    fn lit_immed_word(node: &crate::ssa::LitNode) -> Option<u64> {
+        use crate::abi::{encode_atom, encode_small, TERM_NIL};
+        use crate::ssa::LitNode;
+        match node {
+            LitNode::Atom(id) => Some(encode_atom(*id)),
+            LitNode::Nil => Some(TERM_NIL),
+            LitNode::Small(n) => encode_small(*n),
+            _ => None,
+        }
+    }
+
+    fn collect_tuple_words(lits: &[crate::ssa::LitNode], ch: &[u32]) -> Option<Vec<u64>> {
+        if ch.is_empty() || ch.len() > 4 {
+            return None;
+        }
+        let mut ws = Vec::new();
+        let mut ok = true;
+        let mut j = 0usize;
+        while j < ch.len() && ok {
+            let ci = ch[j] as usize;
+            if ci < lits.len() {
+                match lit_immed_word(&lits[ci]) {
+                    Some(w) => ws.push(w),
+                    None => ok = false,
+                }
+            } else {
+                ok = false;
+            }
+            j += 1;
+        }
+        if ok {
+            Some(ws)
+        } else {
+            None
+        }
+    }
+
+    fn lit_tuple_at(lits: &[crate::ssa::LitNode], idx: usize) -> Option<Vec<u64>> {
+        match &lits[idx] {
+            crate::ssa::LitNode::Tuple(ch) => collect_tuple_words(lits, ch),
+            _ => None,
+        }
+    }
+
+    pub fn collect_lit_tuples(lits: &[crate::ssa::LitNode]) -> Vec<(u32, Vec<u64>)> {
+        let mut out = Vec::new();
+        let mut idx = 0usize;
+        while idx < lits.len() {
+            if idx > u32::MAX as usize {
+                break;
+            }
+            match lit_tuple_at(lits, idx) {
+                Some(ws) => {
+                    out.push((idx as u32, ws));
+                }
+                None => {}
+            }
+            idx += 1;
+        }
+        out
+    }
+
     pub fn cut_abi(target: crate::Target, names: &[String], frame_size: u32, nparams: usize, saved_csr_mask: u8) -> Abi {
+        cut_abi_lits(target, names, frame_size, nparams, saved_csr_mask, Vec::new())
+    }
+
+    pub fn cut_abi_lits(
+        target: crate::Target,
+        names: &[String],
+        frame_size: u32,
+        nparams: usize,
+        saved_csr_mask: u8,
+        lit_tuples: Vec<(u32, Vec<u64>)>,
+    ) -> Abi {
         let ri = crate::mach::reg_info(target);
         let args: &[u8] = ri.args;
         let n = args.len();
@@ -6575,6 +6655,7 @@ mod path_check {
             stack_hi: 8,
             csr_slots: csr_slots_of(saved_csr_mask),
             reg_roles: crate::mach_verify::segprod::reg_roles(target),
+            lit_tuples,
         }
     }
 
@@ -6754,7 +6835,7 @@ mod path_check {
         if !cut_args_fit(target, nparams) {
             return CUT_ABI;
         }
-        let abi = cut_abi(target, &low.atom_table, mf.frame_size, nparams, mf.saved_csr_mask);
+        let abi = cut_abi_lits(target, &low.atom_table, mf.frame_size, nparams, mf.saved_csr_mask, collect_lit_tuples(&low.literals));
         // No value facts from outside: every value starts as `Any` (the witness's type facts are
         // not taken on this route). CHECKMACH-VALS-FROM-FACTS: when source 4 (value facts) is
         // active again, this must become the verified `facts::check(..).vals[fi]` of `f`, never
@@ -7241,6 +7322,7 @@ mod path_check {
             moved: Vec::new(),
             past: Vec::new(),
             seed: Vec::new(),
+            lit_tuples: abi.lit_tuples.clone(),
         };
         ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
@@ -8310,6 +8392,183 @@ mod path_check {
             && lit_says(ar, lit, pol, cond_code(Cond::Lt), wa, wb, if lt { holds } else { !holds })
     }
 
+    fn is_immed_word(w: u64) -> bool {
+        (w & crate::abi::TAG_PRIMARY_MASK) == crate::abi::TAG_PRIMARY_IMMED
+    }
+
+    fn is_small_word(w: u64) -> bool {
+        (w & crate::abi::TAG_SMALL_MASK) == crate::abi::TAG_SMALL
+    }
+
+    /// Does any literal in `all` state `[w + off] == imm` (when `want_eq`) or `!= imm`?
+    fn lit_cmp_word_imm(ar: &Arena, all: &Lits, w: u32, off: i64, ep: u32, imm: u32, want_eq: bool) -> bool {
+        let mut found = false;
+        let mut t = 0usize;
+        while t < all.v.len() && !found {
+            let (n, polt) = all.v[t];
+            if let Node::SetCC(c, p, q) = ar.get(n) {
+                let neg_polt = if polt { false } else { true };
+                let matched = if want_eq {
+                    (c == cond_code(Cond::Eq) && polt) || (c == cond_code(Cond::Ne) && neg_polt)
+                } else {
+                    (c == cond_code(Cond::Ne) && polt) || (c == cond_code(Cond::Eq) && neg_polt)
+                };
+                if matched && ((p == imm && word_at(ar, q, w, off, ep)) || (q == imm && word_at(ar, p, w, off, ep))) {
+                    found = true;
+                }
+            }
+            t += 1;
+        }
+        found
+    }
+
+    fn elems_match_imm(ar: &mut Arena, all: &Lits, elems: &[u64], w: u32, ep: u32, want_eq: bool) -> bool {
+        use crate::abi::TAG_PRIMARY_BOXED;
+        let mut ok = want_eq;
+        let mut i = 0usize;
+        while i < elems.len() {
+            let off = ((i + 1) as i64) * 8 - (TAG_PRIMARY_BOXED as i64);
+            let ev = ar.imm(elems[i]);
+            let m = lit_cmp_word_imm(ar, all, w, off, ep, ev, want_eq);
+            if want_eq {
+                if !m {
+                    ok = false;
+                }
+            } else if m {
+                ok = true;
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    fn elems_ok_for_cmp(elems: &[u64], exact: bool) -> bool {
+        let mut ok = !elems.is_empty();
+        let mut k = 0usize;
+        while k < elems.len() {
+            let ew = elems[k];
+            if !is_immed_word(ew) || (!exact && is_small_word(ew)) {
+                ok = false;
+            }
+            k += 1;
+        }
+        ok
+    }
+
+    fn lit_operand(ar: &Arena, a: u32, b: u32) -> Option<(u32, u32)> {
+        match (ar.get(a), ar.get(b)) {
+            (Node::LitC(id), _) => Some((id, b)),
+            (_, Node::LitC(id)) => Some((id, a)),
+            _ => None,
+        }
+    }
+
+    fn find_lit_tuple(lit_tuples: &[(u32, Vec<u64>)], lit_id: u32) -> usize {
+        let mut found = lit_tuples.len();
+        let mut li = 0usize;
+        while li < lit_tuples.len() {
+            if lit_tuples[li].0 == lit_id {
+                found = li;
+            }
+            li += 1;
+        }
+        found
+    }
+
+    fn lits_with(pre: &Lits, lit: u32, pol: bool) -> Lits {
+        let mut all = Lits::new();
+        let mut ii = 0usize;
+        while ii < pre.v.len() {
+            all.push(pre.v[ii].0, pre.v[ii].1);
+            ii += 1;
+        }
+        all.push(lit, pol);
+        all
+    }
+
+    /// Inlined constant immediate-element tuple comparison (`=:=`, `=/=`, `==`, `/=`):
+    /// matches `mach::emit_const_immed_tuple_eq` without expanding `Node::LitC(lit_id)` into
+    /// `Node::Literal(lit_id)` (the code never takes the literal's address).
+    #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
+    fn exact_eq_lit_tuple_rule(
+        ar: &mut Arena,
+        ps: &P,
+        pre: &Lits,
+        op: u16,
+        a: u32,
+        b: u32,
+        lit: u32,
+        pol: bool,
+        holds: bool,
+        ep: u32,
+        work: &mut u64,
+    ) -> bool {
+        use crate::abi::{make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        if !(op >= OP_CMP && op <= OP_CMP + 3) {
+            return false;
+        }
+        let exact = if op == OP_CMP {
+            true
+        } else if op == OP_CMP + 1 {
+            true
+        } else {
+            false
+        };
+        let eq_op = if op == OP_CMP {
+            true
+        } else if op == OP_CMP + 2 {
+            true
+        } else {
+            false
+        };
+        let want_eq = if eq_op {
+            holds
+        } else if holds {
+            false
+        } else {
+            true
+        };
+        let (lit_id, other) = match lit_operand(ar, a, b) {
+            Some(pair) => pair,
+            None => return false,
+        };
+        let found = find_lit_tuple(&ps.lit_tuples, lit_id);
+        if found == ps.lit_tuples.len() {
+            return false;
+        }
+        let elems = &ps.lit_tuples[found].1;
+        if !elems_ok_for_cmp(elems, exact) {
+            return false;
+        }
+        let alive = alive_at(ps, ep);
+        let now = lits_at(ps, ep);
+        let w = wexpand(ar, &now, &alive, other, ep, work);
+        if w == NONE || !value_leaves_kept(ar, other, NONE, w, NONE) {
+            return false;
+        }
+        let all = lits_with(pre, lit, pol);
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let boxed = ar.imm(TAG_PRIMARY_BOXED);
+        let is_boxed = says_eq(ar, &all, tag, boxed);
+        let not_boxed = says_ne(ar, &all, tag, boxed);
+        let hdr = make_header(HDR_TUPLE, elems.len() as u64);
+        let hdr_ok = pre_header_is(ar, &all, w, hdr, ep);
+        let hdr_imm = ar.imm(hdr);
+        let hdr_ne = lit_cmp_word_imm(ar, &all, w, -2, ep, hdr_imm, false);
+        if want_eq {
+            is_boxed && hdr_ok && elems_match_imm(ar, &all, elems, w, ep, true)
+        } else if not_boxed {
+            true
+        } else if is_boxed && hdr_ne {
+            true
+        } else if is_boxed && hdr_ok {
+            elems_match_imm(ar, &all, elems, w, ep, false)
+        } else {
+            false
+        }
+    }
+
     /// `W_EXACT_EQ_IMM`: `=:=` / `=/=` against an immediate constant word is word equality. The
     /// constant must carry an immediate primary tag (`c & 3 == 3`): "different words ⇒ not `=:=`"
     /// fails for a pointer-tagged constant (two boxed terms can be equal at different addresses).
@@ -8851,6 +9110,9 @@ mod path_check {
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
             _ => return false,
         };
+        if rule == W_TERM_CMP && exact_eq_lit_tuple_rule(ar, ps, pre, op, a, b, lit, pol, holds, ep, work) {
+            return true;
+        }
         let alive = alive_at(ps, ep);
         let now = lits_at(ps, ep);
         let wa = wexpand(ar, &now, &alive, a, ep, work);
@@ -10352,6 +10614,7 @@ mod path_check {
             moved: Vec::new(),
             past: Vec::new(),
             seed: seed.to_vec(),
+            lit_tuples: ps.lit_tuples.clone(),
         };
         q.alive.push((ep, alive_at(ps, ep)));
         if ep == ps.epoch {
@@ -10910,7 +11173,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() }
         }
 
         /// C1: a `Return` / `TailCall` exit needs every CSR to hold its entry word `Csr(r)`.
@@ -11164,7 +11427,7 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             };
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let mut ar = Arena::new();
             let plain = seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[plain], &cert, &one), VALID);
@@ -11335,6 +11598,7 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                lit_tuples: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -11409,6 +11673,7 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                lit_tuples: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -11447,7 +11712,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -11537,6 +11802,7 @@ mod path_check {
                     stack_hi: 64,
                     csr_slots: if saved { alloc::vec![(3, -8)] } else { Vec::new() },
                     reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64),
+                    lit_tuples: Vec::new(),
                 };
                 let f = raise_fn();
                 check_mach(&mut ar, &f, &any_facts(&f), &[seg], &raise_cert(), &abi)
@@ -11549,7 +11815,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -11589,7 +11855,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -11721,7 +11987,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -11863,7 +12129,7 @@ mod path_check {
         #[test]
         fn tuple_arity_switch_after_is_tuple() {
             use crate::abi::{HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = arity_switch_fn();
             let mut ar = Arena::new();
             let seg = arity_switch_seg(&mut ar, HDR_TUPLE, 2, 3);
@@ -11903,7 +12169,7 @@ mod path_check {
             use crate::abi::HDR_TUPLE;
             use crate::certfmt::WordPremise;
             use crate::ssa::{SwitchCase, SwitchKey};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
             let b0 = SsaBlock {
                 id: BlockId(0),
@@ -11973,7 +12239,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -12167,7 +12433,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &any_facts(&f), &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -12551,6 +12817,7 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                lit_tuples: Vec::new(),
             }
         }
 
@@ -13094,7 +13361,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
                 let pa = ar.intern(in_reg(a));
@@ -13290,7 +13557,7 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             cert.paths = alloc::vec![px(Vec::new())];
-            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
@@ -13391,7 +13658,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_boxed_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -13428,7 +13695,7 @@ mod path_check {
         /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
         #[test]
         fn cut_facts_are_refused() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -13487,7 +13754,7 @@ mod path_check {
         /// at another block (or stutters at another block) is refused, not walked from there.
         #[test]
         fn src_walk_starts_at_the_start_cut() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
             let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
@@ -13722,7 +13989,7 @@ mod path_check {
         #[test]
         fn header_word_decides_test_arity() {
             use crate::abi::{make_header, HDR_MAP, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::TestArity(2));
             let check = |k: u64, shifted: bool| {
                 let mut ar = Arena::new();
@@ -13747,7 +14014,7 @@ mod path_check {
         fn branch_join_takes_a_fused_tuple_arity_test() {
             use crate::abi::{make_header, HDR_TUPLE};
             use crate::certfmt::WordPremise;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let b0 = SsaBlock {
                 id: BlockId(0),
                 params: alloc::vec![ValId(0)],
@@ -13839,7 +14106,7 @@ mod path_check {
             let mut g = f.clone();
             g.blocks[0].params = alloc::vec![ValId(0), ValId(2)];
             g.blocks[3].term = SsaTerm::Return(alloc::vec![ValId(2)]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let check2 = |hdr: u64| {
                 let mut ar = Arena::new();
                 let mut s0 = seg(&mut ar, hdr);
@@ -13945,7 +14212,7 @@ mod path_check {
         #[test]
         fn header_and_field_decide_tagged_tuples() {
             use crate::abi::{encode_atom, make_header, HDR_TUPLE};
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = tuple_test_fn(crate::ssa::PrimOp::IsTaggedTuple { arity: 3, tag_atom: 7 });
             let check = |hdr: u64, atom: u64, premises: u32| {
                 let mut ar = Arena::new();
@@ -14018,7 +14285,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_lists_by_either_test() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::List);
             let mut ar = Arena::new();
             let seg = list_test_seg(&mut ar);
@@ -14036,7 +14303,7 @@ mod path_check {
 
         #[test]
         fn type_set_decides_immediate_type_tests() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);

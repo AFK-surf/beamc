@@ -301,10 +301,12 @@ theorem lift_eq' {α} {x y : α} (h : lift x = ok y) : y = x := (Result.ok_injec
 
 /-- **`cut_abi`'s heap register is in its `reg_roles`** (both from `reg_info target`). -/
 theorem cut_abi_heap {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32}
-    {np : Usize} {mask : U8} {abi : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi) :
+    {np : Usize} {mask : U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    {abi : certcheck_mach.path_check.Abi}
+    (h : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok abi) :
     ∃ q ∈ (alloc.vec.Vec.deref abi.reg_roles).val, q.val = abi.heap_reg.val := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨ri, hri, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

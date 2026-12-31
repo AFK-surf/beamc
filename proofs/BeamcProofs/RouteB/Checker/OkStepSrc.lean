@@ -214,7 +214,7 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     Ok S f V a' q := by
   refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, LitsIn.grow g h.2.2.1, h.2.2.2.1.prefix g.absPre,
     fun step0 lit0 pol0 ep e bn => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp⟩ := h.2.2.2.2 step0 lit0 pol0 ep e bn
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h.2.2.2.2 step0 lit0 pol0 ep e bn
   have typed := ty vs.typed
   have flag : ∀ {l : Nat}, l < a.nodes.val.length → LitFlag (wArena a) ρ l →
       LitFlag (wArena a') ρ l := fun hl => LitFlag.grow g.wPre
@@ -225,7 +225,8 @@ theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     es.keep rfl rfl rfl rfl (fun _ _ h => h), al.grow g.len (fun _ h hi => ⟨h, hi⟩),
     fun now hn => ?_, fun st l p e2 => ?_,
     fun floor hf => (cmp floor hf).extend g.pre h.1 bd rfl (fun _ _ => rfl)
-      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1⟩
+      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1,
+    ltOk⟩
   · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
     exact ⟨lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp),
       fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len, fun p hp => flag (lslt p hp) (lf p hp)⟩
@@ -327,7 +328,7 @@ theorem join_row_ok {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (lanes : EnvLanes f ar ps) (ok : Ok S f V ar q) :
     Ok S f V ar' q ∧ (absArena ar').WF ∧ absArena ar <+: absArena ar' ∧ EnvLanes f ar' ps' ∧
-      ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) := by
+      ps'.lits = ps.lits ∧ (ps'.decided, ps'.gc_epochs, ps'.lit_at, ps'.lits_ep, ps'.bars, ps'.next_bar, ps'.alive, ps'.lit_tuples) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive, ps.lit_tuples) := by
   obtain ⟨uses, args, ar1, s3, hu, hs, nov1, hn, hq, -, tk⟩ := join_row_true h
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   have rel := instr_sym_realizes hq nov bound
@@ -397,7 +398,7 @@ def JInv (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (q ps0
   ar.overflow = false ∧ ((absArena ar).length < NONE →
     absArena ar0 <+: absArena ar ∧
     (Ok S f V ar0 q → (absArena ar0).WF → EnvLanes f ar0 ps0 →
-      Ok S f V ar q ∧ (absArena ar).WF ∧ EnvLanes f ar ps ∧ ps.lits = ps0.lits ∧ (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive) = (ps0.decided, ps0.gc_epochs, ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar, ps0.alive)))
+      Ok S f V ar q ∧ (absArena ar).WF ∧ EnvLanes f ar ps ∧ ps.lits = ps0.lits ∧ (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive, ps.lit_tuples) = (ps0.decided, ps0.gc_epochs, ps0.lit_at, ps0.lits_ep, ps0.bars, ps0.next_bar, ps0.alive, ps0.lit_tuples)))
 
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
 theorem JInv.start {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {q ps0 : certcheck_mach.path_check.P}
@@ -467,7 +468,7 @@ theorem ok_src_join {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     (justOkAny : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds b : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (b, ar', w') →
       KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → Ok S f V ar ps → Ok S f V ar' ps)
-    (fin : FinUnder S ar') (lits1 : ps1.lits = ps.lits) (litat1 : (ps1.decided, ps1.gc_epochs, ps1.lit_at, ps1.lits_ep, ps1.bars, ps1.next_bar, ps1.alive) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive)) :
+    (fin : FinUnder S ar') (lits1 : ps1.lits = ps.lits) (litat1 : (ps1.decided, ps1.gc_epochs, ps1.lit_at, ps1.lits_ep, ps1.bars, ps1.next_bar, ps1.alive, ps1.lit_tuples) = (ps.decided, ps.gc_epochs, ps.lit_at, ps.lits_ep, ps.bars, ps.next_bar, ps.alive, ps.lit_tuples)) :
     absArena ar1 <+: absArena ar' ∧
       (Ok S f V ar1 ps → (absArena ar1).WF → EnvLanes f ar1 ps1 →
         Ok S f V ar' ps' ∧ Ok S f V ar' ps ∧ (absArena ar').WF) := by

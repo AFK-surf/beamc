@@ -283,7 +283,8 @@ theorem bootCtxArgs_of_short {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcPr
 `cut_abi` builds for the function's `nparams` parameters, within `cut_args_fit`, on the real ABI. -/
 theorem argLocsCut_of_cut_abi {X : CutCtx World} {target : BeamcCore.Opt.Target}
     {names : Slice String} {fs : Std.U32} {nparams : Std.Usize} {mask : Std.U8}
-    (h : certcheck_mach.path_check.cut_abi target names fs nparams mask = ok X.abi)
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    (h : certcheck_mach.path_check.cut_abi_lits target names fs nparams mask lts = ok X.abi)
     (hn : X.entry.length = nparams.val)
     (hfit : nparams.val ≤ (CertCheck.CutArgLoc.regArgs target).length + 16)
     (harch : X.arch.cArgs = CertCheck.CutArgLoc.regArgs target) :

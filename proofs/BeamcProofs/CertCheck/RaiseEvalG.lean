@@ -56,19 +56,19 @@ theorem produce_ok :
   System.Platform.numBits_eq.elim produce_ok_32 produce_ok_64
 
 theorem cutAbi_ok_32 (h : System.Platform.numBits = 32) :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 8#u32 1#usize 0#u8 =
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 8#u32 1#usize 0#u8 (vec []) =
       ok abi := by
   conv_lhs => cbv
   first | done | rfl
 
 theorem cutAbi_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 8#u32 1#usize 0#u8 =
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 8#u32 1#usize 0#u8 (vec []) =
       ok abi := by
   conv_lhs => cbv
   first | done | rfl
 
 theorem cutAbi_ok :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 8#u32 1#usize 0#u8 =
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 8#u32 1#usize 0#u8 (vec []) =
       ok abi :=
   System.Platform.numBits_eq.elim cutAbi_ok_32 cutAbi_ok_64
 

@@ -50,12 +50,14 @@ structure RunFacts (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.
   /-- LIT-NONIMM: a literal-pool word is a list or boxed pointer, never an immediate
   (`EnvSide.ptr`). Read by `term_eq_fast_rule`. -/
   lit : ∀ (i : Nat) (n : Std.U32), (wArena T)[i]? = some (.Literal n) → ρ i &&& 3#64 ≠ 3#64
-  /-- **The epochs since the last collection** (BIFCMP-EPOCH-CARRY): the memory of each holds the view too, so
+  /-- The epochs since the last collection (BIFCMP-EPOCH-CARRY): the memory of each holds the view too, so
   the epoch's operands may be expanded over its loads. -/
   carry : ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
     ∀ y : Std.U32, floor.val ≤ y.val → y.val ≤ ep.val → ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now →
       ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (alive : Slice Std.U32),
         Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y
+  /-- Every entry of `ps.lit_tuples` describes a tuple literal in `V.literal` with immediate element words. -/
+  litTuples : LitTuplesOk V ps
 
 /-- **`RunFacts` from what `Ok` carries of the epoch**: `EnvSide`, `AliveLive`, the comparisons'
 contract, and the arena's literals linked (`LitsIn`). -/
@@ -67,11 +69,13 @@ theorem RunFacts.of_epoch {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env}
     (cmp : ∀ floor,
       certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
       TermCmpRun V.names ps floor ep T E ρ)
+    (litTuples : LitTuplesOk V ps)
     (carry : ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
       ∀ y : Std.U32, floor.val ≤ y.val → y.val ≤ ep.val → ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now →
         ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (alive : Slice Std.U32),
           Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y) : RunFacts V ps ep T E ρ where
   carry := carry
+  litTuples := litTuples
   view := typeSetRun_of_viewMem es.view
   cmp := cmp
   alive alv h u hu := (al alv h u hu).1

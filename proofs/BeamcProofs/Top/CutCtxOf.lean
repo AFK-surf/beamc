@@ -472,8 +472,9 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
       (alloc.vec.Vec.deref out.cut_labels) = ok true
   nparams : certcheck_mach.path_check.entry_params d.lf.ssa = ok d.nparams
   fit : certcheck_mach.path_check.cut_args_fit target d.nparams = ok true
-  abi : certcheck_mach.path_check.cut_abi target (alloc.vec.Vec.deref low.atom_table)
-    d.mf.frame_size d.nparams d.mf.saved_csr_mask = ok d.abi
+  litTuples_eq : certcheck_mach.path_check.collect_lit_tuples (alloc.vec.Vec.deref low.literals) = ok d.abi.lit_tuples
+  abi : certcheck_mach.path_check.cut_abi_lits target (alloc.vec.Vec.deref low.atom_table)
+    d.mf.frame_size d.nparams d.mf.saved_csr_mask d.abi.lit_tuples = ok d.abi
   /-- `check_mach` accepted, from `d.arP` to `d.arE` (`check_mach_listed`, then `arena_facts_ok` and
   `tgt_cover`: rule 4's `CutGood`, `TgtCover.tgt_cover_sound`). -/
   checked : certcheck_mach.path_check.check_mach d.arP d.lf.ssa d.vals d.segs d.cert d.abi =
@@ -536,6 +537,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   · exact absurd (Result.ok_injective h) valid_ne_abi
   rename_i hb2t
   subst hb2t
+  obtain ⟨lts, hlts, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨abi, habi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨vals, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨i3, ar2⟩, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -559,6 +561,20 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   obtain ⟨-, -, bv, hbv⟩ := checkMachListed_meta hl
   refine ⟨⟨lf, mf, cert, alloc.vec.Vec.deref out.segs, nparams, abi, bv,
     alloc.vec.Vec.deref vals, ar1, ar2⟩, ?_⟩
+  have habi_lt : abi.lit_tuples = lts := by
+    have h0 := habi
+    unfold certcheck_mach.path_check.cut_abi_lits at h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    obtain ⟨_, _, h0⟩ := (bind_eq_ok _ _ _).mp h0
+    have e := Result.ok_injective h0
+    rw [← e]
   exact {
     lf := by rw [List.getElem?_eq_getElem hil, el]
     mf := by rw [List.getElem?_eq_getElem him, em]
@@ -567,7 +583,8 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     segs := ⟨ar, out, hnew, hprod, rfl, hb1⟩
     nparams := hnp
     fit := hb2
-    abi := habi
+    litTuples_eq := by rw [habi_lt]; exact hlts
+    abi := by rw [habi_lt]; exact habi
     checked := hcm
     listed := hl
     facts := hfa

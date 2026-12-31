@@ -906,6 +906,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         barrier_ready R0 gcG hA ht hy hpc hsg hi hte
           (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
           hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+          (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
       obtain ⟨tr1, st1, -, -⟩ := sil.1.andThen st1 er1 pk1
       have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -1367,7 +1368,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             rw [← hle]
             simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
               certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
-          exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+          exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
             ((epochOk_at at1.ok hb1 hle' (by dsimp only; omega)).extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
         · -- Miss (`flag = 0`, `Next`): contradicts `hoff` via `RaisedOff.srcOff_of_prim_branch`!
           exfalso
@@ -1774,7 +1775,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
               certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
           have ok1 := epochOk_at at1.ok hb1 hle' (by dsimp only; omega)
-          exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+          exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
             (ok1.extend n01 at1.ok.1 kids1 wf1 typed1 S.envT)
 
 /-! ## A builtin's call -/

@@ -630,6 +630,31 @@ theorem gt_term_cmp_carried {ar : Arena} {ps : certcheck_mach.path_check.P} {op 
   unfold certcheck_mach.path_check.term_cmp_carried
   jcrawl
 
+set_option maxHeartbeats 2000000 in
+theorem gt_elems_match_imm {ar : Arena} {all : certcheck_word.Lits} {elems : Slice U64}
+    {w ep : U32} {want_eq : Bool} :
+    GT ar (certcheck_mach.path_check.elems_match_imm ar all elems w ep want_eq) (fun x => x.2) := by
+  unfold certcheck_mach.path_check.elems_match_imm certcheck_mach.path_check.elems_match_imm_loop
+  refine gt_loop (ga := fun (x : Arena × Bool × Usize) => x.1)
+    (gb := fun (y : Bool × Arena) => y.2) _ ?_ (ar, want_eq, 0#usize)
+  rintro ⟨ar1, ok1, i1⟩
+  dsimp only
+  unfold certcheck_mach.path_check.elems_match_imm_loop.body
+  jcrawl
+
+set_option maxHeartbeats 3000000 in
+theorem gt_exact_eq_lit_tuple_rule {ar : Arena} {ps : certcheck_mach.path_check.P}
+    {pre : certcheck_word.Lits} {op : U16} {a b lit : U32} {pol holds : Bool} {ep : U32}
+    {work : U64} :
+    GT ar (certcheck_mach.path_check.exact_eq_lit_tuple_rule ar ps pre op a b lit pol holds ep work)
+      (fun x => x.2.1) := by
+  have j0 := @gt_alu
+  have j1 := @gt_lit_says
+  have j2 := @gt_pre_header_is
+  have j3 := @gt_elems_match_imm
+  unfold certcheck_mach.path_check.exact_eq_lit_tuple_rule
+  jcrawl
+
 set_option maxHeartbeats 3000000 in
 set_option maxHeartbeats 3000000 in
 theorem gt_word_rule_W_I64_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} {pre : certcheck_word.Lits}
@@ -658,6 +683,7 @@ theorem gt_word_rule_W_I64_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} {
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -689,6 +715,7 @@ theorem gt_word_rule_W_TERM_ORDER {ar : Arena} {ps : certcheck_mach.path_check.P
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -720,6 +747,7 @@ theorem gt_word_rule_W_TERM_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} 
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -751,6 +779,7 @@ theorem gt_word_rule_W_EXACT_EQ_IMM {ar : Arena} {ps : certcheck_mach.path_check
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -782,6 +811,7 @@ theorem gt_word_rule_W_TERM_ADD {ar : Arena} {ps : certcheck_mach.path_check.P} 
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -813,6 +843,7 @@ theorem gt_word_rule_W_HDR_ARITY {ar : Arena} {ps : certcheck_mach.path_check.P}
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -844,6 +875,7 @@ theorem gt_word_rule_W_TYPE_SET {ar : Arena} {ps : certcheck_mach.path_check.P} 
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -875,6 +907,7 @@ theorem gt_word_rule_W_UNBOX {ar : Arena} {ps : certcheck_mach.path_check.P} {pr
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -906,6 +939,7 @@ theorem gt_word_rule_W_I64_ARITH {ar : Arena} {ps : certcheck_mach.path_check.P}
   have j18 := @gt_hdr_arity_rule
   have j19 := @gt_type_set_rule
   have j20 := @gt_term_cmp_carried
+  have j21 := @gt_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   jcrawl
@@ -1730,6 +1764,33 @@ theorem gtw_term_cmp_carried {ar : Arena} {ps : certcheck_mach.path_check.P} {op
   unfold certcheck_mach.path_check.term_cmp_carried
   wcrawl
 
+set_option maxHeartbeats 2000000 in
+theorem gtw_elems_match_imm {ar : Arena} {all : certcheck_word.Lits} {elems : Slice U64}
+    {w ep : U32} {want_eq : Bool} :
+    GTW ar (certcheck_mach.path_check.elems_match_imm ar all elems w ep want_eq) (fun x => x.2) := by
+  have jw0 := @gtw_imm
+  unfold certcheck_mach.path_check.elems_match_imm certcheck_mach.path_check.elems_match_imm_loop
+  refine gtw_loop (ga := fun (x : Arena × Bool × Usize) => x.1)
+    (gb := fun (y : Bool × Arena) => y.2) _ ?_ (ar, want_eq, 0#usize)
+  rintro ⟨ar1, ok1, i1⟩
+  dsimp only
+  unfold certcheck_mach.path_check.elems_match_imm_loop.body
+  wcrawl
+
+set_option maxHeartbeats 3000000 in
+theorem gtw_exact_eq_lit_tuple_rule {ar : Arena} {ps : certcheck_mach.path_check.P}
+    {pre : certcheck_word.Lits} {op : U16} {a b lit : U32} {pol holds : Bool} {ep : U32}
+    {work : U64} :
+    GTW ar (certcheck_mach.path_check.exact_eq_lit_tuple_rule ar ps pre op a b lit pol holds ep work)
+      (fun x => x.2.1) := by
+  have jw0 := @gtw_imm
+  have jw12 := @gtw_wexpand
+  have jw13 := @gtw_alu
+  have jw29 := @gtw_pre_header_is
+  have jw34 := @gtw_elems_match_imm
+  unfold certcheck_mach.path_check.exact_eq_lit_tuple_rule
+  wcrawl
+
 set_option maxHeartbeats 3000000 in
 set_option maxHeartbeats 3000000 in
 theorem gtw_word_rule_W_I64_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} {pre : certcheck_word.Lits}
@@ -1772,6 +1833,7 @@ theorem gtw_word_rule_W_I64_CMP {ar : Arena} {ps : certcheck_mach.path_check.P} 
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -1817,6 +1879,7 @@ theorem gtw_word_rule_W_TERM_ORDER {ar : Arena} {ps : certcheck_mach.path_check.
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -1862,6 +1925,7 @@ theorem gtw_word_rule_W_TERM_CMP {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -1907,6 +1971,7 @@ theorem gtw_word_rule_W_EXACT_EQ_IMM {ar : Arena} {ps : certcheck_mach.path_chec
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -1952,6 +2017,7 @@ theorem gtw_word_rule_W_TERM_ADD {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -1997,6 +2063,7 @@ theorem gtw_word_rule_W_HDR_ARITY {ar : Arena} {ps : certcheck_mach.path_check.P
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -2042,6 +2109,7 @@ theorem gtw_word_rule_W_TYPE_SET {ar : Arena} {ps : certcheck_mach.path_check.P}
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -2087,6 +2155,7 @@ theorem gtw_word_rule_W_UNBOX {ar : Arena} {ps : certcheck_mach.path_check.P} {p
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -2132,6 +2201,7 @@ theorem gtw_word_rule_W_I64_ARITH {ar : Arena} {ps : certcheck_mach.path_check.P
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   subst h
   unfold certcheck_mach.path_check.word_rule
   wcrawl
@@ -2177,6 +2247,7 @@ theorem gtw_word_rule_other {ar : Arena} {ps : certcheck_mach.path_check.P} {pre
   have jw31 := @gtw_hdr_arity_rule
   have jw32 := @gtw_type_set_rule
   have jw33 := @gtw_term_cmp_carried
+  have jw34 := @gtw_exact_eq_lit_tuple_rule
   unfold certcheck_mach.path_check.word_rule
   wcrawl
 

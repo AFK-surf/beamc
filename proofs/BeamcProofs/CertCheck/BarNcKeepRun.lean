@@ -55,7 +55,7 @@ theorem sIn_start {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hcm : certcheck_mach.path_check.check_mach arA f vals segs cert abi =
       ok (opt_verify.VALID, arA'))
     {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
-    (habi : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi)
+    (habi : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok abi)
     {bifs : Slice (U32 × U32 × Usize)} {c : Nat}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {work work1 : U64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {env : alloc.vec.Vec U32}
@@ -67,10 +67,12 @@ theorem sIn_start {arA arA' : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 /-- `cut_abi`'s `reg_roles` is `segprod::reg_roles target`. -/
 theorem cut_abi_roles {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32}
-    {np : Usize} {mask : U8} {abi : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi) :
+    {np : Usize} {mask : U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    {abi : certcheck_mach.path_check.Abi}
+    (h : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok abi) :
     mach_verify.segprod.reg_roles target = ok abi.reg_roles := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨ri, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

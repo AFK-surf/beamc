@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutContract
 import BeamcProofs.RouteB.Checker.SideOf
+import BeamcProofs.RouteB.Checker.RunPremise
 
 /-!
 # `EnvSide`'s literal half on the cut walk (B3; ALIVE-LIVE's sibling)
@@ -38,6 +39,28 @@ structure CutCtx.LitFacts (X : CutCtx World) : Prop where
   ptr : ∀ (n : Std.U32) a, X.litAddr n.val = some a → a &&& 3#64 ≠ 3#64
   /-- A linked literal has a value. -/
   value : ∀ n : Std.U32, X.linked n.val → ∃ v, X.link.literal n.val = some v
+  /-- Atom table uniqueness and soundness of `X.abi.lit_tuples` against `X.link.literal`. -/
+  litTuples : X.names.names.Nodup ∧
+    ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
+      (litId, elems) ∈ X.abi.lit_tuples.val →
+      ∀ v, X.link.literal litId.val = some v →
+        ∃ vs : List FullVal, v = .tuple vs ∧
+          ∃ hlen : vs.length = elems.val.length,
+          elems.val.length < 2 ^ 58 ∧
+          ∀ (k : Nat) (hk : k < elems.val.length),
+            (∀ h : HeapView, FullRepr h (BitVec.ofNat 64 elems.val[k].val) (vs[k]'(by omega))) ∧
+            (elems.val[k].val &&& 15 ≠ 15 →
+              (∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil)
+
+/-- **`LitTuplesOk`** for a record whose `lit_tuples` equals `X.abi.lit_tuples`. -/
+theorem litTuplesOk_of_facts {X : CutCtx World} (lf : X.LitFacts)
+    {Es : BeamcProofs.SsaSym.Env} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    (hlit : Es.literal = X.link.literal) (hnames : Es.names = X.names.names)
+    (hlt : ps.lit_tuples = X.abi.lit_tuples) :
+    BeamcProofs.RouteB.Cut.Word.LitTuplesOk Es ps := by
+  unfold BeamcProofs.RouteB.Cut.Word.LitTuplesOk
+  rw [hnames, hlit, hlt]
+  exact lf.litTuples
 
 /-- **A literal's address is a term**: the word the run's constants give a linked literal represents its value, in every
 view that reads the constant area. -/

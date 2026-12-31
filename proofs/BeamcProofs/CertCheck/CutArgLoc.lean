@@ -119,13 +119,14 @@ theorem ctx_off_val (d : Std.Usize) (hd : d.val < 16) {i3 i4 : Std.I32}
 of the `Abi` is `argLoc (regArgs target) j`. -/
 theorem cut_abi_arg_locs {target : BeamcCore.Opt.Target} {names : Slice String}
     {frame_size : Std.U32} {nparams : Std.Usize} {mask : Std.U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     {abi' : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi target names frame_size nparams mask = ok abi')
+    (h : certcheck_mach.path_check.cut_abi_lits target names frame_size nparams mask lts = ok abi')
     (hfit : nparams.val ≤ (regArgs target).length + 16) :
     abi'.arg_locs.val.length = nparams.val ∧
       ∀ j (hj : j < abi'.arg_locs.val.length),
         (argLoc (regArgs target) j).Is (abi'.arg_locs.val[j]) := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨ri, hri, h⟩ := (bind_eq_ok _ _ _).mp h
   have hargs := reg_info_args hri
   obtain ⟨locs, hlocs, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -137,7 +138,7 @@ theorem cut_abi_arg_locs {target : BeamcCore.Opt.Target} {names : Slice String}
   rw [hal]
   have hn : (Slice.len ri.args).val = (regArgs target).length := by
     rw [← hargs]; simp
-  unfold certcheck_mach.path_check.cut_abi_loop at hlocs
+  unfold certcheck_mach.path_check.cut_abi_lits_loop at hlocs
   refine loop_success _
     (fun x : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc × Std.Usize =>
       x.1.val.length = x.2.val ∧ x.2.val ≤ nparams.val ∧
@@ -146,7 +147,7 @@ theorem cut_abi_arg_locs {target : BeamcCore.Opt.Target} {names : Slice String}
         ∀ j (hj : j < r.val.length), (argLoc (regArgs target) j).Is (r.val[j]))
     ?_ ?_ _ _ ⟨by simp, by simp, fun j hj => by simp at hj⟩ hlocs
   · rintro ⟨v, i⟩ ⟨v', i'⟩ ⟨hlen, hle, hall⟩ step
-    unfold certcheck_mach.path_check.cut_abi_loop.body at step
+    unfold certcheck_mach.path_check.cut_abi_lits_loop.body at step
     dsimp only at step ⊢
     split at step
     · rename_i hlt
@@ -214,7 +215,7 @@ theorem cut_abi_arg_locs {target : BeamcCore.Opt.Target} {names : Slice String}
     · have := Result.ok_injective step
       simp at this
   · rintro ⟨v, i⟩ r ⟨hlen, hle, hall⟩ step
-    unfold certcheck_mach.path_check.cut_abi_loop.body at step
+    unfold certcheck_mach.path_check.cut_abi_lits_loop.body at step
     dsimp only at step hlen hle hall
     split at step
     · obtain ⟨v1, -, step⟩ := (bind_eq_ok _ _ _).mp step

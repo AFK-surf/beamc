@@ -268,7 +268,7 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     peel_bind h as ss
     peel_bind h as nres
     peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps,
-      vsd, vals⟩ with h0
+      vsd, vlt, vals⟩ with h0
     have k : (i1, i4, vsd) = (ps.next_bar, ps.step, ps.seed) := by
       unfold certcheck_mach.path_check.tgt_event_loop0 at h0
       refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
@@ -401,7 +401,7 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     peel_bind h as ss
     peel_bind h as nres
     peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps,
-      vsd, vals⟩ with h0
+      vsd, vlt, vals⟩ with h0
     have k : (isLo, isHi) = (ps.stack_lo, ps.stack_hi) := by
       unfold certcheck_mach.path_check.tgt_event_loop0 at h0
       refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
@@ -497,6 +497,113 @@ theorem srcStart_stack {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   exact WalkRun.stack hw
 
+/-- `tgt_event` preserves the record's `lit_tuples`. -/
+theorem tgt_event_lit_tuples {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
+    {ev : certcheck_mach.Ev} {r}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
+    r.2.2.2.1.lit_tuples = ps.lit_tuples := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  cases ev with
+  | Barrier step op imm args =>
+    simp only at h
+    peel_bind h as i
+    peel_bind h as ss
+    peel_bind h as nres
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, isLo, isHi, v11a, vmv, vps,
+      vsd, vlt, vals⟩ with h0
+    have k : vlt = ps.lit_tuples := by
+      unfold certcheck_mach.path_check.tgt_event_loop0 at h0
+      refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+        (fun r => r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.lit_tuples)
+        (fun _ _ _ _ => trivial) ?_ _ _ trivial h0
+      rintro ⟨v, k⟩ y - step
+      unfold certcheck_mach.path_check.tgt_event_loop0.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · peel_bind step as ⟨i1, v1⟩
+        change (Std.bind _ _) = _ at step
+        peel_bind step
+        peel_bind step
+        simp at step
+      · rw [← ControlFlow.done.inj (Result.ok_injective step)]
+    subst k
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
+    change (Std.bind _ _) = _ at h
+    peel_bind h as terms
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨b, ar2, st1, cur1⟩
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h
+      peel_bind h
+      peel_bind h
+      peel_bind h as b1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · peel_bind h as l1
+        peel_bind h as now
+        peel_bind h as v12
+        peel_bind h as v13
+        rw [← Result.ok_injective h]
+      · peel_bind h as now
+        peel_bind h as now1
+        peel_bind h as v11
+        peel_bind h as v12
+        rw [← Result.ok_injective h]
+    · rw [← Result.ok_injective h]
+  | Branch step cond taken =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    rw [← Result.ok_injective h]
+  | Fails step fails failed =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [← Result.ok_injective h]
+  | Gc _ =>
+    peel_bind h
+    peel_bind h
+    peel_bind h as l
+    peel_bind h as b
+    peel_bind h as v
+    peel_bind h as i
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v1
+    rw [← Result.ok_injective h]
+  | End _ e => simp only at h; rw [← Result.ok_injective h]
+  | Bad x => simp only at h; rw [← Result.ok_injective h]
+
+/-- The target walk keeps the record's `lit_tuples`. -/
+theorem WalkRun.litTuples {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    (h : WalkRun s choices x0 ps0 n y ps) :
+    ps.lit_tuples = ps0.lit_tuples := by
+  induction h with
+  | refl => rfl
+  | iter _ _ ih => exact ih
+  | event _ ht ih => exact (tgt_event_lit_tuples ht).trans ih
+
+/-- The src walk starts with the ABI's `lit_tuples`. -/
+theorem srcStart_litTuples {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
+    psS0.lit_tuples = X.abi.lit_tuples := by
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
+  exact WalkRun.litTuples hw
+
 /-- **The rest of the path's target walk**: from the walk's state `y` (index `i`) to its `End`, whose
 record is the src walk's log. The record at `y` is well formed for `y`'s epoch (`RecOk`). -/
 theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
@@ -558,7 +665,7 @@ theorem gcs_sub (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ := tgt_rest R ht hy hs
   have hl' := hl.trans hlog
   simp only [Prod.mk.injEq] at hl'
-  rw [hl'.2.2.2.2.2]
+  rw [hl'.2.2.2.2.2.1]
   exact run_gcs run
 
 /-! ## At a barrier -/
@@ -695,7 +802,9 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
       ∀ u ∈ alv.val, u.val < ar.nodes.val.length)
     (envT : EnvTyped X.f Es) (link : ValLinkV arS arS vn Es)
     (eps : EpsOk X.linked X.f Es arS psS y.2.1.epoch.val)
-    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS)) :
+    (typed : BeamcProofs.SsaSym.TypedOps X.f (absArena arS))
+    (ltOk : ∀ ps : certcheck_mach.path_check.P, ps.lit_tuples = X.abi.lit_tuples →
+      BeamcProofs.RouteB.Cut.Word.LitTuplesOk Es ps) :
     Ok X.linked X.f Es arS psS ∧ EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hep, -, pre0, hnb, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have more : psS.next_pair.val < psS0.bars.val.length := by
@@ -711,6 +820,7 @@ theorem ok_at_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat
       (es.sub (gcs_sub R ht hy hs hlog))
       (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1
+      (ltOk psS ((congrArg (·.2.2.2.2.2.2) hlog).trans (srcStart_litTuples hs)))
     · intro i t v hi hv
       rw [evn] at hv
       exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv

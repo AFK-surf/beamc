@@ -1044,7 +1044,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
             })
     };
     let np = f.blocks[0].params.len();
-    let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask);
+    let abi = beamc_core::certcheck_mach::cut_abi_lits(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask, beamc_core::certcheck_mach::collect_lit_tuples(&low.literals));
     let mut contracts = Vec::new();
     let mut arg_locs = Vec::new();
     for i in 0..f.blocks[0].params.len() {
@@ -1106,7 +1106,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_blocks));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
-    let walk_abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len(), mf.saved_csr_mask);
+    let walk_abi = beamc_core::certcheck_mach::cut_abi_lits(Target::LinuxX86_64, &low.atom_table, mf.frame_size, f.blocks[0].params.len(), mf.saved_csr_mask, beamc_core::certcheck_mach::collect_lit_tuples(&low.literals));
     // The CSR entry words are found as a greatest fixpoint: every cut but the entry starts out
     // claiming each CSR's word at `Reg r` and at its save slot, and the rounds below keep only
     // the locations holding it on every incoming path. (Starting from nothing, a loop's back
@@ -1321,7 +1321,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     if !beamc_core::certcheck_mach::cut_args_fit(Target::LinuxX86_64, np) {
         return Err("args-beyond-x-regs".into());
     }
-    let abi = beamc_core::certcheck_mach::cut_abi(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask);
+    let abi = beamc_core::certcheck_mach::cut_abi_lits(Target::LinuxX86_64, &low.atom_table, mf.frame_size, np, mf.saved_csr_mask, beamc_core::certcheck_mach::collect_lit_tuples(&low.literals));
     let cuts: Vec<(u32, u32)> = cut_labels.iter().copied().zip(cut_blocks.iter().copied()).collect();
     let inv: Vec<CutInv> = cuts
         .iter()
