@@ -2469,7 +2469,6 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, -, step⟩ := step
-        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
