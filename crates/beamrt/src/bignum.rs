@@ -1301,6 +1301,9 @@ pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifRes
         }
         return Ok(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
     }
+    if !may_take(xa.len() * ya.len()) {
+        return Err(Exc::system_limit());
+    }
     #[cfg(target_arch = "wasm32")]
     {
         WasmMagnitude::product(xa, ya).into_term(a, neg)
@@ -1325,7 +1328,7 @@ pub(crate) fn shift_exceeds_limit(x: usize, n: u64) -> bool {
 }
 
 /// `x div y` (or `x rem y` with `rem`) of two integer terms: `None` if either is not an
-/// integer, `Some(None)` on division by zero. Truncating; the remainder has the sign of `x`.
+/// integer, `Some(None)` on division by zero (and where the scope ends, [`may_take`]). Truncating; the remainder has the sign of `x`.
 pub fn divrem_terms<A: TermAlloc + ?Sized>(
     a: &mut A,
     x: Eterm,
@@ -1334,7 +1337,7 @@ pub fn divrem_terms<A: TermAlloc + ?Sized>(
 ) -> Option<Option<Eterm>> {
     let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
     let (xa, ya) = (xr.mag(), yr.mag());
-    if ya.is_empty() {
+    if ya.is_empty() || !may_take(xa.len().saturating_sub(ya.len()) * ya.len()) {
         return Some(None);
     }
     Some(Some(with_scratch(|s| {

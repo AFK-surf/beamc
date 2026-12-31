@@ -907,6 +907,79 @@ fn what_is_gone_through_many_times_is_work() {
     assert_eq!(outcome, "{returned,normal}");
 }
 
+/// Matches `NIL` with a specification of one clause: what it gives, `None` where the guards fail.
+fn matched(h: &mut Proc, guards: &[Eterm], body: Eterm) -> Option<Eterm> {
+    let (guards, body) = (h.list(guards), h.list(&[body]));
+    let clause = h.tuple(&[atom("_"), guards, body]);
+    let spec = crate::ets::ms::MatchSpec::compile(h.list(&[clause]).0).expect("a match specification");
+    let mut out = crate::nif::heap::Heap::new();
+    let result = spec.run(Eterm::NIL.0, &mut out)?;
+    Some(heap::copy_term(Eterm(result), h.process()))
+}
+
+/// Arithmetic of match specifications counts as that of the builtins does: what a product or a quotient
+/// takes, not how many expressions there are. What is not evaluated does not count.
+#[test]
+fn arithmetic_of_match_specifications_is_work() {
+    /// An integer of so many limbs that a product of two takes more steps than the scope below has words.
+    const WIDE: usize = 8000;
+    fn numbers(h: &mut Proc) -> [Eterm; 3] {
+        let [a, b] = [WIDE, 2 * WIDE].map(|limbs| heap::make_bignum(h.process(), false, &vec![u64::MAX; limbs]));
+        [a, b, Eterm::small(0)]
+    }
+    let counted = ends(256 * MB, |h| {
+        let [a, b, zero] = numbers(h);
+        for (name, [x, y]) in [("*", [a, a]), ("div", [b, a]), ("rem", [b, a])] {
+            let call = h.tuple(&[atom(name), x, y]);
+            h.process().ctx.reds_left = 4000;
+            let result = matched(h, &[], call).unwrap();
+            // Four steps are a word, of which there are 64 to a reduction.
+            assert!(h.process().ctx.reds_left < 4000 - (WIDE * WIDE / 4 / 64) as i64 * 9 / 10, "{name}");
+            h.process().ctx.reds_left = 4000;
+            let numbers = [x, y].map(|n| crate::bignum::Int::from_term(n).unwrap());
+            let wanted = match name {
+                "*" => numbers[0].mul(&numbers[1]),
+                "div" => numbers[0].divrem(&numbers[1]).unwrap().0,
+                _ => numbers[0].divrem(&numbers[1]).unwrap().1,
+            };
+            assert_eq!(crate::bignum::Int::from_term(result), Some(wanted), "{name}");
+            h.process().ctx.reds_left = 4000;
+        }
+        // A number of the specification is gone through for every object.
+        let shift = h.tuple(&[atom("bsr"), b, Eterm::small(1 << 40)]);
+        let shifts = h.list(&vec![shift; 1000]);
+        assert_eq!(matched(h, &[], shifts).map(|list| list.is_cons()), Some(true));
+        assert!(h.process().ctx.reds_left < 4000 - (1000 * 2 * WIDE / 64) as i64 * 9 / 10);
+        h.process().ctx.reds_left = 4000;
+        // Where a builtin fails, a guard does not hold and a body gives 'EXIT'.
+        for name in ["div", "rem"] {
+            let call = h.tuple(&[atom(name), b, zero]);
+            let guard = h.tuple(&[atom("=:="), call, call]);
+            assert_eq!(matched(h, &[guard], Eterm::TRUE), None);
+            assert_eq!(matched(h, &[], call), Some(atom("EXIT")));
+        }
+    });
+    assert_eq!(counted, "{returned,normal}");
+
+    for (name, first) in [("*", 0), ("div", 1), ("rem", 1)] {
+        let too_much = ends(8 * MB, move |h| {
+            let numbers = numbers(h);
+            let call = h.tuple(&[atom(name), numbers[first], numbers[0]]);
+            matched(h, &[], call);
+        });
+        assert_eq!(too_much, "memory_exceeded", "{name}");
+        let not_evaluated = ends(8 * MB, move |h| {
+            let numbers = numbers(h);
+            let call = h.tuple(&[atom(name), numbers[first], numbers[0]]);
+            let is_zero = h.tuple(&[atom("=:="), call, numbers[2]]);
+            let either = h.tuple(&[atom("orelse"), Eterm::TRUE, is_zero]);
+            let both = h.tuple(&[atom("andalso"), Eterm::FALSE, is_zero]);
+            assert_eq!(matched(h, &[either], both), Some(Eterm::FALSE));
+        });
+        assert_eq!(not_evaluated, "{returned,normal}", "{name}");
+    }
+}
+
 /// Ports stay where they are, another node's too.
 #[test]
 fn no_port_crosses() {

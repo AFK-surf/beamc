@@ -732,14 +732,13 @@ pub fn term_type(_: &mut Process, args: &[Eterm]) -> BifResult {
 
 /// `erlang:is_integer(Term, LB, UB)` (OTP 29 guard BIF).
 pub fn is_integer3(_: &mut Process, x: &[Eterm]) -> BifResult {
-    if !x[1].is_integer() || !x[2].is_integer() {
-        return Err(Exc::badarg());
-    }
-    Ok(Eterm::from_bool(
-        x[0].is_integer()
-            && term::cmp(x[1], x[0]) != core::cmp::Ordering::Greater
-            && term::cmp(x[0], x[2]) != core::cmp::Ordering::Greater,
-    ))
+    is_integer_within(x[0], x[1], x[2]).map(Eterm::from_bool).ok_or_else(Exc::badarg)
+}
+
+/// Whether `x` is an integer from `low` to `high`; `None` if one of those is none.
+pub(crate) fn is_integer_within(x: Eterm, low: Eterm, high: Eterm) -> Option<bool> {
+    (low.is_integer() && high.is_integer())
+        .then(|| x.is_integer() && term::cmp(low, x).is_le() && term::cmp(x, high).is_le())
 }
 
 /// `erlang:delete_element(Index, Tuple)`.

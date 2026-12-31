@@ -965,9 +965,15 @@ fn int(t: Term) -> Option<i128> {
     heap::int_value(t)
 }
 
+/// An operand of arithmetic, which goes through all of it.
+fn operand(t: Term) -> Option<Eterm> {
+    let t = Eterm(t);
+    (!t.is_bignum() || scope::pass_wide(t.arity())).then_some(t)
+}
+
 /// What the builtin of the same name gives; `None` where it fails.
 fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
-    let (a, b) = (Eterm(a), Eterm(b));
+    let (a, b) = (operand(a)?, operand(b)?);
     let result = match op {
         "+" => bif::add(out, a, b),
         "-" => bif::sub(out, a, b),
@@ -991,12 +997,7 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("is_atom", [x]) => b(heap::is_atom(*x)),
         ("is_float", [x]) => b(heap::float_value(*x).is_some()),
         ("is_integer", [x]) => b(heap::is_integer(*x)),
-        ("is_integer", [x, lb, ub]) => {
-            if !heap::is_integer(*lb) || !heap::is_integer(*ub) {
-                return None;
-            }
-            b(heap::is_integer(*x) && heap::compare(*lb, *x).is_le() && heap::compare(*x, *ub).is_le())
-        }
+        ("is_integer", [x, low, high]) => b(crate::bif_apps::is_integer_within(Eterm(*x), Eterm(*low), Eterm(*high))?),
         ("is_number", [x]) => b(heap::is_number(*x)),
         ("is_list", [x]) => b(heap::is_list(*x) || *x == NIL),
         ("is_tuple", [x]) => b(heap::tuple_elems(*x).is_some()),
@@ -1043,9 +1044,9 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("or", [x, y]) => b(as_bool(*x)? || as_bool(*y)?),
         ("xor", [x, y]) => b(as_bool(*x)? ^ as_bool(*y)?),
         ("+", [x]) if heap::is_number(*x) => *x,
-        ("-", [x]) => bif::neg(out, Eterm(*x)).ok()?.0,
-        ("bnot", [x]) => bif::bnot(out, Eterm(*x)).ok()?.0,
-        ("abs", [x]) => bif::abs(out, Eterm(*x)).ok()?.0,
+        ("-", [x]) => bif::neg(out, operand(*x)?).ok()?.0,
+        ("bnot", [x]) => bif::bnot(out, operand(*x)?).ok()?.0,
+        ("abs", [x]) => bif::abs(out, operand(*x)?).ok()?.0,
         (
             op @ ("+" | "-" | "*" | "/" | "div" | "rem" | "band" | "bor" | "bxor" | "bsl" | "bsr"),
             [x, y],
@@ -1067,11 +1068,11 @@ fn call(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
         ("bit_size", [t]) => heap::small(heap::binary_data(*t)?.1 as i64),
         ("map_size", [m]) if Eterm(*m).is_map() => heap::small(crate::map::size(Eterm(*m)) as i64),
         ("map_get", [k, m]) => heap::map_get(*m, *k)?,
-        ("float", [x]) => bif::float(out, Eterm(*x)).ok()?.0,
-        ("trunc", [x]) => bif::rounding(out, Eterm(*x), f64::trunc).ok()?.0,
-        ("round", [x]) => bif::rounding(out, Eterm(*x), f64::round).ok()?.0,
-        ("ceil", [x]) => bif::rounding(out, Eterm(*x), f64::ceil).ok()?.0,
-        ("floor", [x]) => bif::rounding(out, Eterm(*x), f64::floor).ok()?.0,
+        ("float", [x]) => bif::float(out, operand(*x)?).ok()?.0,
+        ("trunc", [x]) => bif::rounding(out, operand(*x)?, f64::trunc).ok()?.0,
+        ("round", [x]) => bif::rounding(out, operand(*x)?, f64::round).ok()?.0,
+        ("ceil", [x]) => bif::rounding(out, operand(*x)?, f64::ceil).ok()?.0,
+        ("floor", [x]) => bif::rounding(out, operand(*x)?, f64::floor).ok()?.0,
         ("min", [x, y]) => {
             if heap::compare(*x, *y) == Ordering::Greater {
                 *y
