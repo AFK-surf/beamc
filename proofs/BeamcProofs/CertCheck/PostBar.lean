@@ -2391,7 +2391,8 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨he3, hr3⟩ := hbp_keep vw (by
         intro hmem
         exact hv_par h1 tblk hm htblk' vw hmem hvw)
-      exact ⟨(by rwa [hvw] at he3).trans he_ps2, (by rwa [hvw] at hr3).trans hr_ps2⟩
+      rw [hvw] at he3 hr3
+      exact ⟨he3.trans he_ps2, hr3.trans hr_ps2⟩
     · subst hps'; exact ⟨he_ps2, hr_ps2⟩
   · rcases hend with ⟨_, hx⟩ | ⟨_, _, hx⟩ <;> cases hx
 
@@ -2411,7 +2412,7 @@ private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
         let v1 ← alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) d1
         alloc.vec.Vec.push v1 d2) = ok defs ∧ defs.val = [d1, d2] := fun d1 d2 => by
     obtain ⟨v1, hv1, h1⟩ := hpush1 d1
-    refine ⟨alloc.vec.Vec.from [d1, d2] (by simp; scalar_tac), ?_, rfl⟩
+    refine ⟨alloc.vec.Vec.from [d1, d2] (by simp; scalar_tac), ?_, by simp [alloc.vec.Vec.from_val]⟩
     rw [hv1]
     simp only [alloc.vec.Vec.push, h1]
     have hle : 2 ≤ Usize.max := by scalar_tac
