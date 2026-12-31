@@ -46,6 +46,9 @@ structure ZonesIn (abi : Abi) (s : State W) (Zn : Zones) : Prop where
   ctx : Zn.ctx = ctxZ abi s
   alloc : ∃ top, s.proc.youngLo.toNat ≤ top ∧ top ≤ (ctxWord abi s .heapLimit).toNat ∧
     ∀ a w, Zn.alloc a w → allocZ abi s top a w
+  cursor : ∀ a w, Zn.cursor a w → 0 < w ∧ s.proc.youngLo.toNat ≤ a ∧
+    a + w ≤ (ctxWord abi s .heapLimit).toNat ∧
+    ∀ x, a ≤ x → x < a + w → s.proc.ctxAddrs x = true
 
 theorem ZonesIn.stack_in {abi : Abi} {s : State W} {Zn : Zones} (h : ZonesIn abi s Zn)
     {a w : Nat} (hz : Zn.stack a w) : stackZ s a w := h.stack ▸ hz
@@ -58,7 +61,8 @@ theorem zonesIn_zonesOf {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     {sep : Separated arch abi s} {osep : OffSeparated abi prog s} {top : Nat}
     {htop : s.proc.youngLo.toNat ≤ top} {htop2 : top ≤ (ctxWord abi s .heapLimit).toNat} :
     ZonesIn abi s (zonesOf arch abi prog s sep osep top htop htop2) :=
-  ⟨rfl, rfl, top, htop, htop2, fun _ _ h => h⟩
+  ⟨rfl, rfl, ⟨top, htop, htop2, fun _ _ h => h⟩,
+    fun _ _ h => ⟨h.1, h.2.1, le_trans h.2.2.1 htop2, h.2.2.2⟩⟩
 
 /-- Every word the machine's heap view reads lies in the heap zone of the machine's zones, when the zone reaches
 the heap register: below it in the young generation, or a word of the off-heap / constant area. -/
@@ -67,11 +71,18 @@ theorem heapView_heapZ {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {to
     (h : (heapView arch prog s).stable a = some x) : heapZ abi prog s top a 8 := by
   refine ⟨by omega, ?_⟩
   simp only [heapView] at h
-  split at h
-  · cases h
-  · split at h
+  by_cases hc : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true
+  · simp [hc] at h
+  · have hf : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = false :=
+      Bool.eq_false_iff.mpr hc
+    have hnc : ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false := by
+      intro y h1 h2
+      have := List.any_eq_false.mp hf (y - a) (by rw [List.mem_range]; omega)
+      simpa [show a + (y - a) = y by omega] using this
+    simp only [hf, Bool.false_eq_true, ↓reduceIte] at h
+    split at h
     · rename_i hy
-      exact .inl ⟨hy.1, by omega⟩
+      exact .inl ⟨hy.1, by omega, hnc⟩
     · exact .inr ⟨a, by rw [h]; rfl, le_refl _, le_refl _⟩
 
 /-- **The zones where an epoch opens**: the machine's (`ZonesIn`), and the heap zone has every word the
@@ -85,9 +96,11 @@ structure ZonesAt (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (Zn : Zo
 theorem ZonesIn.congr {abi : Abi} {s s' : State W} {Zn : Zones} (h : ZonesIn abi s Zn)
     (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
     (ca : s'.proc.ctxAddr = s.proc.ctxAddr) (yl : s'.proc.youngLo = s.proc.youngLo)
-    (hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit) : ZonesIn abi s' Zn := by
-  obtain ⟨hs, hc, t, h1, h2, ha⟩ := h
-  refine ⟨?_, ?_, t, by rw [yl]; exact h1, by rw [hl]; exact h2, fun a w hz => ?_⟩
+    (hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit)
+    (cx : s'.proc.ctxAddrs = s.proc.ctxAddrs) : ZonesIn abi s' Zn := by
+  obtain ⟨hs, hc, ⟨t, h1, h2, ha⟩, hcur⟩ := h
+  refine ⟨?_, ?_, ⟨t, by rw [yl]; exact h1, by rw [hl]; exact h2, fun a w hz => ?_⟩,
+    fun a w hz => by rw [yl, hl, cx]; exact hcur a w hz⟩
   · rw [hs]; funext a w; simp only [stackZ, lo, top]
   · rw [hc]; funext a w; simp only [ctxZ, ctxA, ca]
   · have := ha a w hz
@@ -114,7 +127,7 @@ theorem machEvStep_zonesIn_of_limit {arch : Arch} {abi : Abi} {prog : Prog} {tbl
     (hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit) (z : ZonesIn abi s Zn) :
     ZonesIn abi s' Zn := by
   obtain ⟨proc, lo, top⟩ := machEvStep_ghost h off
-  exact z.congr lo top (by rw [proc]) (by rw [proc]) hl
+  exact z.congr lo top (by rw [proc]) (by rw [proc]) hl (by rw [proc])
 
 /-- `machEvStep_zonesIn_of_limit` from `StepWritesKeep` (what the edge writes may be written: in
 particular not the `ctx.heap_limit` word). -/

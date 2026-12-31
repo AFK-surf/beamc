@@ -42,6 +42,8 @@ theorem pendOK_of_pendFree {ps : certcheck_mach.path_check.P} {lits : certcheck_
     {ar1 : Arena} {st1 st' : MState} (fa : BeamcProofs.CertCheck.Walk.Facts ar1)
     (p1 : PendFree ps lits (ar1, st1))
     (c' : BeamcProofs.CertCheck.LiveWalk.Cov (fun i => ¬ Pend ps i) ar1 st')
+    (hcs : ∀ b ∈ st'.ctx_slots.val, (∃ k, ar1.nodes.val[b.val]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) →
+      ¬ Pend ps b.val)
     (pendVal : ∀ y, Pend ps y → (∃ k, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
       ∃ j, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j)) :
     BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps) lits ar1 st1 st' := by
@@ -49,7 +51,7 @@ theorem pendOK_of_pendFree {ps : certcheck_mach.path_check.P} {lits : certcheck_
   intro y hy
   rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
   · have hv := val_isValue hk
-    refine ⟨.inl ⟨k, hk⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun p hp hr => ?_⟩⟩
+    refine ⟨.inl ⟨k, hk⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun b hb h => hcs b hb (h ▸ ⟨k, hk⟩) (h ▸ hy), fun p hp hr => ?_⟩⟩
     · exact reachL_here (p1.1 y hs) no sm wf y Relation.ReflTransGen.refl hv hy
     · exact reachL_here (c' y hs) no sm wf y Relation.ReflTransGen.refl hv hy
     · exact reachL_here (p1.2 p hp) no sm wf y hr hv hy

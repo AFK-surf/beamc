@@ -497,7 +497,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : FullSsa.Term) (ps rs : List BeamcCore.Opt.ssa.ValType),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧

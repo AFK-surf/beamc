@@ -502,7 +502,8 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h
+    · peel_bind h as st1'
+      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as b1

@@ -137,6 +137,7 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
     · peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h

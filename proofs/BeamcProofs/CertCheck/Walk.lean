@@ -520,11 +520,12 @@ theorem CohAt.viewMono {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
 theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
     (h : BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length) :
     BeamcProofs.CertCheck.Region.RegionBelow b.2 b.1.nodes.val.length := by
-  obtain ⟨-, -, e3, -, -, e6, e7, -⟩ := s.2.2.2.2.2
+  obtain ⟨-, -, e3, -, -, e6, e7, -, -, -, -, -, -, -, e15⟩ := s.2.2.2.2.2
   have hl := s.1.1.length_le
-  refine ⟨fun hr => ?_, fun t ht => ?_⟩
+  refine ⟨fun hr => ?_, fun t ht => ?_, fun b hb => ?_⟩
   · rw [e7] at hr; rw [e6]; exact lt_of_lt_of_le (h.1 hr) hl
-  · rw [e3] at ht; exact lt_of_lt_of_le (h.2 t ht) hl
+  · rw [e3] at ht; exact lt_of_lt_of_le (h.2.1 t ht) hl
+  · rw [e15] at hb; exact lt_of_lt_of_le (h.2.2 b hb) hl
 
 /-- A node's word that every coherent valuation at a state has (`HoldsM` forces it, e.g. a
 register's node: `HoldsM.regs`). -/
@@ -860,7 +861,7 @@ theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, tm, rfl, g⟩ := branchFacts_shape hb
-  refine ⟨ba, bm, ⟨rb.1, g.below rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
+  refine ⟨ba, bm, ⟨rb.1, g.below rb.2.1, rb.2.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc hp pn evn ema opq cv lt ll vw⟩
 

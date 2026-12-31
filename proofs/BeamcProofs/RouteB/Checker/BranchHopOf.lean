@@ -926,7 +926,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   · rw [hσ]
     exact viewLe_refl _
   · rw [hσ]
-    exact h.congr rfl rfl rfl rfl rfl
+    exact h.congr rfl rfl rfl rfl rfl rfl
   · rw [hσ]
   rcases af with ⟨ht1, hcc⟩ | ⟨e, he, hab⟩
   · -- the cut edge the call itself pushed

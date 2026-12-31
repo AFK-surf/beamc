@@ -301,6 +301,7 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     · peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
@@ -434,6 +435,7 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     · peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
@@ -541,6 +543,7 @@ theorem tgt_event_lit_tuples {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
+      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as b1

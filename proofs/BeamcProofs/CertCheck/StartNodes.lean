@@ -783,12 +783,13 @@ theorem startShape_of_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : Beamc
     BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv11
   subst hst
   have fl : st2.flags = ssa_sym.sym.NONE ∧ st2.epoch = 0#u32 ∧ st2.room = 0#i64 ∧
-      st2.tags.val = [] ∧ st2.mem_facts = alloc.vec.Vec.len st2.mem := by
+      st2.tags.val = [] ∧ st2.mem_facts = alloc.vec.Vec.len st2.mem ∧
+      st2.ctx_slots.val = [] := by
     rw [e2]; dsimp only
     rw [frm]
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨f1, f2, f3, f4, f5⟩ := fl
-  refine ⟨f1, by show st2.epoch.val = 0; rw [f2]; rfl, ?_, ?_, fun x hx => ?_,
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨f1, f2, f3, f4, f5, f6⟩ := fl
+  refine ⟨f1, by show st2.epoch.val = 0; rw [f2]; rfl, ?_, ?_, f6, fun x hx => ?_,
     fun p hp => allR_readFree (ll p hp T trivial g.1 noA)⟩
   · show st2.mem_facts.val = st2.mem.val.length
     rw [f5]; simp [alloc.vec.Vec.len]

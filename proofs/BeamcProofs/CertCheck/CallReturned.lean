@@ -725,6 +725,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
     exact Option.some.inj (hbar0.symm.trans List.getElem?_concat_length)
+  obtain ⟨st1, hfin, -, -⟩ := hfin
   have gF := finishBarrier_grow gcG.2 hfin
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
   have ht_copy := ht

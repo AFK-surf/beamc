@@ -246,7 +246,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
     {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     {a : SymStep} {code nr n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (ha : ((P.X g).segs.val[ci.val]'hs).steps.val[y.2.2.1.step.val]? = some a)
@@ -426,7 +426,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
     (hc : (P.W g).C ci y.2.2.1.step.val = some cl)
     {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     {a : SymStep} {code n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (ha : ((P.X g).segs.val[ci.val]'hs).steps.val[y.2.2.1.step.val]? = some a)
@@ -593,7 +593,7 @@ theorem prim_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {n0 : U32} (hop : cl.op = .CallRt .Prim n0) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     {a : SymStep} {code nr n : U32} {immB : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
     {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a)
@@ -887,7 +887,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
       map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
         hcop (r.mem k.1 hin).al8 (by
         have hm := r.mem k.1 hin
-        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha B
+        exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha B
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
     rw [eσ] at Q
     have Q : SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl :=
@@ -896,7 +896,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, run', stop', safe, Q, -, hcase, -⟩ :=
     prim_pair R0 S hg H hcop (r.mem k.1 hin).al8 (by
         have hm := r.mem k.1 hin
-        exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) ha B
+        exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) ha B
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at safe Q
   have Q : SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us :=

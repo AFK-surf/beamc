@@ -68,7 +68,7 @@ parameter) instead of through a `Prog`. -/
 def landingView {World : Type} (arch : Arch) (literals : ConstArea) (ms : MachEv.State World) :
     HeapView where
   stable a :=
-    if ms.proc.ctxAddrs a then none
+    if (List.range 8).any (fun i => ms.proc.ctxAddrs (a + i)) then none
     else if ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs arch.heapReg).toNat then
       Memory.words ms.m.mem a
     else (ms.proc.off a).orElse fun _ => literals a

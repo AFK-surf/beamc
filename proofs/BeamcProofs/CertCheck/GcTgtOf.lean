@@ -153,6 +153,7 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
     (hom : HomesInv ar0 (y.1, y.2.1)) (no : y.1.overflow = false)
     (ba : BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1))
     (pf : BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1))
+    (hcs : ∀ b ∈ y.2.1.ctx_slots.val, (∃ k, y.1.nodes.val[b.val]? = some (.Val k)) → ¬ Pend psT b.val)
     (pendVal : ∀ x, Pend psT x → (∃ v, y.1.nodes.val[x]? = some (.Val v)) ∨
       ∃ j, y.1.nodes.val[x]? = some (.Fresh j))
     (lb : ∀ p ∈ psT.lits.v.val, p.1.val < y.1.nodes.val.length) (s8 : Slots8 (alloc.vec.Vec.deref ro))
@@ -181,7 +182,7 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps' := by
   have sub := (gc_event_same (Reads.ofState (seen X W ci σt y).m) hte).2.2
   refine gcTgt_step hi hte hstp hk fa nnv sia (fun Zn vn npin vo hz => ?_)
-    (pend_gc_step (Reads.ofState (seen X W ci σt y).m) hi hte hstp hk fa ba hom pf pendVal).1
+    (pend_gc_step (Reads.ofState (seen X W ci σt y).m) hi hte hstp hk fa ba hom pf hcs pendVal).1
   obtain ⟨Zn', hz', m⟩ := mach Zn vn npin vo hz
   refine ⟨Zn', hz', gcPremPin_of_site hom no fa (gc_lits_kept hte) (fun p hp => lb p (sub p hp)) s8 slotTree ?_ m⟩
   refine ⟨?_, memOpen.2⟩

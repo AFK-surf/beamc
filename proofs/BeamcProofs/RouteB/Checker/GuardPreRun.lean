@@ -439,7 +439,7 @@ theorem vals_here (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X 
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) {a : SymStep}
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) {a : SymStep}
     (ha : X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm0 xs ro) {argWord : Nat → BitVec 64}
@@ -475,7 +475,7 @@ and that the words of the arguments represent values once the call's step is kno
 theorem call_here (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) :
     ∃ (ci : Usize) (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (n : Nat) (steps : List SymStep) (a : SymStep)
       (pin : EntryPin), s.func = g ∧ ci.val < (P.X g).segs.val.length ∧
@@ -522,7 +522,7 @@ private theorem vals_here_export (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) {a : SymStep}
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) {a : SymStep}
     (ha : X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a) {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : a.kind = .Barrier mach_verify.segprod.B_CALL_APPLY imm0 xs ro) {argWord : Nat → BitVec 64}
@@ -550,7 +550,7 @@ private theorem vals_here_export (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct
 theorem direct_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0))
     (hf : mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (o : mach_verify.segprod.Op) (a1 : U8) (k : U64) (m fn : U32)
@@ -932,7 +932,7 @@ private theorem is_erlang_apply_not {dm df : Str} {n : U32}
 theorem resolver_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
     (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {f k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {f k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0))
     (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
     (hbif : ∀ ci c j, ci.val < (P.X g).segs.val.length → (P.W g).C ci j = some c → c.pos.val = s.m.pc →
@@ -958,7 +958,7 @@ other id is refused. -/
 theorem thunk_of_body (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).arch = P.arch) (h : AtBody P g s)
     (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false)
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) (big : 4294967040 ≤ f.val) :
     mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
   obtain ⟨ci, c, j, steps, a, pin, -, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h al8 hnc hop
@@ -1126,7 +1126,7 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
   have hm := FollowStub.memHere_run b n hin (so.mem n hin)
   have al8 := hm.al8
   have hnc : ∀ a, (τ.st n).proc.youngLo.toNat ≤ a → a + 8 ≤ ((τ.st n).m.regs P.arch.heapReg).toNat →
-      (τ.st n).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (τ.st n).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   rw [← x86]
   rcases thunk_of_body F SF arch body al8 hnc hop (BK.native f kind hth) with hf | hf
   · obtain rfl : kind = .bifDirect := Option.some.inj (hth.symm.trans (BK.direct f hf))

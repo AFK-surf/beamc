@@ -33,7 +33,7 @@ a `B_BIFCMP` barrier the walk may drop the allocation zone. -/
 theorem regionFacts_dropAlloc {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
     {st : certcheck_mach.MState} (hr : ¬ st.room > 0#i64) (rf : RegionFacts Zn E ρ st) :
     RegionFacts (dropAlloc Zn) E ρ st :=
-  ⟨rf.stack, rf.ctx, fun _ _ _ _ h => absurd h.2.1 hr, rf.term, rf.no_cursor⟩
+  ⟨rf.stack, rf.ctx, fun _ _ _ _ h => absurd h.2.1 hr, rf.term, rf.cursor⟩
 
 /-- **`CohAtP` with the allocation zone dropped**, at a state without room (LV's composition of the
 `B_BIFCMP` event, after P1's `cohAtP_bifcmp`). -/
@@ -58,9 +58,12 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 theorem zonesIn_dropAlloc {W : Type} {abi : MachEv.Abi} {s s' : MachEv.State W} {Zn : Zones}
     (h : ZonesIn abi s Zn) (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
     (ca : s'.proc.ctxAddr = s.proc.ctxAddr)
-    (yl : s'.proc.youngLo.toNat ≤ (ctxWord abi s' .heapLimit).toNat) :
+    (yl : s'.proc.youngLo.toNat ≤ (ctxWord abi s' .heapLimit).toNat)
+    (hcur : ∀ a w, Zn.cursor a w → 0 < w ∧ s'.proc.youngLo.toNat ≤ a ∧
+      a + w ≤ (ctxWord abi s' .heapLimit).toNat ∧
+      ∀ x, a ≤ x → x < a + w → s'.proc.ctxAddrs x = true) :
     ZonesIn abi s' (dropAlloc Zn) := by
-  refine ⟨?_, ?_, _, le_rfl, yl, fun _ _ hz => hz.elim⟩
+  refine ⟨?_, ?_, ⟨_, le_rfl, yl, fun _ _ hz => hz.elim⟩, hcur⟩
   · show Zn.stack = _
     rw [h.stack]; funext a w; simp only [ZonesOf.stackZ, lo, top]
   · show Zn.ctx = _

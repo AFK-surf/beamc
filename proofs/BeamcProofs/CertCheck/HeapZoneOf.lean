@@ -390,13 +390,18 @@ theorem zone_heapView {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog :
   intro a x h
   have hlt := (s.m.regs arch.heapReg).isLt
   simp only [MachEv.heapView] at h
-  by_cases hca : s.proc.ctxAddrs a = true
+  by_cases hca : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = true
   · simp [hca] at h
-  · have hcaf : s.proc.ctxAddrs a = false := by cases hc' : s.proc.ctxAddrs a <;> simp_all
+  · have hcaf : (List.range 8).any (fun i => s.proc.ctxAddrs (a + i)) = false :=
+      Bool.eq_false_iff.mpr hca
+    have hnc : ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false := by
+      intro y h1 h2
+      have := List.any_eq_false.mp hcaf (y - a) (by rw [List.mem_range]; omega)
+      simpa [show a + (y - a) = y by omega] using this
     simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · rename_i hr
-      exact ⟨by omega, by omega, .inl ⟨hr.1, by omega⟩⟩
+      exact ⟨by omega, by omega, .inl ⟨hr.1, by omega, hnc⟩⟩
     · have hs : ((s.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [h]; rfl
       exact ⟨(osep a hs).1, by omega, .inr ⟨a, hs, le_rfl, le_rfl⟩⟩
 

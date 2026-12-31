@@ -1149,17 +1149,19 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
   have tsub := BeamcProofs.CertCheck.TgtBarrier.barrierTerms_sub ht
   have bp : ∀ {a s c}, certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
       (alloc.vec.Vec.deref terms) cur = ok (true, a, s, c) →
-      BarParts ar seg st ps cur step vals ar1 res terms a s c := fun hf =>
+      ∀ {s2}, (∃ cs, s2 = { s with ctx_slots := cs }) →
+      BarParts ar seg st ps cur step vals ar1 res terms a s2 c := fun hf _ hc =>
     ⟨by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl),
       BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
-        first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
+        first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), ⟨_, hf, hc⟩,
       i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
-    peel_bind h as L
+    peel_bind h as L with hrec
     peel_bind h as v13
+    peel_bind h
     peel_bind h
     peel_bind h as b1
     change (ite _ _ _) = _ at h
@@ -1172,7 +1174,8 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, bp hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec),
+        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
       peel_bind h as v11
@@ -1180,7 +1183,8 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, bp hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, bp hf (BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec),
+        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -1256,6 +1260,7 @@ theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.
   split at h
   · rename_i hb
     subst hb
+    obtain ⟨st1', -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨L, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨v13, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

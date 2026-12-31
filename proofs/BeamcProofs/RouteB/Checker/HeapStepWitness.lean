@@ -75,6 +75,7 @@ def st (room : I64) (x : U32) : certcheck_mach.MState where
   mem_facts := 0#usize
   moved := vec []
   past := vec []
+  ctx_slots := vec []
 
 /-- The step's write: `r13 := r13 + 16`. -/
 def ws : Slice SegWrite := Slice.from [⟨.Reg 13#u32, 4#u32⟩] (by scalar_tac)
@@ -163,6 +164,9 @@ theorem flagsVal : FlagsVal (wArena ar) ρ φ := by
   · intro fl p q h
     rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
         ⟨rfl, e⟩ <;> cases e <;> rfl
+  · intro fl p q h
+    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
+        ⟨rfl, e⟩ <;> cases e
   · intro i k ci fl c cond h
     rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ |
         ⟨rfl, e⟩ <;> cases e
@@ -188,8 +192,8 @@ def Zn : Zones :=
 theorem region (x : U32) : RegionFacts Zn E ρ (st 64#i64 x) := by
   have b : RegionFacts Zn E ρ (st 0#i64 x) :=
     BeamcProofs.CertCheck.BootRegion.entry_regionFacts_zonesOf initG (le_refl _) top_le rfl rfl rfl
-      rfl (le_refl (0 : Int)) (show (0 : Int) ≤ 8 by decide) (by decide)
-  refine ⟨b.stack, b.ctx, ?_, ?_⟩
+      rfl rfl (le_refl (0 : Int)) (show (0 : Int) ≤ 8 by decide) (by decide)
+  refine ⟨b.stack, b.ctx, ?_, ?_, BeamcProofs.CertCheck.Region.cursor_of_nil rfl⟩
   · rintro b k w hw ⟨rfl, -, h0, hr⟩
     have h0' : (0 : Int) ≤ k.val := h0
     have hr' : (core.num.I64.saturating_add k (UScalar.hcast .I64 w)).val ≤ 64 := hr
@@ -220,7 +224,7 @@ def s : MachEv.State Bool := { sG with m := { sG.m with regs := regsAt (young0 +
 def m' : BeamcProofs.Sim.MState := { s.m with pc := s.m.pc + 1, regs := regsAt (young0 + 32#64) }
 
 theorem zonesIn : ZonesIn abiReal s Zn :=
-  (zonesIn_zonesOf (s := sG)).congr rfl rfl rfl rfl rfl
+  (zonesIn_zonesOf (s := sG)).congr rfl rfl rfl rfl rfl rfl
 
 /-- **The walk is coherent** at a machine state whose `r13` is the word of the node the checker
 has for it. -/
@@ -239,7 +243,7 @@ theorem coh {m : BeamcProofs.Sim.MState} {x : U32} (hx : x.val < 7) (hm : m.mem 
     cases mem_regs he; rw [len]; exact hx
   · intro e he; cases he
   · rw [len]; show (0#u32 : U32).val < 7; decide
-  · intro t ht; cases ht
+  · constructor <;> intro t ht <;> cases ht
   · rintro r y ⟨e, he, rfl, rfl⟩
     cases mem_regs he; exact hr
   · intro M _ j hj; exact absurd hj (by simp [st, vec])
@@ -304,7 +308,7 @@ theorem inArena {x : U32} (hx : x.val < 7) : InArena (ar, st 64#i64 x) := by
     cases mem_regs he; exact hx
   · intro e he; cases he
   · show (0#u32 : U32).val < 7; decide
-  · intro t ht; cases ht
+  · constructor <;> intro t ht <;> cases ht
 
 theorem tree1 : MachTree (wArena ar) 1 := by
   refine .mk (w := .Imm 16#u64) rfl rfl ?_ ?_ ?_ <;> simp [flagsPlaced, kidsW]
@@ -384,8 +388,8 @@ theorem second_bump :
     (Reads.ofState s.m) (Reads.ofState m') run (coh (m := s.m) (x := 2#u32) (by decide) rfl rfl) facts
     noNewVal (inArena (by decide)) (fun E' _ _ _ _ => effect E') segWF (fun h => absurd h noCmp) heapRegFrom
     (by rw [← none_eq]; decide) (ctxWord abiReal s .heapLimit).isLt (HeapWalk.zone_bounds zonesIn)
-  rcases w with e | ⟨l, h, m⟩
+  rcases w with e | ⟨_, hle, u, m⟩
   · exact .inl e
-  · exact .inr ⟨l, h, m.trans (show (young0 + 16#64).toNat % 8 = 0 by decide)⟩
+  · exact .inr ⟨hle, u, m.trans (show (young0 + 16#64).toNat % 8 = 0 by decide)⟩
 
 end BeamcProofs.RouteB.Checker.HeapStepWitness

@@ -108,6 +108,10 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
       (∀ b k w, 0 < w.val → TermWord b k w st' → b.val < arB.nodes.val.length →
         (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
         Zn'.heap (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat w.val) ∧
+      (∀ b k w, 0 < w.val → certcheck_mach.cursor_region_of st' b k w = ok certcheck_mach.RG_CURSOR →
+        b ∈ stB.ctx_slots.val → b.val < arB.nodes.val.length →
+        (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+        Zn'.cursor (barW (wArena arB) E g ρ R' results st' b.val + k.bv).toNat w.val) ∧
       (∀ p, ∀ y ∈ results.val, Has (wArena arB) st' p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
         ∃ t v, vn y.val = some (t, v) ∧ BeamcProofs.Sim.LaneRepr view' t (p.word E.ctx R') v)
   /-- A `saved` register (one the barrier does not write) that is no root and holds a GC-stable
@@ -182,7 +186,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   classical
   intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
   have evn := hvn
-  obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
+  obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gCursor, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
   replace gReg := fun r hr => And.intro (gReg r hr).1
     fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
   replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
@@ -982,7 +986,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       have hbB : b.val < arB.nodes.val.length ∧
           ((∃ k, (wArena arB)[b.val]? = some (.Fresh k)) ∨ ∃ k, (wArena arB)[b.val]? = some (.Val k)) := by
         rcases List.mem_append.mp hbT with hb | hb
-        · have hb1 : b.val < arB.nodes.val.length := rb.2 b (hT b hb).1
+        · have hb1 : b.val < arB.nodes.val.length := rb.2.1 b (hT b hb).1
           obtain ⟨⟨u, hu⟩, -⟩ := (hT b hb).2
           exact ⟨hb1, .inr ⟨u, by rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb1)]; exact hu⟩⟩
         · exact termsB b hb
@@ -997,28 +1001,35 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         Zn'.heap (collectVal (wArena ar') E0 ρ φ fv b.val + k.bv).toNat w.val
       rw [hcv, fv_barW hb]
       exact gZone b k w hw ht hb
-    · intro b k w he
-      unfold certcheck_mach.cursor_region_of at he
-      split at he
-      · rename_i hw8
-        obtain ⟨b1, hb1, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp he
+    · intro b k w hw he
+      have hbC : b ∈ C.val := by
+        unfold certcheck_mach.cursor_region_of at he
         split at he
-        · rename_i ht
-          have hb1t : certcheck_mach.contains (alloc.vec.Vec.deref st'.ctx_slots) b = ok true := by
-            simpa [ht] using hb1
-          have hmem : b ∈ stB.ctx_slots.val :=
-            (hC b (by simpa [ctx_slots', BeamcProofs.Ssa.deref_val] using
-              BeamcProofs.CertCheck.Region.contains_mem hb1t)).1
-          exact hc.region.no_cursor b k w (by
-            unfold certcheck_mach.cursor_region_of
-            rw [if_pos hw8]
-            have hb1' : certcheck_mach.contains (alloc.vec.Vec.deref stB.ctx_slots) b = ok true :=
-              BeamcProofs.CertCheck.Region.contains_of_mem (by
-                simpa [BeamcProofs.Ssa.deref_val] using hmem)
-            dsimp only
-            rw [hb1']; simpa using he)
+        · obtain ⟨b1, hb1, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp he
+          split at he
+          · rename_i ht
+            have hb1t : certcheck_mach.contains (alloc.vec.Vec.deref st'.ctx_slots) b = ok true := by
+              simpa [ht] using hb1
+            simpa [ctx_slots', BeamcProofs.Ssa.deref_val] using
+              BeamcProofs.CertCheck.Region.contains_mem hb1t
+          · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
         · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
-      · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+      have hmem : b ∈ stB.ctx_slots.val := (hC b hbC).1
+      have hb : b.val < arB.nodes.val.length := rb.2.2 b hmem
+      have hbn : (∃ k', (wArena arB)[b.val]? = some (.Fresh k')) ∨
+          ∃ k', (wArena arB)[b.val]? = some (.Val k') := by
+        obtain ⟨⟨u, hu⟩, -⟩ := (hC b hbC).2
+        exact .inr ⟨u, by rw [← BeamcProofs.CertCheck.Extend.old_at (wArena_prefix pA) (len1 ▸ hb)]; exact hu⟩
+      have hcv : collectVal (wArena ar') E0 ρ φ fv b.val = fv b.val := by
+        show ρx (wArena ar') 0 E0 ρ φ fv φ b.val = _
+        rw [ρx_new wf' (Nat.zero_le _), old hb]
+        rcases hbn with ⟨k', hk'⟩ | ⟨k', hk'⟩
+        · rw [hk']; rfl
+        · rw [hk']; rfl
+      show (collectVal (wArena ar') E0 ρ φ fv b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+        Zn'.cursor (collectVal (wArena ar') E0 ρ φ fv b.val + k.bv).toNat w.val
+      rw [hcv, fv_barW hb]
+      exact gCursor b k w hw he hmem hb
   · -- the kept literals' value nodes keep their words, and no kept literal reads an entry word
     intro p hp
     rcases lk p hp with hs | ⟨nl, hi⟩

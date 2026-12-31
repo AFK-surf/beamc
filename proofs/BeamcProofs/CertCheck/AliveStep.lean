@@ -235,6 +235,7 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
     have g := finishBarrier_grow bgc hf
+    peel_bind h as st1' with hrec
     peel_bind h as L
     peel_bind h as v13
     peel_bind h

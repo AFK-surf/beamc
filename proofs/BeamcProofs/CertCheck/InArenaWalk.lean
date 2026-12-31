@@ -49,7 +49,7 @@ theorem applyGc_inArena (R : Reads) {ar arF : Arena} {st stF : MState} {roots ke
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   obtain ⟨h1, -⟩ := homesInv_gc out hom
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, ⟨-, cov⟩, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, -, hT, -, -, -, -,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, C, ⟨-, cov⟩, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, -, hT, -, hC, -, -,
     fin⟩ := out
   have no2 : ar2.overflow = false := by
     rcases fin with ⟨rfl, -⟩ | ⟨-, -, i6, st4, hg, -, -⟩
@@ -64,7 +64,7 @@ theorem applyGc_inArena (R : Reads) {ar arF : Arena} {st stF : MState} {roots ke
   have ia1 : InArena (ar1, st1) := ⟨b1, BeamcProofs.CertCheck.Walk.belowM_mono ch.1 ia.2.1,
     BeamcProofs.CertCheck.Walk.regionBelow_mono ch.1 ia.2.2⟩
   have ia2 := BeamcProofs.CertCheck.WalkGcStep.inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) (C := C) ia1
-    (homesStable_of_inv h1 no1) no2 hcar g12 hlen hreg hT
+    (homesStable_of_inv h1 no1) no2 hcar g12 hlen hreg hT (fun b hb => (hC b hb).1)
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, hold, rfl⟩
   · exact ia2
   · have ia4 := inArena_sstep (BeamcProofs.CertCheck.WalkGcStep.sstep_regGet hg) no ia2
@@ -235,7 +235,7 @@ theorem iter_inArena (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segmen
     obtain ⟨e21, t, z, tm, rfl, g⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     have ia1 := inArena_sstep (substS R hs).1 no' ia
-    exact ⟨ia1.1, ia1.2.1, ia1.2.2.1, g.below ia1.2.2.2⟩
+    exact ⟨ia1.1, ia1.2.1, ia1.2.2.1, g.below ia1.2.2.2.1, ia1.2.2.2.2⟩
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -276,7 +276,7 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
     (no : ar2.overflow = false) : Kept hr ar2 st2 := by
   cases ev with
   | Barrier step op imm args =>
-    obtain ⟨_, _, _, _, -, -, -, hf⟩ := BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier h
+    obtain ⟨_, _, _, _, st1, -, -, -, hf, cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier h
     obtain ⟨h1, h2⟩ := finishBarrier_heapRegFrom R hf
     exact ⟨BeamcProofs.CertCheck.BarrierInArena.inArena_event R h k.1 hom rv no, h1, h2.trans k.2.2⟩
   | Branch step cond taken =>
@@ -421,7 +421,8 @@ theorem startRun_kept {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.
     obtain ⟨w, hw⟩ := ex
     have := (List.getElem?_eq_some_iff.mp hw).1
     simpa only [wArena, List.length_map] using this
-  refine ⟨⟨⟨srt, fun r x hx => ?_, .inl sh.flags⟩, fun e he => ⟨?_, ?_⟩, fun hr' => ?_, fun t ht => ?_⟩,
+  refine ⟨⟨⟨srt, fun r x hx => ?_, .inl sh.flags⟩, fun e he => ⟨?_, ?_⟩, fun hr' => ?_,
+    fun t ht => ?_, fun b hb => ?_⟩,
     heapRegFrom_empty h0 hr, hn⟩
   · obtain ⟨e, he, -, rfl⟩ := hx
     exact lt _ (.inl (.inl ⟨e, he, rfl⟩))
@@ -431,6 +432,7 @@ theorem startRun_kept {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.
     rw [hr] at h1
     exact absurd h1 (by decide)
   · exact lt _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+  · rw [sh.ctx_slots] at hb; cases hb
 
 /-! ## On an accepted path -/
 

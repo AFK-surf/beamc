@@ -235,7 +235,7 @@ theorem entry_regionFacts_at {arch : BeamcProofs.Sim.MachEv.Arch} {s : BeamcProo
     (hlo0 : 0 ≤ st.stack_lo.val) (hhi : st.stack_hi.val ≤ arch.raPush) (hra : arch.raPush ≤ 8) :
     Region.RegionFacts Zn E ρ st := by
   have hg : abiReal.stackGuard = 18544 := rfl
-  refine ⟨?_, ?_, ?_, ?_, Region.no_cursor_of_nil hcs⟩
+  refine ⟨?_, ?_, ?_, ?_, Region.cursor_of_nil hcs⟩
   · rintro k w hw ⟨guard, nl, hgd, hn, hk, hs⟩
     have hw8 : w.val < 256 := w.bv.isLt
     obtain ⟨i1, hi1, hg2⟩ := (bind_eq_ok _ _ _).mp hgd

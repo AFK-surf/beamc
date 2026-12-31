@@ -80,7 +80,12 @@ theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
           (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
             (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
               s'.read l = g (s.read l)) →
-          HeapZone Zn' ar1 st1 st' E ρ g) →
+          HeapZone Zn' ar1 st1 st' E ρ g ∧
+            ∀ b k w, 0 < w.val →
+              certcheck_mach.cursor_region_of st' b k w = ok certcheck_mach.RG_CURSOR →
+              b ∈ st1.ctx_slots.val → b.val < ar1.nodes.val.length →
+              (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+              Zn'.cursor (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val) →
         HomesAt Arch.x86 P s en Zn ar1 st1 PE → CsrHomesHeld Arch.x86 ar1 st1 en →
         (∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
           PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
@@ -490,7 +495,12 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
           (∀ l ∈ machRoots Arch.x86 abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites,
             (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) (s.read l) v) →
               s'.read l = g (s.read l)) →
-          HeapZone Zn' ar1 st1 st' E ρ g) →
+          HeapZone Zn' ar1 st1 st' E ρ g ∧
+            ∀ b k w, 0 < w.val →
+              certcheck_mach.cursor_region_of st' b k w = ok certcheck_mach.RG_CURSOR →
+              b ∈ st1.ctx_slots.val → b.val < ar1.nodes.val.length →
+              (relocW (wArena ar1) E g ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+              Zn'.cursor (relocW (wArena ar1) E g ρ b.val + k.bv).toNat w.val) →
         HomesAt Arch.x86 P { s with m := m0 } en Zn ar1 st1 PE → CsrHomesHeld Arch.x86 ar1 st1 en →
         (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
           PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,

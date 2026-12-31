@@ -121,7 +121,7 @@ theorem start_at (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr)
     (hlt : i + 1 < tr.length) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
@@ -176,7 +176,7 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -206,7 +206,7 @@ theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -224,7 +224,7 @@ theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -244,7 +244,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
@@ -329,7 +329,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs X.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) (hP : PathsOf X paths)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) (hP : PathsOf X paths)
     (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)

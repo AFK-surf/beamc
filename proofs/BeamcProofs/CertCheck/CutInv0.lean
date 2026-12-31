@@ -279,7 +279,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   have hstFacts := (BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).1
   have ⟨hTagsS, hSizesS⟩ := smSound ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es rfl hsr fa3.2.2.1 g.1 henv hsmust
   have hterm3 : ∀ w ∈ st.terms.val, w.val < ar3.nodes.val.length :=
-    fun w hw => hco.2.2.1.2 w (by simpa [BeamcProofs.Ssa.deref_val] using hw)
+    fun w hw => hco.2.2.1.2.1 w (by simpa [BeamcProofs.Ssa.deref_val] using hw)
   have hterm4 : ∀ w ∈ st.terms.val, w.val < ar4.nodes.val.length :=
     fun w hw => lt_of_lt_of_le (hterm3 w hw) g.1.length_le
   have hpre_get : ∀ {i : Nat} {nd}, i < ar3.nodes.val.length →
@@ -382,14 +382,15 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         have ht_term : t = .Term := (hvl b.val t v hvnw).trans (hvl_ov v hes_v)
         subst ht_term
         exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region zone hlr (hnf3.val b v hisv hvnw) hw
-      · have hce : certcheck_mach.cursor_region_of stM b k w = certcheck_mach.cursor_region_of st b k w := by
+      · intro hw hcur
+        have hce : certcheck_mach.cursor_region_of stM b k w = certcheck_mach.cursor_region_of st b k w := by
           unfold certcheck_mach.cursor_region_of; rw [hcs]
-        rw [hce]; exact hco.2.2.2.2.1.region.no_cursor b k w
+        rw [hce] at hcur; exact hco.2.2.2.2.1.region.cursor b k w hw hcur
     exact ⟨⟨by rw [hregs]; exact hco.1.1,
         fun r x hx => hco.1.2.1 r x (by unfold RegHolds at *; rwa [hregs] at hx),
         by rw [hflags]; exact hco.1.2.2⟩,
       fun e he => hco.2.1 e (by rwa [← hmem]),
-      by have h := hco.2.2.1; unfold BeamcProofs.CertCheck.Region.RegionBelow at *; rwa [hroom, hheap0, hterms],
+      by have h := hco.2.2.1; unfold BeamcProofs.CertCheck.Region.RegionBelow at *; rwa [hroom, hheap0, hterms, hcs],
       hco.2.2.2.1,
       ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv,
         ⟨fun r x hx => hco.2.2.2.2.1.hm.regs r x (by unfold RegHolds at *; rwa [hregs] at hx),

@@ -106,7 +106,7 @@ theorem tail_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
     (hk : P.kind g p i = .tail) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false) {ks : List (Kont World)}
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (hrg : ∀ f, f < P.nfun → (R.T.st k'.1).func = f → (R.T.st k'.1).m.pc = 0 → (R.T.st k'.1).outcome = .running →

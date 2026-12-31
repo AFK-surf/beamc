@@ -888,14 +888,14 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
     unfold heapView
     congr 1
     funext a
-    change (if ms1.proc.ctxAddrs a = true then none
+    change (if (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true then none
       else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
         Memory.words (yieldRet t).mem a else _) =
-      (if ms1.proc.ctxAddrs a = true then none
+      (if (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true then none
       else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
         Memory.words ms1.m.mem a else _)
     rw [heap13]
-    by_cases hca : ms1.proc.ctxAddrs a = true
+    by_cases hca : (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true
     · simp [hca]
     · simp only [hca, ↓reduceIte]
       by_cases hyy : ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat
@@ -1022,11 +1022,8 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3, hs4, hs5⟩ := hs
-      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5⟩
-      rotate_right
-      · change _ ≤ (s'.m.regs 13).toNat
-        rw [heap13]; exact hs4
+      obtain ⟨hs1, hs2, hs3, hs4, hs5, hs6⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5, fun a ha hlim => ?_⟩
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
         rw [heap13, cwH]; exact hs1
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
@@ -1036,6 +1033,10 @@ theorem live_yield (lo : LiveObj obj xr) (prog : Prog) (tbl : AbiTable World)
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
+      · change _ ≤ (s'.m.regs 13).toNat
+        rw [heap13]; exact hs4
+      · change ms1.proc.ctxAddrs a = false
+        exact hs6 a ha (by rwa [cwH] at hlim)
     · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, -, w3, -⟩ := hsep a (by rw [hx]; rfl)
@@ -1307,18 +1308,19 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
   -- the heap view only grows: the young words below `H` stay, the result's words are added
   have hle : (heapView Arch.x86 prog ms1).Le (heapView Arch.x86 prog s') := by
     refine ⟨fun a x hx => ?_, fun a bs hb' => ⟨bs, hb', List.prefix_refl _⟩, rfl⟩
-    change (if ms1.proc.ctxAddrs a = true then none
+    change (if (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true then none
       else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
         Memory.words ms1.m.mem a else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x at hx
-    change (if ms1.proc.ctxAddrs a = true then none
+    change (if (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true then none
       else if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
         Memory.words (popRet xr t (gmiOut v0)).mem a
       else (ms1.proc.off a).orElse fun _ => prog.literals a) = some x
     rw [hH] at hx
     rw [heap13]
-    by_cases hca : ms1.proc.ctxAddrs a = true
+    by_cases hca : (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = true
     · simp [hca] at hx
-    · have hcaf : ms1.proc.ctxAddrs a = false := by cases h : ms1.proc.ctxAddrs a <;> simp_all
+    · have hcaf : (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) = false := by
+        cases h : (List.range 8).any (fun i => ms1.proc.ctxAddrs (a + i)) <;> simp_all
       simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at hx ⊢
       by_cases hy : ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ H.toNat
       · rw [if_pos hy] at hx
@@ -1517,13 +1519,16 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
                 (by rw [F0.NestedResult.gmiCells_length]; omega)
               refine wordsAt_congr (fun i hi => ?_) w
               rw [F0.NestedResult.gmiCells_length] at hi
-              change (if ms1.proc.ctxAddrs (H.toNat + 8 * i) = true then none
+              change (if (List.range 8).any (fun j => ms1.proc.ctxAddrs (H.toNat + 8 * i + j)) = true then none
                 else if ms1.proc.youngLo.toNat ≤ H.toNat + 8 * i ∧
                     H.toNat + 8 * i + 8 ≤ (s'.m.regs 13).toNat then
                   Memory.words (popRet xr t (gmiOut v0)).mem (H.toNat + 8 * i) else _) = _
-              have hnca : ms1.proc.ctxAddrs (H.toNat + 8 * i) = false :=
-                sep.2.2.2.2.2 (H.toNat + 8 * i) (by omega) (by omega)
-              rw [if_neg (by rw [hnca]; decide)]
+              have hnca : (List.range 8).any (fun j => ms1.proc.ctxAddrs (H.toNat + 8 * i + j)) = false := by
+                rw [List.any_eq_false]
+                intro j hj
+                rw [List.mem_range] at hj
+                rw [sep.2.2.2.2.2 (H.toNat + 8 * i + j) (by omega) (by omega)]; decide
+              rw [if_neg (by simp [hnca])]
               rw [if_pos ⟨by omega, by rw [h13']; omega⟩, memPop,
                 ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
                   rcases (sep.2.2.1 p.1 (writtenFields_real _ _ p hp).1).2.1 with h | h <;>
@@ -1562,11 +1567,8 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
-      obtain ⟨hs1, hs2, hs3, hs4, hs5⟩ := hs
-      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5⟩
-      rotate_right
-      · change ms1.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
-        rw [heap13]; omega
+      obtain ⟨hs1, hs2, hs3, hs4, hs5, hs6⟩ := hs
+      refine ⟨?_, ?_, ?_, ?_, by rw [cwH]; exact hs5, fun a ha hlim => ?_⟩
       · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
         rw [heap13, cwH]; omega
       · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
@@ -1576,6 +1578,10 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
         refine ⟨a1, ?_, a3⟩
         change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
         rw [cwH]; exact a2
+      · change ms1.proc.youngLo.toNat ≤ (s'.m.regs 13).toNat
+        rw [heap13]; omega
+      · change ms1.proc.ctxAddrs a = false
+        exact hs6 a ha (by rwa [cwH] at hlim)
     · rintro _ ⟨hin, hsep⟩
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · obtain ⟨w1, w2, w3, w4, -⟩ := hsep a (by rw [hx]; rfl)

@@ -205,7 +205,7 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {n : U32} (hop : cl.op = .CallRt .ApplyFun n) (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false) :
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false) :
     ∃ (a : SymStep) (op0 : U32) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32)
       (ro : alloc.vec.Vec opt_verify.seg.Loc) (a2 : U8) (k : U64) (σ1 : State World) (tr1 : Trace) (vf : FullVal)
       (vs : List FullVal),
@@ -304,7 +304,10 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
     · exact collects_tailFun
     · exact collects_callFun
   refine ⟨a, op0, imm0, xs, ro, a2, k, σ1, tr1, vf, vs, ha,
-    ⟨hk, col, ⟨q0, rets, ar1, arc, ard, hq0, hcc, hcr, gA⟩, noNone, UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe,
+    ⟨hk, col,
+      .inl (by rcases isF with rfl | rfl <;>
+        (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN, certcheck_mach.path_check.B_PRIM]; decide)),
+      ⟨q0, rets, ar1, arc, ard, hq0, hcc, hcr, gA⟩, noNone, UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe,
     src, resTy, h2, hk2, hx.le, rf, rv⟩
   · exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1
   · have h := BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc
@@ -509,7 +512,7 @@ theorem fun_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, a2, nr, σ1', tr1', vf, vs, -, -, run', stop', md, safe, src, -, h2, hk2, h16, rf, same⟩ :=
     fun_pair R0 S hg G H hcop al8 hnc
@@ -593,7 +596,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8 hnc
@@ -993,7 +996,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -⟩ := fun_pair R0 S hg G H hcop al8 hnc
@@ -1381,7 +1384,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have cbV : CallContract.CallBack P.arch abiReal P.prog row (movePc (R.T.st k.1) cl.pos.val)
       (movePc (R.T.st kr) (cl.pos.val + 1)) :=
     CallTrans.callBack_trans S.ret.row (t := movePc (R.T.st k.1) cl.pos.val) (b := t3) (c := R.T.st kr) ent top cb1
@@ -1515,7 +1518,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
   have hm := r.mem k.1 hin
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have ok' := (F.table.inv ci hs).ok _ _ A.call
   have e := cl.eq
   rw [hr] at e

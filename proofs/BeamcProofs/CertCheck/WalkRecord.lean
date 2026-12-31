@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.WalkEpoch
 import BeamcProofs.CertCheck.WalkPrefix
+import BeamcProofs.CertCheck.TgtBarrier
 import BeamcProofs.RouteB.Checker.EpochFacts
 
 /-!
@@ -260,6 +261,8 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
     · subst hb
       have he := finishBarrier_epoch R hf
+      peel_bind h as st1' with hrec
+      obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
       peel_bind h as L with hL
       peel_bind h as v13 with h13
       peel_bind h
@@ -404,7 +407,9 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h as L
+    · peel_bind h as st1' with hrec
+      obtain ⟨_, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec
+      peel_bind h as L
       peel_bind h as v13
       peel_bind h as v11 with hg
       peel_bind h as b1

@@ -3257,7 +3257,8 @@ theorem regionAt_cases {n : BeamcCore.Opt.ssa_sym.sym.Node} {b : Std.U32} {k : S
 
 /-- The region's base nodes lie in the arena (below `n`). -/
 def RegionBelow (st : certcheck_mach.MState) (n : Nat) : Prop :=
-  (st.room > 0#i64 → st.heap0.val < n) ∧ ∀ t ∈ st.terms.val, t.val < n
+  (st.room > 0#i64 → st.heap0.val < n) ∧ (∀ t ∈ st.terms.val, t.val < n) ∧
+    (∀ b ∈ st.ctx_slots.val, b.val < n)
 
 /-- The word of a base node: the environment's for `SpEntry` / `Ctx` (every such node has it,
 `PathVal`), else the valuation's. -/
@@ -3397,7 +3398,7 @@ theorem RegionApartE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' :
   RegionApartE.mono h hsp hctx (fun b hb => hold _ (by
     rcases hb with ⟨rfl, hr⟩ | hc | hc
     · exact below.1 hr
-    · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc)
+    · exact below.2.1 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc)
     · exact hctx_below _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
 
 
@@ -3498,9 +3499,10 @@ structure RegionFacts (Zn : Zones) (E : WEnv) (ρ : Nat → BitVec 64) (st : cer
     (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.alloc (ρ b.val + k.bv).toNat w.val
   term : ∀ b k w, 0 < w.val → TermWord b k w st →
     (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat w.val
-  /-- PR 3/3 does not yet populate `MState.ctx_slots` from `RG_ALLOC`; PR 3b/4 will replace this
-  with the `Zn.cursor` range proof. -/
-  no_cursor : ∀ b k w, certcheck_mach.cursor_region_of st b k w ≠ ok certcheck_mach.RG_CURSOR
+  /-- Every `RG_CURSOR` access (`SUB_BIN_SIZE` / `SUB_BIN_OFFSET` on `st.ctx_slots`) lies in
+  `Zn.cursor` (without wrapping). -/
+  cursor : ∀ b k w, 0 < w.val → certcheck_mach.cursor_region_of st b k w = ok certcheck_mach.RG_CURSOR →
+    (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.cursor (ρ b.val + k.bv).toNat w.val
 
 /-- If `x ∈ xs.val`, `contains xs x` returns `ok true`. -/
 theorem contains_of_mem {xs : Slice Std.U32} {x : Std.U32} (hx : x ∈ xs.val) :
@@ -3576,6 +3578,13 @@ theorem no_cursor_of_nil {st : certcheck_mach.MState} (h : st.ctx_slots.val = []
     · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
   · exact absurd (Result.ok_injective he) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
 
+/-- Empty `ctx_slots` satisfies `RegionFacts.cursor`. -/
+theorem cursor_of_nil {Zn : Zones} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (h : st.ctx_slots.val = []) :
+    ∀ b k w, 0 < w.val → certcheck_mach.cursor_region_of st b k w = ok certcheck_mach.RG_CURSOR →
+      (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.cursor (ρ b.val + k.bv).toNat w.val :=
+  fun b k w _ he => absurd he (no_cursor_of_nil h b k w)
+
 /-- The premise `Coh` keeps: some zones the known regions lie in. -/
 def RegionFactsE (E : WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState) : Prop :=
   ∃ Zn : Zones, RegionFacts Zn E ρ st
@@ -3606,7 +3615,8 @@ theorem RegionFacts.apart {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
       obtain ⟨o, z⟩ := h.term b k w hw ht
       exact ⟨o, .inr (.inr (.inr (.inl ⟨rfl, z⟩)))⟩
     · rw [baseWord_other n1 n2]
-      exact False.elim (h.no_cursor b k w hcur)
+      obtain ⟨o, z⟩ := h.cursor b k w hw hcur
+      exact ⟨o, .inr (.inr (.inr (.inr ⟨rfl, z⟩)))⟩
   · intro r1 r2 a1 w1 a2 w2 ne z1 z2
     rcases z1 with ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ <;>
       rcases z2 with ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ <;>
@@ -3643,11 +3653,12 @@ theorem RegionFacts.mono {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
     {st st' : certcheck_mach.MState}
     (h : RegionFacts Zn E ρ st) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
     (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
-      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
+      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true ∨
+      certcheck_mach.contains (alloc.vec.Vec.deref st.ctx_slots) b = ok true) → ρ' b.val = ρ b.val)
     (hst : RegionSame st st') : RegionFacts Zn E' ρ' st' := by
   obtain ⟨e1, e2, e3, e4, e5, e6, e7, -, -, -, -, -, -, -, e15⟩ := hst
   refine ⟨fun k w hw hs => ?_, fun k hc => ?_, fun b k w hw hh => ?_, fun b k w hw ht => ?_,
-    fun b k w => ?_⟩
+    fun b k w hw hcur => ?_⟩
   · unfold StackWord at hs
     rw [e1, e2] at hs
     rw [hsp]; exact h.stack k w hw hs
@@ -3657,15 +3668,25 @@ theorem RegionFacts.mono {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
     rw [hρ b (.inl ⟨hh.1, hh.2.1⟩)]; exact h.alloc b k w hw hh
   · unfold TermWord boxedTest at ht
     rw [e3, e4, e5] at ht
-    rw [hρ b (.inr ht.1)]; exact h.term b k w hw ht
+    rw [hρ b (.inr (.inl ht.1))]; exact h.term b k w hw ht
   · have hce : certcheck_mach.cursor_region_of st' b k w = certcheck_mach.cursor_region_of st b k w := by
       unfold certcheck_mach.cursor_region_of; rw [e15]
-    rw [hce]; exact h.no_cursor b k w
+    rw [hce] at hcur
+    have hmem : certcheck_mach.contains (alloc.vec.Vec.deref st.ctx_slots) b = ok true := by
+      unfold certcheck_mach.cursor_region_of at hcur
+      split at hcur
+      · obtain ⟨b1, hb1, hcur⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcur
+        split at hcur
+        · rename_i ht; simpa [ht] using hb1
+        · exact absurd (Result.ok_injective hcur) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+      · exact absurd (Result.ok_injective hcur) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+    rw [hρ b (.inr (.inr hmem))]; exact h.cursor b k w hw hcur
 
 theorem RegionFactsE.mono {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : certcheck_mach.MState}
     (h : RegionFactsE E ρ st) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
     (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
-      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
+      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true ∨
+      certcheck_mach.contains (alloc.vec.Vec.deref st.ctx_slots) b = ok true) → ρ' b.val = ρ b.val)
     (hst : RegionSame st st') : RegionFactsE E' ρ' st' :=
   let ⟨Zn, h⟩ := h; ⟨Zn, h.mono hsp hctx hρ hst⟩
 
@@ -3675,9 +3696,10 @@ theorem RegionFactsE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' :
     (below : RegionBelow st n0) (hold : ∀ x, x < n0 → ρ' x = ρ x) (hst : RegionSame st st') :
     RegionFactsE E' ρ' st' :=
   RegionFactsE.mono h hsp hctx (fun b hb => hold _ (by
-    rcases hb with ⟨rfl, hr⟩ | hc
+    rcases hb with ⟨rfl, hr⟩ | hc | hcs
     · exact below.1 hr
-    · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
+    · exact below.2.1 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc)
+    · exact below.2.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hcs))) hst
 
 /-- `RegionFacts.mono` when the valuation only grows above the region's base nodes (zones fixed). -/
 theorem RegionFacts.extend {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
@@ -3686,8 +3708,9 @@ theorem RegionFacts.extend {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 6
     (below : RegionBelow st n0) (hold : ∀ x, x < n0 → ρ' x = ρ x) (hst : RegionSame st st') :
     RegionFacts Zn E' ρ' st' :=
   RegionFacts.mono h hsp hctx (fun b hb => hold _ (by
-    rcases hb with ⟨rfl, hr⟩ | hc
+    rcases hb with ⟨rfl, hr⟩ | hc | hcs
     · exact below.1 hr
-    · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
+    · exact below.2.1 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc)
+    · exact below.2.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hcs))) hst
 
 end BeamcProofs.CertCheck.Region

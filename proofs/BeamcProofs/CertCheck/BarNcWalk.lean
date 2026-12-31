@@ -80,12 +80,118 @@ structure NcMach (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State Wor
   stack : Zn'.stack = Zn.stack
   ctx : Zn'.ctx = Zn.ctx
   old : ∀ a w, Zn.heap a w → Zn'.heap a w
+  cursor : ∀ a w, Zn.cursor a w → Zn'.cursor a w
   heap : ∀ a x, (heapView X.arch X.prog σt').stable a = some x → Zn'.heap a 8
   view : (heapView X.arch X.prog σt).Le (heapView X.arch X.prog σt')
   regs : ∀ r : U32, (∀ w ∈ stp.writes.val, w.loc ≠ .Reg r) → (∃ x, RegHolds st r.val x) → R'.reg r.val = R.reg r.val
   frame : ∃ spW, FrameWords P Zn R R' spW ∧ ∀ (A : Arena) E ρ φ, ar.nodes.val <+: A.nodes.val → Facts A →
     Coh Zn R A st E ρ φ → P E → ∀ i1 sb sk, args.val[2]? = some i1 → certcheck_mach.base_off A i1 = ok (sb, sk) →
       A.nodes.val[sb.val]? = some .SpEntry → spW = E.spEntry + sk.bv
+
+private theorem record_ctx_slots_ne_prim {st st' : MState} {op : U32} {imm : Slice U64} {terms : Slice U32}
+    (hne : op ≠ certcheck_mach.path_check.B_PRIM)
+    (h : certcheck_mach.path_check.record_ctx_slots st op imm terms = ok st') : st' = st := by
+  unfold certcheck_mach.path_check.record_ctx_slots at h
+  have hf : certcheck_mach.path_check.is_bs_start_match_barrier op imm = ok false := by
+    unfold certcheck_mach.path_check.is_bs_start_match_barrier
+    simp [hne]
+  rw [hf, Aeneas.Std.bind_ok] at h
+  exact (Result.ok_injective h).symm
+
+private theorem bar_finish_eq_of_ne_prim {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm args}
+    (hne : op ≠ certcheck_mach.path_check.B_PRIM)
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    {vals ar1 res terms st1}
+    (bp : BeamcProofs.CertCheck.EventBarrier.BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2)
+    (hf : certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
+      (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st1, cur2)) : st2 = st1 := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  obtain ⟨i, hi', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ss, hss', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨nres, hn', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨t0, h0', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (Std.bind _ _) = _ at h
+  obtain ⟨⟨ar1', res'⟩, h1', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (Std.bind _ _) = _ at h
+  obtain ⟨prev, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (Std.bind _ _) = _ at h
+  obtain ⟨terms', ht', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (Std.bind _ _) = _ at h
+  obtain ⟨⟨b, ar3, st1', cur1⟩, hf', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (ite _ _ _) = _ at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hb, h⟩ | ⟨-, h⟩
+  · subst hb
+    obtain ⟨st1'', hrec, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hs1 : st1'' = st1' := record_ctx_slots_ne_prim hne hrec
+    obtain ⟨-, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨-, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨-, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨v16, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨v17, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+      obtain ⟨_, -, h4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h3
+      obtain ⟨_, -, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+      have e := Result.ok_injective h5
+      simp only [Prod.mk.injEq] at e
+      have hs2 : st2 = st1' := e.2.2.1.symm.trans hs1
+      have hfeq : st1' = st1 := by
+        obtain ⟨i0, ss0, nres0, t00, hi0, hss0, hn0, h00, hv0, h10, ht0⟩ := bp.2.2.2.2
+        have ei := Result.ok_injective (hi0.symm.trans hi')
+        subst ei
+        have ess := Result.ok_injective (hss0.symm.trans hss')
+        subst ess
+        have enr := Result.ok_injective (hn0.symm.trans hn')
+        subst enr
+        have et0 := Result.ok_injective (h00.symm.trans h0')
+        subst et0
+        subst hv0
+        have e1 := Result.ok_injective (h10.symm.trans h1')
+        simp only [Prod.mk.injEq] at e1
+        obtain ⟨rfl, rfl⟩ := e1
+        have etm := Result.ok_injective (ht0.symm.trans ht')
+        subst etm
+        have ef := Result.ok_injective (hf.symm.trans hf')
+        simp only [Prod.mk.injEq] at ef
+        exact ef.2.2.1.symm
+      exact hs2.trans hfeq
+    · obtain ⟨_, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+      obtain ⟨_, -, h4⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h3
+      obtain ⟨_, -, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+      have e := Result.ok_injective h5
+      simp only [Prod.mk.injEq] at e
+      have hs2 : st2 = st1' := e.2.2.1.symm.trans hs1
+      have hfeq : st1' = st1 := by
+        obtain ⟨i0, ss0, nres0, t00, hi0, hss0, hn0, h00, hv0, h10, ht0⟩ := bp.2.2.2.2
+        have ei := Result.ok_injective (hi0.symm.trans hi')
+        subst ei
+        have ess := Result.ok_injective (hss0.symm.trans hss')
+        subst ess
+        have enr := Result.ok_injective (hn0.symm.trans hn')
+        subst enr
+        have et0 := Result.ok_injective (h00.symm.trans h0')
+        subst et0
+        subst hv0
+        have e1 := Result.ok_injective (h10.symm.trans h1')
+        simp only [Prod.mk.injEq] at e1
+        obtain ⟨rfl, rfl⟩ := e1
+        have etm := Result.ok_injective (ht0.symm.trans ht')
+        subst etm
+        have ef := Result.ok_injective (hf.symm.trans hf')
+        simp only [Prod.mk.injEq] at ef
+        exact ef.2.2.1.symm
+      exact hs2.trans hfeq
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    exact absurd e.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 
 set_option maxHeartbeats 3000000 in
 /-- **The valuation after a paired call that moves nothing**, of an accepted path, from the machine's half: `R`, `R'` the
@@ -183,12 +289,22 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf pre1.length_le⟩
   have hP : BeamcProofs.CertCheck.Walk.FrameStable (CutEnvV X eC pin ma Zn npin y psT) :=
     BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _
-  have resHeld := BeamcProofs.CertCheck.BarrierSorted.results_held' R bp.2.2.2.1 ba.1
+  obtain ⟨st1_fb, hfin_fb, cs_fb, hcs_fb⟩ := bp.2.2.2.1
+  have hop_ne : op ≠ certcheck_mach.path_check.B_PRIM := by
+    have hop_eq : op' = op := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi hstp hk
+    rw [← hop_eq]
+    intro heq
+    rw [heq] at hsp
+    unfold certcheck_mach.sp_args at hsp
+    simp [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB] at hsp
+  have hst_eq : st2 = st1_fb := bar_finish_eq_of_ne_prim hop_ne hte bp hfin_fb
+  rw [← hst_eq] at hfin_fb
+  have resHeld := BeamcProofs.CertCheck.BarrierSorted.results_held' R hfin_fb ba.1
     (BeamcProofs.CertCheck.BarrierSorted.nonNone_of_nodes fa1.2.2.2.1 resNodes)
     fun stp1 h1 => by rw [← Option.some.inj (hstp.symm.trans h1)]; exact onlyR.noMem
   -- `finish_barrier`'s run: nothing collected
   obtain ⟨stp1, ws, cc, arA, stA, stN, v, st3, run⟩ :=
-    BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 bp.2.2.2.1
+    BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hfin_fb
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R h ba1.1
   obtain rfl : stp1 = stp := Option.some.inj (run.1.symm.trans hstp)
   obtain ⟨-, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2, -, -⟩ := id run
@@ -470,7 +586,7 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
         · exact .inl (TermLeaf.mono fg2.1 h1)
   obtain ⟨spW, fr, spA⟩ := M.frame
   refine ⟨fz, cohAtP_ncState R R' c2 sia2 M.view eflags emf (fun e he => memSub e (by rwa [emem] at he)) etags esizes
-    elo ehi eroom ectx eregs (by rw [memR]; exact memOpen) L ?_ regsK termsK ?_ M.stack M.ctx M.old env, fzOld⟩
+    elo ehi eroom ectx eregs (by rw [memR]; exact memOpen) L ?_ regsK termsK ?_ M.stack M.ctx M.old M.cursor env, fzOld⟩
   · rintro _ ⟨e, he, rfl, hm, h⟩
     obtain ⟨t, x, hx, hrp⟩ := retP e he hm h
     have h2 : ∃ k, ar2.nodes.val[e.2.val]? = some (.Val k) := h.imp fun k h => prefix_getElem? fg2.1 h

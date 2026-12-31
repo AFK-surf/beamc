@@ -82,7 +82,9 @@ theorem applyWrites_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     (hH : HeapRegFrom ar st) (hreg : st.heap_reg ≠ ssa_sym.sym.NONE)
     {lo L : Nat} (hL : L < 2 ^ 64) (zone : ∀ a w, Zn.alloc a w → lo ≤ a ∧ a + w ≤ L) :
     R'.reg st.heap_reg.val = R.reg st.heap_reg.val ∨
-      (lo ≤ (R'.reg st.heap_reg.val).toNat ∧ (R'.reg st.heap_reg.val).toNat ≤ L ∧
+      (lo ≤ (R'.reg st.heap_reg.val).toNat ∧
+        (R.reg st.heap_reg.val).toNat ≤ (R'.reg st.heap_reg.val).toNat ∧
+        (R'.reg st.heap_reg.val).toNat ≤ L ∧
         (R'.reg st.heap_reg.val).toNat % 8 = (R.reg st.heap_reg.val).toNat % 8) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   by_cases w : ∃ k, ∃ hk : k < ws.val.length, ws.val[k].loc = .Reg st.heap_reg
@@ -95,44 +97,51 @@ theorem applyWrites_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
   obtain ⟨k, hk, hl⟩ := w
   have no : ar'.overflow = false := fa.2.2.1
   -- the write passed `heap_bump_ok`: an allocation base and room
-  obtain ⟨n0, r0⟩ : st.heap0 ≠ ssa_sym.sym.NONE ∧ st.room > 0#i64 := by
-    have h' := h
-    unfold certcheck_mach.apply_writes at h'
-    obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, hl0, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
-    obtain ⟨st2, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
-    have e := Result.ok_injective h'
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨e1, -, -⟩ := e
-    subst ok1
-    obtain ⟨hlen, hchk⟩ := loop0_heapCheck R hl0 rfl
-    dsimp only at hlen hchk
-    obtain ⟨a, b, -⟩ := hchk k (by omega) hk _ hl hreg rfl
-    exact ⟨a, b⟩
+  have h' := h
+  unfold certcheck_mach.apply_writes at h'
+  obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, hl0, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+  obtain ⟨st2, hl1, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+  have e := Result.ok_injective h'
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨e1, e2, e3⟩ := e
+  subst ok1 ar1 st2
+  obtain ⟨hlen, hchk⟩ := loop0_heapCheck R hl0 rfl
+  dsimp only at hlen hchk
+  obtain ⟨n0, r0, -⟩ := hchk k (by omega) hk _ hl hreg rfl
   have rs := applyWrites_regionSame R ba no h
   have e0 : st'.heap0 = st.heap0 := rs.2.2.2.2.2.1
   have er : st'.room = st.room := rs.2.2.2.2.2.2.1
   have eh : st'.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   have hH' := applyWrites_heapRegFrom R ba no fa.1 h hH
-  -- the step's coherent valuation, `heap0`'s word pinned
+  -- the register's node before the step
+  obtain ⟨⟨x, hx⟩, -⟩ := hH.2.2 n0 r0 hreg
+  obtain ⟨ex, mx, hx1, hx2⟩ := hx
+  have hx : RegHolds st st.heap_reg.val ex.2.val := ⟨ex, mx, hx1, rfl⟩
+  have hlt_cur : ex.2.val < ar.nodes.val.length := ba.2.1 _ _ hx
+  -- the step's coherent valuation, `heap0` and pre-step `heap_reg` pinned
   have hlt : st.heap0.val < ar.nodes.val.length := rb.1 r0
-  have pn' : Pinned (fun x => if x = st.heap0.val then some (ρ st.heap0.val) else none) ar.nodes.val.length ρ := by
-    intro x v hx
-    dsimp only at hx
-    split at hx
-    · rename_i ex
-      subst ex
-      exact ⟨hlt, Option.some.inj hx⟩
-    · cases hx
+  have pn' : Pinned (fun x =>
+      if x = st.heap0.val then some (ρ st.heap0.val)
+      else if x = ex.2.val then some (ρ ex.2.val)
+      else none) ar.nodes.val.length ρ := by
+    intro x v hx'
+    dsimp only at hx'
+    split at hx'
+    · rename_i ex0; subst ex0; exact ⟨hlt, Option.some.inj hx'⟩
+    · split at hx'
+      · rename_i exc; subst exc; exact ⟨hlt_cur, Option.some.inj hx'⟩
+      · cases hx'
   have c' := cohAtP_write' hP R R' h
     ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn', hp⟩ fa nnv sia eff swf cmp
   obtain ⟨ba', -, rb', -, E', ρ', φ', hc', -, -, -, -, -, -, -, -, -, pk, -⟩ := c'
   have e0w : ρ' st.heap0.val = ρ st.heap0.val := (pk st.heap0.val _ (if_pos rfl)).2
-  -- the register's node before and after
-  obtain ⟨⟨x, hx⟩, -⟩ := hH.2.2 n0 r0 hreg
+  have ecw : ρ' ex.2.val = ρ ex.2.val := by
+    by_cases hxc : ex.2.val = st.heap0.val
+    · rw [hxc]; exact e0w
+    · exact (pk ex.2.val _ (by simp [hxc])).2
+  -- the register's node after the step
   obtain ⟨⟨y, hy⟩, hall⟩ := hH'.2.2 (by rw [e0]; exact n0) (by rw [er]; exact r0) (by rw [eh]; exact hreg)
-  obtain ⟨ex, mx, hx1, hx2⟩ := hx
   obtain ⟨ey, my, hy1, hy2⟩ := hy
-  have hx : RegHolds st st.heap_reg.val ex.2.val := ⟨ex, mx, hx1, rfl⟩
   have hy : RegHolds st' st'.heap_reg.val ey.2.val := ⟨ey, my, hy1, rfl⟩
   have wx : R.reg st.heap_reg.val = ρ ex.2.val := hc.hm.regs _ _ hx
   have wy : R'.reg st.heap_reg.val = ρ' ey.2.val := by rw [← eh]; exact hc'.hm.regs _ _ hy
@@ -154,8 +163,46 @@ theorem applyWrites_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
         BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ' u.val) val hj
       rw [hw]
       exact room_bounds hc'.region r0' hL zone j0 j1
+  have hmono : (ρ ex.2.val).toNat ≤ (ρ' ey.2.val).toNat := by
+    obtain ⟨s01, hpost⟩ := loop0_spec R ba hl0
+    dsimp only at s01 hpost
+    obtain ⟨hlv, hla, -, -⟩ := hpost rfl
+    have b1 : Below (ar', st1) := below_of ba s01 no
+    obtain ⟨-, -, srt2, -, hreg2, -⟩ := loop1_spec b1.1 hlv hla hl1
+    have rs0 : RegionSame st st1 := s01.1.2.2.2.2.2
+    have e0' : st1.heap0 = st.heap0 := rs0.2.2.2.2.2.1
+    have eh' : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2.1
+    have hx1' : RegHolds st1 st.heap_reg.val ex.2.val := s01.1.2.1 _ _ hx
+    rcases hreg2 st1.heap_reg.val ey.2.val (by rw [eh', ← eh]; exact hy) with
+      ⟨k', hk', ⟨-, hkw', rk', hrk', hrv', -⟩, hyv⟩ | ⟨-, hy1⟩
+    · have hyk : ey.2 = vals.val[k'] := UScalar.eq_of_val_eq hyv
+      have hrk_eq : rk' = st1.heap_reg := UScalar.eq_of_val_eq hrv'
+      obtain ⟨-, -, kv, hbv, -, hkv, cur, kc, hcur, hbc, hkc0, hkckv, -⟩ :=
+        hchk k' hk' hkw' rk' hrk' hreg (hrk_eq.trans eh')
+      have ecur : cur.val = ex.2.val := regHolds_unique b1.1 hcur hx1'
+      have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) hc'.pv
+      have hwc : ρ' cur.val = ρ' st'.heap0.val + kc.bv := by
+        rw [e0]; exact BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ' u.val) val hbc
+      have hwv : ρ' ey.2.val = ρ' st'.heap0.val + kv.bv := by
+        rw [hyk, e0]; exact BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ' u.val) val hbv
+      have below : ∀ a w, Zn.alloc a w → a + w < 2 ^ 64 := fun a w hz => lt_of_le_of_lt (zone a w hz).2 hL
+      have bv : ∀ {j : Std.I64}, 0 ≤ j.val → j.bv = BitVec.ofNat 64 j.val.toNat := by
+        intro j j0
+        apply BitVec.eq_of_toNat_eq
+        rw [BeamcProofs.CertCheck.HeapBump.i64_bv_toNat j0, BitVec.toNat_ofNat]
+        have := j.hmax; simp [IScalar.max] at this; omega
+      have hwc_n : (ρ' cur.val).toNat = (ρ' st'.heap0.val).toNat + kc.val.toNat := by
+        rw [hwc, bv hkc0]
+        exact region_noWrap hc'.region below kc.val.toNat (by rw [er]; omega)
+      have hwv_n : (ρ' ey.2.val).toNat = (ρ' st'.heap0.val).toNat + kv.val.toNat := by
+        rw [hwv, bv (le_trans hkc0 hkckv)]
+        exact region_noWrap hc'.region below kv.val.toNat (by rw [er]; omega)
+      rw [← ecw, ← ecur, hwc_n, hwv_n]
+      omega
+    · have eeq : ey.2.val = ex.2.val := regHolds_unique b1.1 (by rw [eh'] at hy1; exact hy1) hx1'
+      rw [eeq, ecw]
   rw [wy, wx]
-  exact ⟨b.1, b.2, m8'.trans m8.symm⟩
+  exact ⟨b.1, hmono, b.2, m8'.trans m8.symm⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **An accepted iteration of a write kind applied the step's writes**, after a failure condition's substitution if
@@ -257,7 +304,9 @@ theorem iter_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     (hH : HeapRegFrom ar st) (hreg : st.heap_reg ≠ ssa_sym.sym.NONE)
     {lo L : Nat} (hL : L < 2 ^ 64) (zone : ∀ a w, Zn.alloc a w → lo ≤ a ∧ a + w ≤ L) :
     R'.reg st.heap_reg.val = R.reg st.heap_reg.val ∨
-      (lo ≤ (R'.reg st.heap_reg.val).toNat ∧ (R'.reg st.heap_reg.val).toNat ≤ L ∧
+      (lo ≤ (R'.reg st.heap_reg.val).toNat ∧
+        (R.reg st.heap_reg.val).toNat ≤ (R'.reg st.heap_reg.val).toNat ∧
+        (R'.reg st.heap_reg.val).toNat ≤ L ∧
         (R'.reg st.heap_reg.val).toNat % 8 = (R.reg st.heap_reg.val).toNat % 8) := by
   rcases iter_applyWrites s choices h hstp nobad kind with ⟨A, S, from', hw⟩ | ⟨p, hev, -⟩
   swap

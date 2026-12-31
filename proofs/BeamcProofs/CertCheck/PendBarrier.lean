@@ -216,7 +216,7 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
     (ba : Below (ar, st)) {arH : Arena} (hom : HomesInv arH (ar, st)) (rv : ResVal ps ar) (dj : ResDisj ps)
     (sia : InArena (ar2, st2)) (pf : PendFree ps ps.lits (ar, st)) : PendFree ps1 ps1.lits (ar2, st2) := by
-  obtain ⟨vals, ar1, res, terms, hv, l1, trm, hf⟩ := BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier h
+  obtain ⟨vals, ar1, res, terms, st1, hv, l1, trm, hf, cs, rfl⟩ := BeamcProofs.CertCheck.TgtBarrier.tgtEvent_barrier h
   obtain ⟨hr, hb⟩ := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps h
   have hsub := BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h
   -- this barrier is in the record

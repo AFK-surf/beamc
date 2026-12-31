@@ -649,7 +649,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {f n : U32} (hop : cl.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
     (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, σt.proc.youngLo.toNat ≤ a → a + 8 ≤ (σt.m.regs P.arch.heapReg).toNat →
-      σt.proc.ctxAddrs a = false)
+      ∀ y, a ≤ y → y < a + 8 → σt.proc.ctxAddrs y = false)
     (key1 : ∀ (a1 : U8) (k : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv)
     (hbif : ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
@@ -709,7 +709,9 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   obtain ⟨r1, hr1, er1, -⟩ := F.rets ci _ cl H.call
   obtain rfl : r0 = r1 := Option.some.inj (hr0.symm.trans hr1)
   refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, ha, ⟨hk,
-    BeamcProofs.CertCheck.BarrierRow.collects_bif, ⟨q, rets, ar1, arc, ard, hq, hcc, hcr, gA⟩, noNone,
+    BeamcProofs.CertCheck.BarrierRow.collects_bif,
+    .inl (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide),
+    ⟨q, rets, ar1, arc, ard, hq, hcc, hcr, gA⟩, noNone,
     UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe, bifRow, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_,
     f0Builtin_of_check (K.atoms _ hg) adm, h16, repr⟩
   · exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1
@@ -992,7 +994,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have hm := r.mem k.1 (hin'.le (Nat.le_of_lt hlt))
   have al8 := hm.al8
   have hnc : ∀ a, (R.T.st k.1).proc.youngLo.toNat ≤ a → a + 8 ≤ ((R.T.st k.1).m.regs P.arch.heapReg).toNat →
-      (R.T.st k.1).proc.ctxAddrs a = false := fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)
+      ∀ y, a ≤ y → y < a + 8 → (R.T.st k.1).proc.ctxAddrs y = false := fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)
   have key1 : ∀ (a1 : U8) (kk : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some kk) →
       P.arch.arg (R.T.st k.1).m 1 = kk.bv := by

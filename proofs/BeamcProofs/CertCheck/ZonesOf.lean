@@ -40,12 +40,18 @@ def ctxZ (abi : Abi) (s : State W) (a w : Nat) : Prop :=
   0 < w ∧ ∃ f, CtxReal abi f ∧ ctxA abi s f ≤ a ∧ a + w ≤ ctxA abi s f + 8
 
 /-- The heap zone **as of the epoch's opening** (`top` the heap register there): non-empty ranges
-inside the young generation below the heap top `[youngLo, top)` (what `heapView` reads from
-memory), or inside one word of `proc.off` / the constant area (what `heapView.stable` reads outside
-the young block). -/
+inside the young generation below the heap top `[youngLo, top)` outside `proc.ctxAddrs` (what
+`heapView` reads from memory), or inside one word of `proc.off` / the constant area (what
+`heapView.stable` reads outside the young block). -/
 def heapZ (abi : Abi) (prog : Prog) (s : State W) (top : Nat) (a w : Nat) : Prop :=
-  0 < w ∧ ((s.proc.youngLo.toNat ≤ a ∧ a + w ≤ top) ∨
+  0 < w ∧ ((s.proc.youngLo.toNat ≤ a ∧ a + w ≤ top ∧
+      ∀ x, a ≤ x → x < a + w → s.proc.ctxAddrs x = false) ∨
     ∃ a0, ((s.proc.off a0).orElse fun _ => prog.literals a0).isSome ∧ a0 ≤ a ∧ a + w ≤ a0 + 8)
+
+/-- The `MatchCtx` cursor zone: non-empty ranges inside `[youngLo, top)` marked by `proc.ctxAddrs`. -/
+def cursorZ (s : State W) (top : Nat) (a w : Nat) : Prop :=
+  0 < w ∧ s.proc.youngLo.toNat ≤ a ∧ a + w ≤ top ∧
+    ∀ x, a ≤ x → x < a + w → s.proc.ctxAddrs x = true
 
 /-- The allocation zone (#1720 `RG_ALLOC`): non-empty ranges of the young generation above the
 opening's heap top, `[top, heap_limit)`. -/
@@ -64,18 +70,19 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
   ctx := ctxZ abi s
   heap := heapZ abi prog s top
   alloc := allocZ abi s top
+  cursor := cursorZ s top
   stack_ctx := by
     rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, f, rf, l2, u2⟩
     have := (sep.2.2.1 f rf).2.2
     unfold Region.Sep; unfold ctxA at l2 u2; omega
   stack_heap := by
-    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2, -⟩ | ⟨a0, ha0, l2, u2⟩⟩
     · have := sep.2.1
       unfold Region.Sep; omega
     · have := (osep a0 ha0).2.2.1
       unfold Region.Sep; omega
   ctx_heap := by
-    rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
+    rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, ⟨l2, u2, -⟩ | ⟨a0, ha0, l2, u2⟩⟩
     · have := (sep.2.2.1 f rf).2.1
       unfold Region.Sep; unfold ctxA at l1 u1; omega
     · have := (osep a0 ha0).2.2.2.1 f rf
@@ -89,8 +96,29 @@ def zonesOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separat
     have := (sep.2.2.1 f rf).2.1
     unfold Region.Sep; unfold ctxA at l1 u1; omega
   alloc_heap := by
-    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2⟩ | ⟨a0, ha0, l2, u2⟩⟩
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, ⟨l2, u2, -⟩ | ⟨a0, ha0, l2, u2⟩⟩
     · unfold Region.Sep; omega
+    · have := (osep a0 ha0).2.1
+      unfold Region.Sep; omega
+  stack_cursor := by
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, l2, u2, -⟩
+    have := sep.2.1
+    unfold Region.Sep; omega
+  ctx_cursor := by
+    rintro a1 w1 a2 w2 ⟨h1, f, rf, l1, u1⟩ ⟨h2, l2, u2, -⟩
+    have := (sep.2.2.1 f rf).2.1
+    unfold Region.Sep; unfold ctxA at l1 u1; omega
+  alloc_cursor := by
+    rintro a1 w1 a2 w2 ⟨h1, l1, u1⟩ ⟨h2, l2, u2, -⟩
+    unfold Region.Sep; omega
+  heap_cursor := by
+    rintro a1 w1 a2 w2 ⟨h1, ⟨l1, u1, hn1⟩ | ⟨a0, ha0, l1, u1⟩⟩ ⟨h2, l2, u2, hc2⟩
+    · unfold Region.Sep
+      by_contra h
+      push_neg at h
+      have hf := hn1 (max a1 a2) (by omega) (by omega)
+      have ht := hc2 (max a1 a2) (by omega) (by omega)
+      rw [hf] at ht; exact Bool.noConfusion ht
     · have := (osep a0 ha0).2.1
       unfold Region.Sep; omega
 
@@ -108,6 +136,11 @@ theorem zonesOf_heap (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep 
     (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
     (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) :
     (zonesOf arch abi prog s sep osep top htop htop2).heap = heapZ abi prog s top := rfl
+
+theorem zonesOf_cursor (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (sep : Separated arch abi s)
+    (osep : OffSeparated abi prog s) (top : Nat) (htop : s.proc.youngLo.toNat ≤ top)
+    (htop2 : top ≤ (ctxWord abi s .heapLimit).toNat) :
+    (zonesOf arch abi prog s sep osep top htop htop2).cursor = cursorZ s top := rfl
 
 /-- **A collection keeps the stack and `ctx` zones** when it keeps `stackLo`, `stackTop` and
 `ctxAddr` (and `ctx` field offsets are the ABI's): the Gc step's `Zn'.stack = Zn.stack`,

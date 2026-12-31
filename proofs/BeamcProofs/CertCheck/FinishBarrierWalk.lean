@@ -175,7 +175,8 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
     (hnoc : ∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd → ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x)
     (hnl : ∀ p ∈ lits.v.val, p.1.val ≠ x)
     (hnhw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x)
-    (hntw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) :
+    (hntw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x)
+    (hncs : ∀ b ∈ st.ctx_slots.val, b.val ≠ x) :
     CohAtP P Zn R hv cm ma vn (Function.update pin x (some w)) lits (ar, st) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   let E' : WEnv := { E with fresh := Function.update E.fresh k.val (some w) }
@@ -309,11 +310,25 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
         rw [hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inl heq⟩))),
           hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inr heq⟩)))]
         exact hc.hm.facts.2 M hM j hj hlt
-    · refine ⟨hc.region.stack, hc.region.ctx, ?_, ?_, hc.region.no_cursor⟩
+    · refine ⟨hc.region.stack, hc.region.ctx, ?_, ?_, ?_⟩
       · intro b o sz hpos hhw
         rw [hρ_ne (hnhw b o sz hpos hhw)]; exact hc.region.alloc b o sz hpos hhw
       · intro b o sz hpos htw
         rw [hρ_ne (hntw b o sz hpos htw)]; exact hc.region.term b o sz hpos htw
+      · intro b k' w' hw' hcr
+        have hmem : b ∈ st.ctx_slots.val := by
+          unfold certcheck_mach.cursor_region_of at hcr
+          split at hcr
+          · obtain ⟨b1, hb1, hcr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcr
+            split at hcr
+            · rename_i ht
+              have hb1t : certcheck_mach.contains (alloc.vec.Vec.deref st.ctx_slots) b = ok true := by
+                simpa [ht] using hb1
+              simpa [BeamcProofs.Ssa.deref_val] using
+                BeamcProofs.CertCheck.Region.contains_mem hb1t
+            · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+          · exact absurd (Result.ok_injective hcr) (by simp [certcheck_mach.RG_NONE, certcheck_mach.RG_CURSOR])
+        rw [hρ_ne (hncs b hmem)]; exact hc.region.cursor b k' w' hw' hcr
   refine ⟨ba, bm, rb, lb, E', ρ', φ, hc', opq, cv, ?_, ll, vw, ?_, ecm, ema, evn, ?_, ?_⟩
   · intro p hp
     unfold LitTrue

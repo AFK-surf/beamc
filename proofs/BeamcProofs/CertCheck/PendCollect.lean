@@ -167,6 +167,8 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     {ps : certcheck_mach.path_check.P} (fa : BeamcProofs.CertCheck.Walk.Facts arF)
     (ba : BeamcProofs.CertCheck.SubstState.Below (ar, st))
     {arH : Arena} (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (ar, st)) (pf : PendFree ps lits (ar, st))
+    (hcs : ∀ b ∈ st2.ctx_slots.val, (∃ k, ar.nodes.val[b.val]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) →
+      ¬ Pend ps b.val)
     (pendVal : ∀ y, Pend ps y → (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
       ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j)) :
     BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps) lits ar1 st1 st2 ∧ PendFree ps lits (arF, stF) := by
@@ -193,7 +195,7 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     have hv1 := BeamcProofs.CertCheck.PendFree.val_isValue hk1
     have hv2 := BeamcProofs.CertCheck.PendFree.val_isValue
       (BeamcProofs.CertCheck.AddSound.prefix_getElem? g12.1 hk1)
-    refine ⟨.inl ⟨k, hk1⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun p hp hr => ?_⟩⟩
+    refine ⟨.inl ⟨k, hk1⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun b hb h => hcs b hb (h ▸ ⟨k, hk⟩) (h ▸ hy), fun p hp hr => ?_⟩⟩
     · exact BeamcProofs.CertCheck.PendFree.reachL_here (c1 y hs) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y .refl hv1 hy
     · exact BeamcProofs.CertCheck.PendFree.reachL_here (c2 y hs) fa2.2.2.1 fa2.2.2.2.1 fa2.1 y .refl hv2 hy
     · exact BeamcProofs.CertCheck.PendFree.reachL_here (lr p hp) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y hr hv1 hy

@@ -134,10 +134,10 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
     (up : P.saved Arch.x86 s.func ≠ [] →
       s.entered = true ∧ pin.sp = s.m.regs Arch.x86.spReg + BitVec.ofNat 64 (P.frameSize s.func)) :
     ∀ r ∈ Arch.x86.csrs, homeCsr Arch.x86 P s r = eC r := by
-  obtain ⟨vals, ar1, res, terms, -, l1, -, hf, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨vals, ar1, res, terms, -, l1, -, ⟨st1, hf, -⟩, -⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
   have g1 : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar1, st) := ⟨l1.1, l1.2.1⟩
   have g2 := finishBarrier_grow gcG.2 hf
-  have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (ar2, st2)) g2 fa2
+  have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (ar2, st1)) g2 fa2
   have fa : Facts ar := facts_back' (a := (ar, st)) (b := (ar1, st)) g1 fa1
   have hP : FrameStable (CutEnvV X eC pin ma Zn npin y psT) := frameStable_walkEnvS _ _ _ _ _ _ _ _ _
   have c1 := stop_coh hP hi fa nnv coh

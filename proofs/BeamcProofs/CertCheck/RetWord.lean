@@ -352,9 +352,10 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have no2 : ar2.overflow = false := fa.2.2.1
   obtain ⟨vals, ar1, res, terms, hvals, l1, -, hfin, _, _, nres, _, -, -, -, -, -, hl, -⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨st1, hfin, cs, rfl⟩ := hfin
   obtain ⟨stp, ws, c, arA, stA, stN, vt, st3, run⟩ := finish_barrier_spec1 hfin
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted reads0 hg ba.1)
-  have gF : Grow (ar1, st) (ar2, st2) :=
+  have gF : Grow (ar1, st) (ar2, st1) :=
     finishBarrier_grow BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.2 hfin
   have no1 : ar1.overflow = false := by
     cases ho : ar1.overflow with
@@ -596,8 +597,8 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
     ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : Arena) (res terms : alloc.vec.Vec Std.U32),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val ∧
-      certcheck_mach.finish_barrier ar1 s st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) cur =
-        ok (true, ar2, st2, cur2) ∧
+      (∃ st1, certcheck_mach.finish_barrier ar1 s st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) cur =
+        ok (true, ar2, st1, cur2) ∧ ∃ cs, st2 = { st1 with ctx_slots := cs }) ∧
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
@@ -623,8 +624,9 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
   · subst hb
-    peel_bind h as L
+    peel_bind h as L with hrec
     peel_bind h as v13
+    peel_bind h
     peel_bind h
     peel_bind h as b1
     change (ite _ _ _) = _ at h
@@ -637,7 +639,8 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, hv, l1, hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, hv, l1, ⟨st1, hf, BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec⟩,
+        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
       peel_bind h as v11
@@ -645,7 +648,8 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, hv, l1, hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      exact ⟨vals, ar1, res, terms, hv, l1, ⟨st1, hf, BeamcProofs.CertCheck.TgtBarrier.record_ctx_slots_eq hrec⟩,
+        BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -667,11 +671,12 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
     (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) {t : Std.U32} (hm : t ∈ bar.results.val) :
     ∃ r, RegHolds st2 r t.val := by
   obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := barrier_finish hte
+  obtain ⟨st1, hfin, cs, rfl⟩ := hfin
   rw [hb] at hbar
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
   have gc := BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-  have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gc.2 hfin
+  have gF : Grow (ar1, st) (ar2, st1) := finishBarrier_grow gc.2 hfin
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht

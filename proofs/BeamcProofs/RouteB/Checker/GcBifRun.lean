@@ -489,7 +489,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     (by
       have hm := r.mem k.1 (WTrace.hop_in hop).1
       rw [eA]
-      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1))⟩
+      exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1))⟩
   have view' : (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
       (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by rw [eA, eP]; exact view
   have omem' : MachEv.OffInMem (P.X g).prog (R.T.st k'.1) := by rw [eP]; exact M.omem
@@ -536,9 +536,16 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
         hw ⟨_, by rw [BeamcProofs.Ssa.deref_val]; exact List.getElem_mem hn, q', hl, e⟩)
       swf sm (by rw [← e2]; exact hmem)
   · intro Zn hzi
-    refine BeamcProofs.CertCheck.ZonesDrop.zonesIn_dropAlloc hzi lo top ca ?_
-    rw [F.mabi]
-    exact Nat.le_trans M.sep.2.2.2.1 M.sep.1
+    refine BeamcProofs.CertCheck.ZonesDrop.zonesIn_dropAlloc hzi lo top ca ?_ ?_
+    · rw [F.mabi]
+      exact Nat.le_trans M.sep.2.2.2.1 M.sep.1
+    · intro a w hc
+      have hm := r.mem k.1 (WTrace.hop_in hop).1
+      obtain ⟨hw, h1, h2, ht⟩ := hzi.cursor a w hc
+      have hf := hm.sep.2.2.2.2.2 a (by simpa [F.mabi] using h1) (by rw [F.mabi] at h2; omega)
+      have htr := ht a (Nat.le_refl a) (by omega)
+      rw [hf] at htr
+      cases htr
 
 end Run
 

@@ -1008,13 +1008,15 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       have hwc : ctxWord Sim.F0.AbiWitness.abiReal ms2 .heapLimit = ctxWord Sim.F0.AbiWitness.abiReal ms .heapLimit := hl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2.1, fun a ha hlim => ?_⟩
       · show (m'.regs 13).toNat ≤ _
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
         simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]
         simp only [m₁, callMState]; rw [Function.update_of_ne (by decide)]; exact h.2.2.2.1
+      · show ms.proc.ctxAddrs a = false
+        exact h.2.2.2.2.2 a ha hlim
   have hv : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
     Nat.mod_eq_of_lt (by have := e.isLt; omega)
   have spNat : (ms.m.regs 4).toNat = e.toNat - prog.frameSize ms.func := by
@@ -1298,11 +1300,13 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     · have h := rel.sep
       unfold Separated at h ⊢
       rw [hl]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2.1, fun a ha hlim => ?_⟩
       · show (m'.regs 13).toNat ≤ _
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.1
       · show _ ≤ (m'.regs 13).toNat
         rw [keepM 13 (by simp [Arch.x86]) (by decide) (by decide)]; exact h.2.2.2.1
+      · show ms.proc.ctxAddrs a = false
+        exact h.2.2.2.2.2 a ha hlim
   have top' : TopRet Sim.F0.AbiWitness.abiReal dep prog { ms with m := m', func := f, entered := false } :=
     ⟨b0, lo, hi, ch, fun h => absurd h (by show ¬ dep f m'.pc = true; rw [pc0, flat0]; decide), by
       show m'.regs 4 = if dep f m'.pc then actSp b0 ms.frames -

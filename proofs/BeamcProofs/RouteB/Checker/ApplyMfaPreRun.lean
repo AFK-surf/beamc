@@ -281,7 +281,7 @@ producer read before the call, where the walk's invariant holds. -/
 theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi sigs g)
     (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .ApplyMfa k0)) :
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a3 : U8) (k : U64) (vm vf : FullVal) (vs : List FullVal),
       s.func = g ∧ c.op = .CallRt .ApplyMfa k0 ∧ s.m.pc = c.pos.val ∧ c.pB.ri.args.val.map (·.val) = P.arch.cArgs ∧
@@ -443,7 +443,7 @@ theorem rtPre_applyMfa {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
   have hm := memHere_run b n hin (so.mem n hin)
   obtain ⟨c, a3, k, vm, vf, vs, hf, hcop, hp, hri, h3, hk3, rm, rf, rv⟩ :=
     applyMfa_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body hm.al8
-      (fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
+      (fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) hop
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have ar := arity_at init hin run hf F.code hp hcop hri
     (fun cal h => by

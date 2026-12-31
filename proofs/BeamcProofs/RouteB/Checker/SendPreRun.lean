@@ -53,7 +53,7 @@ variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {s : Mach
 theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
     (arch : (P.X g).arch = P.arch) (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Send k0)) :
     ∃ vd vm, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) vd ∧
       FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 2) vm := by
@@ -183,7 +183,7 @@ theorem rtPre_send {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     (memHere_run b n hin (so.mem n hin)).al8
     (by
       have hm := memHere_run b n hin (so.mem n hin)
-      exact fun a h1 h2 => hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
+      exact fun a h1 h2 y hy1 hy2 => hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) hop
   rw [x86] at hd hm
   rw [sem]
   exact ⟨vd, vm, hd, hm⟩

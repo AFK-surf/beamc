@@ -289,14 +289,15 @@ def HeapCheck (st stC : MState) (ar : Arena) (w : SegWrite) (v : Std.U32) : Prop
     st.heap0 ≠ ssa_sym.sym.NONE ∧ st.room > 0#i64 ∧ ∃ kv : Std.I64,
       certcheck_mach.base_off ar v = ok (st.heap0, kv) ∧ 0 ≤ kv.val ∧ kv.val ≤ st.room.val ∧ ∃ (cur : Std.U32) (kc : Std.I64),
         RegHolds stC st.heap_reg.val cur.val ∧
-        certcheck_mach.base_off ar cur = ok (st.heap0, kc) ∧ (kv.val - kc.val) % 8 = 0
+        certcheck_mach.base_off ar cur = ok (st.heap0, kc) ∧ 0 ≤ kc.val ∧ kc.val ≤ kv.val ∧
+        (kv.val - kc.val) % 8 = 0
 
 theorem HeapCheck.mono {st : MState} {a b : Arena × MState} (s : Step a b)
     {w : SegWrite} {v : Std.U32} (h : HeapCheck st a.2 a.1 w v) : HeapCheck st b.2 b.1 w v :=
   fun rr hl hn he => by
-    obtain ⟨n0, r0, kv, hb, k0, k1, cur, kc, hc, hbc, h8⟩ := h rr hl hn he
+    obtain ⟨n0, r0, kv, hb, k0, k1, cur, kc, hc, hbc, hkc, hkckv, h8⟩ := h rr hl hn he
     exact ⟨n0, r0, kv, base_off_prefix s.1.1 hb, k0, k1, cur, kc, s.2.1 _ _ hc,
-      base_off_prefix s.1.1 hbc, h8⟩
+      base_off_prefix s.1.1 hbc, hkc, hkckv, h8⟩
 
 /-- `heap_reg_rises` accepted: a write of the heap register passed `heap_bump_ok`. -/
 theorem heapCheck_of_rises {st st2 : MState} {ar2 : Arena} {w : SegWrite} {v : Std.U32}
@@ -313,7 +314,7 @@ theorem heapCheck_of_rises {st st2 : MState} {ar2 : Arena} {w : SegWrite} {v : S
   obtain ⟨n0, r0, cur, kc, kv, hnow, hcn, hbc, hv, hkc, hk, hroom, h8⟩ :=
     BeamcProofs.CertCheck.HeapBump.heap_bump_ok_spec h
   rw [e0] at n0 hv hbc; rw [er] at r0 hroom
-  exact ⟨n0, r0, kv, hv, by omega, hroom, cur, kc, eh ▸ regHolds_heapNow hnow hcn, hbc, h8⟩
+  exact ⟨n0, r0, kv, hv, by omega, hroom, cur, kc, eh ▸ regHolds_heapNow hnow hcn, hbc, hkc, hk, h8⟩
 
 open BeamcProofs.CertCheck.ApplyWrites in
 open BeamcProofs.Ssa (sidx_ok push_ok) in
@@ -568,7 +569,7 @@ theorem applyWrites_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar ar' : Arena
     have e0' : st1.heap0 = st.heap0 := rs0.2.2.2.2.2.1
     have er' : st1.room = st.room := rs0.2.2.2.2.2.2.1
     have eh' : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2.1
-    obtain ⟨-, -, kv, hb, k0, k1, cur, kc, hcur, hbc, h8⟩ :=
+    obtain ⟨-, -, kv, hb, k0, k1, cur, kc, hcur, hbc, -, -, h8⟩ :=
       hchk k hk hkw rk hrk (by rw [← eh']; exact hreg) hrk'
     refine .inr ⟨kv, by rw [hxk, e0']; exact hb, k0, by rw [er']; exact k1, ?_⟩
     have hc8 : kc.val % 8 = 0 := by

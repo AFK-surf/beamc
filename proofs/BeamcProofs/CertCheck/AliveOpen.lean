@@ -119,7 +119,7 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
     {R : Reads} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} {roots saved : Slice opt_verify.seg.Loc}
-    {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
+    {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st1 st2 : MState}
     {cur cur2 cur3 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {b : Bool} {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
@@ -127,8 +127,9 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals arR res terms ar2 st2 cur3)
     {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
     {arA : Arena} {stA stN : MState} {v : alloc.vec.Vec U32} {st3 : MState} {arB : Arena} {stB : MState}
-    (run : FinishRun s arR st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st2 stp ws c
+    (run : FinishRun s arR st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st1 stp ws c
       arA stA stN v st3)
+    (hcs : ∃ cs, st2 = { st1 with ctx_slots := cs })
     (out : BoundaryOut R lits arR st roots saved true c true arB stB arA stA)
     (no : ar2.overflow = false) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
@@ -148,7 +149,7 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
       { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
                live := BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ } :=
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
-    (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
+    (aliveVal_barrier h hcol bp run hcs out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
       fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
     (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2.1 _ _ _ _ rfl]; simp)
 

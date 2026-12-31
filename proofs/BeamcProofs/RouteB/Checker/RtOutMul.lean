@@ -303,7 +303,9 @@ theorem mul_bar_step (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : MoveS
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 hk)
     rwa [deref_val] at h
   refine ⟨a, xs, ro, mrow, o0, ha, hr0, har,
-    ⟨hk, collects_mul, ⟨cl.pB, _, arM, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
+    ⟨hk, collects_mul,
+      .inl (by unfold mach_verify.segprod.B_MUL certcheck_mach.path_check.B_PRIM; decide),
+      ⟨cl.pB, _, arM, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
       UScalar.cast .U32 cl.pB.ri.cret, ?_,
       BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩⟩
   refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
@@ -321,7 +323,7 @@ variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sig
 theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (h : AtBody P g s) (al8 : (s.m.regs P.arch.heapReg).toNat % 8 = 0)
     (hnc : ∀ a, s.proc.youngLo.toNat ≤ a → a + 8 ≤ (s.m.regs P.arch.heapReg).toNat →
-      s.proc.ctxAddrs a = false) {k0 : U32}
+      ∀ y, a ≤ y → y < a + 8 → s.proc.ctxAddrs y = false) {k0 : U32}
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .BifMul k0)) :
     ∃ va vb, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) va ∧
       FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 2) vb := by
@@ -554,9 +556,9 @@ theorem rtPre_mul {P : WProg World} {s0 : MachEv.State World} {σ0 : State World
     rfl
   rw [sem]
   exact mul_vals R0 S body.1 body (memHere_run b n hin (so.mem n hin)).al8
-    (fun a h1 h2 =>
+    (fun a h1 h2 y hy1 hy2 =>
       let hm := memHere_run b n hin (so.mem n hin)
-      hm.sep.2.2.2.2.2 a h1 (h2.trans hm.sep.1)) hop
+      hm.sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hm.sep.1)) hop
 
 end Pre
 
@@ -804,9 +806,9 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         exact arith_resTy R0 CutStepGlue.gcGrows hRun.2.1 ht' hpc hsg (F.fwd ci' hsg) hRun.2.2.1 hi' hte'
           isA coh0 zi0 mvi0.1 al0 srcP H'.facts fa2' H'.noNew
           F.call.lk F.call.lf F.call.stat F.edge.heap (by rw [eA]; exact al8)
-          (fun a h1 h2 => by
+          (fun a h1 h2 y hy1 hy2 => by
             rw [eA] at h2
-            exact (r.mem k.1 hin).sep.2.2.2.2.2 a h1 (h2.trans (r.mem k.1 hin).sep.1)) hresR
+            exact (r.mem k.1 hin).sep.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) (r.mem k.1 hin).sep.1)) hresR
           (fun j hj => by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using nnR j hj)
           wordsR
       have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' ops (.inr ⟨_, hcop⟩) named ha BS

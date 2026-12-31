@@ -299,7 +299,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       (by
         have hs0 := sep _ _ _ at_
         rw [e1]
-        exact fun a h1 h2 => hs0.2.2.2.2.2 a h1 (h2.trans hs0.1))
+        exact fun a h1 h2 y hy1 hy2 => hs0.2.2.2.2.2 y (Nat.le_trans h1 hy1) (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy2 h2) hs0.1))
   obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run (runtime := (P.X g).runtime)
       (code := (P.X g).code) low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

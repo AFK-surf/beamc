@@ -459,7 +459,7 @@ theorem bootEnteredL (lam : LamTable) {World : Type} (args : List FullVal) (ws :
     simp only [bootProc]
     rw [top, yb, sb, se]
     refine ⟨by unfold litHi at lo; omega, Or.inl (by unfold litHi youngBase at *; omega),
-      Or.inr (by unfold litLo stackEnd at *; omega), fun f real => Or.inr ?_, fun h => by simp at h, by simp [bootProc]⟩
+      Or.inr (by unfold litLo stackEnd at *; omega), fun f real => Or.inr ?_, fun h => by simp at h, fun _ _ _ => by simp [bootProc]⟩
     obtain ⟨e, lt, -⟩ := ctx_field_toNat f real
     rw [e]
     simp only [abiReal, ctxBase, litLo] at lt lo ⊢
