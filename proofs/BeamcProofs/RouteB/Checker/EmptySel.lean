@@ -388,7 +388,7 @@ theorem empty_next {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 :
   have hp : InvPath (P.X g) c π i pi ci ar0 w0 tr :=
     ⟨hcc, hA, ht, by omega, fun j hj => (hch j (by omega)).trans (same j hj)⟩
   obtain ⟨y, ch, hpc, hstep⟩ := at_inv hI hp
-  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hg CL stubB sf trav he hcc ht hstep hpc
+  obtain ⟨cl, hc, h⟩ := empty_call fn hB hC hE abs hnd hg CL stubB sf trav he hcc ht hstep hpc
     fun cl hc h0 => (ep pi ci ar0 w0 tr hp _ ch cl hstep hc).1 (.inl h0)
   obtain ⟨-, hs, _, _, -, I, -⟩ := hpc
   obtain ⟨_, _, r⟩ := ht
