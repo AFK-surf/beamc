@@ -468,15 +468,33 @@ fn init_non_entry_term_params(
 ) {
     let mut b = 1;
     while b < f.blocks.len() {
-        let bparams = &f.blocks[b].params;
         let mut p = 0;
-        while p < bparams.len() {
-            if crate::opt::bsm::is_term_parameter(&f.val_types, bparams[p]) {
-                states[bparams[p].0 as usize] = 0;
+        while p < f.blocks[b].params.len() {
+            let v = f.blocks[b].params[p];
+            if crate::opt::bsm::is_term_parameter(&f.val_types, v) {
+                states[v.0 as usize] = 0;
             }
             p += 1;
         }
         b += 1;
+    }
+}
+
+fn init_instr_start_and_side_exit(
+    f: &SsaFunction,
+    ins: &SsaInstr,
+    states: &mut [u8],
+    params: &mut [u64],
+) {
+    if let Some(dst) = crate::opt::bsm::start_destination(ins) {
+        if crate::opt::bsm::is_term_parameter(&f.val_types, dst) {
+            let d = dst.0 as usize;
+            states[d] = 1;
+            params[d] = 0;
+        }
+    }
+    if let Some(target) = crate::opt::ir::instr_side_exit(ins) {
+        mark_block_params_bottom(f, states, params, target);
     }
 }
 
@@ -487,22 +505,26 @@ fn init_instr_starts_and_side_exits(
 ) {
     let mut b = 0;
     while b < f.blocks.len() {
-        let instrs = &f.blocks[b].instrs;
         let mut k = 0;
-        while k < instrs.len() {
-            if let Some(dst) = crate::opt::bsm::start_destination(&instrs[k]) {
-                if crate::opt::bsm::is_term_parameter(&f.val_types, dst) {
-                    let d = dst.0 as usize;
-                    states[d] = 1;
-                    params[d] = 0;
-                }
-            }
-            if let Some(target) = crate::opt::ir::instr_side_exit(&instrs[k]) {
-                mark_block_params_bottom(f, states, params, target);
-            }
+        while k < f.blocks[b].instrs.len() {
+            init_instr_start_and_side_exit(f, &f.blocks[b].instrs[k], states, params);
             k += 1;
         }
         b += 1;
+    }
+}
+
+fn join_arm(
+    f: &SsaFunction,
+    term: &SsaTerm,
+    arm: u32,
+    target: BlockId,
+    states: &mut [u8],
+    params: &mut [u64],
+) -> bool {
+    match crate::opt::ir::arm_args(term, arm) {
+        Some(args) => join_edge_args(f, states, params, target, args),
+        None => false,
     }
 }
 
@@ -523,19 +545,15 @@ fn propagate_term_edges(
     if limit > 0 && arms[limit - 1].0 == crate::opt::ir::ARM_DEFAULT {
         limit -= 1;
         let (arm, target) = arms[limit];
-        if let Some(args) = crate::opt::ir::arm_args(term, arm) {
-            if join_edge_args(f, states, params, target, args) {
-                changed = true;
-            }
+        if join_arm(f, term, arm, target, states, params) {
+            changed = true;
         }
     }
     let mut i = 0;
     while i < limit {
         let (arm, target) = arms[i];
-        if let Some(args) = crate::opt::ir::arm_args(term, arm) {
-            if join_edge_args(f, states, params, target, args) {
-                changed = true;
-            }
+        if join_arm(f, term, arm, target, states, params) {
+            changed = true;
         }
         i += 1;
     }

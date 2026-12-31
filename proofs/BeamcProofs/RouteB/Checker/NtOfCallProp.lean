@@ -75,11 +75,11 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
       Ck g (pc + 1) ∨ NtIn nt f.val := by
   intro g pc f sf hop ht
   obtain ⟨mf, hmf, ho⟩ := code g pc _ hop
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   rw [hmf] at hmf'
   cases hmf'
   obtain ⟨k, rfl, hk⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
-  rcases callFunc_inv hk (by rw [deref_val]; exact ho) with h | h | ⟨v, hv, h⟩ | h
+  rcases callFunc_inv hk ho with h | h | ⟨v, hv, h⟩ | h
   · exact .inr h
   · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := returnedAsIs_inv h
     rw [deref_val, ho] at ho'

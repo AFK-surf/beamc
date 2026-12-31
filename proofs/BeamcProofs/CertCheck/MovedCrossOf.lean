@@ -254,7 +254,7 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
   refine (mvi M hM0 arS0 psS0 wS0 hs a q Es fF pre0 hq envT hlit hnames fun j t v hj hv =>
     link j t v (Nat.lt_of_lt_of_le hj (preB.trans preN).length_le) hv).close nxt hEw
       (by rw [emW, memAt', ema])
-      (by rw [litW]; funext n; exact litK n (X.syms.literal n) (by have h := hP.1.2.2.2.2.1; exact congrFun h n))
+      (by rw [litW]; funext n; exact litK.1 n (X.syms.literal n) (by have h := hP.1.2.2.2.2.1; exact congrFun h n))
       rfl
       (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) up (fun m hm => ?_)

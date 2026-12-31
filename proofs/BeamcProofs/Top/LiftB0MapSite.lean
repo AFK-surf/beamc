@@ -181,7 +181,8 @@ theorem getMap_eval (runtime : Runtime World) (x : FullVal) (keys : List FullVal
     | some vals =>
       exact .inl ⟨vals, mapM_length h, fun c p => by simp [Prim.eval, evalIndependent, mapGetMany, h]⟩
     | none =>
-      exact .inr ⟨_, fun c p => by simp [Prim.eval, evalIndependent, mapGetMany, h]; rfl⟩
+      cases h2 : keys.find? (fun k => (mapGet entries k).isNone) <;>
+        exact .inr ⟨_, fun c p => by simp [Prim.eval, evalIndependent, mapGetMany, h, h2]; rfl⟩
   all_goals exact .inr ⟨_, fun c p => by simp [Prim.eval, evalIndependent, mapGetMany]; rfl⟩
 
 

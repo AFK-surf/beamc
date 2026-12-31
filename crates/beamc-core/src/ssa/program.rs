@@ -1258,12 +1258,11 @@ fn nonzero_label(a: &BeamArg) -> bool {
     }
 }
 
-/// `call_fun2`'s function in the narrow fragment (`LiftF0Rows.F0SrcX`): an x register, an atom, `[]`,
-/// a small integer or a module literal, not a y register (hello88: 0 sites, NARROW (1)). `call_fun2`
-/// also refuses a module literal (`callFun2Shape`).
+/// `call_fun2`'s function in the narrow fragment (`LiftAdmit.F0FunSrc`): an x register (plain or
+/// typed), an atom, `[]` or a small integer; not a y register and not a module literal.
 fn narrow_src_x(a: &BeamArg) -> bool {
     match a {
-        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
+        BeamArg::XReg(_) | BeamArg::TypedReg { is_y: false, .. } | BeamArg::Atom(_) | BeamArg::Nil => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
         _ => false,
     }
@@ -1326,6 +1325,15 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
                 BeamArg::List(items) => all_y(items),
                 _ => false,
             }
+    } else if ins.opcode == 178 {
+        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a closure operand that is
+        // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
+        // `Tag` and `Arity` stay `narrow_arg`, while `Func` may also be a typed X register.
+        ins.args.len() == 3
+            && narrow_arg(&ins.args[0])
+            && narrow_arg(&ins.args[1])
+            && arity_below(&ins.args[1])
+            && narrow_src_x(&ins.args[2])
     } else if !narrow_args(&ins.args) {
         false
     } else if ins.opcode == 78 {
@@ -1342,13 +1350,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else if ins.opcode == 75 {
         // `call_fun Arity`: at most 255 arguments (`LiftAdmit.callFunShape`).
         ins.args.len() == 1 && arity_below(&ins.args[0])
-    } else if ins.opcode == 178 {
-        // `call_fun2 Tag Arity Func`: at most 255 arguments, the function a closure operand that is
-        // not a module literal (`LiftAdmit.callFun2Shape`; a literal closure call is not admitted).
-        ins.args.len() == 3
-            && arity_below(&ins.args[1])
-            && narrow_src_x(&ins.args[2])
-            && !matches!(ins.args[2], BeamArg::LiteralRef(_))
     } else if ins.opcode == 5 {
         // `call_last Arity Label N`: a local tail call after `deallocate N`
         // (`LiftAdmit.callLastShape`).
@@ -1472,15 +1473,16 @@ fn zero_label(a: &BeamArg) -> bool {
 /// of `make_fun3` (`make_fun_narrow`), the pairs or keys of the map opcodes (`put_map_narrow`,
 /// `map_keys_narrow`, `get_map_narrow`), the size and pairs of `update_record` (`update_record_narrow`), an arity of `test_arity` that fits a `u32`
 /// (`LiftAdmit.testArityShape`), elements of `put_tuple2` that are sources
-/// (`LiftAdmit.putTupleShape`), and the fail label 0 of a BIF instruction with operands
-/// (`LiftAdmit.noFailShape`): the failure edge of a guard BIF is an exception edge, which no certified
-/// row has yet (`LiftF0Compact.F0Emit`). `validate_module` (`narrowed_positions`) already bounds the
-/// arity of `test_arity`; it is checked again here so that the shape follows from this check alone.
+/// (`LiftAdmit.putTupleShape`), and a label fail operand of a BIF instruction with operands
+/// (`LiftAdmit.labelFailShape`: `0` raises or enters a `try` handler, a non-zero label jumps
+/// through a parameterless trampoline to that label's block, `LiftB0BifTrampoline`). `validate_module`
+/// (`narrowed_positions`) already bounds the arity of `test_arity`; it is checked again here so that
+/// the shape follows from this check alone.
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
     if op == OP_BIF0 || op == 7 || op == 8 || op == 20 {
         true
     } else if bif_opcode(op) {
-        args.len() >= 4 && zero_label(&args[0])
+        args.len() >= 4 && matches!(args[0], BeamArg::Label(_))
     } else if op <= 44 {
         args.len() == 3 && nonzero_label(&args[0])
     } else if op == 48 || op == 52 || op == 56 || op == 57 || op == 156 {
@@ -3872,9 +3874,24 @@ mod call_fun2_tests {
     fn call_fun2_closure_operand_is_not_a_literal() {
         let ins = |args: Vec<BeamArg>| BeamInstr { opcode: 178, args };
         assert!(narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::XReg(2)])));
+        assert!(narrow_instr(&ins(alloc::vec![
+            BeamArg::Atom(1),
+            BeamArg::Unsigned(2),
+            BeamArg::TypedReg { reg: 2, is_y: false, type_idx: 7 }
+        ])));
+        assert!(!narrow_instr(&ins(alloc::vec![
+            BeamArg::Atom(1),
+            BeamArg::Unsigned(2),
+            BeamArg::TypedReg { reg: 2, is_y: true, type_idx: 7 }
+        ])));
         assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::LiteralRef(0)])));
         assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(2), BeamArg::YReg(0)])));
         assert!(!narrow_instr(&ins(alloc::vec![BeamArg::Atom(1), BeamArg::Unsigned(256), BeamArg::XReg(2)])));
+        assert!(!narrow_instr(&ins(alloc::vec![
+            BeamArg::TypedReg { reg: 0, is_y: false, type_idx: 1 },
+            BeamArg::Unsigned(2),
+            BeamArg::XReg(2)
+        ])));
     }
 }
 
@@ -4111,7 +4128,8 @@ mod frames_tests {
                 ins(op, args)
             };
             assert!(narrow_instr(&call(Label(0))), "{op}");
-            assert!(!narrow_instr(&call(Label(3))), "{op}");
+            assert!(narrow_instr(&call(Label(3))), "{op}");
+            assert!(!narrow_instr(&call(Unsigned(0))), "{op}");
             assert!(!narrow_instr(&ins(op, alloc::vec![])), "{op}");
         }
         for op in [12, 123, 126, 151, 153, 184, 186] {
@@ -4311,3 +4329,4 @@ mod nif_query_row_tests {
         assert!(!nif_query_row(&types, &[ValId(1)], &PrimOp::GetException, &three, true));
     }
 }
+

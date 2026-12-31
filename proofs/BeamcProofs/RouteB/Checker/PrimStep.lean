@@ -40,14 +40,20 @@ theorem prim_row_facts {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
   rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
-/-- **What a primitive with x-register results signals an exception by** is `0`. -/
+/-- **What a primitive with x-register results signals an exception by** is `0` (for `XRegsTail`, when `branch_only` is
+not set). -/
 theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize}
     {n0 : U32} (hat : mf.ops.val[q.val]? = some (.CallRt .Prim n0))
     {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (row : mach_verify.linear.table.rt_row .Prim = ok (some r))
     {r1 : U8} (h1 : p.ri.args.val[1]? = some r1) {code : U32} {key : alloc.vec.Vec U64}
     (desc : mach_verify.segprod.prim_desc_before mf q r1 = ok (some (code, key)))
     {prow : mach_verify.linear.table.AdmittedPrim} (hp : mach_verify.linear.table.prim_row code = ok (some prow))
-    {nr : U32} (hr : prow.result = .XRegs nr) : mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
+    (hr : (∃ nr, prow.result = .XRegs nr) ∨
+      (prow.result = .XRegsTail ∧
+        ∃ r2 raw, p.ri.args.val[2]? = some r2 ∧
+          mach_verify.segprod.count_before mf q r2 = ok (some raw) ∧
+          raw &&& 4294967296#u64 = 0#u64)) :
+    mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
   unfold mach_verify.segprod.call_exc_value
   rw [index_of hat]
   simp only [bind_ok]
@@ -62,11 +68,27 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize = ok r1 :=
     index_of (by simpa using h1)
   rw [i1]
-  have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
-    unfold mach_verify.linear.table.prim_fail_sentinel
-    rw [hr]
-  simp [desc, hp, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-    BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+  simp only [bind_ok, desc]
+  rcases hr with ⟨nr, hr⟩ | ⟨hr, r2, raw, h2, hcb, hand⟩
+  · simp [hp, hr, mach_verify.linear.table.prim_fail_sentinel,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+  · have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
+      index_of (by simpa using h2)
+    have hpbo : abi_names.PRIM_BRANCH_ONLY = ok 4294967296#u64 := by
+      unfold abi_names.PRIM_BRANCH_ONLY
+      show UScalar.shiftLeft_IScalar 1#u64 32#i32 = ok 4294967296#u64
+      unfold UScalar.shiftLeft_IScalar UScalar.shiftLeft
+      have h0 : 0 ≤ (32#i32 : I32).val := by decide
+      have h1 : (32#i32 : I32).toNat < UScalarTy.U64.numBits := by decide
+      simp only [h0, h1, ite_true]
+      rfl
+    have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
+      unfold mach_verify.linear.table.prim_fail_sentinel; rfl
+    simp [hp, hr, i2, hcb, hpbo, hand, hs, lift,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+    exact congrArg UScalar.val hand
 
 section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat} {c : Call W.mf W.sigs W.atoms} {a : SymStep}
@@ -89,10 +111,91 @@ structure PrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (
       (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
     mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
     mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF
+  branchOnly : code = 11#u32 →
+    ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
+      (((k.val / 2 ^ 32) % 2 = 1 ∧ ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+          mach_verify.segprod.call_clobbers c.pB ar1
+            (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∧
+          ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
+          mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF) ∨
+       ((k.val / 2 ^ 32) % 2 = 0 ∧ ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+          mach_verify.segprod.call_clobbers c.pB ar1
+            (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+          (∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+            ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64) ∧
+          ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
+          mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF))
+
+/-- `xreg_words` rejects counts above `CTX_X_REG_COUNT`. -/
+theorem xreg_words_ok_le {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {xs : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.xreg_words ar n = ok (.Ok xs, ar1)) :
+    n.val ≤ abi.CTX_X_REG_COUNT.val := by
+  unfold mach_verify.segprod.xreg_words at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have ei : i.val = n.val := by
+    have h' : UScalar.cast .Usize n = i := by
+      first | exact Result.ok_injective hi | (simp only [lift] at hi; exact Result.ok_injective hi)
+    rw [← h']
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  · rename_i hle
+    have : i.val ≤ abi.CTX_X_REG_COUNT.val := by
+      first | exact Nat.le_of_not_lt hle | (simp only [not_lt] at hle; exact hle)
+    omega
+
+/-- **The producer's step `a` at a map primitive's call `c`** (`HasMapFields`=8, `MapGetElements`=11,
+`MapPutAssoc`=12, `MapPutExact`=13). -/
+structure MapPrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (code n : U32)
+    (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (roots : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
+  desc : ∃ r1, W.p0.ri.args.val[1]? = some r1 ∧
+    mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (code, key))
+  count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
+    (if code = 11#u32 then k.val % 2 ^ 32 = n.val ∧ 2 ≤ n.val ∧ n.val ≤ 65535
+     else k.val ≤ 65535 ∧ n = UScalar.cast .U32 k)
+  row : code = 8#u32 ∨ code = 11#u32 ∨ code = 12#u32 ∨ code = 13#u32
+  ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
+  kind : a.kind = .Barrier 7#u32 key xs roots
+  words : ∃ ar1, mach_verify.segprod.xreg_words c.arB n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF
+  writes : ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+    (if code = 8#u32 then
+       mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∧
+       ws0 = a.writes ∧ ar3 = ar2
+     else if code = 11#u32 then
+       (mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∨
+        (mach_verify.segprod.call_clobbers c.pB ar1
+          (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+         ∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+           ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64)) ∧
+       ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3)
+     else
+       mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+       mach_verify.segprod.xreg_results ar2 ws0 1#u32 = ok (a.writes, ar3) ∧
+       ∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+         ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64) ∧
+    mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF
+  branchOnly : code = 11#u32 →
+    ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
+      (((k.val / 2 ^ 32) % 2 = 1 ∧ ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+          mach_verify.segprod.call_clobbers c.pB ar1
+            (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∧
+          ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
+          mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF) ∨
+       ((k.val / 2 ^ 32) % 2 = 0 ∧ ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+          mach_verify.segprod.call_clobbers c.pB ar1
+            (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+          (∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+            ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64) ∧
+          ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
+          mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF))
 
 theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (hc : W.C ci j = some c) {n0 : U32} (hop : c.op = .CallRt .Prim n0) (ha : steps[j]? = some a) :
-    ∃ code nr n key xs roots, PrimStep W c a code nr n key xs roots := by
+    (∃ code nr n key xs roots, PrimStep W c a code nr n key xs roots) ∨
+    (∃ code n key xs roots, MapPrimStep W c a code n key xs roots) := by
   obtain ⟨hp, op, imm, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inl ⟨.Prim, n0, hop, .inr trivial⟩)
   have e := c.eq
   rw [hr, hop] at e
@@ -105,64 +208,264 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
   subst hnt'
   obtain ⟨hres, h2⟩ := prim_row_facts hrow
   obtain ⟨r2, k, hr2, hcount, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
-  rcases hcase with ⟨hfresh, -⟩ | ⟨-, -, r1, code, key, prow, i3, i4, i5, nm, hr1, hdesc, hprow, hi3, rfl, rfl, rfl, hk, hq⟩
+  rcases hcase with ⟨hfresh, -⟩ | ⟨-, -, r1, code, key, prow, i3, i4, i5, n_masked, hr1, hdesc, hprow, hi3, hi4, hi5, hnm, hnm_le, hq⟩
   · rw [hres] at hfresh
     cases hfresh
   have R := (I.lp _ _ hc).2
-  obtain ⟨-, bar, hbo_row, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
-  obtain ⟨nr, hnr, hcode⟩ : ∃ nr, prow.result = .XRegs nr ∧
-      ((code = 18#u32 ∧ nr = 3#u32) ∨ (code = 22#u32 ∧ nr = 0#u32)) := by
-    rcases cases_ with ⟨h, h'⟩ | ⟨h, h'⟩
-    · exact ⟨_, h', .inl ⟨h, rfl⟩⟩
-    · exact ⟨_, h', .inr ⟨h, rfl⟩⟩
-  obtain ⟨-, hbo_imp, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
-    BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
-  have hbo : (k &&& i3 != 0#u64) = false := by
-    cases hb : (k &&& i3 != 0#u64) with
-    | false => rfl
-    | true =>
-      have := hbo_imp hb
-      rw [hbo_row] at this
-      cases this
-  rw [hbo] at fold hcc
-  simp only [Bool.false_eq_true, if_false] at hcc
-  have hmask : k &&& ~~~i3 = k := by
-    have h0 : k &&& i3 = 0#u64 := by simpa using hbo
+  obtain ⟨-, bar, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
+  have hi3_eq : i3 = 4294967296#u64 := by
     have hs : (1#u64 <<< (32#i32 : Std.I32)) = ok 4294967296#u64 := by
       rw [BeamcProofs.ushl_lit _ 32 _ (by decide) (by decide)]; rfl
-    have hi : i3 = 4294967296#u64 := by
-      unfold abi_names.PRIM_BRANCH_ONLY at hi3
-      exact Result.ok_injective (hi3.symm.trans hs)
-    subst hi
+    unfold abi_names.PRIM_BRANCH_ONLY at hi3
+    exact Result.ok_injective (hi3.symm.trans hs)
+  have hmask_of_false (hbo : (i4 != 0#u64) = false) : n_masked = k := by
+    have h0 : k &&& i3 = 0#u64 := by rw [← hi4]; simpa using hbo
+    rw [hnm, hi5, hi3_eq]
+    rw [hi3_eq] at h0
     apply UScalar.eq_of_val_eq
     have h0v : (k.bv &&& (4294967296#64 : BitVec 64)) = 0#64 := congrArg UScalar.bv h0
     change (k.bv &&& ~~~(4294967296#64 : BitVec 64)).toNat = k.bv.toNat
     congr 1
     apply BitVec.eq_of_getLsbD_eq
-    intro j
-    have h0j := congrArg (fun x => x.getLsbD j) h0v
+    intro jb
+    have h0j := congrArg (fun x => x.getLsbD jb) h0v
     simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, BitVec.getLsbD_zero] at h0j ⊢
-    by_cases hb : (4294967296#64 : BitVec 64).getLsbD j = true
+    by_cases hb : (4294967296#64 : BitVec 64).getLsbD jb = true
     · simp only [hb, Bool.and_true] at h0j
       simp [hb, h0j]
     · simp [Bool.eq_false_iff.mpr hb]
       exact fun hj _ => hj
-  rw [hmask] at hk hx
-  rw [bar] at ho
-  simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
-  obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-  obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
-  have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
-  rw [R.ri] at hr1 hr2
-  rw [h2] at hr2
-  obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
-  rw [R.ri] at o1
-  rw [prop_block_congr R] at hpb
-  refine ⟨code, nr, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hk, rfl⟩, hcode,
-    ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ => ?_⟩⟩, o1, him⟩, ⟨ws, hr⟩, hkd,
-    ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
-    ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩⟩
-  exact excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow hnr
+  have hn_cast_val : (UScalar.cast .U32 n_masked).val = n_masked.val := by
+    rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
+    exact lt_of_le_of_lt hnm_le (by decide)
+  rcases cases_ with ⟨hc8, hqp, hbo_row⟩ | ⟨hc11, htp, hbo_row⟩ | ⟨hc12, hnr, hbo_row⟩ | ⟨hc13, hnr, hbo_row⟩ |
+    ⟨hc18, hnr, hbo_row⟩ | ⟨hc22, hnr, hbo_row⟩
+  · -- `Query`: `HasMapFields` (8)
+    obtain ⟨-, hbo, args', ar1, hx, ws', ar2, roots', hcc, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_query_ok hqp hq
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    rw [R.ri] at hr1 hr2 hcc
+    rw [h2] at hr2
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc8]; simp [hnm_le]⟩, .inl hc8, ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩,
+      ⟨ar1, a.writes, ar2, ar2, xreg_words_grows hx, by rw [hc8]; simp only [↓reduceIte]; exact ⟨by rw [← hw]; exact hcc, trivial, trivial⟩, hcr, g⟩,
+      fun h => by rw [hc8] at h; cases h⟩
+  · -- `XRegsTail`: `MapGetElements` (11)
+    have hbit_eq : (k.val / 2 ^ 32) % 2 = if (i4 != 0#u64) then 1 else 0 := by
+      have hi4v : i4.bv = k.bv &&& (4294967296#64 : BitVec 64) := by rw [hi4, hi3_eq]; rfl
+      have hmask : (4294967296#64 : BitVec 64).toNat = 2 ^ 32 := by decide
+      have hv : i4.val = k.val &&& 2 ^ 32 := by
+        show i4.bv.toNat = k.bv.toNat &&& 2 ^ 32
+        rw [hi4v, BitVec.toNat_and, hmask]
+      have hand_eq : k.val &&& 2 ^ 32 = (k.val / 2 ^ 32) % 2 * 2 ^ 32 := by
+        rw [Nat.and_two_pow]
+        have : Nat.testBit k.val 32 = decide ((k.val / 2 ^ 32) % 2 = 1) := by
+          rw [Nat.testBit_eq_decide_div_mod_eq]
+        rw [this]
+        have hm : (k.val / 2 ^ 32) % 2 = 0 ∨ (k.val / 2 ^ 32) % 2 = 1 := by omega
+        rcases hm with h0 | h1
+        · rw [h0]; norm_num
+        · rw [h1]; norm_num
+      rw [hand_eq] at hv
+      have hm : (k.val / 2 ^ 32) % 2 = 0 ∨ (k.val / 2 ^ 32) % 2 = 1 := by omega
+      rcases hm with h0 | h1
+      · have hzero : i4 = 0#u64 := UScalar.eq_of_val_eq (by rw [hv, h0]; simp)
+        rw [h0, hzero]; decide
+      · have hne : i4 ≠ 0#u64 := fun he => by
+          have := congrArg UScalar.val he
+          rw [hv, h1] at this; simp at this
+        rw [h1, if_pos (by simp [hne])]
+    have hmod_eq : k.val % 2 ^ 32 = n_masked.val := by
+      have hbt : ∀ j, j < 32 → n_masked.val.testBit j = k.val.testBit j := by
+        intro j hj
+        have hbv := congrArg (fun x : BitVec 64 => x.getLsbD j) (show n_masked.bv = k.bv &&& ~~~(4294967296#64 : BitVec 64) by rw [hnm, hi5, hi3_eq]; rfl)
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_not] at hbv
+        have h32 : (4294967296#64 : BitVec 64).getLsbD j = false := by
+          change (2 ^ 32 : Nat).testBit j = false
+          rw [Nat.testBit_two_pow]; exact decide_eq_false (by omega)
+        rw [h32] at hbv
+        simp only [Bool.not_false, Bool.and_true, show decide (j < 64) = true from decide_eq_true (by omega)] at hbv
+        exact hbv
+      have hhi : ∀ j, 32 ≤ j → (k.val % 2 ^ 32).testBit j = false := by
+        intro j hj; rw [Nat.testBit_mod_two_pow]; simp [show ¬(j < 32) by omega]
+      have hhi_nm : ∀ j, 32 ≤ j → n_masked.val.testBit j = false := by
+        intro j hj
+        exact Nat.testBit_lt_two_pow (lt_of_le_of_lt hnm_le (by
+          have : 65535 < 2 ^ 32 := by decide
+          have : 2 ^ 32 ≤ 2 ^ j := Nat.pow_le_pow_right (by decide) hj
+          omega))
+      apply Nat.eq_of_testBit_eq
+      intro j
+      by_cases hj : j < 32
+      · rw [Nat.testBit_mod_two_pow]; simp only [hj, decide_true, Bool.true_and]; exact (hbt j hj).symm
+      · rw [hhi j (by omega), hhi_nm j (by omega)]
+    obtain ⟨-, hnge, -, hfold, nr, hnrsub, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_tail_ok htp hq
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    cases hbo : (i4 != 0#u64) with
+    | true =>
+      rw [hbo] at hcc hbit_eq
+      simp only [if_true] at hcc hbit_eq
+      rw [R.ri] at hcc
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+        ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨by rw [hn_cast_val, hmod_eq], hnge, by omega⟩⟩,
+        .inr (.inl hc11), ⟨ws, hr⟩, hkd,
+        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+          rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
+          exact ⟨.inl hcc, nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩,
+        fun _ => ⟨r2, k, by simpa using hr2, hcount,
+          .inl ⟨hbit_eq, ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, nr, hnrsub, by rw [← hw]; exact hxr, hcr, g⟩⟩⟩
+    | false =>
+      rw [hbo] at hcc hbit_eq
+      simp only [Bool.false_eq_true, if_false] at hcc hbit_eq
+      have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+      obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (hfold hbo)
+      rw [R.ri] at o1
+      rw [prop_block_congr R] at hpb
+      have hand0 : k &&& 4294967296#u64 = 0#u64 := by
+        have : i4 = 0#u64 := by simpa using hbo
+        rw [← hi3_eq, ← hi4, this]
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+        ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨by rw [hn_cast_val, hmod_eq], hnge, by omega⟩⟩,
+        .inr (.inl hc11), ⟨ws, hr⟩, hkd,
+        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+          rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
+          refine ⟨.inr ⟨hcc, l, _,
+            ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow
+                (.inr ⟨htp, r2, k, by rw [hri]; simpa using hr2, hcount, hand0⟩)⟩⟩, o1, him⟩,
+            nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩,
+        fun _ => ⟨r2, k, by simpa using hr2, hcount,
+          .inr ⟨hbit_eq, ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc,
+            ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow
+                (.inr ⟨htp, r2, k, by rw [hri]; simpa using hr2, hcount, hand0⟩)⟩⟩, o1, him⟩,
+            nr, hnrsub, by rw [← hw]; exact hxr, hcr, g⟩⟩⟩
+  · -- `MapPutAssoc` (12)
+    obtain ⟨-, hbo_imp, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+    have hbo : (i4 != 0#u64) = false := by
+      cases hb : (i4 != 0#u64) with | false => rfl | true => have := hbo_imp hb; rw [hbo_row] at this; cases this
+    rw [hbo] at fold hcc; simp only [Bool.false_eq_true, if_false] at hcc
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc12]; simp [hnm_le]⟩,
+      .inr (.inr (.inl hc12)), ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+        rw [hc12]; simp only [show (12#u32 = 8#u32) = False by decide, show (12#u32 = 11#u32) = False by decide,
+          ↓reduceIte]
+        refine ⟨hcc, by rw [← hw]; exact hxr, l, _,
+          ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨1#u32, hnr⟩)⟩⟩, o1, him⟩,
+        hcr, g⟩,
+      fun h => absurd (h.symm.trans hc12) (by decide)⟩
+  · -- `MapPutExact` (13)
+    obtain ⟨-, hbo_imp, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+    have hbo : (i4 != 0#u64) = false := by
+      cases hb : (i4 != 0#u64) with | false => rfl | true => have := hbo_imp hb; rw [hbo_row] at this; cases this
+    rw [hbo] at fold hcc; simp only [Bool.false_eq_true, if_false] at hcc
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc13]; simp [hnm_le]⟩,
+      .inr (.inr (.inr hc13)), ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+        rw [hc13]; simp only [show (13#u32 = 8#u32) = False by decide, show (13#u32 = 11#u32) = False by decide,
+          ↓reduceIte]
+        refine ⟨hcc, by rw [← hw]; exact hxr, l, _,
+          ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨1#u32, hnr⟩)⟩⟩, o1, him⟩,
+        hcr, g⟩,
+      fun h => absurd (h.symm.trans hc13) (by decide)⟩
+  · -- `GetException` (18)
+    obtain ⟨-, hbo_imp, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+    have hbo : (i4 != 0#u64) = false := by
+      cases hb : (i4 != 0#u64) with | false => rfl | true => have := hbo_imp hb; rw [hbo_row] at this; cases this
+    rw [hbo] at fold hcc; simp only [Bool.false_eq_true, if_false] at hcc
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
+    exact .inl ⟨code, 3#u32, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hnm_le, rfl⟩,
+      .inl ⟨hc18, rfl⟩,
+      ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+        excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨3#u32, hnr⟩)⟩⟩, o1, him⟩,
+      ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
+      fun h => absurd (h.symm.trans hc18) (by decide)⟩
+  · -- `ReRaise` (22)
+    obtain ⟨-, hbo_imp, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
+    have hbo : (i4 != 0#u64) = false := by
+      cases hb : (i4 != 0#u64) with | false => rfl | true => have := hbo_imp hb; rw [hbo_row] at this; cases this
+    rw [hbo] at fold hcc; simp only [Bool.false_eq_true, if_false] at hcc
+    have hnm_k := hmask_of_false hbo
+    rw [hnm_k] at hnm_le hx
+    rw [bar] at ho
+    simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
+    obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv (fold rfl)
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
+    exact .inl ⟨code, 0#u32, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hnm_le, rfl⟩,
+      .inr ⟨hc22, rfl⟩,
+      ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+        excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨0#u32, hnr⟩)⟩⟩, o1, him⟩,
+      ⟨ws, hr⟩, hkd,
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
+      fun h => absurd (h.symm.trans hc22) (by decide)⟩
 
 end Producer
 
@@ -232,54 +535,57 @@ theorem prim_key_head {op : BeamcCore.Opt.ssa.PrimOp} {code : U32} {key : alloc.
     simp
 
 set_option maxHeartbeats 1000000 in
-/-- **The row whose key is a primitive's** is `GetException`, with three results, or `ReRaise`, with none, and has no
-exception edge; the key is `encode.prim_key`'s and the operands are the row's. -/
+/-- **The row whose key is a primitive's** is one of the six admitted primitives with its row's
+result count; the key is `encode.prim_key`'s and the operands are the row's. -/
 theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (hop : key.1 = 7#u32) :
-    ∃ ds op args code, ins = .Prim ds op args none ∧ key.2.2 = args ∧ encode.prim_key op = ok (code, key.2.1) ∧
-      ((op = .GetException ∧ ds.val.length = 3) ∨ (op = .ReRaise ∧ ds.val.length = 0)) := by
+    ∃ ds op args fl code, ins = .Prim ds op args fl ∧ key.2.2 = args ∧ encode.prim_key op = ok (code, key.2.1) ∧
+      (fl = none ∨ (op = .MapGetElements ∧ ∃ h, fl = some h)) ∧
+      ((op = .HasMapFields ∧ ds.val.length = 1) ∨
+        (op = .MapGetElements ∧ 2 ≤ args.val.length ∧ ds.val.length = args.val.length - 1) ∨
+        (op = .MapPutAssoc ∧ ds.val.length = 1) ∨
+        (op = .MapPutExact ∧ ds.val.length = 1) ∨
+        (op = .GetException ∧ ds.val.length = 3) ∨
+        (op = .ReRaise ∧ ds.val.length = 0)) := by
   unfold certcheck_mach.path_check.barrier_key at h
   cases ins
-  case Prim ds op args o =>
+  case Prim ds op args fl =>
     dsimp only at h
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b with
-    | false =>
-      simp only [Bool.false_eq_true, ite_false] at h
-      exact absurd (Result.ok_injective h) (by simp)
-    | true =>
-      simp only [ite_true] at h
-      obtain ⟨hf, d⟩ := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
-      cases o with
-      | some _ => simp [core.option.Option.is_some] at hf
-      | none =>
-        obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases b1 with
-        | false =>
-          simp only [Bool.false_eq_true, ite_false] at h
-          exact absurd (Result.ok_injective h) (by simp)
-        | true =>
-          simp only [ite_true] at h
-          obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-          cases o1 with
-          | none => exact absurd (Result.ok_injective h) (by simp)
-          | some imm =>
-        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
-        rw [BeamcProofs.SsaSym.Ext.clone_valid] at hv
-        obtain rfl := Result.ok_injective hv
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        unfold certcheck_mach.path_check.prim_query_key at ho1
-        obtain ⟨⟨code, k⟩, hk, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
-        try dsimp only at ho1
-        obtain ⟨r, -, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
-        cases r with
-        | none => exact absurd (Result.ok_injective ho1) (by simp)
-        | some _ =>
-          obtain rfl : k = imm := Option.some.inj (Result.ok_injective ho1)
-          rw [BeamcProofs.Ssa.deref_val] at d
-          exact ⟨ds, op, _, code, rfl, rfl, hk, d⟩
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    rename_i hbt
+    rw [hbt] at hb
+    have hfl : fl = none ∨ (op = .MapGetElements ∧ ∃ e, fl = some e) := by
+      cases fl with
+      | none => exact .inl rfl
+      | some e =>
+        cases op with
+        | MapGetElements => exact .inr ⟨rfl, e, rfl⟩
+        | _ =>
+          cases (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb).1 (by simp [core.option.Option.is_some])
+    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+      rw [BeamcProofs.SsaSym.Ext.clone_valid] at hv
+      obtain rfl := Result.ok_injective hv
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      unfold certcheck_mach.path_check.prim_query_key at ho1
+      obtain ⟨⟨code, k⟩, hk, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+      try dsimp only at ho1
+      obtain ⟨r, -, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+      cases r with
+      | none => exact absurd (Result.ok_injective ho1) (by simp)
+      | some _ =>
+        obtain rfl : k = imm := Option.some.inj (Result.ok_injective ho1)
+        have d := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
+        simp only [BeamcProofs.Ssa.deref_val] at d
+        exact ⟨ds, op, _, fl, code, rfl, rfl, hk, hfl, d.2⟩
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals

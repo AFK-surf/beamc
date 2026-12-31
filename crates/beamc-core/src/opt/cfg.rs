@@ -136,7 +136,7 @@ fn push_block_succs(f: &SsaFunction, b: usize, d: &mut Dedup, out: &mut Vec<u32>
 /// The block targets of terminator `t` in `ir::term_arms` order (jump target; then, else;
 /// switch cases, default), skipping targets `>= nb` and duplicates of the current `d` list.
 fn push_term_succs(t: &SsaTerm, nb: u32, d: &mut Dedup, out: &mut Vec<u32>) {
-    crate::ssa::ssa_match_term_succs!(t, |target, _args, _arm| {
+    crate::ssa::ssa_match_term_succs!(t, |target, _args| {
         if target.0 < nb {
             d.push(out, target.0);
         }

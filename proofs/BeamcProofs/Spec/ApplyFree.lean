@@ -74,10 +74,28 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "binary_part", 3), ("erlang", "insert_element", 3), ("erlang", "delete_element", 2),
     ("maps", "get", 2), ("binary", "first", 1), ("binary", "last", 1),
     ("binary", "at", 2), ("binary", "part", 2), ("binary", "part", 3),
-    ("erts_internal", "cmp_term", 2)]
+    ("erts_internal", "cmp_term", 2),
+    ("math", "sqrt", 1), ("math", "floor", 1), ("math", "ceil", 1),
+    ("math", "log", 1), ("math", "log2", 1), ("math", "log10", 1),
+    ("math", "exp", 1), ("math", "pow", 2),
+    ("erlang", "binary_part", 2),
+    ("erlang", "float_to_binary", 1), ("erlang", "float_to_binary", 2),
+    ("erlang", "float_to_list", 2),
+    ("erlang", "binary_to_float", 1), ("erlang", "list_to_float", 1),
+    ("erts_internal", "time_unit", 0), ("erts_internal", "perf_counter_unit", 0),
+    ("erlang", "integer_to_binary", 1), ("erlang", "integer_to_binary", 2),
+    ("erlang", "atom_to_binary", 2),
+    ("binary", "encode_unsigned", 1), ("binary", "encode_unsigned", 2),
+    ("binary", "decode_unsigned", 1), ("binary", "decode_unsigned", 2),
+    ("binary", "referenced_byte_size", 1), ("unicode", "bin_is_7bit", 1),
+    ("erlang", "binary_to_atom", 2), ("erlang", "binary_to_existing_atom", 2),
+    ("erlang", "list_to_existing_atom", 1),
+    ("erlang", "system_time", 0), ("erlang", "system_time", 1),
+    ("os", "system_time", 0), ("erlang", "timestamp", 0)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
-theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
+theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis :=
+  fun _ hb => (show f0Builtins = applyFreeBasis from rfl) ▸ hb
 
 /-- **R-RT-BIF-APPLYFREE** (`TCB-ORACLE`, APPLY-VIA-CALLFUN-MACH step 2), the clause: from an `ok`
 world and on `ApplyFree` arguments every oracle call answers `ApplyFree` values and leaves an `ok`

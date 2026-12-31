@@ -198,6 +198,38 @@ s({binary, at}, [B, I]) -> R = binary:at(B, I), id(R);
 s({binary, part}, [B, P]) -> R = binary:part(B, P), id(R);
 s({binary, part}, [B, S, L]) -> R = binary:part(B, S, L), id(R);
 s({erts_internal, cmp_term}, [A, B]) -> R = erts_internal:cmp_term(A, B), id(R);
+s({math, sqrt}, [X]) -> R = math:sqrt(X), id(R);
+s({math, floor}, [X]) -> R = math:floor(X), id(R);
+s({math, ceil}, [X]) -> R = math:ceil(X), id(R);
+s({math, log}, [X]) -> R = math:log(X), id(R);
+s({math, log2}, [X]) -> R = math:log2(X), id(R);
+s({math, log10}, [X]) -> R = math:log10(X), id(R);
+s({math, exp}, [X]) -> R = math:exp(X), id(R);
+s({math, pow}, [X, Y]) -> R = math:pow(X, Y), id(R);
+s({erlang, binary_part}, [B, P]) -> R = erlang:binary_part(B, P), id(R);
+s({erlang, float_to_binary}, [F]) -> R = erlang:float_to_binary(F), id(R);
+s({erlang, float_to_binary}, [F, O]) -> R = erlang:float_to_binary(F, O), id(R);
+s({erlang, float_to_list}, [F, O]) -> R = erlang:float_to_list(F, O), id(R);
+s({erlang, binary_to_float}, [B]) -> R = erlang:binary_to_float(B), id(R);
+s({erlang, list_to_float}, [L]) -> R = erlang:list_to_float(L), id(R);
+s({erts_internal, time_unit}, []) -> R = erts_internal:time_unit(), id(R);
+s({erts_internal, perf_counter_unit}, []) -> R = erts_internal:perf_counter_unit(), id(R);
+s({erlang, integer_to_binary}, [X]) -> R = erlang:integer_to_binary(X), id(R);
+s({erlang, integer_to_binary}, [X, B]) -> R = erlang:integer_to_binary(X, B), id(R);
+s({erlang, atom_to_binary}, [A, E]) -> R = erlang:atom_to_binary(A, E), id(R);
+s({binary, encode_unsigned}, [I]) -> R = binary:encode_unsigned(I), id(R);
+s({binary, encode_unsigned}, [I, E]) -> R = binary:encode_unsigned(I, E), id(R);
+s({binary, decode_unsigned}, [B]) -> R = binary:decode_unsigned(B), id(R);
+s({binary, decode_unsigned}, [B, E]) -> R = binary:decode_unsigned(B, E), id(R);
+s({binary, referenced_byte_size}, [B]) -> R = binary:referenced_byte_size(B), id(R);
+s({unicode, bin_is_7bit}, [B]) -> R = unicode:bin_is_7bit(B), id(R);
+s({erlang, binary_to_atom}, [B, E]) -> R = erlang:binary_to_atom(B, E), id(R);
+s({erlang, binary_to_existing_atom}, [B, E]) -> R = erlang:binary_to_existing_atom(B, E), id(R);
+s({erlang, list_to_existing_atom}, [L]) -> R = erlang:list_to_existing_atom(L), id(R);
+s({erlang, system_time}, []) -> R = erlang:system_time(), id(R);
+s({erlang, system_time}, [U]) -> R = erlang:system_time(U), id(R);
+s({os, system_time}, []) -> R = os:system_time(), id(R);
+s({erlang, timestamp}, []) -> R = erlang:timestamp(), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -338,6 +370,38 @@ t({binary, at}, [B, I]) -> binary:at(B, I);
 t({binary, part}, [B, P]) -> binary:part(B, P);
 t({binary, part}, [B, S, L]) -> binary:part(B, S, L);
 t({erts_internal, cmp_term}, [A, B]) -> erts_internal:cmp_term(A, B);
+t({math, sqrt}, [X]) -> math:sqrt(X);
+t({math, floor}, [X]) -> math:floor(X);
+t({math, ceil}, [X]) -> math:ceil(X);
+t({math, log}, [X]) -> math:log(X);
+t({math, log2}, [X]) -> math:log2(X);
+t({math, log10}, [X]) -> math:log10(X);
+t({math, exp}, [X]) -> math:exp(X);
+t({math, pow}, [X, Y]) -> math:pow(X, Y);
+t({erlang, binary_part}, [B, P]) -> erlang:binary_part(B, P);
+t({erlang, float_to_binary}, [F]) -> erlang:float_to_binary(F);
+t({erlang, float_to_binary}, [F, O]) -> erlang:float_to_binary(F, O);
+t({erlang, float_to_list}, [F, O]) -> erlang:float_to_list(F, O);
+t({erlang, binary_to_float}, [B]) -> erlang:binary_to_float(B);
+t({erlang, list_to_float}, [L]) -> erlang:list_to_float(L);
+t({erts_internal, time_unit}, []) -> erts_internal:time_unit();
+t({erts_internal, perf_counter_unit}, []) -> erts_internal:perf_counter_unit();
+t({erlang, integer_to_binary}, [X]) -> erlang:integer_to_binary(X);
+t({erlang, integer_to_binary}, [X, B]) -> erlang:integer_to_binary(X, B);
+t({erlang, atom_to_binary}, [A, E]) -> erlang:atom_to_binary(A, E);
+t({binary, encode_unsigned}, [I]) -> binary:encode_unsigned(I);
+t({binary, encode_unsigned}, [I, E]) -> binary:encode_unsigned(I, E);
+t({binary, decode_unsigned}, [B]) -> binary:decode_unsigned(B);
+t({binary, decode_unsigned}, [B, E]) -> binary:decode_unsigned(B, E);
+t({binary, referenced_byte_size}, [B]) -> binary:referenced_byte_size(B);
+t({unicode, bin_is_7bit}, [B]) -> unicode:bin_is_7bit(B);
+t({erlang, binary_to_atom}, [B, E]) -> erlang:binary_to_atom(B, E);
+t({erlang, binary_to_existing_atom}, [B, E]) -> erlang:binary_to_existing_atom(B, E);
+t({erlang, list_to_existing_atom}, [L]) -> erlang:list_to_existing_atom(L);
+t({erlang, system_time}, []) -> erlang:system_time();
+t({erlang, system_time}, [U]) -> erlang:system_time(U);
+t({os, system_time}, []) -> os:system_time();
+t({erlang, timestamp}, []) -> erlang:timestamp();
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1195,7 +1259,40 @@ batch14_cases() ->
     bifs("binary:at/2", {binary, at}, [{ok, [<<"ab">>, 1]}, {oob, [<<"ab">>, 99]}, {bad, [ok, 0]}]),
     bifs("binary:part/2", {binary, part}, [{ok, [<<"abcd">>, {1, 2}]}, {bad, [<<"abcd">>, {99, 1}]}]),
     bifs("binary:part/3", {binary, part}, [{ok, [<<"abcd">>, 1, 2]}, {neg, [<<"abcd">>, 3, -2]}, {bad, [<<"abcd">>, 99, 1]}]),
-    bifs("erts_internal:cmp_term/2", {erts_internal, cmp_term}, [{lt, [1, 2]}, {eq, [1, 1.0]}, {gt, [a, 1]}]).
+    bifs("erts_internal:cmp_term/2", {erts_internal, cmp_term}, [{lt, [1, 2]}, {eq, [1, 1.0]}, {gt, [a, 1]}]),
+    bifs("math:sqrt/1", {math, sqrt}, [{ok, [4]}, {neg, [-1]}, {bad, [ok]}]),
+    bifs("math:floor/1", {math, floor}, [{pos, [3.7]}, {neg, [-3.7]}, {bad, [ok]}]),
+    bifs("math:ceil/1", {math, ceil}, [{pos, [3.2]}, {neg, [-3.2]}, {bad, [ok]}]),
+    bifs("math:log/1", {math, log}, [{one, [1]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:log2/1", {math, log2}, [{ok, [4]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:log10/1", {math, log10}, [{ok, [100]}, {zero, [0]}, {bad, [ok]}]),
+    bifs("math:exp/1", {math, exp}, [{zero, [0]}, {bad, [ok]}]),
+    bifs("math:pow/2", {math, pow}, [{ok, [2, 3]}, {bad, [ok, 2]}]),
+    bifs("erlang:binary_part/2", {erlang, binary_part}, [{ok, [<<"abcd">>, {1, 2}]}, {bad, [<<"abcd">>, {99, 1}]}]),
+    bifs("erlang:float_to_binary/1", {erlang, float_to_binary}, [{ok, [1.5]}, {bad, [ok]}]),
+    bifs("erlang:float_to_binary/2", {erlang, float_to_binary}, [{ok, [1.5, [{decimals, 1}]]}, {bad, [ok, []]}]),
+    bifs("erlang:float_to_list/2", {erlang, float_to_list}, [{ok, [1.5, [{decimals, 1}]]}, {bad, [ok, []]}]),
+    bifs("erlang:binary_to_float/1", {erlang, binary_to_float}, [{ok, [<<"1.5">>]}, {bad, [ok]}]),
+    bifs("erlang:list_to_float/1", {erlang, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]),
+    bifs("erts_internal:time_unit/0", {erts_internal, time_unit}, [{ok, []}]),
+    bifs("erts_internal:perf_counter_unit/0", {erts_internal, perf_counter_unit}, [{ok, []}]),
+    bifs("erlang:integer_to_binary/1", {erlang, integer_to_binary}, [{pos, [42]}, {neg, [-7]}, {bad, [ok]}]),
+    bifs("erlang:integer_to_binary/2", {erlang, integer_to_binary}, [{hex, [255, 16]}, {bad_base, [255, 1]}]),
+    bifs("erlang:atom_to_binary/2", {erlang, atom_to_binary}, [{utf8, [ok, utf8]}, {latin1, [ok, latin1]}, {bad, [1, utf8]}]),
+    bifs("binary:encode_unsigned/1", {binary, encode_unsigned}, [{ok, [258]}, {zero, [0]}, {bad, [-1]}]),
+    bifs("binary:encode_unsigned/2", {binary, encode_unsigned}, [{big, [258, big]}, {little, [258, little]}, {bad, [258, ok]}]),
+    bifs("binary:decode_unsigned/1", {binary, decode_unsigned}, [{ok, [<<1, 2>>]}, {empty, [<<>>]}, {bad, [ok]}]),
+    bifs("binary:decode_unsigned/2", {binary, decode_unsigned}, [{big, [<<1, 2>>, big]}, {little, [<<2, 1>>, little]}, {bad, [ok, little]}]),
+    bifs("binary:referenced_byte_size/1", {binary, referenced_byte_size}, [{ok, [<<"abcd">>]}, {bad, [ok]}]),
+    bifs("unicode:bin_is_7bit/1", {unicode, bin_is_7bit}, [{ascii, [<<"abc">>]}, {nonascii, [<<200>>]}, {nonbin, [ok]}]),
+    bifs("erlang:binary_to_atom/2", {erlang, binary_to_atom}, [{utf8, [<<"ok">>, utf8]}, {latin1, [<<"ok">>, latin1]}, {bad, [ok, utf8]}]),
+    bifs("erlang:binary_to_existing_atom/2", {erlang, binary_to_existing_atom}, [{utf8, [<<"ok">>, utf8]}, {bad, [ok, utf8]}]),
+    bifs("erlang:list_to_existing_atom/1", {erlang, list_to_existing_atom}, [{ok, ["ok"]}, {bad, [ok]}]),
+    [record({"erlang:system_time/0", ok, Form}, fun() -> A = erlang:system_time(), {r, X} = bif({erlang, system_time}, [], Form), B = erlang:system_time(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"erlang:system_time/1", second, Form}, fun() -> A = erlang:system_time(second), {r, X} = bif({erlang, system_time}, [second], Form), B = erlang:system_time(second), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    bifs("erlang:system_time/1", {erlang, system_time}, [{bad, [not_a_unit]}]),
+    [record({"os:system_time/0", ok, Form}, fun() -> A = os:system_time(), {r, X} = bif({os, system_time}, [], Form), B = os:system_time(), {r, is_integer(X) andalso A =< X andalso X =< B} end) || Form <- [s, t, a]],
+    [record({"erlang:timestamp/0", ok, Form}, fun() -> A = erlang:timestamp(), {r, X} = bif({erlang, timestamp}, [], Form), B = erlang:timestamp(), {r, is_tuple(X) andalso tuple_size(X) =:= 3 andalso A =< X andalso X =< B} end) || Form <- [s, t, a]].
 
 %% ---- send
 

@@ -521,6 +521,20 @@ theorem read_x {state readState : FnLift} {input : LiftInput} {index : Usize} {r
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   exact ⟨rfl, LiftReadPrefix.reg_val_binding valued⟩
 
+/-- Reading a plain or typed X register succeeds only on a bound register and emits nothing. -/
+theorem read_x_or_typed {state readState : FnLift} {input : LiftInput} {index : Usize}
+    {a : beam.BeamArg} {r : U32} {value : ssa.ValId}
+    (isX : a = .XReg r ∨ ∃ ty, a = .TypedReg r false ty)
+    (run : FnLift.read state input a index = ok (.Ok value, readState)) :
+    readState = state ∧ state.regs.val[r.val]? = some (some value) := by
+  rcases isX with rfl | ⟨ty, rfl⟩
+  · exact read_x run
+  · unfold FnLift.read at run
+    simp only [FnLift.rid, Bool.false_eq_true, ↓reduceIte, bind_ok] at run
+    obtain ⟨result, valued, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, LiftReadPrefix.reg_val_binding valued⟩
+
 /-- The linked `is_map` test row: the `isMap` primitive on the subject, into the condition's slot. -/
 theorem is_map_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond subject : ssa.ValId}
@@ -572,9 +586,15 @@ theorem map_fields_source_step (runtime : Runtime World) (source : LiftGuard.Sou
   rw [step]
   cases m with
   | map entries =>
-    cases found : keys.mapM (mapGet entries) <;>
+    cases found : keys.mapM (mapGet entries) with
+    | some _ =>
       simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue, found,
         RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
+    | none =>
+      simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue, found,
+        RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
+      cases List.find? (fun k => (mapGet entries k).isNone) keys <;>
+        simp [nilPrepend]
   | _ =>
     simp [FullBeam.exec, readMap, readKeys, Prim.eval, mapGetMany, mapFieldsValue,
       RegFile.writeMany, nilPrepend, State.withRegs, State.advance, State.atPc]
@@ -586,8 +606,12 @@ theorem map_fields_eval (runtime : Runtime World) (caller : Nat) (process : Proc
       .values [.bool (mapFieldsValue m keys)] process [] := by
   cases m with
   | map entries =>
-    cases found : keys.mapM (mapGet entries) <;>
+    cases found : keys.mapM (mapGet entries) with
+    | some _ =>
       simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue, found]
+    | none =>
+      simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue, found]
+      cases List.find? (fun k => (mapGet entries k).isNone) keys <;> rfl
   | _ => simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, mapGetMany, mapFieldsValue]
 
 /-- **`has_map_fields` (157), the dispatch.** The lifter reads the subject, then the key list, and

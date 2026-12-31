@@ -71,14 +71,17 @@ const MAX_TGT_PATHS: usize = 2_048;
 /// hits 2044 paths and >5 minutes without this cap).
 const ENTRY_MAX_TGT_PATHS: usize = 128;
 const MAX_SRC_PATHS: usize = 64;
-const MAX_TRIES: usize = 512;
+/// Search tries per target path (raised from 512 to 2048: unlocks 4 OTP 29.1.2 functions with no
+/// extra hello88 timeouts; raising further to 4096 adds 0 gains).
+const MAX_TRIES: usize = 2_048;
 /// Reset the shared search arena once it exceeds a quarter of `MAX_NODES` so dead search trials
 /// do not latch `ar.overflow` and reject subsequent candidate paths (`REJECT_SIZE`).
 const ARENA_RESET_NODES: usize = beamc_core::ssa_sym::sym::MAX_NODES / 4;
 /// The target literals a decision is first tried on (`options`).
 const NEAR_LITS: usize = 4;
-/// Epochs a DERIVE decision tries (nearest to the decision first).
-const MAX_DERIVE_EPOCHS: usize = 2;
+/// Epochs a DERIVE decision tries (nearest to the decision first; raised from 2 to 4: unlocks
+/// 6 OTP 29.1.2 functions in <1s each; raising further to 8 adds 0 gains).
+const MAX_DERIVE_EPOCHS: usize = 4;
 
 type R<T> = Result<T, String>;
 const MAX_SRC_DEPTH: usize = 64;
@@ -1336,6 +1339,9 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
     // Failed target paths: (through an exception check's taken arm, code or `None` = no SSA path).
     let mut failures: Vec<(bool, Option<u8>, bool)> = Vec::new();
     for (ci, &l) in cut_labels.iter().enumerate() {
+        // Start each target path at the last matching candidate for the same target cut:
+        // O(1) retries on both many-to-one (1 try) and 1-to-1 switch dispatches (2 tries).
+        let mut cand_hints: std::collections::HashMap<Option<u32>, usize> = std::collections::HashMap::new();
         for tp in &tps_all[ci] {
             let want = match segs[ci].ends.iter().find(|e| e.0 == tp.end).map(|e| &e.1) {
                 Some(SegEnd::Edge { block, .. }) => match block_of_cut(*block) {
@@ -1405,9 +1411,13 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
             // The near options of every candidate first, so that a wrong candidate does not use up the
             // tries before the right one; then all options, with one budget for the target path.
             let mut open = vec![true; cands.len()];
+            let hint = cand_hints.get(&want).copied().unwrap_or(0) % cands.len();
             let mut far_tries = 0usize;
             'pass: for far in [false, true] {
-                for (sp, open) in cands.iter().zip(&mut open) {
+                for off in 0..cands.len() {
+                    let cand_i = (hint + off) % cands.len();
+                    let sp = &cands[cand_i];
+                    let open = &mut open[cand_i];
                     if !*open || far_tries > MAX_TRIES {
                         continue;
                     }
@@ -1454,6 +1464,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                         }
                     };
                     if code == VALID {
+                        cand_hints.insert(want, cand_i);
                         found = Some((cert.cut.paths.remove(0), cert.paths.remove(0)));
                         break 'pass;
                     }
@@ -1470,7 +1481,12 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
                     all_px.push(px);
                 }
                 None => {
-                    failures.push((exc_path, Some(first_code.unwrap_or(CC_DECIDE)), false));
+                    let code = first_code.unwrap_or(CC_DECIDE);
+                    // A non-exception path failure with a checker code always wins the final error.
+                    if !exc_path {
+                        return Err(format!("check_mach:{}", code_name(code)));
+                    }
+                    failures.push((exc_path, Some(code), false));
                 }
             }
         }

@@ -693,7 +693,6 @@ fn f0_builtin_matches_the_list() {
         ("lists", "length", 1),
         ("erlang", "length", 2),
         ("erlang", "integer_to_list", 3),
-        ("erlang", "integer_to_binary", 1),
         ("lists", "subtract", 2),
         ("erlang", "--", 1),
         ("erlang", "bsl", 1),
@@ -720,11 +719,9 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "self", 1),
         ("lists", "hd", 1),
         ("ets", "self", 0),
-        ("erlang", "list_to_existing_atom", 1),
         ("erlang", "list_to_atom", 2),
         ("erlang", "-", 3),
         ("erlang", "+", 3),
-        ("erlang", "float_to_list", 2),
         ("erlang", "binary_to_integer", 2),
         ("ets", "last", 1),
         ("ets", "prev", 2),
@@ -742,7 +739,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 138);
+    assert_eq!(ADMITTED.len(), 170);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -834,6 +831,10 @@ fn admitted_prims_match_the_lean_spec() {
     use crate::ssa::PrimOp;
     use super::table::PrimResult;
     let ops = [
+        (PrimOp::HasMapFields, PrimResult::Query),
+        (PrimOp::MapGetElements, PrimResult::XRegsTail),
+        (PrimOp::MapPutAssoc, PrimResult::XRegs(1)),
+        (PrimOp::MapPutExact, PrimResult::XRegs(1)),
         (PrimOp::GetException, PrimResult::XRegs(3)),
         (PrimOp::ReRaise, PrimResult::XRegs(0)),
     ];
@@ -850,7 +851,14 @@ fn admitted_prims_match_the_lean_spec() {
 fn prim_codes_match_the_lean_row() {
     use crate::ssa::PrimOp;
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
-    for (name, op) in [("primGetException", PrimOp::GetException), ("primReRaise", PrimOp::ReRaise)] {
+    for (name, op) in [
+        ("primHasMapFields", PrimOp::HasMapFields),
+        ("primMapGetElements", PrimOp::MapGetElements),
+        ("primMapPutAssoc", PrimOp::MapPutAssoc),
+        ("primMapPutExact", PrimOp::MapPutExact),
+        ("primGetException", PrimOp::GetException),
+        ("primReRaise", PrimOp::ReRaise),
+    ] {
         let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);
         assert!(text.contains(&line), "MachEv.lean has no {line:?}");
     }
@@ -2158,6 +2166,8 @@ fn rt_entries_invariants() {
         ("maps", "from_list", 1),
         ("lists", "keysearch", 3),
         ("erlang", "*", 2),
+        ("erlang", "integer_to_binary", 1),
+        ("erlang", "integer_to_binary", 2),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();

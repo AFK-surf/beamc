@@ -59,7 +59,7 @@ def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .Send _ _ _ _ => True
-  | .CallBif _ _ _ _ none | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
+  | .CallBif _ _ _ _ _ | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A raise (`func_info`, and the error
@@ -80,24 +80,44 @@ def RowsOk (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : L
 /-- Compaction renumbers a row's edge and keeps the rest of the row, so an F0 row stays one. -/
 theorem set_instr_edge_f0 {ins moved : ssa.SsaInstr} (shape : F0Emit direct made ins) {map : Slice U32}
     (run : ssa.verify.set_instr_edge ins map = ok moved) : F0Emit direct made moved := by
-  by_cases edge : ∃ d op args e, ins = .Prim d op args (some e)
-  · obtain ⟨d, op, args, e, rfl⟩ := edge
-    simp only [ssa.verify.set_instr_edge] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain rfl := Result.ok_injective run
-    exact shape
-  · have same : ssa.verify.set_instr_edge ins map = ok ins := by
-      cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
-      case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-      case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-      case Prim exc =>
-        cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-        exact absurd rfl (edge _)
-      all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge])
-    rw [same] at run
-    obtain rfl := Result.ok_injective run
-    exact shape
+  have keep : ∀ {i : ssa.SsaInstr}, ssa.verify.set_instr_edge i map = ok i →
+      F0Emit direct made i → ssa.verify.set_instr_edge i map = ok moved → F0Emit direct made moved := by
+    intro i hi sh hm
+    rw [hi] at hm
+    obtain rfl := Result.ok_injective hm
+    exact sh
+  cases ins with
+  | Prim d op args exc =>
+    cases exc with
+    | none => exact keep rfl shape run
+    | some e =>
+      simp only [ssa.verify.set_instr_edge] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact shape
+  | CallBif d m n args exc =>
+    cases exc with
+    | none => exact keep rfl shape run
+    | some e =>
+      simp only [ssa.verify.set_instr_edge] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain rfl := Result.ok_injective run
+      exact shape
+  | CallDirect _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | CallFun _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | CallApply _ _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | Add _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | Sub _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | Mul _ _ _ exc =>
+    cases exc <;> first | exact keep rfl shape run | (simp [F0Emit] at shape)
+  | _ => first | exact keep rfl shape run | (simp [F0Emit] at shape)
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs.val, F0Emit direct made ins)

@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BarrierReady
 import BeamcProofs.CertCheck.SrcBarRow
 import BeamcProofs.CertCheck.PathExit
 import BeamcProofs.CertCheck.EdgeEnd
@@ -451,6 +452,9 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   names : X.SrcNames Es
   link : ValLinkV arE arE vn Es
   vin : VnIn arE vn
+  noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+    BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+    (envOf psF)[u.val]? ≠ some i ∧ psF.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : eraseInternalEvents tr = []
   pk : ProcKeep σs σ1
@@ -547,7 +551,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     ∃ Es σ1 tr, SrcAtEdge X vn arE { psE with env := v16 } t N Es σs σ1 tr ∧ EdgeRun X pi σs σ1 tr := by
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
-    hnames, ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+    hnames, ⟨link, vin⟩, hnd, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
@@ -582,7 +586,10 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       · rw [ha] at hx
         simp at hx
     exact ⟨Es, σs, [],
-      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := .refl _, er := rfl,
+      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((hnd i t v (har ▸ hd) hv).2 u (har ▸ hu)),
+        run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (env.1 v i (old v i hv) hn).1,
         seen := fun v i _ hv br => seen_of hv (fun hn => (env.1 v i (old v i hv) hn).2)
@@ -604,7 +611,10 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     rw [hcb] at hpcσ env reach
     have envF := env_edge0 env hbp bind S.uniq finE.1 bdE S.raw
     exact ⟨Es, σs, [],
-      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := .refl _, er := rfl,
+      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
+        run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (envF.1 v i hv hn).1,
         seen := fun v i _ hv br => seen_of hv (fun hn => (envF.1 v i hv hn).2)
@@ -626,7 +636,10 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     obtain ⟨σ1, tr1, run1, er1, at1, pk1⟩ := silEdge_quiet S hed σ0 at0'
     have run := run1.after run0
     exact ⟨Es, σ1, tr0 ++ tr1,
-      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := run.via,
+      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
+        run := run.via,
         er := by rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er0, er1]; rfl
         pk := pk0.trans pk1,
         fin := finE, md := at1.md, pc := at1.pc, safe := at1.safe, reach := at1.reach,
@@ -689,7 +702,10 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       exact S.raw.entry sb h0 v (List.mem_of_getElem? hq)
     have run' := ResPlus.after ⟨_, _, _, quiet_term hbu ⟨at1.md, at1.pc⟩ nbif, hstep, .refl _, rfl⟩ run
     exact ⟨Es, _, _,
-      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := run'.via,
+      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
+        run := run'.via,
         er := by
           rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er, List.append_nil, er1]; rfl
         pk := ProcKeep.trans pk ⟨rfl, rfl, rfl, rfl, fun _ => rfl, nofun⟩

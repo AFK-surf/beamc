@@ -24,7 +24,7 @@ open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Arg F0SrcX)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted Certified wideOps wideOpcodes wideShape wide_of_val
-  failShape noFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
+  failShape noFailShape labelFailShape bifOpcodes testArityShape putTupleShape selectWideShape makeFunWideShape
   putMapShape mapKeysShape getMapShape updateRecordShape admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_callExtOnly mem_line mem_testHeap
   mem_jump mem_allocate mem_allocateHeap mem_deallocate mem_initYregs mem_callFun mem_callFun2 mem_nifStart)
@@ -127,8 +127,11 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
       subst e
       exact inv
 
-theorem narrow_src_x_true {a : beam.BeamArg} (h : ssa.program.narrow_src_x a = ok true) : F0SrcX a := by
-  cases a <;> simp_all [ssa.program.narrow_src_x, F0SrcX]
+theorem narrow_src_x_true {a : beam.BeamArg} (h : ssa.program.narrow_src_x a = ok true) :
+    BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc a := by
+  cases a with
+  | TypedReg _ isY _ => cases isY <;> simp_all [ssa.program.narrow_src_x, BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc]
+  | _ => simp_all [ssa.program.narrow_src_x, BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc]
 
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf a := by
@@ -377,7 +380,7 @@ private theorem reg_subject_true {a : beam.BeamArg} (h : ssa.program.reg_subject
 
 private theorem source_operand_true {a : beam.BeamArg} (h : ssa.program.source_operand a = ok true) :
     Frontend.IsSource a := by
-  cases a <;> first | trivial | (simp [ssa.program.source_operand] at h)
+  cases a <;> first | trivial | (simp [ssa.program.source_operand, beam.is_source_arg] at h)
 
 /-- `map_pairs_narrow`: an even list of at least one pair, keys that are sources, register destinations. -/
 private theorem map_pairs_true {items : Slice beam.BeamArg}
@@ -1211,13 +1214,14 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   rw [beam.opcodes.OP_BIF0, if_neg o9, if_neg o7, if_neg o8, if_neg o20, bif_opcode_eq, bind_ok] at h
   by_cases isBif : ins.opcode.val ∈ bifOpcodes
   · simp only [isBif, decide_true, ↓reduceIte] at h
-    have shape : noFailShape ins := by
+    have shape : labelFailShape ins := by
       split at h
       · obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain rfl := zero_label_true h
-        have g0 : (alloc.vec.Vec.deref ins.args).val[0]? = some (.Label 0#u32) := slice_get h0
+        cases a0 <;> simp at h
+        rename_i l
+        have g0 : (alloc.vec.Vec.deref ins.args).val[0]? = some (.Label l) := slice_get h0
         rw [args] at g0
-        exact g0
+        exact ⟨l, g0⟩
       · simp at h
     simpa only [wideShape, n9, n7, n8, n20, or_self, isBif, ↓reduceIte] using shape
   simp only [isBif, decide_false, Bool.false_eq_true, ↓reduceIte] at h
@@ -1423,6 +1427,41 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr}
     · simp only [one, ↓reduceIte] at h
       simp at h
   simp only [o172, ↓reduceIte] at h
+  by_cases o178 : ins.opcode = 178#u16
+  · -- `call_fun2 Tag Arity Func` (Func may be a typed X register)
+    have sh := funs.2 o178
+    obtain ⟨tag, f, n, hargs, le, fsrc⟩ := sh
+    simp only [o178, ↓reduceIte] at h
+    by_cases three : alloc.vec.Vec.len ins.args = 3#usize
+    · simp only [three, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b3
+      · simp at h
+      have ea0 : a0 = tag := by
+        have g := vec_get h0; rw [hargs] at g; exact (Option.some.inj g).symm
+      have ea1 : a1 = .Unsigned n := by
+        have g := vec_get h1; rw [hargs] at g; exact (Option.some.inj g).symm
+      rw [ea0] at hb2
+      rw [ea1] at hb3
+      refine ⟨_, mem_callFun2, by simp [o178, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specCallFun2],
+        ⟨tag, f, n, hargs, le, fsrc⟩, ?_⟩
+      intro a mem
+      rw [hargs] at mem
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with ha | ha | ha
+      · rw [ha]; exact leaf_arg (narrow_arg_true hb2)
+      · rw [ha]; exact leaf_arg (narrow_arg_true hb3)
+      · rw [ha]; cases f <;> simp_all [F0Arg, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Leaf,
+          BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc]
+    · simp only [three, ↓reduceIte] at h
+      simp at h
+  simp only [o178, ↓reduceIte] at h
   obtain ⟨narrowArgs, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases narrowArgs
   · simp at h
@@ -1485,9 +1524,6 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr}
   by_cases o75 : ins.opcode = 75#u16
   · exact adm _ mem_callFun (by simp [o75, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specCallFun]) (funs.1 o75)
   simp only [o75, ↓reduceIte] at h
-  by_cases o178 : ins.opcode = 178#u16
-  · exact adm _ mem_callFun2 (by simp [o178, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specCallFun2]) (funs.2 o178)
-  simp only [o178, ↓reduceIte] at h
   by_cases o5 : ins.opcode = 5#u16
   · simp only [o5, ↓reduceIte] at h
     by_cases three : alloc.vec.Vec.len ins.args = 3#usize
@@ -1666,7 +1702,8 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
     obtain ⟨allowed, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases allowed
     · simp at h
-    simp only [↓reduceIte, show ¬ (75#u16 = 172#u16) by decide] at h
+    simp only [↓reduceIte, show ¬ (75#u16 = 172#u16) by decide,
+      show ¬ (75#u16 = 178#u16) by decide] at h
     obtain ⟨na, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases na
     · simp at h
@@ -1685,28 +1722,24 @@ private theorem narrow_fun_shapes {ins : beam.BeamInstr} (h : ssa.program.narrow
     cases allowed
     · simp at h
     simp only [↓reduceIte, show ¬ (178#u16 = 172#u16) by decide] at h
-    obtain ⟨na, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases na
-    · simp at h
-    simp only [↓reduceIte, show ¬ (178#u16 = 78#u16) by decide,
-      show ¬ (178#u16 = 4#u16) by decide, show ¬ (178#u16 = 6#u16) by decide,
-      show ¬ (178#u16 = 75#u16) by decide] at h
     by_cases three : alloc.vec.Vec.len ins.args = 3#usize
     · simp only [three, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b0, hb0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b0
+      · simp at h
+      simp only [↓reduceIte] at h
       obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b1
+      · simp at h
+      simp only [↓reduceIte] at h
       obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases b2
       · simp at h
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨b3, hb3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      cases b3
-      · simp at h
-      simp only [↓reduceIte] at h
-      obtain ⟨b4, hb4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      -- the closure operand is not a module literal (`!matches!(.., LiteralRef(_))`, new with FunT)
-      have fsrc : BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc a2 := by
-        cases a2 <;> simp_all [ssa.program.narrow_src_x, BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc]
+      have fsrc : BeamcProofs.Sim.BeamToSsa.LiftAdmit.F0FunSrc a2 := narrow_src_x_true h
       obtain ⟨n, rfl, le⟩ := arity_below_true hb2
       have len := vec_len_eq three
       have g1 := vec_get h1

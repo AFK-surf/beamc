@@ -279,7 +279,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old spE ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd
       fF.1.2.2.2.1 fF.1.1 hEw (by rw [emW, memAt', ema])
-      (by rw [litW]; funext n; exact litK n (X.syms.literal n) (hlitE E hP n))
+      (by rw [litW]; funext n; exact litK.1 n (X.syms.literal n) (hlitE E hP n))
       (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) rc.moved
   have dv : (alloc.vec.Vec.deref alv).val = alv.val := by

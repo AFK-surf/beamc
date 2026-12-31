@@ -38,7 +38,8 @@ theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar
     {st st1 stA : certcheck_mach.MState} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
     {carry : alloc.vec.Vec (U32 × U8 × U32)} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 stA) (no2 : ar2.overflow = false)
-    (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
+    (term : ∀ x, TermVal ar2 st1.terms.val x → ((wArena ar2)[x.val]?.any isValueNode) = true →
+      ∀ t v, vn x.val = some (t, v) → t = .Term) :
     TermLane ar2 roots stA.regs.val carry.val vn := by
   obtain ⟨v, T, G, Z, Mv, Pa, C, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
   have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
@@ -51,16 +52,16 @@ theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar
   · obtain ⟨e0, -, -, ⟨-, hk⟩ | hf⟩ := BeamcProofs.CertCheck.WalkGcStep.regOK_of_mem hlen hreg he
     · rcases hk with ⟨k, hk, -⟩ | ⟨-, _, -, -, ht⟩ | ⟨-, c, hc, -⟩ | ⟨-, hn, -⟩
       · exact nov hk rfl hv
-      · exact term _ ht t x hx
+      · exact term _ ht hv t x hx
       · exact nov hc rfl hv
       · exact absurd (Result.ok_injective (hn.symm.trans hr)) (by decide)
     · obtain ⟨-, k, hk⟩ := hf no2
       exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hk rfl) rfl hv
   · rcases hcar rfl e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨-, -, -, -, -, -, -, hvs⟩ | ⟨-, -, -, -, hfr⟩
-    · exact term _ (ht.mono g12.1) t x hx
+    · exact term _ (ht.mono g12.1) hv t x hx
     · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
     · rcases hvs no1 with ⟨-, htv⟩ | ⟨hst, hnf⟩
-      · exact term _ (htv.mono g12.1) t x hx
+      · exact term _ (htv.mono g12.1) hv t x hx
       · obtain ⟨w, hw, -⟩ := hst _ .refl
         have hnv : isValueNode w = false := by rw [hw] at hnf; simpa using hnf
         exact nov (prefix_getElem? (wArena_prefix g12.1) hw) hnv hv
@@ -85,7 +86,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     (same : ∀ x : U32, TermVal ar2 st1.terms.val x → vn' x.val = vn x.val) :
     TermLane ar2 roots stA.regs.val carry.val vn' := by
-  obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hy vo.1
+  obtain ⟨arS, Es, preS, typed, envT, link, hnd⟩ := BranchFactsOf.vals_linked_dead R gcG hA ht hy vo.1
   have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
       X.f.val_types.val[u.val]? = some .Term) ∨ WordNode y.1 b.val := by
     intro b hm
@@ -95,9 +96,27 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
   have grow : y.1.nodes.val <+: ar2.nodes.val ∧ st1.terms = y.2.1.terms := by
     obtain ⟨_, _, _, _, _, _, _, -, -, ch, -, -, -, g12, -⟩ := out
     exact ⟨pre.trans (ch.1.1.1.trans g12.1), ch.1.2.2.2.2.2.2.2.1.trans hterms⟩
-  exact termLane_of_boundary out no2 fun x hx t v hvn =>
+  exact termLane_of_boundary out no2 fun x hx hv t v hvn =>
     termVal_lane envT typed link vo.2.2.2.1 preS leaf
       (termVal_back nnv grow.1 List.prefix_rfl (grow.2 ▸ hx)) ((same x hx).symm.trans hvn)
+      (fun hdr => by
+        rcases hdr.2.2 with ⟨u, hu, -⟩ | ⟨k, hk, -⟩
+        · exact hnd x.val t v hdr ((same x hx).symm.trans hvn) u hu
+        · rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hv
+          obtain ⟨nd, hnd', hval⟩ := (by simpa [Option.any_eq_true, Option.map_eq_some_iff] using hv :
+            ∃ nd, ar2.nodes.val[x.val]? = some nd ∧ isValueNode (ofExtractedLeaf nd) = true)
+          have hlt : x.val < y.1.nodes.val.length := by
+            by_contra hge
+            have h0 := nnv x.val (ofExtractedLeaf nd) (by simpa [wArena] using Nat.le_of_not_lt hge) (by
+              rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hnd']; rfl)
+            rw [hval] at h0; cases h0
+          have hy_nd : y.1.nodes.val[x.val]? = some nd := by
+            have := prefix_getElem? grow.1 (List.getElem?_eq_getElem hlt)
+            rw [this] at hnd'; exact Option.some.inj hnd' ▸ List.getElem?_eq_getElem hlt
+          have hS := prefix_getElem? preS hy_nd
+          rw [hS] at hk
+          obtain rfl := Option.some.inj hk
+          simp [ofExtractedLeaf, decodeLeaf, ofExtracted, isValueNode] at hval)
 
 /-- **`gcMach_of_barrier`'s `termRoots`** from `TermLane` at the pinned value map. -/
 theorem termRoots_of_lane {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {arB arA : Arena}

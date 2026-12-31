@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 138;
+pub const ADMITTED_COUNT: usize = 170;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -419,6 +419,72 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erts_internal", function: "cmp_term", arity: 2, footprint: 0,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Pure math, binary_part/2, float formatting/parsing, and constant time units (nineteenth batch; zero `set_trap`):
+    Admitted { module: "math", function: "sqrt", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "floor", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "ceil", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log2", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "log10", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "exp", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "math", function: "pow", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_part", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "float_to_list", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_float", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "list_to_float", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "time_unit", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "perf_counter_unit", arity: 0, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Integer/atom/binary conversions, unsigned codecs, bin_is_7bit, and clock reads (twentieth batch; `integer_to_binary/1,2` yield via `bignum::to_binary`, remaining 14 zero `set_trap`):
+    Admitted { module: "erlang", function: "integer_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "integer_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "atom_to_binary", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "encode_unsigned", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "encode_unsigned", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "decode_unsigned", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "decode_unsigned", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "binary", function: "referenced_byte_size", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "unicode", function: "bin_is_7bit", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_atom", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "binary_to_existing_atom", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "list_to_existing_atom", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "system_time", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "system_time", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "os", function: "system_time", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "timestamp", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?
@@ -641,6 +707,9 @@ pub enum PrimResult {
     /// `n` terms in `ctx.x_regs[0..n]` with `cret` = 1, or `cret` = 0 with an exception pending. The
     /// barrier's results are those `n` words; `cret` is only checked (`prim_fail_sentinel`).
     XRegs(u32),
+    /// `nargs - 1` terms in `ctx.x_regs[0..nargs - 1]` with `cret` = 1, or `cret` = 0 on failure
+    /// (`MapGetElements`: the failure is a branch when `PRIM_BRANCH_ONLY` is set in `nargs`).
+    XRegsTail,
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
@@ -905,7 +974,11 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 2] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 6] = [
+    AdmittedPrim { code: 8, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false }, // PrimOp::HasMapFields (P3)
+    AdmittedPrim { code: 11, result: PrimResult::XRegsTail, collects: false, barrier: BAR_PRIM, branch_only: true }, // PrimOp::MapGetElements (P3)
+    AdmittedPrim { code: 12, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::MapPutAssoc (P3)
+    AdmittedPrim { code: 13, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::MapPutExact (P3)
     AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM, branch_only: false }, // PrimOp::GetException (P2)
     // 19, `CatchValue`, stays out while the model erases stack traces (STACKTRACE-NIL): it puts the
     // real trace in the term it returns, `{'EXIT', {Reason, Trace}}`.
@@ -950,7 +1023,7 @@ pub fn prim_admitted(code: u32) -> bool {
 pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
     match r.result {
         PrimResult::Query => None,
-        PrimResult::XRegs(_) => Some(0),
+        PrimResult::XRegs(_) | PrimResult::XRegsTail => Some(0),
     }
 }
 

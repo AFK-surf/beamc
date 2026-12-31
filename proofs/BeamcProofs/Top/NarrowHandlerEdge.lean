@@ -20,11 +20,13 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.NarrowExtLink
 
 /-- Instructions whose exception edge `NarrowHandlerEdge.narrowFunction_of_rows` requires to
-target a `try` handler block (`CoreToFullSsa.handlerAt`). Other `Prim` instructions (such as
-`MapGetElements`, `RecordGetElements`, `BsCreateBin`, `MapPut*`) may carry user failure-label
-edges from `trampoline`. -/
+target a `try` handler block (`CoreToFullSsa.handlerAt`). `CallBif` may carry either a `try`
+handler edge (discharged as `caughtCall`) or a non-handler guard-BIF failure trampoline
+(discharged as `BifFailRow`); other `Prim` instructions (such as `MapGetElements`,
+`RecordGetElements`, `BsCreateBin`, `MapPut*`) may also carry user failure-label edges from
+`trampoline`. -/
 def IsTryEdgeInstr : ssa.SsaInstr → Prop
-  | .CallDirect _ _ _ _ | .CallFun _ _ _ _ | .CallBif _ _ _ _ _ | .CallApply _ _ _ _ _
+  | .CallDirect _ _ _ _ | .CallFun _ _ _ _ | .CallApply _ _ _ _ _
   | .Prim _ .ReRaise _ _ => True
   | _ => False
 
@@ -122,7 +124,7 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
       · exact .inr (.inr (.inr (.inr (.inl test))))
-      · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (CoreToFullSsa.MapRow.of_op map fun e he => ?_))))))))
+      · refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (CoreToFullSsa.MapRow.of_op map fun e he => ?_)))))))))
         obtain ⟨k, atK⟩ := List.getElem?_of_mem member
         have kIn := (List.getElem?_eq_some_iff.mp atK).1
         obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
@@ -162,9 +164,22 @@ theorem narrowFunction_of_rows {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
       cases exc with
       | none => exact .inl ⟨trivial, fun _ h => by simp [ssa.verify.instr_edge] at h⟩
       | some e =>
-        obtain ⟨hH, _⟩ := handlers b member _ inside e trivial rfl
-        exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.CallBif d m n args none, e, rfl, hH,
-          call_control_of_ref (ordinary := .CallBif d m n args none) trivial trivial⟩)))))))
+        by_cases hH : (CoreToFullSsa.handlerAt f e).isSome
+        · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨.CallBif d m n args none, e, rfl, hH,
+            call_control_of_ref (ordinary := .CallBif d m n args none) trivial trivial⟩)))))))
+        · have noH : CoreToFullSsa.handlerAt f e = none := by
+            cases h : CoreToFullSsa.handlerAt f e <;> simp_all
+          refine .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨noH, ?_⟩))))))))
+          obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+          have kIn := (List.getElem?_eq_some_iff.mp atK).1
+          obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+          have hb := (List.getElem?_eq_some_iff.mp atK).2
+          have ok : BeamcProofs.Ssa.ExcOK f (.CallBif d m n args (some e)) := by
+            have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+            simp only [hb, atJ] at h
+            exact h
+          obtain ⟨ht, empty⟩ := ok e rfl
+          exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case CallApply d m n args exc =>
       cases exc with
       | none => exact .inl ⟨trivial, fun _ h => by simp [ssa.verify.instr_edge] at h⟩

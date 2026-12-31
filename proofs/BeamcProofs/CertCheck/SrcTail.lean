@@ -99,7 +99,7 @@ theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
       (ps1 : certcheck_mach.path_check.P) (w' : Std.U64),
       certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w') ∧
       xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts ∧
-      xe.2.1.step.val = ps1.step.val + 1 := by
+      xe.2.1.step.val = ps1.step.val + 1 ∧ xe.2.1.env = ps1.env ∧ xe.2.1.readable = ps1.readable := by
   have hbk := h2.blk
   rw [← h2.hbu] at hbk
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -139,7 +139,7 @@ theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   · cases h
   · subst hm
     rcases Relation.ReflTransGen.cases_head rest with e | ⟨x2, h2, -⟩
-    · rw [← e]; exact ⟨i2, ts, _, _, _, ht, rfl, rfl, rfl, rfl, succ32 hst3⟩
+    · rw [← e]; exact ⟨i2, ts, _, _, _, ht, rfl, rfl, rfl, rfl, succ32 hst3, rfl, rfl⟩
     · have := (walk_cont h2).1
       cases this
 
@@ -154,16 +154,16 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
     (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
     xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts ∧
-      xe.2.1.step.val = ps1.step.val + 1 := by
+      xe.2.1.step.val = ps1.step.val + 1 ∧ xe.2.1.env = ps1.env ∧ xe.2.1.readable = ps1.readable := by
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, e4⟩ := walk_end_tail ch last nb h2 hk hbif
+  obtain ⟨arm', ts', _, _, _, ht, e1, e2, e3, e4, e5, e6⟩ := walk_end_tail ch last nb h2 hk hbif
   obtain rfl : arm' = arm := (term_bif_arm ht (fun e h => by cases h) hsb hbif).trans
     (term_bif_arm hst (fun e h => by cases h) hsb hbif).symm
   rw [hst] at ht
   simp only [Result.ok.injEq, Prod.mk.injEq] at ht
   obtain ⟨h0, rfl, rfl, -⟩ := ht
   cases h0
-  exact ⟨e1, e2, e3, e4⟩
+  exact ⟨e1, e2, e3, e4, e5, e6⟩
 
 variable {X : CutCtx World} {pi : Std.Usize}
 
@@ -201,7 +201,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
       ok (.Exit ts, ar', ps1, w'))
     (hn : z.2.1.next_pair.val = psT.bars.val.length) :
     ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
-      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k) := by
+      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k) ∧ ¬ Pend psT r.val := by
   intro bar r hbarT hr
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -225,7 +225,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   have rest := rtg_to_last h1 chE last
-  obtain ⟨e1, e2, -, -, e5⟩ := walk_exit_tail rest last nb h2 hk hbif hst
+  obtain ⟨e1, e2, -, -, e5, -, -⟩ := walk_exit_tail rest last nb h2 hk hbif hst
   simp only at e1 e2 e5
   subst e1
   have n01 : z.1.nodes.val <+: arE.nodes.val :=
@@ -291,7 +291,29 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     have h1' : ar1.nodes.val[r.val]? = some ar1.nodes.val[r.val] := List.getElem?_eq_getElem hi'
     obtain ⟨k, hkn⟩ := l1.2.2.1 no1 _ _ lo h1'
     rw [hkn] at h1'
-    exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1'⟩
+    refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
+    rintro ⟨e, he, -, v, hv, hvr⟩
+    unfold TgtAt at ht
+    obtain ⟨_, _, _, w1, ar3, st0', _, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, -, hw⟩ := ht
+    have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+    have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
+    have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
+    have no4 : ar4.overflow = false := by
+      cases h0 : ar4.overflow
+      · rfl
+      · exfalso
+        have := g42.2 h0
+        simp [no2] at this
+    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+    obtain ⟨_, hfr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr
+    have hlen : v.val < ar4.nodes.val.length := by
+      rcases hfr e (by rw [hbr] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
+      · rw [no4] at h; cases h
+      · exact (List.getElem?_eq_some_iff.mp h).1
+      · exact (List.getElem?_eq_some_iff.mp h).1
+    have hlenG : ar4.nodes.val.length ≤ ar.nodes.val.length := (g4.trans gy.1).length_le
+    omega
 
 set_option maxHeartbeats 2000000 in
 /-- **The src side after a barrier paired with a `LeftTerm`** (SRC-TAIL-LEFT). -/
@@ -329,7 +351,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       ok (.Exit ts, ar', ps1, w'))
     (hq : ps1.next_pair.val = z.2.1.next_pair.val + 1) (hn : z.2.1.next_pair.val = psT.bars.val.length)
     (at1 : SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1)
-    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
+    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn)
+    (noDead : DeadIsMapGet z.1 z.2.1 psT vn Es)
+    (pend : PendVal pw z.1 psT vn Es)
     {rv : Std.U32 → FullVal → Prop}
     -- the call's return
     (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
@@ -350,7 +374,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
   obtain ⟨ara, op', imm', us', rs', r, hpb, hr, hts, -⟩ := src_term_left hst hsb hbif
-  obtain ⟨bar0, hb0, rfl, -, -, hdec⟩ := pair_barrier_shape hpb
+  obtain ⟨bar0, hb0, rfl, henv1, hread1, hdec⟩ := pair_barrier_shape hpb
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -375,7 +399,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   have finE := fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   have endE := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
-  obtain ⟨e1, e2, e3, eo, -⟩ := walk_exit_tail (rtg_to_last h1 chE last) last nb h2 hk hbif hst
+  obtain ⟨e1, e2, e3, eo, -, henvE, hreadE⟩ := walk_exit_tail (rtg_to_last h1 chE last) last nb h2 hk hbif hst
   simp only at e1 e2 e3 eo
   subst e1
   have n01 : z.1.nodes.val <+: arE.nodes.val :=
@@ -400,16 +424,22 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     simp only at hu
     rw [hr] at hu
     obtain rfl := List.mem_singleton.mp hu
-    obtain ⟨k, hk1⟩ :=
+    obtain ⟨_, hnp⟩ :=
       tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ u hbar' hr
-    obtain ⟨_, ⟨v2, hv2, -⟩, -⟩ := pend u.val hp
-    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
-    simp at hk1
+    exact hnp.2 hp
   rw [evn]
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
-    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, hgone.imp fun _ h _ =>
-      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
+    (tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr).imp fun _ h => h.1, hgone.imp fun _ h _ =>
+      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link,
+    (by
+      intro i t v hd hv
+      have h0 := DeadIsMapGet.grow n01 vin noDead i t v hd hv
+      refine ⟨?_, ?_⟩
+      · obtain ⟨bar, hb, hop, himm, hr'⟩ := h0.1
+        exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
+      · exact h0.2),
+    pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
@@ -418,7 +448,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   swap
   · rw [hwalk] at hw
     cases Result.ok_injective hw
-    exact ⟨eo, rfl⟩
+    exact ⟨eo, rfl, henvE, hreadE⟩
   refine ⟨(at1.ok.2.2.2.1.prefix (absArena_pre n01)).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec), ?_⟩
   -- the epochs up to the barrier's
   intro s0 lit pol ep hle hlt

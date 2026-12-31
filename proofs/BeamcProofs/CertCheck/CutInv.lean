@@ -186,16 +186,66 @@ def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi arS0 psS0 wS0 b k arS psS
 
-/-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19). -/
+/-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19),
+allowing `DeadRaw` dummy raw-word entries on unvalued `MapGetElements` miss slots. -/
 def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (Es : Env) : Prop :=
   ∀ i t v, i < arT.nodes.val.length → vn i = some (t, v) →
-    denote (absArena arS) Es i = some v
+    denote (absArena arS) Es i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v
 
 /-- The value nodes `vn` gives a meaning are nodes of `ar`. -/
 def VnIn (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) : Prop :=
   ∀ i x, vn i = some x → i < ar.nodes.val.length
+
+/-- Node `x` is a result of a `MapGetElements` barrier recorded in `ps.bars`. -/
+def IsMapGetRes (ps : certcheck_mach.path_check.P) (x : Nat) : Prop :=
+  ∃ bar ∈ ps.bars.val, bar.op = certcheck_mach.path_check.B_PRIM ∧
+    bar.imm.val[0]? = some 11#u64 ∧ ∃ r ∈ bar.results.val, r.val = x
+
+/-- Every `DeadRaw` entry in `vn` belongs to a `MapGetElements` barrier result and is never a `.Val u` leaf. -/
+def DeadIsMapGet (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (_psS psT : certcheck_mach.path_check.P)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (Es : Env) : Prop :=
+  ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
+    IsMapGetRes psT i ∧ ∀ u, arS.nodes.val[i]? ≠ some (.Val u)
+
+/-- `DeadRaw` contradicts `denote = some v'`. -/
+theorem deadRaw_not_denote {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {Es : Env} {i : Nat}
+    {t : BeamcCore.Opt.ssa.ValType} {v v' : BeamcProofs.Spec.FullVal}
+    (hd : BeamcProofs.RouteB.Cut.Word.DeadRaw ar Es i t v)
+    (heq : denote (absArena ar) Es i = some v') : False := by
+  obtain ⟨-, -, ⟨u, hu, hn⟩ | ⟨k, hk, hn⟩⟩ := hd
+  · rw [denote.eq_def] at heq
+    simp only [absArena, List.getElem?_map, hu, Option.map_some, BeamcProofs.SsaSym.Ext.absNode] at heq
+    simp [hn] at heq
+  · rw [denote.eq_def] at heq
+    simp only [absArena, List.getElem?_map, hk, Option.map_some, BeamcProofs.SsaSym.Ext.absNode] at heq
+    simp [hn] at heq
+
+/-- `DeadIsMapGet` survives arena extension and unchanged `psS` / `psT` bar list. -/
+theorem DeadIsMapGet.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {psS psT : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {Es : Env}
+    (pre : ar.nodes.val <+: ar'.nodes.val) (hin : VnIn ar vn) (h : DeadIsMapGet ar psS psT vn Es) :
+    DeadIsMapGet ar' psS psT vn Es := by
+  intro i t v hd hv
+  have hi : i < ar.nodes.val.length := hin i _ hv
+  have hd0 : BeamcProofs.RouteB.Cut.Word.DeadRaw ar Es i t v := by
+    obtain ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk, hfn⟩⟩ := hd
+    · have hl : ar.nodes.val[i]? = some (.Val u) := by
+        have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [h0] at hu
+        rw [List.getElem?_eq_getElem hi, Option.some.inj hu]
+      exact ⟨ht, hw, .inl ⟨u, hl, hnl⟩⟩
+    · have hl : ar.nodes.val[i]? = some (.Fresh k) := by
+        have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [h0] at hk
+        rw [List.getElem?_eq_getElem hi, Option.some.inj hk]
+      exact ⟨ht, hw, .inr ⟨k, hl, hfn⟩⟩
+  obtain ⟨hmg, hleaf⟩ := h i t v hd0 hv
+  refine ⟨hmg, fun u hu => hleaf u ?_⟩
+  have h0 := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+  rw [h0] at hu
+  rw [List.getElem?_eq_getElem hi, Option.some.inj hu]
 
 /-- Over a longer src arena the link stays: `vn` names no new node. -/
 theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -207,8 +257,10 @@ theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [absArena, ← ht]⟩
   refine ⟨fun i t v _ hv => ?_, fun i x hv => Nat.lt_of_lt_of_le (hin i x hv) pre.length_le⟩
   have hi := hin i _ hv
-  rw [denote_prefix Es pa i (by simpa [absArena] using hi)]
-  exact h i t v hi hv
+  rcases h i t v hi hv with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk, hfn⟩⟩
+  · left; rw [denote_prefix Es pa i (by simpa [absArena] using hi)]; exact hd
+  · right; exact ⟨ht, hw, .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, hnl⟩⟩
+  · right; exact ⟨ht, hw, .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, hfn⟩⟩
 
 /-- **The producer's calls** (SEGPROD, P4; reviewer B P1 on #1989, 12-19 18:00): the machine
 function the producer read and, per segment, the call that pushed each step (`SegprodTrace.Inv`'s
@@ -490,13 +542,15 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧
     (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ SrcLeaves X σs (fun v => AliveNode psT ep r → rv r v) ∧
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
+    DeadIsMapGet arS psS psT vn Es ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
     σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
-        psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS
+        psS0 wS0 = ok (fo, arE, psE, wE) →
+        fo = .Exit (.Return rs) ∧ arE = arS ∧ psE.env = psS.env ∧ psE.readable = psS.readable
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier pairs of `psT`,
 the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its environment denotes the registers
@@ -518,6 +572,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
+      DeadIsMapGet arS psS psT vn Es ∧
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
@@ -536,12 +591,12 @@ def SrcOff (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.s
     (psT : certcheck_mach.path_check.P) (ep : Nat) (npin : Nat → Option (BitVec 64)) : Prop :=
   ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∃ (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (stp c r nv e : Std.U32) (i : Std.U8) (tk : Bool)
-      (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
+      (sent : Std.U64) (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
       psS0.lit_at.val = psT.lit_at.val ++ (A ++ (stp, c, tk, e) :: B) ∧ (∀ x ∈ A, x.2.2.2.val ≠ ep) ∧
       e.val = ep ∧ arS0.nodes.val <+: arF.nodes.val ∧ arF.nodes.val[c.val]? = some (.SetCC i r nv) ∧
       ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
-      arF.nodes.val[nv.val]? = some (.Imm abi.TERM_THE_NON_VALUE) ∧ npin r.val = some w ∧
-      tk ≠ decide (w = BeamcProofs.Sim.MachEv.theNonValue)
+      arF.nodes.val[nv.val]? = some (.Imm sent) ∧ npin r.val = some w ∧
+      tk ≠ decide (w = BitVec.ofNat 64 sent.val)
 
 /-- `SrcOff` for pins that keep the old ones. -/
 theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -549,8 +604,8 @@ theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.
     (h : SrcOff X pi ci ar0 w0 psT ep npin) (le : ∀ x w, npin x = some w → npin' x = some w) :
     SrcOff X pi ci ar0 w0 psT ep npin' := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
-  exact ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
+  obtain ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
+  exact ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
@@ -560,10 +615,10 @@ theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci 
     (le : ∀ r v, rv r v → rv' r v) : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv' := by
   intro arS0 psS0 wS0 hs
   rcases h arS0 psS0 wS0 hs with h | ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, g1, g2, g3, g4,
-    g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩
+    g5, g6, g7, g8, g9, g10, g11, g12, g13, hnd, g14⟩
   · exact .inl h
   · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, g1, g2, g3, g4, g5, g6, g7, g8, g9,
-      g10, g11, g12, g13.imp fun v h a => le r v (h a), g14⟩
+      g10, g11, g12, g13.imp fun v h a => le r v (h a), hnd, g14⟩
 
 /-- **A word the walk names by a node of its own**: a call's raw result (`Fresh`), or a word read from an object
 (`Load`; in `st.terms`, a field of a term: `name_field`). -/

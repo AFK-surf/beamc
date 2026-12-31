@@ -109,10 +109,16 @@ theorem MapRow.of_op {f : ssa.SsaFunction} {d args : alloc.vec.Vec ssa.ValId} {o
     | exact trivial
     | exact edge _ rfl
 
-/-- A row `programExt` accepts on F0 functions with NifStart stubs, comparison, list cell, test and
-map rows. -/
+/-- A `CallBif` whose failure edge names a parameterless block (`bifFailure`). -/
+def BifFailRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .CallBif _ _ _ _ (some e) => ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []
+  | _ => False
+
+/-- A row `programExt` accepts on F0 functions with NifStart stubs, comparison, list cell, test,
+map and guard-BIF failure rows. -/
 def RefInstrNif (link : Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
-  RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i ∨ ConsRow i ∨ TestRow f i ∨ MapRow f i
+  RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i ∨ ConsRow i ∨ TestRow f i ∨ MapRow f i ∨
+    BifFailRow f i
 
 /-- A multi-way switch of at least two cases (`select_val`, `SELECT-ONE-PAIR`) whose case and
 fallback edges name blocks of matching arity: `termBlockExt` lowers it to the extended `select`
@@ -145,12 +151,13 @@ theorem RefFunctionExt.nif {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
     RefFunctionNif link f :=
   ⟨ok.1, fun b member => ⟨fun ins inside => .inl ((ok.2 b member).1 ins inside), .inl (ok.2 b member).2⟩⟩
 
-/-- A `RefFunctionNif` function with no primitive row, no list cell row and no switch is
-`RefFunctionExt`. -/
+/-- A `RefFunctionNif` function with no primitive row, no list cell row, no switch and no
+`CallBif` failure edge is `RefFunctionExt`. -/
 theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunctionNif link f)
     (noPrim : ∀ b ∈ f.blocks.val, ∀ d op args exc, ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val)
     (noCons : ∀ b ∈ f.blocks.val, ∀ d head tail, ssa.SsaInstr.MakeCons d head tail ∉ b.instrs.val)
-    (noSwitch : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term ≠ .Switch v k cases d args) :
+    (noSwitch : ∀ b ∈ f.blocks.val, ∀ v k cases d args, b.term ≠ .Switch v k cases d args)
+    (noBifExc : ∀ b ∈ f.blocks.val, ∀ d m n args e, ssa.SsaInstr.CallBif d m n args (some e) ∉ b.instrs.val) :
     RefFunctionExt link f := by
   refine ⟨ok.1, fun b member => ⟨fun ins inside => ?_, ?_⟩⟩
   rotate_left
@@ -160,7 +167,7 @@ theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
       generalize b.term = t at sw nsw
       cases t <;> simp only [SwitchTerm] at sw
       exact absurd rfl (nsw _ _ _ _ _)
-  rcases (ok.2 b member).1 ins inside with ref | query | cmp | cons | test | map
+  rcases (ok.2 b member).1 ins inside with ref | query | cmp | cons | test | map | bf
   · exact ref
   · cases ins with
     | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
@@ -177,6 +184,12 @@ theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
   · cases ins with
     | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
     | _ => simp [MapRow] at map
+  · cases ins with
+    | CallBif d m n args exc =>
+      cases exc with
+      | none => simp [BifFailRow] at bf
+      | some e => exact absurd inside (noBifExc b member d m n args e)
+    | _ => simp [BifFailRow] at bf
 
 theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
   simp [exceptionClass, beamc_core.abi.EXC_ERROR]
@@ -209,20 +222,22 @@ theorem noHandler_of_nif_rows {link : Link} {f : ssa.SsaFunction}
     exfalso
     obtain ⟨row, rowMem, d, a, landing⟩ := handlerAt_landing hk
     rcases landing with member | member
-    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map
+    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map | bf
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
       · simp [CmpRow] at cmp
       · simp [ConsRow] at cons
       · simp [TestRow, TestOp] at test
       · simp [MapRow] at map
-    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map
+      · simp [BifFailRow] at bf
+    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map | bf
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
       · simp [CmpRow] at cmp
       · simp [ConsRow] at cons
       · simp [TestRow, TestOp] at test
       · simp [MapRow] at map
+      · simp [BifFailRow] at bf
 
 theorem blockExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : Link} {b : ssa.SsaBlock} {index : Nat} (noHandler : ∀ e, handlerAt f e = none)

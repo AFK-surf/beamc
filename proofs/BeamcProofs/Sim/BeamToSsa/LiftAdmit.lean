@@ -140,14 +140,16 @@ def callFunShape (ins : beam.BeamInstr) : Prop :=
   ∃ n : U64, ins.args.val = [.Unsigned n] ∧ n.val ≤ 255
 
 /-- The closure operand of an F0 `call_fun2`: an F0 source that is not a module literal (an x
-register, an atom, `[]` or a small integer; a literal closure call is not admitted). -/
+register, plain or typed, an atom, `[]` or a small integer; a literal closure call is not admitted). -/
 def F0FunSrc : beam.BeamArg → Prop
   | .XReg _ | .Atom _ | .Nil => True
+  | .TypedReg _ isY _ => isY = false
   | .LiteralInt v => BeamcCore.Lift.ssa.program.small_fits v = ok true
   | _ => False
 
-theorem F0FunSrc.f0Src {f : beam.BeamArg} (h : F0FunSrc f) : LiftF0Rows.F0Src f := by
-  cases f <;> simp_all [F0FunSrc, LiftF0Rows.F0Src]
+/-- A `call_fun2` closure operand that names an X register (plain or with a type hint). -/
+def isXRegOrTyped (a : beam.BeamArg) (r : U32) : Prop :=
+  a = .XReg r ∨ ∃ ty, a = .TypedReg r false ty
 
 /-- `call_fun2 Tag Arity Func`: a closure call of at most 255 arguments of an F0 closure operand
 (`F0FunSrc`). -/

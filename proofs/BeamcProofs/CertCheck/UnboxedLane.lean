@@ -128,7 +128,7 @@ theorem unbLane_vn {f : BeamcCore.Opt.ssa.SsaFunction} {vub : alloc.vec.Vec Bool
   obtain ⟨n, hn, he⟩ := Option.map_eq_some_iff.mp hw
   have hs := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hn
   have hlt : i < arS.nodes.val.length := (List.getElem?_eq_some_iff.mp hs).1
-  have hd := link i _ x hlt hx
+  have hd := (link i _ x hlt hx).resolve_right (fun h => by cases h.1)
   have ht := lane i _ x hx
   have ha : (absArena arS)[i]? = some (absNode n) := by
     simp only [absArena, List.getElem?_map, hs, Option.map_some]

@@ -2151,6 +2151,11 @@ theorem proj_callFun2 : ProjRefOk LiftAdmit.specCallFun2 := by
       simp [source, register, immediate, hid]
     · have hr : _ < 1024 := srcRng
       simp [source, register, hr]
+    · rename_i r isY ty
+      have hfalse : isY = false := by simpa [LiftAdmit.F0FunSrc] using srcF0
+      subst hfalse
+      have hr : r.val < 1024 := srcRng
+      simp [source, register, hr]
     · simp [source, register, immediate]
   obtain ⟨fs, hfs⟩ := Option.isSome_iff_exists.mp srcOk
   simp [lowerInstruction, op, h, lowerSingle, arguments, le, hfs]

@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.ArithFrom
 import BeamcProofs.CertCheck.CallRet
 import BeamcProofs.CertCheck.CallStops
+import BeamcProofs.CertCheck.NoFresh
 import BeamcProofs.RouteB.Checker.EmptyCall
 import BeamcProofs.RouteB.Checker.OpenTgtOf
 import BeamcProofs.RouteB.Checker.TailArm
@@ -154,6 +155,38 @@ theorem call_onlyR {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg.SymS
     rw [List.getElem?_eq_getElem hk] at hr0
     cases hr0
     exact UScalar.eq_of_val_eq (hrv.trans (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).symm)
+
+/-- **The segment step of a call of a compiled function has barrier opcode `B_CALL_DIRECT` (`≠ B_PRIM`).** -/
+theorem call_op_ne_prim {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg.SymStep}
+    (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci)) {j : Nat}
+    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some cl) {f n : U32} (hop : cl.op = .CallFunc f n)
+    (direct : f.val < 4294967040) {stp : opt_verify.seg.SymStep} (ha : steps[j]? = some stp) :
+    ∃ imm' args' ro', stp.kind = .Barrier mach_verify.segprod.B_CALL_DIRECT imm' args' ro' := by
+  obtain ⟨hp, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inr ⟨f, n, hop, packed_ne direct⟩)
+  have e := cl.eq
+  rw [hop, hr] at e
+  obtain ⟨-, -, np, nr, hsig, args0, ar1, -, rets, hrets, ws0, ar2, roots0, imm1, hcc, -, -, ho⟩ :=
+    BeamcProofs.RouteB.E2.one_op_callFunc direct e
+  simp only [mach_verify.segprod.Op.Step.injEq] at ho
+  obtain ⟨hkind, -⟩ := ho
+  have hop_eq : op0 = mach_verify.segprod.B_CALL_DIRECT := by
+    injection hkind
+  subst hop_eq
+  obtain ⟨c1, hc1, o, -⟩ := I.get _ stp ha
+  rw [hc] at hc1
+  cases hc1
+  cases o with
+  | inCall lo hb _ _ =>
+    have := (List.getElem?_eq_some_iff.mp hb).1
+    rw [hp] at this
+    exact absurd lo (by omega)
+  | stepped hr' _ same _ =>
+    rw [hr] at hr'
+    cases hr'
+    have hs := same.1
+    cases hk : stp.kind <;> simp [skel, fresh, hk] at hs
+    obtain ⟨rfl, -⟩ := hs
+    exact ⟨_, _, _, rfl⟩
 
 /-! ## The accepted runs at the call -/
 
@@ -432,12 +465,27 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
       unfold Iter at hi
       exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).1
     rw [hseen]
-    refine .inl (callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
-      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) ?_)
-    refine call_held R0 gcG hr.2.2.1 ht hpc hs (S.fwd _ hs) hi hte fa2 ba (pendFree_stop R0 hi coh.1 pf)
-      (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h)) ?_ hbar
-    rw [hcr]
-    rfl
+    have hheld := call_held R0 gcG hr.2.2.1 ht hpc hs (S.fwd _ hs) hi hte fa2 ba (pendFree_stop R0 hi coh.1 pf)
+      (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h))
+      (R' := Reads.ofState (R.T.st kr).m) (ret := (R.T.st kr).m.regs P.arch.retReg) (by rw [hcr]; rfl) hbar (by
+        refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr.2.2.1 hr.2.1 ht hpc hs (S.fwd _ hs)
+          hi hte fa2 ?_
+        intro ⟨hopB, _⟩
+        have hlt_stp := I.lt hc
+        have ha : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? =
+            some ((P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]'hlt_stp) :=
+          List.getElem?_eq_getElem hlt_stp
+        obtain ⟨imm', args', ro', hk'⟩ := call_op_ne_prim I (T.noErr ci hs) hc hop direct ha
+        have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi (by rwa [hst]) hk'
+        rw [← eop] at hopB
+        have : mach_verify.segprod.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_PRIM := by
+          unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
+          decide
+        exact this hopB)
+    exact .inl ⟨.inl (callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
+      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) hheld), fun r hr =>
+      BeamcProofs.CertCheck.RetWord.result_held hs hpc ht hi hte fa2 ba
+        (fun stp h => (onlyR stp (by rwa [hst] at h)).noMem) hbar (by rw [hr]; simp)⟩
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
     inv_call R0 gcG gcG.2 S F.link F.lits F.paths F.acc hp hx hl hsrc hI runs (opens (kr, 0) trav.1)
   exact inv_congr inv same

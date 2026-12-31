@@ -162,7 +162,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
       · exact .inr (.inr (.inr (.inr (.inl test))))
-      · refine .inr (.inr (.inr (.inr (.inr (CoreToFullSsa.MapRow.of_op map fun e he => ?_)))))
+      · refine .inr (.inr (.inr (.inr (.inr (.inl (CoreToFullSsa.MapRow.of_op map fun e he => ?_))))))
         obtain ⟨k, atK⟩ := List.getElem?_of_mem member
         have kIn := (List.getElem?_eq_some_iff.mp atK).1
         obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
@@ -174,6 +174,21 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
         obtain ⟨ht, empty⟩ := ok e he
         exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
+    case CallBif d m n args exc =>
+      cases exc with
+      | none => exact .inl trivial
+      | some e =>
+        refine .inr (.inr (.inr (.inr (.inr (.inr ?_)))))
+        obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+        have kIn := (List.getElem?_eq_some_iff.mp atK).1
+        obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+        have hb := (List.getElem?_eq_some_iff.mp atK).2
+        have ok : BeamcProofs.Ssa.ExcOK f (.CallBif d m n args (some e)) := by
+          have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+          simp only [hb, atJ] at h
+          exact h
+        obtain ⟨ht, empty⟩ := ok e rfl
+        exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
@@ -185,10 +200,6 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       · simp only [LiftF0Compact.F0Emit] at emit
     case MakeFun d id free => exact makeFuns b member d id free inside
     case CallFun d fn args exc =>
-      cases exc
-      · trivial
-      · simp only [LiftF0Compact.F0Emit] at emit
-    case CallBif d m n args exc =>
       cases exc
       · trivial
       · simp only [LiftF0Compact.F0Emit] at emit

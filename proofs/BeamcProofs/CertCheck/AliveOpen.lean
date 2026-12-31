@@ -134,7 +134,8 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena arB) ad.val ∧ isFlagsLeaf ((wArena arB)[ad.val]?) = false)
     (hc : Coh Zn R arB stB E ρ φ) (nt : UnbLane arB stB E)
-    (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    (valsVal : ∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
     (resHeld : ∀ y ∈ res.val, ∃ p, BarPlace.Has (wArena arB) st2 p y.val)
     (hep : y.2.1.epoch = st.epoch) (preY : y.1.nodes.val <+: ar.nodes.val)
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn y.1 ps y.2.1.epoch)

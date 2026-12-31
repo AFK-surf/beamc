@@ -399,8 +399,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   refine ⟨Zn, vn, npinC, hcoC, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
       hpc.2.2.2.1.keep kept pre,
       (hpc.2.2.2.2.1.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2).pins moreC, hcpC⟩,
-    hpp.keep pre (fun x hx => by
-      obtain ⟨_, w, -, -, hw⟩ := hpp x hx
+    hpp.keep pre (fun x hx hnf => by
+      obtain ⟨_, w, -, -, hw⟩ := (hpp x hx).resolve_left fun ⟨j, hj⟩ => hnf j hj
       have h1 : npin' x = some w := (hkeep x).trans hw
       rw [hw]; exact moreC x w h1),
     ⟨pf Zn (hop Zn) hr' hco.1 hfr.1, by rw [he]; exact hfr.2.mono pre⟩,

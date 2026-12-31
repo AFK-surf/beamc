@@ -71,14 +71,16 @@ theorem walkRun_barRes {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   | iter _ _ ih => exact ih
   | event _ he ih => exact (tgtEvent_barRes he).trans ih
 
-/-- Every paired result of `ps` is a `Val` leaf of `ar`. -/
+/-- Every paired result of `ps` is a `Val` leaf or a `Fresh` flag node of `ar`. -/
 def ResVal (ps : certcheck_mach.path_check.P) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
-  ∀ e ∈ ps.bar_res.val, ∀ v ∈ e.2.val, ∃ k, ar.nodes.val[v.val]? = some (.Val k)
+  ∀ e ∈ ps.bar_res.val, ∀ v ∈ e.2.val,
+    (∃ k, ar.nodes.val[v.val]? = some (.Val k)) ∨ ∃ j, ar.nodes.val[v.val]? = some (.Fresh j)
 
 theorem ResVal.mono {ps : certcheck_mach.path_check.P} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (pre : ar.nodes.val <+: ar'.nodes.val) (h : ResVal ps ar) : ResVal ps ar' := fun e he v hv => by
-  obtain ⟨k, hk⟩ := h e he v hv
-  exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+  rcases h e he v hv with ⟨k, hk⟩ | ⟨j, hj⟩
+  · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+  · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
 
 /-- **`ResVal` along the walk**, from the start's: at every state an accepted path passes. -/
 theorem resVal_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
@@ -97,17 +99,18 @@ theorem resVal_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_ver
 theorem valsVal_of {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {step : Std.U32} {vals : alloc.vec.Vec Std.U32}
     (hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) (h : ResVal ps ar) :
-    ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by
+    ∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨ ∃ j, ar.nodes.val[t.val]? = some (.Fresh j) := by
   intro t ht
   rcases hv with he | ⟨e, he, -, rfl⟩
   · rw [he] at ht; cases ht
   · exact h e he t ht
 
-/-- **`pendVal`** of `pendOK_of_pendFree`: a pending result is a `Val` leaf. -/
+/-- **`pendVal`** of `pendOK_of_pendFree`: a pending result is a `Val` leaf or a `Fresh` flag node. -/
 theorem pendVal_of {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     (h : ResVal ps ar) :
     ∀ y, BeamcProofs.CertCheck.PendPin.Pend ps y →
-      ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) := by
+      (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
+        ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j) := by
   rintro y ⟨e, he, -, v, hv, rfl⟩
   exact h e he v hv
 
