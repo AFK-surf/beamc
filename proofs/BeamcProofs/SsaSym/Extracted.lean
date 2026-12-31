@@ -2144,7 +2144,7 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
     (h12 : op ≠ .MapPutAssoc) (h13 : op ≠ .MapPutExact)
     (h18 : op ≠ .GetException) (h22 : op ≠ .ReRaise) :
     NotAdmittedPrim (BeamcCore.CertCheck.encode.serialize_prim op out) := by
-  unfold BeamcCore.CertCheck.encode.serialize_prim
+  unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode
   cases op
   case HasMapFields => exact absurd rfl h8
   case MapGetElements => exact absurd rfl h11
@@ -2154,12 +2154,14 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
   case ReRaise => exact absurd rfl h22
   all_goals
     clear h8 h11 h12 h13 h18 h22
+    dsimp only
+    try simp only [Std.bind_ok]
     repeat' first
       | with_reducible refine notAdm_ok ?_ ?_ ?_ ?_ ?_ ?_
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
-    all_goals simp [BeamcCore.CertCheck.ssa.prim_opcode, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
+    all_goals simp [BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
 
 /-- `serialize_prim`'s admitted codes (8, 11, 12, 13, 18, 22) name their exact `PrimOp`s. -/
 theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.U8} {code : Std.U32}
@@ -2174,38 +2176,38 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
   · subst h8; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
     have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
     exact ⟨fun _ => rfl,
-      fun k => absurd (congrArg UScalar.val k) (by decide),
-      fun k => absurd (congrArg UScalar.val k) (by decide),
-      fun k => absurd (congrArg UScalar.val k) (by decide),
-      fun k => absurd (congrArg UScalar.val k) (by decide),
-      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+      fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS]),
+      fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS]),
+      fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS]),
+      fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS]),
+      fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS])⟩
   · by_cases h11 : op = .MapGetElements
     · subst h11; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
       have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-      exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+      exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS]),
         fun _ => rfl,
-        fun k => absurd (congrArg UScalar.val k) (by decide),
-        fun k => absurd (congrArg UScalar.val k) (by decide),
-        fun k => absurd (congrArg UScalar.val k) (by decide),
-        fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+        fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS]),
+        fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS]),
+        fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS]),
+        fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS])⟩
     · by_cases h12 : op = .MapPutAssoc
       · subst h12; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
         have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-        exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
-          fun k => absurd (congrArg UScalar.val k) (by decide),
+        exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC]),
+          fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC]),
           fun _ => rfl,
-          fun k => absurd (congrArg UScalar.val k) (by decide),
-          fun k => absurd (congrArg UScalar.val k) (by decide),
-          fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+          fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC]),
+          fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC]),
+          fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC])⟩
       · by_cases h13 : op = .MapPutExact
         · subst h13; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
           have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-          exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
-            fun k => absurd (congrArg UScalar.val k) (by decide),
-            fun k => absurd (congrArg UScalar.val k) (by decide),
+          exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT]),
+            fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT]),
+            fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT]),
             fun _ => rfl,
-            fun k => absurd (congrArg UScalar.val k) (by decide),
-            fun k => absurd (congrArg UScalar.val k) (by decide)⟩
+            fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT]),
+            fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT])⟩
         · by_cases h18 : op = .GetException
           · subst h18; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
             have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
@@ -2218,11 +2220,11 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
           · by_cases h22 : op = .ReRaise
             · subst h22; unfold BeamcCore.CertCheck.encode.serialize_prim BeamcCore.CertCheck.ssa.prim_opcode at h; simp only [Std.bind_ok] at h
               have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-              exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
-                fun k => absurd (congrArg UScalar.val k) (by decide),
-                fun k => absurd (congrArg UScalar.val k) (by decide),
-                fun k => absurd (congrArg UScalar.val k) (by decide),
-                fun k => absurd (congrArg UScalar.val k) (by decide),
+              exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_RE_RAISE]),
+                fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_RE_RAISE]),
+                fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_RE_RAISE]),
+                fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_RE_RAISE]),
+                fun k => absurd (congrArg UScalar.val k) (by simp [BeamcCore.CertCheck.ssa.PRIM_RE_RAISE]),
                 fun _ => rfl⟩
             · obtain ⟨n8, n11, n12, n13, n18, n22⟩ := serialize_prim_notAdm out h8 h11 h12 h13 h18 h22 code out' h
               exact ⟨fun k => absurd (by rw [k]; rfl) n8,
