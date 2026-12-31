@@ -3387,7 +3387,6 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             omega
           have ht0 : t0 = t' := by
             have hs := hsym
-            rw [hca_eq] at hs
             unfold certcheck_mach.path_check.instr_sym at hs
             simp only [Std.bind_ok] at hs
             obtain ⟨defs, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
@@ -3431,9 +3430,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm)⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .CallApply d0 m0 fn0 xs0 (some t0), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
-            fun _ hncA => absurd rfl (hncA d0 m0 fn0 xs0 t0),
-            fun _ _ _ _ heq _ => by cases heq,
-            fun _ _ _ _ heq => by cases heq⟩,
+            (fun _ hncA => absurd rfl (hncA d0 m0 fn0 xs0 t0)),
+            (fun _ _ _ _ heq _ => by cases heq),
+            (fun _ _ _ _ heq => by cases heq)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun _ _ ty sf tr ct no2 bar hbT r hr u hu => by
             exfalso
@@ -3765,6 +3764,7 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
         unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
         rw [show BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.CallApply dst m f us (some e)) =
           some (.CallApply dst m f us none, e) from rfl] at lowered
+        dsimp only at lowered
         cases het : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base e with
         | none =>
           rw [het] at lowered
