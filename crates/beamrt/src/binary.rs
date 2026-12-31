@@ -995,7 +995,7 @@ pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
 /// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte.
 pub fn to_bytes(t: Eterm) -> Vec<u8> {
     if let Some(s) = as_bytes(t) {
-        if s.len() > scope::WIDE_BYTES && !scope::has_room(s.len()) {
+        if s.len() > scope::WIDE_BYTES && !(scope::has_room(s.len()) && scope::pass_bytes(s.len())) {
             return vec![0; s.len()];
         }
         return s.to_vec();
