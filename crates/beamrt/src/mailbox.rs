@@ -782,8 +782,8 @@ pub struct MsgQueue {
     markers: Vec<MarkerSlot>,
     next_marker: u64,
     data: MessageQueueData,
-    /// While the queue is `off_heap`, the end of each lane as it was when it became that: the heads,
-    /// or nodes without a message that stay until it is `on_heap` again.
+    /// While the queue is `off_heap`, the last node of each lane that was there when it became that, or
+    /// the head.
     bounds: [u32; 2],
     /// Messages came from other scopes.
     foreign: bool,
@@ -898,29 +898,12 @@ impl MsgQueue {
         self.data
     }
 
-    /// What is in the queue stays where it is: those messages are the heap's as before, up to a node
-    /// of its own that is put at the end of each lane, and those that come after it are the queue's.
+    /// What is in the queue stays where it is: those messages are the heap's as before, and those that
+    /// come after them are the queue's.
     pub(crate) fn set_data(&mut self, data: MessageQueueData) -> MessageQueueData {
         let old = std::mem::replace(&mut self.data, data);
-        match data {
-            _ if data == old => {}
-            MessageQueueData::OffHeap => {
-                self.bounds = [(true, PRIO_HEAD, self.prio_tail), (false, ORD_HEAD, self.ord_tail)].map(|(prio, head, tail)| {
-                    if tail == head {
-                        return head;
-                    }
-                    let bound = self.alloc(OwnedTerm::immediate(Eterm::THE_NON_VALUE));
-                    self.link_after_tail(prio, bound);
-                    bound
-                });
-            }
-            MessageQueueData::OnHeap => {
-                for bound in std::mem::replace(&mut self.bounds, [PRIO_HEAD, ORD_HEAD]) {
-                    if bound != PRIO_HEAD && bound != ORD_HEAD {
-                        self.unlink(bound);
-                    }
-                }
-            }
+        if old != data && data == MessageQueueData::OffHeap {
+            self.bounds = [self.prio_tail, self.ord_tail];
         }
         old
     }
@@ -1157,6 +1140,13 @@ impl MsgQueue {
         }
         if self.old_ord == idx {
             self.old_ord = prev;
+        }
+        if self.data == MessageQueueData::OffHeap {
+            for bound in &mut self.bounds {
+                if *bound == idx {
+                    *bound = prev;
+                }
+            }
         }
         let freed = ScanNode {
             term: Eterm::THE_NON_VALUE,
@@ -1661,6 +1651,12 @@ mod tests {
             heap.len()
         };
         assert_eq!(adopt(&mut queue), 5);
+        // Nor where the last of the heap's was, once that is taken: all but the seventh are here.
+        for _ in 0..5 {
+            assert!(queue.peek().is_some() && queue.remove().is_some());
+        }
+        assert!(!queue.has_heap_messages());
+        queue.push(message(9), false);
         assert_eq!(adopt(&mut queue), 5);
         queue.set_data(MessageQueueData::OnHeap);
         assert_eq!(adopt(&mut queue), 7);
