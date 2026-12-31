@@ -681,6 +681,29 @@ theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
   · exact absurd (hbad ▸ post.1) (by decide)
   · rw [← Result.ok_injective h]; exact post.2
 
+/-- **At a row boundary, `src_row_at f pc z.2.1.step` names `(b, z.2.2.2.1.val)`.**
+Mirror of `SrcSteps.rowAt_term_none` using `src_row_at_pos`. -/
+theorem rowAt_pos_eq {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x0 x' xe : WSt} (h1 : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 x')
+    (rest : Relation.ReflTransGen (ContStep (walkBody f px pc)) x' xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    (c0 : Cnt f pc x0.2.2.2.2.1.val x0.2.1.step.val) (p0 : Paired px x0.2.1)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt f px pc x' b sb bu fr z) (hk : z.2.2.2.1.val < sb.instrs.val.length)
+    (runs : fr ≠ ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val)
+    {o : Option (Std.Usize × Std.Usize × Bool)}
+    (hrow : certcheck_mach.path_check.src_row_at f pc z.2.1.step = ok o) :
+    ∃ b' k' l, o = some (b', k', l) ∧ b'.val = b ∧ k'.val = z.2.2.2.1.val := by
+  obtain ⟨c, _⟩ := walk_count h1 nb c0 p0 rest h2.going
+  obtain ⟨arm, harm, hfr⟩ := h2.harm
+  obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+  simp only at r1
+  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+  obtain ⟨i, hi, hb⟩ := Option.map_eq_some_iff.mp h2.blk
+  obtain ⟨b', k', l, ho, hbv, hkv⟩ := src_row_at_pos c hi (by rw [hb]; exact h2.hsb) harm hfr (by omega) hk runs hrow
+  exact ⟨b', k', l, ho, hbv.trans hb, hkv⟩
+
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
