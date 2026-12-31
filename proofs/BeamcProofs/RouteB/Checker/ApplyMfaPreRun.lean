@@ -177,8 +177,22 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         obtain ⟨sp2, hsp2, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         obtain ⟨sb, hsb, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         split at hcall
+        swap
         · cases Result.ok_injective hcall
-        obtain ⟨⟨args, ar1⟩, haw, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+        obtain ⟨i6, hi6, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+        obtain ⟨⟨raw, ar1⟩, haw, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+        obtain ⟨cf, hcf, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
+        have hi6e : i6 = UScalar.cast .U32 k := by simpa [lift] using hi6.symm
+        subst hi6e
+        cases raw with
+        | Err e' =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, Result.ok_inj] at hcf
+          cases hcf
+          simp [core.result.Result.Insts.CoreOpsFromResidual.from_residual] at hcall
+        | Ok args =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, Result.ok_inj] at hcf
+          cases hcf
+          dsimp only at hcall
         have hia3 : ia.val = 3 := by
           have : (2#usize : Usize).val = 2 := rfl
           have hia' := congrArg (·.val) (Result.ok_injective hia)
