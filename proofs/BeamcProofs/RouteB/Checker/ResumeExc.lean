@@ -231,10 +231,20 @@ theorem not_inProp_of_ret (hP : ProducerOf P) {n : Nat}
 `AtFail` (its branch does not jump to a propagation block). -/
 theorem not_atFail_of_localCheck {s : MachEv.State World} {pc : Nat}
     (hlc : LocalCheck P s.func pc) (hpc : s.m.pc = pc + 1) : ¬ AtFail P s := by
-  rintro ⟨-, q, l, -, K, hq, -, -⟩
-  have heq : q.val = pc := by omega
-  rw [← heq] at hlc
-  exact OwnCheck.not_localCheck_of_checkAt K hlc
+  rintro ⟨-, q, l, -, K | ⟨-, -, -, -, hcmp0, -, -⟩, hq, -, -⟩
+  · have heq : q.val = pc := by omega
+    rw [← heq] at hlc
+    exact OwnCheck.not_localCheck_of_checkAt K hlc
+  · have heq : q.val = pc := by omega
+    obtain ⟨q', -, hq', hoc, -, -⟩ := hlc
+    obtain ⟨op1, -, -, h1, -, hc1, -, -⟩ := OwnCheck.ownCheckAt_inv hoc
+    rw [BeamcProofs.Ssa.deref_val] at h1
+    rw [hq', ← heq, hcmp0] at h1
+    cases h1
+    unfold BeamcCore.CertCheck.mach_verify.segprod.is_cmp_value at hc1
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc1
+    have := hc1
+    simp [BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE] at this
 
 /-- After a `Ret` step, `Raising` holds at `n + 1` only if `AtFail` holds there. -/
 theorem not_raising_of_ret (hP : ProducerOf P) {n : Nat}

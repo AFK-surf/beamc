@@ -156,7 +156,12 @@ theorem makeFun_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
 theorem noFail_makeFun {P : WProg World} {g q0 : Nat} {s : MachEv.State World} (hf : s.func = g) (hp : s.m.pc = q0 + 1)
     {n0 : U32} (o3 : (P.W g).mf.ops.val[q0]? = some (.CallRt .MakeFun n0)) : ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K, hpc, -, -⟩
+  rintro ⟨-, q, l, im, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, -, -⟩
+  swap
+  · have hq : q.val = q0 := by omega
+    rw [hq, o3] at hopR
+    cases hopR
+    rcases hrc with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
   obtain ⟨im', k, -, -, exc⟩ := K.cmp
   have o3 : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .MakeFun n0) := by
     rw [show q.val = q0 by omega]

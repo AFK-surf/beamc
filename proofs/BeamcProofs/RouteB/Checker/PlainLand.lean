@@ -213,7 +213,24 @@ theorem dull_step {s s' : MachEv.State World} {tr : Trace}
 theorem nofail_dull (hP : ProducerOf P) {s s' : MachEv.State World} {tr : Trace}
     (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') {op : beamc_core.mach.MachOp}
     (hop : opOf P s = some op) (d : Dull op) : ¬ AtFail P s' := by
-  rintro ⟨run, q, l, imm, K, hpc, ho, -⟩
+  rintro ⟨run, q, l, imm, K | ⟨opR, hrc, hopR, -, -, -, -⟩, hpc, ho, -⟩
+  swap
+  · obtain ⟨hf, hp⟩ := dull_step htbl h hop d
+    have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
+    rcases hp run with hp | ⟨l', hl⟩
+    swap
+    · cases ho.symm.trans hl
+    have code : P.prog.funcs[s'.func]? = some (P.W s'.func).mf.ops.val := by
+      cases hfs : P.prog.funcs[s'.func]? with
+      | none => simp [MachEv.Prog.opAt, hfs] at ho
+      | some ops => rw [hP.ops _ _ hfs]
+    have hat : (P.W s'.func).mf.ops.val[q.val]? = some op := by
+      have h1 : P.prog.opAt s.func s.m.pc = some op := hop
+      rw [← hf, show s.m.pc = q.val by omega] at h1
+      simpa [MachEv.Prog.opAt, code] using h1
+    rw [hopR] at hat
+    cases hat
+    rcases hrc with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [Dull] at d
   obtain ⟨hf, hp⟩ := dull_step htbl h hop d
   have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
   rcases hp run with hp | ⟨l', hl⟩
