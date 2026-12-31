@@ -2690,7 +2690,7 @@ theorem srcRows_absPrefix {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
     (hovS : arS.overflow = false)
     (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE) :
     BeamcProofs.SsaSym.Ext.absArena arS0 <+: BeamcProofs.SsaSym.Ext.absArena arS := by
-  obtain ⟨-, -, hbody⟩ := hrows
+  obtain ⟨hpc, hpx, hbody⟩ := hrows
   rcases hbody with ⟨-, -, -, rfl, rfl⟩ | ⟨arB, psB, wB, out, bi, hch, -, hrest⟩
   · exact List.prefix_refl _
   have hblk_pre : ∀ {x y : BState} {bu : Std.Usize} {fr : Bool} {len : Std.Usize},
