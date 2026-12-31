@@ -2494,6 +2494,7 @@ theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verif
         rw [bind_eq_ok] at step; obtain ⟨s1, hcbd, step⟩ := step
         dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, hdm1, step⟩ := step
+        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨s3, hcbj, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨biNext, hbiNext, step⟩ := step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
@@ -2550,6 +2551,7 @@ theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verif
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, -, step⟩ := step
+        dsimp only at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
