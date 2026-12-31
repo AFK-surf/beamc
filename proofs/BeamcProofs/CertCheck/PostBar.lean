@@ -1037,16 +1037,23 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
           else ok (index_mut_back ssa_sym.sym.NONE, p1.readable)
         let d1 ← d1 + 1#usize
         ok (ControlFlow.cont ({ p1 with env := v, readable := v1 }, d1))) = ok (ControlFlow.done r) at step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨u, -, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back⟩, -, step⟩ := step
+      change (do
+        let (v, v1) ←
+          if u < alloc.vec.Vec.len p1.readable then do
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) p1.readable u
+            ok (back ssa_sym.sym.NONE, index_mut_back1 false)
+          else ok (back ssa_sym.sym.NONE, p1.readable)
+        let d1 ← d1 + 1#usize
+        ok (ControlFlow.cont ({ p1 with env := v, readable := v1 }, d1))) = ok (ControlFlow.done r) at step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨v', v1'⟩, -, step⟩ := step
+      change (do
+        let d1 ← d1 + 1#usize
+        ok (ControlFlow.cont ({ p1 with env := v', readable := v1' }, d1))) = ok (ControlFlow.done r) at step
       rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-      by_cases hr : _ < alloc.vec.Vec.len p1.readable
-      · rw [if_pos hr] at step
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        nomatch Result.ok_injective step
-      · rw [if_neg hr] at step
-        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-        nomatch Result.ok_injective step
+      nomatch Result.ok_injective step
     · rw [if_neg hlt] at step
       have hr := ControlFlow.done.inj (Result.ok_injective step)
       subst hr
