@@ -67716,9 +67716,10 @@ def certcheck_mach.path_check.call_bif_apply_row_loop.body
   (v11 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v13 : alloc.vec.Vec certcheck_mach.Past)
-  (v14 : alloc.vec.Vec (Std.U32 × Std.U32)) (bargs : Slice BeamcCore.Opt.ssa.ValId)
-  (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (ok1 : Bool)
-  (i10 : Std.Usize) :
+  (v14 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64)))
+  (bargs : Slice BeamcCore.Opt.ssa.ValId) (epoch : Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+  (work : Std.U64) (ok1 : Bool) (i10 : Std.Usize) :
   Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool × Std.Usize)
     (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool))
   := do
@@ -67763,7 +67764,8 @@ def certcheck_mach.path_check.call_bif_apply_row_loop.body
             alive := v11,
             moved := v12,
             past := v13,
-            seed := v14
+            seed := v14,
+            lit_tuples := v15
           } vi epoch i13 work
       let i14 ← i10 + 1#usize
       ok (cont (ar1, work1, ok2, i14))
@@ -67789,14 +67791,16 @@ def certcheck_mach.path_check.call_bif_apply_row_loop
   (v11 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32)))
   (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32))
   (v13 : alloc.vec.Vec certcheck_mach.Past)
-  (v14 : alloc.vec.Vec (Std.U32 × Std.U32)) (bargs : Slice BeamcCore.Opt.ssa.ValId)
-  (work : Std.U64) (epoch : Std.U32) (ok1 : Bool) (i10 : Std.Usize) :
+  (v14 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64)))
+  (bargs : Slice BeamcCore.Opt.ssa.ValId) (work : Std.U64) (epoch : Std.U32) (ok1 : Bool)
+  (i10 : Std.Usize) :
   Result (BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64 × Bool)
   := do
   loop
     (fun (ar1, work1, ok2, i11) =>
       certcheck_mach.path_check.call_bif_apply_row_loop.body f v v1 l v2 v3 v4
-      i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14 bargs
+      i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14 v15 bargs
       epoch ar1 work1 ok2 i11)
     (ar, work, ok1, i10)
 
@@ -67884,8 +67888,8 @@ def certcheck_mach.path_check.call_bif_apply_row
                           ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0
                           ps.room ps.bar_res ps.decided ps.term_res
                           ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive
-                          ps.moved ps.past ps.seed bargs work b.epoch true
-                          0#usize
+                          ps.moved ps.past ps.seed ps.lit_tuples bargs work
+                          b.epoch true 0#usize
                       if ok1
                       then
                         let b1 ←

@@ -1442,7 +1442,7 @@ private theorem call_bif_apply_row_loop_runs
     (h : certcheck_mach.path_check.call_bif_apply_row_loop
       ar f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
       ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-      ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs work b.epoch ok0 i0 = ok (ar', work', true)) :
+      ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs work b.epoch ok0 i0 = ok (ar', work', true)) :
     ok0 = true ∧ Fr ar ar' ∧
       ∀ j, i0.val ≤ j → j < bargs.val.length →
         BeamcProofs.RouteB.Checker.Rule6Args.ArgRun f ps bargs.val (b.args.val.drop 2) b.epoch ar ar' j := by
@@ -1452,18 +1452,18 @@ private theorem call_bif_apply_row_loop_runs
       certcheck_mach.path_check.call_bif_apply_row_loop.body
         f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
         ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-        ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b.epoch a0 w0 ok1 i =
+        ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b.epoch a0 w0 ok1 i =
         ok (ControlFlow.done (ar', work', true)) ∨
       (∃ a1 w1 ok2 i1,
         certcheck_mach.path_check.call_bif_apply_row_loop.body
           f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b.epoch a0 w0 ok1 i =
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b.epoch a0 w0 ok1 i =
           ok (ControlFlow.cont (a1, w1, ok2, i1)) ∧
         loop (fun (a, w, o, k) => certcheck_mach.path_check.call_bif_apply_row_loop.body
           f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
           ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b.epoch a w o k) (a1, w1, ok2, i1) =
+          ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b.epoch a w o k) (a1, w1, ok2, i1) =
           ok (ar', work', true)) →
       ok1 = true ∧ Fr a0 ar' ∧
         ∀ j, i.val ≤ j → j < bargs.val.length →
@@ -1537,18 +1537,18 @@ private theorem call_bif_apply_row_loop_runs
                 certcheck_mach.path_check.call_bif_apply_row_loop.body
                   f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
                   ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-                  ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b'.epoch a1' w1' ok2' i9 =
+                  ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b'.epoch a1' w1' ok2' i9 =
                   ok (ControlFlow.done (ar', work', true)) ∨
                 ∃ a2 w2 ok3 i2,
                   certcheck_mach.path_check.call_bif_apply_row_loop.body
                     f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
                     ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-                    ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b'.epoch a1' w1' ok2' i9 =
+                    ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b'.epoch a1' w1' ok2' i9 =
                     ok (ControlFlow.cont (a2, w2, ok3, i2)) ∧
                   loop (fun (a, w, o, k) => certcheck_mach.path_check.call_bif_apply_row_loop.body
                     f ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
                     ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided
-                    ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed bargs b'.epoch a w o k) (a2, w2, ok3, i2) =
+                    ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples bargs b'.epoch a w o k) (a2, w2, ok3, i2) =
                     ok (ar', work', true) := by
               cases r1 with
               | done rv =>
