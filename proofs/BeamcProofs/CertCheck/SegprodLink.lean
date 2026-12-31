@@ -923,17 +923,74 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
   {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {k : U32}
 
+/-- **`apply_handler_call`** never returns a `Step` or `Done` (only `Err` or `Goto (pos + 4)`). -/
+private theorem apply_handler_call_shape {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
+    (∃ e, r = .Err e) ∨ (∃ dst, r = .Ok (.Goto dst)) := by
+  unfold mach_verify.segprod.apply_handler_call at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    have he := (Prod.mk.inj (Result.ok_injective h)).1
+    exact .inl ⟨_, he.symm⟩
+  | some k =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · exact .inl ⟨_, (Prod.mk.inj (Result.ok_injective h)).1.symm⟩
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨r0, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases cf with
+        | Break res =>
+          obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+          have he := (Prod.mk.inj (Result.ok_injective h)).1
+          cases r0 <;> simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          subst hcf
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            core.convert.FromSame] at hr1
+          subst hr1
+          exact .inl ⟨_, he.symm⟩
+        | Continue val =>
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨r1, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases cf1 with
+          | Break res =>
+            obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+            have he := (Prod.mk.inj (Result.ok_injective h)).1
+            cases r1 <;> simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+            subst hcf1
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+              core.convert.FromSame] at hr2
+            subst hr2
+            exact .inl ⟨_, he.symm⟩
+          | Continue val1 =>
+            obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨i8, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            exact .inr ⟨i8, (Prod.mk.inj (Result.ok_injective h)).1.symm⟩
+      · exact .inl ⟨_, (Prod.mk.inj (Result.ok_injective h)).1.symm⟩
+
 /-- **`apply_handler_call`** never hands a `Step` back (it returns `Err` or `Goto (pos + 4)`). -/
 theorem apply_handler_call_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev'))
     (k : StepKind) (ws : alloc.vec.Vec opt_verify.seg.Write) : r ≠ .Ok (.Step k ws) := by
-  unfold mach_verify.segprod.apply_handler_call at h
-  repeat' first
-    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
-    | (split at h)
-    | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; intro hk; cases e.1.symm.trans hk)
+  rcases apply_handler_call_shape h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rintro ⟨⟩
 
 /-- **`apply_handler_call`** never hands `Done` back (it returns `Err` or `Goto (pos + 4)`). -/
 theorem apply_handler_call_ndone {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -941,11 +998,7 @@ theorem apply_handler_call_ndone {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.apply_handler_call p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
     r ≠ .Ok .Done := by
-  unfold mach_verify.segprod.apply_handler_call at h
-  repeat' first
-    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; try dsimp only at h)
-    | (split at h)
-    | (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; intro hk; cases e.1.symm.trans hk)
+  rcases apply_handler_call_shape h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rintro ⟨⟩
 
 /-- **A `CallRt ApplyMfa` that hands a step back** is a dynamic call's: its step is the `B_CALL_APPLY` barrier, and the
 call pushed nothing itself. -/
