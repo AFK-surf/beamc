@@ -287,7 +287,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
   rintro ⟨i0, sb, h⟩
   have h' := h
   obtain ⟨hlt, ⟨cc, l, hop, hst⟩, no⟩ := h'
-  rcases hB with hB | ⟨i, sb', hi, hat, hbk, first⟩ | ⟨i, hr, hj⟩ | hB | ⟨i, rfl, ⟨-, hB, -⟩ | ⟨op, ho, he⟩⟩
+  rcases hB with hB | ⟨i, sb', hi, hat, hbk, first⟩ | ⟨i, hr, hj⟩ | hB | ⟨i, rfl, ⟨-, hB, -⟩ | ⟨op, ho, he⟩ | ⟨l', hop', ⟨q, hpq, hres⟩, -⟩⟩
   · exact hB.2 ⟨i0, sb, h⟩
   · have hat' := hat
     obtain ⟨cc', l', hop', hst'⟩ := hat'
@@ -324,5 +324,21 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       exact hs.2.2.2.2.1 he
     · cases Option.some.inj (ho.symm.trans hop)
       exact he
+  · rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hlt) with h1 | rfl
+    · obtain ⟨op', ho', hs⟩ := ops i (by omega) (inStub_sub h h1 (by omega))
+      exact hs.1 .Eq l' (Option.some.inj (ho'.symm.trans hop'))
+    · cases Option.some.inj (hop.symm.trans hop')
+      obtain ⟨-, h1, -, h2, -, hs0⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i0).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i0).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop
+      have hmf := hP.ops _ _ hops
+      subst hmf
+      have h2' : P.prog.opAt (τ.st i0).func (τ.st i0).m.pc = some (.Jcc .Eq h1) := by
+        simp only [MachEv.Prog.opAt, hops, hpq, Option.bind_eq_bind, Option.bind_some]
+        exact h2
+      cases Option.some.inj (hop.symm.trans h2')
+      cases Result.ok_injective (hst.symm.trans hs0)
 
 end BeamcProofs.RouteB.Checker.StubBounds

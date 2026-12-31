@@ -206,7 +206,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       obtain rfl : k = j + 3 := by omega
       obtain ⟨n, h⟩ := tail_exit hP hin rs ht
       exact nx n (Option.some.inj (hop.symm.trans h))
-    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h | ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩⟩
+    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h | ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
     · -- a cut point is at a label
       obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by omega)
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st k).func]? = some ops := by
@@ -234,6 +234,16 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         cases Option.some.inj (ho1.symm.trans ho')
         rcases h5 with ⟨-, _, _, rfl⟩ | ⟨-, _, rfl⟩ | ⟨-, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact he
       · rcases res_call hr ho' with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact he
+    · obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+        cases hf' : P.prog.funcs[(τ.st i).func]? with
+        | some ops => exact ⟨ops, rfl⟩
+        | none => simp [opOf, MachEv.Prog.opAt, hf'] at hop'
+      obtain ⟨q, hlab, e⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken hops hop' hcond (τ.step i hin)
+      have hop_lab : opOf P (τ.st (i + 1)) = some (.Label l') := by
+        rw [e]
+        simp only [opOf, MachEv.Prog.opAt, movePc, hops, Option.bind_eq_bind, Option.bind_some]
+        exact hlab.1
+      exact nl l' (Option.some.inj (hop.symm.trans hop_lab))
 
 /-! ## The word a tail resolver's call jumps by -/
 
