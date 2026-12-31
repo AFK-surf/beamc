@@ -2409,8 +2409,8 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
       · exact htailStr s (by rwa [hk1Val])
     · rw [hk1Val] at htailNeed
       rw [hdrop]
-      cases hsk : seg.kind <;> rw [hsk] at harityVal ⊢ <;>
-        simp only [List.filter_cons, ↓reduceIte, Bool.false_eq_true, List.length_cons] at htailNeed ⊢ <;>
+      cases hsk : seg.kind <;>
+        simp [List.filter_cons, hsk] at harityVal htailNeed ⊢ <;>
         omega
 
 private theorem bs_create_bin_row_ok_true {segments : Slice ssa.BsSegment} {argsLen : Std.Usize}
