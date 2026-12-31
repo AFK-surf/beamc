@@ -3005,11 +3005,11 @@ theorem hregs_of_srcStart {X : CutCtx World} {pi ci : Std.Usize}
     {ov : Std.U32} (ha : smf_allow.val[ov.val]? = some true)
     (hnr : ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov) :
     σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val := by
-  obtain ⟨hpc, -, -, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend,
-    mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, bar_cont, sa,
-    hsr, _, _, _, _, _, hsmf, _, hloop, _, _, _, _, _, _, hpsS0⟩ := hs0
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
+    ar6, st4, heap, st5, heap0, st0, st6, room, al, bar_cont, sa, hsr, hal, hpr, htrs, hsm, hbc, hsmf, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
+    harS0, hpsS0⟩ := hs0
   have hsa : sa = smf_allow := hsmf_at hpc rd sa hsmf
-  rw [hsa] at hsmf hloop
+  subst hsa
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, v14, _, _, _, _, _, _, _, _, _, _, _,
     henv_res, hv14_res, hmr_res, _⟩ := hsr
   have hkeep := path_loop1_keep hloop
