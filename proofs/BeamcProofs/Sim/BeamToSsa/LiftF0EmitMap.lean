@@ -546,13 +546,11 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
   unfold FnLift.lift_bs_segment at run
   have step_ok : ∀ {α β : Type} {f : Result α} {g : α → Result β} {b : β},
       f >>= g = ok b → ∃ a, f = ok a ∧ g a = ok b := fun h => (bind_eq_ok _ _ _).mp h
-  have close_ok : ∀ {α : Type} {a : α} {b : FnLift} {c : alloc.vec.Vec ssa.ValId},
+  have close_ok : ∀ {a : core.result.Result ssa.BsSegment CompileError} {b : FnLift} {c : alloc.vec.Vec ssa.ValId},
       ok (a, b, c) = ok (res, after, outArgs) → Steps direct made avoid rows s b →
       Steps direct made avoid rows s after := by
-    intro α a b c heq h
-    obtain ⟨_, h2⟩ := Prod.mk.inj (Result.ok_injective heq)
-    obtain ⟨rfl, _⟩ := Prod.mk.inj h2
-    exact h
+    intro a b c heq h
+    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective heq)).2).1 ▸ h
   repeat first
     | (exact close_ok run hcur)
     | (obtain ⟨⟨r, s1⟩, readRun, run⟩ := step_ok run
