@@ -2161,7 +2161,7 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
-    all_goals simp [BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY]
+    all_goals simp [BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY, BeamcCore.CertCheck.ssa.PRIM_TYPE_TEST]
 
 /-- `serialize_prim`'s admitted codes (8, 11, 12, 13, 18, 22) name their exact `PrimOp`s. -/
 theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.U8} {code : Std.U32}
@@ -2707,7 +2707,7 @@ set_option maxHeartbeats 1000000 in
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
     (h1 : ∀ d m fn xs o, ins ≠ .CallBif d m fn xs o) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
     (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a fl, ins ≠ .Prim d o a fl)
-    (h5 : ∀ d m fn xs, ins ≠ .CallApply d m fn xs none)
+    (h5 : ∀ d m fn xs o, ins ≠ .CallApply d m fn xs o)
     (h6 : ∀ d fn xs, ins ≠ .CallFun d fn xs none) :
     BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
       BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args := by
@@ -2715,13 +2715,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
   case CallBif d m fn xs o => exact absurd rfl (h1 d m fn xs o)
   case Send d a b c => exact absurd rfl (h2 d a b c)
   case MakeFun d i fr => exact absurd rfl (h3 d i fr)
-  case CallApply d m fn xs o =>
-    cases o with
-    | none => exact absurd rfl (h5 d m fn xs)
-    | some e =>
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
-      simp only [Std.bind_ok]
-      rfl
+  case CallApply d m fn xs o => exact absurd rfl (h5 d m fn xs o)
   case CallFun d fn xs o =>
     cases o with
     | none => exact absurd rfl (h6 d fn xs)
@@ -2842,8 +2836,10 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
       simp only [Std.bind_ok] at h
       exact effect_ok h
-    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)
-        (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+    | some e =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+      simp only [Std.bind_ok] at h
+      exact effect_exit_ok h
   case CallFun dst fn xs o =>
     cases o with
     | none =>
