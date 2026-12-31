@@ -2424,7 +2424,11 @@ fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool
         MachOp::Jcc { cond: Cond::Eq, label } => label,
         _ => NONE,
     };
-    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && !prop_block(p, mf, h1)
+    let not_stub = match stub_at(p, mf, h1) {
+        None => true,
+        Some(_) => false,
+    };
+    cmp0_ok && call_ok && cmp1_ok && h1 != NONE && h1 == h2 && !prop_block(p, mf, h1) && not_stub
 }
 
 /// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
