@@ -1456,4 +1456,171 @@ theorem src_row_next_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         hdefs q (by simpa [BeamcProofs.Ssa.deref_val] using hq)
       exact ⟨by rw [he2, henv1], by rw [hr2, hread1]⟩
 
+/-- `join_cond_loop1` preserves `readable` everywhere and `env[v]` for every `v` not in `saved`. -/
+theorem join_cond_loop1_keeps_outside {saved : alloc.vec.Vec (Std.Usize × Std.U32)}
+    {psL psJ : certcheck_mach.path_check.P} {j : Std.Usize}
+    (h : certcheck_mach.path_check.join_cond_loop1 psL saved j = ok psJ) :
+    psJ.readable = psL.readable ∧
+      ∀ v : Nat, (∀ x ∈ saved.val, x.1.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf psJ)[v]? = (BeamcProofs.SsaSym.Ext.envOf psL)[v]? := by
+  unfold certcheck_mach.path_check.join_cond_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_mach.path_check.P × Std.Usize) =>
+      st.1.readable = psL.readable ∧
+      ∀ v : Nat, (∀ x ∈ saved.val, x.1.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf st.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf psL)[v]?)
+    (fun r : certcheck_mach.path_check.P =>
+      r.readable = psL.readable ∧
+      ∀ v : Nat, (∀ x ∈ saved.val, x.1.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf r)[v]? = (BeamcProofs.SsaSym.Ext.envOf psL)[v]?)
+    ?_ ?_ (psL, j) psJ ⟨rfl, fun _ _ => rfl⟩ h
+  · rintro ⟨p, j1⟩ x' ⟨hrd, henv⟩ step
+    unfold certcheck_mach.path_check.join_cond_loop1.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as ⟨u, z⟩ with hu
+      peel_bind step as ⟨z1, back⟩ with hm
+      peel_bind step as j2 with hj2
+      have st := ControlFlow.cont.inj (Result.ok_injective step)
+      subst st
+      obtain ⟨ltu, eu⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hu
+      have es := BeamcProofs.SsaSym.Ext.env_set_none hm
+      refine ⟨hrd, fun v hv => ?_⟩
+      simp only [es]
+      have hne : u.val ≠ v := by
+        have hx : (saved.val[j1.val]'ltu) ∈ saved.val := List.getElem_mem ltu
+        have h1 := hv _ hx
+        rwa [eu] at h1
+      rw [List.getElem?_set_ne hne]
+      exact henv v hv
+    · nomatch Result.ok_injective step
+  · rintro ⟨p, j1⟩ r inv step
+    unfold certcheck_mach.path_check.join_cond_loop1.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as ⟨u, z⟩
+      peel_bind step as ⟨z1, back⟩
+      peel_bind step as j2
+      nomatch Result.ok_injective step
+    · have st := ControlFlow.done.inj (Result.ok_injective step)
+      subst st; exact inv
+
+/-- `join_cond_loop0` only modifies `env`/`readable` at values defined by `sb.instrs`, and every
+entry pushed into `saved` is defined by some instruction in `sb.instrs`. -/
+theorem join_cond_loop0_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction} {t : Std.Usize}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[t.val]? = some sb)
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 : certcheck_mach.path_check.P}
+    {saved : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (h : certcheck_mach.path_check.join_cond_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types ps t (alloc.vec.Vec.new (Std.Usize × Std.U32))
+      true 0#usize = ok (ar1, ps1, saved, true))
+    (hov1 : ar1.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar1).length < BeamcProofs.SsaSym.NONE) :
+    (∀ x ∈ saved.val, ∃ si ∈ sb.instrs.val,
+        ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val = x.1.val) ∧
+    (∀ v : Nat, (∀ si ∈ sb.instrs.val,
+        ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps1.readable.val[v]? = ps.readable.val[v]?) := by
+  let body := fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      alloc.vec.Vec (Std.Usize × Std.U32) × Bool × Std.Usize) =>
+    certcheck_mach.path_check.join_cond_loop0.body f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types t x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2
+  have hok_back : ∀ {s s' : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      alloc.vec.Vec (Std.Usize × Std.U32) × Bool × Std.Usize},
+      Relation.ReflTransGen (ContStep body) s s' → s'.2.2.2.1 = true → s.2.2.2.1 = true := by
+    intro s s' ch
+    induction ch with
+    | refl => exact id
+    | @tail x y _ hs ih =>
+      intro hy
+      rcases BeamcProofs.SsaSym.Ext.join_loop0_body hs with ⟨_, _, _, _, _, hx', hokx, -⟩ | ⟨hx', -⟩
+      · simp only [ControlFlow.cont.injEq] at hx'
+        exact ih hokx
+      · nomatch hx'
+  have hlen_chain : ∀ {s s' : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      alloc.vec.Vec (Std.Usize × Std.U32) × Bool × Std.Usize},
+      Relation.ReflTransGen (ContStep body) s s' →
+      s'.1.overflow = false →
+      (BeamcProofs.SsaSym.Ext.absArena s'.1).length < BeamcProofs.SsaSym.NONE →
+      (BeamcProofs.SsaSym.Ext.absArena s.1).length < BeamcProofs.SsaSym.NONE := by
+    intro s s' ch
+    induction ch with
+    | refl => intro _ hb; exact hb
+    | @tail x y _ hs ih =>
+      intro hov hb
+      rcases BeamcProofs.SsaSym.Ext.join_loop0_body hs with ⟨a2, p2, sv2, ok2, k2, hx', -, -, _, si, _, _, hj⟩ | ⟨hx', -⟩
+      · simp only [ControlFlow.cont.injEq] at hx'
+        have ha2 : y.1 = a2 := congrArg (·.1) hx'
+        subst ha2
+        have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_join_row _ hj
+        have hlt : (BeamcProofs.SsaSym.Ext.absArena x.1).length < BeamcProofs.SsaSym.NONE :=
+          Nat.lt_of_le_of_lt (hg.2 hov hb).length_le hb
+        have hovx : x.1.overflow = false := by
+          by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at hov; cases hov
+        exact ih hovx hlt
+      · nomatch hx'
+  unfold certcheck_mach.path_check.join_cond_loop0 at h
+  obtain ⟨xn, ch, last⟩ := loop_trace body _ _ h
+  have hdone : xn.1 = ar1 ∧ xn.2.1 = ps1 ∧ xn.2.2.1 = saved ∧ xn.2.2.2.1 = true := by
+    rcases BeamcProofs.SsaSym.Ext.join_loop0_body last with ⟨_, _, _, _, _, hx', -⟩ | ⟨hx', -⟩
+    · nomatch hx'
+    · simp only [ControlFlow.done.injEq, Prod.mk.injEq] at hx'
+      exact ⟨hx'.1.symm, hx'.2.1.symm, hx'.2.2.1.symm, hx'.2.2.2.symm⟩
+  obtain ⟨hx1, hx2, hx3, hx4⟩ := hdone
+  have hovn : xn.1.overflow = false := by rw [hx1]; exact hov1
+  have hbn : (BeamcProofs.SsaSym.Ext.absArena xn.1).length < BeamcProofs.SsaSym.NONE := by
+    rw [hx1]; exact hbound
+  have hgo : ∀ {s : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+      alloc.vec.Vec (Std.Usize × Std.U32) × Bool × Std.Usize},
+      Relation.ReflTransGen (ContStep body) s xn →
+      (∀ q ∈ s.2.2.1.val, ∃ si ∈ sb.instrs.val,
+        ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val = q.1.val) ∧
+      (∀ v : Nat, (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf s.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        s.2.1.readable.val[v]? = ps.readable.val[v]?) →
+      (∀ q ∈ xn.2.2.1.val, ∃ si ∈ sb.instrs.val,
+        ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val = q.1.val) ∧
+      (∀ v : Nat, (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf xn.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        xn.2.1.readable.val[v]? = ps.readable.val[v]?) := by
+    intro s c
+    refine Relation.ReflTransGen.head_induction_on c (fun hs hk => ⟨hs, hk⟩) ?_
+    intro x y hstep rest ih hsaved hkeep
+    rcases BeamcProofs.SsaSym.Ext.join_loop0_body hstep with
+      ⟨a2, p2, sv2, ok2, k2, hx', -, -, sb', si, hsb', hsi, hj⟩ | ⟨hx', -⟩
+    · simp only [ControlFlow.cont.injEq] at hx'
+      have hy_eq : y = (a2, p2, sv2, ok2, k2) := hx'
+      subst hy_eq
+      have hok2 : ok2 = true := hok_back rest hx4
+      subst hok2
+      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena a2).length < BeamcProofs.SsaSym.NONE :=
+        hlen_chain rest hovn hbn
+      have hsbeq : sb' = sb := by rw [hsb] at hsb'; exact Option.some.inj hsb'.symm
+      subst hsbeq
+      have hsi_mem : si ∈ sb.instrs.val := List.mem_of_getElem? hsi
+      obtain ⟨_, _, a1, s3, -, -, -, -, hsym, hov2, hk⟩ := BeamcProofs.SsaSym.Ext.join_row_true hj
+      refine ih (fun q hq => ?_) (fun v hv => ?_)
+      · rcases hk with ⟨-, rfl, rfl⟩ | ⟨hk_p, vi, i1, hdefs, -, -, -, -, -, -, -, u, old, hu, hsv⟩
+        · exact hsaved q hq
+        · rw [hsv, List.mem_append] at hq
+          rcases hq with hq | hq
+          · exact hsaved q hq
+          · simp only [List.mem_singleton] at hq; subst hq
+            have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
+            obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup (vi, i1) (by rw [hdefs]; simp)
+            exact ⟨si, hsi_mem, d, hd, by rw [hdv, hu]⟩
+      · rcases hk with ⟨-, rfl, -⟩ | ⟨hk_p, vi, i1, hdefs, -, henv, -, -, -, hread, -⟩
+        · exact hkeep v hv
+        · have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
+          obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup (vi, i1) (by rw [hdefs]; simp)
+          have hne : vi.val ≠ v := by rw [← hdv]; exact hv si hsi_mem d hd
+          obtain ⟨he0, hr0⟩ := hkeep v hv
+          exact ⟨by rw [henv, List.getElem?_set_ne hne, he0], by rw [hread, List.getElem?_set_ne hne, hr0]⟩
+    · nomatch hx'
+  have res := hgo ch (by simp [alloc.vec.Vec.new]) (fun _ _ => ⟨rfl, rfl⟩)
+  rwa [hx2, hx3] at res
+
 end BeamcProofs.CertCheck.CutWalk
