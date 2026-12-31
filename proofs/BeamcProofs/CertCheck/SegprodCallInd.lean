@@ -1439,7 +1439,7 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
     {first prev first' prev' : U32} {op : U32} {lead : Usize} {o : mach_verify.segprod.Op}
     (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (.Ok o, p', ar', first', prev')) :
     o = .Done := by
-  have break_ok : ∀ {α : Type} {r : core.result.Result α U16} {residual : core.result.Result Infallible U16}
+  have break_ok : ∀ {α : Type} {r : core.result.Result α U16} {residual : core.result.Result core.convert.Infallible U16}
       {p0 : mach_verify.segprod.Prod} {ar0 : XA} {f0 pv0 : U32},
       core.result.Result.Insts.CoreOpsTry.branch r = ok (.Break residual) →
       (do
@@ -1451,12 +1451,14 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
     have hok : r' = .Ok o := (Prod.mk.inj (Result.ok_injective he)).1
     subst hok
     cases residual with
-    | Ok x => exact x.elim
+    | Ok x => exact nomatch x
     | Err e =>
       unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr'
-      simp only [core.convert.FromSame] at hr'
+      simp only [core.convert.FromSame, bind_ok] at hr'
+      obtain ⟨_, -, hr'⟩ := (bind_eq_ok _ _ _).mp hr'
       cases Result.ok_injective hr'
   unfold mach_verify.segprod.apply_tail at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨oc, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases oc with
