@@ -174,6 +174,17 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
           subst e
           exact absurd hop key_ne.2.2.2.2.2.1
       · exact absurd (Result.ok_injective h) (by simp)
+  case CallApply =>
+    dsimp only at h
+    iterate 4 (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h)
+    split at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -310,7 +321,8 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
     (hop : key.1 = certcheck_mach.path_check.B_CALL_APPLY) :
-    ∃ dst m f us fail, ins = .CallApply dst m f us fail ∧ key.2.1.val = [] ∧ key.2.2.val = m :: f :: us.val := by
+    ∃ dst m f us fail, ins = .CallApply dst m f us fail ∧
+      (fail = none → key.2.1.val = []) ∧ key.2.2.val = m :: f :: us.val := by
   unfold certcheck_mach.path_check.B_CALL_APPLY at hop
   unfold certcheck_mach.path_check.barrier_key at h
   cases ins
@@ -318,12 +330,23 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
     obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Option.some.inj (Result.ok_injective h)
-    subst e
-    refine ⟨dst, m, f, us, fail, rfl, by simp [alloc.vec.Vec.new], ?_⟩
-    show a2.val = _
-    rw [key_loop_val ha2, BeamcProofs.Ssa.push_ok _ _ _ ha1, BeamcProofs.Ssa.push_ok _ _ _ ha]
-    simp [alloc.vec.Vec.new]
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hus : a2.val = m :: f :: us.val := by
+      rw [key_loop_val ha2, BeamcProofs.Ssa.push_ok _ _ _ ha1, BeamcProofs.Ssa.push_ok _ _ _ ha]
+      simp [alloc.vec.Vec.new]
+    split at h
+    · obtain ⟨imm, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      rename_i hne
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      refine ⟨dst, m, f, us, fail, rfl, fun hf => ?_, hus⟩
+      subst hf
+      simp [certcheck_mach.path_check.exit_block] at hi
+      subst hi
+      simp at hne
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact ⟨dst, m, f, us, fail, rfl, fun _ => by simp [alloc.vec.Vec.new], hus⟩
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
@@ -400,6 +423,17 @@ theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       have e := Option.some.inj (Result.ok_injective h)
       subst e
       exact absurd hop key_ne_callFun.2.2.2.2.2.1
+  case CallApply =>
+    dsimp only at h
+    iterate 4 (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h)
+    split at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_callFun.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_callFun.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -478,6 +512,17 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
           subst e
           exact absurd hop key_ne_makeFun.2.2.2.2.2.1
       · exact absurd (Result.ok_injective h) (by simp)
+  case CallApply =>
+    dsimp only at h
+    iterate 4 (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h)
+    split at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_makeFun.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_makeFun.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -1402,7 +1447,7 @@ theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk nc
   obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads hs ns
   have ty := SameArgs.callApply_types wf r.hb r.hk
-  refine ⟨dst, m, fn, us, vm, vf, vs, ⟨r.code, r.hb, r.hk, nc, r.pc, rm, rf, reads, ty.1⟩, rfl, himm,
+  refine ⟨dst, m, fn, us, vm, vf, vs, ⟨r.code, r.hb, r.hk, nc, r.pc, rm, rf, reads, ty.1⟩, rfl, himm rfl,
     fun u hu => ?_, by rw [hus]; exact ty.2, ?_⟩
   · rw [hus] at hu
     exact hu
