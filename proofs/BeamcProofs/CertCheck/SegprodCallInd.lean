@@ -1059,7 +1059,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   unfold mach_verify.segprod.resolver_handler_call_at at h ⊢
   dsimp only at h ⊢
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [hi]; simp only [bind_tc_ok] at h ⊢
+  rw [hi]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i, rfl, ?_⟩
   by_cases hlt : i ≥ alloc.vec.Vec.len mf.ops
   · rw [if_pos hlt] at h; cases Result.ok_injective h
   rw [if_neg hlt] at h ⊢
@@ -1307,12 +1307,18 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
           obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
           have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
-          rw [← e]
+          exact (congrArg mach_verify.segprod.Prod.resolver_pos e).symm
         | Break _ =>
           dsimp only at h
           obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
           have er := congrArg Prod.fst (Result.ok_injective h)
-          cases r1 <;> cases hcf <;> cases hr2 <;> cases er
+          cases r1 with
+          | Ok _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
+            rw [← hr2] at er
+            cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
 /-- `apply_handler_call` returning `Ok` sets `resolver_pos := pos`. -/
@@ -1349,12 +1355,18 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
           obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           have e := congrArg (fun t => t.2.1) (Result.ok_injective h)
-          rw [← e]
+          exact (congrArg mach_verify.segprod.Prod.resolver_pos e).symm
         | Break _ =>
           dsimp only at h
           obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
           have er := congrArg Prod.fst (Result.ok_injective h)
-          cases r1 <;> cases hcf <;> cases hr2 <;> cases er
+          cases r1 with
+          | Ok _ => simp [core.result.Result.Insts.CoreOpsTry.branch] at hcf
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
+            rw [← hr2] at er
+            cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
 
 /-- A `CallRt .ApplyMfa` returning `Ok` when `resolver_handler_call_at` holds sets `resolver_pos := pos`. -/
@@ -1367,7 +1379,6 @@ theorem one_op_applyMfa_handler_rp {p p' : mach_verify.segprod.Prod} {ar ar' : X
     (hrh : mach_verify.segprod.resolver_handler_call_at p mf pos = ok true) :
     p'.resolver_pos = pos := by
   unfold mach_verify.segprod.one_op at h
-  dsimp only at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
   | true =>
@@ -1413,7 +1424,7 @@ theorem one_op_jcc_handler {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     have hsub : i.val = pos.val - 2 := by
       have a := UScalar.sub_equiv pos 2#usize
-      rw [hi]; simp only [bind_tc_ok] at h ⊢ at a; simp at a; omega
+      rw [hi] at a; simp at a; omega
     have hrp : p.resolver_pos = i := UScalar.eq_of_val_eq (by omega)
     rw [if_pos hrp] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
