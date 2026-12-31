@@ -665,6 +665,7 @@ theorem rule_sound_W_I64_CMP {Side : SideT} (hfr : WexpandFrameThm) (hwx : Wexpa
   cases n with
   | Op op a b =>
     simp only at h
+    rw [if_neg (by unfold certcheck_word.W_I64_CMP certcheck_word.W_TERM_CMP; decide)] at h
     peel_bind h as alv with halv
     peel_bind h as now with hnow
     peel_bind h as ⟨wa, ar1, work1⟩ with hwa
@@ -775,6 +776,7 @@ theorem rule_sound_W_I64_CMP {Side : SideT} (hfr : WexpandFrameThm) (hwx : Wexpa
     subst hop1'
     have n5 : (op ||| 32768#u16) ≠ ssa_sym.ssa.OP_EQ_I64 := by rw [c5]; exact or_hi_ne (by decide)
     have n6 : (op ||| 32768#u16) ≠ ssa_sym.ssa.OP_LT_I64 := by rw [c6]; exact or_hi_ne (by decide)
+    rw [if_neg (by unfold certcheck_word.W_I64_CMP certcheck_word.W_TERM_CMP; decide)] at h
     peel_bind h as alv
     peel_bind h as now
     peel_bind h as ⟨wa, ar1, work1⟩

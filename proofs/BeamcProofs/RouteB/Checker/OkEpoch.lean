@@ -63,10 +63,11 @@ theorem OkBelow.succ {q : certcheck_mach.path_check.P} {ep : Std.U32}
 
 theorem OkBelow.lits {q q' : certcheck_mach.path_check.P} {e : Nat} (hl : q'.lits = q.lits)
     (ha : q'.lit_at = q.lit_at) (he : q'.lits_ep = q.lits_ep) (hv : q'.alive = q.alive)
-    (hg : q'.gc_epochs = q.gc_epochs) (hd : q'.decided = q.decided) (h : OkBelow S f V a q e) :
+    (hg : q'.gc_epochs = q.gc_epochs) (hlt : q'.lit_tuples = q.lit_tuples) (hd : q'.decided = q.decided)
+    (h : OkBelow S f V a q e) :
     OkBelow S f V a q' e := by
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hd),
-    fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv hg ?_⟩
+    fun step0 lit0 pol0 ep e1 lt => EpochOk.lits hl ha he hv hg hlt ?_⟩
   refine h.2.2.2.2 step0 lit0 pol0 ep ?_ lt
   rw [← e1]
   simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
@@ -90,7 +91,7 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
     (pre : a.nodes.val <+: a'.nodes.val) (kids : KidsIn a) (kids' : KidsIn a') (wf' : ArenaWF a')
     (typed : BeamcProofs.SsaSym.TypedOps f (absArena a')) (envT : EnvTyped f V)
     (h : EpochOk S f V a q ep) : EpochOk S f V a' q ep := by
-  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp⟩ := h
+  obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp, ltOk⟩ := h
   have hn : (wArena a).length = a.nodes.val.length := by simp [wArena]
   have bdw : (wArena a').length ≤ 4294967295 := by simpa [wArena] using wf'.2
   have pv' := PathVal.extend (wArena_pre pre) bdw kids' pv
@@ -110,7 +111,8 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
     fun now hn => ?_, fun st l p e2 => ?_,
     fun floor hf => (cmp floor hf).extend pre kids bdN rfl
       (fun x hx => extV_old (hx.imp id fun hx => by simpa [wArena] using hx))
-      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1⟩
+      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact (inner st l p hm).2.2.1,
+    ltOk⟩
   · change (if i < a.nodes.val.length then Ew.valNode i else none) = some (t, v) at hv
     split at hv
     · rename_i il
@@ -275,7 +277,8 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (es : EnvSpan S V q.gc_epochs.val E) (al : AliveLive a q ep E)
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
-    (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
+    (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ)
+    (ltTuples : LitTuplesOk V q) : EpochOk S f V a' q ep := by
   obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
     coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
@@ -285,7 +288,8 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     fun floor hf => (TermCmpRun.of_true (BeamcProofs.RouteB.E2.TermCmp.cmpTrue_of_val tv es.cmp)
       (es.view_of_floor hep hf)).extend pre
       kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
-      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm)⟩
+      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm),
+    ltTuples⟩
 
 open Classical in
 /-- **`coh_extend` from the alive value nodes only**, as `epochOk_of_coh_val`. -/
@@ -342,7 +346,8 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
       u.val < a.nodes.val.length ∧ (((wArena a)[u.val]?.any isValueNode) = true → E.live u.val))
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
-    (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
+    (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ)
+    (ltTuples : LitTuplesOk V q) : EpochOk S f V a' q ep := by
   obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN, -⟩ :=
     coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
   exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
@@ -352,6 +357,7 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
     fun floor hf => (TermCmpRun.of_true (BeamcProofs.RouteB.E2.TermCmp.cmpTrue_of_val tv es.cmp)
       (es.view_of_floor hep hf)).extend pre
       kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
-      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm)⟩
+      fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm),
+    ltTuples⟩
 
 end BeamcProofs.RouteB.Cut.Word

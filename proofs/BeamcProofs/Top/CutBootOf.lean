@@ -41,10 +41,11 @@ variable {World : Type}
 
 /-- **ENTRY-STACK-WINDOW on x86-64**: `cut_abi`'s stack window is `[-(frame_size + 32), 8)`. -/
 theorem cut_abi_stack_x86 {names : Slice String} {fs : Std.U32} {np : Std.Usize} {mask : Std.U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     {abi : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi .LinuxX86_64 names fs np mask = ok abi) :
+    (h : certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 names fs np mask lts = ok abi) :
     0 ≤ abi.stack_lo.val ∧ abi.stack_hi.val = 8 := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨ri, hri, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨locs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h

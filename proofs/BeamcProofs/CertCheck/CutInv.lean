@@ -97,7 +97,7 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       (ar4, stM, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
-      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) i y psT
+      (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples) i y psT
 
 /-- **The src walk's start in path `pi`'s run from `(ar0, w0)`**: `path` runs the tgt walk to its end
 (`path_loop1`), reads the heap register, takes the young-generation start `heap0` (when room is
@@ -118,7 +118,7 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.path_loop1 ar4 w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] stM
-      opt_verify.VALID (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi) { step := 0#u32, choice := 0#u32 } none true =
+      opt_verify.VALID (startP env rd lits bf br tr al X.abi.stack_lo X.abi.stack_hi X.abi.lit_tuples) { step := 0#u32, choice := 0#u32 } none true =
       ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧
     (if X.abi.heap_reg = ssa_sym.sym.NONE then Result.ok (ar5, st3, ssa_sym.sym.NONE)

@@ -172,11 +172,12 @@ variable {World : Type}
 /-- **The entry's static facts from `verify_code`, `cut_abi` and the program link.** -/
 theorem entryAbiCtx_of {X : CutCtx World} {target : BeamcCore.Opt.Target}
     {names : Slice String} {fs : Std.U32} {nparams : Std.Usize} {mask : Std.U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     {p : ssa.SsaProgram} {t : Option FunIndexTable}
     (ver : BeamcProofs.Opt.Preserve.VerifiedFacts X.f)
     (fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount X.f.blocks.val < 2 ^ 32)
     (hentry : ∀ b0, X.f.blocks.val.head? = some b0 → b0.params.val = X.entry)
-    (habi : BeamcCore.CertCheck.certcheck_mach.path_check.cut_abi target names fs nparams mask =
+    (habi : BeamcCore.CertCheck.certcheck_mach.path_check.cut_abi_lits target names fs nparams mask lts =
       ok X.abi)
     (hn : X.entry.length = nparams.val)
     (hfit : nparams.val ≤ (BeamcProofs.CertCheck.CutArgLoc.regArgs target).length + 16)

@@ -871,7 +871,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
         certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
     have ok1 := epochOk_at at1.ok hb0 hle' (by simp only; omega)
-    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
       (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
   · -- `CallBif` paired with `B_CALL_APPLY` (`call_bif_apply_row`)
     subst hins_eq
@@ -1078,7 +1078,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
         certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
     have ok1 := epochOk_at at1.ok hbz hle' (by simp only; omega)
-    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
+    exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
       (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
 
 end BeamcProofs.CertCheck.CutWalk

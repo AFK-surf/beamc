@@ -211,4 +211,171 @@ theorem compareTerm_self (names : List String) (v : FullVal) (o : Ordering)
     (h : v.compareTerm names v = some o) : o = .eq :=
   compareWithFuel_self names _ v o h
 
+private theorem nat_compare_eq_iff (a b : Nat) : compare a b = .eq ↔ a = b := by
+  change compareOfLessAndEq a b = .eq ↔ a = b
+  unfold compareOfLessAndEq
+  by_cases h1 : a < b <;> by_cases h2 : a = b <;> simp [h1, h2] <;> omega
+
+private theorem str_compare_eq_of_eq {a b : String} (h : compare a b = .eq) : a = b := by
+  have : compare a b = compare a.toUTF8 b.toUTF8 := rfl
+  exact Std.LawfulEqOrd.eq_of_compare h
+
+private theorem thenCompare_ne_eq {first : Ordering} {rest : Unit → Option Ordering} {o : Ordering}
+    (hf : first ≠ .eq) (h : thenCompare first rest = some o) : o ≠ .eq := by
+  unfold thenCompare at h
+  rw [if_neg hf] at h
+  cases h
+  exact hf
+
+private theorem nodup_getElem_eq : ∀ {α : Type} {l : List α} (_ : l.Nodup)
+    {i j : Nat} (hi : i < l.length) (hj : j < l.length), l[i]'hi = l[j]'hj → i = j
+  | _, [], _, i, _, hi, _, _ => by simp at hi
+  | _, _ :: xs, _, 0, 0, _, _, _ => rfl
+  | _, x :: xs, hnd, 0, j + 1, _, hj, heq => by
+    have ⟨hnot, _⟩ := List.nodup_cons.mp hnd
+    simp only [List.getElem_cons_zero, List.getElem_cons_succ] at heq
+    exact absurd (heq ▸ List.getElem_mem (l := xs) (by simpa using hj)) hnot
+  | _, x :: xs, hnd, i + 1, 0, hi, _, heq => by
+    have ⟨hnot, _⟩ := List.nodup_cons.mp hnd
+    simp only [List.getElem_cons_zero, List.getElem_cons_succ] at heq
+    exact absurd (heq.symm ▸ List.getElem_mem (l := xs) (by simpa using hi)) hnot
+  | _, _ :: xs, hnd, i + 1, j + 1, hi, hj, heq => by
+    have ⟨_, hrest⟩ := List.nodup_cons.mp hnd
+    simp only [List.getElem_cons_succ] at heq
+    exact congrArg Nat.succ (nodup_getElem_eq hrest (by simpa using hi) (by simpa using hj) heq)
+
+/-- Distinct atom IDs never compare equal when `names` has no duplicates. -/
+private theorem atoms_ne_eq {names : List String} (hnodup : names.Nodup)
+    {a b : Nat} (hne : a ≠ b) {o : Ordering} (h : atoms names a b = some o) : o ≠ .eq := by
+  unfold atoms at h
+  rw [if_neg hne] at h
+  cases ha : names[a]? with
+  | none => simp [ha] at h
+  | some sa =>
+    cases hb : names[b]? with
+    | none => simp [ha, hb] at h
+    | some sb =>
+      simp [ha, hb] at h
+      subst h
+      intro heq
+      have hsa_eq : sa = sb := str_compare_eq_of_eq heq
+      subst hsa_eq
+      obtain ⟨hal, hga⟩ := List.getElem?_eq_some_iff.mp ha
+      obtain ⟨hbl, hgb⟩ := List.getElem?_eq_some_iff.mp hb
+      exact hne (nodup_getElem_eq hnodup hal hbl (hga.trans hgb.symm))
+
+/-- If one operand is not a tuple and the other is, `compareTerm` never returns `some .eq`. -/
+theorem compareTerm_not_tuple_ne_eq (names : List String) {u : FullVal} {vs : List FullVal}
+    (hnt : ∀ ws, u ≠ .tuple ws) :
+    (∀ o, u.compareTerm names (.tuple vs) = some o → o ≠ .eq) ∧
+    (∀ o, (FullVal.tuple vs).compareTerm names u = some o → o ≠ .eq) := by
+  constructor
+  · intro o ho
+    unfold compareTerm at ho
+    cases hd : comparisonDepth u with
+    | zero => rw [hd] at ho; unfold compareWithFuel at ho; simp at ho
+    | succ n =>
+      rw [hd] at ho
+      unfold compareWithFuel at ho
+      cases u <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at ho
+      case tuple ws => exact (hnt ws rfl).elim
+      all_goals first | exact thenCompare_ne_eq (by decide) ho | cases ho
+  · intro o ho
+    unfold compareTerm at ho
+    have hd : comparisonDepth (.tuple vs) = (comparisonDepthList vs).succ := by
+      simp [comparisonDepth, Nat.add_comm]
+    rw [hd] at ho
+    unfold compareWithFuel at ho
+    cases u <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at ho
+    case tuple ws => exact (hnt ws rfl).elim
+    all_goals first | exact thenCompare_ne_eq (by decide) ho | cases ho
+
+/-- Tuples of different lengths never compare equal under `compareTerm`. -/
+theorem compareTerm_tuple_len_ne (names : List String) {ws vs : List FullVal}
+    (hne : ws.length ≠ vs.length) {o : Ordering}
+    (h : (FullVal.tuple ws).compareTerm names (.tuple vs) = some o) : o ≠ .eq := by
+  unfold compareTerm at h
+  have hd : comparisonDepth (.tuple ws) = (comparisonDepthList ws).succ := by
+    simp [comparisonDepth, Nat.add_comm]
+  rw [hd] at h
+  unfold compareWithFuel at h
+  have h6 : compare (6 : Nat) 6 = .eq := (nat_compare_eq_iff 6 6).mpr rfl
+  have hce : compare ws.length vs.length ≠ .eq := fun e => hne ((nat_compare_eq_iff _ _).mp e)
+  simp only [rank, Option.bind_eq_bind, Option.bind_some, thenCompare, h6, ↓reduceIte] at h
+  rw [if_neg hce] at h
+  cases h
+  exact hce
+
+private theorem lex_ne_eq_of_getElem {α} {cmp : α → α → Option Ordering} :
+    ∀ (ws vs : List α) (k : Nat) (hk : k < ws.length) (hlen : ws.length = vs.length),
+      (∀ o, cmp (ws[k]'hk) (vs[k]'(by omega)) = some o → o ≠ .eq) →
+      ∀ o, lex cmp ws vs = some o → o ≠ .eq
+  | [], _, k, hk, _, _, _, _ => by simp at hk
+  | _ :: _, [], _, _, hlen, _, _, _ => by simp at hlen
+  | w :: ws, v :: vs, 0, hk, hlen, hne, o, h => by
+    unfold lex at h
+    cases hc : cmp w v with
+    | none => simp [hc] at h
+    | some o' =>
+      have ho' : o' ≠ .eq := hne o' (by simpa using hc)
+      simp only [hc, Option.bind_eq_bind, Option.bind_some, thenCompare] at h
+      simp [ho'] at h; subst h; exact ho'
+  | w :: ws, v :: vs, k + 1, hk, hlen, hne, o, h => by
+    unfold lex at h
+    cases hc : cmp w v with
+    | none => simp [hc] at h
+    | some o' =>
+      simp only [hc, Option.bind_eq_bind, Option.bind_some, thenCompare] at h
+      split at h
+      · exact lex_ne_eq_of_getElem ws vs k (by simpa using hk) (by simpa using hlen)
+          (by simpa using hne) o h
+      · cases h; assumption
+
+private theorem compareWithFuel_imm_ne_eq {names : List String} (hnodup : names.Nodup)
+    {u v : FullVal}
+    (himm : ((∃ id, v = .atom id) ∨ v = .nil) ∨ ((∃ id, u = .atom id) ∨ u = .nil))
+    (hne : u ≠ v) :
+    ∀ n o, compareWithFuel names n u v = some o → o ≠ .eq := by
+  intro n o hcmp
+  cases n with
+  | zero => unfold compareWithFuel at hcmp; simp at hcmp
+  | succ m =>
+    unfold compareWithFuel at hcmp
+    rcases himm with (⟨id, rfl⟩ | rfl) | (⟨id, rfl⟩ | rfl)
+    · cases u <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at hcmp
+      case atom id' =>
+        simp only [show compare (1 : Nat) 1 = .eq from rfl, thenCompare, ↓reduceIte] at hcmp
+        exact atoms_ne_eq hnodup (fun e => hne (congrArg FullVal.atom e)) hcmp
+      all_goals first | exact thenCompare_ne_eq (by decide) hcmp | cases hcmp
+    · cases u <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at hcmp
+      case nil => exact (hne rfl).elim
+      all_goals first | exact thenCompare_ne_eq (by decide) hcmp | cases hcmp
+    · cases v <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at hcmp
+      case atom id' =>
+        simp only [show compare (1 : Nat) 1 = .eq from rfl, thenCompare, ↓reduceIte] at hcmp
+        exact atoms_ne_eq hnodup (fun e => hne (congrArg FullVal.atom e)) hcmp
+      all_goals first | exact thenCompare_ne_eq (by decide) hcmp | cases hcmp
+    · cases v <;> simp only [rank, Option.bind_eq_bind, Option.bind_some, Option.bind_none] at hcmp
+      case nil => exact (hne rfl).elim
+      all_goals first | exact thenCompare_ne_eq (by decide) hcmp | cases hcmp
+
+/-- If two equal-length tuples differ at an element where at least one side is `.atom id` or
+`.nil` (with `names.Nodup`), `compareTerm` never returns `some .eq`. -/
+theorem compareTerm_tuple_elem_imm_ne_eq {names : List String} (hnodup : names.Nodup)
+    {ws vs : List FullVal} {k : Nat} (hk : k < ws.length) (hlen : ws.length = vs.length)
+    (himm : ((∃ id, vs[k]'(by omega) = .atom id) ∨ vs[k]'(by omega) = .nil) ∨
+            ((∃ id, ws[k]'hk = .atom id) ∨ ws[k]'hk = .nil))
+    (hne : ws[k]'hk ≠ vs[k]'(by omega))
+    {o : Ordering} (h : (FullVal.tuple ws).compareTerm names (.tuple vs) = some o) : o ≠ .eq := by
+  unfold compareTerm at h
+  have hd : comparisonDepth (.tuple ws) = (comparisonDepthList ws).succ := by
+    simp [comparisonDepth, Nat.add_comm]
+  rw [hd] at h
+  unfold compareWithFuel at h
+  have h6 : compare (6 : Nat) 6 = .eq := (nat_compare_eq_iff 6 6).mpr rfl
+  have hclen : compare ws.length vs.length = .eq := (nat_compare_eq_iff _ _).mpr hlen
+  simp only [rank, Option.bind_eq_bind, Option.bind_some, thenCompare, h6, hclen, ↓reduceIte] at h
+  exact lex_ne_eq_of_getElem ws vs k hk hlen
+    (compareWithFuel_imm_ne_eq hnodup himm hne _) o h
+
 end BeamcProofs.Spec.FullVal

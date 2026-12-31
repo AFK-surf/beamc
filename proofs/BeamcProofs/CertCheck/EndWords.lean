@@ -375,7 +375,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       ⟨hH4, hA4, fun hn => by rw [hr4] at hn ⊢; exact al8 hn, fun hn => by rw [hr4] at hn ⊢; exact stab hn⟩
     have rcd : BeamcProofs.CertCheck.MovedWords.RecOf psT st4 psE := by
       refine ⟨by rw [e4]; exact litsE, fun alv ha => by rw [ale] at ha; exact ha, fun _ => ⟨mp, ?_⟩,
-        fun ne => absurd (e4.trans ep.symm) ne, fun g hg => by rw [hl.2.2.2.2.2]; exact hg, slo4, shi4⟩
+        fun ne => absurd (e4.trans ep.symm) ne, fun g hg => by rw [hl.2.2.2.2.2.1]; exact hg, slo4, shi4⟩
       by_cases h0 : psE.heap0 = ssa_sym.sym.NONE
       · exact .inl h0
       obtain ⟨hn, e0, er4, -, hold⟩ := er.heap (by rw [← hheap0]; exact h0)

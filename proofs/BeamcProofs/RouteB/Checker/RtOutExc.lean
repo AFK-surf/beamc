@@ -5445,7 +5445,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       (ar40, stM00, { step := 0#u32, choice := 0#u32 },
                         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
                       (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0
-                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi) m z psz →
+                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi (P.X g).abi.lit_tuples) m z psz →
                     (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
                     ∀ q ∈ z.2.1.csr_homes.val, q.2.val ≠ flag0.val := by
                   intro m z psz hwm hz q hq
@@ -5562,7 +5562,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       (ar40, stM00, { step := 0#u32, choice := 0#u32 },
                         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
                       (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0
-                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi) m z psz →
+                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi (P.X g).abi.lit_tuples) m z psz →
                     BeamcProofs.CertCheck.Walk.Grow (z.1, z.2.1) (y.1, y.2.1) →
                     z.2.2.2.2 = true → z.1.overflow = false →
                     BeamcProofs.CertCheck.SubstState.Below (z.1, z.2.1) := by
@@ -5578,7 +5578,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       (ar40, stM00, { step := 0#u32, choice := 0#u32 },
                         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
                       (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0
-                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi) m z psz →
+                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi (P.X g).abi.lit_tuples) m z psz →
                     BeamcProofs.CertCheck.Walk.Grow (z.1, z.2.1) (y.1, y.2.1) →
                     (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
                     z.1.overflow = false → BeamcProofs.CertCheck.RegFile.Sorted z.2.1.regs.val := by
@@ -5594,7 +5594,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       (ar40, stM00, { step := 0#u32, choice := 0#u32 },
                         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
                       (BeamcProofs.CertCheck.CutWalk.startP env0 rd0 lits bf0 br0 tr0 al0
-                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi) m
+                        (P.X g).abi.stack_lo (P.X g).abi.stack_hi (P.X g).abi.lit_tuples) m
                       (ar', st', cur', .Barrier step' op' imm' args', false) psz →
                     certcheck_mach.path_check.tgt_event ar' ((P.X g).segs.val[ci.val]'H.hs) st' psz cur'
                       (.Barrier step' op' imm' args') = ok ((opt_verify.VALID, none), ar2', st2', ps1', cur2') →
@@ -5888,7 +5888,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 peel_bind hev as idxN
                 peel_bind hev as ssN
                 peel_bind hev as nresN
-                peel_bind hev as ⟨vN, v1N, lN, v2N, vlN, v3N, i1N, i2N, i3N, i4N, i5N, v4N, v5N, i6N, i7N, v6N, v7N, v8N, v9N, v10N, v11N, vmvN, vpsN, vsdN, vcsN, vcxN, valsN⟩ with h0N
+                peel_bind hev as ⟨vN, v1N, lN, v2N, vlN, v3N, i1N, i2N, i3N, i4N, i5N, v4N, v5N, i6N, i7N, v6N, v7N, v8N, v9N, v10N, v11N, vmvN, vpsN, vsdN, vcsN, vcxN, vltN, valsN⟩ with h0N
                 have hvN : valsN.val = [] := by
                   rcases (by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0N (.inl rfl) :
                       valsN.val = [] ∨ ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2 = valsN) with h0 | ⟨e', he', hst', heq⟩
@@ -6077,7 +6077,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                           (ar40E, stM00E, { step := 0#u32, choice := 0#u32 },
                             certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
                           (BeamcProofs.CertCheck.CutWalk.startP env0E rd0E lits bf0E br0E tr0E al0E
-                            (P.X g).abi.stack_lo (P.X g).abi.stack_hi) m z psz →
+                            (P.X g).abi.stack_lo (P.X g).abi.stack_hi (P.X g).abi.lit_tuples) m z psz →
                         BeamcProofs.CertCheck.Walk.Grow (z.1, z.2.1) (y.1, y.2.1) →
                         (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
                         z.1.overflow = false →

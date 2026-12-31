@@ -41,6 +41,7 @@ def abi : certcheck_mach.path_check.Abi where
   stack_hi := 8#i64
   csr_slots := vec []
   reg_roles := BeamcProofs.CertCheck.Witness.abi.reg_roles
+  lit_tuples := vec []
 
 /-- `g`'s segment from the entry. -/
 def gSeg0 : opt_verify.seg.Segment where

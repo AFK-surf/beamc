@@ -141,6 +141,7 @@ def abi : certcheck_mach.path_check.Abi where
   stack_hi := 8#i64
   csr_slots := vec []
   reg_roles := BeamcProofs.CertCheck.Witness.abi.reg_roles
+  lit_tuples := vec []
 
 /-! ## The runs -/
 
@@ -177,17 +178,17 @@ theorem produce_ok :
   System.Platform.numBits_eq.elim produce_ok_32 produce_ok_64
 
 theorem cutAbi_ok_32 (h : System.Platform.numBits = 32) :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 0#u32 1#usize 0#u8 = ok abi := by
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 0#u32 1#usize 0#u8 (vec []) = ok abi := by
   conv_lhs => cbv
   rfl
 
 theorem cutAbi_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 0#u32 1#usize 0#u8 = ok abi := by
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 0#u32 1#usize 0#u8 (vec []) = ok abi := by
   conv_lhs => cbv
   rfl
 
 theorem cutAbi_ok :
-    certcheck_mach.path_check.cut_abi .LinuxX86_64 atoms 0#u32 1#usize 0#u8 = ok abi :=
+    certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 atoms 0#u32 1#usize 0#u8 (vec []) = ok abi :=
   System.Platform.numBits_eq.elim cutAbi_ok_32 cutAbi_ok_64
 
 theorem path_ok_32 (h : System.Platform.numBits = 32) :

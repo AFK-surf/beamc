@@ -120,7 +120,8 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
       (∀ stp lit pol, (stp, lit, pol, st.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
       ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
         certcheck_mach.path_check.alive_at psT st.epoch = ok alv)
-    (gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ psS.gc_epochs.val) :
+    (gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ psS.gc_epochs.val)
+    (ltTuples : LitTuplesOk Es psS) :
     EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hnow, hat, hal⟩ := rec
   obtain ⟨nov, bd, fu⟩ := okS
@@ -128,7 +129,7 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, ci, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
   refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat (es.sub gcs)
-    (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1
+    (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1 ltTuples
   · intro i t v hi hv
     rw [evn] at hv
     exact link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv
@@ -326,6 +327,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
       epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link typedS (hrec psS logS)
         (gcs_sub R ht hy hs logS)
+        (litTuplesOk_of_facts lf hlit hnames.1 ((congrArg (·.2.2.2.2.2.2) logS).trans (srcStart_litTuples hs)))
     refine ⟨eps.1, fun s0 lit pol ep hl hlt => ?_⟩
     rw [hep] at hlt
     rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he

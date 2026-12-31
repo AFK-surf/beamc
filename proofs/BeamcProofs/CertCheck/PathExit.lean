@@ -234,6 +234,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT, hpsE_env, hpsE_read⟩, finE, st1, er1, at1, pk1, hreadSub⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+      (fun _ h => litTuplesOk_of_facts lf hlit hnames.1 h)
   obtain ⟨tr, st1, er1, pk1⟩ := sil.1.andThen st1 er1 pk1
   subst hbu
   have rows := S.rows _ (List.getElem?_eq_some_iff.mp hsb).1

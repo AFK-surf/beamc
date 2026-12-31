@@ -346,7 +346,19 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
         lits := litFacts_inst rfl litSees litPtr
-          fun _ hn => litTotal_of_cut cert cs h (LitTables.lower_literals cs.lowered) (some st.funIndex) hn
+          (fun _ hn => litTotal_of_cut cert cs h (LitTables.lower_literals cs.lowered) (some st.funIndex) hn)
+          (by
+            have e : (ExtCtx.ofProgram (lowOf st)).names = st.core.atom_table.val := by
+              have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
+                simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
+              exact (show (ExtCtx.ofProgram (lowOf st)).names = (alloc.vec.Vec.deref (lowOf st).atom_table).val by
+                simp [ExtCtx.ofProgram, alloc.vec.Vec.deref]).trans (e0.trans eqs.2.2)
+            rw [e]
+            obtain ⟨plan, prepared, -, -, atomTable, -⟩ :=
+              BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables cs.lifted
+            rw [atomTable]
+            exact (LiftErlangAtom.prepared_erlang prepared).1)
+          (A.acc g hg) ((LitTables.lower_literals cs.lowered).trans (by simp [lowOf, loweredProgram]))
         takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
           (CutStatics.rows_of_accepts (A.acc g hg))

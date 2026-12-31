@@ -1156,7 +1156,8 @@ theorem smSound_of_rows {X : CutCtx World} {c : Nat}
         term_res := alloc.vec.Vec.new _, gc_epochs := alloc.vec.Vec.new _,
         stack_lo := 0#i64, stack_hi := 0#i64,
         alive := alloc.vec.Vec.new _, moved := alloc.vec.Vec.new _,
-        past := alloc.vec.Vec.new _, seed := alloc.vec.Vec.new _ }
+        past := alloc.vec.Vec.new _, seed := alloc.vec.Vec.new _,
+        lit_tuples := alloc.vec.Vec.new _ }
     have henv0 := (henv ps0 rfl rfl).2.1 v
     have h1 : (envOf ps0)[v.val]? = some BeamcProofs.SsaSym.NONE := by
       simp only [envOf, ps0, List.getElem?_map, henv', Option.map_some]

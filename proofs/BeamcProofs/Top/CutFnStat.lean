@@ -99,10 +99,11 @@ theorem x86_roles {ri : beamc_core.mach.RegInfo} {r : mach_verify.segprod.Regs}
 
 /-- **`cut_abi`'s heap register on x86-64** is `Arch.x86`'s. -/
 theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     {abi : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi .LinuxX86_64 names fs np mask = ok abi) :
+    (h : certcheck_mach.path_check.cut_abi_lits .LinuxX86_64 names fs np mask lts = ok abi) :
     abi.heap_reg.val = MachEv.Arch.x86.heapReg := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨ri, hri, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -122,11 +123,12 @@ theorem cut_abi_x86_heap {names : Slice String} {fs : U32} {np : Usize} {mask : 
 
 /-- **`cut_abi`'s save slots** are the mask's (CHECKMACH-CSR-SLOTS). -/
 theorem cut_abi_slots {target : BeamcCore.Opt.Target} {names : Slice String} {fs : U32} {np : Usize} {mask : U8}
+    {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     {abi : certcheck_mach.path_check.Abi}
-    (h : certcheck_mach.path_check.cut_abi target names fs np mask = ok abi) :
+    (h : certcheck_mach.path_check.cut_abi_lits target names fs np mask lts = ok abi) :
     abi.csr_slots.val.map (fun q => (q.1.val, q.2.val)) =
       BeamcProofs.RouteB.E2.CsrSlots.slotsSpec MachEv.Arch.x86.csrs mask.val := by
-  unfold certcheck_mach.path_check.cut_abi at h
+  unfold certcheck_mach.path_check.cut_abi_lits at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

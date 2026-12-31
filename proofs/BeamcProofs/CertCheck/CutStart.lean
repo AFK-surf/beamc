@@ -47,7 +47,9 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
     (br : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
     (tr : alloc.vec.Vec Std.U32) (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32))
-    (stack_lo : Std.I64 := 0#i64) (stack_hi : Std.I64 := 0#i64) :
+    (stack_lo : Std.I64 := 0#i64) (stack_hi : Std.I64 := 0#i64)
+    (lt : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64) :=
+      alloc.vec.Vec.new (Std.U32 × alloc.vec.Vec Std.U64)) :
     certcheck_mach.path_check.P :=
   { env := env, readable := rd, lits := lits,
     lit_at := alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32),
@@ -60,7 +62,8 @@ def startP (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool) (lits : certc
     gc_epochs := alloc.vec.Vec.new Std.U32,
     stack_lo := stack_lo, stack_hi := stack_hi, alive := al,
     moved := alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32), past := alloc.vec.Vec.new certcheck_mach.Past,
-    seed := alloc.vec.Vec.new (Std.U32 × Std.U32) }
+    seed := alloc.vec.Vec.new (Std.U32 × Std.U32),
+    lit_tuples := lt }
 
 /-- **The walk's initial alive table** (WORD-ALIVE, #1818): `path` computes the start contract's
 leaves (`start_alive`, after `csr_home_nodes`) and the walk starts with them as epoch 0's entry. -/
@@ -203,7 +206,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       AliveRun f cert abi ci.val ar al ∧
       BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 f cert ci st = ok stM ∧
       certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] stM
-          opt_verify.VALID (startP env rd lits bf br tr al abi.stack_lo abi.stack_hi)
+          opt_verify.VALID (startP env rd lits bf br tr al abi.stack_lo abi.stack_hi abi.lit_tuples)
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
       UScalar.cast .Usize cur.choice = alloc.vec.Vec.len cert.cut.paths.val[pi.val].g_arms ∧
@@ -256,6 +259,10 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   pb h as v11 with hv11
   pb h as l with hl
   pb h as v12 with hv12
+  pb h as lt with hlt
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hlt
+  have hlt_eq := (Result.ok_injective hlt).symm
+  subst hlt_eq
   pb h as al with hal
   pb h as v13 with hv13
   pb h as v14 with hv14

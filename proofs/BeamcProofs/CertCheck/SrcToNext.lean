@@ -139,6 +139,10 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   pb h as v11 with hv11
   pb h as l with hl
   pb h as v12 with hv12
+  pb h as lt with hlt
+  rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)] at hlt
+  have hlt_eq := (Result.ok_injective hlt).symm
+  subst hlt_eq
   pb h as al' with hal'
   pb h as v13 with hv13
   pb h as v14 with hv14
