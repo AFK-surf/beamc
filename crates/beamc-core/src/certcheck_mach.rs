@@ -4214,15 +4214,16 @@ mod tests {
         use crate::ssa_sym::ssa::OP_CMP;
         use crate::ssa_sym::sym::cond_code;
         let mut ar = Arena::new();
+        let empty = crate::certcheck_word::Lits::new();
         let v = ar.val(2);
         let l = ar.intern(Node::Literal(7));
         let eq = cond_code(crate::mach::Cond::Eq);
         // Equal words: `=:=` and `==` hold; a literal that they differ decides nothing.
         let same = ar.intern(Node::SetCC(eq, v, l));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, true, true));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, same, true, true));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, same, true, false));
-        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, false, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP, v, l, same, true, true));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP + 2, v, l, same, true, true));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP + 1, v, l, same, true, false));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP, v, l, same, false, false));
         // Different primary tags: `=:=` false, but not `==` (a small and a float can be `==`).
         let three = ar.imm(3);
         let zero = ar.imm(0);
@@ -4230,15 +4231,29 @@ mod tests {
         let t = ar.alu(AluOp::And, three, x);
         let ne = cond_code(crate::mach::Cond::Ne);
         let tags_ne = ar.intern(Node::SetCC(ne, t, zero));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, tags_ne, true, false));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, tags_ne, true, true));
-        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, tags_ne, true, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP, v, l, tags_ne, true, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP + 1, v, l, tags_ne, true, true));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP + 2, v, l, tags_ne, true, false));
         // An immediate is not a literal-pool term (for `=:=`); against another value, no.
         let ta = ar.alu(AluOp::And, v, three);
         let imm = ar.intern(Node::SetCC(eq, ta, three));
-        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, imm, true, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP, v, l, imm, true, false));
         let w = ar.val(3);
-        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, w, imm, true, false));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP, v, w, imm, true, false));
+        // Two distinct immediates (`((v & w) & 3) == 3` with `v != w`): `==` false, `/=` true.
+        let mut pre_ne = crate::certcheck_word::Lits::new();
+        pre_ne.push(same_ne(ne, &mut ar, v, w), true);
+        let both_wv = ar.alu(AluOp::And, w, v);
+        let tag_wv = ar.alu(AluOp::And, both_wv, three);
+        let both_imm = ar.intern(Node::SetCC(eq, tag_wv, three));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &pre_ne, OP_CMP + 2, v, w, both_imm, true, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, &pre_ne, OP_CMP + 3, v, w, both_imm, true, true));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, &empty, OP_CMP + 2, v, w, both_imm, true, false));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, &pre_ne, OP_CMP + 2, v, w, both_imm, true, true));
+    }
+
+    fn same_ne(ne: u8, ar: &mut Arena, a: u32, b: u32) -> u32 {
+        ar.intern(Node::SetCC(ne, a, b))
     }
 
     #[test]
@@ -8659,8 +8674,11 @@ mod path_check {
     /// * equal words are equal terms (`==` / `=:=` hold), from a literal that the words are equal;
     /// * for `=:=`, different primary tags (`(wa ^ wb) & 3 != 0`) are different terms;
     /// * for `=:=`, an immediate word (`w & 3 == 3`) is not a literal-pool term (`Literal(n)`, a
-    ///   tagged pointer, never an immediate).
-    pub(super) fn term_eq_fast_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+    ///   tagged pointer, never an immediate);
+    /// * for `==` / `/=`, two distinct immediate words (`wa != wb` in `pre` and
+    ///   `((wa & wb) & 3) == 3`) are never numerically equal (floats and bignums are boxed, tag 2).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn term_eq_fast_rule(ar: &mut Arena, pre: &Lits, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
         if op < OP_CMP || op > OP_CMP + 3 || wb == NONE {
             return false;
         }
@@ -8686,7 +8704,14 @@ mod path_check {
                 || (lit_b && lit_says(ar, lit, pol, eq, ta, three, true))
                 || (lit_a && lit_says(ar, lit, pol, eq, tb, three, true))
         } else {
-            false
+            let three = ar.imm(3);
+            let both_ab = ar.alu(AluOp::And, wa, wb);
+            let tag_ab = ar.alu(AluOp::And, both_ab, three);
+            let both_ba = ar.alu(AluOp::And, wb, wa);
+            let tag_ba = ar.alu(AluOp::And, both_ba, three);
+            says_ne(ar, pre, wa, wb)
+                && (lit_says(ar, lit, pol, eq, tag_ab, three, true)
+                    || lit_says(ar, lit, pol, eq, tag_ba, three, true))
         }
     }
 
@@ -9211,7 +9236,7 @@ mod path_check {
             term_cmp_rule(ar, op, wa, wb, lit, pol, holds, gc_floor(&ps.gc_epochs, ep), ep)
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
-                || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
+                || term_eq_fast_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || term_cmp_carried(ar, ps, op, a, b, lit, pol, holds, ep, work)
         } else if rule == W_EXACT_EQ_IMM {
             exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)

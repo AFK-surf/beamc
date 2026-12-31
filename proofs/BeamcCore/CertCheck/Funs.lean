@@ -55405,8 +55405,8 @@ def certcheck_mach.path_check.hdr_arity_rule
 /-- [beamc_core::certcheck_mach::path_check::term_eq_fast_rule]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.term_eq_fast_rule
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (op : Std.U16) (wa : Std.U32) (wb : Std.U32)
-  (lit : Std.U32) (pol : Bool) (holds : Bool) :
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pre : certcheck_word.Lits) (op : Std.U16)
+  (wa : Std.U32) (wb : Std.U32) (lit : Std.U32) (pol : Bool) (holds : Bool) :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
   if op < ssa_sym.ssa.OP_CMP
@@ -55544,7 +55544,28 @@ def certcheck_mach.path_check.term_eq_fast_rule
                   certcheck_mach.path_check.lit_says ar7 lit pol eq tb three
                     true
                 else ok (false, ar7)
-          else ok (false, ar)
+          else
+            let (three, ar1) ← ssa_sym.sym.Arena.imm ar 3#u64
+            let (both_ab, ar2) ←
+              ssa_sym.sym.Arena.alu ar1 beamc_core.mach.AluOp.And wa wb
+            let (tag_ab, ar3) ←
+              ssa_sym.sym.Arena.alu ar2 beamc_core.mach.AluOp.And both_ab three
+            let (both_ba, ar4) ←
+              ssa_sym.sym.Arena.alu ar3 beamc_core.mach.AluOp.And wb wa
+            let (tag_ba, ar5) ←
+              ssa_sym.sym.Arena.alu ar4 beamc_core.mach.AluOp.And both_ba three
+            let b ← certcheck_mach.path_check.says_ne ar5 pre wa wb
+            if b
+            then
+              let (b1, ar6) ←
+                certcheck_mach.path_check.lit_says ar5 lit pol eq tag_ab three
+                  true
+              if b1
+              then ok (true, ar6)
+              else
+                certcheck_mach.path_check.lit_says ar6 lit pol eq tag_ba three
+                  true
+            else ok (false, ar5)
 
 /-- [beamc_core::certcheck_mach::path_check::immediate_imm]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -57776,7 +57797,7 @@ def certcheck_mach.path_check.word_rule
                             else
                               let (b6, ar7) ←
                                 certcheck_mach.path_check.term_eq_fast_rule ar6
-                                  op wa wb lit pol holds
+                                  pre op wa wb lit pol holds
                               if b6
                               then ok (true, ar7, work3)
                               else
@@ -58746,7 +58767,7 @@ def certcheck_mach.path_check.word_rule
                           else
                             let (b6, ar7) ←
                               certcheck_mach.path_check.term_eq_fast_rule ar6
-                                op wa wb lit pol holds
+                                pre op wa wb lit pol holds
                             if b6
                             then ok (true, ar7, work3)
                             else
@@ -59734,7 +59755,7 @@ def certcheck_mach.path_check.word_rule
                           else
                             let (b5, ar6) ←
                               certcheck_mach.path_check.term_eq_fast_rule ar5
-                                op wa wb lit pol holds
+                                pre op wa wb lit pol holds
                             if b5
                             then ok (true, ar6, work2)
                             else
@@ -60700,8 +60721,8 @@ def certcheck_mach.path_check.word_rule
                         then ok (true, ar5, work2)
                         else
                           let (b5, ar6) ←
-                            certcheck_mach.path_check.term_eq_fast_rule ar5 op
-                              wa wb lit pol holds
+                            certcheck_mach.path_check.term_eq_fast_rule ar5 pre
+                              op wa wb lit pol holds
                           if b5
                           then ok (true, ar6, work2)
                           else
@@ -61693,7 +61714,7 @@ def certcheck_mach.path_check.word_rule
                             else
                               let (b6, ar7) ←
                                 certcheck_mach.path_check.term_eq_fast_rule ar6
-                                  op1 wa wb lit pol holds
+                                  pre op1 wa wb lit pol holds
                               if b6
                               then ok (true, ar7, work3)
                               else
@@ -62663,7 +62684,7 @@ def certcheck_mach.path_check.word_rule
                           else
                             let (b6, ar7) ←
                               certcheck_mach.path_check.term_eq_fast_rule ar6
-                                op1 wa wb lit pol holds
+                                pre op1 wa wb lit pol holds
                             if b6
                             then ok (true, ar7, work3)
                             else
@@ -63651,7 +63672,7 @@ def certcheck_mach.path_check.word_rule
                           else
                             let (b5, ar6) ←
                               certcheck_mach.path_check.term_eq_fast_rule ar5
-                                op1 wa wb lit pol holds
+                                pre op1 wa wb lit pol holds
                             if b5
                             then ok (true, ar6, work2)
                             else
@@ -64617,8 +64638,8 @@ def certcheck_mach.path_check.word_rule
                         then ok (true, ar5, work2)
                         else
                           let (b5, ar6) ←
-                            certcheck_mach.path_check.term_eq_fast_rule ar5 op1
-                              wa wb lit pol holds
+                            certcheck_mach.path_check.term_eq_fast_rule ar5 pre
+                              op1 wa wb lit pol holds
                           if b5
                           then ok (true, ar6, work2)
                           else

@@ -378,4 +378,69 @@ theorem compareTerm_tuple_elem_imm_ne_eq {names : List String} (hnodup : names.N
   exact lex_ne_eq_of_getElem ws vs k hk hlen
     (compareWithFuel_imm_ne_eq hnodup himm hne _) o h
 
+/-- On any pair of immediate-tagged values (`.int`, `.atom`, `.nil`, local `.pid`, local `.port`),
+`compareTerm names u v = some .eq` implies `u` and `v` have the same immediate identity (for
+`.atom` using `names.Nodup`; for `.pid`/`.port` same `id`). -/
+theorem compareTerm_imm_same_eq {names : List String} (hnodup : names.Nodup)
+    {u v : FullVal}
+    (hu : (∃ n, u = .int n) ∨ (∃ id, u = .atom id) ∨ u = .nil ∨
+          (∃ e, u = .pid e ∧ e.node = 0) ∨ (∃ e, u = .port e ∧ e.node = 0))
+    (hv : (∃ n, v = .int n) ∨ (∃ id, v = .atom id) ∨ v = .nil ∨
+          (∃ e, v = .pid e ∧ e.node = 0) ∨ (∃ e, v = .port e ∧ e.node = 0))
+    (heq : u.compareTerm names v = some .eq) :
+    (∃ n, u = .int n ∧ v = .int n) ∨
+    (∃ id, u = .atom id ∧ v = .atom id) ∨
+    (u = .nil ∧ v = .nil) ∨
+    (∃ ea eb, u = .pid ea ∧ v = .pid eb ∧ ea.node = 0 ∧ eb.node = 0 ∧ ea.id = eb.id) ∨
+    (∃ ea eb, u = .port ea ∧ v = .port eb ∧ ea.node = 0 ∧ eb.node = 0 ∧ ea.id = eb.id) := by
+  unfold compareTerm at heq
+  rcases hu with ⟨a, rfl⟩ | ⟨a, rfl⟩ | rfl | ⟨ea, rfl, ha0⟩ | ⟨ea, rfl, ha0⟩ <;>
+  rcases hv with ⟨b, rfl⟩ | ⟨b, rfl⟩ | rfl | ⟨eb, rfl, hb0⟩ | ⟨eb, rfl, hb0⟩ <;>
+  simp only [comparisonDepth, compareWithFuel, rank, Option.bind_eq_bind, Option.bind_some] at heq
+  all_goals
+    first
+    | exact absurd rfl (thenCompare_ne_eq (by decide) heq)
+    | skip
+  · -- int / int
+    simp only [show compare (0 : Nat) 0 = .eq from rfl, thenCompare, ↓reduceIte,
+      Option.some.injEq] at heq
+    have hab : a = b := by
+      cases hc : compare a b with
+      | lt => simp [hc] at heq
+      | gt => simp [hc] at heq
+      | eq =>
+        change compareOfLessAndEq a b = .eq at hc
+        unfold compareOfLessAndEq at hc
+        by_cases h1 : a < b <;> by_cases h2 : a = b <;> simp [h1, h2] at hc ⊢
+    subst hab; exact .inl ⟨a, rfl, rfl⟩
+  · -- atom / atom
+    simp only [show compare (1 : Nat) 1 = .eq from rfl, thenCompare, ↓reduceIte] at heq
+    by_cases hab : a = b
+    · subst hab; exact .inr (.inl ⟨a, rfl, rfl⟩)
+    · exact absurd rfl (atoms_ne_eq hnodup hab heq)
+  · -- nil / nil
+    exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+  · -- pid / pid
+    simp only [show compare (5 : Nat) 5 = .eq from rfl, thenCompare, ↓reduceIte,
+      ha0, hb0, nodes] at heq
+    split at heq
+    · rename_i hsc
+      have hid : ea.id = eb.id := by
+        cases hs : compare ea.serial eb.serial
+        · rw [hs] at hsc; simp [Ordering.then] at hsc
+        · rw [hs] at hsc; simp only [Ordering.then] at hsc; exact (nat_compare_eq_iff _ _).mp hsc
+        · rw [hs] at hsc; simp [Ordering.then] at hsc
+      exact .inr (.inr (.inr (.inl ⟨ea, eb, rfl, rfl, ha0, hb0, hid⟩)))
+    · rename_i hne_sc
+      exact absurd (Option.some.inj heq) hne_sc
+  · -- port / port
+    simp only [show compare (4 : Nat) 4 = .eq from rfl, thenCompare, ↓reduceIte,
+      ha0, hb0, nodes, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at heq
+    have hid : ea.id = eb.id := by
+      cases hc : compare ea.creation eb.creation
+      · rw [hc] at heq; simp [Ordering.then] at heq
+      · rw [hc] at heq; simp only [Ordering.then] at heq; exact (nat_compare_eq_iff _ _).mp heq
+      · rw [hc] at heq; simp [Ordering.then] at heq
+    exact .inr (.inr (.inr (.inr ⟨ea, eb, rfl, rfl, ha0, hb0, hid⟩)))
+
 end BeamcProofs.Spec.FullVal
