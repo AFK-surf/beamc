@@ -119,7 +119,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps0', _, _, _, _, _, _, _, _, _, _, _, _,
-    _, -, -, -, -, -, -, hloop, -, -, -, -, -, -, _, hpsS0⟩ := hs0
+    _, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, hpsS0⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
   rw [h2, show psS0.bars = ps0'.bars from congrArg (·.bars) hpsS0]

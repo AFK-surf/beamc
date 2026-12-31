@@ -3747,18 +3747,23 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
         (hseg step.val stp hstp).2.2.2 op' imm' args' roots hk a wd hm)
       ht
     exact ⟨nk2, by
-      unfold StateNodeF BeamcProofs.CertCheck.Live.StateNode at nst2 ⊢
-      dsimp only at nst2 ⊢
+      intro hsn
+      unfold StateNodeF BeamcProofs.CertCheck.Live.StateNode at nst2 hsn
       have hregs : st3.regs = st2.regs := by rw [hof]
-      have hcsr' : st3.csr_homes = st2.csr_homes := by rw [hof]
       have hmem : st3.mem = st2.mem := by rw [hof]
-      have hh0 : st3.heap0 = st2.heap0 := by rw [hof]
       have hterms : st3.terms = st2.terms := by rw [hof]
       have hflags : st3.flags = st2.flags := by rw [hof]
-      have hraw : st3.raw = st2.raw := by rw [hof]
-      have hmoved : st3.moved = st2.moved := by rw [hof]
-      have hpast : st3.past = st2.past := by rw [hof]
-      have hepoch : st3.epoch = st2.epoch := by rw [hof]
-      simpa only [hregs, hcsr', hmem, hh0, hterms, hflags, hraw, hmoved, hpast, hepoch] using nst2⟩
+      have hepr : st3.epoch_regs = st2.epoch_regs := by rw [hof]
+      dsimp only at nst2 hsn
+      rw [hregs, hmem, hepr, hterms, hflags] at hsn
+      rcases hsn with (hr | hm | ⟨e, he, hex⟩ | hepr' | ht') | hf
+      · exact nst2 (.inl (.inl hr))
+      · exact nst2 (.inl (.inr (.inl hm)))
+      · rcases (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).tags e he with h | ⟨hterm, -⟩
+        · exact nst2 (.inl (.inr (.inr (.inl ⟨e, h, hex⟩))))
+        · exact nst2 (.inl (.inr (.inr (.inr (.inr ⟨e.1, hterm, hex⟩)))))
+      · exact nst2 (.inl (.inr (.inr (.inr (.inl hepr')))))
+      · exact nst2 (.inl (.inr (.inr (.inr (.inr ht')))))
+      · exact nst2 (.inr hf)⟩
 
 end BeamcProofs.CertCheck.PendFresh
