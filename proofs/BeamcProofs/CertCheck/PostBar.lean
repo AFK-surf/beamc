@@ -2414,9 +2414,9 @@ private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
     obtain ⟨v1, hv1, h1⟩ := hpush1 d1
     refine ⟨alloc.vec.Vec.from [d1, d2] (by simp; scalar_tac), ?_, by simp [alloc.vec.Vec.from_val]⟩
     rw [hv1]
-    simp only [alloc.vec.Vec.push, h1]
-    have hle : 2 ≤ Usize.max := by scalar_tac
-    simp [hle]
+    simp only [alloc.vec.Vec.push]
+    have hlt : v1.val.length < U32.max ∨ v1.val.length < Usize.max := .inl (by rw [h1]; simp; scalar_tac)
+    simp [hlt, h1]
   have hclone : ∀ (l : List BeamcCore.Opt.ssa.ValId),
       ∃ r : { l' : List BeamcCore.Opt.ssa.ValId // l'.length = l.length },
         List.mapM_with_length BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r ∧
