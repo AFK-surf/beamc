@@ -344,8 +344,10 @@ fn own_line() -> &'static Line {
     line
 }
 
-pub(crate) fn limits_allocations() -> bool {
-    line().limit < i64::MAX
+/// The limit of the account that this thread charges: none for what is made for another scope, which
+/// its sender pays.
+pub(crate) fn limit() -> usize {
+    bytes_of(line().limit)
 }
 
 /// Checks the account that the allocation will actually be posted to.

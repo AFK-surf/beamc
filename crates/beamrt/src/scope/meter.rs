@@ -117,7 +117,7 @@ impl Meter {
         let scope = super::current();
         // The program's constants count for no scope, and any may be compared. What is refused
         // once is refused again.
-        let bytes = if scope.is_ending() { 0 } else { scope.account().limit().saturating_add(crate::heap::literal_bytes()) };
+        let bytes = if scope.is_ending() { 0 } else { crate::account::limit().saturating_add(crate::heap::literal_bytes()) };
         Self { scope, left: bytes / size_of::<u64>(), unpolled: scope.island().unpolled.load(Ordering::Relaxed) }
     }
 
@@ -125,7 +125,7 @@ impl Meter {
     #[inline(never)]
     fn poll(&mut self) -> bool {
         let reds = std::mem::take(&mut self.unpolled) / WORDS_PER_RED;
-        let all = self.scope.account().limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
+        let all = crate::account::limit().saturating_add(crate::heap::literal_bytes()) / size_of::<u64>();
         let most = (TIMES_ALL * (all / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
         if crate::account::charge_running(reds as i64) < -(most as i64) {
             return self.refuse();
