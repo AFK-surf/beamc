@@ -735,7 +735,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 32
+    iterate 33
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -1151,7 +1151,15 @@ private theorem bs_create_bin_narrow_true {args : Slice beam.BeamArg}
       | Unsigned u =>
         have bu : b3 = true := by cases b3 <;> first | rfl | simp at h
         subst bu
-        exact ⟨u, rfl, by simpa using hb3⟩
+        obtain ⟨u32m, hu32m, hb3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb3
+        have u32v : u32m.val = U32.max := by
+          simp only [lift, Result.ok.injEq] at hu32m
+          rw [← hu32m, UScalar.cast_val_eq]
+          simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits, UScalarTy.U64_numBits_eq]
+        have hle : u ≤ u32m := by
+          have := Result.ok_injective hb3
+          simpa using this
+        exact ⟨u, rfl, by scalar_tac⟩
       | _ => simp at hb3; subst hb3; simp at h
     obtain ⟨unit, hunitEq, unitLe⟩ := hunit
     have b3t : b3 = true := by cases b3 <;> first | rfl | simp at h
@@ -1163,34 +1171,32 @@ private theorem bs_create_bin_narrow_true {args : Slice beam.BeamArg}
       | List l =>
         refine ⟨l, rfl, ?_⟩
         simp only [alloc.vec.Vec.len] at h
-        have := Result.ok_injective h
-        omega
+        obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have hi2z : i2 = 0#usize := by simpa using Result.ok_injective h
+        subst hi2z
+        have sp := UScalar.rem_spec (alloc.vec.Vec.len l) (y := 6#usize) (by decide)
+        rw [hi2] at sp
+        simp only [Aeneas.Std.WP.spec_ok] at sp
+        have hv : i2.val = l.val.length % 6 := by
+          simpa [alloc.vec.Vec.len_val] using sp
+        rw [← hv, hi2z]
+        rfl
       | _ => simp at h
     obtain ⟨l, hlistEq, mod6⟩ := hlist
-    have argsEq : args.val = [.Label 0#u32, args.val[1]'(by omega), .Unsigned live, .Unsigned unit,
-        args.val[4]'(by omega), .List l] := by
-      have g0 : args.val[0]'(by omega) = .Label 0#u32 := by
-        have : args.val[0]? = some a0 := by simpa [Slice.index_usize] using h0
-        simpa [List.getElem?_eq_getElem (by omega), ha0] using this
-      have g2 : args.val[2]'(by omega) = .Unsigned live := by
-        have : args.val[2]? = some a2 := by simpa [Slice.index_usize] using h2
-        simpa [List.getElem?_eq_getElem (by omega), hliveEq] using this
-      have g3 : args.val[3]'(by omega) = .Unsigned unit := by
-        have : args.val[3]? = some a3 := by simpa [Slice.index_usize] using h3
-        simpa [List.getElem?_eq_getElem (by omega), hunitEq] using this
-      have g5 : args.val[5]'(by omega) = .List l := by
-        have : args.val[5]? = some a5 := by simpa [Slice.index_usize] using h5
-        simpa [List.getElem?_eq_getElem (by omega), hlistEq] using this
-      apply List.ext_getElem (by simpa using len)
-      intro j hj _
-      match j with
-      | 0 => exact g0
-      | 1 => rfl
-      | 2 => exact g2
-      | 3 => exact g3
-      | 4 => rfl
-      | 5 => exact g5
-    exact ⟨args.val[1]'(by omega), live, unit, args.val[4]'(by omega), l, argsEq, unitLe, mod6⟩
+    have g0 : args.val[0]? = some (.Label 0#u32) := by rw [← ha0]; exact slice_get h0
+    have g2 : args.val[2]? = some (.Unsigned live) := by rw [← hliveEq]; exact slice_get h2
+    have g3 : args.val[3]? = some (.Unsigned unit) := by rw [← hunitEq]; exact slice_get h3
+    have g5 : args.val[5]? = some (.List l) := by rw [← hlistEq]; exact slice_get h5
+    have hval : ∃ heap dst, args.val = [.Label 0#u32, heap, .Unsigned live, .Unsigned unit, dst, .List l] := by
+      match hx : args.val with
+      | [v0, v1, v2, v3, v4, v5] =>
+        rw [hx] at g0 g2 g3 g5
+        simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at g0 g2 g3 g5
+        exact ⟨v1, v4, by rw [g0, g2, g3, g5]⟩
+      | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ =>
+        rw [hx] at len; simp at len
+    obtain ⟨heap, dst, argsEq⟩ := hval
+    exact ⟨heap, live, unit, dst, l, argsEq, unitLe, mod6⟩
   · simp [six] at h
 
 /-- `update_record` (`update_record_narrow`). -/
