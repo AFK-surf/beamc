@@ -2510,8 +2510,8 @@ theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verif
         have hbi_val : biNext.val = bi1.val + 1 := by
           have := UScalar.add_equiv bi1 1#usize; rw [hbiNext] at this; simp at this; omega
         have hdm' : (s, back) = alloc.vec.Vec.deref_mut a1 := (Result.ok_injective hdm).symm
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm'
         have hdm1' : (s2, back1) = alloc.vec.Vec.deref_mut (back s1) := (Result.ok_injective hdm1).symm
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm1'
         intro v hv
         dsimp only at hv
