@@ -1088,6 +1088,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       dsimp only at hcmp0 ⊢
       exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp0))
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only
   rw [hi3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i3, rfl, ?_⟩
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo1]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo1, rfl, ?_⟩
@@ -1110,6 +1111,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       dsimp only at hcall ⊢
       exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcall))
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only
   rw [hi5]; apply (bind_eq_ok _ _ _).mpr; refine ⟨i5, rfl, ?_⟩
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hmo3]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo3, rfl, ?_⟩
@@ -1134,6 +1136,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
       dsimp only at hcmp1 ⊢
       exact congrArg (fun b => ok (p, b)) (congrArg Prod.snd (Result.ok_injective hcmp1))
   obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only
   rw [hmo4]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo4, rfl, ?_⟩
   obtain ⟨h2, hh2, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hh2]; apply (bind_eq_ok _ _ _).mpr; refine ⟨h2, rfl, ?_⟩
@@ -1312,9 +1315,11 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
             have hres : residual = core.result.Result.Err ev := by
               have h' := Result.ok_injective hcf
-              simpa using h'
+              simpa using h'.symm
             rw [hres] at hr2
             dsimp only at hr2 er
+            simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr2
+            obtain ⟨_, -, hr2⟩ := (bind_eq_ok _ _ _).mp hr2
             rw [← Result.ok_injective hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
@@ -1365,9 +1370,11 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
             have hres : residual = core.result.Result.Err ev := by
               have h' := Result.ok_injective hcf
-              simpa using h'
+              simpa using h'.symm
             rw [hres] at hr2
             dsimp only at hr2 er
+            simp only [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr2
+            obtain ⟨_, -, hr2⟩ := (bind_eq_ok _ _ _).mp hr2
             rw [← Result.ok_injective hr2] at er
             cases er
       · cases congrArg Prod.fst (Result.ok_injective h)
