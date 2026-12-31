@@ -67,7 +67,7 @@ case beamc_scope:run(#{memory => 64_000_000, timeout => 500}, fun plugin:render/
 end,
 {ok, Scope} = beamc_scope:start(#{memory => 64_000_000}, fun plugin:serve/1, self()),
 #{memory := _, peak := _, processes := _} = beamc_scope:info(Scope),
-0 = beamc_scope:stop(Scope).
+_Unreceived = beamc_scope:stop(Scope).
 ```
 
 ```elixir
@@ -110,4 +110,3 @@ out must not hold an atom that the program does not have.
   Hand the entry what it needs.
 - **It is not a second operating system process.** A scope does not protect from a flaw in the runtime
   itself, nor from what a program can learn from timing.
-- A pattern given to `re` in a scope may be 8 KiB long at most.
