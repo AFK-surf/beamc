@@ -540,4 +540,28 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
     rw [if_pos ⟨hne_ov, hregs w ov hw hnode hne_ov hnr⟩]
     exact hes
 
+/-- `hlinkT` for `postBar_of_inv_allow` from `ValLinkV`, `DeadIsMapGet`, `EnvTyped`, and `VnLane`. -/
+theorem hlinkT_of_valLink {X : CutCtx World} {ar2 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS ps' : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {Es : Env}
+    (hpre : ar2.nodes.val <+: arS.nodes.val)
+    (hlink : ValLinkV arS arS vn Es)
+    (hnd : DeadIsMapGet arS psS ps' vn Es)
+    (hvnl : BeamcProofs.CertCheck.VnLane.VnLane vn)
+    (envT : BeamcProofs.SsaSym.EnvTyped X.f Es) :
+    ∀ b u t v, ar2.nodes.val[b]? = some (.Val u) →
+      X.f.val_types.val[u.val]? = some .Term → vn b = some (t, v) → t = .Term := by
+  intro b u t v hnode hft hvn
+  have hlt2 := (List.getElem?_eq_some_iff.mp hnode).1
+  have hnodeS : arS.nodes.val[b]? = some (.Val u) :=
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
+  have hden : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es b = some v := by
+    rcases hlink b t v hlt2 hvn with hd | hdead
+    · exact hd
+    · exact absurd hnodeS ((hnd b t v hdead hvn).2 u)
+  rw [BeamcProofs.SsaSym.denote] at hden
+  simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hnodeS, Option.map_some,
+    BeamcProofs.SsaSym.Ext.absNode] at hden
+  exact (hvnl b t v hvn).trans (envT.1 u.val .Term v hft hden).1
+
 end BeamcProofs.CertCheck.CutWalk
