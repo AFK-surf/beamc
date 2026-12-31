@@ -540,7 +540,7 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
       (fun out => Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack) := by
   rintro ⟨res, after, outArgs⟩ run
   have hs : after.hstack = s.hstack :=
-    LiftStackFields.lift_bs_segment s input l k args idx (res, after, outArgs) run
+    LiftStackFields.Worker.lift_bs_segment s input l k args idx (res, after, outArgs) run
   refine ⟨?_, hs⟩
   have hcur : Steps direct made avoid rows s s := Steps.refl good
   unfold FnLift.lift_bs_segment at run
@@ -548,19 +548,17 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
       f >>= g = ok b → ∃ a, f = ok a ∧ g a = ok b := fun h => (bind_eq_ok _ _ _).mp h
   repeat first
     | (obtain ⟨⟨r, s1⟩, readRun, run⟩ := step_ok run
-       have hcur' := hcur.trans (read_steps _ _ _ _ hcur.1 _ readRun)
-       clear hcur readRun
-       rename_i s1 r
-       let hcur := hcur')
+       have hcur := hcur.trans (read_steps _ _ _ _ hcur.1 _ readRun)
+       clear readRun)
     | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
        exact hcur)
     | (obtain ⟨_, _, run⟩ := step_ok run)
     | (split at run)
-    | (simp only [core.result.Result.Insts.CoreOpsTry.branch] at run)
-    | (obtain rfl := Result.ok_injective run)
   all_goals first
     | exact hcur
-    | (cases ‹core.result.Result _ _› <;> simp_all [core.result.Result.Insts.CoreOpsTry.branch])
+    | (try simp only [core.result.Result.Insts.CoreOpsTry.branch] at run
+       try obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+       exact hcur)
 
 /-- Walking the segment list of `bs_create_bin` only appends reads and leaves the handler stack alone. -/
 theorem lift_bs_segments_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
@@ -641,9 +639,9 @@ theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
       unfold FnLift.lift_bs_create at createRun
       obtain ⟨bi, hbi, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
       have biEq : bi = ins := by
-        have : input.m.code.val[idx.val]? = some bi := by
-          simpa [alloc.vec.Vec.index, Slice.index_usize] using hbi
-        exact Option.some.inj (this.symm.trans atIdx)
+        obtain ⟨hi, hbi'⟩ := vidx_ok input.m.code idx bi hbi
+        rw [hbi']
+        simpa [List.getElem?_eq_getElem hi] using atIdx
       subst biEq
       obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
       obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
@@ -658,11 +656,10 @@ theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
         obtain ⟨segments, argsVec⟩ := val0
         obtain ⟨ba1, hba1, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
         have ba1Eq : ba1 = .Label 0#u32 := by
+          obtain ⟨hi0, hba1'⟩ := vidx_ok ins.args 0#usize ba1 hba1
           have := congrArg (fun xs => xs[0]?) args.1
-          simp only [List.getElem?_cons_zero] at this
-          have hget : ins.args.val[0]? = some ba1 := by
-            simpa [alloc.vec.Vec.index, Slice.index_usize] using hba1
-          exact Option.some.inj (hget.symm.trans this)
+          rw [List.getElem?_eq_getElem (by simpa using hi0)] at this
+          simpa [hba1'] using this
         subst ba1Eq
         obtain ⟨⟨r1, s3⟩, failRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
         have noFail : FnLift.fail_edge s2 input (.Label 0#u32) idx = ok (.Ok none, s2) := by
