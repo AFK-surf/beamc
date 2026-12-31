@@ -421,7 +421,7 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     (hbc_eq : ∃ bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = ok bv ∧ bar_cont = alloc.vec.Vec.deref bv)
-    (hsa_eq : ∃ (sa : alloc.vec.Vec Bool) w1 ar3 st env rd lits,
+    (hsa_eq : ∃ sa : alloc.vec.Vec Bool, ∃ w1 ar3 st env rd lits,
       StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
       certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
         (alloc.vec.Vec.deref rd) = ok sa ∧

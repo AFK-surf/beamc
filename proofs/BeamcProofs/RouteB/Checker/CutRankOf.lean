@@ -84,7 +84,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     unfold CurRun
     simpa using r
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, we⟩,
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, we⟩,
     pairs, -, -⟩ := src_walk_end hA
   obtain ⟨gb, ws, rfl⟩ := he.edge (walk_end we rfl c0)
   -- the source walk ends along an edge too

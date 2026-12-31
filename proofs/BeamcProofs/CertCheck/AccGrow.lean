@@ -28,7 +28,7 @@ theorem tgtAt_fine (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y
   | event _ _ _ => exact .inl rfl
   | iter h0 hi =>
     obtain ⟨_, _, z, hz, fz⟩ := BeamcProofs.CertCheck.WalkNext.tgtAt_next hA
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, h0⟩ (iter_running hi)
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, h0⟩ (iter_running hi)
     have e := Result.ok_injective (Eq.trans (Eq.symm hi) hz)
     simp only [ControlFlow.cont.injEq] at e
     exact e ▸ fz

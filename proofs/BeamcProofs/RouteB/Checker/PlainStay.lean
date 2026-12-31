@@ -86,15 +86,15 @@ theorem walk_step (hr : RunAt X c π' i pi ci ar0 w0 tr) :
             ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) ∧ Facts ar2) := by
   obtain ⟨-, hA, ht, hlt, -⟩ := hr
   obtain ⟨y', psT', lits, ht', hrun', fa', -⟩ := tgtAt_facts hA ht (i + 1) hlt
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hw⟩ := ht'
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hw⟩ := ht'
   rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, st3, cur2, hte, hp, rfl⟩
   · have hT : TgtAt X pi ci ar0 w0 i y psT' lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hwy⟩
     have hy := iter_running hi
     obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
     exact ⟨hpc, hsg, y, psT', lits, hT, hy, fa, vu, .inl ⟨y', hi, hrun', fa'⟩⟩
   · have hT : TgtAt X pi ci ar0 w0 i y ps lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, hsr, hal, hpr, htrs, hsm, hbf, hbc, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, bar_cont, smf_allow, hsr, hal, hpr, htrs, hsm, hbf, hbc, hsmf, hwy⟩
     have hy := iter_running hi
     obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
     exact ⟨hpc, hsg, y, ps, lits, hT, hy, fa, vu, .inr ⟨ar, st1, cur, ev, psT', ar2, st2, cur2, hi, hte, fa'⟩⟩
