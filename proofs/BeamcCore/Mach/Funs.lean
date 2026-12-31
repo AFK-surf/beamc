@@ -47439,63 +47439,11 @@ def mach.rt_val (s : mach.Sel) (v : ssa.ValId) : Result mach.RtArg := do
   let s2 := alloc.vec.Vec.deref s.plan.skip_def
   mach.planned_rt_arg s1 s2 v
 
-/-- [beamc_core::mach::filter_clobbered_registers]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop_body]
-def mach.filter_clobbered_registers_loop.body
-  (live : Slice Std.U8) (clobbered : Slice Std.U8)
-  (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
-    Std.U8))
-  := do
-  let i1 := Slice.len live
-  if i < i1
-  then
-    let r ← Slice.index_usize live i
-    let b ← mach.regs_contains clobbered r
-    let regs1 ← if b
-                  then alloc.vec.Vec.push regs r
-                  else ok regs
-    let i2 ← i + 1#usize
-    ok (cont (regs1, i2))
-  else ok (done regs)
-
-/-- [beamc_core::mach::filter_clobbered_registers]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop]
-def mach.filter_clobbered_registers_loop
-  (live : Slice Std.U8) (clobbered : Slice Std.U8)
-  (regs : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  loop
-    (fun (regs1, i1) => mach.filter_clobbered_registers_loop.body live
-      clobbered regs1 i1)
-    (regs, i)
-
-/-- [beamc_core::mach::filter_clobbered_registers]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[reducible]
-def mach.filter_clobbered_registers
-  (live : Slice Std.U8) (clobbered : Slice Std.U8) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  mach.filter_clobbered_registers_loop live clobbered (alloc.vec.Vec.new
-    Std.U8) 0#usize
-
 /-- [beamc_core::mach::cold_live_bif_cmp_regs]:
     Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.cold_live_bif_cmp_regs
   (s : mach.Sel) : Result (alloc.vec.Vec Std.U8) := do
-  let i ← Slice.index_usize s.ri.args 0#usize
-  let i1 ← Slice.index_usize s.ri.args 1#usize
-  let i2 ← Slice.index_usize s.ri.args 2#usize
-  let i3 ← Slice.index_usize s.ri.args 3#usize
-  let all ← mach.cold_live_regs s
-  let s1 := alloc.vec.Vec.deref all
-  let s2 ←
-    lift (Array.to_slice (Array.make 5#usize [ i, i1, i2, i3, s.ri.cret ]))
-  mach.filter_clobbered_registers s1 s2
+  mach.cold_live_regs s
 
 /-- [beamc_core::mach::unary_value_types]:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -48932,53 +48880,56 @@ def mach.is_known_float_here_loop.body
   := do
   if steps < 32#i32
   then
-    let i := Slice.len npred
-    if cur < i
+    if cur != 0#usize
     then
-      let i1 ← Slice.index_usize npred cur
-      if i1 = 1#u32
+      let i := Slice.len npred
+      if cur < i
       then
-        let pred ← Slice.index_usize last_pred cur
-        let i2 := Slice.len blocks
-        if pred >= i2
-        then ok (done false)
-        else
-          if pred = cur
+        let i1 ← Slice.index_usize npred cur
+        if i1 = 1#u32
+        then
+          let pred ← Slice.index_usize last_pred cur
+          let i2 := Slice.len blocks
+          if pred >= i2
           then ok (done false)
           else
-            let sb ← Slice.index_usize blocks cur
-            let s := alloc.vec.Vec.deref sb.params
-            let param_idx ← mach.find_param_index s cur_v
-            let sb1 ← Slice.index_usize blocks pred
-            let (ok1, next_v, then_cond) ←
-              mach.pred_arm_remap sb1.term cur param_idx cur_v
-            if ok1
-            then
-              match then_cond with
-              | none =>
-                let s1 := alloc.vec.Vec.deref sb1.instrs
-                let i3 := alloc.vec.Vec.len sb1.instrs
-                let b ← mach.block_proves_float literals s1 i3 next_v
-                if b
-                then ok (done true)
-                else
-                  let steps1 ← steps + 1#i32
-                  ok (cont (pred, next_v, steps1))
-              | some cond =>
-                let s1 := alloc.vec.Vec.deref sb1.instrs
-                let b ← mach.block_tests_float s1 cond next_v
-                if b
-                then ok (done true)
-                else
-                  let s2 := alloc.vec.Vec.deref sb1.instrs
+            if pred = cur
+            then ok (done false)
+            else
+              let sb ← Slice.index_usize blocks cur
+              let s := alloc.vec.Vec.deref sb.params
+              let param_idx ← mach.find_param_index s cur_v
+              let sb1 ← Slice.index_usize blocks pred
+              let (ok1, next_v, then_cond) ←
+                mach.pred_arm_remap sb1.term cur param_idx cur_v
+              if ok1
+              then
+                match then_cond with
+                | none =>
+                  let s1 := alloc.vec.Vec.deref sb1.instrs
                   let i3 := alloc.vec.Vec.len sb1.instrs
-                  let b1 ← mach.block_proves_float literals s2 i3 next_v
-                  if b1
+                  let b ← mach.block_proves_float literals s1 i3 next_v
+                  if b
                   then ok (done true)
                   else
                     let steps1 ← steps + 1#i32
                     ok (cont (pred, next_v, steps1))
-            else ok (done false)
+                | some cond =>
+                  let s1 := alloc.vec.Vec.deref sb1.instrs
+                  let b ← mach.block_tests_float s1 cond next_v
+                  if b
+                  then ok (done true)
+                  else
+                    let s2 := alloc.vec.Vec.deref sb1.instrs
+                    let i3 := alloc.vec.Vec.len sb1.instrs
+                    let b1 ← mach.block_proves_float literals s2 i3 next_v
+                    if b1
+                    then ok (done true)
+                    else
+                      let steps1 ← steps + 1#i32
+                      ok (cont (pred, next_v, steps1))
+              else ok (done false)
+        else ok (done false)
       else ok (done false)
     else ok (done false)
   else ok (done false)
@@ -61416,7 +61367,6 @@ def mach.peephole.peephole_local_twice
 /-- [beamc_core::mach::peephole::shared_tail_label]:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 def mach.peephole.shared_tail_label
-  (ops : Slice mach.MachOp) (is_dispatch : Slice Bool)
   (label_at_pos : Slice Std.U32) (next_label : Std.U32) (pos : Std.Usize) :
   Result (Std.U32 × (Slice Std.U32) × Std.U32)
   := do
@@ -61424,33 +61374,9 @@ def mach.peephole.shared_tail_label
   if assigned != mach.peephole.NO_LABEL
   then ok (assigned, label_at_pos, next_label)
   else
-    let preceding ←
-      if pos > 0#usize
-      then
-        do
-        let i ← pos - 1#usize
-        let mo ← Slice.index_usize ops i
-        mach.peephole.label_of mo
-      else ok none
-    match preceding with
-    | none =>
-      let next_label1 ← next_label + 1#u32
-      let label_at_pos1 ← Slice.update label_at_pos pos next_label
-      ok (next_label, label_at_pos1, next_label1)
-    | some existing =>
-      let i ← lift (UScalar.cast .Usize existing)
-      let i1 := Slice.len is_dispatch
-      if i >= i1
-      then ok (existing, label_at_pos, next_label)
-      else
-        let i2 ← lift (UScalar.cast .Usize existing)
-        let b ← Slice.index_usize is_dispatch i2
-        if b
-        then
-          let next_label1 ← next_label + 1#u32
-          let label_at_pos1 ← Slice.update label_at_pos pos next_label
-          ok (next_label, label_at_pos1, next_label1)
-        else ok (existing, label_at_pos, next_label)
+    let next_label1 ← next_label + 1#u32
+    let label_at_pos1 ← Slice.update label_at_pos pos next_label
+    ok (next_label, label_at_pos1, next_label1)
 
 /-- [beamc_core::mach::peephole::is_whole_tail_block]: loop body 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
@@ -65766,6 +65692,278 @@ def mach.peephole.suffix_flags_self_contained
   := do
   mach.peephole.suffix_flags_self_contained_loop ops «end» target false start
 
+/-- [beamc_core::mach::peephole::splits_resolver_tail]:
+    Source: 'crates/beamc-core/src/mach/peephole.rs' -/
+def mach.peephole.splits_resolver_tail
+  (ops : Slice mach.MachOp) (pos : Std.Usize) : Result Bool := do
+  if pos < 3#usize
+  then ok false
+  else
+    let i ← pos + 1#usize
+    let i1 := Slice.len ops
+    if i >= i1
+    then ok false
+    else
+      let i2 ← pos - 3#usize
+      let mo ← Slice.index_usize ops i2
+      let after_resolver ←
+        match mo with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc func _ =>
+          do
+          let i3 ←
+            abi_names.native_thunk.NativeThunk.func_id
+              abi_names.native_thunk.NativeThunk.ApplyMfaPacked
+          ok (func = i3)
+        | mach.MachOp.CallRt rs _ =>
+          match rs with
+          | mach.RtSym.Yield => ok false
+          | mach.RtSym.GcAlloc => ok false
+          | mach.RtSym.GrowStack => ok false
+          | mach.RtSym.Raise => ok false
+          | mach.RtSym.ApplyMfa => ok true
+          | mach.RtSym.Send => ok false
+          | mach.RtSym.RecvPeek => ok false
+          | mach.RtSym.RecvWait => ok false
+          | mach.RtSym.RecvRemove => ok false
+          | mach.RtSym.BifAdd => ok false
+          | mach.RtSym.BifSub => ok false
+          | mach.RtSym.BifMul => ok false
+          | mach.RtSym.BifDiv => ok false
+          | mach.RtSym.BifRem => ok false
+          | mach.RtSym.BifCmp => ok false
+          | mach.RtSym.ApplyFun => ok true
+          | mach.RtSym.MakeFun => ok false
+          | mach.RtSym.Prim => ok false
+          | mach.RtSym.BsStartMatch => ok false
+          | mach.RtSym.BsMatch => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let i3 ← pos - 2#usize
+      let mo1 ← Slice.index_usize ops i3
+      let is_cmp_zero ←
+        match mo1 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ i4 =>
+          match i4 with
+          | 0#iscalar => ok true
+          | _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let i4 ← pos - 1#usize
+      let mo2 ← Slice.index_usize ops i4
+      let is_jcc_eq ←
+        match mo2 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc c _ =>
+          match c with
+          | mach.Cond.Eq => ok true
+          | mach.Cond.Ne => ok false
+          | mach.Cond.Lt => ok false
+          | mach.Cond.Le => ok false
+          | mach.Cond.Gt => ok false
+          | mach.Cond.Ge => ok false
+          | mach.Cond.Ult => ok false
+          | mach.Cond.Ule => ok false
+          | mach.Cond.Ugt => ok false
+          | mach.Cond.Uge => ok false
+          | mach.Cond.Ovf => ok false
+          | mach.Cond.NoOvf => ok false
+          | mach.Cond.MulOvf => ok false
+          | mach.Cond.Unord => ok false
+          | mach.Cond.Ord => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let mo3 ← Slice.index_usize ops pos
+      let is_frame_exit ←
+        match mo3 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok true
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let mo4 ← Slice.index_usize ops i
+      let is_tail_ind ←
+        match mo4 with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok false
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok true
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      if after_resolver
+      then
+        if is_cmp_zero
+        then
+          if is_jcc_eq
+          then if is_frame_exit
+               then ok is_tail_ind
+               else ok false
+          else ok false
+        else ok false
+      else ok false
+
 /-- [beamc_core::mach::peephole::splits_call_check]:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 def mach.peephole.splits_call_check
@@ -66019,7 +66217,19 @@ def mach.peephole.merge_tails_loop1_loop0.body
         if b2
         then let lcp1 ← lcp - 1#usize
              ok (cont lcp1)
-        else ok (done (canon, t, lcp))
+        else
+          let i7 ← i1 - lcp
+          let b3 ← mach.peephole.splits_resolver_tail ops i7
+          if b3
+          then let lcp1 ← lcp - 1#usize
+               ok (cont lcp1)
+          else
+            let i8 ← i5 - lcp
+            let b4 ← mach.peephole.splits_resolver_tail ops i8
+            if b4
+            then let lcp1 ← lcp - 1#usize
+                 ok (cont lcp1)
+            else ok (done (canon, t, lcp))
     else let lcp1 ← lcp - 1#usize
          ok (cont lcp1)
   else ok (done (canon, t, lcp))
@@ -66079,11 +66289,10 @@ def mach.peephole.merge_tails_loop1.body
         else ok min_saved_hot
       if whole_block
       then
-        let s1 := alloc.vec.Vec.deref is_dispatch
-        let (s2, deref_mut_back) ←
+        let (s1, deref_mut_back) ←
           lift (alloc.vec.Vec.deref_mut label_at_pos)
-        let (lbl, s3, next_label1) ←
-          mach.peephole.shared_tail_label ops s1 s2 next_label canon_pos
+        let (lbl, s2, next_label1) ←
+          mach.peephole.shared_tail_label s1 next_label canon_pos
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             Std.Usize) rep_end rep_start
@@ -66093,18 +66302,17 @@ def mach.peephole.merge_tails_loop1.body
         let k1 ← k + 1#usize
         let rep_lbl1 := index_mut_back1 lbl
         let rep_end1 := index_mut_back i3
-        let label_at_pos1 := deref_mut_back s3
+        let label_at_pos1 := deref_mut_back s2
         ok (cont (next_label1, label_at_pos1, rep_end1, rep_lbl1, true, canon1,
           k1))
       else
         let i5 ← mach.peephole.suffix_net_saved ops canon_pos i1 target
         if i5 >= min_saved
         then
-          let s1 := alloc.vec.Vec.deref is_dispatch
-          let (s2, deref_mut_back) ←
+          let (s1, deref_mut_back) ←
             lift (alloc.vec.Vec.deref_mut label_at_pos)
-          let (lbl, s3, next_label1) ←
-            mach.peephole.shared_tail_label ops s1 s2 next_label canon_pos
+          let (lbl, s2, next_label1) ←
+            mach.peephole.shared_tail_label s1 next_label canon_pos
           let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
               Std.Usize) rep_end rep_start
@@ -66114,7 +66322,7 @@ def mach.peephole.merge_tails_loop1.body
           let k1 ← k + 1#usize
           let rep_lbl1 := index_mut_back1 lbl
           let rep_end1 := index_mut_back i3
-          let label_at_pos1 := deref_mut_back s3
+          let label_at_pos1 := deref_mut_back s2
           ok (cont (next_label1, label_at_pos1, rep_end1, rep_lbl1, true,
             canon1, k1))
         else
@@ -90509,42 +90717,45 @@ def mach.entry_bs_bound
   let pred ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
       s.plan.last_pred b
-  if s.webs.count = 0#u32
+  if b = 0#usize
   then ok none
   else
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        s.plan.npred b
-    if i != 1#u32
+    if s.webs.count = 0#u32
     then ok none
     else
-      if pred = b
+      let i ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          s.plan.npred b
+      if i != 1#u32
       then ok none
       else
-        let block ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaBlock) s.f.blocks pred
-        match block.term with
-        | ssa.SsaTerm.Return _ => ok none
-        | ssa.SsaTerm.Jump _ _ => ok none
-        | ssa.SsaTerm.Branch cond then_bb _ else_bb _ =>
-          let i1 ← lift (UScalar.cast .Usize then_bb)
-          if i1 != b
-          then ok none
-          else
-            let i2 ← lift (UScalar.cast .Usize else_bb)
-            if i2 = b
+        if pred = b
+        then ok none
+        else
+          let block ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaBlock) s.f.blocks pred
+          match block.term with
+          | ssa.SsaTerm.Return _ => ok none
+          | ssa.SsaTerm.Jump _ _ => ok none
+          | ssa.SsaTerm.Branch cond then_bb _ else_bb _ =>
+            let i1 ← lift (UScalar.cast .Usize then_bb)
+            if i1 != b
             then ok none
             else
-              let s1 := alloc.vec.Vec.deref block.instrs
-              mach.predecessor_bs_bound s.webs s1 cond
-        | ssa.SsaTerm.TailCallDirect _ _ => ok none
-        | ssa.SsaTerm.Raise _ _ => ok none
-        | ssa.SsaTerm.Unreachable => ok none
-        | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
-        | ssa.SsaTerm.TailCallApply _ _ _ => ok none
-        | ssa.SsaTerm.TailCallFun _ _ => ok none
-        | ssa.SsaTerm.TailCallBif _ _ _ => ok none
+              let i2 ← lift (UScalar.cast .Usize else_bb)
+              if i2 = b
+              then ok none
+              else
+                let s1 := alloc.vec.Vec.deref block.instrs
+                mach.predecessor_bs_bound s.webs s1 cond
+          | ssa.SsaTerm.TailCallDirect _ _ => ok none
+          | ssa.SsaTerm.Raise _ _ => ok none
+          | ssa.SsaTerm.Unreachable => ok none
+          | ssa.SsaTerm.Switch _ _ _ _ _ => ok none
+          | ssa.SsaTerm.TailCallApply _ _ _ => ok none
+          | ssa.SsaTerm.TailCallFun _ _ => ok none
+          | ssa.SsaTerm.TailCallBif _ _ _ => ok none
 
 /-- [beamc_core::mach::update_bs_bound::{impl core::ops::function::FnOnce<(u64,), (u32, u64)> for beamc_core::mach::update_bs_bound::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
     Source: 'crates/beamc-core/src/mach.rs' -/
