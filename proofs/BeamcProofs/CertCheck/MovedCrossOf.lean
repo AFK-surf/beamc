@@ -569,7 +569,7 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
   have r1 := BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw
   refine ⟨bv, st3, _, _, _, stp, e, ps, hbc, by rw [hof], by rw [hof], by rw [hof], by rw [hof],
     hz, rtg_rest r1 (BeamcProofs.CertCheck.WalkRecord.rtg_of_walkRun hw2) end_stuck, ?_⟩
-  rw [hpsS0]; rfl
+  rw [hpsS0]
 
 private theorem run_bars_ge (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -805,7 +805,7 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
       · rw [hbars_eq] at hb1
         have := hblt b hb1
         dsimp only at hbe; omega
-      · dsimp only at hbe hb2; omega
+      · dsimp only at hbe hb2; rw [h3e] at hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
         let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ c1.1.1 hep1
           ch.1.2.2.2.2.2.1 ch.1.2.2.2.2.2.2.1 (by dsimp; rw [h3e]; exact nxt)
@@ -874,7 +874,9 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
       obtain ⟨bv, st3, _, _, _, _, _, _, hbc, h3e, -, -, h3p, hz, -, -⟩ := hz_of hs
       exact rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ coh.1.1 rfl rfl rfl
         (by dsimp; rw [h3e]; exact nxt)
-        (fun p hp' => .inl (by have hp0 : p ∈ st2.past.val := by rw [← h3p]; exact hp'; rw [e2, same.2] at hp0; exact hp0))
+        (fun p hp' => .inl (by
+          have hp0 : p ∈ st2.past.val := by dsimp only at hp'; rwa [h3p] at hp'
+          rw [e2, same.2] at hp0; exact hp0))
         (fun _ _ _ hs' q hq => by
           obtain ⟨h1, -, h3⟩ := (gc_epochs (Reads.ofState σt.m) ht hr hs' hpc hsg hi hte).2.2 q hq
           exact ⟨h1, h3⟩) _ _ _ hs)
@@ -899,11 +901,13 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
       · rw [hbars_eq] at hb1
         have := hblt b hb1
         dsimp only at hbe; omega
-      · dsimp only at hbe hb2; omega
+      · dsimp only at hbe hb2; rw [h3e] at hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
         let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ coh.1.1 rfl rfl rfl
           (by dsimp; rw [h3e]; exact nxt)
-          (fun p hp' => .inl (by have hp0 : p ∈ st2.past.val := by rw [← h3p]; exact hp'; rw [e2, same.2] at hp0; exact hp0))
+          (fun p hp' => .inl (by
+          have hp0 : p ∈ st2.past.val := by dsimp only at hp'; rwa [h3p] at hp'
+          rw [e2, same.2] at hp0; exact hp0))
           (fun arS0 psS0 wS0 hs q hq => by
             obtain ⟨h1, -, h3⟩ := (gc_epochs (Reads.ofState σt.m) ht hr hs hpc hsg hi hte).2.2 q hq
             exact ⟨h1, h3⟩) _ _ _ hs).2.2 q hq
@@ -1197,7 +1201,7 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
             exact hcol'
           rw [hbop, hcol] at hbf
           exact Bool.noConfusion (Result.ok_injective hbf)
-      · dsimp only at hbe hb2; omega
+      · dsimp only at hbe hb2; rw [h3e] at hb2; omega
     · exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inl hgc) m m' hm hm'
         let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ cB.1.1 hepB
           s0.2.2.2.2.2.1 s0.2.2.2.2.2.2.1 (by dsimp; rw [h3e]; exact nxt)
@@ -1286,7 +1290,9 @@ theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
       obtain ⟨bv, st3, _, _, _, _, _, _, hbc, h3e, -, -, h3p, hz, -, -⟩ := hz_of hs
       exact rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ coh.1.1 rfl rfl rfl
         (by dsimp; rw [h3e]; exact nxt)
-        (fun p hp' => .inl (by have hp0 : p ∈ st2.past.val := by rw [← h3p]; exact hp'; rw [same.2, rec1.2] at hp0; exact hp0))
+        (fun p hp' => .inl (by
+          have hp0 : p ∈ st2.past.val := by dsimp only at hp'; rwa [h3p] at hp'
+          rw [same.2, rec1.2] at hp0; exact hp0))
         (fun _ _ _ hs' q hq => by
           obtain ⟨-, -, -, -, -, h⟩ := barrier_epochs (Reads.ofState σt.m) gcG ht hr hs' hpc hsg hi hte
           rw [hep] at h; exact ⟨(h q hq).1, (h q hq).2.2⟩) _ _ _ hs)
@@ -1305,9 +1311,11 @@ theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → Bi
         refine ⟨by omega, _, by rw [hbars]; exact List.mem_append_right _ (List.mem_singleton_self _), ?_, hnc'⟩
         dsimp only; omega
     exact .inr (let ⟨mpin, hvLe, vle⟩ := hcarry (.inr hncBar) m m' hm hm'
-      let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ coh.1.1 rfl rfl rfl
+      let hrc := (rec_next (Reads.ofState σt.m) gcG ht hr hpc ht.choose_spec.choose hsg hz (.inl rfl) ⟨bv, hbc, rfl⟩ coh.1.1 rfl rfl rfl
         (by dsimp; rw [h3e]; exact nxt)
-        (fun p hp' => .inl (by have hp0 : p ∈ st2.past.val := by rw [← h3p]; exact hp'; rw [same.2, rec1.2] at hp0; exact hp0))
+        (fun p hp' => .inl (by
+          have hp0 : p ∈ st2.past.val := by dsimp only at hp'; rwa [h3p] at hp'
+          rw [same.2, rec1.2] at hp0; exact hp0))
         (fun arS0 psS0 wS0 hs q hq => by
           obtain ⟨-, -, -, -, -, h⟩ := barrier_epochs (Reads.ofState σt.m) gcG ht hr hs hpc hsg hi hte
           obtain ⟨h1, -, h3⟩ := h q hq; rw [hep] at h1 h3; exact ⟨h1, h3⟩) _ _ _ hs).2.2 q hq

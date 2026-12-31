@@ -1812,7 +1812,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     subst e_eq
     exact congrArg Prod.snd (Option.some.inj (h1'.symm.trans h2'))
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, _, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, _bc, -, -, hpr, -, -, -, _hbc, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
     (b := b'') (k := k'') (l := l'')
