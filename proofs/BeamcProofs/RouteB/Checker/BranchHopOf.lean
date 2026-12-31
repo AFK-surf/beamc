@@ -481,6 +481,20 @@ theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
     rw [at_] at hop hcall
     exact key hpc hcall hop (fun _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)
 
+/-- **No op the producer goes over after another one is a `try/catch` handler jump**: the check's `Jcc Eq` stands
+behind its `CmpRI cret 0`. -/
+theorem not_handler_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World}
+    (hf : s.func = g) (af : AfterGoto (P.W g).mf.ops.val s.m.pc) : ¬ HandlerJump P s := by
+  subst hf
+  rintro ⟨l, hop, ⟨q, hpq, hres⟩, -⟩
+  obtain ⟨hcmp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+  rcases af with ⟨l', h⟩ | ⟨p, hp, h⟩
+  · simp only [opOf, MachEv.Prog.opAt, code, Option.bind_eq_bind, Option.bind_some] at hop
+    rw [h] at hop
+    cases hop
+  · obtain rfl : p = q.val + 1 := by omega
+    rcases h with ⟨l', h⟩ | ⟨cond, l', h⟩ <;> rw [hcmp] at h <;> cases h
+
 /-- **No cut-less `Label` at op 0** (CUT-LABELS, named premise): the entry's cut is at op 0, before the prologue, so a
 `Label` there the producer has no cut for would be gone over while the machine stands at a cut point. `produce` does
 not check it. -/
@@ -530,6 +544,7 @@ no step, with no cut point just after it. -/
 structure Passed (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) : Prop where
   goto : OnGoto P (st m)
   nu : ¬ UnwindJump P (st m)
+  nh : ¬ HandlerJump P (st m)
   np : ¬ Produced P (st m)
   call : P.tbl.calleeAt P.prog (st m).func (st m).m.pc = none
   cut : ¬ AtCut P (st (m + 1))
@@ -544,8 +559,10 @@ structure BranchRun (P : WProg World) (st : Nat → MachEv.State World) (k : Nat
   stub : ¬ InStub P st k
   /-- Not in propagation code (UNW-BOUNDARY), -/
   prop : ¬ InProp P st k
-  /-- nor at the jump into it: the call before it did not raise. -/
+  /-- nor at the jump into it: the call before it did not raise, -/
   unw : ¬ UnwindJump P (st k)
+  /-- nor at a taken `try/catch` `ApplyMfa` handler jump. -/
+  hnd : ¬ HandlerJump P (st k)
 
 /-- An op the producer goes over outside a resolver's call is no `CmpRI`. -/
 theorem ncmp_of {g : Nat} (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) {s : MachEv.State World} (hf : s.func = g)
@@ -617,13 +634,14 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · obtain ⟨_, hc, -⟩ := rs.1
       cases hc.symm.trans (h i hik hi).call
   · have hp := h i (by omega) (Nat.lt_succ_self i)
-    rcases hi with ⟨h1, -⟩ | ⟨op, hop, he⟩
+    rcases hi with ⟨h1, -⟩ | ⟨op, hop, he⟩ | hh
     · exact hp.np h1
     · obtain ⟨hfn, ca, q, hpc, hr, -⟩ := hp.goto
       have h1 : opOf P (st i) = some ca.op := call_opAt ca hfn hpc
       rw [hop] at h1
       cases h1
       exact BeamcProofs.CertCheck.SegprodLand.call_endOp_not_goto ca he hr
+    · exact hp.nh hh
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
@@ -684,7 +702,8 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
 theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P τ.st i)
-    (nu : ¬ UnwindJump P (τ.st i)) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize}
+    (nu : ¬ UnwindJump P (τ.st i)) (nh : ¬ HandlerJump P (τ.st i))
+    {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize}
     (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (np : ca.pA.steps.val.length = ca.pB.steps.val.length) (ok' : CallOk (P.W g).p0 ca) :
     τ.ev i = [] ∧ τ.st (i + 1) = movePc (τ.st i) q.val ∧ ca.sp' = ca.sp := by
@@ -704,7 +723,10 @@ theorem absorbed_silent {i : Nat} (hin : InLen τ.len (i + 1)) (out : ¬ InRes P
         obtain ⟨he, e⟩ := BeamcProofs.RouteB.E2.step_jccNot hop hcond hst
         refine ⟨he, e.trans ?_, hsp⟩
         simp only [movePc, MState.adv, MState.goto, hq, hp]
-      | true => exact (nu (.inl ⟨l, hop, not_produced_of_fold T hf hp hr np ok' hl, hcond⟩)).elim
+      | true =>
+        by_cases hj : IsHandlerJcc P (τ.st i)
+        · exact (nh ⟨l, hop, hj, hcond⟩).elim
+        · exact (nu (.inl ⟨l, hop, not_produced_of_fold T hf hp hr np ok' hl, hj, hcond⟩)).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inl h))).elim
   · exact (out (inRes_of h0 hz thunk T hin hf hp hr ok' (.inr h))).elim
 
@@ -714,16 +736,17 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
     (∀ l, (P.W g).mf.ops.val[y.1]? ≠ some (.Label l)) →
     ∀ k, k0 ≤ k → k ≤ n → (∀ m, k0 ≤ m → m < k → Passed P τ.st m) → ¬ InRes P τ.st k →
-      (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (τ.st k).func = g → (τ.st k).m.pc = x.1 →
+      (OnGoto P (τ.st k) → ¬ UnwindJump P (τ.st k)) → (¬ HandlerJump P (τ.st k)) →
+      (τ.st k).func = g → (τ.st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ i ≤ n ∧ x.2 = y.2 ∧ τ.st i = movePc (τ.st k) y.1 ∧ ¬ InRes P τ.st i ∧
         (∀ m, k0 ≤ m → m < i → Passed P τ.st m) ∧ ∀ m, k ≤ m → m < i → τ.ev m = []) ∨
       ∀ m, k0 ≤ m → m < n → Passed P τ.st m := by
   induction a with
   | refl x =>
-    intro _ k _ hk hist out _ hf hp
+    intro _ k _ hk hist out _ _ hf hp
     exact .inl ⟨k, Nat.le_refl k, hk, rfl, by rw [← hp]; rfl, out, hist, fun m h1 h2 => by omega⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
-    intro hy k hk0 hk hist out hnu hf hp
+    intro hy k hk0 hk hist out hnu hnh hf hp
     subst hx
     rcases Nat.lt_or_ge k n with hlt | hge
     swap
@@ -735,7 +758,7 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
       exact ⟨T.code, ca, _, hp, hr, np, ok'⟩
     have nr : ¬ ((∃ reg n, ca.op = .CallInd reg n) ∨ ∃ reg imm, ca.op = .CmpRI reg imm) := fun h =>
       out (inRes_of h0 hz thunk T (hin.le hlt) hf hp hr ok' h)
-    obtain ⟨he, e1, hsp⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hf hp hr np ok'
+    obtain ⟨he, e1, hsp⟩ := absorbed_silent h0 hz thunk T (hin.le hlt) out (hnu hgo) hnh hf hp hr np ok'
     have hnc := goto_noCallee T hf hp hr
     have hf1 : (τ.st (k + 1)).func = g := by rw [e1]; exact hf
     have hp1 : (τ.st (k + 1)).m.pc = q.val := by rw [e1]; rfl
@@ -751,8 +774,9 @@ theorem run_absorbed (CL : CutLabels P g) {n k0 : Nat} (hin : InLen τ.len n)
       rcases Nat.lt_or_ge m k with h | h
       · exact hist m h1 h
       · obtain rfl : m = k := by omega
-        exact ⟨hgo, hnu hgo, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut, ncmp_of T.code hf hp nr⟩
-    rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1 with
+        exact ⟨hgo, hnu hgo, hnh, not_produced_of_goto T hf hp hr np ok' nr, hnc, cut, ncmp_of T.code hf hp nr⟩
+    rcases ih hy (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af)
+      (not_handler_of T.code hf1 af) hf1 hp1 with
       ⟨i, h1, h2, h3, h4, h5, h6, h7⟩ | h
     · refine .inl ⟨i, by omega, h2, hsp.symm.trans h3, by rw [h4, e1]; rfl, h5, h6, ?_⟩
       intro m a b
@@ -778,7 +802,7 @@ theorem reach_call {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
       ∀ m, k ≤ m → m < i → Passed P τ.st m := by
   rcases run_absorbed h0 hz thunk T CL (k0 := k) hin ha
       (fun l h => nl l (Option.some.inj (c.atOp.symm.trans h)))
-      k (Nat.le_refl k) hle (fun m h1 h2 => by omega) out (fun _ => R.unw) hf rfl with
+      k (Nat.le_refl k) hle (fun m h1 h2 => by omega) out (fun _ => R.unw) R.hnd hf rfl with
     ⟨i, h1, h2, h3, h4, h5, h6, -⟩ | h
   · rcases Nat.lt_or_eq_of_le h2 with h | h
     · exact ⟨i, h1, h, h3, h4, h5, h6⟩
