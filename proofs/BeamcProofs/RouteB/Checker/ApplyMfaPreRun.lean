@@ -165,10 +165,13 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       cases ok with
       | none => cases Result.ok_injective hcall
       | some k =>
+        obtain ⟨i2, hi2, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         dsimp only at hcall
         split at hcall
         · cases Result.ok_injective hcall
         rename_i kx
+        have hi2e : i2 = UScalar.cast .U64 abi.CTX_X_REG_COUNT := by simpa [lift] using hi2.symm
+        subst hi2e
         obtain ⟨sp1, hsp1, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         obtain ⟨q3, hq3, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
         obtain ⟨sp2, hsp2, hcall⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcall
@@ -394,13 +397,13 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
             (BeamcProofs.Spec.FullSsa.Operand.read σ1.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry m) = some vm) ∧
             (BeamcProofs.Spec.FullSsa.Operand.read σ1.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry fn) = some vf) ∧
             ((us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM (BeamcProofs.Spec.FullSsa.Operand.read σ1.frame.regs) = some vs) ∧
-            (∀ u ∈ us.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
+            (∀ u ∈ m :: fn :: us.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
             BeamcProofs.SsaSym.AllTy (P.X g).f (m :: fn :: us.val) .Term := by
           cases fail with
           | none =>
             obtain ⟨_, _, _, _, vm, vf, vs, cr, -, -, mem, ty, rd⟩ :=
               r.callApply (hbop.symm.trans (hopE.trans (e.trans callApply_code))) (by rw [hins]; nofun) S.edge.wf md ns
-            exact ⟨vm, vf, vs, cr.rm, cr.rf, cr.reads, fun u hu => by rw [hus] at mem; exact mem u (by simp [hu]), by rw [hus] at ty; exact ty⟩
+            exact ⟨vm, vf, vs, cr.mod, cr.func, cr.args, by rw [hus] at mem; exact mem, by rw [hus] at ty; exact ty⟩
           | some eg =>
             obtain ⟨blk, rws, hb', hbe, hcode⟩ := r.code
             obtain rfl : sb = blk := Option.some.inj (r.hb.symm.trans hb')
@@ -441,7 +444,12 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
                     | some vs =>
                       have ty := BeamcProofs.CertCheck.SameArgs.callApply_types S.edge.wf r.hb (hins ▸ r.hk)
                       exact ⟨vm, vf, vs, rfl, rfl, rfl,
-                        fun u hu => by rw [hins]; simp [BeamcProofs.SsaSym.Ext.symOperands, hu], ty.2⟩
+                        fun u hu => by
+                          rw [hins]
+                          simp only [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands,
+                            List.mem_cons] at hu ⊢
+                          rcases hu with rfl | rfl | hu <;> simp [hu],
+                        ty.2⟩
         obtain ⟨vm, vf, vs, rm, rf, rd, mem, ty⟩ := hstep
         exact ⟨vm, vf, vs, reads.2.1 _ (by rw [hins]; intro _ _ _; nofun)
           (by rw [hus]; exact mem) (by rw [hus]; exact ty) (by rw [hus]; simp [List.mapM_cons, rm, rf, rd])⟩
