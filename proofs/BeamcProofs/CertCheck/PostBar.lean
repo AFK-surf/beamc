@@ -1384,7 +1384,8 @@ theorem prim_bo_row_next_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
               peel_bind h as ps2 with hloop
               have heq := Result.ok_injective h
               obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj heq
-              exact prim_bo_row_loop_keeps_outside hloop
+              intro w hw
+              simpa [BeamcProofs.SsaSym.Ext.envOf] using prim_bo_row_loop_keeps_outside hloop w hw
             · nomatch Result.ok_injective h
         · nomatch Result.ok_injective h
 
