@@ -2368,9 +2368,53 @@ theorem clear_block_defs_spec {blk : BeamcCore.Opt.ssa.SsaBlock} {clear_params :
       obtain ⟨j, hjlt, rfl⟩ := List.mem_iff_getElem.mp hmem
       exact hj j (Nat.lt_of_lt_of_le hjlt hlen) hjlt defs hdefs d hd
 
+theorem clear_branch_join_defs_spec {f : SsaFunction} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {allow allow' : Slice Bool}
+    (h : certcheck_mach.path_check.clear_branch_join_defs f blk allow = ok allow') :
+    ∀ v : Nat, allow'.val[v]? = some true →
+      allow.val[v]? = some true ∧
+      ∀ cond then_bb then_args else_bb else_args sb,
+        blk.term = .Branch cond then_bb then_args else_bb else_args →
+        f.blocks.val[then_bb.val]? = some sb →
+        ∀ si ∈ sb.instrs.val, ∀ defs,
+          ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+          ∀ d ∈ defs.val, d.val ≠ v := by
+  unfold certcheck_mach.path_check.clear_branch_join_defs at h
+  cases hterm : blk.term <;> simp only [hterm] at h
+  case Branch cond then_bb then_args else_bb else_args =>
+    rw [bind_eq_ok] at h; obtain ⟨t, ht, h⟩ := h
+    have ht_eq : t.val = then_bb.val := by
+      have := Result.ok_injective ht; subst this; exact BeamcProofs.Ssa.cast_usize then_bb
+    by_cases hlt : t < alloc.vec.Vec.len f.blocks
+    · rw [if_pos hlt] at h
+      rw [bind_eq_ok] at h; obtain ⟨sb', hsb', hcbd⟩ := h
+      obtain ⟨hsbl, hsbeq⟩ := vidx_ok _ _ _ hsb'
+      intro v hv
+      obtain ⟨hprev, -, hnd⟩ := clear_block_defs_spec hcbd v hv
+      refine ⟨hprev, fun cond' then_bb' then_args' else_bb' else_args' sb hterm' hsb => ?_⟩
+      cases hterm'
+      have hget : f.blocks.val[then_bb.val]? = some sb' := by
+        rw [← ht_eq, List.getElem?_eq_getElem hsbl, ← hsbeq]
+      rw [hget] at hsb; cases hsb
+      exact hnd
+    · rw [if_neg hlt] at h
+      have heq := Result.ok_injective h
+      subst heq
+      intro v hv
+      refine ⟨hv, fun _ _ _ _ _ sb hterm' hsb => ?_⟩
+      cases hterm'
+      have hlen : then_bb.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp hsb).1
+      exact absurd (show t.val < (alloc.vec.Vec.len f.blocks).val by rw [ht_eq]; exact hlen) (by scalar_tac)
+  all_goals
+    have heq := Result.ok_injective h
+    subst heq
+    intro v hv
+    exact ⟨hv, fun _ _ _ _ _ _ hterm' => by cases hterm'⟩
+
 /-- Every `ov` with `allow.val[ov]? = some true` after `smf_allow_vals` is entry-readable and is
-never defined by any instruction in `pc.f_blocks` or any block parameter of `pc.f_blocks[1..]`. -/
-theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+never defined by any instruction in `pc.f_blocks` or any block parameter of `pc.f_blocks[1..]`
+or any `Branch.then_bb` successor of a block in `pc.f_blocks`. -/
+theorem smf_allow_vals_join_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {readable : Slice Bool} {allow : alloc.vec.Vec Bool}
     (h : certcheck_mach.path_check.smf_allow_vals f pc readable = ok allow) :
     ∀ v : Nat, allow.val[v]? = some true →
@@ -2380,7 +2424,13 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         (0 < bi → ∀ p ∈ blk.params.val, p.val ≠ v) ∧
         (∀ si ∈ blk.instrs.val, ∀ defs,
           ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
-          ∀ d ∈ defs.val, d.val ≠ v) := by
+          ∀ d ∈ defs.val, d.val ≠ v) ∧
+        (∀ cond then_bb then_args else_bb else_args sb,
+          blk.term = .Branch cond then_bb then_args else_bb else_args →
+          f.blocks.val[then_bb.val]? = some sb →
+          ∀ si ∈ sb.instrs.val, ∀ defs,
+            ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+            ∀ d ∈ defs.val, d.val ≠ v) := by
   unfold certcheck_mach.path_check.smf_allow_vals at h
   rw [bind_eq_ok] at h; obtain ⟨a0, ha0, h⟩ := h
   have ha0_val : a0.val = readable.val := by
@@ -2398,7 +2448,13 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         (0 < bi → ∀ p ∈ blk.params.val, p.val ≠ v) ∧
         (∀ si ∈ blk.instrs.val, ∀ defs,
           ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
-          ∀ d ∈ defs.val, d.val ≠ v))
+          ∀ d ∈ defs.val, d.val ≠ v) ∧
+        (∀ cond then_bb then_args else_bb else_args sb,
+          blk.term = .Branch cond then_bb then_args else_bb else_args →
+          f.blocks.val[then_bb.val]? = some sb →
+          ∀ si ∈ sb.instrs.val, ∀ defs,
+            ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+            ∀ d ∈ defs.val, d.val ≠ v))
     (fun r => ∀ v : Nat, r.val[v]? = some true →
       readable.val[v]? = some true ∧
       ∀ (bi : Nat) (hbi : bi < pc.f_blocks.val.length) (blk : BeamcCore.Opt.ssa.SsaBlock),
@@ -2406,7 +2462,13 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         (0 < bi → ∀ p ∈ blk.params.val, p.val ≠ v) ∧
         (∀ si ∈ blk.instrs.val, ∀ defs,
           ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
-          ∀ d ∈ defs.val, d.val ≠ v))
+          ∀ d ∈ defs.val, d.val ≠ v) ∧
+        (∀ cond then_bb then_args else_bb else_args sb,
+          blk.term = .Branch cond then_bb then_args else_bb else_args →
+          f.blocks.val[then_bb.val]? = some sb →
+          ∀ si ∈ sb.instrs.val, ∀ defs,
+            ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+            ∀ d ∈ defs.val, d.val ≠ v))
     ?_ ?_ (a0, 0#usize) allow
     (fun v hv => ⟨by rwa [← ha0_val], fun _ hbi => by simp at hbi⟩) h
   · rintro ⟨a1, bi1⟩ ⟨a2, bi2⟩ hP step
@@ -2421,11 +2483,9 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨sb, hsb, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, hdm, step⟩ := step
-        change (do
-          let s1 ← certcheck_mach.path_check.clear_block_defs sb (decide (bi1 > 0#usize)) s
-          let bi1 ← bi1 + 1#usize
-          ok (cont (back s1, bi1))) = ok (cont (a2, bi2)) at step
         rw [bind_eq_ok] at step; obtain ⟨s1, hcbd, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, hdm1, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨s3, hcbj, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨biNext, hbiNext, step⟩ := step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
@@ -2437,11 +2497,12 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
           have := UScalar.add_equiv bi1 1#usize; rw [hbiNext] at this; simp at this; omega
         have hdm' : (s, back) = alloc.vec.Vec.deref_mut a1 := (Result.ok_injective hdm).symm
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm'
-        have hback_val : ((alloc.vec.Vec.deref_mut a1).2 s1).val = s1.val := rfl
-        have hs_val : (alloc.vec.Vec.deref_mut a1).1.val = a1.val := rfl
+        have hdm1' : (s2, back1) = alloc.vec.Vec.deref_mut (back s1) := (Result.ok_injective hdm1).symm
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hdm1'
         intro v hv
         dsimp only at hv
-        obtain ⟨hprev, hp, hnd⟩ := clear_block_defs_spec hcbd v hv
+        obtain ⟨hprev1, hbj⟩ := clear_branch_join_defs_spec hcbj v hv
+        obtain ⟨hprev, hp, hnd⟩ := clear_block_defs_spec hcbd v hprev1
         obtain ⟨h0, hprevb⟩ := hP v hprev
         refine ⟨h0, fun bi hbilt hbil2 blk hblk => ?_⟩
         rw [hbi_val] at hbilt
@@ -2450,7 +2511,7 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
           have hget : f.blocks.val[pc.f_blocks.val[bi1.val].val]? = some sb := by
             rw [← hbieq, ← hb_eq, List.getElem?_eq_getElem hsbl, ← hsbeq]
           rw [hget] at hblk; cases hblk
-          exact ⟨fun hpos => hp (by simp [hpos]), hnd⟩
+          exact ⟨fun hpos => hp (by simp [hpos]), hnd, hbj⟩
         · exact hprevb bi (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hbilt) hbeq) hbil2 blk hblk
     · rw [if_neg hlt] at step
       nomatch Result.ok_injective step
@@ -2469,10 +2530,8 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       · rw [if_neg hge] at step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨⟨s, back⟩, -, step⟩ := step
-        change (do
-          let s1 ← certcheck_mach.path_check.clear_block_defs _ (decide (bi1 > 0#usize)) s
-          let bi1 ← bi1 + 1#usize
-          ok (cont (back s1, bi1))) = ok (done r) at step
+        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨⟨s2, back1⟩, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
         nomatch Result.ok_injective step
@@ -2483,5 +2542,22 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
       intro v hv
       obtain ⟨h0, hprevb⟩ := hP v hv
       exact ⟨h0, fun bi hbilt blk hblk => hprevb bi (Nat.lt_of_lt_of_le hbilt hlen) hbilt blk hblk⟩
+
+/-- Every `ov` with `allow.val[ov]? = some true` after `smf_allow_vals` is entry-readable and is
+never defined by any instruction in `pc.f_blocks` or any block parameter of `pc.f_blocks[1..]`. -/
+theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {readable : Slice Bool} {allow : alloc.vec.Vec Bool}
+    (h : certcheck_mach.path_check.smf_allow_vals f pc readable = ok allow) :
+    ∀ v : Nat, allow.val[v]? = some true →
+      readable.val[v]? = some true ∧
+      ∀ (bi : Nat) (hbi : bi < pc.f_blocks.val.length) (blk : BeamcCore.Opt.ssa.SsaBlock),
+        f.blocks.val[pc.f_blocks.val[bi].val]? = some blk →
+        (0 < bi → ∀ p ∈ blk.params.val, p.val ≠ v) ∧
+        (∀ si ∈ blk.instrs.val, ∀ defs,
+          ssa.verify.instr_defs si (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok defs →
+          ∀ d ∈ defs.val, d.val ≠ v) := by
+  intro v hv
+  obtain ⟨hr, hb⟩ := smf_allow_vals_join_spec h v hv
+  exact ⟨hr, fun bi hbi blk hblk => ⟨(hb bi hbi blk hblk).1, (hb bi hbi blk hblk).2.1⟩⟩
 
 end BeamcProofs.CertCheck.SrcMustFacts

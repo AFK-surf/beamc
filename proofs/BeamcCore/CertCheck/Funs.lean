@@ -76961,6 +76961,33 @@ def certcheck_mach.path_check.clear_block_defs
     else ok (blk, allow)
   certcheck_mach.path_check.clear_block_defs_loop blk1 allow1 0#usize
 
+/-- [beamc_core::certcheck_mach::path_check::clear_branch_join_defs]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.clear_branch_join_defs
+  (f : BeamcCore.Opt.ssa.SsaFunction) (blk : BeamcCore.Opt.ssa.SsaBlock) (allow : Slice Bool) :
+  Result (Slice Bool)
+  := do
+  match blk.term with
+  | BeamcCore.Opt.ssa.SsaTerm.Return _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.Jump _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.Branch _ then_bb _ _ _ =>
+    let t ← lift (UScalar.cast .Usize then_bb)
+    let i := alloc.vec.Vec.len f.blocks
+    if t < i
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Opt.ssa.SsaBlock) f.blocks t
+      certcheck_mach.path_check.clear_block_defs sb false allow
+    else ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallDirect _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.Raise _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.Unreachable => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.Switch _ _ _ _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallApply _ _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallFun _ _ => ok allow
+  | BeamcCore.Opt.ssa.SsaTerm.TailCallBif _ _ _ => ok allow
+
 /-- [beamc_core::certcheck_mach::path_check::smf_allow_vals]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -76985,9 +77012,12 @@ def certcheck_mach.path_check.smf_allow_vals_loop.body
           BeamcCore.Opt.ssa.SsaBlock) f.blocks b
       let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut allow)
       let s1 ← certcheck_mach.path_check.clear_block_defs sb (bi > 0#usize) s
-      let bi1 ← bi + 1#usize
       let allow1 := deref_mut_back s1
-      ok (cont (allow1, bi1))
+      let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut allow1)
+      let s3 ← certcheck_mach.path_check.clear_branch_join_defs f sb s2
+      let bi1 ← bi + 1#usize
+      let allow2 := deref_mut_back1 s3
+      ok (cont (allow2, bi1))
   else ok (done allow)
 
 /-- [beamc_core::certcheck_mach::path_check::smf_allow_vals]: loop 0:
