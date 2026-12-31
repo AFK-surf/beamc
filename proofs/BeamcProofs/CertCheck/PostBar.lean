@@ -2985,4 +2985,42 @@ theorem path_loop1_keep {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · have eq := Result.ok_injective step; injection eq with eq'
       rw [← eq']; exact ⟨he, hr⟩
 
+/-- Combined helper discharging `hregs` of `postBar_of_inv_allow_src` in one call from `SrcStart`,
+`SrcRows`, and `EnvDenote` (using `path_loop1_keep`, `mark_readable_len`, `hstart_of_smf_allow`,
+`srcRows_absPrefix`, and `hregs_of_srcRows_allow`). -/
+theorem hregs_of_srcStart {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 wS0 : Std.U64}
+    {psS0 psS : certcheck_mach.path_check.P} {b0 b k : Nat}
+    {smf_allow : alloc.vec.Vec Bool} {Es : Env} {σp : State World}
+    (hs0 : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    (hrows : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS)
+    (hovS : arS.overflow = false)
+    (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE)
+    (hden : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es
+      X.f X.entry psS σp.frame.regs (b, k))
+    (hsmf_at : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (rd : alloc.vec.Vec Bool)
+      (sa : alloc.vec.Vec Bool),
+      certcheck_mach.path_check.smf_allow_vals X.f X.cert.cut.paths.val[pi.val]
+        (alloc.vec.Vec.deref rd) = ok sa → sa = smf_allow)
+    {ov : Std.U32} (ha : smf_allow.val[ov.val]? = some true)
+    (hnr : ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov) :
+    σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val := by
+  obtain ⟨hpc, -, -, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend,
+    mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, bar_cont, sa, hsr, -, -, -, -, -, hsmf,
+    -, hloop, -, -, -, -, -, -, hpsS0⟩ := hs0
+  have hsa : sa = smf_allow := hsmf_at hpc rd sa hsmf
+  subst hsa
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, v14, _, _, _, _, _, _, _, _, _, _, _,
+    henv_res, hv14_res, hmr_res, _⟩ := hsr
+  have hkeep := path_loop1_keep hloop
+  have hke : psS0.env = env := by rw [hpsS0]; exact hkeep.1
+  have hkr : psS0.readable = rd := by rw [hpsS0]; exact hkeep.2
+  have hlen_v14 : v14.val.length = X.f.val_types.val.length := by
+    rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
+  have hlen_rd : rd.val.length = X.f.val_types.val.length :=
+    (mark_readable_len hmr_res).trans hlen_v14
+  have hstart := hstart_of_smf_allow hpc henv_res hsmf hke hkr hlen_rd ha
+  have hpre0 := srcRows_absPrefix hrows hovS hboundS
+  exact hregs_of_srcRows_allow hrows hpc hsmf hovS hboundS hpre0 hden ha hnr (.inl hstart)
+
 end BeamcProofs.CertCheck.CutWalk
