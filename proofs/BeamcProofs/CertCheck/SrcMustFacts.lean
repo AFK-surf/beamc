@@ -2240,7 +2240,7 @@ theorem clear_vals_spec {vs : Slice BeamcCore.Opt.ssa.ValId} {allow allow' : Sli
           have hvlt' : vv.val < a1.val.length := by scalar_tac
           have hsp := Slice.update_spec a1 vv false hvlt'
           rw [hupd] at hsp
-          exact (WP.spec_ok aMid).mp hsp
+          exact congrArg (·.val) ((WP.spec_ok aMid).mp hsp)
         by_cases hveq : v = vv.val
         · subst hveq
           rw [hval, List.getElem?_set_self (by scalar_tac)] at hv; cases hv
@@ -2438,9 +2438,8 @@ theorem smf_allow_vals_spec {f : SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut
         have hback_val : ((alloc.vec.Vec.deref_mut a1).2 s1).val = s1.val := rfl
         have hs_val : (alloc.vec.Vec.deref_mut a1).1.val = a1.val := rfl
         intro v hv
-        rw [hback_val] at hv
+        dsimp only at hv
         obtain ⟨hprev, hp, hnd⟩ := clear_block_defs_spec hcbd v hv
-        rw [hs_val] at hprev
         obtain ⟨h0, hprevb⟩ := hP v hprev
         refine ⟨h0, fun bi hbilt hbil2 blk hblk => ?_⟩
         rw [hbi_val] at hbilt
