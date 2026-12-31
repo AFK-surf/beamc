@@ -2807,7 +2807,8 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨⟨ar40, l1⟩, hsf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨o, ar4⟩, hpr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   rcases o with _ | br
-  · rename_i hc; have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
+  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1
+    exact absurd h1 (by simp [opt_verify.VALID, certcheck_mach.CM_SYNC])
   obtain ⟨tr, htr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨stM, hsm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨bar_cont, hbc, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2827,8 +2828,9 @@ theorem srcStart_of_accepted_gen {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨i5, hi5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   change (if _ then _ else _) = _ at h
   rw [ite_eq_iff] at h
-  rcases h with ⟨hc, h⟩ | ⟨-, h⟩
-  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1; simp [h1] at hc
+  rcases h with ⟨_, h⟩ | ⟨-, h⟩
+  · have h1 := (Prod.mk.inj (Result.ok_injective h)).1
+    exact absurd h1 (by simp [opt_verify.VALID, certcheck_mach.CM_SYNC])
   obtain ⟨v16, hv16, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar7, stH, hpv⟩, hh1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨stH2, hp0⟩, hh2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
