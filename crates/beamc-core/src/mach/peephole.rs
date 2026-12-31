@@ -1639,6 +1639,27 @@ fn splits_call_check(ops: &[MachOp], pos: usize) -> bool {
     after_call && is_cmp && is_jcc_eq
 }
 
+/// Do not insert a shared-tail label or replace the duplicate suffix with `Jmp` between a
+/// resolver call's failure check (`ApplyMfa`/`ApplyFun`/`ApplyMfaPacked; CmpRI 0; Jcc Eq`) and
+/// its `FrameExit; TailJmpInd`: `segprod`'s `tail_mfa_at` expects those five ops contiguously.
+fn splits_resolver_tail(ops: &[MachOp], pos: usize) -> bool {
+    if pos < 3 || pos + 1 >= ops.len() {
+        return false;
+    }
+    let after_resolver = match &ops[pos - 3] {
+        MachOp::CallFunc { func, .. } => {
+            *func == crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked.func_id()
+        }
+        MachOp::CallRt { sym: crate::mach::RtSym::ApplyMfa | crate::mach::RtSym::ApplyFun, .. } => true,
+        _ => false,
+    };
+    let is_cmp_zero = matches!(&ops[pos - 2], MachOp::CmpRI { imm: 0, .. });
+    let is_jcc_eq = matches!(&ops[pos - 1], MachOp::Jcc { cond: Cond::Eq, .. });
+    let is_frame_exit = matches!(&ops[pos], MachOp::FrameExit { .. });
+    let is_tail_ind = matches!(&ops[pos + 1], MachOp::TailJmpInd { .. });
+    after_resolver && is_cmp_zero && is_jcc_eq && is_frame_exit && is_tail_ind
+}
+
 /// Returns `true` if `ops[start..=end]` does not depend on CPU flags set before `start`.
 fn suffix_flags_self_contained(ops: &[MachOp], start: usize, end: usize, target: Target) -> bool {
     let mut flags_defined = false;
@@ -1954,7 +1975,9 @@ fn merge_tails(
         while lcp >= 2
             && (!suffix_flags_self_contained(ops, canon.1 + 1 - lcp, canon.1, target)
                 || splits_call_check(ops, canon.1 + 1 - lcp)
-                || splits_call_check(ops, t.1 + 1 - lcp))
+                || splits_call_check(ops, t.1 + 1 - lcp)
+                || splits_resolver_tail(ops, canon.1 + 1 - lcp)
+                || splits_resolver_tail(ops, t.1 + 1 - lcp))
         {
             lcp -= 1;
         }
@@ -2939,5 +2962,36 @@ mod tests {
             !out.iter().any(|o| matches!(o, MachOp::Jmp { label: 1 })),
             "merged tail must not alias call exc target label 1: {out:?}"
         );
+    }
+
+    #[test]
+    fn merge_tails_preserves_resolver_tail() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let ops = vec![
+            MachOp::CallRt { sym: crate::mach::RtSym::ApplyMfa, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 136 },
+            MachOp::TailJmpInd { reg: ri.cret },
+            MachOp::CallRt { sym: crate::mach::RtSym::ApplyMfa, safepoint: 1 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 136 },
+            MachOp::TailJmpInd { reg: ri.cret },
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.cret, imm: 19 },
+            MachOp::FrameExit { frame: 136 },
+            MachOp::Ret,
+        ];
+        let tables = Vec::new();
+        let mut nl = 2;
+        let (out, changed) = merge_tails(&ops, &tables, &mut nl, Target::LinuxX86_64);
+        assert!(!changed, "resolver tail must not be split or merged: {out:?}");
+        for (i, op) in out.iter().enumerate() {
+            if matches!(op, MachOp::CallRt { sym: crate::mach::RtSym::ApplyMfa, .. }) {
+                assert!(matches!(out.get(i + 3), Some(MachOp::FrameExit { frame: 136 })));
+                assert!(matches!(out.get(i + 4), Some(MachOp::TailJmpInd { .. })));
+            }
+        }
     }
 }
