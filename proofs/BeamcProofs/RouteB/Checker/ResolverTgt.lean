@@ -527,10 +527,19 @@ theorem Mid.noStub {s : MachEv.State World} (h : Mid P s) (sb) : ¬ AtStub P s s
 
 theorem Mid.noUnwind {s : MachEv.State World} (h : Mid P s) : ¬ UnwindJump P s := by
   obtain ⟨op, hop, h⟩ := h
-  rintro (⟨l, hop', -, hc⟩ | ⟨l, _, _, hop', -⟩) <;>
+  rintro (⟨l, hop', -, -, hc⟩ | ⟨l, _, _, hop', -⟩) <;>
     (rw [hop'] at hop
      cases hop
      rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h, h2, -⟩ <;> cases h)
+  rw [hc] at h2
+  cases h2
+
+theorem Mid.noHandler {s : MachEv.State World} (h : Mid P s) : ¬ HandlerJump P s := by
+  obtain ⟨op, hop, h⟩ := h
+  rintro ⟨l, hop', -, hc⟩
+  rw [hop'] at hop
+  cases hop
+  rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h, h2, -⟩ <;> cases h
   rw [hc] at h2
   cases h2
 
@@ -610,7 +619,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · exact rs.2 z
     · obtain ⟨_, hc', -⟩ := rs0.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
-  · rcases hi with ⟨-, -, h⟩ | h
+  · rcases hi with ⟨-, -, h⟩ | h | h
     · exact h ⟨i, hij, hj, rs, wt⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
       · exact (mid i0 h' (by omega)).noEnd h
@@ -618,6 +627,12 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
         rw [hop] at h1
         cases h1
         exact ResolverOp.notEnd ho h2
+    · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
+      · exact (mid i0 h' (by omega)).noHandler h
+      · obtain ⟨l, h1, -⟩ := h
+        rw [hop] at h1
+        cases h1
+        cases ho <;> simp_all
 
 /-- **The walk stays in a tail call's resolver**: its `Barrier` is the call's own step and the walk goes on at its
 `Float`. -/
