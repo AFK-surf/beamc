@@ -45,7 +45,7 @@ fn settings(opts: Eterm) -> Result<Settings, Exc> {
                 Some(460800) => libc::B460800,
                 #[cfg(target_os = "linux")]
                 Some(921600) => libc::B921600,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "openbsd"))]
                 Some(n @ (460800 | 921600)) => n as libc::speed_t,
                 Some(_) => return Err(Exc::error(crate::atom!("einval"))),
                 None => return Err(bad()),
@@ -125,6 +125,9 @@ impl Device {
         let fd = self.file.as_raw_fd();
         let mut t: libc::termios = unsafe { std::mem::zeroed() };
         let mask = libc::CSIZE | libc::CSTOPB | libc::PARENB | libc::PARODD | libc::CRTSCTS;
+        // OpenBSD also supports DCD flow control. Clear it even on a reused tty.
+        #[cfg(target_os = "openbsd")]
+        let mask = mask | libc::MDMBUF;
         unsafe {
             check(libc::tcgetattr(fd, &mut t))?;
             libc::cfmakeraw(&mut t);
@@ -147,7 +150,7 @@ impl Device {
                 t.c_cflag &= !(libc::CMSPAR | libc::CBAUD | libc::CIBAUD);
                 t.c_cflag |= speed;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "openbsd"))]
             {
                 check(libc::cfsetispeed(&mut t, speed))?;
                 check(libc::cfsetospeed(&mut t, speed))?;
@@ -161,7 +164,7 @@ impl Device {
                 let input = (actual.c_cflag & libc::CIBAUD) >> libc::IBSHIFT;
                 actual.c_cflag & libc::CBAUD == speed && (input == 0 || input == speed)
             };
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "openbsd"))]
             let same_speed = libc::cfgetispeed(&actual) == speed && libc::cfgetospeed(&actual) == speed;
             if actual.c_cflag & mask != settings.control
                 || actual.c_iflag & (libc::IXON | libc::IXOFF | libc::IXANY) != t.c_iflag

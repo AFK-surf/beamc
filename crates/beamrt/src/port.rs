@@ -20,7 +20,7 @@ mod inet_gethost;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod inet_gethost_protocol;
 mod ram_file;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 mod serial;
 
 use crate::bif::{BifResult, Exc};
@@ -190,7 +190,7 @@ struct PortState {
     /// `{fd, In, Out}` port: OS file descriptor written by `port_command` (blocking
     /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
     fd_out: Option<i32>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     serial: Option<serial::Device>,
     ram_file: Option<Box<ram_file::RamFile>>,
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -226,7 +226,7 @@ impl PortState {
             #[cfg(not(target_arch = "wasm32"))]
             close_after_flush: false,
             fd_out: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
             serial: None,
             ram_file: None,
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -709,7 +709,7 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         return Err(badopt());
     }
     let kind = name.tuple_elems()[0];
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     if kind == crate::atom!("serial") {
         return serial::open(p, name.tuple_elems(), opts);
     }
@@ -1768,7 +1768,7 @@ pub fn may_deliver() -> bool {
             .any(|pt| {
                 let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
                 let pending = st.resolver.as_ref().is_some_and(|r| r.pending());
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
                 let pending = pending || st.serial.is_some();
                 if st.closed || (st.stdout.is_none() && !pending) {
                     return false;
@@ -1985,7 +1985,7 @@ fn enqueue_command(
     if st.closed {
         return Err(Exc::badarg());
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     if st.serial.is_some() {
         return serial::command(port, &mut st, bytes, nosuspend);
     }
@@ -2152,7 +2152,7 @@ pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc>
     if st.closed {
         return Err(Exc::badarg());
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     if st.serial.is_some() {
         return Err(Exc::badarg());
     }
@@ -2185,7 +2185,7 @@ pub fn port_message(
     let Some(pt) = get(port) else { return Ok(true) };
     let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
     let owner = st.owner;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     let serial = st.serial.is_some();
     drop(st);
     if !msg.is_tuple() || msg.tuple_elems().len() != 2 || msg.tuple_elems()[0] != owner {
@@ -2197,7 +2197,7 @@ pub fn port_message(
     #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
     let (from, nosuspend): (Option<&mut Process>, bool) = {
         let _ = (from, nosuspend);
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "openbsd")))]
         let serial = false;
         (None, serial && nosuspend)
     };
@@ -2217,7 +2217,7 @@ pub fn port_message(
                 .unwrap_or_else(|_| bad_signal(&pt)));
         }
         if k == a("connect") && v.is_local_pid() {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
             if serial { return Ok(bad_signal(&pt)); }
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             if host_queue::behind_own(&pt, sender, HostOpKind::Connect { connected, to: v }).is_ok() {
@@ -2301,7 +2301,7 @@ fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
         let linked = st.links.contains(&pid);
         st.links.retain(|l| *l != pid);
         // A serial device belongs to its opener even after unlink/1.
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
         let linked = linked || (st.serial.is_some() && st.owner == pid);
         linked && (st.owner == pid || reason != Eterm::NORMAL)
     };
@@ -2428,7 +2428,7 @@ fn close_with(
         {
             // Ends the resolver's workers; a lookup in progress ends without a reply.
             st.resolver = None;
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
             { st.serial = None; }
             st.stdin = None;
             st.stdout = None;
@@ -2782,13 +2782,13 @@ pub(crate) fn world(change: bool) -> String {
             let PortState {
                 owner, links, monitors, data, stdin, stdout, child, out, inbuf, got_eof, closed, close_after_flush,
                 fd_out, ram_file, resolver,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
                 serial,
             } = &*st;
             let PortMonitors { single, overflow } = monitors;
             let present = [
                 stdin.is_some(), stdout.is_some(), child.is_some(), ram_file.is_some(), resolver.is_some(), inet.is_some(),
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
                 serial.is_some(),
             ];
             open.push(format!(
