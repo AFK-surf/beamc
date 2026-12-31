@@ -31,6 +31,30 @@ open BeamcProofs.SsaSym.W (isValueNode)
 
 variable {World : Type}
 
+/-- `absNode` is injective on `.Val`. -/
+theorem absNode_eq_val_iff (n : BeamcCore.Opt.ssa_sym.sym.Node) (ov : Std.U32) :
+    BeamcProofs.SsaSym.Ext.absNode n = .val ov.val ↔ n = .Val ov := by
+  constructor
+  · intro h
+    cases n <;> simp only [BeamcProofs.SsaSym.Ext.absNode] at h
+    · exact congrArg BeamcCore.Opt.ssa_sym.sym.Node.Val (UScalar.eq_of_val_eq (by injection h))
+    all_goals try (split at h <;> cases h)
+    all_goals cases h
+  · intro h; subst h; rfl
+
+/-- An `absArena` prefix preserves `.Val` node lookups. -/
+theorem absPrefix_getElem?_val {a b : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hpre : BeamcProofs.SsaSym.Ext.absArena a <+: BeamcProofs.SsaSym.Ext.absArena b)
+    {i : Nat} {ov : Std.U32} (h : a.nodes.val[i]? = some (.Val ov)) :
+    b.nodes.val[i]? = some (.Val ov) := by
+  have ha : (BeamcProofs.SsaSym.Ext.absArena a)[i]? = some (.val ov.val) := by
+    simp [BeamcProofs.SsaSym.Ext.absArena, h, BeamcProofs.SsaSym.Ext.absNode]
+  have hb := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre ha
+  simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, Option.map_eq_some_iff] at hb
+  obtain ⟨n, hn, heq⟩ := hb
+  rw [(absNode_eq_val_iff n ov).mp heq] at hn
+  exact hn
+
 /-- `OnlyFactsChanged` from `postEv` keeps `InvBody` when any matched barrier continuation's
 added tags/sizes satisfy `TagsSound`/`SizesSound` (and `hcorr`/`hss` hold on the `SrcPart` /
 `SrcOff` arms respectively). -/
@@ -543,30 +567,6 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
     dsimp only [evFull]
     rw [if_pos ⟨hne_ov, hregs w ov hw hnode hne_ov hnr⟩]
     exact hes
-
-/-- `absNode` is injective on `.Val`. -/
-theorem absNode_eq_val_iff (n : BeamcCore.Opt.ssa_sym.sym.Node) (ov : Std.U32) :
-    BeamcProofs.SsaSym.Ext.absNode n = .val ov.val ↔ n = .Val ov := by
-  constructor
-  · intro h
-    cases n <;> simp only [BeamcProofs.SsaSym.Ext.absNode] at h
-    · exact congrArg BeamcCore.Opt.ssa_sym.sym.Node.Val (UScalar.eq_of_val_eq (by injection h))
-    all_goals try (split at h <;> cases h)
-    all_goals cases h
-  · intro h; subst h; rfl
-
-/-- An `absArena` prefix preserves `.Val` node lookups. -/
-theorem absPrefix_getElem?_val {a b : BeamcCore.Opt.ssa_sym.sym.Arena}
-    (hpre : BeamcProofs.SsaSym.Ext.absArena a <+: BeamcProofs.SsaSym.Ext.absArena b)
-    {i : Nat} {ov : Std.U32} (h : a.nodes.val[i]? = some (.Val ov)) :
-    b.nodes.val[i]? = some (.Val ov) := by
-  have ha : (BeamcProofs.SsaSym.Ext.absArena a)[i]? = some (.val ov.val) := by
-    simp [BeamcProofs.SsaSym.Ext.absArena, h, BeamcProofs.SsaSym.Ext.absNode]
-  have hb := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre ha
-  simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, Option.map_eq_some_iff] at hb
-  obtain ⟨n, hn, heq⟩ := hb
-  rw [(absNode_eq_val_iff n ov).mp heq] at hn
-  exact hn
 
 /-- `hlinkT` for `postBar_of_inv_allow` from `ValLinkV`, `DeadIsMapGet`, `EnvTyped`, and `VnLane`. -/
 theorem hlinkT_of_valLink {X : CutCtx World} {ar2 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
