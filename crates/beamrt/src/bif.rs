@@ -3063,7 +3063,22 @@ fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
         &heap::timestamp_parts(i128::from(us)).map(Eterm::small),
     ))
 }
-fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {
+fn b_unique_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if let Some(&opts) = a.first() {
+        let pos = crate::atom!("positive");
+        let mono = crate::atom!("monotonic");
+        let mut cur = opts;
+        while cur.is_cons() {
+            let opt = cur.head();
+            if opt != pos && opt != mono {
+                return Err(Exc::badarg());
+            }
+            cur = cur.tail();
+        }
+        if !cur.is_nil() {
+            return Err(Exc::badarg());
+        }
+    }
     Ok(heap::make_int(p, scheduler::new_ref_id() as i64))
 }
 fn b_garbage_collect(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -6190,5 +6205,41 @@ mod tests {
             Ok(Eterm::UNDEFINED)
         );
         assert_eq!(b_port_info(&mut p, &[Eterm::small(123)]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn unique_integer_validates_option_list() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let pos = crate::atom!("positive");
+        let mono = crate::atom!("monotonic");
+
+        assert!(b_unique_integer(&mut p, &[]).unwrap().as_small().unwrap() > 0);
+        assert!(b_unique_integer(&mut p, &[Eterm::NIL]).unwrap().as_small().unwrap() > 0);
+        let mono_opt = heap::make_list(&mut p, &[mono]);
+        let a = b_unique_integer(&mut p, &[mono_opt]).unwrap().as_small().unwrap();
+        let pos_mono = heap::make_list(&mut p, &[pos, mono]);
+        let b = b_unique_integer(&mut p, &[pos_mono]).unwrap().as_small().unwrap();
+        assert!(a > 0 && b > a);
+        let pos_pos = heap::make_list(&mut p, &[pos, pos]);
+        let mono_pos = heap::make_list(&mut p, &[mono, pos]);
+        assert!(b_unique_integer(&mut p, &[pos_pos]).is_ok());
+        assert!(b_unique_integer(&mut p, &[mono_pos]).is_ok());
+
+        for bad in [
+            crate::atom!("ok"),
+            Eterm::small(1),
+            heap::make_binary(&mut p, b"positive"),
+            heap::make_list(&mut p, &[crate::atom!("unknown")]),
+            heap::make_list(&mut p, &[pos, Eterm::small(1)]),
+            heap::make_cons(&mut p, pos, mono),
+            heap::make_cons(&mut p, pos, crate::atom!("ok")),
+        ] {
+            assert_eq!(b_unique_integer(&mut p, &[bad]), Err(Exc::badarg()));
+        }
     }
 }
