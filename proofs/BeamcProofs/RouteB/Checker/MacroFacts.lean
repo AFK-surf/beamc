@@ -120,7 +120,7 @@ theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
           · exact hh ⟨k + d, by omega, hlt, hnh.1, hnh.2⟩
           · have hhj := h.handlerStep (hin.le (by omega)) hnh.1 hnh.2
             exact hl.2.2 (k + d + 3) (by omega) (by omega)
-              (by rw [h.followed.bounds]; exact MacroBounds.b_of_handler hhj)
+              (show F.B (k + d + 3) by rw [h.followed.bounds]; exact MacroBounds.b_of_handler hhj)
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢
       rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]
