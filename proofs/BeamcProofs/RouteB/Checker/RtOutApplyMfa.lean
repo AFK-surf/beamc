@@ -540,7 +540,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
                     | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
               have ty := BeamcProofs.CertCheck.SameArgs.callApply_types F.edge.wf r.hb r.hk
               have cRow : CallApplyCaughtRow (P.X g) σ1 b n sb dst m fn us eg vm vf vs :=
-                ⟨r.code, r.hb, r.hk, r.pc, rm, rf, rds, ty.1, hnd, rfl⟩
+                ⟨r.code, r.hb, r.hk, r.pc, rm, rf, rds, ty.1, hnd, het⟩
               exact ⟨vm, vf, vs, .inr (.inr (.inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, us, eg, cRow⟩)),
                 resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
                   obtain rfl : d = dst := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
@@ -565,7 +565,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_CALL_APPLY
         decide
       · refine ⟨.atom m.val, .atom fn.val, vs,
-          .inr (.inr ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩),
+          .inr (.inr (.inl ⟨⟨_, _, _, _, _, hr⟩, b, n, sb, dst, m, fn, bargs, rfl, rfl, cRow⟩)),
           resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_⟩
         rw [hlen_b]
         have hrange : (List.range (bargs.val.length + 2)).map (applyWord P.arch mabi σt) =
