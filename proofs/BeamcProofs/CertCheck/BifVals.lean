@@ -341,8 +341,9 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
       subst e
       refine ⟨dst, m, f, us, fail, rfl, fun hf => ?_, hus⟩
       subst hf
-      simp [certcheck_mach.path_check.exit_block] at hi
-      subst hi
+      unfold certcheck_mach.path_check.exit_block at hi
+      have hi' : i = ssa_sym.sym.NONE := (Result.ok_injective hi).symm
+      subst hi'
       simp at hne
     · have e := Option.some.inj (Result.ok_injective h)
       subst e
@@ -430,10 +431,10 @@ theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Option.some.inj (Result.ok_injective h)
       subst e
-      exact absurd hop key_ne_callFun.2.1
+      exact absurd hop key_ne_callFun.2.2.1
     · have e := Option.some.inj (Result.ok_injective h)
       subst e
-      exact absurd hop key_ne_callFun.2.1
+      exact absurd hop key_ne_callFun.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -519,10 +520,10 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Option.some.inj (Result.ok_injective h)
       subst e
-      exact absurd hop key_ne_makeFun.2.1
+      exact absurd hop key_ne_makeFun.2.2.1
     · have e := Option.some.inj (Result.ok_injective h)
       subst e
-      exact absurd hop key_ne_makeFun.2.1
+      exact absurd hop key_ne_makeFun.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -583,6 +584,17 @@ theorem key_send {ins : BeamcCore.Opt.ssa.SsaInstr}
       have e := Option.some.inj (Result.ok_injective h)
       subst e
       exact absurd hop key_ne_send.2.2.2.2.2.1
+  case CallApply =>
+    dsimp only at h
+    iterate 4 (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h)
+    split at h
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_send.2.2.1
+    · have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_send.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -2570,6 +2582,17 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           unfold certcheck_mach.path_check.B_PRIM; decide
         cases ins <;> simp only [Std.bind_ok] at hkey
         case Prim ds pop0 pa fl0 => exact ⟨ds, pop0, pa, fl0, rfl⟩
+        case CallApply =>
+          dsimp only at hkey
+          iterate 4 (obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey)
+          split at hkey
+          · obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            have e := Option.some.inj (Result.ok_injective hkey)
+            rw [← e] at hk_prim
+            simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at hk_prim
+          · have e := Option.some.inj (Result.ok_injective hkey)
+            rw [← e] at hk_prim
+            simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at hk_prim
         all_goals
           first
           | (cases Result.ok_injective hkey)
@@ -2717,11 +2740,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro ⟨_, _, _, _, _, h⟩; cases h),
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
             fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro ⟨_, _, _, _, _, h⟩; cases h)⟩,
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds pa e)),
           (fun nm => absurd rfl (nm ds pa e)),
@@ -2882,11 +2905,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
           fun hnc => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-            (by rintro ⟨d, m, fn, us, eg, h⟩; exact hnc d m fn us eg h),
+            (by rintro (⟨d, m, fn, us, eg, h⟩ | ⟨d, m, fn, us, eg, h⟩) <;> first | exact hnc d m fn us eg h | cases h),
           fun ds' pop' us' fl' heq hmap => by
             subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
           fun _ _ _ _ heq => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-            (by rw [heq]; rintro ⟨_, _, _, _, _, h⟩; cases h)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+            (by rw [heq]; rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun _ _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
@@ -3227,11 +3250,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro ⟨_, _, _, _, _, h⟩; cases h),
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
             fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro ⟨_, _, _, _, _, h⟩; cases h)⟩,
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds0 pa0 t')),
           (fun nm => absurd rfl (nm ds0 pa0 t')),
