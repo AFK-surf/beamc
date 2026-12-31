@@ -1066,7 +1066,7 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   by_cases hge : i >= alloc.vec.Vec.len mf.ops
   · rw [ite_eq_left hge] at h ⊢; exact h
   · rw [ite_eq_right hge] at h ⊢
-  · obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hi2, bind_ok]
     obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [hmo, bind_ok]
