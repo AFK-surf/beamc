@@ -626,8 +626,9 @@ theorem raise_followed :
     have hlast2 : BeamcProofs.RouteB.Checker.LabelTables.LastAt fMach.ops.val fMach.ops.val.length 2 27#usize := by
       refine .inl ⟨by show 27 < 31; omega, ⟨2#u32, rfl, rfl⟩, ?_⟩
       intro j l' ha hj hlb
+      have ha' : 28 ≤ j := by have : (27#usize : Usize).val = 27 := rfl; omega
       have hj' : j < 31 := hj
-      interval_cases j <;> first | omega | simp [fMach, fOps] at hlb
+      interval_cases j <;> simp [fMach, fOps] at hlb
     have h2lt : 2 < labels.val.length := by
       rw [htab.1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide
     have hlab2 : labels.val[2]? = some 27#usize := by
@@ -640,7 +641,8 @@ theorem raise_followed :
       obtain ⟨fr, hfr, j, hj⟩ := BeamcProofs.RouteB.Checker.FrameScan.frameScan (hmf1 ▸ hc.frame) he
       have hjlt : j < 31 := (List.getElem?_eq_some_iff.mp hj).1
       have hfr8 : fr = 8#u32 := by
-        interval_cases j <;> simp [fMach, fOps] at hj
+        rw [show fMach.ops.val = fOps from alloc.vec.Vec.from_val _ _] at hj
+        interval_cases j <;> simp [fOps] at hj
         exact hj.symm
       exact hfr.trans (congrArg some hfr8)
     obtain ⟨ri, hri, hregs⟩ := hc.ri
@@ -655,21 +657,21 @@ theorem raise_followed :
       obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
       obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
       have e := Result.ok_injective hregs
-      rw [← e]; rfl
+      rw [← e]; unfold beamc_core.mach.X86_REGS; rfl
     have succ27 : (27#usize : Usize) + 1#usize = ok 28#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 27#usize) rfl
       have hv := UScalar.add_equiv (27#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 28#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
+      have : y = 28#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
       exact this ▸ hy
     have succ28 : (28#usize : Usize) + 1#usize = ok 29#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 28#usize) rfl
       have hv := UScalar.add_equiv (28#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 29#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
+      have : y = 29#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
       exact this ▸ hy
     have succ29 : (29#usize : Usize) + 1#usize = ok 30#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 29#usize) rfl
       have hv := UScalar.add_equiv (29#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 30#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
+      have : y = 30#usize := UScalar.eq_of_val_eq (by rw [hv.2.1]; rfl)
       exact this ▸ hy
     obtain ⟨i31, succ30⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 30#usize) rfl
     have hnv : abi.TERM_THE_NON_VALUE = 19#u64 := by unfold abi.TERM_THE_NON_VALUE; rfl
