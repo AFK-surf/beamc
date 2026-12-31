@@ -119,6 +119,7 @@ def stOf (room : I64) : Coh.MState where
   mem_facts := 0#usize
   moved := vec []
   past := vec []
+  ctx_slots := vec []
 
 def st : Coh.MState := stOf 64#i64
 
@@ -207,6 +208,8 @@ theorem flagsVal : FlagsVal (wArena ar) ρ φ := by
   · intro fl p q h
     rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
     rfl
+  · intro fl p q h
+    rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
   · intro i k ci fl c cond h
     rcases w_cases h with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩ <;> cases e
 
@@ -243,7 +246,7 @@ theorem inArena : InArena (ar, st) := by
     rw [mem_regs he]; simp [ar, vec]
   · intro e he; cases he
   · intro _; simp [ar, vec, st, stOf]
-  · intro t ht; cases ht
+  · constructor <;> intro t ht <;> cases ht
 
 /-- The machine's zones, the epoch opened at the heap register. -/
 def Zn : BeamcProofs.CertCheck.Region.Zones :=
@@ -251,7 +254,7 @@ def Zn : BeamcProofs.CertCheck.Region.Zones :=
     (by rw [limit]; decide)
 
 theorem regions : BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st := by
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, BeamcProofs.CertCheck.Region.cursor_of_nil rfl⟩
   · -- the stack window is empty
     rintro k w hw ⟨guard, nl, hgd, hn, hk, hs⟩
     exfalso
@@ -481,7 +484,7 @@ theorem view_grows : (heapView Arch.x86 prog0 s).stable young0.toNat = none ∧
       young0.toNat + 8 ≤ (s'.m.regs Arch.x86.heapReg).toNat from
         (by decide : young0.toNat ≤ young0.toNat ∧ young0.toNat + 8 ≤ (young0 + 16 : BitVec 64).toNat))]
     unfold Memory.words
-    rw [if_pos (by decide), BitVec.ofNat_toNat, BitVec.setWidth_eq]
+    rw [if_neg (by decide), if_pos (by decide), BitVec.ofNat_toNat, BitVec.setWidth_eq]
     show some (UInt64.ofNat ((memV.write64 young0 7).read64 young0).toNat) = _
     rw [Memory.read64_write64_same]
     rfl

@@ -128,7 +128,7 @@ theorem max_regionFacts {E : BeamcProofs.SsaSym.W.WEnv} {ρ : Nat → BitVec 64}
     (hcs : st.ctx_slots.val = [])
     (hlo : st.stack_lo = 0#i64) (hhi : st.stack_hi = 0#i64) (hctx : E.ctx.toNat + 8 ≤ 2 ^ 63) :
     ∃ Zn, Region.RegionFacts Zn E ρ st := by
-  refine ⟨maxZones, ?_, ?_, ?_, ?_, Region.no_cursor_of_nil hcs⟩
+  refine ⟨maxZones, ?_, ?_, ?_, ?_, Region.cursor_of_nil hcs⟩
   · rintro k w hw ⟨guard, nl, hg, hn, hk, hs⟩
     obtain ⟨i1, hi1, hg2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hg
     change ok _ = ok _ at hi1
