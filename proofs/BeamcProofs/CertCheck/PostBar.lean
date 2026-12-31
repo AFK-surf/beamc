@@ -2020,4 +2020,202 @@ theorem blockBody_edge_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
   exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf] using he2.trans he1,
          by simpa using hr2.trans hr1⟩
 
+/-- `prim_bo_row` returning `RowOut.Left` preserves `env` and `readable`. -/
+private theorem prim_bo_row_left_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)} {res : Slice Std.U32}
+    {handler t : Std.U32} {a : alloc.vec.Vec Std.U32} {work w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler true work =
+      ok (.Left t a, ar', ps', w')) :
+    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+  unfold certcheck_mach.path_check.prim_bo_row at h
+  peel_bind h as i2
+  split at h
+  · nomatch Result.ok_injective h
+  · peel_bind h as ⟨zero, ar1⟩
+    peel_bind h as i3
+    peel_bind h as i4
+    peel_bind h as ⟨raised, ar2⟩
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · nomatch Result.ok_injective h
+    · peel_bind h as ⟨o, ps1⟩ with hnd
+      obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      cases o with
+      | none => nomatch Result.ok_injective h
+      | some d =>
+        peel_bind h as b
+        split at h
+        · peel_bind h as ⟨j, ar3, w1⟩
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · nomatch Result.ok_injective h
+          · split at h
+            · simp only [Bool.false_eq_true, ↓reduceIte] at h
+              nomatch Result.ok_injective h
+            · have e := Result.ok_injective h
+              simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+        · nomatch Result.ok_injective h
+
+/-- `srcTail` returning `RowOut.Left` (with `takes = true`) preserves `env[v]` and `readable[v]`
+for every `v` not in `CoreToFullSsa.instrDests ins`. -/
+theorem srcTail_taken_keeps_outside {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {args : alloc.vec.Vec Std.U32} {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.srcTail ar1 f px ps ins args true w =
+      ok (.Left t a, ar', ps', w'))
+    (hov' : ar'.overflow = false)
+    (hbound : (BeamcProofs.SsaSym.Ext.absArena ar').length < BeamcProofs.SsaSym.NONE) :
+    ∀ v : Nat,
+      (∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests ins, d.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps'.readable.val[v]? = ps.readable.val[v]? := by
+  intro v hv
+  unfold certcheck_mach.path_check.srcTail at h
+  peel_bind h as b2
+  cases hb2 : b2
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb2 h) (fun e => by cases Result.ok_injective e)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb2 h
+  peel_bind h as ⟨s0, ar2⟩ with hq
+  cases hov2 : ar2.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun e => by cases Result.ok_injective e)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
+  have hfail_out : ∀ {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym},
+      (s3.kind = .Fallible ∨ s3.kind = .Raising ∨ s3.kind = .Effect) →
+      s3.defs = s0.defs →
+      (do
+        let handler ← certcheck_mach.path_check.exit_block s3.exit
+        let b3 ← certcheck_mach.path_check.handler_edge_ok f ins handler true
+        if b3 then ok (.Bad certcheck.CC_FORMAT, ar2, ps, w)
+        else do
+          let o ← certcheck_mach.path_check.barrier_key ins
+          match o with
+          | none => ok (.Bad certcheck.CC_FORMAT, ar2, ps, w)
+          | some key => do
+            let (paired, ar3, ps1, w1) ← certcheck_mach.path_check.pair_barrier ar2 f px ps key w
+            if ar3.overflow then ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
+            else match paired with
+              | none => ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
+              | some r => do
+                let b4bo ← certcheck_mach.path_check.is_prim_branch_only key.1 handler
+                if b4bo then
+                  certcheck_mach.path_check.prim_bo_row ar3 ps1 px (alloc.vec.Vec.deref s3.defs)
+                    (alloc.vec.Vec.deref r) handler true w1
+                else if alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r then
+                  ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)
+                else do
+                  let b4 ← certcheck_mach.path_check.results_named ar3 (alloc.vec.Vec.deref s3.defs)
+                    (alloc.vec.Vec.deref r) true
+                  if b4 then do
+                    let (ex, ar4, ps2, w2) ← certcheck_mach.path_check.exc_decide ar3 ps1 px
+                      (alloc.vec.Vec.deref r) handler true w1
+                    if ex = certcheck_mach.path_check.EXC_RAISED then do
+                      let ps3c ← certcheck_mach.path_check.clear_defs ps2 (alloc.vec.Vec.deref s3.defs)
+                      ok (.Left handler (alloc.vec.Vec.new Std.U32), ar4, ps3c, w2)
+                    else if ex != opt_verify.VALID then
+                      ok (.Bad certcheck.CC_FORMAT, ar4, ps2, w2)
+                    else do
+                      let ps3 ← certcheck_mach.path_check.bind_results ps2 (alloc.vec.Vec.deref s3.defs)
+                        (alloc.vec.Vec.deref r)
+                      ok (.Next, ar4, ps3, w2)
+                  else ok (.Bad certcheck.CC_FORMAT, ar3, ps1, w1)) =
+      ok (.Left t a, ar', ps', w') →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      ps'.readable.val[v]? = ps.readable.val[v]? := by
+    intro s3 hk hdefs hdo
+    peel_bind hdo as handler with hh
+    peel_bind hdo as b3 with hb3
+    cases hb3v : b3
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb3v hdo) (fun e => by cases Result.ok_injective e)
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hb3v hdo
+    peel_bind hdo as o with ho
+    rcases o with _ | key
+    · nomatch Result.ok_injective hdo
+    peel_bind hdo as ⟨paired, ar3, ps1, w1⟩ with hp
+    cases hov3 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 hdo) (fun e => by cases Result.ok_injective e)
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hov3 hdo
+    rcases paired with _ | r
+    · nomatch Result.ok_injective hdo
+    peel_bind hdo as b4bo with hb4bo
+    cases b4bo
+    case true =>
+      replace hdo := BeamcProofs.SsaSym.Ext.iteB_t rfl hdo
+      obtain ⟨he2, hr2⟩ := prim_bo_row_left_env_readable hdo
+      obtain ⟨-, -, -, henv1, hread1, -⟩ := pair_barrier_shape hp
+      exact ⟨by simpa [BeamcProofs.SsaSym.Ext.envOf, he2] using congrArg (·[v]?) henv1,
+             by simpa [hr2] using congrArg (fun x => x.val[v]?) hread1⟩
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f rfl hdo
+    cases hlr : (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr hdo) (fun e => by cases Result.ok_injective e)
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hlr hdo
+    peel_bind hdo as b4
+    cases b4
+    · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl hdo) (fun e => by cases Result.ok_injective e)
+    replace hdo := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl hdo
+    peel_bind hdo as ⟨ex, ar4, ps2, w2⟩ with hex
+    by_cases hraised : ex = certcheck_mach.path_check.EXC_RAISED
+    · replace hdo := BeamcProofs.SsaSym.Ext.iteP_t hraised hdo
+      peel_bind hdo as ps3c with hcl
+      have e := Result.ok_injective hdo
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, har4, rfl, -⟩ := e
+      have g := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
+        (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex)
+      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE :=
+        Nat.lt_of_le_of_lt (g.2 (har4 ▸ hov') (har4 ▸ hbound)).length_le (har4 ▸ hbound)
+      have hsup : s0.kind ≠ .Unsupported := by
+        intro hbad
+        rcases hk with h0 | h0 | h0 <;> simp [hdefs] at h0 hbad
+      have hdefs_v : ∀ p ∈ (alloc.vec.Vec.deref s3.defs).val, p.1.val ≠ v := fun p hp => by
+        have hp' : p ∈ s0.defs.val := by rw [← hdefs]; simpa [BeamcProofs.Ssa.deref_val] using hp
+        obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hq hov2 hlen2 hsup p hp'
+        rw [← hdv]; exact hv d hd
+      obtain ⟨he_cl, hr_cl⟩ := clear_defs_keeps_outside hcl v hdefs_v
+      obtain ⟨n, hps2⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+      obtain ⟨-, -, -, henv1, hread1, -⟩ := pair_barrier_shape hp
+      exact ⟨by simp only [BeamcProofs.SsaSym.Ext.envOf, List.getElem?_map, he_cl, hps2]
+                simpa [BeamcProofs.SsaSym.Ext.envOf, List.getElem?_map] using congrArg (·[v]?) henv1,
+             by rw [hr_cl, hps2]; simpa using congrArg (fun x => x.val[v]?) hread1⟩
+    · replace hdo := BeamcProofs.SsaSym.Ext.iteP_f hraised hdo
+      cases hval : (ex != opt_verify.VALID)
+      case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hval hdo) (fun e => by cases Result.ok_injective e)
+      replace hdo := BeamcProofs.SsaSym.Ext.iteB_f hval hdo
+      peel_bind hdo as ps3
+      nomatch Result.ok_injective hdo
+  split at h
+  · exact absurd (BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h) (fun e => by cases Result.ok_injective e)
+  · -- Fallible
+    cases hl : (alloc.vec.Vec.len _ != 1#usize)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hl h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hl h
+    by_cases hfn : _ = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t hfn h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteP_f hfn h
+    peel_bind h as ⟨o, ps1⟩ with hnd
+    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+    cases o with
+    | none => nomatch Result.ok_injective h
+    | some d =>
+      peel_bind h as ⟨just, ar3, w1⟩
+      cases hov3 : ar3.overflow
+      case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 h) (fun e => by cases Result.ok_injective e)
+      replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+      cases just
+      · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl h) (fun e => by cases Result.ok_injective e)
+      replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
+      peel_bind h as dv
+      replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
+      cases _ : _ with
+      | none => nomatch Result.ok_injective h
+      | some tt =>
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+  · -- Raising
+    exact hfail_out (.inr (.inl (by assumption))) rfl h
+  · -- Effect
+    exact hfail_out (.inr (.inr (by assumption))) rfl h
+  · exact absurd h (fun e => by cases Result.ok_injective e)
+  · exact absurd h (fun e => by cases Result.ok_injective e)
+
 end BeamcProofs.CertCheck.CutWalk
