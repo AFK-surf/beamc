@@ -1838,15 +1838,12 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · rw [htm] at hte
           have he0_eq : e0.1.val = t1.val := by
             have he0' : edges.val[0]? = some e0 := by simpa [BeamcProofs.Ssa.deref_val] using he0
-            have hlist : (edges.val.map (fun e => (e.1, e.2.val.map (·.val))))[0]? =
-                ([(t1, BeamcProofs.SsaSym.take (ops.val.map (·.val)) 1 a1.val.length),
-                  (t2, BeamcProofs.SsaSym.take (ops.val.map (·.val)) (1 + a1.val.length) a2.val.length)])[0]? := by
-              rw [← by
-                simp only [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym,
-                  BeamcProofs.Ssa.deref_val] at hte
-                exact hte.2]
-            simp only [List.getElem?_map, he0', Option.map_some, List.getElem?_cons_zero] at hlist
-            exact congrArg (·.1.val) (Option.some.inj hlist)
+            simp only [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym,
+              BeamcProofs.SsaSym.TermSym.goto.injEq] at hte
+            have hlist := congrArg (·[0]?) hte.2
+            simp only [List.getElem?_map, he0', Option.map_some, List.getElem?_cons_zero,
+              Option.some.injEq, Prod.mk.injEq] at hlist
+            exact congrArg (·.val) hlist.1.symm
           have hsb' : f.blocks.val[t1.val]? = some sb := by rwa [← he0_eq, ← ht0]
           exact hv c0 t1 a1 t2 a2 sb htm hsb'
       have hovJ' : arJ.overflow = false := hovJ
