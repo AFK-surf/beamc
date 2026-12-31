@@ -549,6 +549,35 @@ mod tests {
     }
 
     #[test]
+    fn discarding_an_unread_message_does_not_charge_the_receiver() {
+        owner(|_| {
+            let sender = Arc::new(Account::limited(64 * MB));
+            let mut storage = heap::HeapFrag::new();
+            let list = (0..100_000).fold(Eterm::NIL, |tail, i| {
+                heap::make_cons(&mut storage, Eterm::small(i), tail)
+            });
+            let encoded = Packed::new(list, None).unwrap();
+            for process_exit in [false, true] {
+                let target = Scope::limited(0, MB);
+                let _in = enter(ScopeRef::new(&target));
+                let message = unpack_lent(&encoded, Some(sender.clone())).expect("an unread loan");
+                assert!(sender.used() > MB as i64);
+                assert!(!target.account().is_over(), "the loan itself must not pass the limit");
+                if process_exit {
+                    let mut cleanup = heap::FragmentCleanup::new(message.frag);
+                    while !cleanup.step() {}
+                } else {
+                    drop(message);
+                }
+                assert_eq!(sender.used(), 0);
+                assert!(!target.account().is_over(), "discard passed the limit, process_exit={process_exit}");
+                assert!(target.close());
+                target.dissolve();
+            }
+        });
+    }
+
+    #[test]
     fn scopes_send_to_each_other_and_through_aliases() {
         owner(|h| {
             let echo = body(|h| {

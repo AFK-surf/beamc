@@ -2090,7 +2090,22 @@ impl HeapFrag {
         }
     }
 
+    /// Takes the loan out of a message that was not received. It ends after the memory of the message is
+    /// given back: until then that is in the account of the scope the message came to.
+    fn take_loan(&mut self) -> Option<Loan> {
+        // SAFETY: the object is in a live chunk, and the loan takes over its reference.
+        unsafe {
+            let last = *self.tail.as_ref()?.mso.as_slice().last()?;
+            if header_subtag(*last) != abi::HDR_RESOURCE_BIN || !self.is_lent() {
+                return None;
+            }
+            (*self.tail).mso.pop();
+            Some(Loan(offheap_of(last)))
+        }
+    }
+
     fn drop_non_empty(&mut self) {
+        let _loan = self.take_loan();
         let tail = core::mem::replace(&mut self.tail, core::ptr::null_mut());
         let head = unsafe { (*tail).next };
         unsafe { (*tail).next = core::ptr::null_mut() };
@@ -2122,24 +2137,38 @@ impl HeapFrag {
     }
 }
 
+/// The reference that [`HeapFrag::take_loan`] took out.
+struct Loan(*mut OffHeapHeader);
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        // SAFETY: it is this one's.
+        unsafe { offheap_decref(self.0) };
+    }
+}
+
 /// Releases a dead fragment in two passes so MSO pointers may still refer
 /// to headers in earlier chunks while the first pass is running.
 pub(crate) struct FragmentCleanup {
     fragment: HeapFrag,
     scan: *mut MbufHeader,
+    // Ends last.
+    _loan: Option<Loan>,
 }
 
-// SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment.
+// SAFETY: scan is an interior pointer into the uniquely owned, non-moving fragment. A loan is counted
+// atomically.
 unsafe impl Send for FragmentCleanup {}
 
 impl FragmentCleanup {
-    pub(crate) fn new(fragment: HeapFrag) -> Self {
+    pub(crate) fn new(mut fragment: HeapFrag) -> Self {
+        let _loan = fragment.take_loan();
         let scan = if fragment.tail.is_null() {
             fragment.tail
         } else {
             unsafe { (*fragment.tail).next }
         };
-        Self { fragment, scan }
+        Self { fragment, scan, _loan }
     }
 
     pub(crate) fn step(&mut self) -> bool {
