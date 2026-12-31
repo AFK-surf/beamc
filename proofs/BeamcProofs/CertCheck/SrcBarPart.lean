@@ -149,7 +149,7 @@ theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
-    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont) a b)
+    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont smf_allow) a b)
     {n : Nat} (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n a.1 a.2) :
     ∃ n', WalkRun s ch f bar_cont smf_allow x0 ps0 n' b.1 b.2 := by
   induction h with
