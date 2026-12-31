@@ -173,7 +173,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     rw [← hR] at back
     rw [pwE] at src pp
     have pre : y.1.nodes.val <+: ar.nodes.val :=
-      rtg_grow R0 gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      rtg_grow R0 gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
         (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte na nm fa2

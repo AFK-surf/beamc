@@ -329,8 +329,8 @@ theorem iter_rec (R : Reads) {y z : WState} (h : Iter s choices y z) (g : Good z
     · exact .inl ⟨k, le⟩
 
 theorem step_later (R : Reads) {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {a b : RState}
-    (h : MStep s choices f bar_cont a b) (g : Good b.1) :
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {a b : RState}
+    (h : MStep s choices f bar_cont smf_allow a b) (g : Good b.1) :
     Later a.1.2.1 b.1.2.1 ∧ (UpTo a.1.2.1 → UpTo b.1.2.1) := by
   cases h with
   | iter hi =>
@@ -370,7 +370,7 @@ theorem good_event {ar ar2 : Arena} {st st2 : MState} {ps ps1 : certcheck_mach.p
 
 /-- **The record along the walk.** -/
 theorem run_later (R : Reads) {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {a b : RState}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {a b : RState}
     (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) (g : Good b.1) :
     Later a.1.2.1 b.1.2.1 ∧ (UpTo a.1.2.1 → UpTo b.1.2.1) := by
   induction h with
@@ -385,10 +385,10 @@ theorem run_later (R : Reads) {f : BeamcCore.Opt.ssa.SsaFunction}
 
 /-- The arena along the walk. -/
 theorem run_grow (R : Reads) (gcG : GcGrows) {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {a b : RState}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {a b : RState}
     (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b)
     (g : Good b.1) : Grow (a.1.1, a.1.2.1) (b.1.1, b.1.2.1) := by
-  have key : ∃ m, WalkRun s choices f bar_cont a.1 a.2 m b.1 b.2 := by
+  have key : ∃ m, WalkRun s choices f bar_cont smf_allow a.1 a.2 m b.1 b.2 := by
     clear g
     induction h with
     | refl => exact ⟨0, .refl⟩
@@ -415,7 +415,7 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hsg : ci.val < X.segs.val.length) {z : RState}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     (hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont) (y, psT) z) (gz : Good z.1)
     (hbc_eq : ∃ bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),

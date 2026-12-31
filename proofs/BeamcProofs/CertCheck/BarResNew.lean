@@ -268,7 +268,7 @@ theorem vals_nodup {s : opt_verify.seg.Segment} {ch : Slice U32}
     {env : alloc.vec.Vec U32} {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     {bf : alloc.vec.Vec (U32 × U32 × Usize)} {br : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
     {tr : alloc.vec.Vec U32} {al : alloc.vec.Vec (U32 × alloc.vec.Vec U32)} {sLo sHi : Std.I64}
-    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s ch f bar_cont x0
+    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s ch f bar_cont smf_allow x0
       (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al sLo sHi) n y ps)
     {ar ar4 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {px : BeamcCore.Opt.certfmt.PathExt} {rd' : Slice Bool}

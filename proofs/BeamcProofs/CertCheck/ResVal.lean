@@ -65,7 +65,7 @@ theorem tgtEvent_barRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
 theorem walkRun_barRes {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) : ps.bar_res = ps0.bar_res := by
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) : ps.bar_res = ps0.bar_res := by
   induction h with
   | refl => rfl
   | iter _ _ ih => exact ih
@@ -85,10 +85,10 @@ theorem ResVal.mono {ps : certcheck_mach.path_check.P} {ar ar' : BeamcCore.Opt.s
 /-- **`ResVal` along the walk**, from the start's: at every state an accepted path passes. -/
 theorem resVal_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (h0 : ResVal ps0 x0.1) : ResVal ps y.1 := by
   have g := walkRun_grow R gcG (barGrows gcG) h hy

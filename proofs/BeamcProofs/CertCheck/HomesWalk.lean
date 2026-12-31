@@ -550,10 +550,10 @@ open BeamcProofs.CertCheck.CutWalk in
 or whose stop the path accepts. -/
 theorem walkRun_fixed (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     fixedPart y.2.1 = fixedPart x0.2.1 := by
   induction h with
@@ -592,10 +592,10 @@ open BeamcProofs.CertCheck.CutWalk in
 /-- **The target walk keeps the CSR home slots** (`walkRun_fixed`). -/
 theorem walkRun_homes (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     y.2.1.csr_homes = x0.2.1.csr_homes :=
   congrArg Prod.fst (walkRun_fixed R h hy)
@@ -604,10 +604,10 @@ open BeamcProofs.CertCheck.CutWalk in
 /-- **The target walk keeps the stack window** (`walkRun_fixed`). -/
 theorem walkRun_window (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     y.2.1.stack_lo = x0.2.1.stack_lo ∧ y.2.1.stack_hi = x0.2.1.stack_hi :=
   have e := congrArg Prod.snd (walkRun_fixed R h hy)
@@ -622,10 +622,10 @@ start holds at every state the run passes (running, or a stop the path accepts):
 kept (`walkRun_homes`) and the arena grows (`walkRun_grow`). -/
 theorem homesInv_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     {ar0 : Arena} (h0 : HomesInv ar0 (x0.1, x0.2.1)) : HomesInv ar0 (y.1, y.2.1) := by
   have g := walkRun_grow R gcG (barGrows gcG) h hy

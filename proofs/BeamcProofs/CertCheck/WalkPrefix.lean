@@ -404,9 +404,10 @@ running or whose stop the path accepts (a `Bad` stop's code `VALID`: none, by `c
 theorem walkRun_grow (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (bar : BarGrows) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     Grow (x0.1, x0.2.1) (y.1, y.2.1) := by
   induction h with

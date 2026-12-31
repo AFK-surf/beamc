@@ -408,7 +408,7 @@ theorem TgtEndAt.of_iter {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e', false)) :
     e' = e ∧ ar = arE ∧ st = stE := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨_, _, _, w1', ar3', st0', stM0', env', rd', lits', ar4', br', bf', tr', al', bar_cont', n, curE, stpE, psE, hsr',
     hal', hpr', htr', hsm', hbf', hbc', hw'⟩ := h
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
@@ -1209,7 +1209,7 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
   obtain ⟨hlog, pre0, rk, hnb⟩ := end_epochs R ht hs hpc hsg hi
   obtain ⟨okS, preS, hlS, -, -⟩ := src_sync_facts_of hA hs sy hnb (fun _ he => absurd he hne)
   have prey : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have pre := (prey.trans pre0).trans preS

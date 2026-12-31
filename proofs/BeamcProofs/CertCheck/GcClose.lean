@@ -265,7 +265,7 @@ theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : 
     cases hs with
     | @iter y z ps hi =>
       exact (ih (.inl (iter_running hi))).trans
-        (walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (f := f) (bar_cont := bar_cont) (ps0 := ps) |>.iter hi) g).1
+        (walkRun_grow R gcG (barGrows gcG) (WalkRun.refl (f := f) (bar_cont := bar_cont) (smf_allow := smf_allow) (ps0 := ps) |>.iter hi) g).1
     | @event ar st cur ev ps ar2 st2 st3 ps1 cur2 ht _ =>
       refine (ih (.inr fun k hk => ?_)).trans (tgt_event_grow (barGrows gcG) ht).1
       simp only at hk
@@ -343,7 +343,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     · obtain rfl : ep = y.2.1.epoch := UScalar.eq_of_val_eq he
       exact cur'
   have grow : y.1.nodes.val <+: ar2.nodes.val :=
-    (rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+    (rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (Relation.ReflTransGen.single (MStep.iter (ps := psT) hi))
       (.inr fun k hk => by cases hk)).trans (tgt_event_grow (barGrows gcG) hte).1
   -- a node alive after the event was alive before it, so in the arena there

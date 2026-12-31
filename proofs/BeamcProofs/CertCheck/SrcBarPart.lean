@@ -146,12 +146,12 @@ theorem paired_results_from_left {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 
 theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
     (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch f bar_cont) a b)
-    {n : Nat} (w : WalkRun s ch f bar_cont x0 ps0 n a.1 a.2) :
-    ∃ n', WalkRun s ch f bar_cont x0 ps0 n' b.1 b.2 := by
+    {n : Nat} (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n a.1 a.2) :
+    ∃ n', WalkRun s ch f bar_cont smf_allow x0 ps0 n' b.1 b.2 := by
   induction h with
   | refl => exact ⟨n, w⟩
   | @tail u v _ hs ih =>
@@ -163,11 +163,11 @@ theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
 theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
     (sf : BeamcProofs.CertCheck.BarStepOnce.SegFwd s) {ch : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {tr : List (Nat × Nat)} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch f bar_cont x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
+    (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr)
     (hb0 : ps0.bars.val = []) :
     ps.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
   induction w with
@@ -775,7 +775,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     · cases hk
     · exact UScalar.eq_of_val_eq h
   have pre : y.1.nodes.val <+: ar.nodes.val :=
-    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+    rtg_grow R gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   intro arS0 psS0 wS0 hs

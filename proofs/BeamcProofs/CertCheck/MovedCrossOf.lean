@@ -290,7 +290,7 @@ theorem rec_next (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hsg : ci.val < X.segs.val.length) {z : RState}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     (hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont) (y, psT) z) (gz : Good z.1)
     (hbc_eq : ∃ bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),
@@ -573,7 +573,7 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
 
 private theorem run_bars_ge (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {z1 z2 : RState} (hrt : Relation.ReflTransGen (MStep s choices f bar_cont) z1 z2)
     (b0) (hb0 : b0 ∈ z2.2.bars.val) :
     b0 ∈ z1.2.bars.val ∨ z1.1.2.1.epoch.val ≤ b0.epoch.val := by

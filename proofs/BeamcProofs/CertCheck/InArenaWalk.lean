@@ -316,7 +316,7 @@ theorem tgt_event_kept (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segmen
 /-- **Along the target walk.** -/
 theorem kept_run (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {choices : Slice U32} {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : WState} {ps : certcheck_mach.path_check.P} {hr : U32}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1)
     {arH : Arena} (hom : HomesInv arH (x0.1, x0.2.1)) (rv : BeamcProofs.CertCheck.ResVal.ResVal ps0 x0.1)
     (h0 : Kept hr x0.1 x0.2.1) : Kept hr y.1 y.2.1 := by
@@ -466,7 +466,7 @@ theorem heapReg_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Us
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1) :
     Kept X.abi.heap_reg y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, -, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, -, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr

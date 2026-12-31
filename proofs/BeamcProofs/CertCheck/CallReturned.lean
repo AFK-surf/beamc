@@ -716,7 +716,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
     have g0 := walkRun_grow R0 gcG (barGrows gcG) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
     have gy : BeamcProofs.CertCheck.Walk.Grow (y.1, y.2.1) (ar, st) := by
       have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -899,7 +899,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       · cases hk
       · exact UScalar.eq_of_val_eq h
     have pre : y.1.nodes.val <+: ar.nodes.val :=
-      rtg_grow R0 gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      rtg_grow R0 gcG (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
         (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))

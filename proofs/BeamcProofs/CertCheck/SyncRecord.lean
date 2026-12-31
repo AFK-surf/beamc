@@ -351,7 +351,7 @@ theorem tgt_event_nextBar {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
 theorem WalkRun.srcStep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) : ps.step = ps0.step := by
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) : ps.step = ps0.step := by
   induction h with
   | refl => rfl
   | iter _ _ ih => exact ih
@@ -360,7 +360,7 @@ theorem WalkRun.srcStep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) : ps.next_bar = ps0.next_bar := by
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) : ps.next_bar = ps0.next_bar := by
   induction h with
   | refl => rfl
   | iter _ _ ih => exact ih
@@ -370,7 +370,7 @@ theorem WalkRun.nextBar {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 theorem WalkRun.seed {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) : ps.seed = ps0.seed := by
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) : ps.seed = ps0.seed := by
   induction h with
   | refl => rfl
   | iter _ _ ih => exact ih
@@ -478,7 +478,7 @@ theorem tgt_event_stack {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
 theorem WalkRun.stack {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) :
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) :
     ps.stack_lo = ps0.stack_lo ∧ ps.stack_hi = ps0.stack_hi := by
   induction h with
   | refl => exact ⟨rfl, rfl⟩
@@ -517,7 +517,7 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       Log psS0 = Log psE ∧ arE.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', bar_cont', hsr', hal', hpr', htr', hsm', hbc', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs

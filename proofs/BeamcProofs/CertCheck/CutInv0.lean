@@ -246,7 +246,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   have hsb := fun hpc => srcStartBlock pi ci ar0 w0 hpc hci hacc
   have lift' := lift pi ci ar0 w0 y psT lits hci hacc ht fa hpf
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsmust, hbf, hbc, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsmust, hbf, hbc, hsmf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsmust
   have hmf_ep : stM.epoch = st.epoch := by

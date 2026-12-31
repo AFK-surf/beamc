@@ -642,7 +642,7 @@ open BeamcProofs.CertCheck.CutWalk in
 theorem tagsBelow_run (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) (h0 : TagsBelow x0.1 x0.2.1) : TagsBelow y.1 y.2.1 := by
   have back : ∀ {a b : Arena}, a.nodes.val <+: b.nodes.val → Arena.WF (wArena b) → Arena.WF (wArena a) :=
@@ -910,7 +910,7 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) : TagsBelow y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, -, hpr, htr, hsm, hbf, hbc, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, -, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := ht
   refine tagsBelow_run R gcG hw hy wf fun e he => ?_
   rcases (BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm).2.1 e he with h0 | ⟨_, hlt⟩
   · rw [(startRun_facts hsr).1.1] at h0

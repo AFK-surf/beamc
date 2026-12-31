@@ -267,11 +267,11 @@ theorem cohAtP_pinSlots {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Z
     exact pn i _ h0
 
 theorem walkRun_bars_lt (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     (hb0 : ∀ b ∈ ps0.bars.val, b.epoch.val < x0.2.1.epoch.val) {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices f bar_cont x0 ps0 n y ps) :
+    (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps) :
     BeamcProofs.CertCheck.WalkRecord.Good y →
     ∀ b ∈ ps.bars.val, b.epoch.val < y.2.1.epoch.val := by
   induction h with
@@ -386,7 +386,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
   have more : ∀ x w, npin0 x = some w → npin' x = some w := fun x w h => moreC x w (moreS x w h)
   have pre : y.1.nodes.val <+: ar2.nodes.val :=
     (rtg_grow (Reads.ofState (seen X W ci σt y).m) gcG (f := X.f)
-      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (b := ((ar, st, cur, certcheck_mach.Ev.Gc k, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)).trans
       (tgt_event_grow (barGrows gcG) hte).1
@@ -810,7 +810,7 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
   obtain ⟨rfl, rfl, sub⟩ := gc_event_same (Reads.ofState (seen X W ci σt y).m) hte
   have pre : y.1.nodes.val <+: ar2.nodes.val :=
     rtg_grow (Reads.ofState (seen X W ci σt y).m) gcG (f := X.f)
-      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (b := ((ar2, st2, cur, certcheck_mach.Ev.Gc k, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have old := BeamcProofs.CertCheck.AliveCollect.aliveVal_bifcmp hte hb hep
@@ -1022,7 +1022,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
   have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa
   have pre : y.1.nodes.val <+: ar.nodes.val :=
     rtg_grow (Reads.ofState (seen X W ci σt y).m) gcG (f := X.f)
-      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+      (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
       (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faR nnv hco
@@ -1316,7 +1316,7 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
     have g := BeamcProofs.CertCheck.Walk.grow_trans
       (BeamcProofs.CertCheck.CutWalk.walkRun_grow (Reads.ofState (seen X W ci σt y).m) gcG (barGrows gcG)
-        (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
+        (f := X.f) (bar_cont := alloc.vec.Vec.deref (alloc.vec.Vec.new _)) (smf_allow := alloc.vec.Vec.deref (alloc.vec.Vec.new _))
         ((WalkRun.refl (ps0 := psT)).iter hi) (.inr fun _ h => by cases h))
       (tgt_event_grow (barGrows gcG) hte)
     exact invBody_event_gc gcG hA ht hpc hsg hb hi hte (BeamcProofs.CertCheck.Walk.facts_back' g fa) fa lk lf

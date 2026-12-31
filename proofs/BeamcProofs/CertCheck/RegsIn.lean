@@ -1390,10 +1390,10 @@ set_option maxHeartbeats 3000000 in
 or whose stop the path accepts (`walkRun_grow`'s induction). -/
 theorem walkRun_ks (P : Nat → Prop) (R : BeamcProofs.SsaSym.W.Reads) {s : opt_verify.seg.Segment}
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (hW : SegWritesIn P s) :
     KS P (x0.1, x0.2.1) (y.1, y.2.1) := by
   induction h with
@@ -1436,10 +1436,10 @@ given it at the start, every write of the segment allowed (`SegWritesIn`, the pr
 register read leaf of the walk's arena allowed (`LeavesIn`, `arena_facts_ok` on the final arena). -/
 theorem regsIn_run (P : Nat → Prop) (R : Reads) {s : opt_verify.seg.Segment}
     {choices : Slice U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (hW : SegWritesIn P s) (hL : LeavesIn P y.1) (h0 : SIn P x0.2.1) : SIn P y.2.1 :=
   (walkRun_ks P R h hy hW).2.1 hL h0
@@ -1448,7 +1448,7 @@ theorem regsIn_run (P : Nat → Prop) (R : Reads) {s : opt_verify.seg.Segment}
 theorem unboxed_run (R : Reads) {s : opt_verify.seg.Segment}
     {choices : Slice U32} {x0 : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps0 : certcheck_mach.path_check.P} {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 n y ps)
+    {ps : certcheck_mach.path_check.P} (h : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     y.2.1.unboxed = x0.2.1.unboxed :=
   congrArg Prod.snd (walkRun_ks (fun _ => True) R h hy (fun _ _ _ _ _ _ _ => trivial)).2.2

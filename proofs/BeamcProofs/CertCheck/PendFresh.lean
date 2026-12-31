@@ -3619,25 +3619,25 @@ that no barrier event processed along the run reads `x` from `bar_res`. -/
 theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
     {s : opt_verify.seg.Segment} {choices : Slice U32}
     {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 n y ps)
+    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps)
     (hy : y.2.2.2.2 = true ∨ ((∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) ∧ ∀ stp e, y.2.2.2.1 ≠ .End stp e))
     (ho : y.1.overflow = false)
     (hfr0 : x0.1.nodes.val[x]? = some (.Fresh kf))
     (hnn : x ≠ ssa_sym.sym.NONE.val)
     (nk0 : NoKid x x0.1)
     (nst0 : ¬ StateNodeF x0.2.1 x)
-    (hba : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 m z psz →
+    (hba : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 m z psz →
       BeamcProofs.CertCheck.Walk.Grow (z.1, z.2.1) (y.1, y.2.1) →
       z.2.2.2.2 = true → z.1.overflow = false →
       BeamcProofs.CertCheck.SubstState.Below (z.1, z.2.1))
-    (hsrt : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 m z psz →
+    (hsrt : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 m z psz →
       BeamcProofs.CertCheck.Walk.Grow (z.1, z.2.1) (y.1, y.2.1) →
       (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
       z.1.overflow = false → BeamcProofs.CertCheck.RegFile.Sorted z.2.1.regs.val)
-    (hcsr : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 m z psz →
+    (hcsr : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 m z psz →
       (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
       ∀ q ∈ z.2.1.csr_homes.val, q.2.val ≠ x)
     (hseg : ∀ (j : Nat) (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
@@ -3653,7 +3653,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
         stp.kind = .Barrier op imm args roots →
         ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x))
     (hbr : ∀ m ar st cur step op imm args psz ar2 st2 ps1 cur2,
-      BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont x0 ps0 m
+      BeamcProofs.CertCheck.CutWalk.WalkRun s choices f bar_cont smf_allow x0 ps0 m
         (ar, st, cur, .Barrier step op imm args, false) psz →
       certcheck_mach.path_check.tgt_event ar s st psz cur (.Barrier step op imm args) =
         ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →

@@ -101,12 +101,12 @@ theorem iter_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {y z z' : WSt
 
 /-- **One running walk state at an index.** -/
 theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} (h0 : x0.2.2.2.2 = true) :
     ∀ (n : Nat) (y y' : WState) (ps ps' : certcheck_mach.path_check.P),
-      WalkRun s ch f bar_cont x0 ps0 n y ps →
-      WalkRun s ch f bar_cont x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y' = y ∧ ps' = ps := by
+      WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps →
+      WalkRun s ch f bar_cont smf_allow x0 ps0 n y' ps' → y.2.2.2.2 = true → y'.2.2.2.2 = true → y' = y ∧ ps' = ps := by
   intro n
   induction n with
   | zero =>
@@ -136,12 +136,12 @@ theorem walkRun_det {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
 /-- **Every earlier index of a walk has a running state**, the arena only grows from it, and what is pending
 later was pending there. -/
 theorem run_between {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : WState}
     {ps0 : certcheck_mach.path_check.P} (h0 : x0.2.2.2.2 = true) :
     ∀ (n : Nat) (z : WState) (ps : certcheck_mach.path_check.P),
-      WalkRun s ch f bar_cont x0 ps0 n z ps →
-      z.2.2.2.2 = true → ∀ i ≤ n, ∃ y q, WalkRun s ch f bar_cont x0 ps0 i y q ∧ y.2.2.2.2 = true ∧
+      WalkRun s ch f bar_cont smf_allow x0 ps0 n z ps →
+      z.2.2.2.2 = true → ∀ i ≤ n, ∃ y q, WalkRun s ch f bar_cont smf_allow x0 ps0 i y q ∧ y.2.2.2.2 = true ∧
         Grow (y.1, y.2.1) (z.1, z.2.1) ∧ ∀ x, Pend ps x → Pend q x := by
   intro n
   induction n with
@@ -176,8 +176,8 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     (h : TgtAt X pi ci ar0 w0 j y ps lits) (h' : TgtAt X pi ci ar0 w0 j' y' ps' lits') :
     ∃ x0 ps0 bar_cont, x0.2.2.2.2 = true ∧
-      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont x0 ps0 j y ps ∧
-      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont x0 ps0 j' y' ps' := by
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow x0 ps0 j y ps ∧
+      WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
   obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := h
   obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hsr', hal', hpr', htr', hsm', hbf', hbc', hw'⟩ := h'

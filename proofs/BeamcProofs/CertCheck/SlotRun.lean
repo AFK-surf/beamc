@@ -108,8 +108,8 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {y z : WState} {psT ps1 : certcheck_mach.path_check.P}
-    (hn : Next X.segs.val[ci.val] choices f bar_cont y psT z ps1)
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {y z : WState} {psT ps1 : certcheck_mach.path_check.P}
+    (hn : Next X.segs.val[ci.val] choices f bar_cont smf_allow y psT z ps1)
     (inv : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (hop : Iter X.segs.val[ci.val] choices y z → z.2.2.2.2 = true →
       ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val] choices y z)
@@ -122,7 +122,7 @@ theorem next_mem (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {
   | silent hi hr =>
     exact hop_mem (hop hi hr Zn) hr
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) (fun _ h => h.1) htp hco hzi
-      ((Next.silent (f := f) (bar_cont := bar_cont) (ps := psT) hi hr).slot R) same
+      ((Next.silent (f := f) (bar_cont := bar_cont) (smf_allow := smf_allow) (ps := psT) hi hr).slot R) same
   | @event ar st cur ev _ ar2 st2 st3 _ cur2 hi ht hp =>
     have hst3_ep : st3.epoch = st2.epoch := by
       have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
@@ -167,7 +167,7 @@ theorem slotMemSame_run (R : Reads) {X : CutCtx World} {entryCsr : Nat → BitVe
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hs : ci.val < X.segs.val.length)
     {choices : Slice Std.U32} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
+    {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool} {x0 : WState} {ps0 : certcheck_mach.path_check.P} {i : Nat}
     {ys : Nat → WState} {pss : Nat → certcheck_mach.path_check.P}
     (r : TgtRun X.segs.val[ci.val] choices f bar_cont x0 ps0 i ys pss)
     {σs : Nat → State World} {σ : Nat → BeamcProofs.Sim.MachEv.State World}

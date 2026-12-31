@@ -802,10 +802,10 @@ theorem runInv_event {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : Lis
 
 /-- **The walk invariant along a `WalkRun`** from a running start whose cursor starts the trace. -/
 theorem runInv_walk {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch f bar_cont x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) :
+    (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true) (c0 : CurRun s ch x0.2.2.1 tr) :
     RunInv s ch tr n y := by
   induction w with
   | refl => exact ⟨fun _ => .inl (by simpa using c0), fun h => by rw [h0] at h; cases h⟩
@@ -820,11 +820,11 @@ theorem runInv_walk {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List
 /-- **The walk's end is the trace's last step's segment end.** -/
 theorem walk_end {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {cur : certcheck_mach.Cursor} {stp : Std.U32} {e : opt_verify.seg.SegEnd}
     {ps : certcheck_mach.path_check.P}
-    (w : WalkRun s ch f bar_cont x0 ps0 n (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
+    (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n (ar, st, cur, .End stp e, false) ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr) : EndFacts s tr cur e := by
   rcases (runInv_walk w h0 c0).2 rfl with ⟨k, hev, -⟩ | ⟨hmv, -⟩ | ⟨_, _, _, _, hev, -⟩ | ⟨r, hev, hf⟩
   · cases hev

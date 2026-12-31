@@ -27,7 +27,7 @@ variable {World : Type} {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.
 
 /-- The arena only grows along the walk's steps to a state that is no rejection. -/
 theorem steps_prefix {s : opt_verify.seg.Segment} {choices : Slice U32}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {a b : RState}
     (h : Relation.ReflTransGen (MStep s choices f bar_cont) a b) :
     WalkStateAt.Good b.1 → a.1.1.nodes.val <+: b.1.1.nodes.val := by
