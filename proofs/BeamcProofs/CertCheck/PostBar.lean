@@ -933,4 +933,111 @@ theorem postBar_of_inv_allow_src {X : CutCtx World} {entryCsr' : Nat → BitVec 
     rw [hpin]
     exact BeamcProofs.CertCheck.HeapZoneOf.termWord_region hzone hlr ho3 tw
 
+/-- `clear_defs` preserves `env[w]` and `readable[w]` for every `w` not in `defs`. -/
+theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {ps ps' : certcheck_mach.path_check.P}
+    (h : certcheck_mach.path_check.clear_defs ps v = ok ps') :
+    ∀ w : Nat, (∀ p ∈ v.val, p.1.val ≠ w) →
+      ps'.env.val[w]? = ps.env.val[w]? ∧ ps'.readable.val[w]? = ps.readable.val[w]? := by
+  unfold certcheck_mach.path_check.clear_defs certcheck_mach.path_check.clear_defs_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x => ∀ w : Nat, (∀ p ∈ v.val, p.1.val ≠ w) →
+      x.1.env.val[w]? = ps.env.val[w]? ∧ x.1.readable.val[w]? = ps.readable.val[w]?)
+    (fun r => ∀ w : Nat, (∀ p ∈ v.val, p.1.val ≠ w) →
+      r.env.val[w]? = ps.env.val[w]? ∧ r.readable.val[w]? = ps.readable.val[w]?)
+    ?_ ?_ (ps, 0#usize) ps' (fun _ _ => ⟨rfl, rfl⟩) h
+  · rintro ⟨p1, d1⟩ ⟨p2, d2⟩ hP step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step
+    dsimp only at step
+    by_cases hlt : d1 < Slice.len v
+    · rw [if_pos hlt] at step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨vi, _⟩, hidx, step⟩ := step
+      obtain ⟨hdlt, hveq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨u, hu, step⟩ := step
+      have hu_eq : u.val = vi.val := by
+        have := Result.ok_injective hu; subst this; exact BeamcProofs.Ssa.cast_usize vi
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back⟩, hbm, step⟩ := step
+      obtain ⟨hult, hback⟩ := BeamcProofs.Ssa.vec_index_mut_ok _ _ _ _ hbm
+      by_cases hr : u < alloc.vec.Vec.len p1.readable
+      · rw [if_pos hr] at step
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, back1⟩, hbm1, step⟩ := step
+        obtain ⟨hrlt, hback1⟩ := BeamcProofs.Ssa.vec_index_mut_ok _ _ _ _ hbm1
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        have heq := ControlFlow.cont.inj (Result.ok_injective step)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        intro w hw
+        have hne : u.val ≠ w := by
+          rw [hu_eq]
+          have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
+          rw [← hveq] at hmem
+          exact hw _ hmem
+        have ⟨he0, hr0⟩ := hP w hw
+        refine ⟨?_, ?_⟩
+        · dsimp only
+          rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0]
+        · dsimp only
+          rw [hback1 false, List.getElem?_set_ne hne, hr0]
+      · rw [if_neg hr] at step
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        have heq := ControlFlow.cont.inj (Result.ok_injective step)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        intro w hw
+        have hne : u.val ≠ w := by
+          rw [hu_eq]
+          have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
+          rw [← hveq] at hmem
+          exact hw _ hmem
+        have ⟨he0, hr0⟩ := hP w hw
+        exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0], hr0⟩
+    · rw [if_neg hlt] at step
+      nomatch Result.ok_injective step
+  · rintro ⟨p1, d1⟩ r hP step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step
+    dsimp only at step
+    by_cases hlt : d1 < Slice.len v
+    · rw [if_pos hlt] at step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+      by_cases hr : _ < alloc.vec.Vec.len p1.readable
+      · rw [if_pos hr] at step
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        nomatch Result.ok_injective step
+      · rw [if_neg hr] at step
+        rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        nomatch Result.ok_injective step
+    · rw [if_neg hlt] at step
+      have hr := ControlFlow.done.inj (Result.ok_injective step)
+      subst hr
+      exact hP
+
+/-- `bind_params` preserves `env[w]` and `readable[w]` for every `w` not in `tblk.params`. -/
+theorem bind_params_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps ps' : certcheck_mach.path_check.P} {t : Std.U32} {a : Slice Std.U32}
+    (h : certcheck_mach.path_check.bind_params f ps t a = ok (true, ps')) :
+    ∃ tblk, f.blocks.val[t.val]? = some tblk ∧
+      ∀ w : BeamcCore.Opt.ssa.ValId, w ∉ tblk.params.val →
+        (BeamcProofs.SsaSym.Ext.envOf ps')[w.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w.val]? ∧
+        ps'.readable.val[w.val]? = ps.readable.val[w.val]? := by
+  obtain ⟨tblk, htblk, -, hrd, -, -, -, hout, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
+  exact ⟨tblk, htblk, fun w hw => ⟨hout w hw, by rw [hrd]⟩⟩
+
+/-- `join_row` preserves `env[w]` and `readable[w]` for every `w` not in `s3.defs`. -/
+theorem join_row_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {ps ps' : certcheck_mach.path_check.P}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)}
+    (h : certcheck_mach.path_check.join_row ar f ps ins saved = ok (true, ar', ps', saved')) :
+    ∃ uses args ar1 s3,
+      certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar') ∧
+      ∀ w : Nat, (∀ p ∈ s3.defs.val, p.1.val ≠ w) →
+        (BeamcProofs.SsaSym.Ext.envOf ps')[w]? = (BeamcProofs.SsaSym.Ext.envOf ps)[w]? ∧
+        ps'.readable.val[w]? = ps.readable.val[w]? := by
+  obtain ⟨uses, args, ar1, s3, -, -, -, -, hsym, -, hk⟩ := BeamcProofs.SsaSym.Ext.join_row_true h
+  refine ⟨uses, args, ar1, s3, hsym, fun w hw => ?_⟩
+  rcases hk with ⟨-, rfl, -⟩ | ⟨-, vi, i1, hdefs, -, henv, -, -, -, hread, -⟩
+  · exact ⟨rfl, rfl⟩
+  · have hne : vi.val ≠ w := hw (vi, i1) (by rw [hdefs]; simp)
+    exact ⟨by rw [henv, List.getElem?_set_ne hne], by rw [hread, List.getElem?_set_ne hne]⟩
+
 end BeamcProofs.CertCheck.CutWalk
