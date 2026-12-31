@@ -523,7 +523,13 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "bitstring_to_list", 1), ("maps", "values", 1),
     ("erlang", "md5", 1), ("erlang", "crc32", 1), ("erlang", "crc32", 2),
     ("erlang", "adler32", 1), ("erlang", "adler32", 2),
-    ("erlang", "tuple_to_list", 1)]
+    ("erlang", "tuple_to_list", 1),
+    ("erlang", "unique_integer", 0), ("erlang", "get", 0),
+    ("ets", "is_compiled_ms", 1),
+    ("maps", "from_keys", 2), ("erlang", "make_tuple", 2), ("erlang", "make_tuple", 3),
+    ("binary", "copy", 1), ("binary", "copy", 2),
+    ("erlang", "phash2", 1), ("erlang", "phash2", 2), ("erlang", "phash", 2),
+    ("erlang", "external_size", 1), ("erlang", "external_size", 2)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

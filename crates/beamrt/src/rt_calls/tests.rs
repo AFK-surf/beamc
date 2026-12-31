@@ -1522,7 +1522,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 307] = [
+        let cases: [Case; 328] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1832,6 +1832,27 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "adler32", vec![Eterm::OK, heap::make_binary(p, b"abc")], Err((error, "badarg"))),
             ("erlang", "tuple_to_list", vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])], Ok("[1,2]")),
             ("erlang", "tuple_to_list", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "unique_integer", vec![], Ok("an integer")),
+            ("erlang", "get", vec![], Ok("a list")),
+            ("ets", "is_compiled_ms", vec![Eterm::OK], Ok("false")),
+            ("maps", "from_keys", vec![heap::make_list(p, &[Eterm::OK]), Eterm::small(1)], Ok("#{ok=>1}")),
+            ("maps", "from_keys", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "make_tuple", vec![Eterm::small(2), Eterm::OK], Ok("{ok,ok}")),
+            ("erlang", "make_tuple", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "make_tuple", vec![Eterm::small(3), Eterm::OK, { let pair = heap::make_tuple(p, &[Eterm::small(2), Eterm::small(9)]); heap::make_list(p, &[pair]) }], Ok("{ok,9,ok}")),
+            ("erlang", "make_tuple", vec![Eterm::small(3), Eterm::OK, Eterm::OK], Err((error, "badarg"))),
+            ("binary", "copy", vec![heap::make_binary(p, b"ab")], Ok("<<\"ab\">>")),
+            ("binary", "copy", vec![Eterm::OK], Err((error, "badarg"))),
+            ("binary", "copy", vec![heap::make_binary(p, b"ab"), Eterm::small(3)], Ok("<<\"ababab\">>")),
+            ("binary", "copy", vec![Eterm::OK, Eterm::small(3)], Err((error, "badarg"))),
+            ("erlang", "phash2", vec![Eterm::small(1)], Ok("2614250")),
+            ("erlang", "phash2", vec![Eterm::small(1), Eterm::small(100)], Ok("62")),
+            ("erlang", "phash2", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "phash", vec![Eterm::small(1), Eterm::small(100)], Ok("28")),
+            ("erlang", "phash", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "external_size", vec![Eterm::OK], Ok("5")),
+            ("erlang", "external_size", vec![Eterm::OK, Eterm::NIL], Ok("5")),
+            ("erlang", "external_size", vec![Eterm::OK, Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1859,6 +1880,7 @@ fn builtins_answer_through_the_thunks() {
                 ("display", _) => &["output"],
                 ("new", Ok(_)) => &["ets", "scheduler.rs:NEXT_REF"],
                 ("make_ref", _) => &["scheduler.rs:NEXT_REF"],
+                ("unique_integer", _) => &["scheduler.rs:NEXT_REF"],
                 _ => &[],
             };
             let direct = key.map(|key| {
@@ -1886,6 +1908,7 @@ fn builtins_answer_through_the_thunks() {
                         let as_expected = match expected {
                             "_" => answer.is_small(),
                             "an integer" => answer.is_integer(),
+                            "a list" => answer.is_list(),
                             "a tuple" => answer.is_tuple(),
                             "the caller" => answer == p.pid(),
                             "a reference" => answer.is_local_ref(),
@@ -3368,6 +3391,27 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "adler32", |p| vec![Eterm::OK, heap::make_binary(p, b"abc")]),
     ("erlang", "tuple_to_list", |p| vec![heap::make_tuple(p, &[Eterm::small(1), Eterm::small(2)])]),
     ("erlang", "tuple_to_list", |_| vec![Eterm::OK]),
+    ("erlang", "unique_integer", |_| vec![]),
+    ("erlang", "get", |_| vec![]),
+    ("ets", "is_compiled_ms", |_| vec![Eterm::OK]),
+    ("maps", "from_keys", |p| vec![heap::make_list(p, &[Eterm::OK]), Eterm::small(1)]),
+    ("maps", "from_keys", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erlang", "make_tuple", |_| vec![Eterm::small(2), Eterm::OK]),
+    ("erlang", "make_tuple", |_| vec![Eterm::OK, Eterm::OK]),
+    ("erlang", "make_tuple", |p| { let pair = heap::make_tuple(p, &[Eterm::small(2), Eterm::small(9)]); vec![Eterm::small(3), Eterm::OK, heap::make_list(p, &[pair])] }),
+    ("erlang", "make_tuple", |_| vec![Eterm::small(3), Eterm::OK, Eterm::OK]),
+    ("binary", "copy", |p| vec![heap::make_binary(p, b"ab")]),
+    ("binary", "copy", |_| vec![Eterm::OK]),
+    ("binary", "copy", |p| vec![heap::make_binary(p, b"ab"), Eterm::small(3)]),
+    ("binary", "copy", |_| vec![Eterm::OK, Eterm::small(3)]),
+    ("erlang", "phash2", |_| vec![Eterm::small(1)]),
+    ("erlang", "phash2", |_| vec![Eterm::small(1), Eterm::small(100)]),
+    ("erlang", "phash2", |_| vec![Eterm::small(1), Eterm::OK]),
+    ("erlang", "phash", |_| vec![Eterm::small(1), Eterm::small(100)]),
+    ("erlang", "phash", |_| vec![Eterm::small(1), Eterm::OK]),
+    ("erlang", "external_size", |_| vec![Eterm::OK]),
+    ("erlang", "external_size", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "external_size", |_| vec![Eterm::OK, Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3396,7 +3440,9 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
       ("erts_internal", "time_unit", "0"), ("erts_internal", "perf_counter_unit", "0"),
       ("unicode", "bin_is_7bit", "1"), ("erlang", "system_time", "0"),
       ("os", "system_time", "0"), ("erlang", "timestamp", "0"),
-      ("erlang", "time_offset", "0"), ("os", "timestamp", "0"), ("os", "perf_counter", "0")];
+      ("erlang", "time_offset", "0"), ("os", "timestamp", "0"), ("os", "perf_counter", "0"),
+      ("erlang", "unique_integer", "0"), ("erlang", "get", "0"), ("ets", "is_compiled_ms", "1"),
+      ("erlang", "phash2", "1"), ("erlang", "external_size", "1")];
 
 /// `{sent, [Binary, 1]}`, the binary off the heap.
 fn a_message(p: &mut Process) -> Eterm {
@@ -3759,7 +3805,7 @@ fn commute_body(p: &mut Process) {
         }
         let value = if !returned {
             "raised".to_owned()
-        } else if name.ends_with("_time") || name == "time_offset" || name == "perf_counter" {
+        } else if name.ends_with("_time") || name == "time_offset" || name == "perf_counter" || name == "unique_integer" {
             format!("a number: {}", p.x(0).is_integer()) // two runs are two moments
         } else if name == "timestamp" {
             format!("a triple: {}", p.x(0).is_tuple()) // two runs are two moments
@@ -3995,6 +4041,19 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "adler32", |p| vec![sevens(p, Eterm::NIL)]),
     ("erlang", "adler32", |p| vec![Eterm::small(1), sevens(p, Eterm::NIL)]),
     ("erlang", "tuple_to_list", |p| { let elems = vec![Eterm::small(7); 150_000]; vec![heap::make_tuple(p, &elems)] }),
+    ("maps", "from_keys", |p| {
+        let ks = (1..=20_000).rev().fold(Eterm::NIL, |l, i| heap::make_cons(p, Eterm::small(i), l));
+        vec![ks, Eterm::small(1)]
+    }),
+    ("erlang", "make_tuple", |_| vec![Eterm::small(150_000), Eterm::small(7)]),
+    ("erlang", "make_tuple", |p| { let pair = heap::make_tuple(p, &[Eterm::small(1), Eterm::OK]); vec![Eterm::small(150_000), Eterm::small(7), heap::make_list(p, &[pair])] }),
+    ("binary", "copy", |p| vec![heap::make_binary(p, &[7; 10_000_000])]),
+    ("binary", "copy", |p| vec![heap::make_binary(p, b"abcdefg"), Eterm::small(1_500_000)]),
+    ("erlang", "phash2", |p| vec![long(p, Eterm::NIL)]),
+    ("erlang", "phash2", |p| vec![long(p, Eterm::NIL), Eterm::small(1024)]),
+    ("erlang", "phash", |p| vec![long(p, Eterm::NIL), Eterm::small(1024)]),
+    ("erlang", "external_size", |p| vec![long(p, Eterm::NIL)]),
+    ("erlang", "external_size", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
     ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
     ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),

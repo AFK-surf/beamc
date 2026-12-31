@@ -322,6 +322,11 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kcrc32 := not_getD (l := objF0.atoms) (s := "crc32") (by decide) (by decide)
   have kadler := not_getD (l := objF0.atoms) (s := "adler32") (by decide) (by decide)
   have kttl := not_getD (l := objF0.atoms) (s := "tuple_to_list") (by decide) (by decide)
+  have kui := not_getD (l := objF0.atoms) (s := "unique_integer") (by decide) (by decide)
+  have kmtup := not_getD (l := objF0.atoms) (s := "make_tuple") (by decide) (by decide)
+  have kph2 := not_getD (l := objF0.atoms) (s := "phash2") (by decide) (by decide)
+  have kph := not_getD (l := objF0.atoms) (s := "phash") (by decide) (by decide)
+  have kes := not_getD (l := objF0.atoms) (s := "external_size") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -361,7 +366,10 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ |
     ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -548,6 +556,19 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (kadler f)
   · exact absurd hf (kadler f)
   · exact absurd hf (kttl f)
+  · exact absurd hf (kui f)
+  · exact absurd hf (kge f)
+  · exact absurd hm (kets m)
+  · exact absurd hm (kmaps m)
+  · exact absurd hf (kmtup f)
+  · exact absurd hf (kmtup f)
+  · exact absurd hm (kbinary m)
+  · exact absurd hm (kbinary m)
+  · exact absurd hf (kph2 f)
+  · exact absurd hf (kph2 f)
+  · exact absurd hf (kph f)
+  · exact absurd hf (kes f)
+  · exact absurd hf (kes f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
