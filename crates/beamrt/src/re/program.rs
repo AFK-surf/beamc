@@ -749,11 +749,8 @@ impl Making {
                     Node::Call(group) => group,
                     _ => unreachable!("the arm's"),
                 };
-                let body = self.parsed.nodes.iter().find_map(|node| match node {
-                    Node::Capture(own, body) if *own == group => Some(*body),
-                    _ => None,
-                });
-                self.length(body.unwrap_or(self.parsed.root), depth + 1)?
+                let body = self.parsed.bodies.get(&group).copied().unwrap_or(self.parsed.root);
+                self.length(body, depth + 1)?
             }
             _ => return refuse("length of lookbehind assertion is not limited"),
         };

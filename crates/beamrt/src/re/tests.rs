@@ -573,3 +573,37 @@ fn the_names_of_one_capture_are_not_those_of_another() {
         assert_eq!(told(h, "ab", pattern, &[x]), "{match,[{0,1}]}");
     });
 }
+
+/// What refers to groups takes no longer, and no more room, the more groups there are.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn what_refers_to_many_groups_is_as_quick_as_to_one() {
+    let took = |src: &str| {
+        let took = || {
+            let begun = std::time::Instant::now();
+            made(src.as_bytes(), Flags::default(), usize::MAX).expect("small enough");
+            begun.elapsed()
+        };
+        took().min(took())
+    };
+    let groups = "(a)".repeat(20_000);
+    let calls: String = (1..=20_000).map(|group| format!("(?{group})")).collect();
+    let (ahead, behind) = (took(&format!("{groups}(?:{calls})")), took(&format!("{groups}(?<={calls})")));
+    assert!(behind < ahead * 10, "{behind:?} for calls in a look behind, {ahead:?} for others");
+    use crate::scope::testing::*;
+    owner(|h| {
+        let entry = body(|h| {
+            let src = "(?<n>a)|".repeat(5000) + &r"\k<n>".repeat(5000);
+            let args = [h.binary(src.as_bytes()), h.list(&[a("dupnames")])];
+            let answer = loop {
+                match compile(h.process(), &args) {
+                    Err(e) if e.is_trap() => h.yield_now(),
+                    answer => break answer.expect("an answer"),
+                }
+            };
+            assert_eq!(answer.to_string(), r#"{error,{"regular expression is too large",0}}"#);
+        });
+        let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+        assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
+    });
+}

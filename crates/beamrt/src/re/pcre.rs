@@ -103,7 +103,7 @@ pub type Id = u32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cond {
     /// One of the groups has been set.
-    Group(Vec<usize>),
+    Group(Arc<Vec<usize>>),
     /// A look-around assertion.
     Assert(Look, Id),
     /// `(?(DEFINE)...)`.
@@ -135,7 +135,7 @@ pub enum Node {
         kind: RepeatKind,
     },
     /// The first of the groups that is set.
-    Backref { groups: Vec<usize>, caseless: bool },
+    Backref { groups: Arc<Vec<usize>>, caseless: bool },
     /// Subroutine call / recursion (`(?R)` is group 0).
     Call(usize),
     Conditional { cond: Cond, yes: Id, no: Id },
@@ -166,6 +166,8 @@ pub struct Parsed {
     pub groups: usize,
     /// `(name, number)` in definition order (duplicates allowed with `dupnames`).
     pub names: Vec<(String, usize)>,
+    /// The body of each group, of the first where some share the number.
+    pub bodies: HashMap<usize, Id>,
     pub opts: Options,
     /// A search has to backtrack: there is look-around, a back reference or the like.
     pub backtracks: bool,
@@ -242,7 +244,7 @@ pub struct Parser {
     next_group: usize,
     max_group: usize,
     /// The groups of each name, in the order of `parsed.names`.
-    named: HashMap<String, Vec<usize>>,
+    named: HashMap<String, Arc<Vec<usize>>>,
     /// Groups opened so far, for relative references.
     opened: usize,
     levels: Vec<Level>,
@@ -408,7 +410,7 @@ impl Parser {
         let missing = || err("reference to non-existent subpattern", 0);
         for (id, target) in core::mem::take(&mut self.references) {
             let found = match target {
-                Target::Num(n) if n <= self.max_group => vec![n],
+                Target::Num(n) if n <= self.max_group => Arc::new(vec![n]),
                 Target::Num(_) => return missing(),
                 Target::Name(name) => match self.named.get(&name) {
                     Some(groups) => groups.clone(),
@@ -497,6 +499,9 @@ impl Parser {
                 | Node::Assert(Zero::Origin | Zero::NotCrLf)
         ) || self.opts.newline == Newline::CrLf && matches!(node, Node::Assert(Zero::LineStart { .. } | Zero::LineEnd { .. }));
         self.parsed.calls |= matches!(node, Node::Call(_));
+        if let Node::Capture(group, body) = node {
+            self.parsed.bodies.entry(group).or_insert(body);
+        }
         self.parsed.refers |= matches!(node, Node::Conditional { .. } | Node::Backref { .. });
         self.parsed.nodes.push(node);
         self.parsed.extents.push(extent);
@@ -968,14 +973,14 @@ impl Parser {
             }
             let dupnames = self.scope.dupnames;
             let groups = self.named.entry(name.clone()).or_default();
-            if !groups.is_empty() && !groups.contains(&num) && !dupnames {
+            if !dupnames && !groups.is_empty() && !groups.contains(&num) {
                 return err(
                     "two named subpatterns have the same name (PCRE2_DUPNAMES not set)",
                     self.off(at),
                 );
             }
             if groups.last() != Some(&num) {
-                groups.push(num);
+                Arc::make_mut(groups).push(num);
                 self.parsed.names.push((name, num));
             }
         }
@@ -1100,7 +1105,7 @@ impl Parser {
 
     fn backref(&mut self, target: Target) -> Id {
         let caseless = self.scope.caseless;
-        self.refer(Node::Backref { groups: Vec::new(), caseless }, target)
+        self.refer(Node::Backref { groups: Arc::default(), caseless }, target)
     }
 
     fn is_numeric_call(&self) -> bool {
@@ -1249,7 +1254,7 @@ impl Parser {
         };
         // The node is there when the group closes.
         self.references.push((Id::MAX, target));
-        self.open(Opened::Branches(Cond::Group(Vec::new())), start, self.scope)
+        self.open(Opened::Branches(Cond::Group(Arc::default())), start, self.scope)
     }
 
     /// `(?flags)` and `(?flags:...)`.
