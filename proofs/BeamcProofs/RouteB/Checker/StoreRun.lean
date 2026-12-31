@@ -299,7 +299,13 @@ theorem window_not_exit (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
     · exact h
   obtain ⟨⟨hcal, q, hq, hsh⟩, -⟩ := hr
   rcases hsh with hsh | hsh
-  · obtain ⟨l, n, -, -, h4⟩ := resolver_ops hsh
+  · obtain ⟨l, n, -, -, h4⟩ : ∃ l n,
+        (P.W (τ.st i).func).mf.ops.val[q.val + 1]? = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) ∧
+        (P.W (τ.st i).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
+        (P.W (τ.st i).func).mf.ops.val[q.val + 3]? = some (.CallInd (P.W (τ.st i).func).p0.ri.cret n) := by
+      rcases hsh with hsh | hsh
+      · exact resolver_ops hsh
+      · exact MacroWindow.resolver_handler_ops hsh
     rw [hf, hp, hq] at ho
     cases hfun : P.prog.funcs[(τ.st i).func]? with
     | none => simp [MachEv.Prog.opAt, hfun] at ho
