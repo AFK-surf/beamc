@@ -40,16 +40,21 @@ theorem seedOK_nil {V : Env} {Ew : WEnv} {ρ : Nat → BitVec 64} {a : Arena} : 
 
 /-- The epoch's allocations, if it has any: its writes `mem` over its memory `M`, from `heap0` up to `heap`, are what
 the machine's view `hv` reads there. -/
-def RegionOK (a : Arena) (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory)
-    (mem : List (U32 × U8 × U32)) (heap heap0 : U32) (room stack_lo stack_hi : I64) : Prop :=
+def RegionOK (ar : Arena) (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) (mem : List (U32 × U8 × U32))
+    (heap heap0 : U32) (room stack_lo stack_hi : I64) : Prop :=
   heap ≠ ssa_sym.sym.NONE → heap0 ≠ ssa_sym.sym.NONE → 0 < room.val →
     (∀ x ∈ mem, x.2.1 = 8#u8) ∧ room.val < 2 ^ 63 - 1 ∧ (ρ heap0.val).toNat ≤ (ρ heap.val).toNat ∧
-      (ρ heap0.val).toNat % 8 = 0 ∧
-      (∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
+      (ρ heap0.val).toNat % 8 = 0 ∧ (∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
         hv.stable x = BeamcProofs.Sim.Memory.words (applyWrites ρ M mem) x) ∧
+      (∀ (arX : Arena) (x : U32 × U8 × U32) (b : U32),
+        x ∈ mem → arX.nodes.val <+: ar.nodes.val →
+        (∃ off0, certcheck_mach.base_off arX x.1 = ok (b, off0)) →
+        (arX.nodes.val[b.val]? = some .SpEntry ∨ arX.nodes.val[b.val]? = some .Ctx) →
+        ∀ a, (ρ heap0.val).toNat ≤ a → a + 8 ≤ (ρ heap.val).toNat →
+          BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) x.2.1.val (BitVec.ofNat 64 a) 8) ∧
       (∀ x w,
-        (certcheck_mach.path_check.alloc_apart_ctx a x w = ok true ∨
-          certcheck_mach.path_check.alloc_apart_stack a x w stack_lo stack_hi = ok true) →
+        (certcheck_mach.path_check.alloc_apart_ctx ar x w = ok true ∨
+          certcheck_mach.path_check.alloc_apart_stack ar x w stack_lo stack_hi = ok true) →
         ∀ (rel : I64), room > 0#i64 → rel >= 0#i64 →
           core.num.I64.saturating_add rel 8#i64 <= room →
           BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.val) w.val (ρ heap0.val + rel.bv) 8)

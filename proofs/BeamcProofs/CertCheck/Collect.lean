@@ -364,11 +364,12 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length) :
     Coh Zn' R' ar' st' (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv)
       (collectFlags (wArena ar') E0 ρ φ fv) := by
   refine ⟨collect_pathVal wf fu opq hval, collect_flagsVal wf opq,
-    ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, memEnv.2.symm⟩, noOvf, small, fun e he => (mem e he).1, region⟩
+    ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, memEnv.2.symm⟩, noOvf, small, fun e he => (mem e he).1, region, memSpCtx⟩
   · rcases regs r x hx with ⟨stb, e1, hold⟩ | ⟨e1, w, hw, hk⟩ | ⟨k, hw, e1⟩
     · rw [e1, hc.hm.regs r x hold]
       exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) hub x stb).symm

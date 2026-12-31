@@ -61,7 +61,7 @@ structure EventPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) 
     BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' ∧
-    ∀ Zn vn npin fz, CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
+    ∀ Zn vn npin fz mv, CohAtP (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT) Zn
         (Reads.ofState (seen X W ci σt y).m)
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0) vn npin psT.lits (y.1, y.2.1) →
       BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
@@ -73,10 +73,10 @@ structure EventPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) 
       SrcPart X c σs' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pw pi ar0 w0) st2.epoch.val
           (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
             (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
-              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))) ∨
+              (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)) ∨
         SrcOff X pi ci ar0 w0 ps' st2.epoch.val
           (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
-            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) mv)
 
 /-- **One source move for a target step** (named premise, SRC-MOVE): `StepSrc` with its `event` clause asked
 as `EventPrem`, each accepted path's own event premises. At a call step, one step with its return, `AheadX` after

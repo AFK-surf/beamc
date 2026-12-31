@@ -94,7 +94,7 @@ private theorem alloc_word_tail_eq {a ar2 arW : Arena} {ps : P} {ws : alloc.vec.
         certcheck_mach.path_check.alloc_word_loop0 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep
           ps.bars ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0
           ps.room ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive
-          ps.moved ps.past ps.seed ps.lit_tuples work1 ws size ssa_sym.sym.NONE 0#usize
+          ps.moved ps.past ps.seed ps.lit_tuples ps.src_projs ps.src_proj_words work1 ws size ssa_sym.sym.NONE 0#usize
       if found = ssa_sym.sym.NONE
       then ok (ssa_sym.sym.NONE, ar3, work2)
       else do

@@ -62,8 +62,8 @@ theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
         (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 ∧
       BeamcProofs.RouteB.Cut.Word.LitsIn X.linked y.1 := by
   obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, hstart, hsrc, -, -, hE, hL⟩ := src_walk_of_acceptedL hA
-  obtain ⟨_, _, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem, ar6, st4, heap,
-    st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hloop, -, hh1, -, -, -, e6, -⟩ := hstart
+  obtain ⟨_, _, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0, ar5, st3, ps, cur, tend, mem, ar6, st4, heap,
+    st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hloop, -, hh1, -, -, -, e6, -⟩ := hstart
   subst e6
   obtain ⟨hpc', hs', r⟩ := ht
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
@@ -82,7 +82,8 @@ theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
   have l5 := hL.of_prefix (prefix_down (g.trans (gt_src_walk _ hsrc)) hE)
   intro i hi
   obtain ⟨y, psi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
-  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hsm, hbf, w1'⟩,
+  exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, w1'⟩,
     hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1,
     l5.of_prefix gy.1, h5.2.2.2.2.of_prefix gy.1⟩
 

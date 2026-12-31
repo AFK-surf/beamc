@@ -45,8 +45,9 @@ theorem pendFree_iterRun (R : Reads) {s : opt_verify.seg.Segment} {choices : Sli
   have rk := iter_run_kind s choices stp h' hstp
   have g := iter_grows R s choices stp h' hstp ba (fun hf => absurd hf (by simp))
     (fun k ro ke rm hk => by rw [hk] at rk; simp at rk)
-  refine ⟨cov_step_run R s choices stp h' hstp (fun _ => ba) pf.1 swf bmt, fun p hp => ?_⟩
-  exact (pf.2 p hp).mono ⟨g.1, g.2⟩
+  refine ⟨cov_step_run R s choices stp h' hstp (fun _ => ba) pf.1 swf bmt,
+    fun p hp => (pf.2.1 p hp).mono ⟨g.1, g.2⟩,
+    fun q hq => (pf.2.2 q hq).mono ⟨g.1, g.2⟩⟩
 
 /-- Any `Reads` will do here: `R` occurs in no statement of `cov_step_run` / `iter_grows` /
 `sstep_resolveAll`; they only pass it down to `substS`, whose second conjunct (`Good R`, unused
