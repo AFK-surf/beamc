@@ -698,20 +698,15 @@ private theorem seg_lift_eq (state : FnLift) (input : LiftInput) (entries : Slic
     FnLift.lift_bs_segment state input entries k args index = segLift state input entries k args index := by
   simp only [FnLift.lift_bs_segment, segLift, segKind, segRead, segOffsetArg, segReadKind,
     segReadString, segReadValues, segBytes, segDefault, segCont, segChecked,
-    Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair]
+    Std.bind_assoc, seg_bind_if, lift, bind_ok, uncurry_apply_pair,
+    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+    BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq,
+    ↓reduceIte, Bool.false_eq_true, eq_self]
   repeat' first
     | rfl
     | (apply congrArg; funext _)
     | (apply seg_ite_congr <;> intro _)
-    | (split)
-    | (exact by_cases (p := _) (by simp) (by simp))
-  all_goals first
-    | rfl
-    | (apply congrArg; funext _; rfl)
-    | (simp only [core.result.Result.Insts.CoreOpsTry.branch,
-        BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq,
-        core.cmp.PartialEq.ne.trait_default, bind_ok, ↓reduceIte, Bool.false_eq_true, Bool.true_eq_true]
-       repeat' first | rfl | (apply congrArg; funext _) | (apply seg_ite_congr <;> intro _) | split)
+    | split
 
 private theorem seg_cont_steps {avoid rows : Nat} {α : Type} {s : FnLift}
     {first : Result (core.result.Result α CompileError × FnLift)} {args : alloc.vec.Vec ssa.ValId}
