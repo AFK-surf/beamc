@@ -351,8 +351,10 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
     have himm : imm = 0#i32 := by cases hcmp; rfl
     subst himm
     simp [abi.TERM_THE_NON_VALUE] at h1 h2
-    cases h1
-    cases h2
+    have h1' := Result.ok_injective h1
+    subst h1'
+    have h2' := Result.ok_injective h2
+    exact absurd (congrArg UScalar.val h2') (by decide)
   | false =>
     rw [if_neg Bool.false_ne_true] at e
     have hge : c.pos ≥ 2#usize := by scalar_tac
