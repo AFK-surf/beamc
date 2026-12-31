@@ -459,7 +459,7 @@ theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
   · rw [← Result.ok_injective h]; exact post.2
 
 set_option maxHeartbeats 2000000 in
-private theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem src_row_at_pos {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {BI S k : Nat}
     (cS : Cnt f pc BI S) {i arm fr0 : Std.U32} {sb : BeamcCore.Opt.ssa.SsaBlock}
     (h1 : pc.f_blocks.val[BI]? = some i) (h2 : f.blocks.val[i.val]? = some sb)
