@@ -230,7 +230,10 @@ theorem nofail_dull (hP : ProducerOf P) {s s' : MachEv.State World} {tr : Trace}
       simpa [MachEv.Prog.opAt, code] using h1
     rw [hopR] at hat
     cases hat
-    rcases hrc with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [Dull] at d
+    rcases hrc with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact d.1 _ _ rfl
+    · have := d.2.2.2 _ _ rfl; simp [QuietSym] at this
+    · have := d.2.2.2 _ _ rfl; simp [QuietSym] at this
   obtain ⟨hf, hp⟩ := dull_step htbl h hop d
   have ho : P.prog.opAt s'.func s'.m.pc = some (.CmpRI (P.W s'.func).p0.ri.cret imm) := ho
   rcases hp run with hp | ⟨l', hl⟩
@@ -576,7 +579,13 @@ theorem noWindow_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P ma
     · exact h
   obtain ⟨-, q, hq, hr | ht⟩ := rs.1
   · -- the third op of a call is the `CallInd`
-    obtain ⟨_, n, -, -, h3⟩ := resolver_ops hr
+    obtain ⟨_, n, -, -, h3⟩ : ∃ l n,
+        (P.W (R.T.st i).func).mf.ops.val[q.val + 1]? = some (.CmpRI (P.W (R.T.st i).func).p0.ri.cret 0#i32) ∧
+        (P.W (R.T.st i).func).mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
+        (P.W (R.T.st i).func).mf.ops.val[q.val + 3]? = some (.CallInd (P.W (R.T.st i).func).p0.ri.cret n) := by
+      rcases hr with hr | hr
+      · exact resolver_ops hr
+      · exact MacroWindow.resolver_handler_ops hr
     have ho : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.FrameExit f) := ho
     have hf : (R.T.st k).func = (R.T.st i).func := hf
     have hp : (R.T.st k).m.pc = (R.T.st i).m.pc + (k - i) := hp

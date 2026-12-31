@@ -153,8 +153,17 @@ theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g)
     simp [MachEv.Prog.opAt, T.code]
   obtain ⟨-, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
   obtain ⟨op0, ho, hcall⟩ := ok'.res hne
-  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
-  have hres0 := resolver_call_at_congr ok'.pb.2 hres
+  obtain ⟨l, n1, o1, o2, o3, hres0⟩ : ∃ l n1,
+      (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 1]? = some (.CmpRI ca.pB.ri.cret 0#i32) ∧
+      (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 2]? = some (.Jcc .Eq l) ∧
+      (P.W g).mf.ops.val[ca.pB.resolver_pos.val + 3]? = some (.CallInd ca.pB.ri.cret n1) ∧
+      (mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf ca.pB.resolver_pos = ok true) := by
+    rcases hres with hres | hres
+    · obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
+      exact ⟨l, n1, o1, o2, o3, .inl (resolver_call_at_congr ok'.pb.2 hres)⟩
+    · obtain ⟨l, n1, o1, o2, o3⟩ := MacroWindow.resolver_handler_ops hres
+      exact ⟨l, n1, o1, o2, o3, .inr (BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_at_congr ok'.pb.2 hres)⟩
   rw [← at_] at hcall o1 o2 o3
   obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   obtain ⟨j, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ i))
