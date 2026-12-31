@@ -869,7 +869,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
   obtain ⟨-, hpairE⟩ := hall nbE
   -- extract paired_results call from TgtAt
   have ht_copy := ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, bar_cont', hsr', hal', hpr, htr', hsm, hbf', hbc', hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, bar_cont', smf_allow', hsr', hal', hpr, htr', hsm, hbf', hbc', hsmf', hw⟩ := ht
   have hbr : psT.bar_res = br := by
     simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   rw [hbr] at he
@@ -941,7 +941,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
     rw [ebar_def] at hbarS
     -- bars are strictly increasing in step
     have hs_copy := hs
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, hsrS, halS, hprS, htrS, hsmS, hbcS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, smf_allowS, hsrS, halS, hprS, htrS, hsmS, hbcS, hsmfS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
     obtain rfl := AliveRun.det hal' halS
     rw [hpr] at hprS
@@ -1385,7 +1385,7 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
   have nbE : ∀ e', fo ≠ .Bad e' := fun e' he' => src_walk_nv hwalk (hbad e' he' ▸ he')
   obtain ⟨-, hpairE⟩ := hall nbE
   have ht_copy := ht
-  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, bar_cont', hsr', hal', hpr, htr', hsm, hbf', hbc', hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, bar_cont', smf_allow', hsr', hal', hpr, htr', hsm, hbf', hbc', hsmf', hw⟩ := ht
   have hbr : psT.bar_res = br := by
     simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
@@ -1399,7 +1399,7 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
   have pre4 : ar4.nodes.val <+: ar.nodes.val := g4y.1.trans gy.1
   -- bars in `psS0.bars` have strictly increasing `step`
   have hs_copy := hs
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, hsrS, halS, hprS, htrS, hsmS, hbcS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, smf_allowS, hsrS, halS, hprS, htrS, hsmS, hbcS, hsmfS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
   obtain rfl := AliveRun.det hal' halS
   rw [hpr] at hprS
