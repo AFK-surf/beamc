@@ -2191,6 +2191,7 @@ impl HeapFrag {
     }
 
     /// The off-heap objects of every chunk.
+    #[cfg(test)]
     pub(crate) fn offheap(&self) -> impl Iterator<Item = *mut u64> + '_ {
         let mut left = self.chunks();
         let mut objects: core::slice::Iter<'_, *mut u64> = [].iter();
@@ -2221,6 +2222,7 @@ impl HeapFrag {
         Some(found)
     }
 
+    #[cfg(test)]
     fn chunks(&self) -> impl Iterator<Item = &MbufHeader> + '_ {
         // SAFETY: the chunks are this fragment's.
         let last = unsafe { self.tail.as_ref() };

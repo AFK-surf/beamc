@@ -4365,6 +4365,7 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) -> bool {
 
 /// Delivers a signal from a process of another node to local process `to`. Returns whether
 /// `to` was alive to take it.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn deliver_remote(to: Eterm, signal: RemoteSignal) -> bool {
     let Some(c) = to.is_local_pid().then(|| lookup(to.pid_id())).flatten() else {
         return false;
@@ -4376,6 +4377,7 @@ pub(crate) fn deliver_remote(to: Eterm, signal: RemoteSignal) -> bool {
 
 /// The process (or name) a monitor of local process `watcher` watches on another node is
 /// gone, or the connection to that node is.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn remote_monitor_down(watcher: Eterm, ref_id: u64, reason: OwnedTerm) {
     if let Some(c) = watcher.is_local_pid().then(|| lookup(watcher.pid_id())).flatten() {
         push_signal(&c, Signal::MonitorDown { ref_id, reason }, false);
@@ -4383,6 +4385,7 @@ pub(crate) fn remote_monitor_down(watcher: Eterm, ref_id: u64, reason: OwnedTerm
 }
 
 /// A message to local alias `alias` from another node.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn deliver_alias(alias: Eterm, msg: OwnedTerm) {
     if alias.is_local_ref() && alias.word(1) != 0 {
         let (alias, id) = (alias.word(0), alias.word(1));

@@ -375,6 +375,7 @@ impl<'a> Inflated<'a> {
 }
 
 /// The whole stream through the literal decoder's chunks (`inflate_sites`: the differential test).
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn inflate_all(encoded: &[u8]) -> Option<Vec<u8>> {
     let mut input = Inflated::new(encoded);
     let mut out = Vec::new();

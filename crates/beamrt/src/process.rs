@@ -410,12 +410,8 @@ impl ProcHeap {
         }
     }
 
-    /// Every off-heap object the process has a reference for.
-    pub(crate) fn offheap(&self) -> impl Iterator<Item = *mut u64> + '_ {
-        self.mso.iter().chain(&self.old_mso).copied().chain(self.frags.offheap())
-    }
-
-    /// How many [`Self::offheap`] has.
+    /// How many off-heap objects the process has a reference for.
+    #[cfg(test)]
     pub(crate) fn offheap_len(&self) -> usize {
         self.mso.len() + self.old_mso.len() + self.frag_offheap
     }
