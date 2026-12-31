@@ -147,7 +147,7 @@ theorem gcCall_of (ne : NoErr (W.C ci)) (l : LeadCall c) : GcCall c := by
       have na : c.r ≠ .Err mach_verify.segprod.ERR_ARITH_CHECK := fun h => by
         have h1 := congrArg UScalar.val (ne _ _ _ hc h)
         simp [mach_verify.segprod.ERR_ARITH_CHECK] at h1
-      exact jcc_stub_nz hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hs na eq).1 e hr (ne _ _ _ hc hr)
+      exact jcc_stub_nz hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hs (by rw [c.atOp, h]) na eq).1 e hr (ne _ _ _ hc hr)
 
 include I ha hk hc in
 /-- **A silent step is one of the four.** -/

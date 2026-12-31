@@ -103,7 +103,7 @@ theorem call_falls {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ne : ∀ e, c.r = .Err e → e = 0#u16) : GoesOnAt mf.ops.val c.pos.val sb.back := by
   have e := c.eq
   rw [ho] at e
-  exact jcc_falls hst (one_op_jcc_stub hst (fun h => by
+  exact jcc_falls hst (one_op_jcc_stub hst (by rw [c.atOp, ho]) (fun h => by
     have h1 := congrArg UScalar.val (ne _ h)
     simp [mach_verify.segprod.ERR_ARITH_CHECK] at h1) e).1 ne
 

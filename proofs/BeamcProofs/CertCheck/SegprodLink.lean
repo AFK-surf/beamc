@@ -1294,9 +1294,11 @@ theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.Jcc x0 x1) pos sp r p' first' prev' sub sub' := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _, _, _, _, _, hr⟩ | ⟨h1, rfl, rfl⟩
   · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
       fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
+      fun k ws hk => by rw [hr] at hk; cases hk⟩
   · exact jcc_lk h1
 
 set_option maxHeartbeats 1000000 in

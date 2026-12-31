@@ -826,8 +826,9 @@ theorem one_op_new_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     New (OpQ ar ar' (.Jcc x0 x1)) p p' ∧ StepNB r := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _, _, _, _, _, hr⟩ | ⟨h1, rfl, rfl⟩
   · exact ⟨New.refl _, fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨New.refl _, fun k ws hk => by rw [hr] at hk; cases hk⟩
   · exact ⟨jcc_new h1, jcc_nb h1⟩
 
 set_option maxHeartbeats 1000000 in

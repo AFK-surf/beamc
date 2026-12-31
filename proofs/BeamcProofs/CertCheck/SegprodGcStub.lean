@@ -3139,15 +3139,21 @@ theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
     {sb : mach_verify.segprod.Stub} (hst : mach_verify.segprod.stub_at p mf l = ok (some sb))
+    (hat : mf.ops.val[pos.val]? = some (.Jcc cond l))
     (ne : r ≠ .Err mach_verify.segprod.ERR_ARITH_CHECK)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath := by
-  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, -, hr⟩ | h
+  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, -, hr⟩ | ⟨-, -, -, -, -, -, -, h2, hrp, hrh, -⟩ | h
   · rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, h⟩
     · cases noStub_of_prop hb hst
     · exact absurd h ne
+  · obtain ⟨-, h1, -, hjcc, -, hnst⟩ := resolver_handler_call_spec hrh
+    rw [show p.resolver_pos.val + 2 = pos.val by omega, hat] at hjcc
+    cases Option.some.inj hjcc
+    rw [hnst] at hst
+    cases Result.ok_injective hst
   · exact h
 
 end BeamcProofs.CertCheck.SegprodTrace

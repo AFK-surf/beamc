@@ -501,7 +501,8 @@ theorem one_op_kr_Jcc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ | ⟨h1, rfl, rfl⟩
+  · exact Kr.refl _
   · exact Kr.refl _
   · exact jcc_kr h1
 
@@ -921,9 +922,13 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
     · cases hat
       exact .inr ⟨l, label_at_val hla hne⟩
   · rw [hr, hop] at e
-    rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, -, hp⟩ | ⟨h1, -, -⟩
+    rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, -, hp⟩ | ⟨-, -, -, -, -, -, -, _, _, _, i1, hi1, hgo⟩ | ⟨h1, -, -⟩
     · rcases past_check_cases hp with ⟨-, g, h, hg⟩ | ⟨-, h⟩ <;> cases h
       exact .inl hg
+    · cases hgo
+      have a := UScalar.add_equiv c.pos 1#usize
+      rw [hi1] at a; simp at a
+      exact .inl (by omega)
     have h2 := h1
     unfold mach_verify.segprod.jcc at h2
     obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp h2

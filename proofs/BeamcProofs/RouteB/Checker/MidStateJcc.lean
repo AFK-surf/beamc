@@ -36,9 +36,16 @@ theorem absorbed_jcc (c : Call W.mf W.sigs W.atoms) {q : Usize} (hr : c.r = .Ok 
     q.val = c.pos.val + 1 ∧ c.sp' = c.sp ∧ cond = .Eq := by
   have e := c.eq
   rw [hr, hl] at e
-  rcases one_op_jcc_split e with ⟨-, -, hsp, -, -, -, -, hc, hp⟩ | ⟨hj, hsp, -⟩
+  rcases one_op_jcc_split e with ⟨-, -, hsp, -, -, -, -, hc, hp⟩ | ⟨-, -, hsp, -, -, -, -, h2, hrp, hrh, i1, hi1, hgo⟩ | ⟨hj, hsp, -⟩
   · rcases past_check_cases hp with ⟨-, _, h, hg⟩ | ⟨-, h⟩ <;> cases h
     exact ⟨hg, hsp, arith_check_cond hc (by rw [c.atOp, hl])⟩
+  · cases hgo
+    have a := UScalar.add_equiv c.pos 1#usize
+    rw [hi1] at a; simp at a
+    obtain ⟨-, h1, -, hjcc, -, -⟩ := resolver_handler_call_spec hrh
+    rw [show c.pB.resolver_pos.val + 2 = c.pos.val by omega, c.atOp, hl] at hjcc
+    have hcond : cond = .Eq := by cases Option.some.inj hjcc; rfl
+    exact ⟨by omega, hsp, hcond⟩
   have hj0 := hj
   unfold mach_verify.segprod.jcc at hj
   obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp hj

@@ -149,7 +149,7 @@ theorem absorbed_noStub {q : Usize} (hr : c.r = .Ok (.Goto q))
   intro h
   have e := c.eq
   rw [hr, ho] at e
-  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h (by simp) e).1
+  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h (by rw [c.atOp, ho]) (by simp) e).1
   have := (List.getElem?_eq_some_iff.mp hst).1
   omega
 
@@ -158,10 +158,13 @@ theorem absorbed_cmp {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val
     0 < c.pos.val ∧ ∃ r imm, mf.ops.val[c.pos.val - 1]? = some (.CmpRI r imm) := by
   have e := c.eq
   rw [hr, ho] at e
-  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, -⟩ | ⟨hj, -, -⟩
+  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, -⟩ | ⟨-, -, -, -, -, -, -, h2, hrp, hrh, -⟩ | ⟨hj, -, -⟩
   · obtain ⟨k, _, _, _, -, -, i0, r, imm, h0, h1, -, h2, -⟩ :=
       arith_check_window hc (List.getElem?_eq_some_iff.mp c.atOp).1
     exact ⟨by omega, r, imm, h2⟩
+  · obtain ⟨hcmp, -⟩ := resolver_handler_call_spec hrh
+    rw [show c.pB.resolver_pos.val + 1 = c.pos.val - 1 by omega] at hcmp
+    exact ⟨by omega, c.pB.ri.cret, 0#i32, hcmp⟩
   · have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1
     obtain ⟨o, hst, -⟩ := (bind_eq_ok _ _ _).mp hj1

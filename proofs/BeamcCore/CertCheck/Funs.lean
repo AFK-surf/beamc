@@ -88649,6 +88649,10 @@ def mach_verify.segprod.resolver_handler_call_at
       | beamc_core.mach.MachOp.IntToFloat _ _ => ok opt_verify.seg.NONE
       | beamc_core.mach.MachOp.FloatToInt _ _ => ok opt_verify.seg.NONE
       | beamc_core.mach.MachOp.FloatCmp _ _ => ok opt_verify.seg.NONE
+    let o ← mach_verify.segprod.stub_at p3 mf h1
+    let not_stub ← match o with
+                     | none => ok true
+                     | some _ => ok false
     if cmp0_ok
     then
       if call_ok
@@ -88658,8 +88662,11 @@ def mach_verify.segprod.resolver_handler_call_at
           if h1 != opt_verify.seg.NONE
           then
             if h1 = h2
-            then let b ← mach_verify.segprod.prop_block p3 mf h1
-                 ok (¬ b)
+            then
+              let b ← mach_verify.segprod.prop_block p3 mf h1
+              if b
+              then ok false
+              else ok not_stub
             else ok false
           else ok false
         else ok false

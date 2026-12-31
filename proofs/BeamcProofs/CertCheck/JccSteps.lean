@@ -612,7 +612,7 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf c.sp l c.r := by
   have h := c.eq
   rw [ho] at h
-  rcases one_op_jcc_split h with ⟨hp, -, -, -, -, -, -, -, hr⟩ | ⟨h, -, -⟩
+  rcases one_op_jcc_split h with ⟨hp, -, -, -, -, -, -, -, hr⟩ | ⟨hp, -, -, -, -, -, -, _, _, _, _, _, hr⟩ | ⟨h, -, -⟩
   · -- a folded arithmetic check pushes nothing
     rw [hp]
     refine .inl ⟨(Adds.refl _).noEnd (by simp), past_check_noStep hr, fun ⟨sb, hs⟩ => ?_,
@@ -620,6 +620,11 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, he⟩
     · cases noStub_of_prop hb hs
     · exact ⟨_, (Adds.refl _).eqk, .inr ⟨⟨_, he⟩, .inl rfl⟩⟩
+  · -- an absorbed handler-call check pushes nothing
+    rw [hp]
+    refine .inl ⟨(Adds.refl _).noEnd (by simp), fun k ws hk => by rw [hr] at hk; cases hk,
+      fun _ => ?_, fun _ => ⟨_, (Adds.refl _).eqk, .inl rfl⟩⟩
+    exact ⟨_, (Adds.refl _).eqk, .inr ⟨⟨_, by cases hr⟩, .inl rfl⟩⟩
   · exact jcc_shape h
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last
