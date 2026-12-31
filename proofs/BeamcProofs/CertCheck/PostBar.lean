@@ -3019,7 +3019,8 @@ theorem hregs_of_srcStart {X : CutCtx World} {pi ci : Std.Usize}
     rw [BeamcProofs.CertCheck.SegprodGcStub.resize_new_false hv14_res, List.length_replicate]; rfl
   have hlen_rd : rd.val.length = X.f.val_types.val.length :=
     (mark_readable_len hmr_res).trans hlen_v14
-  have hstart := hstart_of_smf_allow hpc henv_res hsmf hke hkr hlen_rd ha
+  have hstart := hstart_of_smf_allow (ci := ci) (ar0 := ar0) (w0 := w0) (arS0 := arS0) (wS0 := wS0)
+    hpc henv_res hsmf hke hkr hlen_rd ha
   have hpre0 := srcRows_absPrefix hrows hovS hboundS
   exact hregs_of_srcRows_allow hrows hpc hsmf hovS hboundS hpre0 hden ha hnr (.inl hstart)
 
