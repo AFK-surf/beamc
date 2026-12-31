@@ -19,6 +19,11 @@ pub(crate) mod prim_socket;
 #[cfg(target_os = "openbsd")]
 pub(super) const OPENBSD_IP_RECVTTL: libc::c_int = 31;
 
+#[cfg(target_os = "linux")]
+use libc::{IPV6_ADD_MEMBERSHIP as IPV6_JOIN_GROUP, IPV6_DROP_MEMBERSHIP as IPV6_LEAVE_GROUP};
+#[cfg(not(target_os = "linux"))]
+use libc::{IPV6_JOIN_GROUP, IPV6_LEAVE_GROUP};
+
 enum Descriptor {
     Owned(OwnedFd),
     Borrowed(RawFd),
@@ -501,16 +506,45 @@ impl SocketFd {
             l_onoff: i32::from(enabled),
             l_linger: seconds,
         };
+        self.set_option(libc::SOL_SOCKET, libc::SO_LINGER, &linger)
+    }
+
+    fn set_option<T>(&self, level: i32, option: i32, value: &T) -> io::Result<()> {
         cv_int(unsafe {
             libc::setsockopt(
                 self.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_LINGER,
-                (&linger as *const libc::linger).cast(),
-                size_of::<libc::linger>() as libc::socklen_t,
+                level,
+                option,
+                std::ptr::from_ref(value).cast(),
+                size_of::<T>() as libc::socklen_t,
             )
-        })
-        .map(|_| ())
+        }).map(|_| ())
+    }
+
+    fn membership_v4(&self, option: i32, group: Ipv4Addr, interface: Ipv4Addr, index: u32) -> io::Result<()> {
+        let addr = |ip: Ipv4Addr| libc::in_addr { s_addr: u32::from_ne_bytes(ip.octets()) };
+        if index != 0 {
+            // prim_inet also accepts {Group, Address, IfIndex}.
+            let req = libc::ip_mreqn {
+                imr_multiaddr: addr(group),
+                imr_address: addr(interface),
+                imr_ifindex: index.try_into().map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?,
+            };
+            return self.set_option(libc::IPPROTO_IP, option, &req);
+        }
+        let req = libc::ip_mreq {
+            imr_multiaddr: addr(group),
+            imr_interface: addr(interface),
+        };
+        self.set_option(libc::IPPROTO_IP, option, &req)
+    }
+
+    fn membership_v6(&self, option: i32, group: Ipv6Addr, index: u32) -> io::Result<()> {
+        let req = libc::ipv6_mreq {
+            ipv6mr_multiaddr: libc::in6_addr { s6_addr: group.octets() },
+            ipv6mr_interface: index,
+        };
+        self.set_option(libc::IPPROTO_IPV6, option, &req)
     }
 
     pub(crate) fn get_int(&self, level: i32, option: i32) -> io::Result<i32> {
@@ -529,6 +563,12 @@ impl SocketFd {
     }
 
     pub(crate) fn set_int(&self, level: i32, option: i32, value: i32) -> io::Result<()> {
+        // BSD takes one byte for IPv4 multicast TTL and loopback.
+        #[cfg(any(target_os = "macos", target_os = "openbsd"))]
+        if level == libc::IPPROTO_IP && matches!(option, libc::IP_MULTICAST_TTL | libc::IP_MULTICAST_LOOP) {
+            let byte = u8::try_from(value).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+            return self.set_option(level, option, &byte);
+        }
         set_int(self.as_raw_fd(), level, option, value)
     }
 }
@@ -629,6 +669,8 @@ pub(crate) fn errno(e: &io::Error) -> &'static str {
         Some(libc::ENETUNREACH) => "enetunreach",
         Some(libc::ENFILE) => "enfile",
         Some(libc::ENOBUFS) => "enobufs",
+        Some(libc::ENODEV) => "enodev",
+        Some(libc::ENXIO) => "enxio",
         Some(libc::ENOENT) => "enoent",
         Some(libc::ENOMEM) => "enomem",
         Some(libc::ENOPROTOOPT) => "enoprotoopt",
@@ -863,27 +905,31 @@ pub(super) fn ip_term(heap: &mut TermHeap<impl TermAlloc>, addr: std::net::IpAdd
     heap.tuple(&components)
 }
 
+fn ipv4_tuple(t: Term) -> Result<Ipv4Addr, Failure> {
+    let Some(&[a, b, c, d]) = nh::tuple_elems(t) else {
+        return Err(Failure::Invalid("sockaddr"));
+    };
+    Ok(Ipv4Addr::new(int(a)?, int(b)?, int(c)?, int(d)?))
+}
+
+fn ipv6_tuple(t: Term) -> Result<Ipv6Addr, Failure> {
+    let Some(&[a, b, c, d, e, f, g, h]) = nh::tuple_elems(t) else {
+        return Err(Failure::Invalid("sockaddr"));
+    };
+    Ok(Ipv6Addr::new(int(a)?, int(b)?, int(c)?, int(d)?, int(e)?, int(f)?, int(g)?, int(h)?))
+}
+
 impl Address {
     pub(super) fn from_term(t: Term) -> Result<Self, Failure> {
         let invalid = || Failure::Invalid("sockaddr");
         let field = |name| nh::map_get(t, atom(name)).ok_or_else(invalid);
-        let parts = |key| field(key).and_then(|v| nh::tuple_elems(v).ok_or_else(invalid));
         match nh::atom_text(field("family")?) {
             Some("inet") => {
                 let ip = match nh::atom_text(field("addr")?) {
                     Some("any") => Ipv4Addr::UNSPECIFIED,
                     Some("loopback") => Ipv4Addr::LOCALHOST,
                     Some("broadcast") => Ipv4Addr::BROADCAST,
-                    _ => {
-                        let octets: &[Term; 4] =
-                            parts("addr")?.try_into().map_err(|_| invalid())?;
-                        Ipv4Addr::new(
-                            int(octets[0])?,
-                            int(octets[1])?,
-                            int(octets[2])?,
-                            int(octets[3])?,
-                        )
-                    }
+                    _ => ipv4_tuple(field("addr")?)?,
                 };
                 Ok(Self::Ip(
                     SocketAddrV4::new(ip, field("port").and_then(int)?).into(),
@@ -893,19 +939,7 @@ impl Address {
                 let ip = match nh::atom_text(field("addr")?) {
                     Some("any") => Ipv6Addr::UNSPECIFIED,
                     Some("loopback") => Ipv6Addr::LOCALHOST,
-                    _ => {
-                        let seg: &[Term; 8] = parts("addr")?.try_into().map_err(|_| invalid())?;
-                        Ipv6Addr::new(
-                            int(seg[0])?,
-                            int(seg[1])?,
-                            int(seg[2])?,
-                            int(seg[3])?,
-                            int(seg[4])?,
-                            int(seg[5])?,
-                            int(seg[6])?,
-                            int(seg[7])?,
-                        )
-                    }
+                    _ => ipv6_tuple(field("addr")?)?,
                 };
                 Ok(Self::Ip(
                     SocketAddrV6::new(
@@ -1047,6 +1081,41 @@ mod tests {
             revents: 0,
         };
         assert_eq!(unsafe { libc::poll(&mut p, 1, 5_000) }, 1, "nothing to read in 5 s");
+    }
+
+    pub(super) fn multicast_target(fd: &SocketFd, v6: bool) -> SocketAddr {
+        fd.set_int(libc::SOL_SOCKET, libc::SO_REUSEADDR, 1).unwrap();
+        let any = if v6 { IpAddr::V6(Ipv6Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::UNSPECIFIED) };
+        fd.bind(&Address::Ip(SocketAddr::new(any, 0))).unwrap();
+        let Address::Ip(local) = fd.name(false).unwrap() else { unreachable!() };
+        let port = local.port();
+        if v6 {
+            let name = if cfg!(target_os = "linux") { c"lo" } else { c"lo0" };
+            let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+            assert_ne!(index, 0);
+            let group = Ipv6Addr::new(0xff12, 0, 0, 0, 0, 0, 0xbeac, port);
+            SocketAddrV6::new(group, port, 0, index).into()
+        } else {
+            let [a, b] = port.to_be_bytes();
+            SocketAddr::from(([239, 255, a, b], port))
+        }
+    }
+
+    pub(super) fn multicast_datagram(fd: &SocketFd, target: SocketAddr) {
+        let data = target.to_string();
+        match fd.send(data.as_bytes(), 0, Some(&Address::Ip(target))) {
+            // Linux lo usually has ::1 but no multicast route. Still exercise
+            // membership, interface, loop, hops and leave on these hosts.
+            Err(e) if target.is_ipv6() && e.raw_os_error() == Some(libc::ENETUNREACH) => {
+                eprintln!("no IPv6 multicast route on loopback, skipping datagram");
+                return;
+            }
+            result => assert_eq!(result.unwrap(), data.len()),
+        }
+        wait_readable(fd);
+        let mut buf = [0; 128];
+        let n = fd.recv(&mut buf, 0).unwrap();
+        assert_eq!(&buf[..n], data.as_bytes());
     }
 
     #[test]

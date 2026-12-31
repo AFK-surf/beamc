@@ -3,6 +3,7 @@ $socket
 -fun-
 -remote_fun-
 active_fds
+add_membership
 addr
 aot
 arrays
@@ -24,6 +25,7 @@ dirty_io_schedulers
 dist_ctrl
 dist_input
 driver_level
+drop_membership
 dup
 dynamic_code_loading_disabled
 dynamic_trace
@@ -33,8 +35,10 @@ econnreset
 eio
 embedded
 encoding
+enodev
 enotsup
 ensure_loaded
+enxio
 erts_dirty_process_signal_handler
 ether
 ethread_info
@@ -49,6 +53,7 @@ inet
 inet6
 insert_replaced
 instance
+interface
 io_reply
 io_request
 iov
@@ -69,7 +74,12 @@ mbcs
 memkind
 memory_exceeded
 minor_gcs
+multiaddr
 multicast
+multicast_hops
+multicast_if
+multicast_loop
+multicast_ttl
 netns
 no_ddll_available
 no_time_warp

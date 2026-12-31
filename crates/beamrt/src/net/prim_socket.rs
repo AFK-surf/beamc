@@ -5,6 +5,7 @@
 use super::{
     atom, atom_or_int, builtin_nif, family_name, int, kind_name, map, nh, ok, would_block,
 };
+use super::{IPV6_JOIN_GROUP, IPV6_LEAVE_GROUP};
 use super::{Address, Failure, NifResult, RecvMsg, SocketFd, Term, TermAlloc, TermHeap};
 use crate::io_poller::Interest;
 use crate::nif::env::ErlNifEnv;
@@ -1219,6 +1220,9 @@ const LEVELS: &[SockOptLevel] = &[
         &[
             (libc::IP_TOS, "tos", false),
             (libc::IP_TTL, "ttl", false),
+            (libc::IP_ADD_MEMBERSHIP, "add_membership", false),
+            (libc::IP_DROP_MEMBERSHIP, "drop_membership", false),
+            (libc::IP_MULTICAST_IF, "multicast_if", false),
             (libc::IP_MULTICAST_TTL, "multicast_ttl", false),
             (libc::IP_MULTICAST_LOOP, "multicast_loop", true),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1237,6 +1241,8 @@ const LEVELS: &[SockOptLevel] = &[
         &[
             (libc::IPV6_V6ONLY, "v6only", true),
             (libc::IPV6_UNICAST_HOPS, "unicast_hops", false),
+            (IPV6_JOIN_GROUP, "add_membership", false),
+            (IPV6_LEAVE_GROUP, "drop_membership", false),
             (libc::IPV6_MULTICAST_HOPS, "multicast_hops", false),
             (libc::IPV6_MULTICAST_LOOP, "multicast_loop", true),
             (libc::IPV6_MULTICAST_IF, "multicast_if", false),
@@ -1433,31 +1439,44 @@ fn getopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             _ => return Err(Failure::Invalid("socket_option")),
         }
     } else {
-        let level = level(a[1])?;
-        if level == libc::SOL_SOCKET && option == libc::SO_LINGER && a.len() == 3 {
-            let linger = fd.get_linger()?;
-            let onoff = atom(if linger.l_onoff == 0 { "false" } else { "true" });
-            let linger = h.int(i64::from(linger.l_linger));
-            map(h, &[("onoff", onoff), ("linger", linger)])
-        } else {
-            let n = fd.get_int(level, option)?;
-            let boolean = if a.len() == 3 {
-                LEVELS.iter().any(|(l, _, values)| {
-                    *l == level && values.iter().any(|(v, _, b)| *v == option && *b)
-                })
-            } else {
-                a[4] == atom("boolean")
-            };
-            if a.len() == 3 && level == libc::SOL_SOCKET && option == libc::SO_TYPE {
-                atom_or_int(h, kind_name(n), n)
-            } else if boolean {
-                atom(if n == 0 { "false" } else { "true" })
-            } else {
-                h.int(i64::from(n))
-            }
-        }
+        get_socket_option(fd, h, level(a[1])?, option, a.get(4).copied())?
     };
     Ok(ok(h, value))
+}
+
+fn get_socket_option(
+    fd: &SocketFd,
+    h: &mut TermHeap<impl TermAlloc>,
+    level: i32,
+    option: i32,
+    native: Option<Term>,
+) -> NifResult {
+    let value = if level == libc::IPPROTO_IP && option == libc::IP_MULTICAST_IF && native.is_none() {
+        let ip = std::net::Ipv4Addr::from(fd.get_int(level, option)?.to_ne_bytes());
+        super::ip_term(h, ip.into())
+    } else if level == libc::SOL_SOCKET && option == libc::SO_LINGER && native.is_none() {
+        let linger = fd.get_linger()?;
+        let onoff = atom(if linger.l_onoff == 0 { "false" } else { "true" });
+        let linger = h.int(i64::from(linger.l_linger));
+        map(h, &[("onoff", onoff), ("linger", linger)])
+    } else {
+        let n = fd.get_int(level, option)?;
+        let boolean = if native.is_none() {
+            LEVELS.iter().any(|(l, _, values)| {
+                *l == level && values.iter().any(|(v, _, b)| *v == option && *b)
+            })
+        } else {
+            native == Some(atom("boolean"))
+        };
+        if native.is_none() && level == libc::SOL_SOCKET && option == libc::SO_TYPE {
+            atom_or_int(h, kind_name(n), n)
+        } else if boolean {
+            atom(if n == 0 { "false" } else { "true" })
+        } else {
+            h.int(i64::from(n))
+        }
+    };
+    Ok(value)
 }
 
 fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
@@ -1512,30 +1531,70 @@ fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             _ => return Err(Failure::Invalid("socket_option")),
         }
     } else {
-        let level = level(a[1])?;
-        if level == libc::SOL_SOCKET && option == libc::SO_LINGER && a[4] == nh::small(0) {
-            let invalid = || Failure::Invalid("value");
-            let enabled = match nh::map_get(a[3], atom("onoff")).and_then(nh::atom_text) {
+        set_socket_option(st.fd()?, level(a[1])?, option, a[3], a[4] != nh::small(0))?;
+    }
+    Ok(atom("ok"))
+}
+
+fn set_socket_option(fd: &SocketFd, level: i32, option: i32, value: Term, native: bool) -> Result<(), Failure> {
+    let invalid = || Failure::Invalid("value");
+    let membership = || -> Result<(Term, Term), Failure> {
+        if let Some(&[group, interface]) = nh::tuple_elems(value) {
+            return Ok((group, interface));
+        }
+        Ok((
+            nh::map_get(value, atom("multiaddr")).ok_or_else(invalid)?,
+            nh::map_get(value, atom("interface")).ok_or_else(invalid)?,
+        ))
+    };
+    let interface_v4 = |t| {
+        if t == atom("any") {
+            Ok(std::net::Ipv4Addr::UNSPECIFIED)
+        } else {
+            super::ipv4_tuple(t).map_err(|_| invalid())
+        }
+    };
+    match (level, option) {
+        (libc::IPPROTO_IP, libc::IP_ADD_MEMBERSHIP | libc::IP_DROP_MEMBERSHIP) if !native => {
+            let (group, interface) = membership()?;
+            let group = super::ipv4_tuple(group).map_err(|_| invalid())?;
+            fd.membership_v4(option, group, interface_v4(interface)?, 0)?;
+        }
+        (libc::IPPROTO_IPV6, IPV6_JOIN_GROUP | IPV6_LEAVE_GROUP) if !native => {
+            let (group, interface) = membership()?;
+            let group = super::ipv6_tuple(group).map_err(|_| invalid())?;
+            fd.membership_v6(option, group, int(interface).map_err(|_| invalid())?)?;
+        }
+        (libc::IPPROTO_IP, libc::IP_MULTICAST_IF) if !native => {
+            fd.set_int(level, option, i32::from_ne_bytes(interface_v4(value)?.octets()))?;
+        }
+        (libc::IPPROTO_IPV6, libc::IPV6_MULTICAST_IF) if !native => {
+            let index = int::<u32>(value).map_err(|_| invalid())?;
+            fd.set_int(level, option, index as i32)?;
+        }
+        (libc::SOL_SOCKET, libc::SO_LINGER) if !native => {
+            let enabled = match nh::map_get(value, atom("onoff")).and_then(nh::atom_text) {
                 Some("true") => true,
                 Some("false") => false,
                 _ => return Err(invalid()),
             };
-            let seconds = int::<i32>(nh::map_get(a[3], atom("linger")).ok_or_else(invalid)?)
+            let seconds = int::<i32>(nh::map_get(value, atom("linger")).ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;
             if seconds < 0 {
                 return Err(invalid());
             }
-            st.fd()?.set_linger(enabled, seconds)?;
-        } else {
-            let value = match nh::atom_text(a[3]) {
+            fd.set_linger(enabled, seconds)?;
+        }
+        _ => {
+            let value = match nh::atom_text(value) {
                 Some("true") => 1,
                 Some("false") => 0,
-                _ => int(a[3]).map_err(|_| Failure::Invalid("value"))?,
+                _ => int(value).map_err(|_| invalid())?,
             };
-            st.fd()?.set_int(level, option, value)?;
+            fd.set_int(level, option, value)?;
         }
     }
-    Ok(atom("ok"))
+    Ok(())
 }
 
 /// What others can see of this module's shared state (`rt_calls`), after a change of it if asked.
@@ -1554,6 +1613,67 @@ pub(crate) fn world(change: bool) -> String {
 mod tests {
     use super::*;
     use crate::nif::env::ErlNifEnv;
+
+    #[test]
+    fn udp_multicast_ipv4() {
+        multicast_options(false);
+    }
+
+    #[test]
+    fn udp_multicast_ipv6() {
+        multicast_options(true);
+    }
+
+    fn multicast_options(v6: bool) {
+        use crate::net::tests::{multicast_datagram, multicast_target};
+        use std::net::{Ipv4Addr, SocketAddr};
+
+        let domain = if v6 { libc::AF_INET6 } else { libc::AF_INET };
+        let fd = match SocketFd::open(domain, libc::SOCK_DGRAM, libc::IPPROTO_UDP) {
+            Err(e) if v6 && e.raw_os_error() == Some(libc::EAFNOSUPPORT) => return,
+            result => result.unwrap(),
+        };
+        let target = multicast_target(&fd, v6);
+        let level = if v6 { libc::IPPROTO_IPV6 } else { libc::IPPROTO_IP };
+        let opt = |name: &str| {
+            let (_, _, opts) = LEVELS.iter().find(|(l, _, _)| *l == level).unwrap();
+            opts.iter().find(|(_, n, _)| *n == name).unwrap().0
+        };
+        let set = |name: &str, value| set_socket_option(&fd, level, opt(name), value, false);
+        let mut h = nh::Heap::new();
+        let group = super::super::ip_term(&mut h, target.ip());
+        let interface = match target {
+            SocketAddr::V4(_) => super::super::ip_term(&mut h, Ipv4Addr::LOCALHOST.into()),
+            SocketAddr::V6(addr) => nh::small(i64::from(addr.scope_id())),
+        };
+        let hop = if v6 { "multicast_hops" } else { "multicast_ttl" };
+        let join = map(&mut h, &[("multiaddr", group), ("interface", interface)]);
+        let leave = h.tuple(&[group, interface]);
+        let invalid = h.tuple(&[group, nh::small(-1)]);
+        assert!(matches!(set("add_membership", invalid), Err(Failure::Invalid("value"))));
+        assert!(matches!(set("add_membership", group), Err(Failure::Invalid("value"))));
+        assert!(matches!(set("multicast_if", nh::small(-1)), Err(Failure::Invalid("value"))));
+        let unicast = super::super::ip_term(&mut h, if v6 {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        } else {
+            Ipv4Addr::LOCALHOST.into()
+        });
+        let invalid = h.tuple(&[unicast, interface]);
+        assert!(matches!(set("add_membership", invalid), Err(Failure::Error(_))));
+
+        assert!(set("multicast_if", interface).is_ok());
+        assert!(set("multicast_loop", atom("true")).is_ok());
+        assert!(set(hop, nh::small(7)).is_ok());
+        assert!(set("add_membership", join).is_ok());
+        let mut get = |name: &str| get_socket_option(&fd, &mut h, level, opt(name), None).ok().unwrap();
+        assert!(nh::eq_exact(get("multicast_if"), interface));
+        assert_eq!(get("multicast_loop"), atom("true"));
+        assert_eq!(get(hop), nh::small(7));
+        multicast_datagram(&fd, target);
+        assert!(set("drop_membership", leave).is_ok());
+        assert!(matches!(set("drop_membership", leave), Err(Failure::Error(_))));
+        assert!(nh::eq_exact(get("multicast_if"), interface));
+    }
 
     #[test]
     fn socket_counter_snapshot_survives_stop() {

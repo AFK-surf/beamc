@@ -153,6 +153,14 @@ const BUFFER: u8 = 20;
 const SNDBUF: u8 = 6;
 /// `INET_OPT_RCVBUF`.
 const RCVBUF: u8 = 7;
+#[cfg(not(target_arch = "wasm32"))]
+const MULTICAST_IF: u8 = 11;
+const MULTICAST_TTL: u8 = 12;
+const MULTICAST_LOOP: u8 = 13;
+#[cfg(not(target_arch = "wasm32"))]
+const ADD_MEMBERSHIP: u8 = 14;
+#[cfg(not(target_arch = "wasm32"))]
+const DROP_MEMBERSHIP: u8 = 15;
 /// `INET_OPT_REUSEPORT`.
 const REUSEPORT: u8 = 17;
 /// `INET_LOPT_TCP_HIWTRMRK` / `INET_LOPT_TCP_LOWTRMRK`: the send queue makes the port busy
@@ -3915,12 +3923,37 @@ impl Driver {
                 }
                 st.opts.linger = linger;
             }
-            key if kernel_opt(key).is_some() || local_opt(key).is_some() => {
+            #[cfg(not(target_arch = "wasm32"))]
+            ADD_MEMBERSHIP | DROP_MEMBERSHIP => {
+                // prim_inet:enc_value_2(membership, ...): family, index, group,
+                // then (IPv4 only) interface address. Membership is an action,
+                // never a scalar option to cache or replay.
+                if self.protocol != Protocol::Udp || value != u32::from(st.family) {
+                    return Err("einval");
+                }
+                let index = b.u32()?;
+                let fd = st.fd()?;
+                match st.family {
+                    1 => {
+                        let opt = if key == ADD_MEMBERSHIP { libc::IP_ADD_MEMBERSHIP } else { libc::IP_DROP_MEMBERSHIP };
+                        let group = Ipv4Addr::from(b.fixed::<4>()?);
+                        let interface = Ipv4Addr::from(b.fixed::<4>()?);
+                        socket_result(fd.membership_v4(opt, group, interface, index))?;
+                    }
+                    2 => {
+                        let opt = if key == ADD_MEMBERSHIP { super::IPV6_JOIN_GROUP } else { super::IPV6_LEAVE_GROUP };
+                        let group = Ipv6Addr::from(b.fixed::<16>()?);
+                        socket_result(fd.membership_v6(opt, group, index))?;
+                    }
+                    _ => return Err("einval"),
+                }
+            }
+            key if kernel_opt(st.family, key).is_some() || local_opt(key).is_some() => {
                 if !local_opt_applies(self.protocol, key) {
                     return Ok(());
                 }
                 if st.family == 5
-                    && kernel_opt(key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
+                    && kernel_opt(st.family, key).is_some_and(|(lvl, _)| lvl != libc::SOL_SOCKET)
                 {
                     return Ok(());
                 }
@@ -4154,7 +4187,7 @@ impl State {
         proto: Protocol,
         key: u8,
         out: &mut ControlReply,
-        resolve_kernel_opt: fn(u8) -> Option<(i32, i32)>,
+        resolve_kernel_opt: fn(u8, u8) -> Option<(i32, i32)>,
     ) -> Result<()> {
         if !local_opt_applies(proto, key) {
             return Ok(());
@@ -4177,7 +4210,7 @@ impl State {
             MODE => u32::from(self.opts.binary),
             PACKET => self.opts.packet,
             key => {
-                if let Some((level, option)) = resolve_kernel_opt(key) {
+                if let Some((level, option)) = resolve_kernel_opt(self.family, key) {
                     if self.family == 5 && level != libc::SOL_SOCKET {
                         return Ok(());
                     }
@@ -4188,6 +4221,14 @@ impl State {
                     else {
                         return Ok(());
                     };
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if key == MULTICAST_IF {
+                        // dec_value(mif, ...) consumes four bytes and a 32-bit family tag.
+                        out.push(key);
+                        out.extend(if self.family == 1 { value.to_ne_bytes() } else { value.to_be_bytes() });
+                        out.extend(u32::from(self.family).to_be_bytes());
+                        return Ok(());
+                    }
                     value as u32
                 } else if let Some(default) = local_opt(key) {
                     let default = if key == BUFFER {
@@ -4392,11 +4433,20 @@ fn socket_result<T>(r: io::Result<T>) -> Result<T> {
 /// Apply a supported kernel option. inet_drv's SETOPTS propagates errors for
 /// selected IP options and SO_PRIORITY as EINVAL, and ignores the rest.
 fn apply_family_opt(fd: &SocketFd, family: u8, key: u8, value: u32) -> Result<()> {
-    let Some((level, option)) = kernel_opt(key) else {
+    let Some((level, option)) = kernel_opt(family, key) else {
         return Ok(());
     };
     if family == 5 && level != libc::SOL_SOCKET {
         return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(key, MULTICAST_IF | MULTICAST_TTL | MULTICAST_LOOP) {
+        let value = if key == MULTICAST_IF && family == 1 {
+            i32::from_ne_bytes(value.to_be_bytes())
+        } else {
+            value as i32
+        };
+        return socket_result(fd.set_int(level, option, value));
     }
     if fd.set_int(level, option, value as i32).is_err()
         && matches!(key, 8 | 9 | 16 | 41 | 43 | 44 | 46 | 47)
@@ -4406,7 +4456,7 @@ fn apply_family_opt(fd: &SocketFd, family: u8, key: u8, value: u32) -> Result<()
     Ok(())
 }
 
-fn kernel_opt(key: u8) -> Option<(i32, i32)> {
+fn kernel_opt(_family: u8, key: u8) -> Option<(i32, i32)> {
     Some(match key {
         0 => (libc::SOL_SOCKET, libc::SO_REUSEADDR),
         1 => (libc::SOL_SOCKET, libc::SO_KEEPALIVE),
@@ -4419,8 +4469,16 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         8 => (libc::SOL_SOCKET, libc::SO_PRIORITY),
         9 => (libc::IPPROTO_IP, libc::IP_TOS),
         10 => (libc::IPPROTO_TCP, libc::TCP_NODELAY),
-        12 => (libc::IPPROTO_IP, libc::IP_MULTICAST_TTL),
-        13 => (libc::IPPROTO_IP, libc::IP_MULTICAST_LOOP),
+        #[cfg(not(target_arch = "wasm32"))]
+        MULTICAST_IF if _family == 2 => (libc::IPPROTO_IPV6, libc::IPV6_MULTICAST_IF),
+        #[cfg(not(target_arch = "wasm32"))]
+        MULTICAST_IF => (libc::IPPROTO_IP, libc::IP_MULTICAST_IF),
+        #[cfg(not(target_arch = "wasm32"))]
+        MULTICAST_TTL if _family == 2 => (libc::IPPROTO_IPV6, libc::IPV6_MULTICAST_HOPS),
+        #[cfg(not(target_arch = "wasm32"))]
+        MULTICAST_LOOP if _family == 2 => (libc::IPPROTO_IPV6, libc::IPV6_MULTICAST_LOOP),
+        MULTICAST_TTL => (libc::IPPROTO_IP, libc::IP_MULTICAST_TTL),
+        MULTICAST_LOOP => (libc::IPPROTO_IP, libc::IP_MULTICAST_LOOP),
         16 => (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
         REUSEPORT => (libc::SOL_SOCKET, libc::SO_REUSEPORT),
         41 => (libc::IPPROTO_IPV6, libc::IPV6_TCLASS),
@@ -4548,6 +4606,73 @@ fn address_bytes(address: &Address, out: &mut ControlReply) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn udp_multicast_ipv4() {
+        multicast_options(1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn udp_multicast_ipv6() {
+        multicast_options(2);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn multicast_options(family: u8) {
+        use crate::net::tests::{multicast_datagram, multicast_target};
+
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Udp);
+        let control = |cmd, data: &[u8]| driver.control_with_proc(Eterm::NIL, None, CONTROL_MAGIC + cmd, data);
+        let opened = control(OPEN, &[family, Protocol::Udp.kind() as u8, 2]);
+        if family == 2 && opened == b"\x00eafnosupport" {
+            return;
+        }
+        assert_eq!(opened, [1]);
+        let fd = driver.state().fd.clone().unwrap();
+        let target = multicast_target(&fd, family == 2);
+        let mut join = vec![14, 0, 0, 0, family];
+        let interface = match target {
+            SocketAddr::V4(addr) => {
+                join.extend(0u32.to_be_bytes());
+                join.extend(addr.ip().octets());
+                join.extend(Ipv4Addr::LOCALHOST.octets());
+                Ipv4Addr::LOCALHOST.octets()
+            }
+            SocketAddr::V6(addr) => {
+                join.extend(addr.scope_id().to_be_bytes());
+                join.extend(addr.ip().octets());
+                addr.scope_id().to_be_bytes()
+            }
+        };
+        let set = |data: &[u8]| control(SETOPTS, data);
+        assert_eq!(set(&join[..join.len() - 1]), b"\x00einval");
+        let mut wrong = join.clone();
+        wrong[4] = 3 - family;
+        assert_eq!(set(&wrong), b"\x00einval");
+        let mut unicast = join.clone();
+        unicast[9] = 1;
+        assert_eq!(set(&unicast)[0], 0);
+        let mut bad_index = join.clone();
+        bad_index[5..9].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(set(&bad_index)[0], 0);
+
+        let mut options = vec![11];
+        options.extend(interface);
+        options.extend(&join);
+        options.extend([12, 0, 0, 0, 7, 13, 0, 0, 0, 1]);
+        assert_eq!(set(&options), [1]);
+        let mut expected = vec![1, 11];
+        expected.extend(interface);
+        expected.extend([0, 0, 0, family, 12, 0, 0, 0, 7, 13, 0, 0, 0, 1]);
+        assert_eq!(control(GETOPTS, &[11, 12, 13]), expected);
+        multicast_datagram(&fd, target);
+        join[0] = 15;
+        assert_eq!(set(&join), [1]);
+        assert_eq!(set(&join)[0], 0);
+        assert_eq!(control(GETOPTS, &[11, 12, 13]), expected);
+    }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[test]
@@ -8144,10 +8269,10 @@ mod tests {
 
         // Simulate OpenBSD, where `IP_RECVTOS` (43) and `TCP_KEEP*` (51..=53) are absent
         // from `kernel_opt`.
-        fn openbsd_like_kernel_opt(key: u8) -> Option<(i32, i32)> {
+        fn openbsd_like_kernel_opt(family: u8, key: u8) -> Option<(i32, i32)> {
             match key {
                 43 | 51 | 52 | 53 => None,
-                other => kernel_opt(other),
+                other => kernel_opt(family, other),
             }
         }
 
