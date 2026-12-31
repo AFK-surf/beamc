@@ -55,11 +55,12 @@ theorem viewLe_trans {a b c : BeamcProofs.Sim.HeapView} (h1 : a.Le b) (h2 : b.Le
 /-- A walk state reached by an iteration and not running was produced by an iteration. -/
 theorem WalkRun.stopped_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     (h0 : x0.2.2.2.2 = true) {m : Nat} {z : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 m z ps)
+    {ps : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 m z ps)
     (hz : z.2.2.2.2 = false) :
-    ∃ n y, m = n + 1 ∧ WalkRun s choices f bar_cont x0 ps0 n y ps ∧ Iter s choices y z := by
+    ∃ n y, m = n + 1 ∧ WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps ∧ Iter s choices y z := by
   cases h with
   | refl => rw [h0] at hz; cases hz
   | iter hw hi => exact ⟨_, _, rfl, hw, hi⟩
@@ -69,14 +70,15 @@ theorem WalkRun.stopped_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U3
 an event that an iteration from index `n` stopped at. -/
 theorem WalkRun.succ_inv {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {smf_allow : Slice Bool}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     (h0 : x0.2.2.2.2 = true) {n : Nat} {y' : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ps' : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont x0 ps0 (n + 1) y' ps') :
-    (∃ y, WalkRun s choices f bar_cont x0 ps0 n y ps' ∧ Iter s choices y y') ∨
-    (∃ y ar st cur ev ps, WalkRun s choices f bar_cont x0 ps0 n y ps ∧ Iter s choices y (ar, st, cur, ev, false) ∧
+    {ps' : certcheck_mach.path_check.P} (h : WalkRun s choices f bar_cont smf_allow x0 ps0 (n + 1) y' ps') :
+    (∃ y, WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps' ∧ Iter s choices y y') ∨
+    (∃ y ar st cur ev ps, WalkRun s choices f bar_cont smf_allow x0 ps0 n y ps ∧ Iter s choices y (ar, st, cur, ev, false) ∧
       ∃ ar2 st2 st3 cur2, certcheck_mach.path_check.tgt_event ar s st ps cur ev =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) ∧
-        BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont ar2 st st2 ev st3 ∧
+        BeamcProofs.CertCheck.SrcMustFacts.postEv f bar_cont smf_allow ar2 st st2 ev st3 ∧
         y' = (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) := by
   cases h with
   | iter hw hi => exact .inl ⟨_, hw, hi⟩
