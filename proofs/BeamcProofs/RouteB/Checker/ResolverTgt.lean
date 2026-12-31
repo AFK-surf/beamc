@@ -239,7 +239,7 @@ private theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcC
     have hreg : reg = p.ri.cret := by
       have := hp2.2
       rw [hri1] at this
-      exact this
+      exact of_decide_eq_true this
     subst hreg
     exact ⟨l, n1, o1, o2, hget3, hnostub⟩
   | _ => simp at hp2
@@ -291,28 +291,34 @@ theorem noStep_cmp (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   simp only [bind_ok, ↓reduceIte] at h
   rw [hs] at h
   simp only [bind_ok] at h
-  rcases hresB with hrC | hrH
-  · rw [hrC] at h
-    simp only [bind_ok, ↓reduceIte] at h
-  · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b1
-    · rw [if_neg Bool.false_ne_true] at h
-      rw [hrH] at h
-      simp only [bind_ok, ↓reduceIte] at h
-    · rw [if_pos rfl] at h
-  all_goals
-    obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hqv := BeamcProofs.Ssa.add1_ok _ _ hq
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨e1, e2, -⟩ := e
-    refine ⟨fun _ _ h => ?_, by rw [← e2], fun q' h => ?_⟩
-    · rw [← e1] at h
-      cases h
-    · rw [← e1] at h
-      cases h
-      omega
+  have hgoto : (do
+      let i1 ← c.pos + 1#usize
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i1), c.pB, c.ar,
+        c.sp, c.onPath, c.first, c.prev, c.sub)) =
+    ok (c.r, c.pA, c.arA, c.sp', c.onPath', c.first', c.prev', c.sub') := by
+    rcases hresB with hrC | hrH
+    · rw [hrC] at h
+      simpa only [bind_ok, ite_eq_left] using h
+    · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1
+      · rw [ite_eq_right Bool.false_ne_true] at h
+        rw [hrH] at h
+        simpa only [bind_ok, ite_eq_left] using h
+      · rw [ite_eq_left rfl] at h
+        exact h
+  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp hgoto
+  have hqv := BeamcProofs.Ssa.add1_ok _ _ hq
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨e1, e2, -⟩ := e
+  refine ⟨fun _ _ h => ?_, by rw [← e2], fun q' h => ?_⟩
+  · rw [← e1] at h
+    cases h
+  · rw [← e1] at h
+    cases h
+    omega
 
+omit hres in
 /-- A call at a resolver's `Jcc` is folded: it pushes no step (handler variant derives `c.pB.resolver_pos = pos` from `k.hr`). -/
 theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at p0 mf pos = ok true)
     (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = pos.val + 2) :
@@ -327,7 +333,7 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
       ⟨k.pb.2.ri.symm, k.pb.2.labelPos.symm, k.pb.2.isCut.symm, k.pb.2.frame.symm⟩ hresH
   have hrpos : c.pB.resolver_pos = pos := by
     apply UScalar.eq_of_val_eq
-    have hrc : BeamcProofs.CertCheck.SegprodCallInd.ResCall op := ho
+    have hrc : BeamcProofs.CertCheck.SegprodTrace.ResCall op := ho
     exact k.hr.2 l pos p0.ri.cret 0#i32 op (by rw [hp]; exact o2) hp o1 hrc hat hresB
   have e := c.eq
   rw [hop] at e
@@ -337,25 +343,28 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
   cases b with
   | true =>
     exfalso
-    -- `arith_check` requires `imm = TERM_THE_NON_VALUE`, contradicting `o1 : CmpRI cret 0#i32`.
+    -- `arith_check` requires `is_arith_call` on `ops[pos+1]`, contradicting `o1 : CmpRI cret 0#i32`.
+    have hgt : c.pos > 0#usize := by scalar_tac
+    have hsub : c.pos - 1#usize = ok (pos + 1#usize) := by
+      have h1 : pos.val + 1 < mf.ops.val.length := (List.getElem?_eq_some_iff.mp o1).1
+      scalar_tac
+    have hget1 : mf.ops.val[(pos + 1#usize).val]? = some (.CmpRI p0.ri.cret 0#i32) := by
+      have h1 : pos.val + 1 < mf.ops.val.length := (List.getElem?_eq_some_iff.mp o1).1
+      have : (pos + 1#usize).val = pos.val + 1 := by scalar_tac
+      rw [this]; exact o1
+    have hidx : Slice.index_usize (alloc.vec.Vec.deref mf.ops) (pos + 1#usize) =
+        ok (.CmpRI p0.ri.cret 0#i32) := index_of hget1
+    have hloop : mach_verify.segprod.arith_check_loop (alloc.vec.Vec.deref mf.ops) c.pos = ok c.pos := by
+      rw [mach_verify.segprod.arith_check_loop, Aeneas.Std.loop.unfold]
+      unfold mach_verify.segprod.arith_check_loop.body
+      rw [ite_eq_left hgt, hsub]
+      simp only [bind_ok]
+      rw [hidx]
+      simp [mach_verify.segprod.is_restore]
     unfold mach_verify.segprod.arith_check at hb
-    have hne : c.pos.val ≠ 0 := by omega
-    rw [if_neg (by intro h; exact hne (congrArg UScalar.val h))] at hb
-    obtain ⟨i1, hi1, hb⟩ := (bind_eq_ok _ _ _).mp hb
-    obtain ⟨op1, hop1, hb⟩ := (bind_eq_ok _ _ _).mp hb
-    have hi1v : i1.val = pos.val + 1 := by
-      have a := UScalar.sub_equiv c.pos 1#usize
-      rw [hi1] at a; simp at a; omega
-    have hop1' : op1 = .CmpRI p0.ri.cret 0#i32 := by
-      have h := BeamcProofs.RouteB.E2.vidx_some hop1
-      rw [hi1v, o1] at h
-      exact Option.some.inj h
-    subst hop1'
-    simp only at hb
-    split at hb
-    · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-      simp at hb
-    · simp at hb
+    rw [hloop] at hb
+    simp only [bind_ok, ite_eq_left hgt, hsub, hidx] at hb
+    simp [mach_verify.segprod.is_arith_call] at hb
   | false =>
     rw [if_neg Bool.false_ne_true] at e
     have hge : c.pos ≥ 2#usize := by scalar_tac
@@ -381,6 +390,7 @@ theorem noStep_jcc_handler (hresH : mach_verify.segprod.resolver_handler_call_at
       have a := UScalar.add_equiv c.pos 1#usize
       rw [hi1] at a; simp at a; omega
 
+omit hres in
 /-- A call at a resolver's `Jcc` is folded: it pushes no step. -/
 theorem noStep_jcc (hresC : mach_verify.segprod.resolver_call_at p0 mf pos = ok true)
     (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = pos.val + 2) :
@@ -395,7 +405,7 @@ theorem noStep_jcc (hresC : mach_verify.segprod.resolver_call_at p0 mf pos = ok 
     exact resolver_prop hresC o2
   have e := c.eq
   rw [hop] at e
-  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hpA, -, -, -, -, -, -, -, -, -, i1, hi1, hr⟩ | ⟨hj, -, -⟩
+  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hpA, -, -, -, -, -, -, -, -, -, ⟨i1, hi1, hr⟩⟩ | ⟨hj, -, -⟩
   · refine ⟨past_check_noStep hr, by rw [hpA], fun g h => ?_⟩
     rcases past_check_cases hr with ⟨-, g', h', hg⟩ | ⟨-, h'⟩ <;> rw [h] at h' <;> cases h'
     omega
