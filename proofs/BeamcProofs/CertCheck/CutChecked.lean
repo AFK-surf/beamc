@@ -442,8 +442,11 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
-        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens evt
-      (postBar k0 eC pin c (push π i (p.choice i)) i σs' (T.st k'.1)), hA'⟩
+        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens
+      (fun pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow ht hb hi hte hbc hsmf hp fa sm =>
+        postBar k0 eC pin c (push π i (p.choice i)) i σs' (T.st k'.1)
+          pi ci ar0 w0 tr hr hpc hpx hs y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow
+          ht hi hte hbc hsmf hp fa (evt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm)), hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

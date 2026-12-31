@@ -604,20 +604,10 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       y'.2.2.2.2 = true → σs' = σs ∧ entryCsr' = entryCsr)
     (opens : SlotOpens X c cm π i σt')
     (event : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
-      ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 cur2,
-      TgtAt X pi ci ar0 w0 i y psT lits →
-      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT →
-      Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
-        (ar, st, cur, ev, false) →
-      certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
-        ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) →
-      Facts ar2 → (slotOf st2 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) st2 σt') →
-      InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
-    (postBar : ∀ pi ci ar0 w0 tr, InvPath X c π (i + 1) pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
         (hs : ci.val < X.segs.val.length) y psT lits ar st cur ev ps' ar2 st2 st3 cur2 bar_cont rd smf_allow,
       TgtAt X pi ci ar0 w0 i y psT lits →
+      InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT →
       Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st, cur, ev, false) →
       certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
@@ -628,9 +618,7 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
         (alloc.vec.Vec.deref rd) = ok smf_allow →
       BeamcProofs.CertCheck.SrcMustFacts.postEv X.f (alloc.vec.Vec.deref bar_cont)
         (alloc.vec.Vec.deref smf_allow) ar2 st st2 ev st3 →
-      Facts ar2 →
-      InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' →
+      Facts ar2 → (slotOf st2 ≠ slotOf y.2.1 → SlotMem (cm pi ar0 w0) st2 σt') →
       InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
         (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') :
     Inv X entryCsr' pin cm ma pw W c π (i + 1) σs' σt' := by
@@ -715,9 +703,8 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       have e1 : st3.epoch = st2.epoch := by rw [hof]
       have e2 : st3.mem = st2.mem := by rw [hof]
       rw [e1, e2]
-    have hb2 := event pi ci ar0 w0 tr path hpc hsg y ps lits ar st1 cur ev psT' ar2 st2 cur2 ht hb hi' hte fa'
+    exact event pi ci ar0 w0 tr path hpc hpx hsg y ps lits ar st1 cur ev psT' ar2 st2 st3 cur2 bar_cont rd smf_allow
+      ht hb hi' hte hbc hsmf hp fa'
       fun e => (opens pi ci ar0 w0 tr path y ps lits _ psT' lits ht hT' hy hrun' (by rwa [hsm_eq])).same hsm_eq.symm rfl
-    exact postBar pi ci ar0 w0 tr path hpc hpx hsg y ps lits ar st1 cur ev psT' ar2 st2 st3 cur2 bar_cont rd smf_allow
-      ht hi' hte hbc hsmf hp fa' hb2
 
 end BeamcProofs.CertCheck.CutWalk
