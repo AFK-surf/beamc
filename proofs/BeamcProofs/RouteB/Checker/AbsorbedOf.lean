@@ -128,7 +128,7 @@ theorem resolver_handler_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Re
       dsimp only at hcmp0 ⊢
       have e2 : false = cmp0_ok := congrArg Prod.snd (Result.ok_injective hcmp0)
       exact congrArg (fun b => ok (p, b)) e2
-  · dsimp only at h ⊢
+  · try dsimp only at h ⊢
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     refine (bind_eq_ok _ _ _).mpr ⟨i3, hi3, ?_⟩
     obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -321,18 +321,49 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
     {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} {cond : beamc_core.mach.Cond} {l : U32}
     (hf : s.func = g) (hp : s.m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (np : ca.pA.steps.val.length = ca.pB.steps.val.length) (ok' : CallOk (P.W g).p0 ca)
-    (hop : ca.op = .Jcc cond l)
-    (hnh : ¬(2 ≤ ca.pos.val ∧ ca.pB.resolver_pos.val = ca.pos.val - 2 ∧
-      mach_verify.segprod.resolver_handler_call_at ca.pB (P.W g).mf ca.pB.resolver_pos = ok true)) :
-    ¬ Produced P s := by
+    (hop : ca.op = .Jcc cond l) : ¬ Produced P s := by
   subst hf
   rintro ⟨-, ci, hs, j, c, hj, hC, hpos, -⟩
   have I := T.inv ci hs
   obtain ⟨c', hc', o, -⟩ := I.get j _ (List.getElem?_eq_getElem hj)
   rw [hC] at hc'
   cases hc'
-  obtain ⟨⟨q', hg⟩, hlen⟩ := Call.fold_congr ok' (I.ok _ _ hC)
-    (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np hnh
+  have hfold : (∃ q', c.r = .Ok (.Goto q')) ∧ c.pA.steps.val.length = c.pB.steps.val.length := by
+    by_cases hnh : ¬(2 ≤ ca.pos.val ∧ ca.pB.resolver_pos.val = ca.pos.val - 2 ∧
+        mach_verify.segprod.resolver_handler_call_at ca.pB (P.W s.func).mf ca.pB.resolver_pos = ok true)
+    · exact Call.fold_congr ok' (I.ok _ _ hC)
+        (UScalar.eq_of_val_eq (hpos.trans hp)) hop hr np hnh
+    · push_neg at hnh
+      obtain ⟨h2, hrp, hres⟩ := hnh
+      obtain ⟨-, h1, -, ho2, hprop, hstub⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+      have hpos' : c.pos = ca.pos := UScalar.eq_of_val_eq (hpos.trans hp)
+      have hat : (P.W s.func).mf.ops.val[ca.pos.val]? = some (.Jcc .Eq h1) := by
+        rw [show ca.pos.val = ca.pB.resolver_pos.val + 2 by omega]; exact ho2
+      have heqJ := Option.some.inj ((ca.atOp.symm.trans hat).symm.trans (by rw [hop]))
+      cases heqJ
+      have hop' : c.op = .Jcc .Eq h1 := Option.some.inj (c.atOp.symm.trans (by rw [hpos']; exact hat))
+      have rr : Rest ca.pB c.pB :=
+        ⟨(I.ok _ _ hC).pb.2.ri.trans ok'.pb.2.ri.symm,
+         (I.ok _ _ hC).pb.2.labelPos.trans ok'.pb.2.labelPos.symm,
+         (I.ok _ _ hC).pb.2.isCut.trans ok'.pb.2.isCut.symm,
+         (I.ok _ _ hC).pb.2.frame.trans ok'.pb.2.frame.symm⟩
+      have e := ca.eq
+      rw [hr, hop] at e
+      have e' := c.eq
+      rw [hop', hpos'] at e'
+      rcases one_op_jcc_split e' with ⟨-, -, -, -, -, -, -, hc', -⟩ |
+          ⟨hpA', -, -, -, -, -, -, -, -, -, i1, -, hr'⟩ | ⟨hj', -, -⟩
+      · have hca : mach_verify.segprod.arith_check (alloc.vec.Vec.deref (P.W s.func).mf.ops)
+            ca.pB.ri.cret ca.pos = ok true := by rwa [rr.ri] at hc'
+        obtain ⟨-, -, hp1⟩ := one_op_jcc_arith e hca
+        rcases past_check_cases hp1 with ⟨hb, -⟩ | ⟨-, hfalse⟩
+        · rw [hprop] at hb; cases Result.ok_injective hb
+        · cases hfalse
+      · exact ⟨⟨i1, hr'⟩, by rw [hpA']⟩
+      · obtain ⟨hg', hp'⟩ := jcc_fold hj' (by rw [stub_at_congr rr]; exact hstub)
+        exact ⟨hg', by rw [hp']⟩
+  obtain ⟨⟨q', hg⟩, hlen⟩ := hfold
   cases o with
   | stepped hr' _ _ _ =>
     rw [hg] at hr'
