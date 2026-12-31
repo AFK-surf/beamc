@@ -273,10 +273,11 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
         · split at step
           · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨b, -, step⟩ := step
             split at step
-            · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨si, -, step⟩ := step
+            · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨sp2', -, step⟩ := step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨si, -, step⟩ := step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s2', al2', d2'⟩, hmid, step⟩ := step
-              dsimp only at step
-              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s3', al3', d3'⟩, -, step⟩ := step
+              change (do let idx1 ← i1 + 1#usize; ok (ControlFlow.cont (s2', b1, idx1, al2', sp2', jp1, d2'))) =
+                ok (ControlFlow.cont (s2, b2, i2, al2, sp2, jp2, d2)) at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               have hr := ControlFlow.cont.inj (Result.ok_injective step)
               obtain ⟨rfl, -, -, -, -, -, -⟩ := by simpa using hr
@@ -371,10 +372,11 @@ private theorem src_must_facts_at_in_allow {ar : BeamcCore.Opt.ssa_sym.sym.Arena
         · split at step
           · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨b, -, step⟩ := step
             split at step
-            · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
-              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, _, _⟩, -, step⟩ := step
-              dsimp only at step
-              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨_, _, _⟩, -, step⟩ := step
+            · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨sp2', -, step⟩ := step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+              rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨⟨s2', al2', d2'⟩, -, step⟩ := step
+              change (do let idx1 ← i1 + 1#usize; ok (ControlFlow.cont (s2', b1, idx1, al2', sp2', jp1, d2'))) =
+                ok (ControlFlow.done r) at step
               rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
               nomatch Result.ok_injective step
             · generalize ht_eq : b.term = tm at step
