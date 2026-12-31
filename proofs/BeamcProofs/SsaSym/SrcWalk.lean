@@ -6073,10 +6073,11 @@ theorem pair_barrier_shape {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   obtain ⟨-, -, rfl, -⟩ := e
   exact ⟨_, _, rfl⟩
 
-/-- `recipe` names an exception-edge effect only for a `CallBif` with that edge. -/
+/-- `recipe` names an exception-edge effect only for a `CallBif` or `CallApply` with that edge. -/
 theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
     {d : ssa.ValId} {e : ssa.BlockId} (h : recipe f ins A = .effectExit d e) :
-    ∃ m fn xs, ins = .CallBif d m fn xs (some e) := by
+    (∃ m fn xs, ins = .CallBif d m fn xs (some e)) ∨
+    (∃ m fn xs, ins = .CallApply d m fn xs (some e)) := by
   cases ins
   case CallBif d' m fn xs o =>
     cases o with
@@ -6084,8 +6085,14 @@ theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List N
     | some e' =>
       simp only [recipe, Recipe.effectExit.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨m, fn, xs, rfl⟩
-  case CallApply d' m fn xs o => cases o <;> simp [recipe, extRecipe, baseRecipe] at h
+      exact Or.inl ⟨m, fn, xs, rfl⟩
+  case CallApply d' m fn xs o =>
+    cases o with
+    | none => simp [recipe] at h
+    | some e' =>
+      simp only [recipe, Recipe.effectExit.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact Or.inr ⟨m, fn, xs, rfl⟩
   all_goals first
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
@@ -6383,7 +6390,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       ∃ vs exc process trace, (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
         runtime.callBif s.process s.currentModule ma.val fa.val vs = (.raised exc, process, trace) ∧
         runtime.isApply ma.val fa.val vs.length = false ∧ code.exports ma.val fa.val vs.length = .builtin)
-    (rf : RawFlow f) (notMap : ∀ ds pa, ins ≠ .Prim ds .MapGetElements pa (some t) := by intro _ _ h; cases h) :
+    (rf : RawFlow f) (notMap : ∀ ds pa, ins ≠ .Prim ds .MapGetElements pa (some t) := by intro _ _ h; cases h)
+    (notApply : ∀ d m fn xs, ins ≠ .CallApply d m fn xs (some t) := by intro _ _ _ _ h; cases h) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       (∃ dst ma fa, ∃ xs : alloc.vec.Vec ssa.ValId, ∃ vs exc process trace, ins = .CallBif dst ma fa xs (some t) ∧
         (xs.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
@@ -6412,7 +6420,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
     (fun ⟨ds, hrc, _, _⟩ =>
       let ⟨dvec, avec, hi⟩ := recipe_effectExits hrc
       notMap dvec avec hi)
-  obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
+  obtain ⟨ma, fa, xs, rfl⟩ := (recipe_effectExit hrc).resolve_right
+    (fun ⟨m', fn', xs', hi⟩ => notApply dd m' fn' xs' hi)
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
   have nop : tblk.params.val = [] := by
     have : a.val.length = 0 := by rw [ha]; rfl

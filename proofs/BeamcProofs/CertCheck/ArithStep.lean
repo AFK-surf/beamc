@@ -253,8 +253,8 @@ theorem arith_ins_any {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
     · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
       exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
   case effectExit d' x =>
-    obtain ⟨m, fn, xs, hcb⟩ := recipe_effectExit hrc
-    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases hcb
+    rcases recipe_effectExit hrc with ⟨m, fn, xs, hcb⟩ | ⟨m, fn, xs, hcb⟩ <;>
+      (rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases hcb)
   case effectExits ds x =>
     exfalso
     rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases o <;>

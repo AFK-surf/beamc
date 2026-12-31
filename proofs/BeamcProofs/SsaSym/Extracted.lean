@@ -347,6 +347,7 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
   | .CallBif dst _ _ _ none => .effect [dst]
   | .CallBif dst _ _ _ (some e) => .effectExit dst e
   | .CallApply dst _ _ _ none => .effect [dst]
+  | .CallApply dst _ _ _ (some e) => .effectExit dst e
   | .CallFun dst _ _ none => .effect [dst]
   | .Send dst _ _ _ => .effect [dst]
   | .MakeFun dst _ _ => .effect [dst]
@@ -2161,7 +2162,32 @@ theorem serialize_prim_notAdm {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8)
       | with_reducible refine notAdm_bind fun _ => ?_
       | dsimp only
       | split
-    all_goals simp [BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE, BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY, BeamcCore.CertCheck.ssa.PRIM_TYPE_TEST]
+    all_goals simp [
+      BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY, BeamcCore.CertCheck.ssa.PRIM_NIF_START,
+      BeamcCore.CertCheck.ssa.PRIM_BS_CREATE_BIN, BeamcCore.CertCheck.ssa.PRIM_BS_INIT_WRITABLE,
+      BeamcCore.CertCheck.ssa.PRIM_BS_SKIP, BeamcCore.CertCheck.ssa.PRIM_BS_GET,
+      BeamcCore.CertCheck.ssa.PRIM_BS_EQUAL, BeamcCore.CertCheck.ssa.PRIM_BS_MATCH_STRING,
+      BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_EXACTLY, BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_AT_LEAST,
+      BeamcCore.CertCheck.ssa.PRIM_BS_TEST_UNIT, BeamcCore.CertCheck.ssa.PRIM_BS_TEST_TAIL,
+      BeamcCore.CertCheck.ssa.PRIM_BS_GET_TAIL, BeamcCore.CertCheck.ssa.PRIM_BS_SET_POSITION,
+      BeamcCore.CertCheck.ssa.PRIM_BS_GET_POSITION, BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH,
+      BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_CLEAR, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_USE,
+      BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_BIND, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_RESERVE,
+      BeamcCore.CertCheck.ssa.PRIM_RECV_TIMEOUT, BeamcCore.CertCheck.ssa.PRIM_RECV_NEXT,
+      BeamcCore.CertCheck.ssa.PRIM_CHECK_TIMEOUT, BeamcCore.CertCheck.ssa.PRIM_FLOAT_ARITH,
+      BeamcCore.CertCheck.ssa.PRIM_FLOAT_BOX, BeamcCore.CertCheck.ssa.PRIM_FLOAT_UNBOX,
+      BeamcCore.CertCheck.ssa.PRIM_FLOAT_FROM_TERM, BeamcCore.CertCheck.ssa.PRIM_RAISE,
+      BeamcCore.CertCheck.ssa.PRIM_RE_RAISE, BeamcCore.CertCheck.ssa.PRIM_RAW_RAISE,
+      BeamcCore.CertCheck.ssa.PRIM_BUILD_STACKTRACE, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
+      BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_FIELD,
+      BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_ELEMENTS, BeamcCore.CertCheck.ssa.PRIM_PUT_RECORD,
+      BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT, BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC,
+      BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS, BeamcCore.CertCheck.ssa.PRIM_UPDATE_RECORD,
+      BeamcCore.CertCheck.ssa.PRIM_TUPLE_SET_ELEMENT, BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS,
+      BeamcCore.CertCheck.ssa.PRIM_CMP, BeamcCore.CertCheck.ssa.PRIM_IS_RECORD_ACCESSIBLE,
+      BeamcCore.CertCheck.ssa.PRIM_IS_NATIVE_RECORD, BeamcCore.CertCheck.ssa.PRIM_IS_TAGGED_TUPLE,
+      BeamcCore.CertCheck.ssa.PRIM_TEST_ARITY, BeamcCore.CertCheck.ssa.PRIM_IS_FUNCTION_ARITY,
+      BeamcCore.CertCheck.ssa.PRIM_TYPE_TEST]
 
 /-- `serialize_prim`'s admitted codes (8, 11, 12, 13, 18, 22) name their exact `PrimOp`s. -/
 theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.U8} {code : Std.U32}
