@@ -1094,7 +1094,7 @@ const LARGE: usize = 1 << 16;
 fn sized(h: &mut Proc, n: usize) {
     let small = Eterm::small;
     // (One of the short lists as text: it exists already, whoever comes first.)
-    atom("11111111");
+    atom(&"1".repeat(8));
     let options = [
         "global", "trim", "trim_all", "short", "compact", "priority", "flush", "info", "link", "monitor", "public", "set", "safe", "used",
         "unicode", "positive", "write_concurrency", "nosuspend", "noconnect", "explicit_unalias", "reply", "deterministic", "compressed", "registered_name",

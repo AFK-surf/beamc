@@ -351,9 +351,12 @@ fn metadata_mutants(out: &CompiledProgram, rng: &mut Rng, per_kind: usize) -> Ve
     v
 }
 
+/// `(pc, frame_size, sorted_roots)`.
+type StackMapRow = (u32, u16, Vec<(u8, u8, u16)>);
+
 /// Independently decode `rodata.beamc_stackmap_table` (plain or paged-compact) into
-/// `(pc, frame_size, sorted_roots)` rows for semantic-equivalence checks.
-fn decode_stackmap_rows(out: &CompiledProgram) -> Option<Vec<(u32, u16, Vec<(u8, u8, u16)>)>> {
+/// its rows for semantic-equivalence checks.
+fn decode_stackmap_rows(out: &CompiledProgram) -> Option<Vec<StackMapRow>> {
     use beamc_core::abi_names::tables::{
         COMPACT_STACK_MAPS, STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK,
         STACK_MAP_PAGE_SHIFT,
@@ -952,7 +955,7 @@ mod tests {
         push_u32(&mut rodata, 2);
         // Row map (2 entries): pc=0x10 desc=0, pc=0x20 desc=1
         let map_off = rodata.len();
-        push_u32(&mut rodata, (0x10 << STACK_MAP_DESCRIPTOR_BITS) | 0);
+        push_u32(&mut rodata, 0x10 << STACK_MAP_DESCRIPTOR_BITS);
         push_u32(&mut rodata, (0x20 << STACK_MAP_DESCRIPTOR_BITS) | 1);
         // Descriptors (2 entries): both have frame=48, nroots=2; roots[0..2] and roots[2..4] are swapped duplicates.
         let desc_off = rodata.len();
@@ -1010,7 +1013,7 @@ mod tests {
         assert!(!stackmap_rows_equal(&orig, &make(bad_frame)));
         // 4. Mutate pc_offset: not equivalent.
         let mut bad_pc = rodata.clone();
-        bad_pc[map_off..map_off + 4].copy_from_slice(&((0x14u32 << STACK_MAP_DESCRIPTOR_BITS) | 0).to_le_bytes());
+        bad_pc[map_off..map_off + 4].copy_from_slice(&(0x14u32 << STACK_MAP_DESCRIPTOR_BITS).to_le_bytes());
         assert!(!stackmap_rows_equal(&orig, &make(bad_pc)));
     }
 }
