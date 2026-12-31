@@ -1439,7 +1439,7 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
     {first prev first' prev' : U32} {op : U32} {lead : Usize} {o : mach_verify.segprod.Op}
     (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (.Ok o, p', ar', first', prev')) :
     o = .Done := by
-  have break_ok : ∀ {α : Type} {r : core.result.Result α U16} {residual : core.result.Result core.convert.Infallible U16}
+  have br_false : ∀ {α : Type} {r : core.result.Result α U16} {residual : core.result.Result Never U16}
       {p0 : mach_verify.segprod.Prod} {ar0 : XA} {f0 pv0 : U32},
       core.result.Result.Insts.CoreOpsTry.branch r = ok (.Break residual) →
       (do
@@ -1449,14 +1449,7 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
     intro α r residual p0 ar0 f0 pv0 _ hbr
     obtain ⟨r', hr', he⟩ := (bind_eq_ok _ _ _).mp hbr
     have hok : r' = .Ok o := (Prod.mk.inj (Result.ok_injective he)).1
-    subst hok
-    cases residual with
-    | Ok x => exact nomatch x
-    | Err e =>
-      unfold core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual at hr'
-      simp only [core.convert.FromSame, bind_ok] at hr'
-      obtain ⟨_, -, hr'⟩ := (bind_eq_ok _ _ _).mp hr'
-      cases Result.ok_injective hr'
+    exact absurd hok (from_residual_ne hr' o)
   unfold mach_verify.segprod.apply_tail at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1471,45 +1464,48 @@ theorem apply_tail_done {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : U
     · obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨⟨r, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases cf with
-        | Break residual => exact (break_ok hcf h).elim
-        | Continue val =>
-          dsimp only at h
-          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨ws, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨roots, ar3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨⟨r1, p1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
-          cases cf1 with
-          | Break residual => exact (break_ok hcf1 h).elim
-          | Continue val1 =>
+        obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨r, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases cf with
+          | Break residual => exact (br_false hcf h).elim
+          | Continue val =>
             dsimp only at h
-            obtain ⟨⟨p2, first1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨⟨ws1, ar4⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨⟨r2, p3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
-            cases cf2 with
-            | Break residual => exact (break_ok hcf2 h).elim
-            | Continue val2 =>
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨ws, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨roots, ar3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨⟨r1, p1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases cf1 with
+            | Break residual => exact (br_false hcf1 h).elim
+            | Continue val1 =>
               dsimp only at h
-              obtain ⟨⟨p4, first2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨p2, first1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨v, ar5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨⟨r3, p5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h
-              cases cf3 with
-              | Break residual => exact (break_ok hcf3 h).elim
-              | Continue val3 =>
+              obtain ⟨⟨ws1, ar4⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨⟨r2, p3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+              cases cf2 with
+              | Break residual => exact (br_false hcf2 h).elim
+              | Continue val2 =>
                 dsimp only at h
-                obtain ⟨⟨p6, first3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-                exact Result.Ok.inj (ok_fst h)
+                obtain ⟨⟨p4, first2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨v, ar5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨⟨r3, p5⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases cf3 with
+                | Break residual => exact (br_false hcf3 h).elim
+                | Continue val3 =>
+                  dsimp only at h
+                  obtain ⟨⟨p6, first3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  exact Result.Ok.inj (ok_fst h)
+        · cases ok_fst h
       · cases ok_fst h
 
 /-- A `CallRt .ApplyFun` returning `Ok o` with `o ≠ .Done` sets `resolver_pos := pos`. -/
