@@ -684,7 +684,7 @@ private def segLift (state : FnLift) (input : LiftInput) (entries : Slice beam.B
     ok (.Err error, state, args)
 
 private theorem seg_bind_if {α β : Type} (c : Prop) [Decidable c] (t e : Result α) (f : α → Result β) :
-    (if c then t else e) >>= f = if c then t >>= f else e >>= f := by
+    Std.bind (if c then t else e) f = (if c then Std.bind t f else Std.bind e f) := by
   split <;> rfl
 
 private theorem seg_bind_cont_congr {α β : Type} {a : Result α} {f g : α → Result β}
