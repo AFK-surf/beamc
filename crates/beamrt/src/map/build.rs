@@ -7,7 +7,7 @@
 use super::*;
 use crate::keyed::{Rank, Sorting};
 use crate::pieces::{Row, Runs};
-use crate::scope::PER_RED;
+use crate::scope::{Few, PER_RED};
 use crate::term::{equal_with, Comparison, Hashing};
 
 /// An entry, and before it the digits of what its key hashes to ([`path_of`]).
@@ -58,6 +58,8 @@ pub(crate) struct MapBuilder {
     /// Those before are of the maps that this one is within.
     from: usize,
     making: Option<Box<Making>>,
+    /// Whether a quick look at few entries is known not to be enough.
+    looked: bool,
 }
 
 struct Making {
@@ -146,6 +148,10 @@ fn path_slot(path: u64, depth: usize) -> u32 {
 }
 
 impl MapBuilder {
+    pub(crate) fn new(looked: bool) -> Self {
+        Self { looked, ..Self::default() }
+    }
+
     #[cfg(test)]
     pub(crate) fn pieces(&self) -> usize {
         self.given.pieces()
@@ -173,14 +179,14 @@ impl MapBuilder {
         self.given.push((key, value));
     }
 
-    /// Goes on with the map once all was given: what it took of `budget` reductions, and the map if that is all.
+    /// Goes on with the map once all was given, for about `budget` reductions: how many it took, and the map if that is all.
     pub(crate) fn step<A: TermAlloc + ?Sized>(&mut self, out: &mut A, budget: usize) -> (usize, Option<Eterm>) {
         let n = self.len();
         let given = self.given.iter_from(self.from);
         let making = match &mut self.making {
             Some(making) => making,
             making => {
-                if n <= FLAT_MAX {
+                if n <= FLAT_MAX && !self.looked {
                     let mut few = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
                     few.iter_mut().zip(given).for_each(|(to, &entry)| *to = entry);
                     let mut glance = Glance::new();
@@ -193,11 +199,10 @@ impl MapBuilder {
                 making.insert(Box::new(Making { hashed, sorting, stage: Stage::Hash(0, None) }))
             }
         };
-        let all = budget.max(1).saturating_mul(WORDS_PER_RED);
-        let mut left = all;
         let given = |at| self.given[self.from + at];
-        let map = making.go_on(out, n, given, &mut crate::scope::Few(&mut left));
-        ((all - left).div_ceil(WORDS_PER_RED), map)
+        let mut few = Few::new(budget.max(1).saturating_mul(WORDS_PER_RED));
+        let map = making.go_on(out, n, given, &mut few);
+        (few.gone().div_ceil(WORDS_PER_RED), map)
     }
 }
 
@@ -212,6 +217,18 @@ pub(super) fn from_all<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm, Eter
         Some(map) => map,
         None => empty(out),
     }
+}
+
+/// The map of `pairs` if all their keys hashed to the same.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn from_colliding<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+    let mut hashed = Runs::new();
+    let mut sorting = Sorting::new(&mut hashed, pairs.len());
+    pairs.iter().for_each(|&(key, value)| sorting.push(&mut hashed, (path_of(7), key, value)));
+    let making = Some(Box::new(Making { hashed, sorting, stage: Stage::Sort }));
+    let mut builder = MapBuilder { making, ..MapBuilder::default() };
+    pairs.iter().for_each(|&pair| builder.given.push(pair));
+    builder.step(out, usize::MAX).1.expect("a map")
 }
 
 impl Making {
@@ -333,8 +350,8 @@ impl Alike {
     #[cold]
     #[inline(never)]
     fn same<W: Walk>(&mut self, entries: &mut [Hashed], walk: &mut W) -> Option<usize> {
+        // (So many were given. How many keys they are is known at the end: a bucket is made for those that are left.)
         let n = self.end - self.next;
-        crate::scope::crowd(n);
         let Same { entries: same, sorting, pushed, done, open } = &mut **self.same.get_or_insert_with(|| {
             let mut entries = Runs::new();
             let sorting = Sorting::new(&mut entries, n);
@@ -497,23 +514,29 @@ mod tests {
                 } else {
                     from_pairs(&mut h, &expected)
                 };
-                for budget in [1, 3, usize::MAX] {
+                let mut whole = None;
+                for budget in [usize::MAX, 4000, 8, 7, 3, 1] {
                     let mut hashed = Runs::new();
                     let mut sorting = Sorting::new(&mut hashed, entries.len());
                     entries.iter().for_each(|&(key, value)| sorting.push(&mut hashed, (path_of(spread(key_hash(key))), key, value)));
                     let making = Some(Box::new(Making { hashed, sorting, stage: Stage::Sort }));
-                    let mut builder = MapBuilder { given: Row::new(), from: 0, making };
+                    let mut builder = MapBuilder { making, ..MapBuilder::default() };
                     entries.iter().for_each(|&entry| builder.given.push(entry));
-                    let mut turns = 0;
+                    let (mut turns, mut all) = (0, 0);
                     let made = loop {
                         turns += 1;
                         let (used, map) = builder.step(&mut h, budget);
-                        assert!(used <= budget.saturating_add(4), "{used} of {budget}");
+                        // (128 are put in order at once.)
+                        assert!(used <= budget.saturating_add(8), "{used} of {budget}");
+                        all += used;
                         if let Some(map) = map {
                             break map;
                         }
                     };
-                    assert!((turns > 1) == (budget < 4), "{turns}");
+                    assert!((turns > 1) == (budget < 9), "{turns}");
+                    // It is the same work in however many turns, of which each counts what it began.
+                    let whole = *whole.get_or_insert(all);
+                    assert!((whole..whole + turns).contains(&all), "{all} of {whole} in {turns} turns of {budget}");
                     assert_eq!(size(made), distinct as usize);
                     assert!(same_nodes(made, expected));
                 }

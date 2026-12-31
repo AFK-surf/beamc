@@ -3034,7 +3034,9 @@ fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
     let mut used = 0;
     while (used as i64) < limit && keys.is_cons() {
         let key = keys.head();
-        let value = match map::get_at_a_look(map, key) {
+        // (Or it goes on with the first one.)
+        let looked = if p.trap.is_none() { map::get_at_a_look(p, map, key) } else { None };
+        let value = match looked {
             Some(value) => value,
             None if used == 0 => map::find(p, map, key)?,
             None => break,
@@ -3043,9 +3045,7 @@ fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
         pairs[used].write((key, value));
         used += 1;
         keys = keys.tail();
-        if !key.is_immed() {
-            limit = limit.min(p.ctx.reds_left / KEY_REDS);
-        }
+        limit = limit.min(p.ctx.reds_left / KEY_REDS);
     }
     let tail = if keys.is_nil() {
         crate::atom!("none")

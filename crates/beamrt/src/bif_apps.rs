@@ -12,7 +12,7 @@ use crate::heap;
 use crate::map;
 use crate::process::{AliasMode, Process};
 use crate::scheduler;
-use crate::term::{self, Eterm, Glance, Printer, Style};
+use crate::term::{self, Eterm, Printer, Style};
 use beamc_core::abi;
 use std::sync::OnceLock;
 
@@ -798,7 +798,7 @@ pub fn maps_from_keys(p: &mut Process, x: &[Eterm]) -> BifResult {
             (rest, len) = (rest.tail(), len + 1);
         }
         if rest.is_nil() {
-            if let Some(map) = map::flat_from_pairs(p, &mut Glance::new(), &few[..len]) {
+            if let Some(map) = map::flat_at_a_look(p, &few[..len]) {
                 return Ok(map);
             }
         }

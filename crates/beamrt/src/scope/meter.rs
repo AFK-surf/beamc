@@ -263,18 +263,34 @@ pub(crate) fn charge_look(p: &mut crate::process::Process, key: Eterm) {
     }
 }
 
-/// Goes through so many words at most, and takes them off.
-pub(crate) struct Few<'a>(pub &'a mut usize);
+/// Stops once it went through so many words, and says how many it went through: what is done at once can be more.
+pub(crate) struct Few {
+    most: u64,
+    gone: u64,
+}
 
-impl Walk for Few<'_> {
+impl Few {
+    #[inline]
+    pub(crate) fn new(words: usize) -> Self {
+        Self { most: (words as u64).saturating_mul(WORD), gone: 0 }
+    }
+
+    /// All it went through, in words.
+    #[inline]
+    pub(crate) fn gone(&self) -> usize {
+        self.gone.div_ceil(WORD) as usize
+    }
+}
+
+impl Walk for Few {
     #[inline]
     fn more(&self) -> bool {
-        *self.0 != 0
+        self.gone < self.most
     }
 
     #[inline]
     fn took(&mut self, _: u64, time: u64) {
-        *self.0 = self.0.saturating_sub(time.div_ceil(WORD) as usize);
+        self.gone = self.gone.saturating_add(time);
     }
 }
 

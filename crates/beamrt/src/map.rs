@@ -22,6 +22,8 @@ use core::cmp::Ordering;
 
 mod build;
 mod in_turns;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use build::from_colliding;
 pub(crate) use build::MapBuilder;
 pub(crate) use in_turns::{find, get_all, put_all, take, update, Building, MapInput};
 
@@ -287,6 +289,9 @@ pub(crate) trait Knows {
     /// Whether so many words may be gone through besides.
     fn takes(&mut self, words: usize) -> bool;
 
+    /// So many of the words that it was asked for ([`Knows::takes`]) were not gone through.
+    fn spare(&mut self, _words: usize) {}
+
     /// Whether there is always an answer.
     fn knows_all(&self) -> bool {
         false
@@ -304,8 +309,8 @@ pub(crate) trait Knows {
     where
         Self: Sized,
     {
-        if keys.len() > FLAT_MAX && !self.takes(keys.len()) {
-            return None;
+        if keys.len() > FLAT_MAX {
+            return index_in_large(self, keys, k);
         }
         if k.is_word_only_immed() {
             Some(keys.iter().position(|&word| word == k.0))
@@ -412,6 +417,27 @@ impl Knows for Glance {
     fn takes(&mut self, words: usize) -> bool {
         Glance::takes(self, words)
     }
+    #[inline]
+    fn spare(&mut self, words: usize) {
+        Glance::spare(self, words);
+    }
+}
+
+/// [`Knows::index`] of a literal that is large and no tree.
+#[cold]
+#[inline(never)]
+fn index_in_large(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Option<Option<usize>> {
+    if !knows.takes(keys.len()) {
+        return None;
+    }
+    let found = match k.is_word_only_immed() {
+        true => keys.iter().position(|&word| word == k.0),
+        false => flat_key_index_by_value(knows, keys, k)?,
+    };
+    if let Some(at) = found {
+        knows.spare(keys.len() - 1 - at);
+    }
+    Some(found)
 }
 
 #[inline]
@@ -454,6 +480,8 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
     if k.is_bitstring() {
         let is_short = |kb: &&[u8]| kb.len() < WORD as usize || kb.len() <= WIDE_BYTES && knows.takes(keys.len() * (kb.len() / WORD as usize));
         if let Some(kb) = crate::binary::as_bytes(k).filter(is_short) {
+            // (Of most a look at their size and the first bytes is enough.)
+            let (mut unread, mut found) = (keys.len(), None);
             let k_prefix = read_prefix8(kb);
             let bits = 8 * kb.len() as u64;
             for (i, &word) in keys.iter().enumerate() {
@@ -463,27 +491,46 @@ fn flat_key_index_by_value(knows: &mut impl Knows, keys: &[u64], k: Eterm) -> Op
                         && if term.subtag() == abi::HDR_HEAP_BIN {
                             term.word(0) == bits
                                 && read_heap_bin_prefix8(term, kb.len()) == k_prefix
-                                && (kb.len() <= 8 || crate::binary::as_bytes(term) == Some(kb))
+                                && (kb.len() <= 8 || {
+                                    unread -= 1;
+                                    crate::binary::as_bytes(term) == Some(kb)
+                                })
                         } else {
                             term.is_bitstring()
                                 && match crate::binary::as_bytes(term) {
-                                    Some(b) => b == kb,
-                                    None => knows.equal(term, k)?,
+                                    Some(b) => {
+                                        unread -= usize::from(b.len() == kb.len());
+                                        b == kb
+                                    }
+                                    None => match knows.equal(term, k) {
+                                        Some(same) => same,
+                                        None => {
+                                            knows.spare(unread * (kb.len() / WORD as usize));
+                                            return None;
+                                        }
+                                    },
                                 }
                         };
                 if same {
-                    return Some(Some(i));
+                    found = Some(i);
+                    break;
                 }
             }
-            return Some(None);
+            knows.spare(unread * (kb.len() / WORD as usize));
+            return Some(found);
         }
     } else if is_short_tuple(k) && knows.takes(keys.len() * k.arity()) {
+        let (mut unread, mut found) = (keys.len(), None);
         for (i, &word) in keys.iter().enumerate() {
-            if word == k.0 || Eterm(word).is_boxed() && Eterm(word).header() == k.header() && is_tuple_key(knows, Eterm(word), k)? {
-                return Some(Some(i));
+            let is_like = word != k.0 && Eterm(word).is_boxed() && Eterm(word).header() == k.header();
+            unread -= usize::from(is_like);
+            if word == k.0 || is_like && is_tuple_key(knows, Eterm(word), k)? {
+                found = Some(i);
+                break;
             }
         }
-        return Some(None);
+        knows.spare(unread * k.arity());
+        return Some(found);
     }
     for (i, &word) in keys.iter().enumerate() {
         if is_key(knows, Eterm(word), k)? {
@@ -524,8 +571,11 @@ pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
 }
 
 /// The same if a quick look settles it.
-pub(crate) fn get_at_a_look(m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
-    look_up(&mut Glance::new(), m, k)
+pub(crate) fn get_at_a_look(p: &mut crate::process::Process, m: Eterm, k: Eterm) -> Option<Option<Eterm>> {
+    let mut glance = Glance::new();
+    let found = look_up(&mut glance, m, k);
+    glance.settle(p);
+    found
 }
 
 /// The value of `k` in `m`, if it has that.
@@ -934,7 +984,10 @@ pub(crate) fn merge_ordered_flat(
     rv: &[u64],
 ) -> Option<Eterm> {
     let mut out = [core::mem::MaybeUninit::<(Eterm, Eterm)>::uninit(); FLAT_MAX];
-    let n = merge_ordered_flat_pairs(&mut Glance::new(), lk, lv, rk, rv, &mut out)?;
+    let mut glance = Glance::new();
+    let n = merge_ordered_flat_pairs(&mut glance, lk, lv, rk, rv, &mut out);
+    glance.settle(a);
+    let n = n?;
     // SAFETY: `merge_ordered_flat_pairs` initialized `out[..n]`.
     let entries = unsafe { core::slice::from_raw_parts(out.as_ptr().cast(), n) };
     Some(make_flat(a, entries))
@@ -964,6 +1017,15 @@ pub(crate) fn flat_from_pairs<A: TermAlloc + ?Sized>(a: &mut A, knows: &mut impl
             make_flat_from(a, out[..kept].iter().map(|&idx| pairs[idx as usize]))
         }
     })
+}
+
+/// The same if a quick look at the keys settles it, which `p` is charged for.
+#[inline]
+pub(crate) fn flat_at_a_look(p: &mut crate::process::Process, pairs: &[(Eterm, Eterm)]) -> Option<Eterm> {
+    let mut glance = Glance::new();
+    let map = flat_from_pairs(p, &mut glance, pairs);
+    glance.settle(p);
+    map
 }
 
 /// [`from_pairs`] for whoever has the time for all of them.

@@ -1090,6 +1090,8 @@ const LARGE: usize = 1 << 16;
 /// same order.
 fn sized(h: &mut Proc, n: usize) {
     let small = Eterm::small;
+    // (One of the short lists as text: it exists already, whoever comes first.)
+    atom("11111111");
     let options = [
         "global", "trim", "trim_all", "short", "compact", "priority", "flush", "info", "link", "monitor", "public", "set", "safe", "used",
         "unicode", "positive", "write_concurrency", "nosuspend", "noconnect", "explicit_unalias", "reply", "deterministic", "compressed", "registered_name",
@@ -1626,6 +1628,46 @@ fn what_comes_in_one_lane_takes_no_turn_of_the_other() {
             assert!(new.iter().enumerate().all(|(i, m)| m.is_tuple() == (i % 2001 == 0)));
         }
     });
+}
+
+/// However often a key comes, what is made of it is one entry: a scope with a limit ends for too many keys that hash to
+/// the same, not for one that was given many times.
+#[test]
+fn a_key_that_is_given_many_times_is_one_key() {
+    let small = Eterm::small;
+    let outcome = ends(1024 * MB, move |h| {
+        for others in [0, 1, 40] {
+            for n in [1024, 1025, 5000, 2 * LARGE as i64] {
+                for boxed in [false, true] {
+                    let mut pairs: Vec<_> = (0..n).map(|i| (if boxed { h.tuple(&[atom("ok"), small(7)]) } else { atom("ok") }, small(i))).collect();
+                    // (The others come in between.)
+                    (0..others).for_each(|i| pairs.insert((i * 25) as usize, (small(i), small(i))));
+                    let key = pairs[pairs.len() - 1].0;
+                    let keys: Vec<_> = pairs.iter().map(|pair| pair.0).collect();
+                    let list: Vec<_> = pairs.iter().map(|pair| h.tuple(&[pair.0, pair.1])).collect();
+                    let (list, keys) = (h.list(&list), h.list(&keys));
+                    for reds in [50, 4000] {
+                        let map = in_turns(h, "maps:from_list/1", &[list], reds).0.expect("a map");
+                        assert!(crate::map::size(map) as i64 == others + 1 && crate::map::get(map, key) == Some(small(n - 1)), "{n} times, {others} others");
+                        let map = in_turns(h, "maps:from_keys/2", &[keys, small(-1)], reds).0.expect("a map");
+                        assert!(crate::map::size(map) as i64 == others + 1 && crate::map::get(map, key) == Some(small(-1)), "{n} times, {others} others");
+                    }
+                }
+            }
+        }
+        // A few keys that hash to the same, all of them often.
+        let pairs: Vec<_> = (0..20_000).map(|i| (small(i % 1024), small(i))).collect();
+        let map = crate::map::from_colliding(h.process(), &pairs);
+        assert_eq!(crate::map::size(map), 1024);
+    });
+    assert_eq!(outcome, "{returned,normal}");
+    let outcome = ends(1024 * MB, move |h| {
+        let pairs: Vec<_> = (0..1025).map(|i| (small(i), small(i))).collect();
+        crate::map::from_colliding(h.process(), &pairs);
+        h.yield_now();
+        unreachable!("the scope has ended");
+    });
+    assert_eq!(outcome, "memory_exceeded");
 }
 
 /// The iterator of a map that a program has made may have any number of links.
@@ -2743,7 +2785,7 @@ const UNREAD: &[(&str, &[&str])] = &[
     ),
     (
         "there is a limit to its length, and nothing is read beyond",
-        &["erlang:list_to_atom/1 1", "binary:decode_unsigned/1 1", "binary:decode_unsigned/2 1"],
+        &["erlang:list_to_atom/1 1", "erlang:list_to_existing_atom/1 1", "binary:decode_unsigned/1 1", "binary:decode_unsigned/2 1"],
     ),
     (
         "nothing but one or a few small terms is taken, and all others are refused or ignored for what they are",

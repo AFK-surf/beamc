@@ -6,7 +6,7 @@ use crate::bignum::{Int, RadixText};
 use crate::keyed::Sorting;
 use crate::pieces::{Row, Run, Runs};
 use crate::process::Process;
-use crate::scope::Few;
+use crate::scope::{Few, Walk};
 use crate::{binary, bulk, map, record};
 use core::fmt::Write;
 use core::mem::MaybeUninit;
@@ -599,13 +599,13 @@ impl<O: Out> Printer<O> {
         let work = self.until.saturating_sub(self.gone + self.out.len()).max(1);
         let Large { order: ordering, entries: runs, open, .. } = self.tasks.large();
         let Some(order) = ordering else { return true };
-        let mut left = work;
-        while left != 0 {
+        let mut few = Few::new(work);
+        while few.more() {
             let sorting = match order {
                 Order::Map(entries, sorting) => {
                     if let Some((key, value)) = entries.next() {
                         sorting.push(runs, (key, value));
-                        left = left.saturating_sub(4);
+                        few.words(4);
                         continue;
                     }
                     sorting
@@ -615,21 +615,21 @@ impl<O: Out> Printer<O> {
                         let name = Eterm::small(record::field(*of, *at).atom_id().into());
                         sorting.push(runs, (name, Eterm::small(*at as i64)));
                         *at += 1;
-                        left -= 1;
+                        few.words(1);
                         continue;
                     }
                     sorting
                 }
             };
-            if sorting.step(runs, &mut Few(&mut left)) == Some(true) {
+            if sorting.step(runs, &mut few) == Some(true) {
                 if let Some(Order::Map(_, sorting) | Order::Fields(_, _, sorting)) = ordering.take() {
                     open.push(sorting.finish(runs));
                 }
-                self.gone += work - left;
+                self.gone += few.gone();
                 return true;
             }
         }
-        self.gone += work;
+        self.gone += few.gone();
         false
     }
 

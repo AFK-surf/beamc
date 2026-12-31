@@ -308,9 +308,28 @@ impl Glance {
         &mut self.look.room
     }
 
+    /// So many of the words that were to be gone through were not.
+    pub(crate) fn spare(&mut self, words: usize) {
+        self.look.room += words as u64 * scope::WORD;
+    }
+
     /// How much was gone through ([`scope::WORD`]).
     pub(crate) fn gone(&self) -> u64 {
         GLANCE - self.look.room
+    }
+
+    /// Charges `p` for what was gone through, unless that is as little as any call may cost.
+    #[inline(always)]
+    pub(crate) fn settle(&self, p: &mut Process) {
+        if self.look.room <= GLANCE - scope::PER_RED {
+            self.charge(p);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn charge(&self, p: &mut Process) {
+        crate::bif::charge(p, (self.gone() / scope::PER_RED) as i64);
     }
 }
 

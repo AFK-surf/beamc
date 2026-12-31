@@ -1153,7 +1153,7 @@ fn map_get_elements_many(p: &mut Process, m: Eterm, nargs: usize, branch_only: b
         return err(p, Exc::badarg());
     }
     let mut vals = [core::mem::MaybeUninit::<Eterm>::uninit(); abi::CTX_X_REG_COUNT];
-    let missing = map::get_all(p, m, count, |p, i| p.x(i + 1), |i, value| _ = vals[i].write(value));
+    let missing = map::get_all(p, m, count, |p, i| p.x(i + 1), &mut vals[..count]);
     match missing {
         Ok(None) => {}
         Ok(Some(key)) => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
@@ -1225,7 +1225,7 @@ fn has_map_fields(p: &mut Process, nargs: usize) -> u64 {
         return 0;
     }
     let n = nargs.min(abi::CTX_X_MAX_ARGS);
-    let missing = map::get_all(p, m, n.saturating_sub(1), |p, i| p.x(i + 1), |_, _| ());
+    let missing = map::get_all(p, m, n.saturating_sub(1), |p, i| p.x(i + 1), &mut []);
     missing.map_or_else(|_| give_up(p), |missing| b(missing.is_none()))
 }
 

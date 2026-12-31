@@ -117,13 +117,13 @@ pub(crate) fn key_words(t: Eterm, most: usize) -> usize {
     if t.is_tuple() && t.arity() < most && t.payload().iter().all(|&word| Eterm(word).is_immed()) {
         return 1 + t.arity();
     }
-    let mut left = most;
+    let mut few = scope::Few::new(most);
     if t.is_bitstring() {
-        scope::Few(&mut left).object(t);
+        few.object(t);
     } else if !t.is_immed() && most != 0 {
-        Hashing::of(t, 0).go_on(&mut scope::Few(&mut left));
+        Hashing::of(t, 0).go_on(&mut few);
     }
-    most - left
+    few.gone().min(most)
 }
 
 /// [`Hashing::go_on`] in a scope with a limit, by whoever cannot stop and come back.

@@ -19,7 +19,7 @@ use crate::process::Proc;
 use crate::process::{Process, Trap};
 use crate::record;
 use crate::scheduler;
-use crate::term::{self, Eterm, Glance, Printer, Style};
+use crate::term::{self, Eterm, Printer, Style};
 use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, net, process_request};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -2962,7 +2962,7 @@ pub(crate) fn map_of_keys(p: &mut Process, keys: Eterm, value: Eterm) -> BifResu
 }
 
 fn build_map(p: &mut Process, source: MapInput) -> BifResult {
-    let mut building = take_trap::<map::Building>(p, BIF_MAP_BUILD).map_or_else(|| map::Building::new(source), |building| *building);
+    let mut building = take_trap::<map::Building>(p, BIF_MAP_BUILD).map_or_else(|| map::Building::new(source, true), |building| *building);
     match building.go_on(p)? {
         Some(map) => Ok(map),
         None => Err(set_trap(p, BIF_MAP_BUILD, building)),
@@ -2984,7 +2984,7 @@ fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
             cur = cur.tail();
         }
         if cur.is_nil() {
-            if let Some(map) = map::flat_from_pairs(p, &mut Glance::new(), &data[..len]) {
+            if let Some(map) = map::flat_at_a_look(p, &data[..len]) {
                 return Ok(map);
             }
         }
@@ -3027,7 +3027,7 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
                 }
                 // SAFETY: `entries` has length `len` and initialized `pairs[..len]`.
                 let slice = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), len) };
-                if let Some(merged) = map::flat_from_pairs(p, &mut Glance::new(), slice) {
+                if let Some(merged) = map::flat_at_a_look(p, slice) {
                     return Ok(merged);
                 }
             }

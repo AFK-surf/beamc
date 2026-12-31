@@ -15,7 +15,7 @@ use crate::heap::TermAlloc;
 use crate::nif::heap::{self, Heap, Term, TermHeap, NIL};
 use crate::program;
 use crate::record;
-use crate::scope;
+use crate::scope::{self, Walk};
 use crate::term::{self, BoxedView, Eterm};
 
 pub const VERSION: u8 = 131;
@@ -213,8 +213,14 @@ impl EncodeJob {
         }
     }
 
+    /// What was done, which can be more than `budget`: a unit is finished once it is begun.
     pub(crate) fn step(&mut self, mut budget: usize) -> Result<(usize, bool), EtfError> {
         let initial = budget;
+        let mut over = 0;
+        let mut spend = |budget: &mut usize, used: usize| {
+            over += used.saturating_sub(*budget);
+            *budget = budget.saturating_sub(used);
+        };
         while budget != 0 {
             match &mut self.stage {
                 EncodeStage::Terms => {
@@ -230,7 +236,7 @@ impl EncodeJob {
                         budget
                     };
                     let (used, done) = self.cursor.step(units, self.out.head())?;
-                    budget -= used;
+                    spend(&mut budget, used);
                     if done {
                         self.stage = EncodeStage::Join;
                     }
@@ -260,7 +266,7 @@ impl EncodeJob {
                     }
                 }
                 EncodeStage::Compress(stream) => {
-                    budget = budget.saturating_sub(32);
+                    spend(&mut budget, 32);
                     if stream
                         .step(&self.body[1..])
                         .map_err(|_| EtfError::BadCompressed)?
@@ -276,10 +282,10 @@ impl EncodeJob {
                         }
                     }
                 }
-                EncodeStage::Done => return Ok((initial - budget, true)),
+                EncodeStage::Done => return Ok((initial - budget + over, true)),
             }
         }
-        Ok((initial, false))
+        Ok((initial + over, false))
     }
 
     fn after_hash(&self) -> EncodeStage {
@@ -416,11 +422,13 @@ impl EncodeState {
     ) -> Result<(usize, bool), EtfError> {
         let latin1 = self.legacy_minor.is_some();
         let float_text = self.legacy_minor == Some(0);
-        for work in 0..budget {
+        let mut work = 0;
+        while work < budget {
             let stack = &mut self.stack;
             let Some(op) = stack.pop() else {
                 return Ok((work, true));
             };
+            work += 1;
             let cur = match op {
                 EncodeOp::Term(e) => e,
                 EncodeOp::Terms(terms) => {
@@ -550,15 +558,15 @@ impl EncodeState {
                     if let Some(ordering) = &mut self.ordering {
                         stack.push(EncodeOp::Map);
                         let Ordering { entries, sorting } = &mut **ordering;
-                        // As much as another unit is worth.
-                        let mut words = scope::WORDS_PER_RED;
-                        while words != 0 {
+                        // As much as another unit is worth, or what it takes at least.
+                        let mut few = scope::Few::new(scope::WORDS_PER_RED);
+                        while few.more() {
                             if let Some((key, value)) = entries.next() {
                                 sorting.push(&mut self.sorted, (key, value));
-                                words = words.saturating_sub(4);
+                                few.words(4);
                                 continue;
                             }
-                            match sorting.step(&mut self.sorted, &mut scope::Few(&mut words)) {
+                            match sorting.step(&mut self.sorted, &mut few) {
                                 Some(false) => {}
                                 Some(true) => {
                                     if let Some(ordering) = self.ordering.take() {
@@ -569,6 +577,7 @@ impl EncodeState {
                                 None => went_on()?,
                             }
                         }
+                        work += few.gone().div_ceil(scope::WORDS_PER_RED).saturating_sub(1);
                         continue;
                     }
                     let last = self.maps.len() - 1;
@@ -823,7 +832,7 @@ impl EncodeState {
                 }
             }
         }
-        Ok((budget, false))
+        Ok((work, false))
     }
 }
 
