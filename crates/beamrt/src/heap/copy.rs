@@ -233,20 +233,12 @@ impl WriteCursor {
                 if next > stop {
                     break;
                 }
-                let children = core::slice::from_raw_parts_mut(fields, count);
-                for slot in children {
-                    let child = Eterm(*slot);
-                    if !child.is_immed() && literals.needs_copy(child)
-                        && !Self::shallow::<MSO>(child, slot, &mut cur, &mut extra, frag)
-                    {
-                        scan = core::ptr::from_mut(slot);
-                        self.children = Some(ScanChildren {
-                            next: scan,
-                            end: fields.add(count),
-                            object_end: next,
-                        });
-                        break 'objects;
-                    }
+                let end = fields.add(count);
+                let at = Self::relocate::<MSO>(fields, end, &mut cur, &mut extra, literals, frag);
+                if at != end {
+                    scan = at;
+                    self.children = Some(ScanChildren { next: at, end, object_end: next });
+                    break 'objects;
                 }
                 scan = next;
             }
@@ -258,6 +250,56 @@ impl WriteCursor {
         }
         self.scan = scan;
         self.cur = cur;
+    }
+
+    /// [`Self::segment`] for the next fields of one wide object; whether it got on.
+    fn fields<const MSO: bool>(&mut self, budget: &mut usize, literals: &LiteralSnapshot, frag: &mut HeapFrag) -> bool {
+        let Some(children) = &mut self.children else { return false };
+        let start = children.next;
+        if self.scan != start {
+            return false;
+        }
+        let first = self.cur;
+        let mut cur = first;
+        // SAFETY: as in `segment`.
+        unsafe {
+            let available = self.end.offset_from(cur) as usize;
+            let range = WRITE_SEGMENT
+                .min(children.end.offset_from(start) as usize)
+                .min(available / INLINE_BOXED_WORDS)
+                .min(*budget / (INLINE_BOXED_WORDS + 1));
+            let mut extra = available.min(*budget - range) - range * INLINE_BOXED_WORDS;
+            children.next = Self::relocate::<MSO>(start, start.add(range), &mut cur, &mut extra, literals, frag);
+            *budget -= children.next.offset_from(start) as usize + cur.offset_from(first) as usize;
+        }
+        self.scan = children.next;
+        self.cur = cur;
+        self.scan != start
+    }
+
+    /// Copies what the fields from `at` to `end` refer to; where it had to stop.
+    #[inline(always)]
+    unsafe fn relocate<const MSO: bool>(
+        mut at: *mut u64,
+        end: *mut u64,
+        cur: &mut *mut u64,
+        extra: &mut usize,
+        literals: &LiteralSnapshot,
+        frag: &mut HeapFrag,
+    ) -> *mut u64 {
+        // SAFETY: the caller has the fields, and room for a small object for each.
+        unsafe {
+            while at != end {
+                let child = Eterm(*at);
+                if !child.is_immed() && literals.needs_copy(child)
+                    && !Self::shallow::<MSO>(child, &mut *at, cur, extra, frag)
+                {
+                    break;
+                }
+                at = at.add(1);
+            }
+        }
+        at
     }
 
     /// A single cons at the frontier can carry a run of shareable heads.
@@ -743,6 +785,16 @@ impl TermCopy {
                     self.write.segment::<true>(budget, &self.literals, frag);
                 }
                 if self.write.scan != before {
+                    continue;
+                }
+            }
+            if *budget > WRITE_SEGMENT && self.write.children.is_some() {
+                let further = if self.references == 0 {
+                    self.write.fields::<false>(budget, &self.literals, frag)
+                } else {
+                    self.write.fields::<true>(budget, &self.literals, frag)
+                };
+                if further {
                     continue;
                 }
             }
