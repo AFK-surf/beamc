@@ -43,7 +43,7 @@ private theorem createBinWithUtf_of_row_ok {α : Type} :
     ∀ (segs : List ssa.BsSegment) (ops : List α),
       (∀ s ∈ segs, s.kind = .String →
         s.bytes.val.length < 2 ^ 32 ∧ (s.bytes.val.length * 8) % max 1 s.unit.val = 0) →
-      ops.length = (segs.filter (fun s => decide (s.kind ≠ .String))).length * 2 →
+      ops.length = (segs.filter (fun s => match s.kind with | .String => false | _ => true)).length * 2 →
       ∃ tsegs tops, CoreToFullSsa.createBinWithUtf segs ops = some (tsegs, tops)
   | [], [], _, _ => ⟨[], [], rfl⟩
   | [], _ :: _, _, hlen => by simp at hlen
@@ -51,7 +51,8 @@ private theorem createBinWithUtf_of_row_ok {α : Type} :
     have hstrRest := fun x hx => hstr x (List.mem_cons_of_mem _ hx)
     by_cases hk : s.kind = .String
     · have ⟨h1, h2⟩ := hstr s List.mem_cons_self hk
-      have hlen' : ops.length = (rest.filter (fun x => decide (x.kind ≠ .String))).length * 2 := by
+      have hlen' : ops.length =
+          (rest.filter (fun x => match x.kind with | .String => false | _ => true)).length * 2 := by
         simpa [hk] using hlen
       obtain ⟨tsegs, tops, htail⟩ := createBinWithUtf_of_row_ok rest ops hstrRest hlen'
       have hseg : ∃ op, CoreToFullSsa.createBinSegment s = some op := by
@@ -61,13 +62,18 @@ private theorem createBinWithUtf_of_row_ok {α : Type} :
         exact ⟨_, by simp [CoreToFullSsa.createBinSegment, h1, h2]⟩
       obtain ⟨op, hop⟩ := hseg
       exact ⟨op :: tsegs, tops, by simp [LiftBitCreateRows.with_utf_string hk, hop, htail]⟩
-    · have hlen' : ops.length = ((rest.filter (fun x => decide (x.kind ≠ .String))).length + 1) * 2 := by
-        simpa [hk] using hlen
+    · have hnon : (match s.kind with | .String => false | _ => true) = true := by
+        cases hsk : s.kind <;> simp_all
+      have hlen' : ops.length =
+          ((rest.filter (fun x => match x.kind with | .String => false | _ => true)).length + 1) * 2 := by
+        rw [List.filter_cons, if_pos hnon, List.length_cons] at hlen
+        exact hlen
       match ops with
       | [] => simp at hlen'
       | [_] => simp at hlen'
       | x :: y :: more =>
-        have hmore : more.length = (rest.filter (fun s => decide (s.kind ≠ .String))).length * 2 := by
+        have hmore : more.length =
+            (rest.filter (fun s => match s.kind with | .String => false | _ => true)).length * 2 := by
           simp at hlen'; omega
         obtain ⟨tsegs, tops, htail⟩ := createBinWithUtf_of_row_ok rest more hstrRest hmore
         cases hutf : CoreToFullSsa.utfBinSegment s with
