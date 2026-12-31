@@ -482,11 +482,7 @@ fn decode_section(enc: &[u8]) -> Option<&[u8]> {
 pub fn error_cause(name: &str, argv: &[Eterm]) -> Option<&'static str> {
     let bad = match (name, argv) {
         ("compile", [_, opts]) => compile_flags(*opts).is_err(),
-        ("run", [_, _, opts]) => {
-            let bad = parse_run_opts(*opts, false).is_err();
-            NAMED.with(|c| c.borrow_mut().clear());
-            bad
-        }
+        ("run", [_, _, opts]) => parse_run_opts(*opts, false).is_err(),
         _ => false,
     };
     bad.then_some("badopt")
@@ -713,15 +709,20 @@ enum CapType {
     Binary,
 }
 
-#[derive(Clone, PartialEq)]
 enum CapSpec {
     All,
     AllButFirst,
     First,
     None,
     AllNames,
-    /// Group numbers (`None` = a name that does not exist: always unset).
-    List(Vec<Option<usize>>),
+    List(Vec<Asks>),
+}
+
+/// What an item of a `{capture, [...]}` names a group by.
+enum Asks {
+    Number(usize),
+    /// Text, which [`groups_of`] looks up in the pattern.
+    Name(Eterm),
 }
 
 struct RunOpts {
@@ -824,22 +825,11 @@ fn cap_spec(t: Eterm) -> Result<CapSpec, Exc> {
     if t.proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
-    // Names are resolved against the pattern later; keep them as text for now.
-    let mut v = Vec::new();
-    for x in t.list_iter() {
-        if let Some(n) = x.as_small() {
-            v.push(Some(usize::try_from(n).map_err(|_| Exc::badarg())?));
-        } else {
-            v.push(None);
-            NAMED.with(|c| crate::account::allocations::cache_push(&mut c.borrow_mut(), x));
-        }
-    }
-    Ok(CapSpec::List(v))
-}
-
-thread_local! {
-    /// Names of a `{capture, [Name...]}` spec in order (resolved by [`groups_of`]).
-    static NAMED: std::cell::RefCell<Vec<Eterm>> = const { std::cell::RefCell::new(Vec::new()) };
+    let item = |x: Eterm| match x.as_small() {
+        Some(n) => usize::try_from(n).map(Asks::Number).map_err(|_| Exc::badarg()),
+        None => Ok(Asks::Name(x)),
+    };
+    Ok(CapSpec::List(t.list_iter().map(item).collect::<Result<_, _>>()?))
 }
 
 /// The groups that are told.
@@ -864,7 +854,7 @@ impl Chosen {
     }
 }
 
-fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Result<Chosen, Exc> {
+fn groups_of(spec: &CapSpec, c: &Compiled) -> Result<Chosen, Exc> {
     let v = match spec {
         CapSpec::All => return Ok(Chosen::From(0)),
         CapSpec::AllButFirst => return Ok(Chosen::From(1)),
@@ -878,15 +868,13 @@ fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Result<Chosen, Ex
         }
         CapSpec::List(v) => v,
     };
-    let mut names = named.iter();
     let mut groups = Vec::with_capacity(v.len());
     let mut total = 0;
     for item in v {
         let candidates = match item {
-            Some(i) if *i <= c.groups => vec![*i],
-            Some(_) => Vec::new(),
-            None => {
-                let name = names.next().expect("one for each that is no number");
+            Asks::Number(i) if *i <= c.groups => vec![*i],
+            Asks::Number(_) => Vec::new(),
+            Asks::Name(name) => {
                 let same = if name.is_atom() {
                     c.groups_named(atom_name(*name).as_bytes())
                 } else {
@@ -1237,9 +1225,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
         return state.resume(p, x[0]);
     }
     let opts = x.get(2).copied().unwrap_or(Eterm::NIL);
-    NAMED.with(|c| c.borrow_mut().clear());
     let (ro, _) = parse_run_opts(opts, false)?;
-    let named: Vec<Eterm> = NAMED.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let c = match pattern(p, x[1], &ro)? {
         Ok(c) => c,
         Err(_) if !ro.report_errors => return Err(Exc::badarg()),
@@ -1250,7 +1236,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
             return Ok(heap::make_tuple(p, &[a("error"), e]));
         }
     };
-    let groups = groups_of(&ro.spec, &c, &named)?;
+    let groups = groups_of(&ro.spec, &c)?;
     crate::bif::charge(p, 10);
     let asked = Asked::new(&ro, groups.want(&c));
     RunState {

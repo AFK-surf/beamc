@@ -536,3 +536,40 @@ fn compiling_and_searching_take_turns() {
         assert!(took >= turns, "{took} turns for {src:.10}");
     }
 }
+
+/// What `run` answers, of a pattern, options and a subject that are binaries or lists of terms.
+#[cfg(not(target_arch = "wasm32"))]
+fn told(h: &mut crate::process::Proc, subject: &str, pattern: &str, options: &[Eterm]) -> String {
+    let args = [h.binary(subject.as_bytes()), h.binary(pattern.as_bytes()), h.list(options)];
+    loop {
+        match run(h.process(), &args) {
+            Err(e) if e.is_trap() => h.yield_now(),
+            answer => return answer.expect("an answer").to_string(),
+        }
+    }
+}
+
+/// Of `capture` options the last counts, with names of its own.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn the_names_of_one_capture_are_not_those_of_another() {
+    crate::scope::testing::owner(|h| {
+        let mut named = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|name| a(name)).collect();
+            let names = h.list(&names);
+            h.tuple(&[a("capture"), names])
+        };
+        let (x, y, both) = (named(&["x"]), named(&["y"]), named(&["y", "x"]));
+        let pattern = "(?<x>a)(?<y>b)";
+        assert_eq!(told(h, "ab", pattern, &[x, y]), "{match,[{1,1}]}");
+        assert_eq!(told(h, "ab", pattern, &[both, x]), "{match,[{0,1}]}");
+        assert_eq!(told(h, "ab", pattern, &[x, both]), "{match,[{1,1},{0,1}]}");
+        // Nor those of a call before, which failed.
+        let bad = h.list(&[y, a("no_such_option")]);
+        let args = [h.binary(b"ab"), h.binary(pattern.as_bytes()), bad];
+        assert_eq!(run(h.process(), &args), Err(Exc::badarg()));
+        let (split_by, options) = (h.binary(b"b"), h.list(&[y]));
+        assert!(split(h.process(), &[args[0], split_by, options]).is_ok());
+        assert_eq!(told(h, "ab", pattern, &[x]), "{match,[{0,1}]}");
+    });
+}

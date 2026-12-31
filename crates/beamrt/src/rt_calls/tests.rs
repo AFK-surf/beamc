@@ -1192,7 +1192,6 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("prim.rs", "PRIM_DESC_CACHE", CACHE),
     ("program.rs", "FUN_REGISTRY ISLANDS PROGRAM", FIXED),
     ("program/literals.rs", "MATERIALIZED", CACHE),
-    ("re/mod.rs", "NAMED", CACHE),
     ("re/mod.rs", "TYPE", FIXED),
     ("record.rs", "DECLS", InWorld("record_declarations")),
     ("scheduler.rs", "NEXT_REF", WORD),
