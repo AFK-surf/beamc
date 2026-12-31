@@ -550,14 +550,16 @@ theorem lift_bs_segment_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput
     | (obtain ⟨⟨r, s1⟩, readRun, run⟩ := step_ok run
        have hcur := hcur.trans (read_steps _ _ _ _ hcur.1 _ readRun)
        clear readRun)
-    | (obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    | (obtain ⟨_, hEq⟩ := Prod.mk.inj (Result.ok_injective run)
+       obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
        exact hcur)
     | (obtain ⟨_, _, run⟩ := step_ok run)
     | (split at run)
   all_goals first
-    | exact hcur
-    | (try simp only [core.result.Result.Insts.CoreOpsTry.branch] at run
-       try obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    | (dsimp only; exact hcur)
+    | (have _ := run; simp only [core.result.Result.Insts.CoreOpsTry.branch] at run
+       obtain ⟨_, hEq⟩ := Prod.mk.inj (Result.ok_injective run)
+       obtain ⟨rfl, _⟩ := Prod.mk.inj hEq
        exact hcur)
 
 /-- Walking the segment list of `bs_create_bin` only appends reads and leaves the handler stack alone. -/
@@ -652,38 +654,76 @@ theorem emit_bsCreateBin : EmitOk ⟨177, bsCreateBinShape⟩ := by
         exact Steps.refl good
       · obtain ⟨⟨r0, s2⟩, segsRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
         obtain ⟨first, stack2⟩ := lift_bs_segments_steps s input _ idx good _ segsRun
-        try_ok r0 val0 else first
-        obtain ⟨segments, argsVec⟩ := val0
-        obtain ⟨ba1, hba1, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        have ba1Eq : ba1 = .Label 0#u32 := by
-          obtain ⟨hi0, hba1'⟩ := vidx_ok ins.args 0#usize ba1 hba1
-          have := congrArg (fun xs => xs[0]?) args.1
-          rw [List.getElem?_eq_getElem (by simpa using hi0)] at this
-          simpa [hba1'] using this
-        subst ba1Eq
-        obtain ⟨⟨r1, s3⟩, failRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        have noFail : FnLift.fail_edge s2 input (.Label 0#u32) idx = ok (.Ok none, s2) := by
-          unfold FnLift.fail_edge; simp
-        rw [noFail] at failRun
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective failRun)
-        obtain ⟨cf1, cf1Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
-        obtain rfl := Result.ok_injective cf1Run
-        reduce_at createRun
-        obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        obtain ⟨r2, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        try_ok r2 uval else first
-        obtain ⟨⟨d, s4⟩, newRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        have second := first.trans (new_val_steps s2 _ first.1 _ newRun)
-        obtain ⟨si, siRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        obtain ⟨s5, emitRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        have third := second.trans (emit_f0 s4 _ (bitstring_create_instr_f0 siRun) second.1 s5 emitRun)
-        obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        obtain ⟨⟨r3, s6⟩, writeRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
-        have fourth := third.trans (write_steps s5 input _ d idx third.1 _ writeRun)
-        try_ok r3 _u else fourth
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
-        exact fourth
+        obtain ⟨cf0, cf0Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+        cases r0 with
+        | Err e =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf0Run
+          obtain rfl := Result.ok_injective cf0Run
+          reduce_at createRun
+          obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+          exact first
+        | Ok val0 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf0Run
+          obtain rfl := Result.ok_injective cf0Run
+          reduce_at createRun
+          obtain ⟨segments, argsVec⟩ := val0
+          obtain ⟨ba1, hba1, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          have ba1Eq : ba1 = .Label 0#u32 := by
+            obtain ⟨hi0, hba1'⟩ := vidx_ok ins.args 0#usize ba1 hba1
+            have := congrArg (fun xs => xs[0]?) args.1
+            rw [List.getElem?_eq_getElem (by simpa using hi0)] at this
+            simpa [hba1'] using this
+          subst ba1Eq
+          obtain ⟨⟨r1, s3⟩, failRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          have noFail : FnLift.fail_edge s2 input (.Label 0#u32) idx = ok (.Ok none, s2) := by
+            unfold FnLift.fail_edge
+            simp only [↓reduceIte]
+            exact exc_edge_empty s2 input idx (by rw [stack2]; exact noHandler)
+          rw [noFail] at failRun
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective failRun)
+          obtain ⟨cf1, cf1Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          reduce_at createRun
+          obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          obtain ⟨r2, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          obtain ⟨cf2, cf2Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+          cases r2 with
+          | Err e =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+            obtain rfl := Result.ok_injective cf2Run
+            reduce_at createRun
+            obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+            exact first
+          | Ok uval =>
+            simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+            obtain rfl := Result.ok_injective cf2Run
+            reduce_at createRun
+            obtain ⟨⟨d, s4⟩, newRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            have second := first.trans (new_val_steps s2 _ first.1 _ newRun)
+            obtain ⟨si, siRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            obtain ⟨s5, emitRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            have third := second.trans (emit_f0 s4 _ (bitstring_create_instr_f0 siRun) second.1 s5 emitRun)
+            obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            obtain ⟨⟨r3, s6⟩, writeRun, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            have fourth := third.trans (write_steps s5 input _ d idx third.1 _ writeRun)
+            obtain ⟨cf3, cf3Run, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+            cases r3 with
+            | Err e =>
+              simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+              obtain rfl := Result.ok_injective cf3Run
+              reduce_at createRun
+              obtain ⟨_, _, createRun⟩ := (bind_eq_ok _ _ _).mp createRun
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+              exact fourth
+            | Ok _u =>
+              simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+              obtain rfl := Result.ok_injective cf3Run
+              reduce_at createRun
+              obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective createRun)
+              exact fourth
     obtain ⟨cf, cfRun, bitRun⟩ := (bind_eq_ok _ _ _).mp bitRun
     cases r0c <;> simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun <;>
       obtain rfl := Result.ok_injective cfRun <;> reduce_at bitRun
