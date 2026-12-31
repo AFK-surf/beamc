@@ -586,7 +586,7 @@ private theorem collect_tuple_words_loop_sound {p : ssa.SsaProgram}
         omega
       exact ⟨hlj.trans heq, fun k hk hkw => hk0 k (by omega) (by omega)⟩
 
-private theorem collect_lit_tuples_sound {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+theorem collect_lit_tuples_sound {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     {lts : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
     (h : certcheck_mach.path_check.collect_lit_tuples (alloc.vec.Vec.deref p.literals) = ok lts) :
     ∀ (litId : Std.U32) (elems : alloc.vec.Vec Std.U64),
