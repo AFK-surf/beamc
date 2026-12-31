@@ -222,9 +222,11 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
   obtain ⟨ht_s, hz_s⟩ := src_must_facts_at_in_sound ps hat0 hs
   refine ⟨ev, ht_s, hz_s, fun vn npin hsp w ov v hw hnode hne_ov hnr hvn => ?_⟩
   have hlt_ar2 := (List.getElem?_eq_some_iff.mp hnode).1
-  have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hpre.length_le) hvn
+  have hlen_le : ar2.nodes.val.length ≤ arS.nodes.val.length := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using hpre.length_le
+  have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hlen_le) hvn
   have hnodeS : arS.nodes.val[w.val]? = some (.Val ov) :=
-    BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
+    absPrefix_getElem?_val hpre hnode
   have hes : Es.val ov.val = some v := by
     rcases hden with hd | hdead
     · rw [BeamcProofs.SsaSym.denote] at hd
@@ -526,9 +528,11 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
         subst ov'
         exact .inr ⟨hm, ov, hn, hne', hnr', fun v hv => hf v (by rw [hev_eq ov (by simpa [BeamcProofs.Ssa.deref_val] using ha') e.1 hm hn hne' hnr']; exact hv)⟩
   · have hlt_ar2 := (List.getElem?_eq_some_iff.mp hnode).1
-    have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hpre.length_le) hvn
+    have hlen_le : ar2.nodes.val.length ≤ arS.nodes.val.length := by
+      simpa [BeamcProofs.SsaSym.Ext.absArena] using hpre.length_le
+    have hden := hlink vn npin hsp w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hlen_le) hvn
     have hnodeS : arS.nodes.val[w.val]? = some (.Val ov) :=
-      BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
+      absPrefix_getElem?_val hpre hnode
     have hes : Es.val ov.val = some v := by
       rcases hden with hd | hdead
       · rw [BeamcProofs.SsaSym.denote] at hd
