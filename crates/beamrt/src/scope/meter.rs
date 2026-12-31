@@ -293,8 +293,11 @@ mod tests {
             drop(super::admit_sort([a].into_iter()));
             assert!(term::cmp_exact(a, b).is_lt() && term::cmp_exact(b, a).is_gt());
             assert!(term::cmp_exact(nested[0], nested[1]).is_lt() && term::cmp_exact(nested[1], nested[0]).is_gt());
+            let raw = |keys: &[Eterm]| keys.iter().map(|key| key.raw()).collect::<Vec<_>>();
+            assert_eq!(crate::ets::in_order(raw(&[nested[1], nested[0], nested[1]])), raw(&nested));
             drop(sort);
             assert!(!super::is_admitted());
+            assert!(crate::ets::in_order(raw(&nested)).is_empty(), "a key would be lost as equal to the other");
             assert!(term::cmp_exact(nested[0], nested[1]).is_eq(), "outside of one they give up");
         });
         assert!(ended.starts_with("{stopped,"), "{ended}");

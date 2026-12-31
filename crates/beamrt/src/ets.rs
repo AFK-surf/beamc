@@ -768,6 +768,17 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
     notes
 }
 
+/// The keys a match specification names, as an ordered table has them: sorted, and of equal ones the first. None if
+/// the scope they are in is to end because of them.
+pub(crate) fn in_order(mut keys: Vec<Term>) -> Vec<Term> {
+    let Some(_within) = crate::scope::admit_sort(keys.iter().map(|&key| Eterm(key))) else {
+        return Vec::new();
+    };
+    keys.sort_by(|a, b| heap::compare(*a, *b));
+    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+    keys
+}
+
 /// The hash of a `set`/`bag` key: picks its shard (low bits) and its bucket in the shard.
 #[inline]
 pub(crate) fn key_hash(key: Term) -> u64 {
@@ -1872,11 +1883,8 @@ impl Table {
                     }
                 }
                 Store::Ordered(m) => {
-                    let mut keys = keys;
-                    keys.sort_by(|a, b| heap::compare(*a, *b));
-                    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
                     let m = m.read().unwrap_or_else(|e| e.into_inner());
-                    for k in keys {
+                    for k in in_order(keys) {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
                             f(e.obj());
                         }
@@ -1917,10 +1925,8 @@ impl Table {
         match &self.store {
             Store::Ordered(m) => {
                 let m = m.read().unwrap_or_else(|e| e.into_inner());
-                if let Some(mut keys) = spec.bound_keys(self.opts.keypos) {
-                    keys.sort_by(|a, b| heap::compare(*b, *a));
-                    keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
-                    for k in keys {
+                if let Some(keys) = spec.bound_keys(self.opts.keypos) {
+                    for k in in_order(keys).into_iter().rev() {
                         if let Some(e) = m.get(KeyRef::<Equal>::new(&k)) {
                             if let Some(r) = spec.run_with_pid(e.obj().term(), out, caller) {
                                 res.push(heap::copy_term(r, out));
@@ -1986,8 +1992,7 @@ impl Table {
     pub(crate) fn scan_cursor(&self, spec: Option<&MatchSpec>, reverse: bool) -> ScanCursor {
         if let Some(mut keys) = spec.and_then(|spec| spec.bound_keys(self.opts.keypos)) {
             if matches!(self.store, Store::Ordered(_)) {
-                keys.sort_by(|a, b| heap::compare(*a, *b));
-                keys.dedup_by(|a, b| heap::compare(*a, *b) == Ordering::Equal);
+                keys = in_order(keys);
                 if reverse {
                     keys.reverse();
                 }

@@ -1206,6 +1206,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("scope.rs", "CURRENT", CACHE),
     ("scope/border.rs", "LOANS", FIXED),
     ("scope/confined.rs", "CONFINED", FIXED),
+    ("scope/meter.rs", "ADMITTED", Inside("whether a sort runs on this thread: unset again when that sort returns")),
     ("stdio.rs", "CURRENT_USER", WORD),
     ("stdio.rs", "STANDARD_ERROR USER", FIXED),
     ("sys/unix/fd.rs", "ONCE", FIXED),
