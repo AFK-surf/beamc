@@ -94,9 +94,9 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     have h3e : st3.epoch = st2.epoch := by rw [hof]
     have h3m : st3.moved = st2.moved := by rw [hof]
     have h3p : st3.past = st2.past := by rw [hof]
-    obtain ⟨l1, ⟨nm, hm1, hm2⟩, ⟨np, hp1, hp2⟩, l4⟩ := lat
+    obtain ⟨l1, ⟨nm, hm1, hm2⟩, np, hp1, hp2⟩ := lat
     refine ⟨by rwa [h3e] at l1, ⟨nm, by rwa [h3m] at hm1, fun x hx => by have := hm2 x hx; rwa [h3e] at this⟩,
-      ⟨np, by rwa [h3p] at hp1, fun x hx => by have := hp2 x hx; rwa [h3e] at this⟩, l4⟩
+      np, by rwa [h3p] at hp1, fun x hx => by have := hp2 x hx; rwa [h3e] at this⟩
   simp only at lat ovf
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
   have hqm : q.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hq
