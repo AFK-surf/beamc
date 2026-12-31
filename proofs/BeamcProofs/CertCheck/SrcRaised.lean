@@ -631,7 +631,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         obtain ⟨j', p', ⟨bu', kk', lf'⟩, hp', hep', hx', hnil'⟩ := paired_results_from_left hpr e hbr'
         -- `bars` along the full target walk are strictly increasing in `.step`
         have hs_copy := hs
-        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, hsrS, halS, hprS, htrS, hsmS, hbcS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, psET, _, _, _, _, _, _, _, _, _, _, _, _, bar_contS, smf_allowS, hsrS, halS, hprS, htrS, hsmS, hbcS, hsmfS, hbfS, hloopS, -, -, -, -, -, -, hpsS0_eq⟩ := hs_copy
         obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsrS hsr'
         obtain rfl := AliveRun.det hal' halS
         rw [hpr] at hprS
