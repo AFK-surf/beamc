@@ -2386,13 +2386,12 @@ theorem src_block_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · obtain ⟨tblk, htblk, hbp_keep⟩ := bind_params_keeps_outside hbp
       have htblk' : f.blocks.val[pc.f_blocks.val[bi.val + 1].val]? = some tblk := by
         rwa [hnext]
-      obtain ⟨he3, hr3⟩ := hbp_keep (UScalar.ofNat v) (by
+      let vw : Std.U32 := ⟨BitVec.ofNat 32 v⟩
+      have hvw : vw.val = v := Nat.mod_eq_of_lt hv32
+      obtain ⟨he3, hr3⟩ := hbp_keep vw (by
         intro hmem
-        exact hv_par h1 tblk hm htblk' (UScalar.ofNat v) hmem
-          (Nat.mod_eq_of_lt (by scalar_tac)))
-      have hv_eq : (UScalar.ofNat v : Std.U32).val = v := Nat.mod_eq_of_lt (by scalar_tac)
-      exact ⟨by simpa [hv_eq] using he3.trans he_ps2,
-             by simpa [hv_eq] using hr3.trans hr_ps2⟩
+        exact hv_par h1 tblk hm htblk' vw hmem hvw)
+      exact ⟨by simpa [hvw] using he3.trans he_ps2, by simpa [hvw] using hr3.trans hr_ps2⟩
     · subst hps'; exact ⟨he_ps2, hr_ps2⟩
   · rcases hend with ⟨_, hx⟩ | ⟨_, _, hx⟩ <;> cases hx
 
@@ -2427,13 +2426,14 @@ private theorem instr_defs_total (si : BeamcCore.Opt.ssa.SsaInstr) :
     | cons a t ih =>
       obtain ⟨t', ht', hv⟩ := ih
       refine ⟨⟨a :: t', by simp [hv]⟩, ?_, by simp [hv]⟩
-      simp [List.mapM_with_length, ht', BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone]
+      simp [List.mapM_with_length, ht', BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone,
+        Functor.map, Result.map]
   have hext : ∀ (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
       ∃ defs, alloc.vec.Vec.extend_from_slice BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone
         (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) (alloc.vec.Vec.deref ds) = ok defs ∧
         defs.val = ds.val := fun ds => by
     obtain ⟨r, hr, hrv⟩ := hclone ds.val
-    refine ⟨alloc.vec.Vec.from ds.val ds.property, ?_, rfl⟩
+    refine ⟨alloc.vec.Vec.from ds.val ds.property, ?_, by simp [alloc.vec.Vec.from]⟩
     simp only [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref, List.clone]
     have hle : (alloc.vec.Vec.from ([] : List BeamcCore.Opt.ssa.ValId) (by simp)).length +
         (Slice.from ds.val ds.property).length ≤ Usize.max := by simpa using ds.property
@@ -2460,8 +2460,7 @@ private theorem src_block_more_true_ne_bad {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
   unfold certcheck_mach.path_check.src_block at h
   peel_bind h as i
   peel_bind h as b
-  rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
-  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  split at h
   · have e := Result.ok_injective h; simp at e
   peel_bind h as arm
   peel_bind h as sb
@@ -2474,19 +2473,15 @@ private theorem src_block_more_true_ne_bad {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
   cases res <;> dsimp only at h
   · have e := Result.ok_injective h; simp at e
   · change (Std.bind _ _) = _ at h; peel_bind h as i2
-    rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
-      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    split at h
+    · split at h
       · have e := Result.ok_injective h; simp at e
       peel_bind h as i4
-      rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
-      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      split at h
       · have e := Result.ok_injective h; simp at e
       peel_bind h as ⟨b1, ps3⟩
       change (ite _ _ _) = _ at h
-      rw [BeamcProofs.SsaSym.Ext.ite_eq_iff] at h
-      rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (have e := Result.ok_injective h; simp at e)
+      split at h <;> (have e := Result.ok_injective h; simp at e)
     · have e := Result.ok_injective h; simp at e
   · have e := Result.ok_injective h; simp at e
   · have e := Result.ok_injective h; simp at e
@@ -2599,7 +2594,7 @@ theorem srcRows_allow_keeps_outside {X : CutCtx World} {pi : Std.Usize} {b0 : Na
         intro h1 h2
         obtain ⟨ar, ps, w, o, bi', going⟩ := a
         obtain ⟨-, -, o', more, ar1, ps1, w1, bi1, hsb_w, -, rfl⟩ := walk_cont hs
-        have hg := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_block _ hsb_w
+        have hg := BeamcProofs.CertCheck.PathGrows.gt_src_block _ hsb_w
         have hxov : ar.overflow = false := by
           by_contra hc; simp only [Bool.not_eq_false] at hc; rw [hg.1 hc] at h1; cases h1
         exact ih hxov (Nat.lt_of_le_of_lt (hg.2 h1 h2).length_le h2)
