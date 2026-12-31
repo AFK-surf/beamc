@@ -113,9 +113,9 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
-    cases cmp0_ok <;> cases call_ok <;> simp at h
+    cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> simp at h
     split at h
-    · rename_i hne; exact hne
+    · rename_i hne; exact ⟨rfl, rfl, hne⟩
     · cases Result.ok_injective h
   obtain ⟨rfl, rfl, hne⟩ := hc
   have e1 := op_at hi2 hmo
@@ -136,7 +136,7 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
       | (dsimp only at hh1; have := Result.ok_injective hh1; exact absurd this.symm hne; done)
       | (rename_i c l
          cases c <;> first
-           | (dsimp only at hh1; have := Result.ok_injective hh1; rw [this]; done)
+           | (dsimp only at hh1; have := Result.ok_injective hh1; rw [this])
            | (dsimp only at hh1; have := Result.ok_injective hh1; exact absurd this.symm hne; done))
   have c3 : ∃ n, mo2 = .CallInd p.ri.cret n := by
     cases mo2 <;> first
