@@ -279,9 +279,9 @@ theorem tgtAt_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
   obtain ⟨a, b, nn, all⟩ := tgtAt_span R hA ct
   obtain ⟨y1, q1, l1, t1, r1, p1, -⟩ := all i hi
   obtain ⟨z1, q2, l2, t2, r2, -, p2⟩ := all j hj
-  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hy t1
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hy t1
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' ry r1
-  obtain ⟨x0', ps0', bar_cont', h0', v, v'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hz t2
+  obtain ⟨x0', ps0', bar_cont', smf_allow', h0', v, v'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg hz t2
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' j _ _ _ _ v v' rz r2
   exact (nn.right (BeamcProofs.CertCheck.Coh.wArena_prefix p1).length_le).left
     (BeamcProofs.CertCheck.Coh.wArena_prefix p2) |>.left (List.prefix_refl _)
@@ -302,7 +302,7 @@ theorem event_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
   have g2 := tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
   obtain ⟨a, b, nn, all⟩ := tgtAt_span R hA ct
   obtain ⟨z1, q2, l2, t2, r2, -, p2⟩ := all (i + 1) hlt
-  obtain ⟨x0, ps0, bar_cont, h0, w, v⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht t2
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, v⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht t2
   have hz : z1.1 = ar2 := by
     rcases WalkRun.succ_inv h0 v with ⟨y1, wy1, hi1⟩ |
         ⟨y1, ar1, st1, cur1, ev1, q1, wy1, hi1, ar2', st2', st3', cur2', ht1, hp1, rfl⟩
@@ -321,7 +321,7 @@ theorem event_noNew (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Ar
   rw [hz] at p2
   have nn_tot : NoNewVal (wArena y.1) (wArena ar2) := by
     obtain ⟨y1, q1, l1, t1, r1, p1, -⟩ := all i (by omega)
-    obtain ⟨x0', ps0', bar_cont', h0', w1, w2⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht t1
+    obtain ⟨x0', ps0', bar_cont', smf_allow', h0', w1, w2⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht t1
     obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0' i _ _ _ _ w1 w2
       (BeamcProofs.RouteB.Checker.Walk.iter_running hi) r1
     exact (nn.right (BeamcProofs.CertCheck.Coh.wArena_prefix p1).length_le).left

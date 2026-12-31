@@ -175,12 +175,12 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
     {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {lits lits' : certcheck_word.Lits}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
     (h : TgtAt X pi ci ar0 w0 j y ps lits) (h' : TgtAt X pi ci ar0 w0 j' y' ps' lits') :
-    ∃ x0 ps0 bar_cont, x0.2.2.2.2 = true ∧
+    ∃ x0 ps0 bar_cont smf_allow, x0.2.2.2.2 = true ∧
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow x0 ps0 j y ps ∧
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hsr, hal, hpr, htr, hsm, hbf, hbc, hw⟩ := h
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hsr', hal', hpr', htr', hsm', hbf', hbc', hw'⟩ := h'
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hsr, hal, hpr, htr, hsm, hbf, hbc, hsmf, hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', smf_allow', hsr', hal', hpr', htr', hsm', hbf', hbc', hsmf', hw'⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -190,8 +190,9 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hbc] at hbc'; obtain rfl := Result.ok_injective hbc'
+  rw [hsmf] at hsmf'; obtain rfl := Result.ok_injective hsmf'
   rw [hl] at hw'
-  exact ⟨_, _, _, rfl, hw, hw'⟩
+  exact ⟨_, _, _, _, rfl, hw, hw'⟩
 
 /-! ## The barrier that passes a value -/
 
@@ -224,7 +225,7 @@ theorem BarAt.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
         -, -, -⟩
       ⟨_, _, y', psT', ps1', lits', ar', st', cur', cur2', step', op', imm', args', ht', hy', hi', hte',
         ⟨hp', -, hv'⟩, ⟨-, uq⟩, -, -⟩ hlt
-    obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
+    obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
     obtain ⟨z, q, wz, rz, gz, pz⟩ := run_between h0 j' y' psT' w' hy' (j + 1) hlt
     rcases WalkRun.succ_inv h0 wz with ⟨y1, wy1, hi1⟩ |
         ⟨y1, ar1, st1, cur1, ev1, q1, wy1, hi1, ar2', st2', st3', cur2', ht1, hp1, rfl⟩
@@ -255,7 +256,7 @@ theorem BarAt.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
     ⟨-, uq⟩, -, -⟩ := h
   obtain ⟨_, _, y', psT', ps1', lits', ar', st', cur', cur2', step', op', imm', args', ht', hy', hi', hte',
     ⟨hp', -, hv'⟩, -, -, -⟩ := h'
-  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := tgtAt_same hpc hs ht ht'
   obtain ⟨rfl, rfl⟩ := walkRun_det h0 _ _ _ _ _ w w' hy hy'
   have e := iter_det hi hi'
   simp only [Prod.mk.injEq, and_true, certcheck_mach.Ev.Barrier.injEq] at e

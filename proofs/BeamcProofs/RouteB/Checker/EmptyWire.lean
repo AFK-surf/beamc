@@ -54,7 +54,7 @@ theorem facts_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi 
     (hT : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) : Facts y.1 ∧ ValUniq y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, fa, vu⟩ := tgtAt_facts hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
   exact ⟨fa, vu⟩
 
@@ -64,7 +64,7 @@ theorem leaves_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi
       (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, -, -, l, -⟩ := tgtAt_factsL hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
   exact l
 

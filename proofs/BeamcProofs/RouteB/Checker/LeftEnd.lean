@@ -199,7 +199,7 @@ theorem left_noBarrier (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {c : Nat
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT' cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) : False := by
-  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
+  obtain ⟨x0, ps0, bar_cont, smf_allow, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hsg ht ht'
   obtain ⟨C, hC⟩ := bars_grow R (walkRun_from h0 w hy j y' psT' w' (iter_running hi))
   replace hC : psT'.bars.val = psT.bars.val ++ C := hC
   obtain ⟨arS0, psS0, wS0, hs, -⟩ := id L

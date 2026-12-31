@@ -629,10 +629,10 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
     have g2 : ar2.nodes.val <+: arE.nodes.val := by
       have key : ∀ a b : RState, Relation.ReflTransGen (MStep X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-          X.f (alloc.vec.Vec.deref bar_cont)) a b → Good b.1 →
+          X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) a b → Good b.1 →
           ∃ m, WalkRun X.segs.val[ci.val]
             (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-            X.f (alloc.vec.Vec.deref bar_cont) a.1 a.2 m b.1 b.2 := by
+            X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow) a.1 a.2 m b.1 b.2 := by
         intro a b h _
         induction h with
         | refl => exact ⟨0, .refl⟩
