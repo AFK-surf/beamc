@@ -78,7 +78,7 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
     | Barrier a b d e => exact absurd rfl (hnb a b d e)
     | _ => rfl
   have heq := BeamcProofs.CertCheck.SrcMustFacts.postEv_eq_of_none hnone hpost
-  subst heq
+  rw [heq]
   have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
     (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
   exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
