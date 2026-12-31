@@ -937,7 +937,7 @@ theorem srcStart_zero {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     psS0.step.val = 0 ∧ psS0.next_pair.val = 0 ∧ psS0.next_bar.val = 0 := by
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, bar_cont, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+    heap, st5, heap0, st0, st6, room, al, bar_cont, smf_allow, -, -, -, -, -, -, -, hsmf, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   have a := WalkRun.srcStep hw
   have b := (WalkRun.keep hw).2.2.1
