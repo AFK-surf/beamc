@@ -181,7 +181,7 @@ open BeamcProofs.SsaSym.Ext (EnvDenote RawFlow RawId RowsAt envOf)
 open BeamcProofs.CertCheck.SrcMustFacts (PrefixSound SizesSound TagsSound srcMustStep_sound)
 
 /-- Resolve an alias chain by taking the last matching binding in `aliases`. -/
-private def smResolve (aliases : List (Std.U32 × Std.U32)) (v : Std.U32) : Std.U32 :=
+def smResolve (aliases : List (Std.U32 × Std.U32)) (v : Std.U32) : Std.U32 :=
   match aliases.reverse.find? (fun p => p.1 == v) with
   | some (_, ov) => ov
   | none => v
