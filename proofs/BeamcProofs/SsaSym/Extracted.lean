@@ -975,7 +975,7 @@ theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
                 bindv h as x with hx
                 have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
                 have hc' : c.val = typeTestCode t := by
-                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; dsimp only [bind, Result.bind] at hc; rw [← Result.ok_injective hc]; rfl)
+                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; simp only [Std.bind_ok] at hc; rw [← Result.ok_injective hc]; rfl)
                 have hi3' : i3.val = 100 + typeTestCode t := by
                   have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
                   rw [hi3] at this
@@ -1007,7 +1007,7 @@ theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               bindv h as x with hx
               have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
               have hc' : c.val = typeTestCode t := by
-                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; dsimp only [bind, Result.bind] at hc; rw [← Result.ok_injective hc]; rfl)
+                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code BeamcCore.CertCheck.ssa.type_test_code at hc; simp only [Std.bind_ok] at hc; rw [← Result.ok_injective hc]; rfl)
               have hi3' : i3.val = 100 + typeTestCode t := by
                 have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
                 rw [hi3] at this
