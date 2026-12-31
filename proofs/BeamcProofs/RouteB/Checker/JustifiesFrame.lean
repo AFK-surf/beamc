@@ -324,8 +324,9 @@ theorem gt_term_cmp_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol holds : 
   jcrawl
 
 set_option maxHeartbeats 3000000 in
-theorem gt_term_eq_fast_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol holds : Bool} :
-    GT ar (certcheck_mach.path_check.term_eq_fast_rule ar op wa wb lit pol holds) (fun x => x.2) := by
+theorem gt_term_eq_fast_rule {ar : Arena} {pre : certcheck_word.Lits} {op : U16}
+    {wa wb lit : U32} {pol holds : Bool} :
+    GT ar (certcheck_mach.path_check.term_eq_fast_rule ar pre op wa wb lit pol holds) (fun x => x.2) := by
   have j0 := @gt_alu
   have j1 := @gt_lit_says
   have j2 := @gt_exact_eq_imm_rule
@@ -1247,8 +1248,9 @@ theorem gtw_term_cmp_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol holds :
   wcrawl
 
 set_option maxHeartbeats 3000000 in
-theorem gtw_term_eq_fast_rule {ar : Arena} {op : U16} {wa wb lit : U32} {pol holds : Bool} :
-    GTW ar (certcheck_mach.path_check.term_eq_fast_rule ar op wa wb lit pol holds) (fun x => x.2) := by
+theorem gtw_term_eq_fast_rule {ar : Arena} {pre : certcheck_word.Lits} {op : U16}
+    {wa wb lit : U32} {pol holds : Bool} :
+    GTW ar (certcheck_mach.path_check.term_eq_fast_rule ar pre op wa wb lit pol holds) (fun x => x.2) := by
   have jw0 := @gtw_imm
   have jw1 := @gtw_rl2
   have jw2 := @gtw_rl3

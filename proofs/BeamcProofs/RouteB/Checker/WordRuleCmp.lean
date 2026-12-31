@@ -508,14 +508,16 @@ theorem lit_node {ar T : BeamcCore.Opt.ssa_sym.sym.Arena} {ρ : Nat → BitVec 6
   exact lits _ k (Wexpand.word_node (BeamcProofs.CertCheck.ArenaOk.get_ok hn) g rfl)
 
 set_option maxHeartbeats 3000000 in
-theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : Std.U16}
+theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pre : certcheck_word.Lits} {op : Std.U16}
     {wa wb lit : Std.U32} {pol holds : Bool} {E : WEnv} {ρ : Nat → BitVec 64}
-    (h : certcheck_mach.path_check.term_eq_fast_rule ar op wa wb lit pol holds = ok (true, ar'))
+    (h : certcheck_mach.path_check.term_eq_fast_rule ar pre op wa wb lit pol holds = ok (true, ar'))
     (hov : T.overflow = false) (small : T.nodes.val.length ≤ 4294967295)
     (g : Wexpand.Grows ar' T) (hp : PathVal (wArena T) E ρ)
+    (hpre : LitsTrue ρ pre)
     (hlit : LitTrue ρ lit.val pol)
     (lits : ∀ (i : Nat) (n : Std.U32), (wArena T)[i]? = some (.Literal n) → ρ i &&& 3#64 ≠ 3#64)
-    (names : List String) :
+    {names : List String} (hnd : names.Nodup) :
     CmpOp op wb ∧ ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
       Decides names op va vb holds := by
   unfold certcheck_mach.path_check.term_eq_fast_rule at h
@@ -594,7 +596,80 @@ theorem term_eq_fast_decides {ar ar' T : BeamcCore.Opt.ssa_sym.sym.Arena} {op : 
       revert this; cases eqo <;> cases holds <;> simp
     split at h
     swap
-    · ok_inj h; exact h.1.elim
+    · -- non-exact (`==` / `/=`): two distinct immediate words (`((wa & wb) & 3) = 3` and `wa ≠ wb`)
+      rename_i hexact
+      have hgt1 : 1 < op.val - 200 := by
+        rw [← hcv]
+        split at hex
+        · exact absurd (Result.ok_injective hex).symm hexact
+        · rename_i hnot
+          have h1 : (1#u16 : Std.U16).val = 1 := rfl
+          have := mt (UScalar.le_equiv _ _).mpr hnot
+          omega
+      have hne_truth : nonExactFalseTruth cop = some (!eqo) := by
+        rw [heqv]
+        rcases (by omega : op.val - 200 = 2 ∨ op.val - 200 = 3) with d | d <;>
+          rw [d] at hcc ⊢ <;>
+          simp only [BeamcProofs.SsaSym.cmpOfCode, Option.some.injEq] at hcc <;>
+          subst hcc <;> rfl
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨three, ar1⟩, h3, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨both_ab, ar2⟩, hab, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨tag_ab, ar3⟩, htab, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨both_ba, ar4⟩, hba, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨tag_ba, ar5⟩, htba, h⟩ := h
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨bsne, hsne, h⟩ := h
+      first | simp only [uncurry_apply_pair] at h3 hab htab hba htba hsne h |
+        dsimp only at h3 hab htab hba htba hsne h | skip
+      split at h
+      swap
+      · ok_inj h; exact h.1.elim
+      rename_i hb_true
+      have hsne' : certcheck_mach.path_check.says_ne ar5 pre wa wb = ok true := by
+        rw [hsne]; congr
+      have hcase : ∃ a0 a1, Wexpand.Grows ar5 a0 ∧ Wexpand.Grows a1 T ∧
+          (certcheck_mach.path_check.lit_says a0 lit pol eq tag_ab three true = ok (true, a1) ∨
+           certcheck_mach.path_check.lit_says a0 lit pol eq tag_ba three true = ok (true, a1)) := by
+        have gl : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' b : Bool},
+            certcheck_mach.path_check.lit_says a0 lit pol eq p q h' = ok (b, a1) →
+            Wexpand.Grows a0 a1 := fun hl => grows_of_gtw (g := fun x => x.2) gtw_lit_says hl
+        rcases or_says h with ⟨ar6, hl, rfl⟩ | ⟨ar6, hl0, hl⟩
+        · exact ⟨ar5, ar6, Wexpand.Grows.refl _, g, .inl hl⟩
+        · exact ⟨ar6, ar', gl hl0, g, .inr hl⟩
+      obtain ⟨a0, a1, g50, g1T, hlit_either⟩ := hcase
+      have gl' : ∀ {x0 x1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p q : Std.U32} {h' b : Bool},
+          certcheck_mach.path_check.lit_says x0 lit pol eq p q h' = ok (b, x1) →
+          Wexpand.Grows x0 x1 := fun hl => grows_of_gtw (g := fun x => x.2) gtw_lit_says hl
+      have g5 : Wexpand.Grows ar5 T := by
+        rcases hlit_either with hl | hl
+        · exact g50.trans ((gl' hl).trans g1T)
+        · exact g50.trans ((gl' hl).trans g1T)
+      obtain ⟨gtba, vtba⟩ := and_word htba hp hov small
+      have g4 := gtba.trans g5
+      obtain ⟨gba, vba⟩ := and_word hba hp hov small
+      have g3 := gba.trans g4
+      obtain ⟨gtab, vtab⟩ := and_word htab hp hov small
+      have g2 := gtab.trans g3
+      obtain ⟨gab, vab⟩ := and_word hab hp hov small
+      have g1 := gab.trans g2
+      obtain ⟨-, v3⟩ := Wexpand.imm_val hp hov h3
+      have e3 : ρ three.val = 3#64 := v3 g1
+      have hne_w : ρ wa.val ≠ ρ wb.val := (Wexpand.says_ne_sound hp g5 hpre hsne').1
+      have hi_both : (ρ wa.val &&& ρ wb.val) &&& 3#64 = 3#64 := by
+        rcases hlit_either with hl | hl
+        · have heq_tag := (eq0 hl g1T).2 rfl
+          have hvt := vtab g3
+          have hva := vab g2
+          simp only [BeamcProofs.CertCheck.AddSound.aluW] at hvt hva
+          rw [e3] at hvt heq_tag
+          rw [← hva, ← hvt, heq_tag]
+        · have heq_tag := (eq0 hl g1T).2 rfl
+          have hvt := vtba g5
+          have hva := vba g4
+          simp only [BeamcProofs.CertCheck.AddSound.aluW] at hvt hva
+          rw [e3] at hvt heq_tag
+          rw [BitVec.and_comm (ρ wa.val) (ρ wb.val), ← hva, ← hvt, heq_tag]
+      rw [← hh]
+      exact imm_ne_sound ra rb hi_both hne_w hnd hne_truth hr
     rename_i hexact
     have hle : op.val - 200 ≤ 1 := by
       rw [← hcv]
@@ -855,7 +930,7 @@ theorem term_cmp_any {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certchec
           let (b4, ar5) ← certcheck_mach.path_check.exact_eq_imm_rule ar4 op wa wb lit pol holds
           if b4 = true then ok (true, ar5, work2)
           else do
-            let (b5, ar6) ← certcheck_mach.path_check.term_eq_fast_rule ar5 op wa wb lit pol holds
+            let (b5, ar6) ← certcheck_mach.path_check.term_eq_fast_rule ar5 pre op wa wb lit pol holds
             if b5 = true then ok (true, ar6, work2)
             else certcheck_mach.path_check.term_cmp_carried ar6 ps op a b lit pol holds ep work2) =
         ok (true, ar', work'))
@@ -883,7 +958,7 @@ theorem term_cmp_any {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certchec
   have g5 : Wexpand.Grows ar4 ar5 := grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h5
   rcases or_rule h with h | ⟨ar6, h6, h⟩
   · exact .inl ⟨g3.trans (g4.trans (g5.trans (grows_of_gtw (g := fun x => x.2) gtw_term_eq_fast_rule h))),
-      term_eq_fast_decides h hov hawf.2 gr hp hlit facts.lit V.names⟩
+      term_eq_fast_decides h hov hawf.2 gr hp hpre hlit facts.lit facts.litTuples.1⟩
   · exact .inr ⟨ar6, g3.trans (g4.trans (g5.trans (grows_of_gtw (g := fun x => x.2) gtw_term_eq_fast_rule h6))), h⟩
 
 /-! ## `exact_eq_lit_tuple_rule` -/

@@ -405,6 +405,84 @@ theorem imm_exactEq_iff {h : HeapView} {w1 w2 : BitVec 64} {v1 v2 : FullVal}
     rw [FullRepr.functional r1 r2]
     exact FullRepr.exactEq_self r2
 
+/-- `==` / `/=` decided false on the equality: `eq` is `false`, `ne` is `true`. -/
+def nonExactFalseTruth : ExtCmp → Option Bool
+  | .eq => some false
+  | .ne => some true
+  | _ => none
+
+private theorem and3_eq_three_left {wa wb : BitVec 64} (hi : (wa &&& wb) &&& 3#64 = 3#64) :
+    wa &&& 3#64 = 3#64 := by
+  ext i
+  have h := congrArg (fun x : BitVec 64 => x[i]) hi
+  simp only [BitVec.getElem_and] at h ⊢
+  cases hc : (3#64 : BitVec 64)[i] <;> simp_all
+
+private theorem and3_eq_three_right {wa wb : BitVec 64} (hi : (wa &&& wb) &&& 3#64 = 3#64) :
+    wb &&& 3#64 = 3#64 :=
+  and3_eq_three_left (by rw [BitVec.and_comm wb wa]; exact hi)
+
+private theorem reprTag_eq_three_of_and3 {h : HeapView} {w : BitVec 64} {v : FullVal}
+    (r : FullRepr h w v) (hi : w &&& 3#64 = 3#64) : reprTag v = 3 := by
+  have hr := fullRepr_tag r
+  rw [hi] at hr
+  have lt : reprTag v < 4 := by unfold reprTag; split <;> (try split) <;> omega
+  have := congrArg BitVec.toNat hr
+  simp at this
+  omega
+
+private theorem bv_eq_of_immWord_eq {h : HeapView} {wa wb : BitVec 64} {va vb : FullVal}
+    (ra : FullRepr h wa va) (rb : FullRepr h wb vb)
+    (ta : reprTag va = 3) (tb : reprTag vb = 3) (hw : immWordOf va = immWordOf vb) : wa = wb := by
+  apply BitVec.eq_of_toNat_eq
+  rw [← toNat_wordU wa, ← toNat_wordU wb, imm_word ra ta, imm_word rb tb, hw]
+
+private theorem imm_shape_of_reprTag {v : FullVal} (t : reprTag v = 3) :
+    (∃ n, v = .int n) ∨ (∃ id, v = .atom id) ∨ v = .nil ∨
+    (∃ e, v = .pid e ∧ e.node = 0) ∨ (∃ e, v = .port e ∧ e.node = 0) := by
+  cases v <;> simp [reprTag] at t
+  · exact .inl ⟨_, rfl⟩
+  · exact .inr (.inl ⟨_, rfl⟩)
+  · exact .inr (.inr (.inl rfl))
+  · exact .inr (.inr (.inr (.inl ⟨_, rfl, t⟩)))
+  · exact .inr (.inr (.inr (.inr ⟨_, rfl, t⟩)))
+
+/-- **`==` / `/=` on two distinct immediate words** (`((wa & wb) & 3) = 3` and `wa ≠ wb`):
+floats and bignums are boxed (primary tag 2), so two distinct immediates are never numerically
+equal (`==` is false, `/=` is true). `names.Nodup` separates distinct atom IDs. -/
+theorem imm_ne_sound {h : HeapView} {wa wb : BitVec 64} {va vb : FullVal}
+    (ra : FullRepr h wa va) (rb : FullRepr h wb vb)
+    (hi : (wa &&& wb) &&& 3#64 = 3#64) (hne : wa ≠ wb)
+    {names : List String} (hnd : names.Nodup) {op : ExtCmp} {t b : Bool}
+    (ht : nonExactFalseTruth op = some t) (hr : ExtCmp.result names va vb op = some b) : b = t := by
+  have ta : reprTag va = 3 := reprTag_eq_three_of_and3 ra (and3_eq_three_left hi)
+  have tb : reprTag vb = 3 := reprTag_eq_three_of_and3 rb (and3_eq_three_right hi)
+  have hneq : va.compareTerm names vb ≠ some .eq := by
+    intro heq
+    apply hne
+    rcases FullVal.compareTerm_imm_same_eq hnd
+        (imm_shape_of_reprTag ta) (imm_shape_of_reprTag tb) heq with
+      ⟨n, rfl, rfl⟩ | ⟨id, rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨ea, eb, rfl, rfl, ha0, hb0, hid⟩ | ⟨ea, eb, rfl, rfl, ha0, hb0, hid⟩
+    · exact bv_eq_of_immWord_eq ra rb ta tb rfl
+    · exact bv_eq_of_immWord_eq ra rb ta tb rfl
+    · exact bv_eq_of_immWord_eq ra rb ta tb rfl
+    · exact bv_eq_of_immWord_eq ra rb ta tb (by simp [immWordOf, hid])
+    · exact bv_eq_of_immWord_eq ra rb ta tb (by simp [immWordOf, hid])
+  cases op <;> simp only [nonExactFalseTruth, Option.some.injEq, reduceCtorEq] at ht <;> subst ht
+  · cases hc : va.compareTerm names vb with
+    | none => simp [ExtCmp.result, Comparison.test, hc] at hr
+    | some o =>
+      cases o with
+      | eq => exact absurd hc hneq
+      | lt | gt => simp [ExtCmp.result, Comparison.test, hc] at hr; exact hr
+  · cases hc : va.compareTerm names vb with
+    | none => simp [ExtCmp.result, Comparison.test, hc] at hr
+    | some o =>
+      cases o with
+      | eq => exact absurd hc hneq
+      | lt | gt => simp [ExtCmp.result, Comparison.test, hc] at hr; exact hr.symm
+
 /-! ## The slow path: `beamrt_bif_cmp` -/
 
 /-- `exact` of the runtime call for each comparison (`term_cmp_rule`: `c ≤ 1`). -/
