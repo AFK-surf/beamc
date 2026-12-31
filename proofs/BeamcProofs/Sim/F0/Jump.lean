@@ -116,15 +116,34 @@ theorem map_fst_of_forall₂ {l₁ : List (Nat × Operand)} {l₂ : List (Nat ×
 
 /-! ## The certificate -/
 
-/-- The edge ops from op `p`: nothing, a fall-through `Label`, or a `Jmp` to a `Label`; the target
+/-- Whether an op is a `Label`. -/
+def isLabelOp : mach.MachOp → Bool
+  | .Label _ => true
+  | _ => false
+
+/-- `skip_labels`: the first op from `k` on that is not a `Label`. -/
+def skipLabels (ops : List mach.MachOp) (k : Nat) : Nat :=
+  if h : k < ops.length then
+    if isLabelOp ops[k] then skipLabels ops (k + 1) else k
+  else k
+termination_by ops.length - k
+
+theorem le_skipLabels (ops : List mach.MachOp) (k : Nat) : k ≤ skipLabels ops k := by
+  induction k using skipLabels.induct ops with
+  | case1 k h hl ih => rw [skipLabels, dif_pos h, if_pos hl]; omega
+  | case2 k h hl => rw [skipLabels, dif_pos h, if_neg hl]
+  | case3 k h => rw [skipLabels, dif_neg h]
+
+/-- The edge ops from op `p`: nothing, fall-through `Label`s, or a `Jmp` to `Label`s; the target
 boundary is `kt`. -/
 def EdgeOps (ops : List mach.MachOp) (p kt : Nat) : Prop :=
-  kt = p ∨ (∃ l, ops[p]? = some (.Label l) ∧ kt = p + 1) ∨
-    (∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = q + 1)
+  kt = p ∨ (∃ l, ops[p]? = some (.Label l) ∧ kt = skipLabels ops p) ∨
+    (∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧
+      (kt = q + 1 ∨ kt = skipLabels ops q))
 
-/-- A `Jmp` to a `Label` from op `p`; the target boundary is `kt`. -/
+/-- A `Jmp` to a `Label` (and any consecutive `Label`s) from op `p`; the target boundary is `kt`. -/
 def JmpEdge (ops : List mach.MachOp) (p kt : Nat) : Prop :=
-  ∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = q + 1
+  ∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = skipLabels ops q
 
 /-- **The certificate of a `Jump target args` row** at `pc` of function `g`, `tpc` the target's
 first row. `empty` says whether the instance has no op at all (no moves, no edge ops: the Rust
@@ -154,27 +173,64 @@ structure JumpRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Func
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 
+/-- Consecutive `Label` ops run as local no-ops. -/
+theorem skipLabels_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachOp}
+    (pok : ProgOk prog) (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) :
+    ∀ k (m : MState), m.pc = k →
+      ∃ m', Run arch abi prog tbl runtime { s with m := m } [] { s with m := m' } ∧
+        m'.pc = skipLabels ops k ∧ m'.regs = m.regs ∧ m'.mem = m.mem ∧ m'.env = m.env := by
+  intro k
+  induction k using skipLabels.induct ops with
+  | case1 k h hl ih =>
+    intro m hpc
+    cases hop : ops[k] with
+    | Label l =>
+      have hl' : ops[m.pc]? = some (.Label l) := by
+        rw [hpc, List.getElem?_eq_getElem h, hop]
+      have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
+        .localOp running hops (.label hl') (.of_mem rfl)
+      have d1 : Det arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
+        step_local' (s := { s with m := m }) pok running hops (.label hl')
+          (wkAt_ops (s := { s with m := m }) hops hl' (by simp [Quiet]))
+      obtain ⟨m', r', pc', regs', mem', env'⟩ := ih m.adv (by show m.pc + 1 = k + 1; omega)
+      refine ⟨m', by simpa using (Run.single e1 d1).trans r', ?_, regs', mem', env'⟩
+      rw [skipLabels, dif_pos h, if_pos hl]; exact pc'
+    | _ => simp [isLabelOp, hop] at hl
+  | case2 k h hl =>
+    intro m hpc
+    exact ⟨m, by simpa using Run.refl _, by rw [skipLabels, dif_pos h, if_neg hl, hpc], rfl, rfl, rfl⟩
+  | case3 k h =>
+    intro m hpc
+    exact ⟨m, by simpa using Run.refl _, by rw [skipLabels, dif_neg h, hpc], rfl, rfl, rfl⟩
+
 /-- The edge ops run as local steps with no events and change only the op. -/
 theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachOp} {m : MState}
     (pok : ProgOk prog) (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) {kt : Nat}
     (edge : EdgeOps ops m.pc kt) :
     ∃ m', Run arch abi prog tbl runtime { s with m := m } [] { s with m := m' } ∧
       m'.pc = kt ∧ m'.regs = m.regs ∧ m'.mem = m.mem ∧ m'.env = m.env := by
-  rcases edge with rfl | ⟨l, hl, rfl⟩ | ⟨l, q, l', hj, hq, hl', rfl⟩
+  rcases edge with rfl | ⟨_, _, rfl⟩ | ⟨l, q, l', hj, hq, hl', hkt⟩
   · exact ⟨m, by simpa using Run.refl _, rfl, rfl, rfl, rfl⟩
-  · have e : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
-      .localOp running hops (.label hl) (.of_mem rfl)
-    exact ⟨m.adv, by simpa using Run.single e (step_local' (s := { s with m := m }) pok running hops (.label hl) (wkAt_ops (s := { s with m := m }) hops hl (by simp [Quiet]))), rfl, rfl,
-      rfl, rfl⟩
+  · exact skipLabels_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
+      pok running hops m.pc m rfl
   · have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
       .localOp running hops (.jmp hj hq) (.of_mem rfl)
-    have e2 : MachEvStep arch abi prog tbl runtime { s with m := m.goto q } []
-        { s with m := (m.goto q).adv } :=
-      .localOp running hops (.label hl') (.of_mem rfl)
-    have de2 : Det arch abi prog tbl runtime { s with m := m.goto q } []
-        { s with m := (m.goto q).adv } :=
-      step_local' (s := { s with m := m.goto q }) pok running hops (.label hl') (wkAt_ops (s := { s with m := m.goto q }) hops hl' (by simp [Quiet]))
-    exact ⟨(m.goto q).adv, by simpa using (Run.single e1 (step_local' (s := { s with m := m }) pok running hops (.jmp hj hq) (wkAt_ops (s := { s with m := m }) hops hj (by simp [Quiet])))).trans (Run.single e2 de2), rfl, rfl, rfl, rfl⟩
+    have d1 : Det arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
+      step_local' (s := { s with m := m }) pok running hops (.jmp hj hq)
+        (wkAt_ops (s := { s with m := m }) hops hj (by simp [Quiet]))
+    rcases hkt with rfl | rfl
+    · have e2 : MachEvStep arch abi prog tbl runtime { s with m := m.goto q } []
+          { s with m := (m.goto q).adv } :=
+        .localOp running hops (.label hl') (.of_mem rfl)
+      have d2 : Det arch abi prog tbl runtime { s with m := m.goto q } []
+          { s with m := (m.goto q).adv } :=
+        step_local' (s := { s with m := m.goto q }) pok running hops (.label hl')
+          (wkAt_ops (s := { s with m := m.goto q }) hops hl' (by simp [Quiet]))
+      exact ⟨(m.goto q).adv, by simpa using Run.step e1 d1 (Run.single e2 d2), rfl, rfl, rfl, rfl⟩
+    · obtain ⟨m', r2, pc2, regs2, mem2, env2⟩ :=
+        skipLabels_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
+          pok running hops q (m.goto q) rfl
+      exact ⟨m', by simpa using (Run.single e1 d1).trans r2, pc2, regs2, mem2, env2⟩
 
 /-- A run between two different states starts with a step. -/
 theorem Run.first_step {tbl : AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W}
@@ -276,21 +332,20 @@ theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
       exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
     · by_cases hm : moves = []
       · subst hm
-        obtain ⟨l, q, l', hj, hq, hl', rfl⟩ := jmp
+        obtain ⟨l, q, _, hj, hq, _, rfl⟩ := jmp
         simp only [List.length_nil, Nat.add_zero] at hj
-        let m2 := (s.m.goto q).adv
         have e1 : MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
           .localOp rel.running hops (.jmp hj hq) (.of_mem rfl)
         have d1 : Det arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
           step_local' (s := s) pok rel.running hops (.jmp hj hq) (wkAt_ops (s := s) hops hj (by simp [Quiet]))
-        have e2 : MachEvStep arch abi prog tbl runtime { s with m := s.m.goto q } []
-            { s with m := m2 } :=
-          .localOp rel.running hops (.label hl') (.of_mem rfl)
-        have d2 : Det arch abi prog tbl runtime { s with m := s.m.goto q } [] { s with m := m2 } :=
-          step_local' (s := { s with m := s.m.goto q }) pok rel.running hops (.label hl') (wkAt_ops (s := { s with m := s.m.goto q }) hops hl' (by simp [Quiet]))
-        refine ⟨m2, (fun h => nomatch h), fun _ => ⟨_, e1, d1, Run.single e2 d2⟩, rfl,
-          fun _ _ => rfl, heapView_eq rfl rfl rfl, fun _ _ => rfl, rfl, fun l _ _ => ?_⟩
-        cases l <;> rfl
+        obtain ⟨m2, r2, pc2, regs2, mem2, env2⟩ :=
+          skipLabels_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
+            pok rel.running hops q (s.m.goto q) rfl
+        refine ⟨m2, (fun h => nomatch h), fun _ => ⟨_, e1, d1, r2⟩, pc2,
+          fun _ _ => by rw [regs2]; rfl,
+          heapView_eq rfl (congrFun regs2 _) mem2,
+          fun _ _ => by rw [mem2]; rfl, env2, fun l _ _ => ?_⟩
+        cases l <;> simp [srcWord, regs2, mem2] <;> rfl
       · obtain ⟨m2, first, rest⟩ := viaRuns (.inl hm)
         exact ⟨m2, (fun h => nomatch h), fun _ => first, rest⟩
 

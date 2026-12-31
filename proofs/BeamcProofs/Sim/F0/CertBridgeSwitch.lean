@@ -292,8 +292,8 @@ theorem arm_locs_loop (ar : ArchRel x.a arch) (asc : RowsAscending x)
       x.f.conv x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom
       x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask
       x.mf.num_labels x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc
-      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert i s target args
-      k c m r2 j ok1 = .ok true →
+      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert i target args
+      k c s m r2 j ok1 = .ok true →
       ok1 = true ∧ ∀ q, j.val ≤ q → (hq : q < r2.loc.val.length) →
         armLocOk (absFx x arch) i.val k.val c.val s.val m.val sb.params.val args.val
           (locAbs r2.loc.val[q]) = true := by
@@ -304,8 +304,8 @@ theorem arm_locs_loop (ar : ArchRel x.a arch) (asc : RowsAscending x)
       x.f.conv x.f.param_types x.f.ret_types x.f.blocks x.f.val_types x.mf.id x.mf.mod_atom
       x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask
       x.mf.num_labels x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc
-      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert i s target args
-      k c m r2 j ok1)
+      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert i target args
+      k c s m r2 j ok1)
     (by
       intro j ok1 r hge h
       unfold mach_verify.cert.arm_row_loop1 at h
@@ -387,15 +387,18 @@ theorem arm_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k c s targ
   · rw [ite_eq_left hktn] at h; simp at h
   rw [ite_eq_right hktn] at h
   try simp only [lift, bind_ok] at h
+  obtain ⟨s3, hs3, h⟩ := bind_ok_iff.mp h
+  have hs3' : s3.val = skipLabels x.mf.ops.val s.val := by
+    simpa [alloc.vec.Vec.deref] using skip_labels_ok hs3
   obtain ⟨mend, hmend, h⟩ := bind_ok_iff.mp h
-  have hmend' : mend.val = movesEnd x.mf.ops.val s.val := by
+  have hmend' : mend.val = movesEnd x.mf.ops.val s3.val := by
     simpa [alloc.vec.Vec.deref] using moves_end_ok hmend
   obtain ⟨m, hm, h⟩ := bind_ok_iff.mp h
   obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
   have ho' := edge_ops_ok (arch := arch) ho
   have hkt1 : (UScalar.cast .Usize kt : Usize).val = (absFx x arch).opAtR i6.val := by
     rw [u32_usize]; exact hkt'
-  have hmv : m.val = armM (absFx x arch) s.val ((absFx x arch).opAtR i6.val) := by
+  have hmv : m.val = armM (absFx x arch) s3.val ((absFx x arch).opAtR i6.val) := by
     unfold armM
     rw [absFx_ops, ← hmend', ← hkt1]
     split at hm
@@ -443,11 +446,11 @@ theorem arm_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x) {i k c s targ
   have hbrow : (absFx x arch).blockRow[target.val]? = some i6.val := by
     simp [hi6v, List.getElem?_eq_getElem hbr]
   unfold armRow
-  rw [absFx_f, ← htid, hsbo, hbrow]
+  rw [absFx_f, ← htid, hsbo, hbrow, absFx_ops, ← hs3']
   dsimp only
   refine and_true_intro (and_true_intro (and_true_intro (and_true_intro (and_true_intro
     (and_true_intro hnd (decide_eq_true hlen')) hall) (decide_eq_true hktn')) ?_) ?_) ?_
-  · rw [absFx_ops, ← ho']; rfl
+  · rw [← ho']; rfl
   · rw [← hmv]; exact hb1'.symm
   · rw [← hrow, ← hmv]
     simp only [Option.map_some, rowAbs, List.all_map]
@@ -485,6 +488,7 @@ theorem arm_row_err {i s target : Usize} {kc : Usize × Usize} {args : Slice ssa
   obtain ⟨_, _, h⟩ := bind_ok_iff.mp h
   split at h
   · simp at h
+  obtain ⟨_, _, h⟩ := bind_ok_iff.mp h
   obtain ⟨_, _, h⟩ := bind_ok_iff.mp h
   obtain ⟨_, _, h⟩ := bind_ok_iff.mp h
   obtain ⟨_, _, h⟩ := bind_ok_iff.mp h

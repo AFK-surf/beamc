@@ -474,12 +474,12 @@ structure LabelsOf (ops : List mach.MachOp) (labels : List Nat) : Prop where
 def edgeOpsB (ops : List mach.MachOp) (labels : List Nat) (p kt : Nat) : Option Bool :=
   if kt = p then some false
   else match ops[p]? with
-    | some (.Label _) => if kt = p + 1 then some false else none
+    | some (.Label _) => if kt = skipLabels ops p then some false else none
     | some (.Jmp l) =>
       let q := labelPos labels l.val
       if q ≠ NONE then
         (match ops[q]? with
-          | some (.Label _) => if kt = q + 1 then some true else none
+          | some (.Label _) => if kt = skipLabels ops q then some true else none
           | _ => none)
       else none
     | _ => none
@@ -493,7 +493,8 @@ theorem edgeOps_of {ops : List mach.MachOp} {labels : List Nat} (hl : LabelsOf o
   · split at h
     · rename_i l hp
       split at h
-      · exact ⟨.inr (.inl ⟨l, hp, by omega⟩), fun he => by cases h; cases he⟩
+      · rename_i hkt
+        exact ⟨.inr (.inl ⟨l, hp, hkt⟩), fun he => by cases h; cases he⟩
       · cases h
     · rename_i l hp
       simp only at h
@@ -508,7 +509,7 @@ theorem edgeOps_of {ops : List mach.MachOp} {labels : List Nat} (hl : LabelsOf o
               apply UScalar.eq_of_val_eq; exact hv
             subst this
             have edge : JmpEdge ops p kt := ⟨l'', _, l', hp, hlab, hq', hkt⟩
-            exact ⟨.inr (.inr edge), fun _ => edge⟩
+            exact ⟨.inr (.inr ⟨l'', _, l', hp, hlab, hq', .inr hkt⟩), fun _ => edge⟩
           · cases h
         · cases h
       · cases h
@@ -706,7 +707,7 @@ theorem tailOf_edge (fits : Fits fx prog g) (poste : Nat) :
         obtain ⟨l'', hv, hlab⟩ := fits.labels.sound l.val _ rfl hq
         have : l'' = l := UScalar.eq_of_val_eq hv
         subst this
-        exact ⟨.inr (.inr ⟨l'', _, l', hp, hlab, hq', rfl⟩), le_movesEnd _ _⟩
+        exact ⟨.inr (.inr ⟨l'', _, l', hp, hlab, hq', .inl rfl⟩), le_movesEnd _ _⟩
       · exact ⟨.inl rfl, le_refl _⟩
     · exact ⟨.inl rfl, le_refl _⟩
   · exact ⟨.inl rfl, le_refl _⟩
@@ -2613,6 +2614,7 @@ def armM (fx : Fx) (s kt : Nat) : Nat :=
 
 /-- `arm_row`: the ops from `s`, after the row's moves `[k, c)`, are the edge to `target`. -/
 def armRow (fx : Fx) (i k c s : Nat) (target : ssa.BlockId) (args : List ssa.ValId) : Bool :=
+  let s := skipLabels fx.ops s
   match fx.f.blocks.val[target.val]?, fx.blockRow[target.val]? with
   | some tblk, some tpc =>
     nodupB tblk.params.val && decide (tblk.params.val.length = args.length) &&
@@ -2668,14 +2670,18 @@ theorem armOk_of (fits : Fits fx prog g) {i k c s : Nat} {target : ssa.BlockId}
     {args : List ssa.ValId} (h : armRow fx i k c s target args = true) :
     ArmOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) (base + i) fx.ops
       (seg fx.ops k c) s target args := by
+  unfold ArmOk
+  dsimp only
   unfold armRow at h
+  dsimp only at h
+  generalize hs' : skipLabels fx.ops s = s' at h ⊢
   split at h
   · rename_i tblk tpc htb htr
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨hnd, hlen⟩, htyped⟩, hkt⟩, hedge⟩, hmo⟩, hlocs⟩ := h
     simp only [List.all_eq_true, List.mem_range] at htyped
-    generalize hm : armM fx s (fx.opAtR tpc) = m at hedge hmo hlocs
-    have hsm : s ≤ m := hm ▸ le_armM fx s _
+    generalize hm : armM fx s' (fx.opAtR tpc) = m at hedge hmo hlocs
+    have hsm : s' ≤ m := hm ▸ le_armM fx s' _
     obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hedge
     obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
     have len := seg_length hsm hl
@@ -2689,9 +2695,9 @@ theorem armOk_of (fits : Fits fx prog g) {i k c s : Nat} {target : ssa.BlockId}
     split at hlocs
     · rename_i r2 hr2
       simp only [List.all_eq_true] at hlocs
-      refine ⟨tblk, seg fx.ops s m, fx.opAtR tpc, htb, nodup_of hnd,
+      refine ⟨tblk, seg fx.ops s' m, fx.opAtR tpc, htb, nodup_of hnd,
         args_typed_of hlen htyped, seg_laid, mok,
-        by rw [len, show s + (m - s) = m by omega]; exact (edgeOps_of fits.labels he).1,
+        by rw [len, show s' + (m - s') = m by omega]; exact (edgeOps_of fits.labels he).1,
         by rw [ebp]; exact opAt_cert hkt, ?_⟩
       intro id l' hl'
       rw [ebp, loc_cert] at hl'
@@ -2772,6 +2778,7 @@ theorem armRow_flow {i k c s : Nat} {target : ssa.BlockId} {args : List ssa.ValI
       fx.f.blocks.val[target.val]? = some tblk ∧ fx.blockRow[target.val]? = some tr0 ∧
       fx.row tr0 = some tr ∧ flowEdgeOk fx i tblk.params.val tr = true := by
   unfold armRow at h
+  dsimp only at h
   split at h
   · rename_i tblk tpc htb htr
     simp only [Bool.and_eq_true] at h

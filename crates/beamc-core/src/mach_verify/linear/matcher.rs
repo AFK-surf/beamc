@@ -583,6 +583,16 @@ impl Mx {
             Some(s0) => (self.ovr_pc, s0.clone()),
             None => (w.pc, w.st.clone()),
         };
+        let nb = self.nb();
+        let mut skipping = true;
+        while pc < mf.ops.len() && skipping {
+            let l = bound_label(&mf.ops[pc]);
+            if l != NONE && l >= nb {
+                pc += 1;
+            } else {
+                skipping = false;
+            }
+        }
         let live = self.live_at(low, b, k);
         // A row whose live values are not all at their homes where its moves begin (a
         // parameter passed in an x register is moved home from `ctx` / `x_extra` by the entry
@@ -2337,9 +2347,13 @@ impl Mx {
             self.barriers(mf, w.pc + 1);
             w.pc = self.label_at[l as usize] as usize;
         }
-        if bound_label(&mf.ops[w.pc]) != NONE && w.pc + 1 < mf.ops.len() {
+        let mut skipped = false;
+        while w.pc + 1 < mf.ops.len() && bound_label(&mf.ops[w.pc]) != NONE {
             self.covered[w.pc] = true;
             w.pc += 1;
+            skipped = true;
+        }
+        if skipped {
             self.hopped(w);
         }
     }

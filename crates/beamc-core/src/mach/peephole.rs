@@ -1885,23 +1885,7 @@ fn is_whole_tail_block(ops: &[MachOp], is_dispatch: &[bool], start: usize) -> bo
     p < start && !has_dispatch && (p == 0 || is_unconditional_transfer(&ops[p - 1]))
 }
 
-fn mark_call_exc_targets(ops: &[MachOp], protected: &mut [bool]) {
-    let mut i = 0;
-    while i + 2 < ops.len() {
-        if splits_call_check(ops, i + 1) {
-            if let MachOp::Jcc { label, .. } = ops[i + 2] {
-                if (label as usize) < protected.len() {
-                    protected[label as usize] = true;
-                }
-            }
-        }
-        i += 1;
-    }
-}
-
 fn shared_tail_label(
-    ops: &[MachOp],
-    no_reuse: &[bool],
     label_at_pos: &mut [u32],
     next_label: &mut u32,
     pos: usize,
@@ -1910,19 +1894,12 @@ fn shared_tail_label(
     if assigned != NO_LABEL {
         return assigned;
     }
-    let preceding = if pos > 0 { label_of(&ops[pos - 1]) } else { None };
-    match preceding {
-        Some(existing) if (existing as usize) >= no_reuse.len() || !no_reuse[existing as usize] => existing,
-        _ => {
-            // Allocate a fresh label instead of reusing a dispatch label or a call
-            // exception-handler target, so a merged non-exception jump never creates
-            // a spurious edge into that cut block.
-            let label = *next_label;
-            *next_label += 1;
-            label_at_pos[pos] = label;
-            label
-        }
-    }
+    // Always allocate a fresh label instead of reusing an existing block/dispatch/exception
+    // label, so a merged non-exception jump never creates a spurious edge into another cut block.
+    let label = *next_label;
+    *next_label += 1;
+    label_at_pos[pos] = label;
+    label
 }
 
 /// Intra-function call-free suffix tail merging.
@@ -1939,8 +1916,6 @@ fn merge_tails(
     target: Target,
 ) -> (Vec<MachOp>, bool) {
     let is_dispatch = is_dispatch_table(jump_tables, *next_label);
-    let mut no_reuse = is_dispatch.clone();
-    mark_call_exc_targets(ops, &mut no_reuse);
     let tails = eligible_tails(ops, &is_dispatch);
     if tails.len() < 2 {
         return (ops.to_vec(), false);
@@ -1993,7 +1968,7 @@ fn merge_tails(
                 min_saved_hot
             };
             if whole_block || suffix_net_saved(ops, canon_pos, canon.1, target) >= min_saved {
-                let lbl = shared_tail_label(ops, &no_reuse, &mut label_at_pos, next_label, canon_pos);
+                let lbl = shared_tail_label(&mut label_at_pos, next_label, canon_pos);
                 rep_end[rep_start] = t.1;
                 rep_lbl[rep_start] = lbl;
                 changed = true;
@@ -2506,7 +2481,10 @@ mod tests {
         let mut tables = Vec::new();
         let mut nl = 6;
         let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
-        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Store { .. })).count(), 1);
+        // Round 1 merges 3 & 4 via a fresh label past Label(3) so 1 keeps jumping to 3 and 2 jumps
+        // to the fresh label (avoiding a spurious edge into block 3). Round 2 therefore keeps both
+        // Store blocks separate while FrameExit is still merged.
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Store { .. })).count(), 2);
         assert_eq!(out.iter().filter(|op| matches!(op, MachOp::FrameExit { .. })).count(), 1);
     }
 
