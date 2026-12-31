@@ -1058,7 +1058,9 @@ class Ret(gdb.Breakpoint):
                     s["rax_sym"] = where(s["regs"]["rax"])
                 if sym == "rt.Prim" and s["ctx"]:
                     if "bs_prim" in pre:
-                        s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
+                        _gc = gc_hits.get(s["regs"]["r15"], 0)
+                        _mc = pre["bs_prim"].get("x0") if _gc == pre["bs_prim"]["gc"] else None
+                        s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, rd, _gc, pending_exit_hex(s["regs"]["r15"]), mc_word=_mc)
                     elif "map_prim" in pre:
                         s["map_prim"] = mapprim.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0))
                     else:
@@ -1255,7 +1257,7 @@ class Entry(gdb.Breakpoint):
         if self.callee == "rt.Prim" and s["ctx"]:
             _op = prim_op(s["regs"]["rsi"])
             if _op in bsmatch.BS_OPS:
-                s["bs_prim"] = dict(bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"])),
+                s["bs_prim"] = dict(bsmatch.prim_side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"])),
                                     op=_op, nargs=s["regs"]["rdx"])
             elif _op in mapprim.MAP_OPS:
                 s["map_prim"] = dict(mapprim.side(s["ctx"], CTXOFF, rd, gc_hits.get(s["regs"]["r15"], 0)),
