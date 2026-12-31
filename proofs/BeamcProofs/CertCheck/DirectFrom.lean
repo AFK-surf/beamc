@@ -120,6 +120,7 @@ macro "ba_step" : tactic => `(tactic| (
     | refine (rt_row_call_new hx).trans ?_
     | refine (apply_mfa_tail_bifOnly hx (by first | exact .inl rfl | exact .inr rfl)).trans ?_
     | refine (apply_mfa_call_new hx).trans ?_
+    | refine (apply_handler_call_new hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -474,7 +475,23 @@ theorem apply_mfa_tail_bifOnly {p p' : mach_verify.segprod.Prod} {mf : BeamcCore
   ba_auto
 
 set_option maxHeartbeats 3000000 in
-theorem opBifOnly_CallRt {x0} {x1} : OpBifOnly (.CallRt x0 x1) := by op_bif_only
+theorem opBifOnly_CallRt {x0} {x1} : OpBifOnly (.CallRt x0 x1) := by
+  unfold OpBifOnly
+  intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact apply_mfa_tail_bifOnly h1 (.inl rfl)
+    · exact apply_handler_call_new h1
+    · exact apply_mfa_call_new h1
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact apply_mfa_tail_bifOnly h1 (.inr rfl)
+    · exact apply_mfa_call_new h1
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    ba_auto
 
 set_option maxHeartbeats 2000000 in
 /-- `RT_ENTRIES`' `Fresh` and `Arith` rows are no direct call's barrier. -/
@@ -600,7 +617,7 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
   case ApplyMfa =>
-    obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
+    obtain ⟨-, -, -, _, _, _, ho⟩ := one_op_applyMfa_step h
     exact absurd (bar_op_eq ho).symm callApply_ne_direct
   case ApplyFun =>
     obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h

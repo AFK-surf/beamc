@@ -161,6 +161,7 @@ macro "se_step" : tactic => `(tactic| (
     | (have hso := rt_row_call_nEnd hx)
     | (have hso := apply_mfa_tail_nEnd hx)
     | (have hso := apply_mfa_call_nEnd hx)
+    | (have hso := apply_handler_call_nEnd hx)
     | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
     | skip))
 
@@ -502,8 +503,35 @@ theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by
       rw [← e.1]
       exact (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
 
+theorem apply_handler_call_nEnd {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_handler_call p mf ar pos s op lead = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  rcases apply_handler_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, _, rfl, -⟩
+  · exact nofun
+  · exact fun _ _ _ _ h => by cases h
+
 set_option maxHeartbeats 3000000 in
-theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by op_ends
+theorem opEnds_CallRt {x0} {x1} : OpEnds (.CallRt x0 x1) := by
+  unfold OpEnds
+  intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨⟨-, -, h1⟩ | ⟨-, -, h1, -, -⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyMfa h
+    · exact ⟨apply_mfa_tail_noEdge h1, apply_mfa_tail_nEnd h1⟩
+    · exact ⟨NoEdge.of_new (apply_handler_call_new h1), apply_handler_call_nEnd h1⟩
+    · exact ⟨NoEdge.of_new (apply_mfa_call_new h1), apply_mfa_call_nEnd h1⟩
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, -⟩ := one_op_applyFun h
+    · exact ⟨apply_mfa_tail_noEdge h1, apply_mfa_tail_nEnd h1⟩
+    · exact ⟨NoEdge.of_new (apply_mfa_call_new h1), apply_mfa_call_nEnd h1⟩
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    constructor
+    · oe_auto
+    · se_auto
 
 set_option maxHeartbeats 1000000 in
 theorem opEnds_TailJmpFunc {x0} : OpEnds (.TailJmpFunc x0) := by op_ends
