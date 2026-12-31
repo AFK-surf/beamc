@@ -229,6 +229,8 @@ impl Runner {
             if let Some((_, pr)) = next {
                 p.ctx.reds_left -= self.turn(p, pr, worked);
             } else if self.ending.is_none() {
+                // What the processes let go of in this turn: nothing brings the scope back for it.
+                crate::ets::pterm::reap(scope);
                 return Some(Y_WAIT);
             } else if !self.cancel_timer(p) {
                 self.entry = None;

@@ -11,6 +11,7 @@
 
 use super::{confined, ScopeRef};
 use crate::term::Eterm;
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 pub(crate) trait Walk {
@@ -57,7 +58,16 @@ const WORDS_PER_RED: usize = 64;
 const BYTES_PER_WORD: usize = 64;
 
 pub(super) fn pass_metered(words: usize) -> bool {
-    Meter::new().words(words)
+    is_admitted() || Meter::new().words(words)
+}
+
+thread_local! {
+    /// A sort that [`admit_sort`] let through runs on this thread. (No process gives up its turn in one.)
+    static ADMITTED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn is_admitted() -> bool {
+    ADMITTED.get()
 }
 
 pub(super) fn admit_metered(terms: &mut dyn Iterator<Item = Eterm>) -> bool {
@@ -163,6 +173,35 @@ pub(crate) fn admit(mut terms: impl Iterator<Item = Eterm>) -> bool {
     confined().is_none_or(|confined| (confined.admit)(&mut terms))
 }
 
+/// [`admit`] for a sort of `terms`: `None` if they are not within the bound. As long as what it returns is there, no
+/// comparison gives up, also when the scope is told to end meanwhile: a sort may end the instance when
+/// comparisons contradict each other.
+#[inline]
+pub(crate) fn admit_sort(terms: impl Iterator<Item = Eterm>) -> Option<Admitted> {
+    // (A key that is a map can have its entries sorted in the midst of it.)
+    if confined().is_none() || is_admitted() {
+        return Some(Admitted { first: false });
+    }
+    admit(terms).then(|| {
+        ADMITTED.set(true);
+        Admitted { first: true }
+    })
+}
+
+/// See [`admit_sort`].
+pub(crate) struct Admitted {
+    first: bool,
+}
+
+impl Drop for Admitted {
+    #[inline]
+    fn drop(&mut self) {
+        if self.first {
+            ADMITTED.set(false);
+        }
+    }
+}
+
 impl Drop for Meter {
     fn drop(&mut self) {
         self.scope.island().unpolled.store(self.unpolled, Ordering::Relaxed);
@@ -236,6 +275,35 @@ mod tests {
         while matches!(crate::re::run(h.process(), &[subject, pattern, options]), Err(e) if e.is_trap()) {
             h.yield_now();
         }
+    }
+
+    /// The one that stops a scope can be on another thread, while a sort is under way.
+    #[test]
+    fn no_comparison_of_a_sort_gives_up_when_the_scope_is_stopped() {
+        let ended = outcome(|h| {
+            let [a, b] = [1, 2].map(|last| {
+                let mut bytes = vec![0; 1 << 20];
+                bytes.push(last);
+                h.binary(&bytes)
+            });
+            let nested = [a, b].map(|x| {
+                let inner = h.tuple(&[x]);
+                let inner = h.tuple(&[inner]);
+                h.tuple(&[inner])
+            });
+            let scope = h.process().scope;
+            let sort = super::admit_sort([a, b].into_iter().chain(nested));
+            assert!(sort.is_some());
+            scope.island().stop();
+            // Within one another, too.
+            drop(super::admit_sort([a].into_iter()));
+            assert!(term::cmp_exact(a, b).is_lt() && term::cmp_exact(b, a).is_gt());
+            assert!(term::cmp_exact(nested[0], nested[1]).is_lt() && term::cmp_exact(nested[1], nested[0]).is_gt());
+            drop(sort);
+            assert!(!super::is_admitted());
+            assert!(term::cmp_exact(nested[0], nested[1]).is_eq(), "outside of one they give up");
+        });
+        assert!(ended.starts_with("{stopped,"), "{ended}");
     }
 
     fn call(h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]) -> Eterm {
