@@ -196,7 +196,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
   by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
   · -- it raised: the position is in the code, or just past the jump into it
     by_cases hh : AtHandlerResolver P (τ.st j)
-    · have h3 : k ≠ j + 3 := fun e => nh3 ⟨e, hh, z⟩
+    · have h3 : k ≠ j + 3 := fun e => nh3 ⟨e, hh, z, by rw [hP.cret]; exact z⟩
       obtain ⟨⟨c, hcal, hcr⟩, q, hq, hres⟩ := hh
       obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step j (hin.le (by omega)))
       obtain ⟨⟨hpc1, hfn1, -⟩, -⟩ := by

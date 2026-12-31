@@ -326,7 +326,8 @@ theorem step_jccDefined {s s' : MachEv.State World} {tr : Trace} {c : beamc_core
 returned or raised. -/
 def InRes (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   ∃ j, j < i ∧ i < j + 4 ∧ AtResolver P (st j) ∧
-    ¬ (i = j + 3 ∧ AtHandlerResolver P (st j) ∧ (st (j + 1)).m.regs P.arch.retReg = 0)
+    ¬ (i = j + 3 ∧ AtHandlerResolver P (st j) ∧ (st (j + 1)).m.regs P.arch.retReg = 0 ∧
+      (st (j + 1)).m.regs (P.W (st j).func).p0.ri.cret.val = 0)
 
 theorem not_inRes_succ {st : Nat → MachEv.State World} {i : Nat} (h : ¬ InRes P st i)
     (hc : P.tbl.calleeAt P.prog (st i).func (st i).m.pc = none) : ¬ InRes P st (i + 1) := by
@@ -623,7 +624,7 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
     · exact onGoto_noStub (h i hik hi).goto sb hat
   · have hij : i < j ∧ j ≤ i + 4 := by omega
     rcases Nat.lt_or_ge i k with hik | hik
-    · exact out ⟨i, hik, by omega, rs.1, fun ⟨_, _, z⟩ => rs.2 z⟩
+    · exact out ⟨i, hik, by omega, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
     · obtain ⟨_, hc, -⟩ := rs.1.1
       cases hc.symm.trans (h i hik hij.1).call
   · rcases Nat.lt_or_ge i k with hik | hik
@@ -690,9 +691,15 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨l, o1, o2, o3⟩ := o123
     rw [← at_] at hcall o1 o2 o3
     obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk ho hcall
-    obtain ⟨j, rfl, f0, p0, -⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
+    obtain ⟨j, rfl, f0, p0, hne⟩ := resolver_back h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨h3, _⟩ => by omega⟩
+    refine ⟨j, by omega, by omega, res hcal hcr hres f0 p0, fun ⟨_, _, _, zc⟩ => hne ?_⟩
+    rw [f0] at zc
+    have e_ri : ca.pB.ri = (P.W g).p0.ri := by
+      have := ok'.pb.2
+      exact congrArg (fun p => p.ri) this
+    rw [e_ri, zc]
+    rfl
   · obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := cmpRI_resolver ca hr hop
     have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
     rw [← at_] at hcall
@@ -855,7 +862,7 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
       rw [hfi, hst0] at hsb
       cases Result.ok_injective hsb
     · rintro ⟨j, h1, h2, rs, -⟩
-      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1, fun ⟨_, _, z⟩ => rs.2 z⟩
+      exact not_inRes_succ hri (by simp [MachEv.AbiTable.calleeAt, hopi]) ⟨j, h1, h2, rs.1, fun ⟨_, _, z, _⟩ => rs.2 z⟩
   have hk' : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
