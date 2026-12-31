@@ -658,6 +658,26 @@ theorem Runtime.Fetches.fetchedExit {runtime : Runtime World} {admitted : Nat �
     rw [ih, kept]
     cases runtime.fetchedExit w <;> rfl
 
+/-- **`SCOPE-LANDING-PENDING` (2) (`TCB-ORACLE`, R-RT-FETCH)**:
+An empty-mailbox look (`ms = []`) from the world `wE` left by a `Runtime.Fetches` chain moves no
+fetched exit (matching `beamrt`'s `recv_wait_body` and `recv_peek_after_signals` empty-mailbox
+paths, `exports.rs`). Stated at `wE` (not every `w`), because a look from an earlier world skips
+fetches between the two that may deliver an exit; stated for `ms = []` (not arbitrary `ms`),
+because `runtime.look` returns no `exit` field, so a non-empty look may cover fetches that brought
+a killing exit. -/
+def Runtime.LookKeepsExit (runtime : Runtime World) : Prop :=
+  ∀ {pid : EntityId} {w : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
+    {wE w' : World},
+    runtime.Fetches pid w msgs exit wE →
+    runtime.look wE pid = some ([], w') →
+    runtime.fetchedExit w' = runtime.fetchedExit wE
+
+/-- The one-process runtime (nothing ever arrives, no exit is held) gives `LookKeepsExit`. -/
+theorem Runtime.OneProcess.lookKeepsExit {runtime : Runtime World} (one : runtime.OneProcess) :
+    runtime.LookKeepsExit := by
+  intro _ _ _ _ _ _ _ _
+  rw [one.2.2, one.2.2]
+
 /-- The one-process runtime (nothing ever arrives, no exit is held) gives all of them, for any
 admission set. -/
 theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)

@@ -77,7 +77,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
   rw [if_pos ⟨rfl, hsem⟩] at signal
   obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
   obtain rfl : exit = none := by
-    have h := exitC hpeek pend0
+    have h := exitC pend0
     rw [pend, pend0] at h
     simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
@@ -151,7 +151,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
   rw [if_pos ⟨rfl, hsem⟩] at signal
   obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
   obtain rfl : exit = none := by
-    have h := exitC hpeek pend0
+    have h := exitC pend0
     rw [pend, pend0] at h
     simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
@@ -197,7 +197,7 @@ theorem osBody_collect_buf {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Ru
   rw [if_pos ⟨rfl, hsem⟩] at signal
   obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
   obtain rfl : exit = none := by
-    have h := exitC hpeek pend0
+    have h := exitC pend0
     rw [pend, pend0] at h
     simpa [Option.orElse] using h
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
@@ -270,7 +270,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
   rw [if_pos ⟨rfl, rfl⟩] at signal
   obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
   obtain rfl : exit = none := by
-    have h := exitC (by simp [abiTable, rowOf, entryOf]) pend0
+    have h := exitC pend0
     rw [pend, pend0] at h
     simpa [Option.orElse] using h
   obtain ⟨htr, rfl, limit⟩ := holds

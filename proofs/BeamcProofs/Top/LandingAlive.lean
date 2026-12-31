@@ -18,10 +18,10 @@ every entry into compiled code has it: `call_xentry` (`exports.rs`) fetches the 
 process with a pending exit (`exit_helper`) before it enters (`BootEntered.lean`, `noExit`, per path).
 
 The proof keeps, along the machine run (`MachEvStep`), that no exit is pending and none is fetched
-(`Unkilled`): a runtime row but `RecvPeek`'s returns with no exit pending (`RowSat`'s exit clause),
+(`Unkilled`): every runtime row returns with no exit pending (`RowSat`'s exit clause, #2649),
 the world moves only by an admitted BIF, a send and fetches (`Runtime.ArrivalsOk`,
-`F0ArgKeepsExit`), and by a look (`Runtime.look`) in `RecvPeek`'s and `RecvWait`'s rows, of which neither
-says anything: a certified program calls neither (`certified_noPeek`, `certified_noWait`).
+`F0ArgKeepsExit`), and an empty-mailbox look (`Runtime.LookKeepsExit`, trusted under `TCB-ORACLE`)
+in `RecvPeek`'s and `RecvWait`'s rows. Neither `certified_noPeek` nor `certified_noWait` is needed.
 
 A CUT build has the same theorem (`LandingAliveCut.lean`, `landing_alive_x86_cut`). AArch64 is not
 covered (its first hop is not proved; the certified build refuses the target).
@@ -108,12 +108,13 @@ theorem resolveUnwrapped_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
     obtain ⟨-, rfl, -⟩ := h
     exact none_
 
-/-- **The row's own effect fetches no exit** and returns, for every row but the two that look. -/
+/-- **The row's own effect fetches no exit** and returns, for every row. -/
 theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
     (argExit : F0ArgKeepsExit prog.atomName runtime)
+    (lookExit : runtime.LookKeepsExit)
     {sem : RowSem} {s : State W} {tr : Trace} {w₁ : W} {s' : State W}
     (h : RowSem.holds arch abi prog runtime sem s tr w₁ s')
-    (noLook : sem ≠ .recvPeek ∧ sem ≠ .recvWait) (alive : Unkilled runtime s) : runtime.fetchedExit w₁ = none := by
+    (alive : Unkilled runtime s) : runtime.fetchedExit w₁ = none := by
   obtain ⟨-, hw⟩ := alive
   cases sem with
   | yield =>
@@ -179,14 +180,39 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
   | arith op =>
     obtain ⟨-, rfl, -⟩ := h
     exact hw
-  | recvPeek => exact absurd rfl noLook.1
+  | recvPeek =>
+    obtain ⟨msgs, ws, wE, fetches, hlook, -⟩ := h
+    have afterE : runtime.fetchedExit wE = none := by
+      have hfe := fetches.fetchedExit arr
+      rw [hw] at hfe
+      exact hfe
+    exact (lookExit fetches hlook).trans afterE
   | recvNext =>
     obtain ⟨-, rfl, -⟩ := h
     exact hw
   | recvRemove =>
     obtain ⟨rfl, -⟩ := h
     exact hw
-  | recvWait => exact absurd rfl noLook.2
+  | recvWait =>
+    obtain ⟨_, _, msgs, wE, ws, fetches, -, -, -, rest⟩ := h
+    have afterE : runtime.fetchedExit wE = none := by
+      have hfe := fetches.fetchedExit arr
+      rw [hw] at hfe
+      exact hfe
+    split at rest
+    · obtain ⟨-, rfl, -⟩ := rest
+      exact afterE
+    · cases hlook : runtime.look wE s.proc.pid with
+      | none =>
+        rw [hlook] at rest
+        obtain ⟨-, rfl, -⟩ := rest
+        exact afterE
+      | some p =>
+        rw [hlook] at rest
+        obtain ⟨later, w⟩ := p
+        obtain ⟨hlater, rfl, -⟩ := rest
+        subst hlater
+        exact (lookExit fetches hlook).trans afterE
   | send =>
     obtain ⟨dest, msg, outcome, -, -, step, -⟩ := h
     have kept := arr.sendKeepsExit s.proc.world s.proc.pid dest msg
@@ -197,16 +223,17 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
     exact hw
   | unmodeled => exact h.elim
 
-/-- **A runtime call returns with no exit fetched**, for every row but the two that look. -/
+/-- **A runtime call returns with no exit fetched**, for every row. -/
 theorem rowSat_unkilled {thunkOf unpack exportOf} (arr : runtime.ArrivalsOk prog.f0Adm)
     (argExit : F0ArgKeepsExit prog.atomName runtime)
+    (lookExit : runtime.LookKeepsExit)
     {row : AbiRow} {s s' : State W} {tr : Trace}
     (h : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals row s tr s')
-    (noLook : row.sem ≠ .recvPeek ∧ row.sem ≠ .recvWait) (alive : Unkilled runtime s) : Unkilled runtime s' := by
+    (alive : Unkilled runtime s) : Unkilled runtime s' := by
   unfold RowSat at h
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, holds, arrive, ⟨-, -, exits⟩, -⟩ := h
-  have pending := exits noLook.1 alive.1
-  have own := holds_unkilled arr argExit holds noLook alive
+  have pending := exits alive.1
+  have own := holds_unkilled arr argExit lookExit holds alive
   refine ⟨pending, ?_⟩
   split at arrive
   · obtain ⟨msgs, exit, fetches, -, -, -, left⟩ := arrive
@@ -220,31 +247,27 @@ theorem rowSat_unkilled {thunkOf unpack exportOf} (arr : runtime.ArrivalsOk prog
   · rw [arrive.1]
     exact own
 
-/-- **No machine step fetches an exit** in a program without a `RecvPeek` or `RecvWait` call. -/
+/-- **No machine step fetches an exit**. -/
 theorem machEvStep_unkilled {thunkOf unpack exportOf} (arr : runtime.ArrivalsOk prog.f0Adm)
     (argExit : F0ArgKeepsExit prog.atomName runtime)
-    (noLook : ∀ g k c, (abiTable (W := W) arch thunkOf unpack exportOf).calleeAt prog g k = some c →
-      ((abiTable (W := W) arch thunkOf unpack exportOf).row c).sem ≠ .recvPeek ∧
-      ((abiTable (W := W) arch thunkOf unpack exportOf).row c).sem ≠ .recvWait)
+    (lookExit : runtime.LookKeepsExit)
     {s s' : State W} {tr : Trace}
     (step : MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s')
     (alive : Unkilled runtime s) : Unkilled runtime s' := by
   cases step with
-  | rtCall _ called _ sat => exact rowSat_unkilled arr argExit sat (noLook _ _ _ called) alive
+  | rtCall _ _ _ sat => exact rowSat_unkilled arr argExit lookExit sat alive
   | _ => exact alive
 
 theorem relSeg_unkilled {thunkOf unpack exportOf} (arr : runtime.ArrivalsOk prog.f0Adm)
     (argExit : F0ArgKeepsExit prog.atomName runtime)
-    (noLook : ∀ g k c, (abiTable (W := W) arch thunkOf unpack exportOf).calleeAt prog g k = some c →
-      ((abiTable (W := W) arch thunkOf unpack exportOf).row c).sem ≠ .recvPeek ∧
-      ((abiTable (W := W) arch thunkOf unpack exportOf).row c).sem ≠ .recvWait)
+    (lookExit : runtime.LookKeepsExit)
     {s s' : State W} {n : Nat} {tr : Trace}
     (path : Top.RelSeg (MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime)
       s n tr s')
     (alive : Unkilled runtime s) : Unkilled runtime s' := by
   induction path with
   | nil => exact alive
-  | cons first _ ih => exact ih (machEvStep_unkilled arr argExit noLook first alive)
+  | cons first _ ih => exact ih (machEvStep_unkilled arr argExit lookExit first alive)
 
 end BeamcProofs.Sim.MachEv
 
@@ -341,8 +364,7 @@ theorem landing_alive_of_hops {World : Type} {obj : Image}
     {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model funs bootRet literals)
     {st : Stages} {i : MachEvInst} {guard : MachEv.State World → Prop}
     (arr : model.runtime.ArrivalsOk i.prog.f0Adm) (argExit : F0ArgKeepsExit i.prog.atomName model.runtime)
-    (noLook : ∀ g k c, (i.tbl World).calleeAt i.prog g k = some c →
-      ((i.tbl World).row c).sem ≠ .recvPeek ∧ ((i.tbl World).row c).sem ≠ .recvWait)
+    (lookExit : model.runtime.LookKeepsExit)
     (outer : NativeHopAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj i
       guard)
     (worlds : ∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
@@ -366,7 +388,7 @@ theorem landing_alive_of_hops {World : Type} {obj : Image}
   have alive0 : Unkilled model.runtime s0 := by
     obtain ⟨_, -, init⟩ := mb.init
     exact ⟨init.2.2.2.2.2.2.2.2.1, by rw [mb.world]; exact fresh⟩
-  have alive : Unkilled model.runtime m := relSeg_unkilled arr argExit noLook seg alive0
+  have alive : Unkilled model.runtime m := relSeg_unkilled arr argExit lookExit seg alive0
   have notKilled : ¬ model.abi.envEndAt reached.cpu reached.world .killed := fun killed => by
     have held := (env.marks.landing.killed _ _ landed).mp killed
     rw [worlds related, alive.2] at held
@@ -400,6 +422,7 @@ theorem landing_alive_x86 {World : Type} {obj : Image}
     (booted : model.boot obj call process native)
     (fresh : model.runtime.fetchedExit process.world = none)
     (argExit : F0ArgKeepsExit (fun n => model.link.names.getD n "") model.runtime)
+    (lookExit : model.runtime.LookKeepsExit)
     {start : FullMachine.State World} (entry : SourceBoot source call process start)
     (safe : SafeFrom (LiftGuard.sourceStep model.runtime source) start)
     {trace : Trace} {reached : EventState (X86StOf obj.text obj.relocs) World}
@@ -437,8 +460,7 @@ theorem landing_alive_x86 {World : Type} {obj : Image}
   obtain ⟨second, relH, guarded, -⟩ :=
     machSimAtBoot_ofRun run obligations.backend env agrees i inst ret progOf litSees call process s0 mb
       trivial point lowEntry arr lowSafe
-  exact landing_alive_of_hops env arr argKept
-    (fun g k c called => ⟨certified_noPeek run inst g k c called, certified_noWait run inst g k c called⟩)
+  exact landing_alive_of_hops env arr argKept lookExit
     outer worlds second guarded rel0 relH mb fresh path landed
 
 end BeamcProofs.Top.General

@@ -60,6 +60,7 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
     (booted : model.boot obj call process native)
     (fresh : model.runtime.fetchedExit process.world = none)
     (argExit : F0ArgKeepsExit (fun n => model.link.names.getD n "") model.runtime)
+    (lookExit : model.runtime.LookKeepsExit)
     {start : FullMachine.State World} (entry : SourceBoot source call process start)
     (safe : SafeFrom (LiftGuard.sourceStep model.runtime source) start)
     {trace : Trace} {reached : EventState (X86StOf obj.text obj.relocs) World}
@@ -97,7 +98,7 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
       ⟨call, native, booted⟩ point lowEntry arr lowSafe
   exact landing_alive_of_hops env arr
     (argExit.of_names fun n => by rw [env.loads]; exact progOf.atomName n)
-    (fun g k c called => ⟨noPeek_of_encoded enc inst g k c called, noWait_of_encoded enc inst g k c called⟩)
+    lookExit
     outer worlds second guarded rel0 relH mb fresh path landed
 
 end BeamcProofs.Top.General

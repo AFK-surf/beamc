@@ -213,7 +213,7 @@ theorem order_rowSat (o : Ordering) :
       exact ⟨fun _ _ h => h, fun _ _ h => h⟩
     · rw [view]
       exact HeapView.Le.refl _
-  · refine ⟨(), order_holds o, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, fun h => h, fun _ h => h, fun _ h => h,
+  · refine ⟨(), order_holds o, ?_, ⟨rfl, .inl rfl, fun h => h⟩, fun h => h, fun _ h => h, fun _ h => h,
       fun _ _ _ _ => .inl rfl, fun h => h.1, fun h => h, fun h => h⟩
     rw [if_pos (show rowO.mayExhaust = true ∧ rowO.sem.ownsMailbox = false from ⟨rfl, rfl⟩)]
     exact ⟨[], none, Spec.Runtime.Fetches.done _, .nil, le_refl _, rfl, rfl⟩

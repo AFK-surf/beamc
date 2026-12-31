@@ -268,7 +268,7 @@ theorem raise_rowSat {runtime : Runtime W} (w : W) :
       exact kept r (by rintro rfl; revert hr; decide)
     · rw [v1]; rw [v0] at h; exact h
     · rw [v0, v1]; exact HeapView.Le.refl _
-  refine ⟨w, ⟨rfl, rfl, rfl, ?_⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨w, ⟨rfl, rfl, rfl, ?_⟩, ?_, ⟨rfl, .inl rfl, fun h => h⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [ite_eq_right (show ¬ Arch.x86.arg (st w b12 0 [caller] true).m 1 = 0 from (by decide +kernel : ¬ b12.regs 6 = 0))]
     refine ⟨?_, ?_, ?_⟩
     · show b13.mem.read64 (CTX + 0x30) = b12.regs 6; decide +kernel

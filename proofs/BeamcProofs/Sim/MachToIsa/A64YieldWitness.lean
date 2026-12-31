@@ -174,7 +174,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     rw [Function.update_of_ne (hkept r hr)]
   · have hnopin : ¬ ((ctxWord abiReal ms1 .xExtra).toNat + 8 * xExtraCap abiReal =
         ms1.stackLo.toNat) := by decide +kernel
-    refine ⟨rfl, fun _ => rfl, rfl, ?_, ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩, ?_, ⟨rfl, .inl rfl, fun _ h => h⟩, fun h => ?_, fun _ => ?_, fun _ => ?_,
+    refine ⟨rfl, fun _ => rfl, rfl, ?_, ⟨id, fun _ _ => rfl, fun l hl _ => hroots l hl⟩, ?_, ⟨rfl, .inl rfl, fun h => h⟩, fun h => ?_, fun _ => ?_, fun _ => ?_,
       fun h => absurd h.1 hnopin, fun h => absurd h.1.1 hnopin, fun h => absurd h.1 hnopin,
       -- HEAP-ALIGN: the witness returns heap top 0.
       fun _ => rfl⟩

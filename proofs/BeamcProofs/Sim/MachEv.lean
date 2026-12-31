@@ -1552,17 +1552,20 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .recvPeek, s, tr, w₁, s' =>
     -- Arrivals first (`fetch_signals`: on the priority hint, and again when the scan finds
     -- nothing; `Runtime.Fetches`), each kept message on its lane, then the peek over the grown
-    -- queue. Nothing to peek with an exit pending goes to `exit_helper` (the `Killed` end): no
-    -- successor here.
+    -- queue. After `fetch_signals` finds a pending exit, `beamrt` exits immediately
+    -- (`exit_helper`, #2649: `recv_peek_impl` on `prio_hint != 0`, `recv_peek_after_signals` on
+    -- empty queue), so the `Fetches` chain leaves `exit = none`. On the `prio_hint == 0` fast
+    -- path (`asm_ctx.rs:5915`) no fetch runs and an already-pending exit is preserved until the
+    -- queue drains (`s'.proc.pendingExit = s.proc.pendingExit ∧ (mbA.peek = none → ...)`).
     -- The look is a request of its own (`Runtime.look`): from the world the fetches leave it finds
     -- no further arrival and leaves `w₁`.
-    ∃ msgs exit ws wE, runtime.Fetches s.proc.pid s.proc.world msgs exit wE ∧
+    ∃ msgs ws wE, runtime.Fetches s.proc.pid s.proc.world msgs none wE ∧
       runtime.look wE s.proc.pid = some ([], w₁) ∧
       List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
         msgs ∧
       let mbA := s.proc.mbox.arrive ws (msgs.map (·.1))
-      let pend := s.proc.pendingExit.orElse fun _ => exit
-      tr = [] ∧ s'.proc.pendingExit = pend ∧ (mbA.peek = none → pend = none) ∧
+      tr = [] ∧ s'.proc.pendingExit = s.proc.pendingExit ∧
+      (mbA.peek = none → s.proc.pendingExit = none) ∧
       s'.proc.mbox = mbA.setPeeked mbA.peek ∧
       s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
   | .recvNext, s, tr, w₁, s' =>
@@ -2158,11 +2161,11 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
       -- collection) and `run_bif_xregs` returns without a pending check, so for `bifDirect` /
       -- `applyMfa` it rests on the admission condition that no admitted builtin fetches signals
       -- and then returns (RT-COLLECT-CONTRACT's THUNK-RETURN-EXIT text lists the ones that do);
-      -- `Raise` / `Send` / `RecvNext` / `RecvRemove` neither fetch nor collect; `RecvWait`'s
-      -- `holds` already has it. `RecvPeek`'s fast path does return with an exit pending
-      -- (`asm_ctx.rs:5519`, `SCOPE-LANDING-PENDING`); so would the receive-marker reserve
-      -- (`exports.rs:2007`), which has no row. Probed: machev-probe A1 (#2056).
-      (row.sem ≠ .recvPeek → s.proc.pendingExit = none → s'.proc.pendingExit = none))) ∧
+      -- Every call that fetches checks `pending_exit` before returning (#2649: `recv_peek_impl`
+      -- on `prio_hint != 0`, `marker_reserve_impl`, `OP_RECV_MARKER_RESERVE`), and the
+      -- `prio_hint == 0` fast path of `beamrt_recv_peek_thunk` fetches nothing, so every row
+      -- preserves `pendingExit = none`.
+      (s.proc.pendingExit = none → s'.proc.pendingExit = none))) ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).

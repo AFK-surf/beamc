@@ -401,7 +401,7 @@ theorem gcAlloc_sem (runtime : Runtime Unit) {thunkOf : Nat → Option ThunkKind
     refine ⟨(), ⟨rfl, rfl, by decide +kernel⟩, ?_⟩
     rw [ite_eq_left ⟨rfl, rfl⟩]
     exact ⟨[], none, Spec.Runtime.Fetches.done _, .nil, le_refl _, rfl, rfl⟩
-  mboxCtl := ⟨rfl, .inl rfl, fun _ h => h⟩
+  mboxCtl := ⟨rfl, .inl rfl, fun h => h⟩
   sep _ := sep_after
   off _ := ⟨fun _ _ h => (Option.some_ne_none _ h.symm).elim, fun _ h => (Bool.false_ne_true h).elim⟩
   bins _ := ⟨fun _ _ h => (Option.some_ne_none _ h.symm).elim,

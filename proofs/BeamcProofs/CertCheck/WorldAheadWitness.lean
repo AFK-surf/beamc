@@ -58,7 +58,7 @@ theorem afterCall_rowSat {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runt
     refine ⟨by rw [hmail]; simp, fun i w v hi hv => ⟨w, ?_, hv⟩⟩
     rw [hmail, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hi).1]
     exact hi
-  refine ⟨w₁, holds, ?_, ⟨rfl, Or.inl rfl, fun _ h => h⟩, id, fun _ => id, fun _ => id,
+  refine ⟨w₁, holds, ?_, ⟨rfl, Or.inl rfl, fun h => h⟩, id, fun _ => id, fun _ => id,
     fun _ _ _ _ => Or.inl rfl, fun h => h.1, id, id⟩
   rw [if_pos ⟨rfl, plain⟩]
   refine ⟨msgs, none, hf, ?_, ?_, ?_, ?_⟩

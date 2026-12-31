@@ -113,10 +113,10 @@ theorem rowKeepsNoExit_abiTable {arch : MachEv.Arch} {prog : MachEv.Prog} {runti
     {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} :
     RowKeepsNoExit arch mabi prog runtime (MachEv.abiTable arch thunkOf unpack exportOf) := by
-  intro row s s' tr h hs hp
+  intro row s s' tr h _ hp
   unfold MachEv.RowSat at h
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, -, exits⟩, -⟩ := h
-  exact exits hs hp
+  exact exits hp
 
 open MacroWindow in
 /-- **MACRO-FACTS of a followed run**, from the walk's position (`called`, `later`; `MacroRun.macroFacts_followed`),

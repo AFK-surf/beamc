@@ -140,7 +140,7 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
     Ahead runtime arch prog σs' σt' := by
   obtain ⟨pid, pending, f, mbox⟩ := ahead
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -, exits⟩, -⟩ := sat
-  have alive' := exits (fun h => by rw [h] at plain; cases plain) alive
+  have alive' := exits alive
   have eff := own w₁ holds
   -- The words the call kept.
   have keep : WordsKeep (heapView arch prog σt) (heapView arch prog σt') σt.proc.mailbox σt'.proc.mailbox := by

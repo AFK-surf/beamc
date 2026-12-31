@@ -368,7 +368,7 @@ theorem makeFun_sem (runtime : Runtime Unit) :
     refine ⟨(), makeFun_holds runtime, ?_⟩
     rw [ite_eq_left ⟨rfl, rfl⟩]
     exact ⟨[], none, Spec.Runtime.Fetches.done _, .nil, le_refl _, rfl, rfl⟩
-  mboxCtl := ⟨rfl, .inl rfl, fun _ h => h⟩
+  mboxCtl := ⟨rfl, .inl rfl, fun h => h⟩
   sep _ := sep_after
   off _ := ⟨off_after, offSep_after⟩
   bins _ := ⟨fun _ _ h => (Option.some_ne_none _ h.symm).elim,

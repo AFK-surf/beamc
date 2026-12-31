@@ -87,8 +87,8 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   mboxCtl : s'.proc.pid = ms.proc.pid ∧ ((s'.proc.pendingExit = ms.proc.pendingExit ∨
     ∃ w msgs e w', signals runtime w ms.proc.pid msgs (some e) w' ∧
       s'.proc.pendingExit = ms.proc.pendingExit.orElse fun _ => some e) ∧
-    -- `RowSat`'s per-row exit clause (probed: A1, #2056).
-    (row.sem ≠ .recvPeek → ms.proc.pendingExit = none → s'.proc.pendingExit = none))
+    -- `RowSat`'s per-row exit clause (all rows since #2649).
+    (ms.proc.pendingExit = none → s'.proc.pendingExit = none))
   sep : Separated arch abi ms → Separated arch abi s'
   off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem ms ∧ BinsSeparated abi ms → BinsInMem s' ∧ BinsSeparated abi s'
