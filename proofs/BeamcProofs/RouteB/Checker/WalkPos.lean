@@ -305,7 +305,10 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
     (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (R.T.st k) d y)
     (tail : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y →
-      k < n → B P R.T.st (k + 1)) : AtWalk P R.T.st n k := by
+      k < n → B P R.T.st (k + 1))
+    (hnd : ∀ i, i < n → AtHandlerResolver P (R.T.st i) → (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      NoTrap P (R.T.st (i + 1)) ∧ (i + 1 < n → NoTrap P (R.T.st (i + 2)) ∧ HandlerJump P (R.T.st (i + 2)))) :
+    AtWalk P R.T.st n k := by
   obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, -, hA, ht, -, hT, hr, fa, hb⟩ := h
   have F := fn g hg
   have hpcT : TgtPc (P.X g) (P.W g) pin ci (R.T.st k) y := by
@@ -315,7 +318,7 @@ theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n 
   exact ⟨⟨g, pin, ci, y, hg, F.func, F.prog, F.code, hpcT, absorbed g hg,
     no_trap_call ⟨fun _ => 0, fun _ => 0, none, none, none⟩ CutStepGlue.gcGrows hA hT hr hb fa (F.ends ci) F.link
       F.lits F.stat,
-    fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, notEdge, tail⟩⟩
+    fun c l hc hl => F.cutLabel ci hs _ c l hc hl, moved, notEdge, tail, hnd⟩⟩
 
 /-- **At every boundary of a run the whole-program instance follows**, up to a running position `n`: a walk position,
 or an op of a propagation code. Named premises: `absorbed`, `tail` (MACRO-FACTS), `moved` and `notEdge`
@@ -336,7 +339,9 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     (notEdge : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (R.T.st k) d y)
     (tail : ∀ k, k < n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
-      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y → B P R.T.st (k + 1)) :
+      ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (R.T.st k) d y → B P R.T.st (k + 1))
+    (hnd : ∀ i, i < n → AtHandlerResolver P (R.T.st i) → (R.T.st (i + 1)).m.regs P.arch.retReg = 0 →
+      NoTrap P (R.T.st (i + 1)) ∧ (i + 1 < n → NoTrap P (R.T.st (i + 2)) ∧ HandlerJump P (R.T.st (i + 2)))) :
     ∀ k, k ≤ n → B P R.T.st k →
       AtWalk P R.T.st n k ∨ (OnProp P (R.T.st k) ∧ (k < n → B P R.T.st (k + 1))) := by
   intro k hk hb
@@ -349,7 +354,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     intro c π i hI hex
     rcases onWalk_or_prop fn len lastNoCall hI hex with ⟨g, pin, ci, y, h⟩ | ⟨L, j, σ1, hj, hu, hp⟩
     · exact .inl (atWalk_of fn absorbed h (moved k hk hb g pin ci y h) (notEdge k hk hb g pin ci y h)
-        (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht))
+        (fun c d hc ht hlt => tail k hlt hb g pin ci y h c d hc ht) hnd)
     · refine .inr ⟨?_, fun hlt => hRB _ ((hp.2 0 (by omega) fun m e => Nat.lt_of_lt_of_le hlt (hin m e)).1)⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
       exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
@@ -380,6 +385,9 @@ structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ
   tail : ∀ k, k < n → B P τ.st k → ∀ g pin ci y,
     OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
     ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (τ.st k) d y → B P τ.st (k + 1)
+  /-- Raised `try/catch` `ApplyMfa` handler check window. -/
+  hnd : ∀ i, i < n → AtHandlerResolver P (τ.st i) → (τ.st (i + 1)).m.regs P.arch.retReg = 0 →
+    NoTrap P (τ.st (i + 1)) ∧ (i + 1 < n → NoTrap P (τ.st (i + 2)) ∧ HandlerJump P (τ.st (i + 2)))
 
 /-- A run's state that steps is running. -/
 theorem running_of_step {τ : Traj (edgeW P mabi) s0} {k : Nat} (h : InLen τ.len (k + 1)) :
@@ -421,7 +429,7 @@ theorem atB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
     runs unw (fun k hk => by
       have hk' : F.B k := hk
       rw [hF.bounds] at hk'
-      exact hk') hin h.absorbed h.moved h.notEdge h.tail k hk hb with hw | hp
+      exact hk') hin h.absorbed h.moved h.notEdge h.tail h.hnd k hk hb with hw | hp
   · exact .inl ⟨hw.walk⟩
   · exact .inr hp
 
