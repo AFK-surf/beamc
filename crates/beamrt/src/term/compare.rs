@@ -300,6 +300,7 @@ impl Process {
     }
 
     /// [`Process::compare`] and [`Process::equal`] for compiled code.
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline(always)]
     pub(crate) fn compare_here(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<Ordering> {
         let mut look = Look::new();
@@ -307,6 +308,7 @@ impl Process {
         look.settled(self, found, true)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline(always)]
     pub(crate) fn equal_here(&mut self, a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
         let mut look = Look::new();

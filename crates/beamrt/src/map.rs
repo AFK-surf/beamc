@@ -1870,7 +1870,7 @@ fn take_one<A: TermAlloc + ?Sized>(mut a: &mut A, glance: &mut Glance, m: Eterm,
     if meta(m).0 != KIND_ROOT {
         return take_from_node(&mut a, glance, m, k, hash);
     }
-    hamt_take(a, &mut By::Look(glance), m, k, hash)
+    hamt_take(&mut a, &mut By::Look(glance), m, k, hash)
 }
 
 /// The same of an interior node, which the debug BIF exposes. What is left is an ordinary map.
@@ -1917,8 +1917,8 @@ fn without_entry<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, removed: usize) -> 
     make_flat_from(a, remaining(flat_keys(m), flat_vals(m), removed))
 }
 
-fn hamt_take<A: TermAlloc + ?Sized>(
-    a: &mut A,
+fn hamt_take(
+    a: &mut dyn TermAlloc,
     by: &mut By,
     map: Eterm,
     key: Eterm,

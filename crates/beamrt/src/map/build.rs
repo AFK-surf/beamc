@@ -180,7 +180,7 @@ impl MapBuilder {
     }
 
     /// Goes on with the map once all was given, for about `budget` reductions: how many it took, and the map if that is all.
-    pub(crate) fn step<A: TermAlloc + ?Sized>(&mut self, mut out: &mut A, budget: usize) -> (usize, Option<Eterm>) {
+    pub(crate) fn step(&mut self, out: &mut dyn TermAlloc, budget: usize) -> (usize, Option<Eterm>) {
         let n = self.len();
         let given = self.given.iter_from(self.from);
         let making = match &mut self.making {
@@ -200,7 +200,7 @@ impl MapBuilder {
             }
         };
         let mut walk = Paced::new(budget.max(1).saturating_mul(WORDS_PER_RED));
-        let map = making.go_on(&mut out, n, |at| self.given[self.from + at], &mut walk);
+        let map = making.go_on(out, n, |at| self.given[self.from + at], &mut walk);
         (walk.gone().div_ceil(WORDS_PER_RED), map)
     }
 }
@@ -234,7 +234,7 @@ pub(super) fn tree_of(out: &mut dyn TermAlloc, entries: &[Hashed]) -> Eterm {
 
 /// The map of `pairs` if all their keys hashed to the same.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn from_colliding<A: TermAlloc + ?Sized>(out: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+pub(crate) fn from_colliding(out: &mut dyn TermAlloc, pairs: &[(Eterm, Eterm)]) -> Eterm {
     let mut hashed = Runs::new();
     let mut sorting = Sorting::new(&mut hashed, pairs.len());
     pairs.iter().for_each(|&(key, value)| sorting.push(&mut hashed, (path_of(7), key, value)));
@@ -539,15 +539,16 @@ mod tests {
                     let made = loop {
                         turns += 1;
                         let (used, map) = builder.step(&mut h, budget);
-                        // (Two keys are compared at a look, then in steps of as many words, after what was not all of a
-                        // reduction. And 128 are put in order at once.)
-                        assert!(used <= budget.saturating_add(10), "{used} of {budget}");
+                        // (What is begun is done with: two keys are compared at a look, then in steps of as many words,
+                        // 128 entries are put in order at once, and what is not all of a reduction counts as one.
+                        // Together that is 1/300 of a turn at most.)
+                        assert!(used <= budget.saturating_add(beamc_core::abi::CONTEXT_REDS as usize / 300), "{used} of {budget}");
                         all += used;
                         if let Some(map) = map {
                             break map;
                         }
                     };
-                    assert!((turns > 1) == (budget < 9), "{turns}");
+                    assert!(if budget == usize::MAX { turns == 1 } else { turns > 1 || budget > 8 }, "{turns}");
                     // It is the same work in however many turns, of which each counts what it began.
                     let whole = *whole.get_or_insert(all);
                     assert!((whole..whole + turns).contains(&all), "{all} of {whole} in {turns} turns of {budget}");

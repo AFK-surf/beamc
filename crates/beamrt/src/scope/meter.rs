@@ -182,7 +182,7 @@ pub(crate) const PER_RED: u64 = WORDS_PER_RED as u64 * WORD;
 
 pub(super) fn pass_metered(words: usize) -> bool {
     // (No more than any scope has.)
-    Meter::new().goes(words.min(1 << 48))
+    Meter::new().goes((words as u64).min(1 << 48) as usize)
 }
 
 pub(super) fn admit_metered(terms: &mut dyn Iterator<Item = Eterm>) -> bool {

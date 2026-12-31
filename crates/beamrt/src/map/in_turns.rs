@@ -299,7 +299,7 @@ fn is_searched(m: Eterm) -> bool {
 }
 
 /// [`put_one`] into a map that [`is_searched`], and does not become a tree by that.
-fn put_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Option<Eterm> {
+fn put_known(a: &mut dyn TermAlloc, known: &Known, m: Eterm, k: Eterm, v: Eterm, exact: bool) -> Option<Eterm> {
     if is_hamt(m) {
         return hamt_update(a, &mut By::Known(known), m, k, v, known.hash, exact)?;
     }
@@ -310,7 +310,7 @@ fn put_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm
 }
 
 /// [`take_one`] of a key that is in such a map, which a tree stays after that.
-fn remove_known<A: TermAlloc + ?Sized>(a: &mut A, known: &Known, m: Eterm, k: Eterm) -> Option<(Eterm, Eterm)> {
+fn remove_known(a: &mut dyn TermAlloc, known: &Known, m: Eterm, k: Eterm) -> Option<(Eterm, Eterm)> {
     if is_hamt(m) {
         return hamt_take(a, &mut By::Known(known), m, k, known.hash)?;
     }
@@ -672,7 +672,7 @@ mod tests {
         let cost = |p: &mut Process, m: Eterm, keys: &[i64]| {
             p.ctx.reds_left = 4000;
             let mut values = vec![MaybeUninit::uninit(); keys.len()];
-            let absent = get_all(p, m, keys.len(), |_, i| Eterm::small(keys[i]), &mut values).ok().expect("in one turn");
+            let absent = get_all(p, m, keys.len(), |_, i| Eterm::small(keys[i]), &mut values).unwrap_or_else(|_| panic!("in one turn"));
             assert_eq!(absent, keys.iter().find(|&&key| key >= N).map(|&key| Eterm::small(key)));
             4000 - p.ctx.reds_left
         };
@@ -707,7 +707,7 @@ mod tests {
         let whole = |p: &mut Process, name: &str, args: &[Eterm]| {
             p.ctx.reds_left = 1_000_000;
             let made = crate::bif::call_entry(p, crate::bif::every_entry().into_iter().find(|entry| format!("{}:{}", entry.module, entry.name) == name).expect(name), args);
-            assert!(term::eq_exact(made.ok().expect("a map"), map.expect("a map")));
+            assert!(made.is_ok_and(|made| term::eq_exact(made, map.expect("a map"))));
             1_000_000 - p.ctx.reds_left
         };
         let list: Vec<_> = pairs.iter().map(|&(key, value)| crate::heap::make_tuple(&mut p, &[key, value])).collect();
