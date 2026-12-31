@@ -726,7 +726,7 @@ theorem rowAt_pos_of_start {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨hst0, hnp0, hnb0⟩ := srcStart_zero hs
   refine rowAt_pos_eq h1 rest nb ?_ ?_ h2 hk runs hrow
   · simp only [hst0]; exact Cnt.zero
-  · exact ⟨by omega, fun i hi => absurd hi (by omega)⟩
+  · exact ⟨by dsimp only; omega, fun i hi => by dsimp only at hi; omega⟩
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
