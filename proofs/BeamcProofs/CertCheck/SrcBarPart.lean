@@ -704,6 +704,30 @@ theorem rowAt_pos_eq {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
   obtain ⟨b', k', l, ho, hbv, hkv⟩ := src_row_at_pos c hi (by rw [hb]; exact h2.hsb) harm hfr (by omega) hk runs hrow
   exact ⟨b', k', l, ho, hbv.trans hb, hkv⟩
 
+/-- `rowAt_pos_eq` starting from `SrcStart` (discharging `Cnt.zero` and `Paired` via `srcStart_zero`). -/
+theorem rowAt_pos_of_start {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    {hpx : pi.val < X.cert.paths.val.length} {hpc : pi.val < X.cert.cut.paths.val.length}
+    {x' xe : WSt}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (rest : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+      X.cert.cut.paths.val[pi.val])) x' xe)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b sb bu fr z)
+    (hk : z.2.2.2.1.val < sb.instrs.val.length)
+    (runs : fr ≠ ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val)
+    {o : Option (Std.Usize × Std.Usize × Bool)}
+    (hrow : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] z.2.1.step = ok o) :
+    ∃ b' k' l, o = some (b', k', l) ∧ b'.val = b ∧ k'.val = z.2.2.2.1.val := by
+  obtain ⟨hst0, hnp0, hnb0⟩ := srcStart_zero hs
+  refine rowAt_pos_eq h1 rest nb ?_ ?_ h2 hk runs hrow
+  · simp only [hst0]; exact Cnt.zero
+  · exact ⟨by omega, fun i hi => absurd hi (by omega)⟩
+
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
