@@ -180,7 +180,7 @@ theorem postBar_of_inv {X : CutCtx World} {entryCsr' : Nat → BitVec 64} {pin :
           ov ≠ ssa_sym.sym.NONE → st2.raw.val[ov.val]? ≠ some true →
           ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
           σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val) ∧
-        ar2.nodes.val <+: arS.nodes.val ∧
+        BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS ∧
         BeamcProofs.SsaSym.EnvTyped X.f Es ∧
         Es.literal = X.link.literal ∧
         X.SrcNames Es ∧
@@ -443,7 +443,7 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
           smf_allow.val[ov.val]? = some true →
           ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
           σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val) ∧
-        ar2.nodes.val <+: arS.nodes.val ∧
+        BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS ∧
         BeamcProofs.SsaSym.EnvTyped X.f Es ∧
         Es.literal = X.link.literal ∧
         X.SrcNames Es ∧
@@ -540,11 +540,35 @@ theorem postBar_of_inv_allow {X : CutCtx World} {entryCsr' : Nat → BitVec 64} 
     rw [if_pos ⟨hne_ov, hregs w ov hw hnode hne_ov hnr⟩]
     exact hes
 
+/-- `absNode` is injective on `.Val`. -/
+theorem absNode_eq_val_iff (n : BeamcCore.Opt.ssa_sym.sym.Node) (ov : Std.U32) :
+    BeamcProofs.SsaSym.Ext.absNode n = .val ov.val ↔ n = .Val ov := by
+  constructor
+  · intro h
+    cases n <;> simp only [BeamcProofs.SsaSym.Ext.absNode] at h
+    · exact congrArg BeamcCore.Opt.ssa_sym.sym.Node.Val (UScalar.eq_of_val_eq (by injection h))
+    all_goals try (split at h <;> cases h)
+    all_goals cases h
+  · intro h; subst h; rfl
+
+/-- An `absArena` prefix preserves `.Val` node lookups. -/
+theorem absPrefix_getElem?_val {a b : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hpre : BeamcProofs.SsaSym.Ext.absArena a <+: BeamcProofs.SsaSym.Ext.absArena b)
+    {i : Nat} {ov : Std.U32} (h : a.nodes.val[i]? = some (.Val ov)) :
+    b.nodes.val[i]? = some (.Val ov) := by
+  have ha : (BeamcProofs.SsaSym.Ext.absArena a)[i]? = some (.val ov.val) := by
+    simp [BeamcProofs.SsaSym.Ext.absArena, h, BeamcProofs.SsaSym.Ext.absNode]
+  have hb := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre ha
+  simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, Option.map_eq_some_iff] at hb
+  obtain ⟨n, hn, heq⟩ := hb
+  rw [(absNode_eq_val_iff n ov).mp heq] at hn
+  exact hn
+
 /-- `hlinkT` for `postBar_of_inv_allow` from `ValLinkV`, `DeadIsMapGet`, `EnvTyped`, and `VnLane`. -/
 theorem hlinkT_of_valLink {X : CutCtx World} {ar2 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS ps' : certcheck_mach.path_check.P}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {Es : Env}
-    (hpre : ar2.nodes.val <+: arS.nodes.val)
+    (hpre : BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS)
     (hlink : ValLinkV arS arS vn Es)
     (hnd : DeadIsMapGet arS psS ps' vn Es)
     (hvnl : BeamcProofs.CertCheck.VnLane.VnLane vn)
@@ -554,9 +578,11 @@ theorem hlinkT_of_valLink {X : CutCtx World} {ar2 arS : BeamcCore.Opt.ssa_sym.sy
   intro b u t v hnode hft hvn
   have hlt2 := (List.getElem?_eq_some_iff.mp hnode).1
   have hnodeS : arS.nodes.val[b]? = some (.Val u) :=
-    BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
+    absPrefix_getElem?_val hpre hnode
+  have hlen_le : ar2.nodes.val.length ≤ arS.nodes.val.length := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using hpre.length_le
   have hden : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es b = some v := by
-    rcases hlink b t v (Nat.lt_of_lt_of_le hlt2 hpre.length_le) hvn with hd | hdead
+    rcases hlink b t v (Nat.lt_of_lt_of_le hlt2 hlen_le) hvn with hd | hdead
     · exact hd
     · exact absurd hnodeS ((hnd b t v hdead hvn).2 u)
   rw [BeamcProofs.SsaSym.denote] at hden
@@ -780,7 +806,7 @@ theorem postBar_of_inv_allow_src {X : CutCtx World} {entryCsr' : Nat → BitVec 
           smf_allow.val[ov.val]? = some true →
           ¬ BeamcProofs.SsaSym.Ext.RawId X.f ov →
           σp.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry ov) = Es.val ov.val) ∧
-        ar2.nodes.val <+: arS.nodes.val ∧
+        BeamcProofs.SsaSym.Ext.absArena ar2 <+: BeamcProofs.SsaSym.Ext.absArena arS ∧
         BeamcProofs.SsaSym.EnvTyped X.f Es ∧
         Es.literal = X.link.literal ∧
         X.SrcNames Es ∧
@@ -880,9 +906,11 @@ theorem postBar_of_inv_allow_src {X : CutCtx World} {entryCsr' : Nat → BitVec 
       vn w.val = some (.Term, v) → evFull ov = some v := by
     intro w ov v hw hnode hne_ov hnr hvn
     have hlt_ar2 := (List.getElem?_eq_some_iff.mp hnode).1
-    have hden := hlink w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hpre.length_le) hvn
+    have hlen_le : ar2.nodes.val.length ≤ arS.nodes.val.length := by
+      simpa [BeamcProofs.SsaSym.Ext.absArena] using hpre.length_le
+    have hden := hlink w.val .Term v (Nat.lt_of_lt_of_le hlt_ar2 hlen_le) hvn
     have hnodeS : arS.nodes.val[w.val]? = some (.Val ov) :=
-      BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hnode
+      absPrefix_getElem?_val hpre hnode
     have hes : Es.val ov.val = some v := by
       rcases hden with hd | hdead
       · rw [BeamcProofs.SsaSym.denote] at hd
@@ -2648,7 +2676,7 @@ theorem hregs_of_srcRows_allow {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
       ok smf_allow)
     (hovS : arS.overflow = false)
     (hboundS : (BeamcProofs.SsaSym.Ext.absArena arS).length < BeamcProofs.SsaSym.NONE)
-    (hpre0 : arS0.nodes.val <+: arS.nodes.val)
+    (hpre0 : BeamcProofs.SsaSym.Ext.absArena arS0 <+: BeamcProofs.SsaSym.Ext.absArena arS)
     (hden : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es
       X.f X.entry psS σp.frame.regs (b, k))
     {ov : Std.U32} (ha : smf_allow.val[ov.val]? = some true)
@@ -2664,23 +2692,12 @@ theorem hregs_of_srcRows_allow {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
   · have hreg := hden.2.1 ov (he.trans he0) (hr.trans hr0)
     exact (hreg.1 hnr).symm
   · have hreg := (hden.1 ov w (he.trans he0) hwne).2
-    have hnodeS := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre0 hnode0
+    have hnodeS := absPrefix_getElem?_val hpre0 hnode0
     have hd : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w =
         Es.val ov.val := by
       rw [BeamcProofs.SsaSym.denote]
       simp [BeamcProofs.SsaSym.Ext.absArena, hnodeS, BeamcProofs.SsaSym.Ext.absNode]
     exact (hreg.1 hnr).symm.trans hd
-
-/-- `absNode` is injective on `.Val`. -/
-theorem absNode_eq_val_iff (n : BeamcCore.Opt.ssa_sym.sym.Node) (ov : Std.U32) :
-    BeamcProofs.SsaSym.Ext.absNode n = .val ov.val ↔ n = .Val ov := by
-  constructor
-  · intro h
-    cases n <;> simp only [BeamcProofs.SsaSym.Ext.absNode] at h
-    · exact congrArg BeamcCore.Opt.ssa_sym.sym.Node.Val (UScalar.eq_of_val_eq (by injection h))
-    all_goals try (split at h <;> cases h)
-    all_goals cases h
-  · intro h; subst h; rfl
 
 /-- Along any `SrcRows` prefix, the abstract arena grows monotonically. -/
 theorem srcRows_absPrefix {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
