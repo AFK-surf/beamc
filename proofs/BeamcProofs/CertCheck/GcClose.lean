@@ -51,7 +51,7 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
         (∀ stp lit pol, (stp, lit, pol, y.2.1.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
         ∀ alv, certcheck_mach.path_check.alive_at psS y.2.1.epoch = ok alv →
           certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv := by
-  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
   have ne1 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠ (y, psT) := by
     intro h; have := congrArg (·.1.2.2.2.2) h; dsimp at this; rw [hy] at this; cases this
   have ne2 : ((arE, stE, curE, certcheck_mach.Ev.End stp e, false), psE) ≠
@@ -60,7 +60,7 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨st3, hp3, rest⟩ := rtg_rest_event run hi hte ne1 ne2
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      X.f (alloc.vec.Vec.deref bar_cont)) (y, psT)
+      X.f (alloc.vec.Vec.deref bar_cont) (alloc.vec.Vec.deref smf_allow)) (y, psT)
       ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp3)
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)
@@ -257,7 +257,8 @@ theorem src_sync_arena {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
 
 /-- The target walk from a state on only grows the arena. -/
 theorem rtg_grow (R : Reads) (gcG : GcGrows) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
-    {a b : RState} (h : Relation.ReflTransGen (MStep s ch f bar_cont) a b) (g : Good b.1) :
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
+    {a b : RState} (h : Relation.ReflTransGen (MStep s ch f bar_cont smf_allow) a b) (g : Good b.1) :
     a.1.1.nodes.val <+: b.1.1.nodes.val := by
   induction h with
   | refl => exact List.prefix_refl _
@@ -328,7 +329,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       EpsOk X.linked X.f Es arS psS y.2.1.epoch.val → EpsOk X.linked X.f Es arS psS st2.epoch.val := by
     intro arS0 psS0 wS0 hs arS psS Es okS preS logS typedS envT hlit hnames link eps
     obtain ⟨hep, -, hrec⟩ := gc_epochs R ht hy hs hpc hsg hi hte
-    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
+    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) rfl al
@@ -351,7 +352,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       (r : Std.U32) v, arS0.nodes.val <+: arS.nodes.val → (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) →
       AliveNode ps' st2.epoch.val r → AliveNode psT y.2.1.epoch.val r ∧ (rv r v → rv' r v) := by
     intro arS0 psS0 wS0 hs arS r v preS hf a
-    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
+    obtain ⟨_, _, arE, stE, curE, stp, e, psE, ⟨bar_cont, smf_allow, run⟩, -, preE, -, -⟩ := tgt_rest R ht hy hs
     have pre : y.1.nodes.val <+: arS.nodes.val :=
       (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans (preE.trans preS)
     have a1 : ∃ (e : Std.U32) (alv : alloc.vec.Vec Std.U32), e.val = y.2.1.epoch.val ∧

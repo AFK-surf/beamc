@@ -395,7 +395,7 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
     obtain ⟨z, q, wz, rz, gz, -⟩ := run_between rfl j y psT hw hy 0 (Nat.zero_le _)
     obtain ⟨rfl, rfl⟩ := WalkRun.zero wz rfl
     have no4 : ar4.overflow = false := by
@@ -700,7 +700,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, -, -, hpr, -, hsm, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
     have no4 : ar4.overflow = false := by
       have g0 := walkRun_grow reads0 gc (barGrows gc) hw (.inl (BeamcProofs.RouteB.Checker.Walk.iter_running hi))
       have g1 := iter_grow hi (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
