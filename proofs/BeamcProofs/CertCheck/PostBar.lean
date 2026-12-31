@@ -995,8 +995,8 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          rw [← hveq] at hmem
-          exact hw _ hmem
+          have hveq' : _ = v.val[d1.val] := by simpa using hveq
+          exact hw _ (hveq' ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0],
                by dsimp only; rw [hback1 false, List.getElem?_set_ne hne, hr0]⟩
@@ -1006,8 +1006,8 @@ theorem clear_defs_keeps_outside {v : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)
         have hne : u.val ≠ w := by
           rw [hu_eq]
           have hmem : v.val[d1.val] ∈ v.val := List.getElem_mem hdlt
-          rw [← hveq] at hmem
-          exact hw _ hmem
+          have hveq' : _ = v.val[d1.val] := by simpa using hveq
+          exact hw _ (hveq' ▸ hmem)
         have ⟨he0, hr0⟩ := hP w hw
         exact ⟨by dsimp only; rw [hback ssa_sym.sym.NONE, List.getElem?_set_ne hne, he0], hr0⟩
     · rw [if_neg hlt] at step
