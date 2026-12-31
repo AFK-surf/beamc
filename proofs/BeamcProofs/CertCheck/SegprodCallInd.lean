@@ -1069,7 +1069,9 @@ theorem resolver_handler_call_at_congr (r : Rest p p') {pos : Usize}
   rw [hmo]; apply (bind_eq_ok _ _ _).mpr; refine ⟨mo, rfl, ?_⟩
   obtain ⟨⟨p1, cmp0_ok⟩, hcmp0, h⟩ := (bind_eq_ok _ _ _).mp h
   have hcmp0' : p1 = p' ∧ (match mo with
-      | .CmpRI a imm => do let b ← if a = p.ri.cret then ok (imm = 0#i32) else ok false; ok (p, b)
+      | .CmpRI a imm => do
+          let b ← if a = p.ri.cret then ok (decide (imm = 0#i32)) else ok false
+          ok (p, b)
       | _ => ok (p, false)) = ok (p, cmp0_ok) := by
     cases mo with
     | CmpRI a imm =>
@@ -1317,8 +1319,10 @@ theorem apply_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {pos : Usi
           | Err ev =>
             simp only [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            have hres := ControlFlow.Break.inj (Result.ok_injective hcf)
-            rw [← hres] at hr2
+            have hres : residual = core.result.Result.Err ev := by
+              have h' := Result.ok_injective hcf
+              simpa using h'
+            rw [hres] at hr2
             dsimp only at hr2 er
             rw [← Result.ok_injective hr2] at er
             cases er
@@ -1368,8 +1372,10 @@ theorem apply_handler_call_rp {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {p
           | Err ev =>
             simp only [core.result.Result.Insts.CoreOpsTry.branch,
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hcf hr2
-            have hres := ControlFlow.Break.inj (Result.ok_injective hcf)
-            rw [← hres] at hr2
+            have hres : residual = core.result.Result.Err ev := by
+              have h' := Result.ok_injective hcf
+              simpa using h'
+            rw [hres] at hr2
             dsimp only at hr2 er
             rw [← Result.ok_injective hr2] at er
             cases er
