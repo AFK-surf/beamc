@@ -627,7 +627,7 @@ theorem raise_followed :
       refine .inl ⟨by show 27 < 31; omega, ⟨2#u32, rfl, rfl⟩, ?_⟩
       intro j l' ha hj hlb
       have hj' : j < 31 := hj
-      interval_cases j <;> simp [fMach, fOps] at hlb
+      interval_cases j <;> first | omega | simp [fMach, fOps] at hlb
     have h2lt : 2 < labels.val.length := by
       rw [htab.1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide
     have hlab2 : labels.val[2]? = some 27#usize := by
@@ -640,11 +640,12 @@ theorem raise_followed :
       obtain ⟨fr, hfr, j, hj⟩ := BeamcProofs.RouteB.Checker.FrameScan.frameScan (hmf1 ▸ hc.frame) he
       have hjlt : j < 31 := (List.getElem?_eq_some_iff.mp hj).1
       have hfr8 : fr = 8#u32 := by
-        interval_cases j <;> first | (cases hj; rfl) | (exfalso; revert hj; simp [fMach, fOps])
+        interval_cases j <;> simp [fMach, fOps] at hj
+        exact hj.symm
       exact hfr.trans (congrArg some hfr8)
     obtain ⟨ri, hri, hregs⟩ := hc.ri
-    have hri' : ri = BeamcCore.Mach.mach.X86_REGS := by
-      have hx : BeamcCore.Mach.mach.reg_info .LinuxX86_64 = ok BeamcCore.Mach.mach.X86_REGS := rfl
+    have hri' : ri = beamc_core.mach.X86_REGS := by
+      have hx : BeamcCore.Mach.mach.reg_info .LinuxX86_64 = ok beamc_core.mach.X86_REGS := rfl
       exact Result.ok_injective (hri.symm.trans hx)
     subst hri'
     have hcret : ((P D W).W 1).p0.ri.cret = 0#u8 := by
@@ -658,17 +659,17 @@ theorem raise_followed :
     have succ27 : (27#usize : Usize) + 1#usize = ok 28#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 27#usize) rfl
       have hv := UScalar.add_equiv (27#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 28#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 28#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     have succ28 : (28#usize : Usize) + 1#usize = ok 29#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 28#usize) rfl
       have hv := UScalar.add_equiv (28#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 29#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 29#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     have succ29 : (29#usize : Usize) + 1#usize = ok 30#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 29#usize) rfl
       have hv := UScalar.add_equiv (29#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 30#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 30#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     obtain ⟨i31, succ30⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := fMach) (i := 30#usize) rfl
     have hnv : abi.TERM_THE_NON_VALUE = 19#u64 := by unfold abi.TERM_THE_NON_VALUE; rfl
@@ -701,7 +702,14 @@ theorem raise_followed :
       simp only [bind_ok]
       rw [if_neg hne27, succ27]
       unfold mach_verify.segprod.prop_from
-      simp only [bind_ok, show _ = ok 3#u8 from hacc, decide_true]
+      have hl : mach_verify.segprod.prop_from_loop ((P D W).W 1).p0.ri.pool ((P D W).W 1).p0.ri.falloc
+          ((P D W).W 1).p0.ri.args ((P D W).W 1).p0.ri.rets ((P D W).W 1).p0.ri.s0 ((P D W).W 1).p0.ri.s1
+          ((P D W).W 1).p0.ri.sp ((P D W).W 1).p0.ri.ctx ((P D W).W 1).p0.ri.reds ((P D W).W 1).p0.ri.heap
+          ((P D W).W 1).p0.ri.cret ((P D W).W 1).p0.ri.fs0 ((P D W).W 1).p0.ri.fs1 ((P D W).W 1).p0.label_pos
+          ((P D W).W 1).p0.cut_of ((P D W).W 1).p0.frame ((P D W).W 1).p0.steps ((P D W).W 1).p0.ends
+          ((P D W).W 1).p0.resolved ((P D W).W 1).p0.resolver_pos ((P D W).W 1).p0.last_callind
+          ((P D W).W 1).p0.exc_branches fMach ((P D W).W 1).p0.ri.cret 0#u8 28#usize false = ok 3#u8 := hacc
+      simp only [bind_ok, hl, decide_true]
     exact hnp hpb
   have M := fun t => StubRun.macroFacts_run (BeamcProofs.SsaSym.W.Reads.ofState s0.m) (progStat A)
     (CutCallers.ulensOf_pos prog) (CutCallers.ulensOf_ne prog) X N (boot D W)

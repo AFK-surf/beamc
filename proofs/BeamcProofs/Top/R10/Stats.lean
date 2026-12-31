@@ -474,7 +474,7 @@ theorem together_r10 :
       refine .inl ⟨by show 27 < 31; omega, ⟨2#u32, rfl, rfl⟩, ?_⟩
       intro j l' ha hj hlb
       have hj' : j < 31 := hj
-      interval_cases j <;> simp [mach0] at hlb
+      interval_cases j <;> first | omega | simp [mach0] at hlb
     have h2lt : 2 < labels.val.length := by
       rw [htab.1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; decide
     have hlab2 : labels.val[2]? = some 27#usize := by
@@ -487,11 +487,12 @@ theorem together_r10 :
       obtain ⟨fr, hfr, j, hj⟩ := BeamcProofs.RouteB.Checker.FrameScan.frameScan (hmf0 ▸ hc.frame) he
       have hjlt : j < 31 := (List.getElem?_eq_some_iff.mp hj).1
       have hfr8 : fr = 8#u32 := by
-        interval_cases j <;> first | (cases hj; rfl) | (exfalso; revert hj; simp [mach0])
+        interval_cases j <;> simp [mach0] at hj
+        exact hj.symm
       exact hfr.trans (congrArg some hfr8)
     obtain ⟨ri, hri, hregs⟩ := hc.ri
-    have hri' : ri = BeamcCore.Mach.mach.X86_REGS := by
-      have hx : BeamcCore.Mach.mach.reg_info .LinuxX86_64 = ok BeamcCore.Mach.mach.X86_REGS := rfl
+    have hri' : ri = beamc_core.mach.X86_REGS := by
+      have hx : BeamcCore.Mach.mach.reg_info .LinuxX86_64 = ok beamc_core.mach.X86_REGS := rfl
       exact Result.ok_injective (hri.symm.trans hx)
     subst hri'
     have hcret : ((wholeR D W).W 0).p0.ri.cret = 0#u8 := by
@@ -505,17 +506,17 @@ theorem together_r10 :
     have succ27 : (27#usize : Usize) + 1#usize = ok 28#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 27#usize) rfl
       have hv := UScalar.add_equiv (27#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 28#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 28#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     have succ28 : (28#usize : Usize) + 1#usize = ok 29#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 28#usize) rfl
       have hv := UScalar.add_equiv (28#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 29#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 29#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     have succ29 : (29#usize : Usize) + 1#usize = ok 30#usize := by
       obtain ⟨y, hy⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 29#usize) rfl
       have hv := UScalar.add_equiv (29#usize : Usize) 1#usize; rw [hy] at hv; simp at hv
-      have : y = 30#usize := UScalar.eq_of_val_eq (by omega)
+      have : y = 30#usize := UScalar.eq_of_val_eq (by rw [hv]; rfl)
       exact this ▸ hy
     obtain ⟨i31, succ30⟩ := BeamcProofs.RouteB.Checker.PropAtBlock.succ_ok (mf := mach0) (i := 30#usize) rfl
     have hnv : abi.TERM_THE_NON_VALUE = 19#u64 := by unfold abi.TERM_THE_NON_VALUE; rfl
@@ -548,7 +549,16 @@ theorem together_r10 :
       simp only [bind_ok]
       rw [if_neg hne27, succ27]
       unfold mach_verify.segprod.prop_from
-      simp only [bind_ok, show _ = ok 3#u8 from hacc, decide_true]
+      have hl : mach_verify.segprod.prop_from_loop ((wholeR D W).W 0).p0.ri.pool ((wholeR D W).W 0).p0.ri.falloc
+          ((wholeR D W).W 0).p0.ri.args ((wholeR D W).W 0).p0.ri.rets ((wholeR D W).W 0).p0.ri.s0
+          ((wholeR D W).W 0).p0.ri.s1 ((wholeR D W).W 0).p0.ri.sp ((wholeR D W).W 0).p0.ri.ctx
+          ((wholeR D W).W 0).p0.ri.reds ((wholeR D W).W 0).p0.ri.heap ((wholeR D W).W 0).p0.ri.cret
+          ((wholeR D W).W 0).p0.ri.fs0 ((wholeR D W).W 0).p0.ri.fs1 ((wholeR D W).W 0).p0.label_pos
+          ((wholeR D W).W 0).p0.cut_of ((wholeR D W).W 0).p0.frame ((wholeR D W).W 0).p0.steps
+          ((wholeR D W).W 0).p0.ends ((wholeR D W).W 0).p0.resolved ((wholeR D W).W 0).p0.resolver_pos
+          ((wholeR D W).W 0).p0.last_callind ((wholeR D W).W 0).p0.exc_branches mach0 ((wholeR D W).W 0).p0.ri.cret
+          0#u8 28#usize false = ok 3#u8 := hacc
+      simp only [bind_ok, hl, decide_true]
     exact hnp hpb
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
     call_checked rfl rfl stats.callers hnlc0⟩
