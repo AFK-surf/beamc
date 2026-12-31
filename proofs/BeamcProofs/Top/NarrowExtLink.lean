@@ -237,7 +237,7 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
       | none => simp [hsplit]
       | some bin =>
         obtain ⟨rfl, rfl⟩ := LiftBitCreateRows.with_utf_plain segs.val _ plain hsplit
-        rfl
+        simp [plain]
     have hprimL : LiftSsaExt.primitiveWithOperands names (.BsCreateBin unit segs)
         (args.val.map (CoreToFullSsa.operand entry)) = some (.reference (.bsCreateBin tsegs), tops) :=
       LiftBitCreateRows.create_operands names unit hsplit

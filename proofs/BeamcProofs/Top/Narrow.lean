@@ -2317,7 +2317,8 @@ private theorem bs_create_bin_seg_ok_true {seg : ssa.BsSegment}
       rw [if_pos hy] at hi3
       have h' := (Result.ok_injective hi3).symm
       subst h'
-      exact BitVec.toNat_umod i2.bv u.bv
+      show (i2.bv % u.bv).toNat = i2.bv.toNat % u.bv.toNat
+      exact BitVec.toNat_umod
     have hzero : i3 = 0#u64 := of_decide_eq_true (Result.ok_injective h)
     refine ⟨hlt, ?_⟩
     have hv0 : i3.val = 0 := congrArg UScalar.val hzero
@@ -2342,7 +2343,7 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
     simp only [ssa.program.bs_create_bin_row_ok_loop.body, Slice.len] at hloop
     have hnot : ¬ k < segments.length := by scalar_tac
     simp [hnot] at hloop
-    cases hloop
+    rcases hloop with ⟨rfl, rfl⟩
     have hdrop : segments.val.drop k.val = [] := List.drop_eq_nil_of_le (by omega)
     rw [hdrop]
     simp [hout]
@@ -2353,17 +2354,19 @@ private theorem bs_create_bin_row_ok_loop_true {segments : Slice ssa.BsSegment} 
     simp [hlt] at hloop
     obtain ⟨seg, hseg, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     have hsegAt : segments.val[k.val]? = some seg := by
-      have hi : segments.val[k.val]? = some seg := by
-        unfold Slice.index_usize at hseg
-        simp only [List.getElem?_eq_getElem (show k.val < segments.val.length by omega)] at hseg ⊢
-        simpa using Result.ok_injective hseg
-      exact hi
+      unfold Slice.index_usize at hseg
+      cases hget : segments.val[k.val]? with
+      | none => simp [hget] at hseg
+      | some x => simp [hget] at hseg; exact congrArg some hseg
     obtain ⟨b, hb, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     obtain ⟨ok2, hok2, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     obtain ⟨arity, harity, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     obtain ⟨i1, hi1, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
     obtain ⟨⟨need1, ok3⟩, hstep, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
-    obtain ⟨k1, hk1, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨cf, hcf, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+    obtain ⟨k1, hk1, hcfEq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
+    cases Result.ok_injective hcfEq
+    dsimp only at hloop
     have hk1Val : k1.val = k.val + 1 := by
       have e := UScalar.add_equiv k 1#usize
       have hk1' : UScalar.add k 1#usize = ok k1 := hk1
