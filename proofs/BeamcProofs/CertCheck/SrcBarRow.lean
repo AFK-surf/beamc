@@ -179,7 +179,7 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   · rcases hv with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     · unfold TgtAt at ht
-      obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', -, -, hpr, -, hsm, -, -, hw⟩ := ht
+      obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, bar_cont', smf_allow', -, -, hpr, -, hsm, -, -, -, hw⟩ := ht
       obtain ⟨_, _, crun⟩ := ct
       have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
           { step := 0#u32, choice := 0#u32 } tr := by
