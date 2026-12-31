@@ -286,7 +286,9 @@ theorem jcc_fold {ar ar' : XA} {pos : Usize} {s : I64} {label : U32}
 step pushed), `c'` another call at its position; then `c'` goes on with no step pushed too. -/
 theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : CallOk p0 c')
     (hpos : c'.pos = c.pos) {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jcc cond l)
-    {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length) :
+    {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length)
+    (hnh : ¬(2 ≤ c.pos.val ∧ c.pB.resolver_pos.val = c.pos.val - 2 ∧
+      mach_verify.segprod.resolver_handler_call_at c.pB mf c.pB.resolver_pos = ok true)) :
     (∃ g, c'.r = .Ok (.Goto g)) ∧ c'.pA.steps.val.length = c'.pB.steps.val.length := by
   have rr : Rest c.pB c'.pB :=
     ⟨k'.pb.2.ri.trans k.pb.2.ri.symm, k'.pb.2.labelPos.trans k.pb.2.labelPos.symm,
@@ -312,8 +314,10 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
       · rw [hb] at hb'
         cases Result.ok_injective hb'
       · cases h
-  have hj := (one_op_jcc_plain e hc).1
-  have hj' := (one_op_jcc_plain e' (by rw [rr.ri]; exact hc)).1
+  have hj := (one_op_jcc_plain e hc hnh).1
+  rcases one_op_jcc_split e' with ⟨-, -, -, -, -, -, -, hc', -⟩ | ⟨hpA', -, -, -, -, -, -, -, -, -, i1, -, hr'⟩ | ⟨hj', -, -⟩
+  · exact absurd (by rwa [← rr.ri] at hc') hc
+  · exact ⟨⟨i1, hr'⟩, by rw [hpA']⟩
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1
