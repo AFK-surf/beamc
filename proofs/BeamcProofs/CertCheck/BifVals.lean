@@ -3489,19 +3489,19 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨e, he, hes⟩ := paired_results_entry hpr hpz fun a sn r hr => by
               unfold certcheck_mach.path_check.pair_results at hr
               obtain ⟨o, ho, hr⟩ := (bind_eq_ok _ _ _).mp hr
-              obtain ⟨b'', k'', l, rfl, rfl, rfl⟩ := row o ho
+              obtain ⟨b'', k'', l, hb'', hk'', rfl⟩ := row o ho
               dsimp only at hr
               obtain ⟨sb1, hsb1, hr⟩ := (bind_eq_ok _ _ _).mp hr
               obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb1
               obtain rfl : sb1 = sb := by
                 have hsb' : X.f.blocks.val[iw.val]? = some sb := by rw [hbw]; exact h2.hsb
-                rw [List.getElem?_eq_getElem l2, ← e2] at hsb'
+                rw [hb'', List.getElem?_eq_getElem l2, ← e2] at hsb'
                 exact Option.some.inj hsb'
               obtain ⟨ins1, hins1, hr⟩ := (bind_eq_ok _ _ _).mp hr
               obtain ⟨l3, e3⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins1
               obtain rfl : ins1 = .CallApply d0 m0 fn0 xs0 (some t0) := by
                 have hins' := hins
-                rw [List.getElem?_eq_getElem l3, ← e3] at hins'
+                rw [hk'', List.getElem?_eq_getElem l3, ← e3] at hins'
                 exact Option.some.inj hins'
               obtain ⟨o1, ho1, hr⟩ := (bind_eq_ok _ _ _).mp hr
               rw [hkey] at ho1
