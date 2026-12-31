@@ -496,8 +496,8 @@ theorem heapReg_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usiz
     (fa : Facts ar) : Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .End stp e, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, g, h, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, smf_allow, b, c, d, e, f, g, h, hsmf, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, smf_allow, b, c, d, e, f, g, h, hsmf, .iter hw hi⟩
   exact heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa
 
 end BeamcProofs.CertCheck.InArenaWalk

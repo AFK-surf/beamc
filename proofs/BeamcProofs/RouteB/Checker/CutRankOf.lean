@@ -30,9 +30,9 @@ variable {World : Type}
 
 /-- **A path without a barrier step passes none.** -/
 theorem walk_no_bars {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     {x0 y : Walk.WState}
-    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch f bar_cont x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
+    {ps0 ps : certcheck_mach.path_check.P} {n : Nat} (w : WalkRun s ch f bar_cont smf_allow x0 ps0 n y ps) (h0 : x0.2.2.2.2 = true)
     (c0 : CurRun s ch x0.2.2.1 tr)
     (nb : ∀ j (hj : j < tr.length), BeamcProofs.CertCheck.CutShape.barrierAt s (tr[j]).1 = false)
     (b0 : ps0.bars.val = []) :
@@ -119,7 +119,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps0', _, _, _, _, _, _, _, _, _, _, _, _,
-    _, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, hpsS0⟩ := hs0
+    _, _, -, -, -, -, -, -, -, -, hloop, -, -, -, -, -, -, hpsS0⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
   rw [h2, show psS0.bars = ps0'.bars from congrArg (·.bars) hpsS0]
@@ -156,7 +156,7 @@ theorem rank_of_pathsOf {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     · exact (raise_end_barrier hA hx hs r h1 h2 (BeamcProofs.CertCheck.CutShape.no_barrier_of_src hsrc)).elim
   obtain ⟨ar', w', hacc, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2,
-    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, bc, hbc, hloop, -, -, -, -, -, -, -, hsw,
+    st3, ps, cur, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, mv, pst, bc, sa, hbc, hsa, hloop, -, -, -, -, -, -, -, hsw,
     hend⟩ := BeamcProofs.CertCheck.PathRank.path_valid hacc
   rcases src_walk_empty hsw he with ⟨tb, a, rfl, hblk⟩ | ⟨c, rfl, hc⟩
   · rcases hend with ⟨_, he'⟩ | ⟨_, _, he'⟩ | he' |

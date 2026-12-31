@@ -60,7 +60,7 @@ theorem free_tgtAt {World : Type} {X : BeamcProofs.CertCheck.CutWalk.CutCtx Worl
     {arE : BeamcCore.Opt.ssa_sym.sym.Arena} (leaves : LeavesIn (InRoles X.abi) arE)
     (pre : y.1.nodes.val <+: arE.nodes.val) :
     RegsIn (fun r => r ≠ spR ∧ r ≠ ctxR) y.2.1 := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, hstart, -, -, -, hsm, -, -, hrun⟩ := hT
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, bar_cont, smf_allow, hstart, -, -, -, hsm, -, -, -, hrun⟩ := hT
   have hsg := List.getElem?_eq_getElem hs
   have hW : SegWritesIn (InRoles X.abi) X.segs.val[ci.val] := fun j stp hj k hk rr hl =>
     ⟨rr, BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm hsg j stp hj k hk rr hl, rfl⟩

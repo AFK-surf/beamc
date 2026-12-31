@@ -226,7 +226,7 @@ theorem tgtAt_arm {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ss
     (hk : stp.kind = .Branch cd th el) {ch : Std.U32}
     (hch : (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms).val[y.2.2.1.choice.val]? = some ch) :
     tr[i]? = some (y.2.2.1.step.val, ch.val) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bar_cont, _hsr, _hal, _hpr, _htr, _hsm, _hbf, _hbc, hw⟩ := ht
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _bar_cont, _smf_allow, _hsr, _hal, _hpr, _htr, _hsm, _hbf, _hbc, _hsmf, hw⟩ := ht
   obtain ⟨_, _, run⟩ := hT
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by

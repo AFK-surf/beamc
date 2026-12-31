@@ -292,7 +292,7 @@ theorem rec_next (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (hsg : ci.val < X.segs.val.length) {z : RState}
     {bar_cont : Slice (Std.U32 × Std.Usize × Std.Usize)} {smf_allow : Slice Bool}
     (hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont) (y, psT) z) (gz : Good z.1)
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f bar_cont smf_allow) (y, psT) z) (gz : Good z.1)
     (hbc_eq : ∃ bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize),
       certcheck_mach.path_check.barrier_conts X.f X.cert.cut.paths.val[pi.val]
         X.cert.paths.val[pi.val] = ok bv ∧ bar_cont = alloc.vec.Vec.deref bv)
@@ -532,7 +532,7 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
-    ∃ (bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)) (st3 : certcheck_mach.MState)
+    ∃ (bv : alloc.vec.Vec (Std.U32 × Std.Usize × Std.Usize)) (sa : alloc.vec.Vec Bool) (st3 : certcheck_mach.MState)
       (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (stE : certcheck_mach.MState)
       (curE : certcheck_mach.Cursor) (stp : Std.U32) (e : opt_verify.seg.SegEnd)
       (psE : certcheck_mach.path_check.P),
@@ -540,23 +540,23 @@ private theorem postEv_and_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usiz
         X.cert.paths.val[pi.val] = ok bv ∧
       st3.epoch = st2.epoch ∧ st3.mem = st2.mem ∧ st3.moved = st2.moved ∧ st3.past = st2.past ∧
       Relation.ReflTransGen (MStep X.segs.val[ci.val]
-        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv))
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa))
         (y, psT) ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') ∧
       Relation.ReflTransGen (MStep X.segs.val[ci.val]
-        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv))
+        (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa))
         (y, psT) ((arE, stE, curE, .End stp e, false), psE) ∧
       Log psS0 = Log psE := by
   have hpx : pi.val < X.cert.paths.val.length := ht.choose_spec.choose
-  obtain ⟨bv, st3, hbc, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hpx hsg hi hte
+  obtain ⟨bv, sa, st3, hbc, hp, -⟩ := BeamcProofs.CertCheck.MovedRec.postEv_of_tgt_event ht hs hpc hpx hsg hi hte
   have hof := (BeamcProofs.CertCheck.SrcMustFacts.postEv_pbf hp).frame
   have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv)) (y, psT)
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) X.f (alloc.vec.Vec.deref bv) (alloc.vec.Vec.deref sa)) (y, psT)
       ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hp)
   unfold TgtAt at ht
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, bv0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hw⟩ := ht
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, bv0, sa0, hsr, hal, hpr, htr, hsm, hbf, hbc0, hsa0, hw⟩ := ht
   rw [hbc] at hbc0; obtain rfl := Result.ok_injective hbc0
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps, _, _, _, _, _, _, _, _, _, _, _, _, bv', hsr', hal', hpr', htr', hsm', hbc', hbf', hloop, -, -, -, -, -, -, hpsS0⟩ := hs
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ps, _, _, _, _, _, _, _, _, _, _, _, _, bv', sa', hsr', hal', hpr', htr', hsm', hbc', hsa', hbf', hloop, -, -, -, -, -, -, hpsS0⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'; simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'

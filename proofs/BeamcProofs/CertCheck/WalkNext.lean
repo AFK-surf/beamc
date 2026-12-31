@@ -151,10 +151,10 @@ theorem tgtAt_next {X : CutCtx World} {pi ci : Std.Usize}
         Fine z := by
   obtain ⟨ar', w', hp, -⟩ := acc
   obtain ⟨hpc, hpx, hs, hk, ar4, w1, st, stM, env, rd, lits1, bf, ar3, br, ar5, w2, st3, ps, cur, tend,
-    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, bar_cont, hst, hal, hsm, hbc, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
+    mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, tr, al, bar_cont, smf_allow, hst, hal, hsm, hbc, hsmf, hloop, -, -, -, hbf, hbr, htr, -⟩ :=
     path_valid_start hp
   obtain ⟨n, stp, e, -, hend⟩ := path_loop1_walk hloop
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', hst', hal', hbr', htr', hsm', hbf', hbc', hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', bar_cont', smf_allow', hst', hal', hbr', htr', hsm', hbf', hbc', hsmf', hw⟩ := h
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hst hst'
   obtain rfl := AliveRun.det hal hal'
   have e1 := Result.ok_injective (hbr.symm.trans hbr')
