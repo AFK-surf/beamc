@@ -351,10 +351,93 @@ fn metadata_mutants(out: &CompiledProgram, rng: &mut Rng, per_kind: usize) -> Ve
     v
 }
 
+/// Independently decode `rodata.beamc_stackmap_table` (plain or paged-compact) into
+/// `(pc, frame_size, sorted_roots)` rows for semantic-equivalence checks.
+fn decode_stackmap_rows(out: &CompiledProgram) -> Option<Vec<(u32, u16, Vec<(u8, u8, u16)>)>> {
+    use beamc_core::abi_names::tables::{
+        COMPACT_STACK_MAPS, STACK_MAP_DESCRIPTOR_BITS, STACK_MAP_DESCRIPTOR_MASK,
+        STACK_MAP_PAGE_SHIFT,
+    };
+    let s = out.symbols.iter().find(|s| s.name == beamc_core::abi::SYM_STACKMAP_TABLE)?;
+    let start = s.offset as usize;
+    let end = start.checked_add(s.size as usize)?;
+    let t = out.rodata.get(start..end)?;
+    let rd16 = |p: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(t.get(p..p + 2)?.try_into().ok()?))
+    };
+    let rd32 = |p: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(t.get(p..p + 4)?.try_into().ok()?))
+    };
+    let count = rd32(0)? as usize;
+    let extra = rd32(4)?;
+    let compact = (extra & COMPACT_STACK_MAPS) != 0;
+    let root_count = (extra & !COMPACT_STACK_MAPS) as usize;
+    let (pages, dir, map, descs, desc, roots_off) = if compact {
+        let pages = rd32(8)? as usize;
+        let descs = rd32(12)? as usize;
+        let dir = 16usize;
+        let map = dir.checked_add(pages.checked_add(1)?.checked_mul(4)?)?;
+        let desc = map.checked_add(count.checked_mul(4)?)?;
+        let roots_off = desc.checked_add(descs.checked_mul(8)?)?;
+        (pages, dir, map, descs, desc, roots_off)
+    } else {
+        let roots_off = 8usize.checked_add(count.checked_mul(16)?)?;
+        (0, 0, 0, 0, 0, roots_off)
+    };
+    if roots_off.checked_add(root_count.checked_mul(4)?)? != t.len() {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(count);
+    let mut page = 0usize;
+    for i in 0..count {
+        let (pc, first, frame, nroots) = if compact {
+            while page < pages && rd32(dir + 4 * (page + 1))? as usize <= i {
+                page += 1;
+            }
+            if rd32(dir + 4 * page)? as usize > i {
+                return None;
+            }
+            let row = rd32(map + 4 * i)?;
+            let id = (row & STACK_MAP_DESCRIPTOR_MASK) as usize;
+            if id >= descs {
+                return None;
+            }
+            let pc = ((page as u32) << STACK_MAP_PAGE_SHIFT) | (row >> STACK_MAP_DESCRIPTOR_BITS);
+            let d = desc + 8 * id;
+            (pc, rd32(d)? as usize, rd16(d + 4)?, rd16(d + 6)? as usize)
+        } else {
+            let e = 8 + 16 * i;
+            (rd32(e)?, rd32(e + 8)? as usize, rd16(e + 4)?, rd16(e + 6)? as usize)
+        };
+        if first.checked_add(nroots)? > root_count {
+            return None;
+        }
+        let mut roots = Vec::with_capacity(nroots);
+        for k in 0..nroots {
+            let r = roots_off + 4 * (first + k);
+            roots.push((t[r], t[r + 1], rd16(r + 2)?));
+        }
+        roots.sort_unstable();
+        rows.push((pc, frame, roots));
+    }
+    if compact && rd32(dir + 4 * pages)? as usize != count {
+        return None;
+    }
+    Some(rows)
+}
+
+fn stackmap_rows_equal(orig: &CompiledProgram, mutated: &CompiledProgram) -> bool {
+    matches!(
+        (decode_stackmap_rows(orig), decode_stackmap_rows(mutated)),
+        (Some(a), Some(b)) if a == b
+    )
+}
+
 /// Corrupt verified `.text` bytes (`mutations` of them, one at a time) and the metadata (20
-/// rounds of every metadata mutant kind); every corruption must be rejected. Returns the text
-/// escapes, the number of text mutations on fixup fields, the metadata escapes and the number
-/// of metadata mutants.
+/// rounds of every metadata mutant kind); every corruption must be rejected unless it produces
+/// semantically equivalent stack map rows. Returns the text escapes, the number of text
+/// mutations on fixup fields, the metadata escapes, the number of metadata mutants, and the
+/// number of semantically equivalent metadata mutants.
 fn mutation_escapes(
     mach: &PhysMachProgram,
     out: &CompiledProgram,
@@ -362,7 +445,7 @@ fn mutation_escapes(
     cov: &[u8],
     mutations: usize,
     seed: u64,
-) -> (Vec<String>, usize, Vec<String>, usize) {
+) -> (Vec<String>, usize, Vec<String>, usize, usize) {
     let positions: Vec<usize> = (0..cov.len()).filter(|&i| cov[i] != 0).collect();
     let mut rng = Rng(seed);
     let mut escapes = Vec::new();
@@ -379,17 +462,23 @@ fn mutation_escapes(
             escapes.push(format!("text[{p:#x}] ^= {x:#04x} (cov {})", cov[p]));
         }
     }
+    let stackmap_name = format!("rodata.{}", beamc_core::abi::SYM_STACKMAP_TABLE);
     let mut meta_escapes = Vec::new();
     let mut meta_count = 0usize;
+    let mut meta_equivalent = 0usize;
     for _ in 0..20 {
         for (name, m) in metadata_mutants(out, &mut rng, 1) {
             meta_count += 1;
             if !rejects(mach, &m, wit) {
-                meta_escapes.push(name);
+                if name == stackmap_name && stackmap_rows_equal(out, &m) {
+                    meta_equivalent += 1;
+                } else {
+                    meta_escapes.push(name);
+                }
             }
         }
     }
-    (escapes, field_muts, meta_escapes, meta_count)
+    (escapes, field_muts, meta_escapes, meta_count, meta_equivalent)
 }
 
 /// Every file as its own program: count accepted / rejected / not compiled per target.
@@ -629,7 +718,7 @@ fn main() {
             println!("{}: no coverage (target not validated yet)", label(target));
             continue;
         }
-        let (escapes, field_muts, meta_escapes, meta_count) = mutation_escapes(&mach, &out, &wit, &cov, mutations, seed ^ (target as u64 + 1));
+        let (escapes, field_muts, meta_escapes, meta_count, meta_equivalent) = mutation_escapes(&mach, &out, &wit, &cov, mutations, seed ^ (target as u64 + 1));
         println!(
             "{}: text mutations {} (fields {}), escapes {}",
             label(target),
@@ -641,7 +730,13 @@ fn main() {
             println!("  escape: {e}");
         }
         total_escapes += escapes.len();
-        println!("{}: metadata mutations {}, escapes {}", label(target), meta_count, meta_escapes.len());
+        println!(
+            "{}: metadata mutations {}, equivalent {}, escapes {}",
+            label(target),
+            meta_count,
+            meta_equivalent,
+            meta_escapes.len()
+        );
         for e in meta_escapes.iter().take(20) {
             println!("  escape: {e}");
         }
@@ -700,7 +795,7 @@ mod tests {
             let mach = beamc_core::mach::select_and_validate(&low, target, &regalloc).expect("select");
             let (out, wit) = encode_program_witness(&mach, target).expect("encode");
             let (_, cov) = verify_encoded_coverage(&mach, &out, &wit).expect("false reject");
-            let (text, _, meta, n_meta) = mutation_escapes(&mach, &out, &wit, &cov, 200, 0x9E37_79B9 ^ target as u64);
+            let (text, _, meta, n_meta, _) = mutation_escapes(&mach, &out, &wit, &cov, 200, 0x9E37_79B9 ^ target as u64);
             assert!(n_meta > 0, "{}: no metadata mutants", label(target));
             assert!(text.is_empty() && meta.is_empty(), "{}: escapes: {text:?} {meta:?}", label(target));
             // Every primitive-table row's payload offset is pinned, an empty payload's too and one
@@ -830,5 +925,92 @@ mod tests {
             assert!(ok, "{}: site {at:#x} (cost {cost}) is not a reductions decrement: {:02x?}", label(target), &b[..8]);
         }
         (sites.len(), visits.len())
+    }
+
+    #[test]
+    fn stackmap_root_slice_alias_is_equivalent_only_when_rows_match() {
+        use beamc_core::abi_names::tables::{
+            COMPACT_STACK_MAPS, STACK_MAP_DESCRIPTOR_BITS,
+        };
+        use beamc_core::encode::{DefinedSymbol, SymSection};
+
+        let mut rodata = Vec::new();
+        let push_u32 = |buf: &mut Vec<u8>, v: u32| buf.extend_from_slice(&v.to_le_bytes());
+        let push_u16 = |buf: &mut Vec<u8>, v: u16| buf.extend_from_slice(&v.to_le_bytes());
+        let push_root = |buf: &mut Vec<u8>, loc: u8, kind: u8, slot: u16| {
+            buf.push(loc);
+            buf.push(kind);
+            buf.extend_from_slice(&slot.to_le_bytes());
+        };
+        // Header: count=2, compact, root_count=4, pages=1, descs=2
+        push_u32(&mut rodata, 2);
+        push_u32(&mut rodata, 4 | COMPACT_STACK_MAPS);
+        push_u32(&mut rodata, 1);
+        push_u32(&mut rodata, 2);
+        // Page directory (pages + 1 = 2 entries): [0, 2]
+        push_u32(&mut rodata, 0);
+        push_u32(&mut rodata, 2);
+        // Row map (2 entries): pc=0x10 desc=0, pc=0x20 desc=1
+        let map_off = rodata.len();
+        push_u32(&mut rodata, (0x10 << STACK_MAP_DESCRIPTOR_BITS) | 0);
+        push_u32(&mut rodata, (0x20 << STACK_MAP_DESCRIPTOR_BITS) | 1);
+        // Descriptors (2 entries): both have frame=48, nroots=2; roots[0..2] and roots[2..4] are swapped duplicates.
+        let desc_off = rodata.len();
+        push_u32(&mut rodata, 0);
+        push_u16(&mut rodata, 48);
+        push_u16(&mut rodata, 2);
+        push_u32(&mut rodata, 2);
+        push_u16(&mut rodata, 48);
+        push_u16(&mut rodata, 2);
+        // Roots (4 entries): [(2,0,3), (0,0,0), (0,0,0), (2,0,3)]
+        let roots_off = rodata.len();
+        push_root(&mut rodata, 2, 0, 3);
+        push_root(&mut rodata, 0, 0, 0);
+        push_root(&mut rodata, 0, 0, 0);
+        push_root(&mut rodata, 2, 0, 3);
+
+        let make = |buf: Vec<u8>| CompiledProgram {
+            target: Target::LinuxAArch64,
+            atom_table: Vec::new(),
+            text: Vec::new(),
+            relro: Vec::new(),
+            relro_relocs: Vec::new(),
+            literal_bss_size: 0,
+            rodata: buf.clone(),
+            funcs: Vec::new(),
+            relocs: Vec::new(),
+            symbols: vec![DefinedSymbol {
+                name: beamc_core::abi::SYM_STACKMAP_TABLE.to_string(),
+                section: SymSection::Rodata,
+                offset: 0,
+                size: buf.len() as u32,
+                is_func: false,
+                global: false,
+            }],
+            stack_maps: Vec::new(),
+            pcln: Vec::new(),
+            reflection_atoms: Vec::new(),
+            reds_sites: Vec::new(),
+            step_addrs: Vec::new(),
+            safepoint_rets: Vec::new(),
+        };
+
+        let orig = make(rodata.clone());
+        // 1. Alias desc[0].first_root from 0 to 2 (swapped duplicate slice): equivalent.
+        let mut alias = rodata.clone();
+        alias[desc_off..desc_off + 4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(stackmap_rows_equal(&orig, &make(alias)));
+        // 2. Mutate a root slot: not equivalent.
+        let mut bad_root = rodata.clone();
+        bad_root[roots_off + 2..roots_off + 4].copy_from_slice(&5u16.to_le_bytes());
+        assert!(!stackmap_rows_equal(&orig, &make(bad_root)));
+        // 3. Mutate frame_size: not equivalent.
+        let mut bad_frame = rodata.clone();
+        bad_frame[desc_off + 4..desc_off + 6].copy_from_slice(&64u16.to_le_bytes());
+        assert!(!stackmap_rows_equal(&orig, &make(bad_frame)));
+        // 4. Mutate pc_offset: not equivalent.
+        let mut bad_pc = rodata.clone();
+        bad_pc[map_off..map_off + 4].copy_from_slice(&((0x14u32 << STACK_MAP_DESCRIPTOR_BITS) | 0).to_le_bytes());
+        assert!(!stackmap_rows_equal(&orig, &make(bad_pc)));
     }
 }
