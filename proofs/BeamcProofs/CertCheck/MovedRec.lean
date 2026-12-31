@@ -508,7 +508,7 @@ theorem postEv_of_tgt_event {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena}
     have hval := congrArg (fun x => x.1.2.2.2.1) heq
     dsimp only at hval
     cases ev <;> simp at hval
-    exact hev _ _ rfl
+    exact (hev _ _ rfl).elim
   · cases hd with
     | iter hi' => cases BeamcProofs.RouteB.Checker.Walk.iter_running hi'
     | event hte' hp =>

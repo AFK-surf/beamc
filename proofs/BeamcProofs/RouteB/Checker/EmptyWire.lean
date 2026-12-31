@@ -54,7 +54,7 @@ theorem facts_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi 
     (hT : TgtAt X pi ci ar0 w0 i y psT lits) (hr : y.2.2.2.2 = true) : Facts y.1 ∧ ValUniq y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, fa, vu⟩ := tgtAt_facts hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
+  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
   exact ⟨fa, vu⟩
 
@@ -64,7 +64,7 @@ theorem leaves_at (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) (hi
       (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
   obtain ⟨y1, q1, l1, t1, r1, -, -, l, -⟩ := tgtAt_factsL hA ht i hi
   obtain ⟨hpc, hs, -⟩ := id ht
-  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
+  obtain ⟨x0, ps0, bar_cont, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs hT t1
   obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.RetWord.walkRun_det h0 i _ _ _ _ w w' hr r1
   exact l
 
@@ -75,7 +75,7 @@ theorem branch_choice (ht : PathTrace X pi ci tr) (hT : TgtAt X pi ci ar0 w0 i y
     n = y.2.2.1.step.val ∧ ∀ a cd t e, X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a →
       a.kind = .Branch cd t e → ∃ v : U32,
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms).val[y.2.2.1.choice.val]? = some v ∧ v.val = ch := by
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, al, -, -, -, -, -, -, w⟩ := hT
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, al, _bar_cont, _hsr, _hal, _hpr, _htr, _hsm, _hbf, _hbc, w⟩ := hT
   obtain ⟨_, _, r⟩ := ht
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by
