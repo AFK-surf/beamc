@@ -193,7 +193,9 @@ theorem cmpRI_after {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf
     (fun h => by rw [h.1] at hcal; cases hcal)
   refine ⟨j, hj, ⟨_, by rw [f0, p0]; exact hcal, hcrs⟩, q0, p0, .inl ?_⟩
   rw [f0]
-  exact resolver_call_at_congr ok'.pb.2 hres
+  rcases hres with hres | hres
+  · exact .inl (resolver_call_at_congr ok'.pb.2 hres)
+  · exact .inr (resolver_handler_call_at_congr ok'.pb.2 hres)
 
 variable (hg : g < P.nfun) (F : FnFacts P g) {k n : Nat} (hin : InLen τ.len n) (no : NoB P τ.st k n)
   (nS : ¬ InStub P τ.st n) (nW : ¬ InWindow P τ.st n) (np : ¬ InProp P τ.st k)

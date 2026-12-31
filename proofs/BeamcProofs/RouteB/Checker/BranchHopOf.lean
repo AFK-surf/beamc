@@ -90,7 +90,8 @@ set_option maxHeartbeats 1000000 in
 theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : I32} (hop : c.op = .CmpRI reg imm) :
     ∃ (q0 : Usize) (op : beamc_core.mach.MachOp), c.pos.val = q0.val + 1 ∧
       BeamcProofs.RouteB.E2.ResOp op ∧ mf.ops.val[q0.val]? = some op ∧
-      mach_verify.segprod.resolver_call_at c.pB mf q0 = ok true := by
+      (mach_verify.segprod.resolver_call_at c.pB mf q0 = ok true ∨
+        mach_verify.segprod.resolver_handler_call_at c.pB mf q0 = ok true) := by
   have h := c.eq
   rw [hr, hop] at h
   unfold mach_verify.segprod.one_op at h
@@ -117,18 +118,22 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
   obtain ⟨b1, hres, h⟩ := (bind_eq_ok _ _ _).mp h
   by_cases hb1 : b1 = true
   · subst hb1
-    exact ⟨q0, op0, hv, hf, hat, hres⟩
-  · exfalso
-    rw [if_neg hb1] at h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp at e
+    exact ⟨q0, op0, hv, hf, hat, .inl hres⟩
+  · rw [if_neg hb1] at h
+    obtain ⟨b2, hres2, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb2 : b2 = true
+    · subst hb2
+      exact ⟨q0, op0, hv, hf, hat, .inr hres2⟩
+    · exfalso
+      rw [if_neg hb2] at h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp at e
 
 variable {cond : beamc_core.mach.Cond} {l : U32} (ho : c.op = .Jcc cond l)
 include ho
@@ -674,7 +679,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
     obtain ⟨j, rfl, f0, p0⟩ := pred_at (p := q0.val) h0 hz hin0 run hf (hp.trans hpos)
       (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
       (fun h => by rw [h.1] at hcal; cases hcal)
-    exact ⟨j, by omega, by omega, res hcal hcr (.inl hres) f0 p0⟩
+    exact ⟨j, by omega, by omega, res hcal hcr hres f0 p0⟩
 
 /-- **An absorbed op outside a resolver's call only moves the pc**, to where the producer goes on, at the same offset,
 unless it is an unwinding jump. -/
