@@ -1490,7 +1490,7 @@ theorem join_cond_loop1_keeps_outside {saved : alloc.vec.Vec (Std.Usize × Std.U
       have hne : u.val ≠ v := by
         have hx : (saved.val[j1.val]'ltu) ∈ saved.val := List.getElem_mem ltu
         have h1 := hv _ hx
-        rwa [eu] at h1
+        rw [← eu] at h1; exact h1
       rw [List.getElem?_set_ne hne]
       exact henv v hv
     · nomatch Result.ok_injective step
@@ -1587,39 +1587,55 @@ theorem join_cond_loop0_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction} {t : S
         (BeamcProofs.SsaSym.Ext.envOf xn.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
         xn.2.1.readable.val[v]? = ps.readable.val[v]?) := by
     intro s c
-    refine Relation.ReflTransGen.head_induction_on c (fun hs hk => ⟨hs, hk⟩) ?_
-    intro x y hstep rest ih hsaved hkeep
-    rcases BeamcProofs.SsaSym.Ext.join_loop0_body hstep with
-      ⟨a2, p2, sv2, ok2, k2, hx', -, -, sb', si, hsb', hsi, hj⟩ | ⟨hx', -⟩
-    · simp only [ControlFlow.cont.injEq] at hx'
-      have hy_eq : y = (a2, p2, sv2, ok2, k2) := hx'
-      subst hy_eq
-      have hok2 : ok2 = true := hok_back rest hx4
-      subst hok2
-      have hlen2 : (BeamcProofs.SsaSym.Ext.absArena a2).length < BeamcProofs.SsaSym.NONE :=
-        hlen_chain rest hovn hbn
-      have hsbeq : sb' = sb := by rw [hsb] at hsb'; exact Option.some.inj hsb'.symm
-      subst hsbeq
-      have hsi_mem : si ∈ sb.instrs.val := List.mem_of_getElem? hsi
-      obtain ⟨_, _, a1, s3, -, -, -, -, hsym, hov2, hk⟩ := BeamcProofs.SsaSym.Ext.join_row_true hj
-      refine ih (fun q hq => ?_) (fun v hv => ?_)
-      · rcases hk with ⟨-, rfl, rfl⟩ | ⟨hk_p, vi, i1, hdefs, -, -, -, -, -, -, -, u, old, hu, hsv⟩
-        · exact hsaved q hq
-        · rw [hsv, List.mem_append] at hq
-          rcases hq with hq | hq
+    revert s
+    have hinv : ∀ {s}, Relation.ReflTransGen (ContStep body) s xn →
+      ((∀ q ∈ s.2.2.1.val, ∃ si ∈ sb.instrs.val,
+        ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val = q.1.val) ∧
+      (∀ v : Nat, (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf s.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        s.2.1.readable.val[v]? = ps.readable.val[v]?)) →
+      (∀ q ∈ xn.2.2.1.val, ∃ si ∈ sb.instrs.val,
+        ∃ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val = q.1.val) ∧
+      (∀ v : Nat, (∀ si ∈ sb.instrs.val,
+          ∀ d ∈ BeamcProofs.Opt.Extracted.CoreToFullSsa.instrDests si, d.val ≠ v) →
+        (BeamcProofs.SsaSym.Ext.envOf xn.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        xn.2.1.readable.val[v]? = ps.readable.val[v]?) := by
+      intro s c
+      refine Relation.ReflTransGen.head_induction_on c id ?_
+      intro x y hstep rest ih ⟨hsaved, hkeep⟩
+      rcases BeamcProofs.SsaSym.Ext.join_loop0_body hstep with
+        ⟨a2, p2, sv2, ok2, k2, hx', -, -, sb', si, hsb', hsi, hj⟩ | ⟨hx', -⟩
+      · simp only [ControlFlow.cont.injEq] at hx'
+        have hy_eq : y = (a2, p2, sv2, ok2, k2) := hx'
+        subst hy_eq
+        have hok2 : ok2 = true := hok_back rest hx4
+        subst hok2
+        have hlen2 : (BeamcProofs.SsaSym.Ext.absArena a2).length < BeamcProofs.SsaSym.NONE :=
+          hlen_chain rest hovn hbn
+        have hsbeq : sb' = sb := by rw [hsb] at hsb'; exact Option.some.inj hsb'.symm
+        subst hsbeq
+        have hsi_mem : si ∈ sb.instrs.val := List.mem_of_getElem? hsi
+        obtain ⟨_, _, a1, s3, -, -, -, -, hsym, hov2, hk⟩ := BeamcProofs.SsaSym.Ext.join_row_true hj
+        refine ih ⟨fun q hq => ?_, fun v hv => ?_⟩
+        · rcases hk with ⟨-, rfl, rfl⟩ | ⟨hk_p, vi, i1, hdefs, -, -, -, -, -, -, -, u, old, hu, hsv⟩
           · exact hsaved q hq
-          · simp only [List.mem_singleton] at hq; subst hq
-            have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
+          · rw [hsv, List.mem_append] at hq
+            rcases hq with hq | hq
+            · exact hsaved q hq
+            · simp only [List.mem_singleton] at hq; subst hq
+              have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
+              obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup (vi, i1) (by rw [hdefs]; simp)
+              exact ⟨si, hsi_mem, d, hd, by rw [hdv, hu]⟩
+        · rcases hk with ⟨-, rfl, -⟩ | ⟨hk_p, vi, i1, hdefs, -, henv, -, -, -, hread, -⟩
+          · exact hkeep v hv
+          · have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
             obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup (vi, i1) (by rw [hdefs]; simp)
-            exact ⟨si, hsi_mem, d, hd, by rw [hdv, hu]⟩
-      · rcases hk with ⟨-, rfl, -⟩ | ⟨hk_p, vi, i1, hdefs, -, henv, -, -, -, hread, -⟩
-        · exact hkeep v hv
-        · have hsup : s3.kind ≠ .Unsupported := by rw [hk_p]; simp
-          obtain ⟨d, hd, hdv⟩ := instr_sym_defs_in_instr_defs hsym hov2 hlen2 hsup (vi, i1) (by rw [hdefs]; simp)
-          have hne : vi.val ≠ v := by rw [← hdv]; exact hv si hsi_mem d hd
-          obtain ⟨he0, hr0⟩ := hkeep v hv
-          exact ⟨by rw [henv, List.getElem?_set_ne hne, he0], by rw [hread, List.getElem?_set_ne hne, hr0]⟩
-    · nomatch hx'
+            have hne : vi.val ≠ v := by rw [← hdv]; exact hv si hsi_mem d hd
+            obtain ⟨he0, hr0⟩ := hkeep v hv
+            exact ⟨by rw [henv, List.getElem?_set_ne hne, he0], by rw [hread, List.getElem?_set_ne hne, hr0]⟩
+      · nomatch hx'
+    exact fun hs hk => hinv c ⟨hs, hk⟩
   have res := hgo ch (by simp [alloc.vec.Vec.new]) (fun _ _ => ⟨rfl, rfl⟩)
   rwa [hx2, hx3] at res
 
