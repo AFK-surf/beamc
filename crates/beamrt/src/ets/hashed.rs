@@ -540,6 +540,7 @@ impl HashShard {
             let Objs::Many(values) = &mut *objects else {
                 unreachable!()
             };
+            scope::pass_wide(values.len() - object - 1);
             values.remove(object);
             Objs::shrink(values);
         }
