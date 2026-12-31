@@ -2785,19 +2785,17 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         }
         assert_eq!(p.mbox.peek(), Some(Eterm::small(5)));
         // A priority message is fetched although there is one to look at, and found before it; one to an
-        // alias that is no more is dropped. An exit signal stays pending, as there is a message to look at, and
-        // what comes after it is dropped. (With no message the process ends, and the look does not return.)
+        // alias that is no more is dropped. (When a fatal exit signal is fetched here, `recv_peek_impl`
+        // exits immediately via `exit_helper` instead of returning a message; see `pending_exit_tests`.)
         for alias in [2, 1] {
             let msg = OwnedTerm::immediate(Eterm::small(7 + alias as i64));
             scheduler::push_signal(&me, Signal::PrioMsg { alias, msg }, true);
         }
-        scheduler::push_signal(&me, killing(p.pid()), false);
         arrive(p, 9);
         let (found, seen) = look(p, peek, [0; 3]);
         assert_eq!((found, seen.events), (Eterm::small(8).0, vec![]));
-        assert_eq!(seen.changed, ["exit", "mailbox", "mailbox_scan", "signals"]);
-        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["8", "5", "6", "7"]);
-        assert_eq!(p.pending_exit.take().unwrap().term, crate::atom!("killed"));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["8", "5", "6", "7", "9"]);
         p.aliases.clear();
         // One that is no immediate term is the term that was sent, on the lane it was sent on.
         clear_signals(p);

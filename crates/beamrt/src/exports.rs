@@ -2042,6 +2042,9 @@ pub(crate) extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
         != 0
     {
         scheduler::fetch_signals(p);
+        if p.pending_exit.is_some() {
+            return scheduler::exit_helper(p);
+        }
     }
     if let Some(m) = p.mbox.peek() {
         return m.0;
@@ -2111,6 +2114,9 @@ crate::blocking_thunk!(
 extern "C" fn marker_reserve_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     scheduler::fetch_signals(p);
+    if p.pending_exit.is_some() {
+        return scheduler::exit_helper(p);
+    }
     Eterm::small(p.mbox.marker_reserve() as i64).0
 }
 crate::os_thunk!(
@@ -4230,5 +4236,76 @@ mod timeout_tests {
         ] {
             assert_eq!(timeout_ms(t), -1);
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pending_exit_tests {
+    use super::*;
+    use crate::process::{PendingExit, Y_EXIT};
+
+    fn run_helper_exits_with_killed(
+        pid_id: u64,
+        prio_hint: usize,
+        entry: extern "C" fn(*mut ProcessCtx) -> u64,
+    ) {
+        thread_local! {
+            static ENTRY: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+        }
+        #[unsafe(naked)]
+        unsafe extern "C" fn trampoline() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov rdi, r15",
+                "call {run}",
+                "ud2",
+                run = sym run_entry,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "mov x0, x28",
+                "bl {run}",
+                "brk #0",
+                run = sym run_entry,
+            );
+        }
+        extern "C" fn run_entry(ctx: *mut ProcessCtx) {
+            let f: extern "C" fn(*mut ProcessCtx) -> u64 = unsafe {
+                core::mem::transmute(ENTRY.with(|e| e.get()))
+            };
+            let _ = f(ctx);
+            panic!("helper returned to compiled code with pending_exit set");
+        }
+
+        let g = scheduler::TestProcGuard::register(pid_id);
+        let p = unsafe { g.cell.proc_mut() };
+        p.mbox.push(OwnedTerm::immediate(Eterm::small(77)), false);
+        p.shared()
+            .prio_hint
+            .store(prio_hint, std::sync::atomic::Ordering::Release);
+        p.pending_exit = PendingExit::Some(OwnedTerm::immediate(Eterm::KILLED));
+        ENTRY.with(|e| e.set(entry as *const () as usize));
+
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let ctx_ptr = p.ctx_ptr();
+        p.switch_sp = unsafe {
+            crate::asm_ctx::init_stack(&stack, ctx_ptr, trampoline as *const () as usize)
+        };
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(ctx_ptr) };
+
+        assert_eq!(p.yield_reason, Y_EXIT);
+        assert!(p.pending_exit.is_none());
+        assert_eq!(p.exit_reason.as_ref().map(|r| r.term), Some(Eterm::KILLED));
+        crate::asm_ctx::free_stack(stack);
+    }
+
+    #[test]
+    fn recv_peek_impl_exits_immediately_after_prio_hint_fetch() {
+        run_helper_exits_with_killed(990_401, 1, recv_peek_impl);
+    }
+
+    #[test]
+    fn marker_reserve_impl_exits_immediately_after_fetch() {
+        run_helper_exits_with_killed(990_402, 0, marker_reserve_impl);
     }
 }

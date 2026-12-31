@@ -1433,6 +1433,9 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         }
         OP_RECV_MARKER_RESERVE => {
             crate::scheduler::fetch_signals(p);
+            if p.pending_exit.is_some() {
+                return crate::scheduler::exit_helper(p);
+            }
             let m = Eterm::small(p.mbox.marker_reserve() as i64);
             return ok1(p, m);
         }
@@ -2156,6 +2159,52 @@ mod tests {
         if let Some(s) = p.stack.take() {
             crate::asm_ctx::free_stack(s);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn op_recv_marker_reserve_exits_immediately_after_fetch() {
+        use crate::process::{PendingExit, Y_EXIT};
+
+        #[unsafe(naked)]
+        unsafe extern "C" fn trampoline() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov rdi, r15",
+                "call {run}",
+                "ud2",
+                run = sym run_entry,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "mov x0, x28",
+                "bl {run}",
+                "brk #0",
+                run = sym run_entry,
+            );
+        }
+        extern "C" fn run_entry(ctx: *mut crate::process::ProcessCtx) {
+            let p = unsafe { crate::process::from_ctx(ctx) };
+            let _ = dispatch(p, OP_RECV_MARKER_RESERVE, Rd { p: core::ptr::null(), off: 0 }, 0, false);
+            panic!("OP_RECV_MARKER_RESERVE returned to compiled code with pending_exit set");
+        }
+
+        let g = crate::scheduler::TestProcGuard::register(990_403);
+        let p = unsafe { g.cell.proc_mut() };
+        p.mbox.push(crate::heap::OwnedTerm::immediate(Eterm::small(88)), false);
+        p.pending_exit = PendingExit::Some(crate::heap::OwnedTerm::immediate(Eterm::KILLED));
+
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let ctx_ptr = p.ctx_ptr();
+        p.switch_sp = unsafe {
+            crate::asm_ctx::init_stack(&stack, ctx_ptr, trampoline as *const () as usize)
+        };
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_in(ctx_ptr) };
+
+        assert_eq!(p.yield_reason, Y_EXIT);
+        assert!(p.pending_exit.is_none());
+        assert_eq!(p.exit_reason.as_ref().map(|r| r.term), Some(Eterm::KILLED));
+        crate::asm_ctx::free_stack(stack);
     }
 
 }
