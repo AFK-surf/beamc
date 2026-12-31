@@ -1626,29 +1626,31 @@ theorem join_cond_loop0_keeps_outside {f : BeamcCore.Opt.ssa.SsaFunction} {t : S
 /-- `switch_is_tuple` preserves `env` and `readable`. -/
 private theorem switch_is_tuple_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
-    {v : Std.U32} {vt : BeamcCore.Opt.ssa.ValType} {t0 : Std.U8} {w w' : Std.U64}
-    (h : certcheck_mach.path_check.switch_is_tuple ar ps px v vt w = ok (t0, ar', ps', w')) :
+    {ta : Bool} {t0 : Std.U8} {v : Std.U32} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.switch_is_tuple ar ps px ta v w = ok (t0, ar', ps', w')) :
     ps'.env = ps.env ∧ ps'.readable = ps.readable := by
   unfold certcheck_mach.path_check.switch_is_tuple at h
-  cases vt <;> dsimp only at h
-  case Term =>
-    peel_bind h as ⟨o, ps1⟩ with hnd
-    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-    cases o with
-    | none =>
-      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
-    | some d =>
-      peel_bind h as ⟨jj, ar2, w1⟩ with hj
-      cases jj
-      · peel_bind h as ⟨jj1, ar3, w2⟩ with hj1
-        cases jj1
-        · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
-        · peel_bind h as dv with hdv
-          have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
-      · peel_bind h as dv with hdv
-        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
-  all_goals
+  cases ta
+  · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl h)
+    simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+  replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
+  peel_bind h as i
+  peel_bind h as ⟨cond, ar1⟩
+  peel_bind h as ⟨o, ps1⟩ with hnd
+  obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+  cases o with
+  | none =>
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+  | some d =>
+    peel_bind h as ⟨jj, ar2, w1⟩
+    cases jj
+    · peel_bind h as ⟨jj1, ar3, w2⟩
+      cases jj1
+      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+      · peel_bind h as dv
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    · peel_bind h as dv
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
 
 /-- `src_switch` returning `Edge` preserves `env` and `readable`. -/
 private theorem src_switch_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -1809,7 +1811,7 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · obtain ⟨uses, ops, ar1, cond, edges, -, -, -, -, -, _, -, he, -, hcase⟩ :=
       BeamcProofs.SsaSym.Ext.src_term_goto h hb hj
     rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps1, hnd, -, -, _, -, rfl⟩ |
-      ⟨-, -, d, ps1, ar2, w1, hnd, -, -, hbj, rfl⟩
+      ⟨-, -, d, ps1, ar2, w1, hnd, -, -, hbj, -⟩
     · exact ⟨rfl, rfl⟩
     · obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       exact ⟨rfl, rfl⟩
@@ -1877,9 +1879,9 @@ theorem src_term_edge_keeps_outside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1 h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     rw [eb, htm] at h
-    peel_bind h as ts0
-    have heq := BeamcProofs.SsaSym.Ext.term_sym_eq (by assumption)
-    cases ts0 <;> simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.Ext.termSym] at heq
+    peel_bind h as ts0 with hts
+    have heq := BeamcProofs.SsaSym.Ext.term_sym_eq hts
+    cases ts0 <;> simp [BeamcProofs.SsaSym.Ext.absTermSym, BeamcProofs.SsaSym.termSym] at heq
     cases ha : (arm != 0#u32)
     · replace h := BeamcProofs.SsaSym.Ext.iteB_f ha h
       peel_bind h as so
