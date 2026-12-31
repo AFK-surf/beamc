@@ -215,17 +215,16 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
         have hretse : rets = Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r8]) := by
           simpa [lift] using hrets.symm
         subst hretse
-        obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [hpA])
+        obtain ⟨hk', g, hw⟩ := GuardPreRun.kind_of_step I hc ha hr (by rw [← hpA])
         have himmv : imm1.val = [1#u64] := by
           unfold mach_verify.segprod.one at himm1
-          obtain ⟨v0, hv0, himm1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp himm1
           simp [alloc.vec.Vec.new, alloc.vec.Vec.push] at himm1
-          simpa [Result.ok_injective himm1]
+          rw [← himm1]
         exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, ha3', hk,
           ⟨⟨a1, a2, w1, w2, ara, arb, xs, ha1, ha2, hw1, hw2, hx, hav⟩, count16 kx⟩,
           ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans (harA ▸ g), hk', .inr himmv,
-          c.pA, r8, _, ar2, c.arA, by rw [hpA], BeamcProofs.RouteB.E2.vidx_some hr8, rfl,
-          by rw [← hw]; exact hcc, by rw [← harA]; exact hcr, harA ▸ g⟩
+          c.pA, r8, _, ar2, c.arA, by rw [← hpA], BeamcProofs.RouteB.E2.vidx_some hr8, rfl,
+          by rw [← hpA, ← hw]; exact hcc, by rw [← hpA, ← harA]; exact hcr, harA ▸ g⟩
     · -- normal call (`apply_call`)
       obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, hpA, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
         hx, hargs, hr8, hcc, hcr, eq⟩ := BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
