@@ -228,6 +228,7 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
       exact absurd hop key_ne.2.2.2.2.2.1
   case CallApply =>
     dsimp only at h
+    iterate 4 (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h)
     split at h
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Option.some.inj (Result.ok_injective h)
