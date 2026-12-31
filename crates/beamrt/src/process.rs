@@ -1232,6 +1232,28 @@ impl Process {
         0
     }
 
+    /// (The least that a system of that kind has.)
+    pub(crate) const STACK_PAGE: usize = if cfg!(target_os = "macos") { 16 << 10 } else { 4 << 10 };
+
+    /// What an account is charged for the stack: the window, in whole pages.
+    pub(crate) fn stack_pages(&self) -> usize {
+        self.stack_window().next_multiple_of(Self::STACK_PAGE)
+    }
+
+    /// Gives the pages of a stack that grew back to the system, if its scope has a limit: it pays for them
+    /// no longer. A stack of one page keeps it, as the program's own keep all of theirs: it is for the next
+    /// process, and there are never more of them than a scope had paid for at once.
+    ///
+    /// # Safety
+    /// Nothing on the stack is used any more.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) unsafe fn release_deep_stack(&self) {
+        if let Some(stack) = self.stack.as_ref().filter(|_| self.stack_pages() > Self::STACK_PAGE && crate::account::is_limited()) {
+            // SAFETY: the caller's contract; the stack lies in a mapped slab, from page to page.
+            unsafe { crate::sys::memory::release_stack_pages(stack.lo, stack.hi - stack.lo) };
+        }
+    }
+
     /// Storage owned by this process. Shared off-heap payloads are accounted separately.
     pub(crate) fn memory_bytes(&self) -> usize {
         let heap = &self.heap;

@@ -40,7 +40,8 @@ pub struct Runner {
     /// The runner's monitor on the scope's owner.
     owner: u64,
     ending: Option<Ending>,
-    /// The processes of other scopes that processes of this one monitor.
+    /// The processes of other scopes that processes of this one monitored, until they end: a scope
+    /// has them told of one monitor each, however often it changes its mind.
     watched: FastIdMap<u64, Watched>,
     /// What the scope's processes found by name: what they may call is not what others may.
     #[cfg(not(target_arch = "wasm32"))]
@@ -295,16 +296,8 @@ impl Runner {
                     watched.monitors.insert(ref_id, (watcher, priority));
                 }
                 Request::Unwatch { target, ref_id } => {
-                    let Some(watched) = self.watched.get_mut(&target) else {
-                        continue;
-                    };
-                    watched.monitors.remove(&ref_id);
-                    if watched.monitors.is_empty() {
-                        {
-                            let _in = enter(p.scope);
-                            scheduler::demonitor_id(p, watched.ref_id);
-                        }
-                        self.watched.remove(&target);
+                    if let Some(watched) = self.watched.get_mut(&target) {
+                        watched.monitors.remove(&ref_id);
                     }
                 }
             }
@@ -635,6 +628,28 @@ pub(crate) mod tests {
             let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
             assert_eq!(outcome(h, &s, &scope), "{crashed,{badarg,<<\"known in the scope only\">>}}");
             assert_eq!(scope.account().used(), 0);
+            // One with a record that nobody else knows.
+            let entry = body(|h| {
+                let own = Eterm::from_atom(crate::atom::try_intern("a_record_of_the_scope").unwrap());
+                let reason = crate::record::make(h.process(), own, own, true, &[own], &[Eterm::OK]);
+                h.exit(reason);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{crashed,{<<\"a_record_of_the_scope\">>,ok}}");
+            assert_eq!(scope.account().used(), 0);
+            // One that is small only as long as its parts are shared.
+            let entry = body(|h| {
+                let own = Eterm::from_atom(crate::atom::try_intern("a_record_of_the_scope").unwrap());
+                let mut shared = Eterm::OK;
+                for _ in 0..18 {
+                    shared = h.tuple(&[shared, shared]);
+                }
+                let reason = crate::record::make(h.process(), own, own, true, &[own], &[shared]);
+                h.exit(reason);
+            });
+            let (s, scope) = started(h, 64 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "{crashed,crashed}");
+            assert_eq!(scope.account().used(), 0);
             // One too long to tell.
             let entry = body(|h| {
                 let reason = h.binary(&vec![0; 2 * REASON_BYTES]);
@@ -824,7 +839,8 @@ pub(crate) mod tests {
     #[inline(never)]
     fn timer_bytes(scope: ScopeRef) -> i64 {
         super::super::settle_signals();
-        scope.account().outside_register() - (scope.process_count() * asm_ctx::STACK_INITIAL) as i64
+        let stack = asm_ctx::STACK_INITIAL.next_multiple_of(Process::STACK_PAGE);
+        scope.account().outside_register() - (scope.process_count() * stack) as i64
     }
 
     fn parked(h: &mut Proc, child: Eterm) -> ProcRef {

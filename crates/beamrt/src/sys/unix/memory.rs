@@ -180,8 +180,8 @@ pub(crate) unsafe fn unmap_stack_slab(base: usize, len: usize) {
     libc::munmap(base as *mut core::ffi::c_void, len);
 }
 
-/// SAFETY: the entire range is mapped and no process owns a stack in it.
-pub(crate) unsafe fn release_stack_slab(base: usize, len: usize) {
+/// SAFETY: the entire range is mapped, and nothing on a stack in it is used any more.
+pub(crate) unsafe fn release_stack_pages(base: usize, len: usize) {
     libc::madvise(base as *mut core::ffi::c_void, len, MADV_RELEASE);
 }
 

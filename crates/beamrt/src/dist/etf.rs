@@ -644,6 +644,20 @@ impl EncodeState {
                     });
                     stack.push(EncodeOp::Map);
                 }
+                // One with names of the scope's own: they can stand for themselves in a tuple only.
+                BoxedView::Record
+                    if CROSSING
+                        && self.lossy
+                        && [record::module(cur), record::name(cur)]
+                            .into_iter()
+                            .chain((0..record::field_count(cur)).map(|i| record::field(cur, i)))
+                            .any(|name| crate::atom::is_own(name.atom_id())) =>
+                {
+                    out.push(LARGE_TUPLE_EXT);
+                    out.extend_from_slice(&(record::field_count(cur) as u32 + 1).to_be_bytes());
+                    stack.push(EncodeOp::RecordValues { record: cur, index: 0 });
+                    stack.push(EncodeOp::Term(record::name(cur)));
+                }
                 BoxedView::Record => {
                     let n = record::field_count(cur);
                     out.push(RECORD_EXT);

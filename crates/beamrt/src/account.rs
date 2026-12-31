@@ -502,6 +502,12 @@ pub(crate) fn process_ended(bytes: usize) {
     line.ended.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Whether what this thread makes counts against a limit.
+#[inline]
+pub(crate) fn is_limited() -> bool {
+    line().limited
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

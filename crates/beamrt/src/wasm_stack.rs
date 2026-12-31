@@ -197,6 +197,9 @@ impl Stack {
             }
             other => {
                 drop(other);
+                if !crate::scope::has_room(preferred) {
+                    return None;
+                }
                 Chunk::allocate(preferred)?
             }
         };

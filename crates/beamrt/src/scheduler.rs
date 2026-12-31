@@ -876,6 +876,71 @@ impl TimerSlot {
     }
 }
 
+/// The nodes of a wheel, in chunks that go when their last node does. All scopes share them: what
+/// one of them took must not stay when its timers are gone.
+#[derive(Default)]
+struct TimerNodes {
+    /// Which nodes of each chunk are in use, and the chunk, if there is one.
+    chunks: Vec<(u64, Option<Box<[TimerNode; Self::CHUNK]>>)>,
+    /// Where the next node goes if there is room. This chunk stays, too, when it is empty.
+    open: usize,
+}
+
+impl TimerNodes {
+    const CHUNK: usize = u64::BITS as usize;
+
+    fn put(&mut self, node: TimerNode) -> usize {
+        if self.chunks.get(self.open).is_none_or(|&(used, _)| used == u64::MAX) {
+            self.open_another();
+        }
+        let (used, chunk) = &mut self.chunks[self.open];
+        let i = used.trailing_ones() as usize;
+        *used |= 1 << i;
+        chunk.as_mut().expect("the open chunk")[i] = node;
+        self.open * Self::CHUNK + i
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn open_another(&mut self) {
+        const EMPTY: TimerNode = TimerNode { timer: None, prev: NO_TIMER, next: NO_TIMER };
+        account::allocations::shared(|| {
+            self.open = self.chunks.iter().position(|&(used, _)| used != u64::MAX).unwrap_or_else(|| {
+                self.chunks.push((0, None));
+                self.chunks.len() - 1
+            });
+            self.chunks[self.open].1.get_or_insert_with(|| Box::new([EMPTY; Self::CHUNK]));
+        });
+    }
+
+    fn get(&self, index: usize) -> Option<&TimerNode> {
+        self.chunks.get(index / Self::CHUNK)?.1.as_ref().map(|chunk| &chunk[index % Self::CHUNK])
+    }
+
+    /// The node of a timer that is there.
+    fn at(&mut self, index: usize) -> &mut TimerNode {
+        &mut self.chunks[index / Self::CHUNK].1.as_mut().expect("a timer's node")[index % Self::CHUNK]
+    }
+
+    fn take(&mut self, index: usize) -> Option<Timer> {
+        let (used, chunk) = &mut self.chunks[index / Self::CHUNK];
+        *used &= !(1 << (index % Self::CHUNK));
+        let timer = chunk.as_mut()?[index % Self::CHUNK].timer.take();
+        if *used == 0 && index / Self::CHUNK != self.open {
+            *chunk = None;
+        }
+        timer
+    }
+}
+
+#[cfg(test)]
+impl TimerNodes {
+    /// Chunks there are.
+    fn held(&self) -> usize {
+        self.chunks.iter().filter(|(_, chunk)| chunk.is_some()).count()
+    }
+}
+
 /// Hashed timing wheel with 1 ms slots. Timer references name stable nodes;
 /// each deadline's doubly linked queue retains insertion order.
 pub struct TimerWheel {
@@ -884,8 +949,7 @@ pub struct TimerWheel {
     occupied_words: u16,
     /// The leaves hold slot minima. Each parent holds the minimum of its children.
     minima: Box<[u64; WHEEL_SLOTS * 2]>,
-    nodes: Vec<TimerNode>,
-    free_node: usize,
+    nodes: TimerNodes,
     /// Timers held: nodes in use (for tests).
     #[cfg(test)]
     held: usize,
@@ -899,8 +963,7 @@ impl TimerWheel {
             occupied: [0; WHEEL_WORDS],
             occupied_words: 0,
             minima: Box::new([u64::MAX; WHEEL_SLOTS * 2]),
-            nodes: Vec::new(),
-            free_node: NO_TIMER,
+            nodes: TimerNodes::default(),
             #[cfg(test)]
             held: 0,
             cursor: 0,
@@ -922,21 +985,12 @@ impl TimerWheel {
         {
             self.held += 1;
         }
-        let index = self.free_node;
-        let index = if index == NO_TIMER {
-            let index = self.nodes.len();
-            crate::account::allocations::cache_push(&mut self.nodes, node);
-            index
-        } else {
-            self.free_node = self.nodes[index].next;
-            self.nodes[index] = node;
-            index
-        };
+        let index = self.nodes.put(node);
 
         if queue.tail == NO_TIMER {
             queue.head = index;
         } else {
-            self.nodes[queue.tail].next = index;
+            self.nodes.at(queue.tail).next = index;
         }
         queue.tail = index;
         let word = slot / 64;
@@ -977,46 +1031,29 @@ impl TimerWheel {
         if prev == NO_TIMER {
             queue.head = next;
         } else {
-            self.nodes[prev].next = next;
+            self.nodes.at(prev).next = next;
         }
         if next == NO_TIMER {
             queue.tail = prev;
         } else {
-            self.nodes[next].prev = prev;
+            self.nodes.at(next).prev = prev;
         }
         let empty = queue.head == NO_TIMER;
         let removed = self.take_node(index);
         if empty {
             self.slots[slot].remove_empty_queue(deadline);
-            // No shrinking here: a lone wait empties the wheel each time it ends. The capacity
-            // goes back only when an expiry empties the wheel (`release_empty_nodes`).
             self.update_slot(slot);
         }
         removed
     }
 
     fn take_node(&mut self, index: usize) -> Option<Timer> {
-        let node = &mut self.nodes[index];
-        node.next = self.free_node;
-        self.free_node = index;
-        let timer = node.timer.take();
+        let timer = self.nodes.take(index);
         #[cfg(test)]
         {
             self.held -= usize::from(timer.is_some());
         }
         timer
-    }
-
-    /// Gives the node array back when the wheel holds no timer. Only `advance` does this, once
-    /// it has taken every due timer (a call stopped by its limit does not, and removal does not
-    /// shrink). A wheel that never empties on expiry (native `IdleHeap` timers,
-    /// a long `send_after`) keeps its peak capacity and reuses it: nothing leaks.
-    fn release_empty_nodes(&mut self) {
-        if self.occupied_words == 0 {
-            self.nodes.clear();
-            self.nodes.shrink_to(1);
-            self.free_node = NO_TIMER;
-        }
     }
 
     /// Takes at most `limit` timers due by `now` into `fired`, earliest first; `false` when
@@ -1051,7 +1088,6 @@ impl TimerWheel {
             taken += 1;
         }
         self.cursor = self.cursor.max(now);
-        self.release_empty_nodes();
         true
     }
 
@@ -1100,7 +1136,7 @@ impl TimerWheel {
             let mut index = self.slots[slot].queue_mut(deadline)?.head;
             let mut stale = Vec::new();
             while index != NO_TIMER {
-                let node = &self.nodes[index];
+                let node = self.nodes.at(index);
                 if node.timer.as_ref().is_some_and(|timer| live(&timer.kind)) {
                     break;
                 }
@@ -2787,14 +2823,16 @@ fn reset_hibernating_process(p: &mut Process) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let ctx = p.ctx_ptr();
-        let before = p.stack_window();
+        let before = p.stack_pages();
         if let Some(stack) = &p.stack {
             // The process has switched out and does not resume the abandoned stack.
+            // SAFETY: as above.
+            unsafe { p.release_deep_stack() };
             let sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
             p.ctx.set_stack_limit(((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64);
             p.set_switch_sp(sp);
         }
-        account::other(p.stack_window() as i64 - before as i64);
+        account::other(p.stack_pages() as i64 - before as i64);
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -3354,12 +3392,7 @@ pub(crate) fn make_process_on(
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, cell.clone());
-    #[cfg(not(target_arch = "wasm32"))]
-    let initial = asm_ctx::STACK_INITIAL;
-    #[cfg(target_arch = "wasm32")]
-    let initial = 0;
-    debug_assert_eq!(p.stack_window(), initial);
-    account::process_new(initial);
+    account::process_new(p.stack_pages());
     #[cfg(target_arch = "wasm32")]
     if !opts.system {
         scope.user_processes.fetch_add(1, Ordering::Relaxed);
@@ -4273,7 +4306,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::Foreign { alias: None, msg, .. } => p.enqueue_foreign(msg, false),
-        Signal::Foreign { alias: Some(alias), priority, msg } => {
+        Signal::Foreign { alias: Some(alias), priority, msg, .. } => {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias.get()) {
                 p.enqueue_foreign(msg, priority && alias_priority);
                 alias_replied(p, alias.get());
@@ -5318,7 +5351,10 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     p.exit_reason = None;
     p.pending_exit = crate::process::PendingExit::None;
     p.entry = Entry::Compiled(0);
-    account::process_ended(p.stack_window());
+    // SAFETY: the process has switched out for good.
+    #[cfg(not(target_arch = "wasm32"))]
+    unsafe { p.release_deep_stack() };
+    account::process_ended(p.stack_pages());
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);
     }
@@ -6262,7 +6298,7 @@ mod tests {
     #[test]
     fn timer_wheel_removes_ended_receive_waits_by_node() {
         // A wait that ends by a message takes its timer out: after any number of waits the
-        // wheel holds only the armed ones, and its nodes are released when it empties.
+        // wheel holds only the armed ones.
         let mut wheel = TimerWheel::new();
         let armed = wheel.insert(Timer {
             deadline: 5_000,
@@ -6276,7 +6312,7 @@ mod tests {
             assert!(wheel.cancel_recv(node, 2, gen).is_some());
             assert_eq!(wheel.held, 1);
         }
-        assert!(wheel.nodes.len() <= 2, "{} nodes", wheel.nodes.len());
+        assert_eq!(wheel.nodes.held(), 1);
         assert_eq!(wheel.next_deadline(), Some(5_000));
         // Another wait's generation, or another process, leaves the timer in place.
         assert!(wheel.cancel_recv(armed, 1, 2).is_none());
@@ -6285,8 +6321,9 @@ mod tests {
         assert!(wheel.cancel_recv(armed, 1, 1).is_some());
         assert_eq!((wheel.held, wheel.next_deadline()), (0, None));
 
-        // Removal keeps the room for nodes (no reallocation per wait); it goes back only when
-        // an expiry empties the wheel, as the last timer firing here does.
+        // The nodes of many go with them, whatever else is on the wheel: all but the chunk of the
+        // other timer, and the open one.
+        let other = wheel.insert(receive_timer(200_000, 4));
         let burst: Vec<usize> = (1..=100_000u64)
             .map(|gen| {
                 wheel.insert(Timer {
@@ -6298,13 +6335,13 @@ mod tests {
         for (node, gen) in burst.into_iter().zip(1..) {
             assert!(wheel.cancel_recv(node, 3, gen).is_some());
         }
-        assert_eq!(wheel.held, 0);
-        assert!(wheel.nodes.capacity() >= 100_000);
-        wheel.insert(receive_timer(200_000, 4));
-        let mut fired = Vec::new();
-        wheel.advance(200_000, usize::MAX, &mut fired);
-        assert_eq!(fired.len(), 1);
-        assert!(wheel.nodes.capacity() <= 1, "{}", wheel.nodes.capacity());
+        assert_eq!((wheel.held, wheel.nodes.held()), (1, 2));
+        assert!(wheel.nodes.get(other).is_some());
+        // What comes next is put where there is room.
+        for gen in 0..100 {
+            wheel.insert(receive_timer(300_000 + gen, gen));
+        }
+        assert_eq!((wheel.held, wheel.nodes.held()), (101, 2));
     }
 
     #[test]
@@ -6400,7 +6437,7 @@ mod tests {
             assert_eq!(wheel.next_deadline(), Some(50));
             if round == 4 {
                 let node = wheel.insert(receive_timer(10, 6_000));
-                assert_eq!(wheel.nodes[node].timer.as_ref().map(|timer| timer.deadline), Some(50));
+                assert_eq!(wheel.nodes.at(node).timer.as_ref().map(|timer| timer.deadline), Some(50));
             }
         }
         assert_eq!(order, (0..1_000).collect::<Vec<_>>());
@@ -7898,7 +7935,7 @@ mod tests {
             Signal::RequestComplete,
             Signal::AliasMsg { alias: 17, msg: OwnedTerm::immediate(Eterm::small(6)) },
             Signal::PrioMsg { alias: 42, msg: OwnedTerm::immediate(Eterm::small(7)) },
-            Signal::Foreign { alias: None, priority: false, msg: OwnedTerm::immediate(Eterm::small(8)) },
+            Signal::Foreign { alias: None, priority: false, msg: OwnedTerm::immediate(Eterm::small(8)), node: crate::mailbox::UncountedNode::new() },
             Signal::Link { from: pid(1) },
             Signal::Unlink { from: pid(9) },
             Signal::Monitor { from: pid(2), ref_id: 72, priority: false },

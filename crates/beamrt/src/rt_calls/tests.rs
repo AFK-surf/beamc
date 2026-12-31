@@ -3672,7 +3672,7 @@ fn nth_signal(kind: usize, i: u64, other: Eterm, alias: u64, harmless: Eterm) ->
         17 => Signal::SystemTask(Request::noop()),
         18 => Signal::LiteralSweep,
         19 => Signal::RequestComplete,
-        20 => Signal::Foreign { alias: std::num::NonZeroU64::new(alias), priority: i.is_multiple_of(2), msg: msg() },
+        20 => Signal::Foreign { alias: std::num::NonZeroU64::new(alias), priority: i.is_multiple_of(2), msg: msg(), node: crate::mailbox::UncountedNode::new() },
         _ => unreachable!(),
     }
 }

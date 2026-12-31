@@ -150,12 +150,12 @@ impl<T: Send + Sync> MagicRef<T> {
         }
     }
 
-    /// [`MagicRef::make`] with memory of `heap`'s, the resource charged to nobody; `None` if there
-    /// is none.
+    /// [`MagicRef::make`] with memory of `heap`'s, the resource itself charged to nobody and in no
+    /// account's register; `None` if there is none.
     pub(crate) fn make_in(&'static self, heap: &mut crate::heap::HeapFrag, value: T) -> Option<Eterm> {
         // SAFETY: as in `make_owning`.
         unsafe {
-            let hdr = allocate(&self.ty, value)?;
+            let hdr = crate::account::allocations::shared(|| allocate(&self.ty, value))?;
             heap.reserve_tail(crate::term::RESOURCE_BOX_WORDS);
             let term = crate::term::make_resource_box(heap, hdr.cast());
             resource::release(hdr);
