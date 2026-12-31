@@ -1,190 +1,289 @@
-erlang:alias/0 reference
-erlang:atom_to_binary/1 {t_bitstring,8,false}
-erlang:binary_to_integer/1 {t_integer,any}
-erlang:convert_time_unit/3 {t_integer,any}
-erlang:list_to_integer/1 {t_integer,any}
-erlang:list_to_integer/2 {t_integer,any}
-erlang:spawn/1 pid
-erlang:spawn/2 pid
-erlang:spawn_link/1 pid
-erlang:spawn_link/2 pid
-erlang:spawn_monitor/1 {t_tuple,2,true,#{1 => pid,2 => reference}}
-erlang:spawn_monitor/2 {t_tuple,2,true,#{1 => pid,2 => reference}}
-erlang:spawn_monitor/3 {t_tuple,2,true,#{1 => pid,2 => reference}}
-erlang:spawn_request/1 reference
-erlang:spawn_request/2 reference
-erlang:spawn_request/3 reference
-erlang:spawn_request/4 reference
-erlang:spawn_request/5 reference
-lists:all/2 {t_atom,[false,true]}
-lists:any/2 {t_atom,[false,true]}
-lists:append/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_union,none,{t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},none,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},none,none}
-lists:append/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_union,none,{t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},none,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},none,none}
-lists:append/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-lists:append/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-lists:append/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-lists:append/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:append/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,any,nil}
-lists:append/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,any,nil}
-lists:append/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:append/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-lists:append/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_union,none,{t_list,any,nil},none,none,none,{t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}}
-lists:append/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-lists:append/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_union,none,{t_list,any,nil},none,none,none,{t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}}
-lists:append/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-lists:append/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_union,none,{t_list,any,nil},none,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},none,none}
-lists:droplast/1 {t_list,any,nil}
-lists:droplast/1 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:droplast/1 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:dropwhile/2 {t_list,any,any}
-lists:dropwhile/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:dropwhile/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 {t_list,any,nil}
-lists:duplicate/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:duplicate/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},nil}
-lists:duplicate/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},nil}
-lists:duplicate/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}},nil}
-lists:duplicate/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}},nil}
-lists:duplicate/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:filter/2 {t_list,any,nil}
-lists:filter/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:filter/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:flatten/1 {t_list,any,nil}
-lists:map/2 {t_list,any,nil}
-lists:map/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:map/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,any,nil}
-lists:mapfoldl/3 {t_tuple,2,true,#{1 => {t_list,any,nil}}}
-lists:mapfoldl/3 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldl/3 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldl/3 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldl/3 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},none,none}}}
-lists:mapfoldl/3 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldl/3 3: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_cons,any,nil}}}
-lists:mapfoldl/3 3: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil,2 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}}
-lists:mapfoldr/3 {t_tuple,2,true,#{1 => {t_list,any,nil}}}
-lists:mapfoldr/3 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldr/3 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldr/3 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldr/3 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},none,none}}}
-lists:mapfoldr/3 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{1 => nil}}
-lists:mapfoldr/3 3: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_cons,any,nil}}}
-lists:mapfoldr/3 3: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => nil,2 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}}
-lists:partition/2 {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,nil}}}
-lists:partition/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{}}
-lists:partition/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{}}
-lists:partition/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:partition/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:partition/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{}}
-lists:partition/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},2 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}}}
-lists:partition/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},2 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}}}
-lists:partition/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:partition/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:partition/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{}}
-lists:prefix/2 {t_atom,[false,true]}
-lists:reverse/1 {t_list,any,nil}
-lists:reverse/1 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:reverse/1 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:search/2 {t_union,{t_atom,[false]},none,none,[{{2,{t_atom,[value]}},{t_tuple,2,true,#{1 => {t_atom,[value]}}}}],none,none}
-lists:sort/1 {t_list,any,nil}
-lists:sort/1 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:sort/1 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:splitwith/2 {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,any}}}
-lists:splitwith/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},2 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}}}
-lists:splitwith/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil},2 => {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}}}
-lists:splitwith/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{}}
-lists:splitwith/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{}}
-lists:subtract/2 {t_list,any,nil}
-lists:subtract/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:subtract/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:suffix/2 {t_atom,[false,true]}
-lists:takewhile/2 {t_list,any,nil}
-lists:takewhile/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:takewhile/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:unzip/1 {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,nil}}}
-lists:unzip/1 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_cons,any,nil},2 => {t_cons,{t_integer,{7,7}},nil}}}
-lists:unzip/1 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,{t_integer,{7,7}},nil}}}
-lists:usort/1 {t_list,any,nil}
-lists:usort/1 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:usort/1 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:zip/2 {t_list,{t_tuple,2,true,#{}},nil}
-lists:zip/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{1 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}},nil}
-lists:zip/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{1 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}},nil}
-lists:zip/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}},nil}
-lists:zip/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}},nil}
-lists:zipwith/3 {t_list,any,nil}
-lists:zipwith/3 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> nil
-lists:zipwith/3 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> nil
-lists:zipwith/3 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> nil
-lists:zipwith/3 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-lists:zipwith/3 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> nil
-lists:zipwith/3 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,any,nil}
-lists:zipwith/3 3: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,any,nil}
-maps:filter/2 {t_map,any,any}
-maps:filter/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:fold/3 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-maps:fold/3 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-maps:fold/3 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:fold/3 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:fold/3 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 3: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 3: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 3: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 3: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:fold/3 3: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:get/3 3: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-maps:get/3 3: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil}
-maps:get/3 3: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:get/3 3: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:get/3 3: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}
-maps:map/2 {t_map,any,any}
-maps:map/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,none,none}
-maps:map/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,none,none}
-maps:map/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:map/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_map,none,none}
-maps:map/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:map/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},any}
-maps:new/0 {t_map,none,none}
-maps:to_list/1 {t_list,{t_tuple,2,true,#{}},nil}
-maps:to_list/1 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_list,{t_tuple,2,true,#{1 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}},2 => {t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}},nil}
-maps:update_with/3 {t_map,any,any}
-maps:update_with/3 3: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},any}
-maps:with/2 {t_map,any,any}
-maps:with/2 1: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},any}
-maps:with/2 1: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},any}
-maps:with/2 1: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:with/2 1: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:with/2 1: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_map,none,none}
-maps:with/2 2: {t_cons,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,none,none}
-maps:with/2 2: {t_list,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},nil} -> {t_map,none,none}
-maps:with/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:with/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-maps:with/2 2: {t_fun,any,any,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,none,none}
-maps:with/2 2: {t_tuple,2,true,#{2 => {t_integer,{7,7}}}} -> {t_map,none,none}
-maps:without/2 {t_map,any,any}
-maps:without/2 2: {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}} -> {t_map,{t_tuple,2,true,#{2 => {t_integer,{7,7}}}},{t_tuple,2,true,#{2 => {t_integer,{7,7}}}}}
-math:pi/0 {t_float,any}
+erlang:alias() -> reference
+erlang:atom_to_binary(any) -> {t_bitstring,8,false}
+erlang:binary_to_integer(any) -> {t_integer,any}
+erlang:convert_time_unit(any, any, any) -> {t_integer,any}
+erlang:list_to_integer(any) -> {t_integer,any}
+erlang:list_to_integer(any, any) -> {t_integer,any}
+erlang:spawn(any) -> pid
+erlang:spawn(any, any) -> pid
+erlang:spawn_link(any) -> pid
+erlang:spawn_link(any, any) -> pid
+erlang:spawn_monitor(any) -> {t_tuple,2,true,#{1 => pid,2 => reference}}
+erlang:spawn_monitor(any, any) -> {t_tuple,2,true,#{1 => pid,2 => reference}}
+erlang:spawn_monitor(any, any, any) -> {t_tuple,2,true,#{1 => pid,2 => reference}}
+erlang:spawn_request(any) -> reference
+erlang:spawn_request(any, any) -> reference
+erlang:spawn_request(any, any, any) -> reference
+erlang:spawn_request(any, any, any, any) -> reference
+erlang:spawn_request(any, any, any, any, any) -> reference
+lists:all(any, any) -> {t_atom,[false,true]}
+lists:any(any, any) -> {t_atom,[false,true]}
+lists:append(any, p) -> {t_union,none,{t_list,any,nil},none,p,none,none}
+lists:append(any, {t_fun,any,any,p}) -> {t_union,none,{t_list,any,nil},none,none,none,{t_fun,any,any,p}}
+lists:append(any, {t_cons,p,nil}) -> {t_list,any,nil}
+lists:append(any, {t_list,p,nil}) -> {t_list,any,nil}
+lists:append(any, {t_map,p,p}) -> {t_union,none,{t_list,any,nil},none,none,none,{t_map,p,p}}
+lists:append(p, p) -> p
+lists:append(p, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+lists:append(p, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:append(p, {t_list,p,nil}) -> {t_list,p,nil}
+lists:append(p, {t_map,p,p}) -> {t_map,p,p}
+lists:append({t_fun,any,any,p}, p) -> p
+lists:append({t_fun,any,any,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+lists:append({t_fun,any,any,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:append({t_fun,any,any,p}, {t_list,p,nil}) -> {t_list,p,nil}
+lists:append({t_fun,any,any,p}, {t_map,p,p}) -> {t_map,p,p}
+lists:append({t_cons,p,nil}, p) -> {t_union,none,{t_cons,p,nil},none,p,none,none}
+lists:append({t_cons,p,nil}, {t_fun,any,any,p}) -> {t_union,none,{t_cons,p,nil},none,none,none,{t_fun,any,any,p}}
+lists:append({t_cons,p,nil}, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:append({t_cons,p,nil}, {t_list,p,nil}) -> {t_list,p,nil}
+lists:append({t_cons,p,nil}, {t_map,p,p}) -> {t_union,none,{t_cons,p,nil},none,none,none,{t_map,p,p}}
+lists:append({t_list,p,nil}, p) -> {t_union,none,{t_list,p,nil},none,p,none,none}
+lists:append({t_list,p,nil}, {t_fun,any,any,p}) -> {t_union,none,{t_list,p,nil},none,none,none,{t_fun,any,any,p}}
+lists:append({t_list,p,nil}, {t_cons,p,nil}) -> {t_list,p,nil}
+lists:append({t_list,p,nil}, {t_list,p,nil}) -> {t_list,p,nil}
+lists:append({t_list,p,nil}, {t_map,p,p}) -> {t_union,none,{t_list,p,nil},none,none,none,{t_map,p,p}}
+lists:append({t_map,p,p}, p) -> p
+lists:append({t_map,p,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+lists:append({t_map,p,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:append({t_map,p,p}, {t_list,p,nil}) -> {t_list,p,nil}
+lists:append({t_map,p,p}, {t_map,p,p}) -> {t_map,p,p}
+lists:droplast(any) -> {t_list,any,nil}
+lists:droplast({t_cons,p,nil}) -> {t_list,p,nil}
+lists:droplast({t_list,p,nil}) -> {t_list,p,nil}
+lists:dropwhile(any, any) -> {t_list,any,any}
+lists:dropwhile(any, {t_cons,p,nil}) -> {t_list,p,nil}
+lists:dropwhile(any, {t_list,p,nil}) -> {t_list,p,nil}
+lists:duplicate(any, any) -> {t_list,any,nil}
+lists:duplicate(any, p) -> {t_list,p,nil}
+lists:duplicate(any, {t_fun,any,any,p}) -> {t_list,{t_fun,any,any,p},nil}
+lists:duplicate(any, {t_cons,p,nil}) -> {t_list,{t_cons,p,nil},nil}
+lists:duplicate(any, {t_list,p,nil}) -> {t_list,{t_list,p,nil},nil}
+lists:duplicate(any, {t_map,p,p}) -> {t_list,{t_map,p,p},nil}
+lists:filter(any, any) -> {t_list,any,nil}
+lists:filter(any, {t_cons,p,nil}) -> {t_list,p,nil}
+lists:filter(any, {t_list,p,nil}) -> {t_list,p,nil}
+lists:flatten(any) -> {t_list,any,nil}
+lists:foldl({t_fun,any,any,p}, any, {t_cons,p,nil}) -> p
+lists:foldl({t_fun,any,any,p}, p, any) -> p
+lists:foldl({t_fun,any,any,p}, {t_fun,any,any,p}, any) -> {t_union,none,none,none,p,none,{t_fun,any,any,p}}
+lists:foldl({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_union,none,{t_cons,p,nil},none,p,none,none}
+lists:foldl({t_fun,any,any,p}, {t_list,p,nil}, any) -> {t_union,none,{t_list,p,nil},none,p,none,none}
+lists:foldl({t_fun,any,any,p}, {t_map,p,p}, any) -> {t_union,none,none,none,p,none,{t_map,p,p}}
+lists:foldr({t_fun,any,any,p}, any, {t_cons,p,nil}) -> p
+lists:foldr({t_fun,any,any,p}, p, any) -> p
+lists:foldr({t_fun,any,any,p}, {t_fun,any,any,p}, any) -> {t_union,none,none,none,p,none,{t_fun,any,any,p}}
+lists:foldr({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_union,none,{t_cons,p,nil},none,p,none,none}
+lists:foldr({t_fun,any,any,p}, {t_list,p,nil}, any) -> {t_union,none,{t_list,p,nil},none,p,none,none}
+lists:foldr({t_fun,any,any,p}, {t_map,p,p}, any) -> {t_union,none,none,none,p,none,{t_map,p,p}}
+lists:map(any, any) -> {t_list,any,nil}
+lists:map(any, {t_cons,p,nil}) -> {t_cons,any,nil}
+lists:map({t_fun,any,any,p}, any) -> {t_list,p,nil}
+lists:map({t_fun,any,any,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:mapfoldl(any, any, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil}}}
+lists:mapfoldl(any, any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_cons,any,nil}}}
+lists:mapfoldl(p, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldl(p, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldl(p, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldl(p, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldl(p, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldl(p, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldl({t_fun,any,any,p}, any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_cons,any,nil},2 => {t_integer,{7,7}}}}
+lists:mapfoldl({t_fun,any,any,p}, p, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},p,none,none}}}
+lists:mapfoldl({t_fun,any,any,p}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},none,none,{t_fun,any,any,p}}}}
+lists:mapfoldl({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,{t_cons,p,nil},{t_integer,{7,7}},none,none,none}}}
+lists:mapfoldl({t_fun,any,any,p}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,{t_list,p,nil},{t_integer,{7,7}},none,none,none}}}
+lists:mapfoldl({t_fun,any,any,p}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},none,none,{t_map,p,p}}}}
+lists:mapfoldl({t_cons,p,nil}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldl({t_cons,p,nil}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldl({t_cons,p,nil}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldl({t_cons,p,nil}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldl({t_cons,p,nil}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldl({t_cons,p,nil}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldl({t_list,p,nil}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldl({t_list,p,nil}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldl({t_list,p,nil}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldl({t_list,p,nil}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldl({t_list,p,nil}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldl({t_list,p,nil}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldl({t_map,p,p}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldl({t_map,p,p}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldl({t_map,p,p}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldl({t_map,p,p}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldl({t_map,p,p}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldl({t_map,p,p}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldr(any, any, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil}}}
+lists:mapfoldr(any, any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_cons,any,nil}}}
+lists:mapfoldr(p, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldr(p, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldr(p, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldr(p, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldr(p, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldr(p, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldr({t_fun,any,any,p}, any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_cons,any,nil},2 => {t_integer,{7,7}}}}
+lists:mapfoldr({t_fun,any,any,p}, p, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},p,none,none}}}
+lists:mapfoldr({t_fun,any,any,p}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},none,none,{t_fun,any,any,p}}}}
+lists:mapfoldr({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,{t_cons,p,nil},{t_integer,{7,7}},none,none,none}}}
+lists:mapfoldr({t_fun,any,any,p}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,{t_list,p,nil},{t_integer,{7,7}},none,none,none}}}
+lists:mapfoldr({t_fun,any,any,p}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_union,none,none,{t_integer,{7,7}},none,none,{t_map,p,p}}}}
+lists:mapfoldr({t_cons,p,nil}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldr({t_cons,p,nil}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldr({t_cons,p,nil}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldr({t_cons,p,nil}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldr({t_cons,p,nil}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldr({t_cons,p,nil}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldr({t_list,p,nil}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldr({t_list,p,nil}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldr({t_list,p,nil}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldr({t_list,p,nil}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldr({t_list,p,nil}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldr({t_list,p,nil}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:mapfoldr({t_map,p,p}, any, any) -> {t_tuple,2,true,#{1 => nil}}
+lists:mapfoldr({t_map,p,p}, p, any) -> {t_tuple,2,true,#{1 => nil,2 => p}}
+lists:mapfoldr({t_map,p,p}, {t_fun,any,any,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_fun,any,any,p}}}
+lists:mapfoldr({t_map,p,p}, {t_cons,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_cons,p,nil}}}
+lists:mapfoldr({t_map,p,p}, {t_list,p,nil}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_list,p,nil}}}
+lists:mapfoldr({t_map,p,p}, {t_map,p,p}, any) -> {t_tuple,2,true,#{1 => nil,2 => {t_map,p,p}}}
+lists:partition(any, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,nil}}}
+lists:partition(any, p) -> {t_tuple,2,true,#{}}
+lists:partition(any, {t_fun,any,any,p}) -> {t_tuple,2,true,#{}}
+lists:partition(any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_list,p,nil},2 => {t_list,p,nil}}}
+lists:partition(any, {t_list,p,nil}) -> {t_tuple,2,true,#{1 => {t_list,p,nil},2 => {t_list,p,nil}}}
+lists:partition(any, {t_map,p,p}) -> {t_tuple,2,true,#{}}
+lists:prefix(any, any) -> {t_atom,[false,true]}
+lists:reverse(any) -> {t_list,any,nil}
+lists:reverse({t_cons,p,nil}) -> {t_cons,p,nil}
+lists:reverse({t_list,p,nil}) -> {t_list,p,nil}
+lists:search(any, any) -> {t_union,{t_atom,[false]},none,none,[{{2,{t_atom,[value]}},{t_tuple,2,true,#{1 => {t_atom,[value]}}}}],none,none}
+lists:sort(any) -> {t_list,any,nil}
+lists:sort({t_cons,p,nil}) -> {t_cons,p,nil}
+lists:sort({t_list,p,nil}) -> {t_list,p,nil}
+lists:splitwith(any, any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,any}}}
+lists:splitwith(any, p) -> {t_tuple,2,true,#{}}
+lists:splitwith(any, {t_fun,any,any,p}) -> {t_tuple,2,true,#{}}
+lists:splitwith(any, {t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_list,p,nil},2 => {t_list,p,nil}}}
+lists:splitwith(any, {t_list,p,nil}) -> {t_tuple,2,true,#{1 => {t_list,p,nil},2 => {t_list,p,nil}}}
+lists:splitwith(any, {t_map,p,p}) -> {t_tuple,2,true,#{}}
+lists:subtract(any, any) -> {t_list,any,nil}
+lists:subtract({t_cons,p,nil}, any) -> {t_list,p,nil}
+lists:subtract({t_list,p,nil}, any) -> {t_list,p,nil}
+lists:suffix(any, any) -> {t_atom,[false,true]}
+lists:takewhile(any, any) -> {t_list,any,nil}
+lists:takewhile(any, {t_cons,p,nil}) -> {t_list,p,nil}
+lists:takewhile(any, {t_list,p,nil}) -> {t_list,p,nil}
+lists:unzip(any) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,any,nil}}}
+lists:unzip({t_cons,p,nil}) -> {t_tuple,2,true,#{1 => {t_cons,any,nil},2 => {t_cons,{t_integer,{7,7}},nil}}}
+lists:unzip({t_list,p,nil}) -> {t_tuple,2,true,#{1 => {t_list,any,nil},2 => {t_list,{t_integer,{7,7}},nil}}}
+lists:usort(any) -> {t_list,any,nil}
+lists:usort({t_cons,p,nil}) -> {t_cons,p,nil}
+lists:usort({t_list,p,nil}) -> {t_list,p,nil}
+lists:zip(any, any) -> {t_list,{t_tuple,2,true,#{}},nil}
+lists:zip(any, {t_cons,p,nil}) -> {t_cons,{t_tuple,2,true,#{2 => p}},nil}
+lists:zip(any, {t_list,p,nil}) -> {t_list,{t_tuple,2,true,#{2 => p}},nil}
+lists:zip({t_cons,p,nil}, any) -> {t_cons,{t_tuple,2,true,#{1 => p}},nil}
+lists:zip({t_cons,p,nil}, {t_cons,p,nil}) -> {t_cons,{t_tuple,2,true,#{1 => p,2 => p}},nil}
+lists:zip({t_cons,p,nil}, {t_list,p,nil}) -> {t_cons,{t_tuple,2,true,#{1 => p,2 => p}},nil}
+lists:zip({t_list,p,nil}, any) -> {t_list,{t_tuple,2,true,#{1 => p}},nil}
+lists:zip({t_list,p,nil}, {t_cons,p,nil}) -> {t_cons,{t_tuple,2,true,#{1 => p,2 => p}},nil}
+lists:zip({t_list,p,nil}, {t_list,p,nil}) -> {t_list,{t_tuple,2,true,#{1 => p,2 => p}},nil}
+lists:zipwith(any, any, any) -> {t_list,any,nil}
+lists:zipwith(any, any, {t_cons,p,nil}) -> {t_cons,any,nil}
+lists:zipwith(any, {t_cons,p,nil}, any) -> {t_cons,any,nil}
+lists:zipwith(p, any, any) -> nil
+lists:zipwith({t_fun,any,any,p}, any, any) -> {t_list,p,nil}
+lists:zipwith({t_fun,any,any,p}, any, {t_cons,p,nil}) -> {t_cons,p,nil}
+lists:zipwith({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_cons,p,nil}
+lists:zipwith({t_cons,p,nil}, any, any) -> nil
+lists:zipwith({t_list,p,nil}, any, any) -> nil
+lists:zipwith({t_map,p,p}, any, any) -> nil
+maps:filter(any, any) -> {t_map,any,any}
+maps:filter(any, {t_map,p,p}) -> {t_map,p,p}
+maps:fold(p, p, any) -> p
+maps:fold(p, {t_fun,any,any,p}, any) -> {t_fun,any,any,p}
+maps:fold(p, {t_cons,p,nil}, any) -> {t_cons,p,nil}
+maps:fold(p, {t_list,p,nil}, any) -> {t_list,p,nil}
+maps:fold(p, {t_map,p,p}, any) -> {t_map,p,p}
+maps:fold({t_fun,any,any,p}, p, any) -> p
+maps:fold({t_fun,any,any,p}, {t_fun,any,any,p}, any) -> {t_union,none,none,none,p,none,{t_fun,any,any,p}}
+maps:fold({t_fun,any,any,p}, {t_cons,p,nil}, any) -> {t_union,none,{t_cons,p,nil},none,p,none,none}
+maps:fold({t_fun,any,any,p}, {t_list,p,nil}, any) -> {t_union,none,{t_list,p,nil},none,p,none,none}
+maps:fold({t_fun,any,any,p}, {t_map,p,p}, any) -> {t_union,none,none,none,p,none,{t_map,p,p}}
+maps:fold({t_cons,p,nil}, p, any) -> p
+maps:fold({t_cons,p,nil}, {t_fun,any,any,p}, any) -> {t_fun,any,any,p}
+maps:fold({t_cons,p,nil}, {t_cons,p,nil}, any) -> {t_cons,p,nil}
+maps:fold({t_cons,p,nil}, {t_list,p,nil}, any) -> {t_list,p,nil}
+maps:fold({t_cons,p,nil}, {t_map,p,p}, any) -> {t_map,p,p}
+maps:fold({t_list,p,nil}, p, any) -> p
+maps:fold({t_list,p,nil}, {t_fun,any,any,p}, any) -> {t_fun,any,any,p}
+maps:fold({t_list,p,nil}, {t_cons,p,nil}, any) -> {t_cons,p,nil}
+maps:fold({t_list,p,nil}, {t_list,p,nil}, any) -> {t_list,p,nil}
+maps:fold({t_list,p,nil}, {t_map,p,p}, any) -> {t_map,p,p}
+maps:fold({t_map,p,p}, p, any) -> p
+maps:fold({t_map,p,p}, {t_fun,any,any,p}, any) -> {t_fun,any,any,p}
+maps:fold({t_map,p,p}, {t_cons,p,nil}, any) -> {t_cons,p,nil}
+maps:fold({t_map,p,p}, {t_list,p,nil}, any) -> {t_list,p,nil}
+maps:fold({t_map,p,p}, {t_map,p,p}, any) -> {t_map,p,p}
+maps:get(any, p, p) -> p
+maps:get(any, p, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get(any, p, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get(any, p, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get(any, p, {t_map,p,p}) -> {t_map,p,p}
+maps:get(any, {t_fun,any,any,p}, p) -> p
+maps:get(any, {t_fun,any,any,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get(any, {t_fun,any,any,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get(any, {t_fun,any,any,p}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get(any, {t_fun,any,any,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:get(any, {t_cons,p,nil}, p) -> p
+maps:get(any, {t_cons,p,nil}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get(any, {t_cons,p,nil}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get(any, {t_cons,p,nil}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get(any, {t_cons,p,nil}, {t_map,p,p}) -> {t_map,p,p}
+maps:get(any, {t_list,p,nil}, p) -> p
+maps:get(any, {t_list,p,nil}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get(any, {t_list,p,nil}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get(any, {t_list,p,nil}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get(any, {t_list,p,nil}, {t_map,p,p}) -> {t_map,p,p}
+maps:get(any, {t_map,p,p}, p) -> p
+maps:get(any, {t_map,p,p}, {t_fun,any,any,p}) -> {t_union,none,none,none,p,none,{t_fun,any,any,p}}
+maps:get(any, {t_map,p,p}, {t_cons,p,nil}) -> {t_union,none,{t_cons,p,nil},none,p,none,none}
+maps:get(any, {t_map,p,p}, {t_list,p,nil}) -> {t_union,none,{t_list,p,nil},none,p,none,none}
+maps:get(any, {t_map,p,p}, {t_map,p,p}) -> {t_union,none,none,none,p,none,{t_map,p,p}}
+maps:get({t_fun,any,any,p}, {t_map,p,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get({t_fun,any,any,p}, {t_map,p,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get({t_fun,any,any,p}, {t_map,p,p}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get({t_fun,any,any,p}, {t_map,p,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:get({t_cons,p,nil}, {t_map,p,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get({t_cons,p,nil}, {t_map,p,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get({t_cons,p,nil}, {t_map,p,p}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get({t_cons,p,nil}, {t_map,p,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:get({t_list,p,nil}, {t_map,p,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get({t_list,p,nil}, {t_map,p,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get({t_list,p,nil}, {t_map,p,p}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get({t_list,p,nil}, {t_map,p,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:get({t_map,p,p}, {t_map,p,p}, {t_fun,any,any,p}) -> {t_fun,any,any,p}
+maps:get({t_map,p,p}, {t_map,p,p}, {t_cons,p,nil}) -> {t_cons,p,nil}
+maps:get({t_map,p,p}, {t_map,p,p}, {t_list,p,nil}) -> {t_list,p,nil}
+maps:get({t_map,p,p}, {t_map,p,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:map(any, any) -> {t_map,any,any}
+maps:map(any, {t_map,p,p}) -> {t_map,p,any}
+maps:map(p, any) -> {t_map,none,none}
+maps:map({t_fun,any,any,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:map({t_cons,p,nil}, any) -> {t_map,none,none}
+maps:map({t_list,p,nil}, any) -> {t_map,none,none}
+maps:map({t_map,p,p}, any) -> {t_map,none,none}
+maps:new() -> {t_map,none,none}
+maps:to_list(any) -> {t_list,{t_tuple,2,true,#{}},nil}
+maps:to_list({t_map,p,p}) -> {t_list,{t_tuple,2,true,#{1 => p,2 => p}},nil}
+maps:update_with(any, any, any) -> {t_map,any,any}
+maps:update_with(any, any, {t_map,p,p}) -> {t_map,p,any}
+maps:update_with(any, {t_fun,any,any,p}, {t_map,p,p}) -> {t_map,p,p}
+maps:with(any, any) -> {t_map,any,any}
+maps:with(any, {t_map,p,p}) -> {t_map,p,p}
+maps:with(p, any) -> {t_map,none,none}
+maps:with({t_fun,any,any,p}, any) -> {t_map,none,none}
+maps:with({t_cons,p,nil}, any) -> {t_map,p,any}
+maps:with({t_list,p,nil}, any) -> {t_map,p,any}
+maps:with({t_map,p,p}, any) -> {t_map,none,none}
+maps:without(any, any) -> {t_map,any,any}
+maps:without(any, {t_map,p,p}) -> {t_map,p,p}
+math:pi() -> {t_float,any}

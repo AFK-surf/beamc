@@ -5,7 +5,7 @@ mod common;
 
 use common::{host_libbeamrt, otp29, TempDir};
 use beamc_core::beam::{self, BeamProgram};
-use beamc_core::opt::facts::{self, bifs::Bifs, fine, safe};
+use beamc_core::opt::facts::{self, bifs::{Bifs, ROWS}, fine, safe};
 use beamc_core::ssa;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -149,11 +149,14 @@ fn fixture(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scope_fixtures").join(file)
 }
 
+fn modules(beams: &[PathBuf]) -> Vec<beam::BeamModule> {
+    beams.iter().map(|file| beam::decode_module(&std::fs::read(file).unwrap()).unwrap()).collect()
+}
+
 /// Checks a program as one with Islands is checked. Returns what is refused, and by name every
 /// function that `from` may come to run, as the check follows its calls.
 fn checked(beams: &[PathBuf], from: &str) -> (Vec<String>, Vec<String>) {
-    let modules = beams.iter().map(|file| beam::decode_module(&std::fs::read(file).unwrap()).unwrap()).collect();
-    let input = BeamProgram { modules };
+    let input = BeamProgram { modules: modules(beams) };
     let program = ssa::lift_program(&input).unwrap();
     let facts = facts::check(&program, &beamc_oracle::infer_values(&input, &program).1);
     let (bifs, roots) = (Bifs::new(&program), safe::roots(&program));
@@ -186,8 +189,22 @@ fn checked(beams: &[PathBuf], from: &str) -> (Vec<String>, Vec<String>) {
 fn what_erlc_assumes_of_otp_is_proved() {
     let dir = TempDir::new("scope-erlc-assumes");
     let Some(()) = erlc(dir.path(), &[fixture("erlc_assumes.erl")]) else { return };
-    let (refused, _) = checked(&[beams_in(dir.path()), otp_beams()].concat(), "");
+    let own = beams_in(dir.path());
+    let (refused, _) = checked(&[own.clone(), otp_beams()].concat(), "");
     assert!(refused.is_empty(), "{}", refused.join("\n"));
+
+    // There is a case of every function written in Erlang that the compiler has a signature of.
+    let calls: Vec<_> = modules(&own).iter().flat_map(|m| {
+        let call = |i: &beam::ImportEntry| format!("{}:{}/{}", m.atoms[i.mod_atom as usize], m.atoms[i.fun_atom as usize], i.arity);
+        m.imports.iter().map(call).collect::<Vec<_>>()
+    }).collect();
+    let otp = ssa::lift_program(&BeamProgram { modules: modules(&otp_beams()) }).unwrap();
+    let missing: Vec<_> = ROWS.iter().zip(Bifs::new(&otp).functions)
+        .filter(|&(_, function)| function != u32::MAX)
+        .map(|(row, _)| format!("{}:{}/{}", row.module, row.function, row.arity))
+        .filter(|name| !calls.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 /// A line that is not in `erlc_assumes.txt` is an assumption `erlc_assumes.erl` may have no case of.
@@ -195,9 +212,11 @@ fn what_erlc_assumes_of_otp_is_proved() {
 fn erlc_assumes_what_it_did() {
     let Some(lib) = otp29::lib_dir() else { return };
     let escript = lib.parent().unwrap().join("bin/escript");
-    let out = Command::new(escript).arg(fixture("erlc_assumes.escript")).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let (says, said) = (String::from_utf8(out.stdout).unwrap(), std::fs::read_to_string(fixture("erlc_assumes.txt")).unwrap());
+    let dir = TempDir::new("scope-erlc-assumed");
+    let now = dir.path().join("assumed");
+    let out = Command::new(escript).arg(fixture("erlc_assumes.escript")).arg(&now).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let (says, said) = (std::fs::read_to_string(now).unwrap(), std::fs::read_to_string(fixture("erlc_assumes.txt")).unwrap());
     let other = |a: &str, b: &str| a.lines().filter(|x| !b.lines().any(|y| x == &y)).collect::<Vec<_>>().join("\n");
     assert!(says == said, "new:\n{}\ngone:\n{}", other(&says, &said), other(&said, &says));
 }
