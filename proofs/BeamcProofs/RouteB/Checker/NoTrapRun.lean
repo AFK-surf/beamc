@@ -111,7 +111,10 @@ structure AtWalk (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat)
     (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) ∧
     -- `tail`
     (∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → TailAt (P.W g) c (st k) d y →
-      k < n → B P st (k + 1))
+      k < n → B P st (k + 1)) ∧
+    -- `hnd` (raised `try/catch` `ApplyMfa` check window)
+    (∀ i, i < n → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      NoTrap P (st (i + 1)) ∧ (i + 1 < n → NoTrap P (st (i + 2)) ∧ HandlerJump P (st (i + 2))))
 
 /-- **The boundary `k` is at an op of the propagation code** (`unwW`), whose step ends at a boundary. -/
 def AtProp (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat) : Prop :=
@@ -146,7 +149,7 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
 /-- **From a walk boundary, before the next one**: at no `Trap`, inside a stub, or inside a resolver's call. -/
 theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st n k) (hj : j ≤ n)
     (hk : k ≤ j) (no : NoB P st k j) : NoTrap P (st j) ∨ InStub P st j ∨ InWindow P st j := by
-  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, notEdge, tail⟩⟩ := h
+  obtain ⟨⟨g, pin, ci, y, hlt, hg, hpr, hfn, ht, step, hnt, cutLabel, moved, notEdge, tail, hnd⟩⟩ := h
   have hs : ci.val < (P.X g).segs.val.length := ht.2.1
   have hI : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0
       (P.X g).segs.val[ci.val].steps.val (P.W g).arF ((P.W g).C ci) := by
@@ -182,7 +185,15 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
           · exact .inr (.inl (stub_stays h1 (by omega) hij' no))
           · by_cases h2 : InWindow P st (i + 1)
             · exact .inr (.inr (window_stays h2 (by omega) hij' no))
-            · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2)).elim
+            · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+              · obtain ⟨nt1, rest⟩ := hnd i (by omega) h3.1 h3.2
+                rcases Nat.lt_or_ge (i + 1) j with hgt | hle
+                · obtain ⟨nt2, hj2⟩ := rest (by omega)
+                  rcases Nat.lt_or_ge (i + 2) j with hgt2 | hle2
+                  · exact (no (i + 3) (by omega) (by omega) (b_of_handler hj2)).elim
+                  · rw [show j = i + 2 by omega]; exact .inl nt2
+                · rw [show j = i + 1 by omega]; exact .inl nt1
+              · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3)).elim
       · obtain rfl : i = j := by omega
         exact .inl fun e => hnt c hc (Option.some.inj (hop.symm.trans e))
     · rcases hu with hu | hh

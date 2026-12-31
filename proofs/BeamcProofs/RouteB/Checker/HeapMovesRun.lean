@@ -207,14 +207,14 @@ theorem cmpRI_after {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf
   · exact .inr (resolver_handler_call_at_congr ok'.pb.2 hres)
 
 variable (hg : g < P.nfun) (F : FnFacts P g) {k n : Nat} (hin : InLen τ.len n) (no : NoB P τ.st k n)
-  (nS : ¬ InStub P τ.st n) (nW : ¬ InWindow P τ.st n) (np : ¬ InProp P τ.st k)
+  (nS : ¬ InStub P τ.st n) (nW : ¬ InWindow P τ.st n) (nH : ¬ InHandler P τ.st n) (np : ¬ InProp P τ.st k)
   {eC : Nat → BitVec 64} {pin : EntryPin} {c : Nat} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm}
   {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa} {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
   {σs : State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {y : WState}
   {psT : certcheck_mach.path_check.P}
   (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
 
-include hP h0 hz thunk T hg F hin no nS nW np moved in
+include hP h0 hz thunk T hg F hin no nS nW nH np moved in
 /-- **A step before the next boundary only moves the pc and keeps the walk's invariant**, for the same walk state: it is
 an absorbed op's. -/
 theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
@@ -257,7 +257,10 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
           unfold Produced
           rw [hf]
           exact ⟨hg, ci, hs, _, c1, I.lt hc, hc, hp, fun l h => hl ⟨l, h⟩⟩
-        exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi))
+        by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
+        · exfalso
+          exact nH ⟨i, hki, hi, hnh.1, hnh.2⟩
+        · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh)
     · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
       · obtain ⟨-, e, hsp⟩ := absorb_label_step ca hr hl hst hop hp.symm
@@ -299,7 +302,7 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
   have hf1 : (τ.st (i + 1)).func = g := (tpOf body).1.trans F.func
   exact noB (.inl ⟨(EmptyMoved.edgeAt_atCut F hg hs I hf1 hc ed).1, outS _ (by omega) hi⟩)
 
-include hP h0 hz thunk T hg F hin no nS nW np moved in
+include hP h0 hz thunk T hg F hin no nS nW nH np moved in
 /-- **The walk's invariant at every position before the next boundary**, for the walk state of the boundary `k`; the
 machine there differs from the boundary's in the pc alone. -/
 theorem body_between (hkn : k ≤ n) (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st k) pi ci ar0 w0 y psT)
@@ -318,7 +321,7 @@ theorem body_between (hkn : k ≤ n) (hb : InvBody (P.X g) eC pin c cm ma pw (P.
       intro h
       obtain ⟨⟨q, e⟩, h1, h2⟩ := ih (by omega)
       obtain ⟨⟨q', e'⟩, h3⟩ :=
-        body_step hP h0 hz thunk T hg F hin no nS nW np moved (i := k + d) (by omega) (by omega) h1 h2
+        body_step hP h0 hz thunk T hg F hin no nS nW nH np moved (i := k + d) (by omega) (by omega) h1 h2
       have twice : MidState.movePc (τ.st (k + d)) q' = MidState.movePc (τ.st k) q' := by
         rw [e]
         first | done | rfl

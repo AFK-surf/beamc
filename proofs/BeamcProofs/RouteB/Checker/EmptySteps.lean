@@ -56,7 +56,8 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
   StubBack P st k ∨ PastWindow P st k ∨ (∃ i, k = i + 1 ∧ Produced P (st i) ∧
     (∀ l, opOf P (st i) ≠ some (.Jmp l)) ∧ (∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) ∧
     (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
-  ∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length
+  (∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length) ∨
+  ∃ i, k = i + 1 ∧ HandlerJump P (st i)
 
 open Classical in
 /-- The empty steps of the next call. -/

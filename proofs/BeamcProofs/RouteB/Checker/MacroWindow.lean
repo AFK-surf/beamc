@@ -375,7 +375,9 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       rw [hc] at this; cases this
     · obtain rfl : i0 = i := by omega
       exact .inr hr
-  · exact .inl (b_of_produced (called i c hin out hc loud) out' hw)
+  · by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
+    · exact .inr hnh.1.1
+    · exact .inl (b_of_produced (called i c hin out hc loud) out' hw hnh)
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
     runEvents ev n = runEvents ev' n
@@ -461,6 +463,8 @@ def ComesTo (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
 back (`back`), or where a resolver's call is done. -/
 theorem next_boundary {st : Nat → MachEv.State World}
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
+    (hnd : ∀ i, AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      HandlerJump P (st (i + 2)))
     {k : Nat} (h : ComesTo P st k) : ∃ k', k < k' ∧ B P st k' := by
   obtain ⟨i, hk, hp | he | hu | hi⟩ := h
   · by_cases hs : InStub P st (i + 1)
@@ -478,7 +482,9 @@ theorem next_boundary {st : Nat → MachEv.State World}
     · by_cases hw : InWindow P st (i + 1)
       · obtain ⟨i0, h1, h2, hr, -⟩ := hw
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
-      · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
+      · by_cases hnh : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+        · exact ⟨i + 3, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
+        · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩

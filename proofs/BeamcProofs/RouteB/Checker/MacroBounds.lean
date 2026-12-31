@@ -202,6 +202,11 @@ def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Pro
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
 
+/-- **Position `j` is inside a raised `try/catch` `ApplyMfa` handler check**: at its `CmpRI cret 0` (`i + 1`)
+or its `Jcc Eq h1` (`i + 2`). -/
+def InHandler (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
+  ∃ i, i < j ∧ j < i + 3 ∧ AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   ∃ i, Resolved P st i ∧ (j = i + 4 ∨ (j = i + 3 ∧ AtTailResolver P (st i)))
@@ -218,7 +223,9 @@ def Cut (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
 def B (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   Cut P st j ∨ StubBack P st j ∨ AfterWindow P st j ∨ InProp P st j ∨
     ∃ i, j = i + 1 ∧
-      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j) ∨ AtEnd P (st i) ∨ HandlerJump P (st i))
+      ((Produced P (st i) ∧ ¬ InStub P st j ∧ ¬ InWindow P st j ∧
+          ¬ (AtHandlerResolver P (st i) ∧ (st j).m.regs P.arch.retReg = 0)) ∨
+        AtEnd P (st i) ∨ HandlerJump P (st i))
 
 theorem cut_sub {P : WProg World} {st : Nat → MachEv.State World} {j : Nat} (h : Cut P st j) :
     B P st j := .inl h
@@ -242,8 +249,9 @@ theorem cut_zero {P : WProg World} {st : Nat → MachEv.State World} {g e : Nat}
 /-- Just after a producer call, outside a stub and a resolver's call, is a boundary. -/
 theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
     (h : Produced P (st i)) (hs : ¬ InStub P st (i + 1))
-    (hw : ¬ InWindow P st (i + 1)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw⟩⟩)))
+    (hw : ¬ InWindow P st (i + 1))
+    (nh : ¬ (AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0)) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw, nh⟩⟩)))
 
 /-- Just after an unwinding jump is a boundary. -/
 theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}

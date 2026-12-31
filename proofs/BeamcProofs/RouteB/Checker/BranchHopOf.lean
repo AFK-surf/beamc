@@ -843,7 +843,10 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
     rw [call_opAt c hfni hpi, hop]
   -- just after it is the next boundary
   have hB1 : B P τ.st (i + 1) := by
-    refine b_of_produced ?_ ?_ ?_
+    refine b_of_produced ?_ ?_ ?_ (fun h => by
+      obtain ⟨⟨c', hc', -⟩, -⟩ := h.1.1
+      have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
+      simp [MachEv.AbiTable.calleeAt, hopi'] at hc')
     · unfold Produced
       rw [hfi]
       exact ⟨hg, ci, hs, _, c, (T.inv ci hs).lt hc, hc, hpi.symm, fun l' h => by rw [hop] at h; cases h⟩

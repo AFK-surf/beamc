@@ -345,7 +345,8 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     · unfold Produced at h
       rwa [ef, ep] at h
     · rintro ⟨q, hq, hres⟩
-      rw [ef, ep] at hq hres
+      rw [ep] at hq
+      rw [ef] at hres
       exact nh ⟨q, hq, hres⟩
   refine unwPos_atJump hP hA hRB hE ?_ uj hL hu1
   rw [hE]
@@ -359,7 +360,7 @@ theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
     (hop : opOf P (st (k + 1)) = some (.CmpRI r imm)) (hs : StepAt P (st (k + 1)).func (st (k + 1)).m.pc)
     (ns : ¬ InStub P st k) (nj : ∀ sb, ¬ AtStub P (st k) sb) (na : ¬ AtResolver P (st k))
     (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) : B P st (k + 1 + 1) := by
-  refine b_of_produced hs (fun h => ?_) fun ⟨i, h1, h2, hr, _⟩ => ?_
+  refine b_of_produced hs (fun h => ?_) (fun ⟨i, h1, h2, hr, _⟩ => ?_) (fun h => na h.1.1)
   · rcases inStub_prev h with h | ⟨sb, _, _, h, -⟩
     · rcases inStub_prev h with h | ⟨sb, h⟩
       · exact ns h
@@ -419,7 +420,7 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
     subst eqq
     rw [hfn] at hres'
-    exact nh ⟨⟨c, hcal, hcr⟩, q, hq, hres'⟩
+    exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
 
 /-- **After a primitive that raised** (`CutUnwindEntry.unwW_entry_applyMfa`'s landing at a `CallRt Prim`): it returned
 `0`, and the check right after it (`site`) is folded. `ns`: the call is in no cold stub. -/
@@ -427,7 +428,10 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     (hop : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.CallRt .Prim sf))
     (hpc : (R.T.st (k + 1)).m.pc = (R.T.st k).m.pc + 1) (hfn : (R.T.st (k + 1)).func = (R.T.st k).func)
     {r : U8} {imm : I32} (hcmp : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.CmpRI r imm))
-    (site : RetSite P (R.T.st k).func ((R.T.st k).m.pc + 1)) (ns : ¬ InStub P R.T.st k) (hL : L ∈ P.ulens)
+    (site : RetSite P (R.T.st k).func ((R.T.st k).m.pc + 1)) (ns : ¬ InStub P R.T.st k)
+    (nh : ¬ ∃ q : Usize, (R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∧
+      BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (k + 1)).func).p0 (P.W (R.T.st (k + 1)).func).mf q = ok true)
+    (hL : L ∈ P.ulens)
     (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
   rw [← hfn, ← hpc] at site
   have hop1 : opOf P (R.T.st (k + 1)) = some (.CmpRI r imm) := by
@@ -435,7 +439,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     rw [hfn, hpc]
     exact hcmp
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) hL hu
+  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) nh hL hu
   refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) fun i h hres => ?_
   · rintro sb ⟨_, _, h, -⟩
     have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
@@ -452,7 +456,10 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
 
 /-- **`unwStep_of_M`'s `enter`**: a code's `Ret` returns into the next frame's code. `ops`: T6. -/
 theorem enter_of
-    (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op) :
+    (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op)
+    (nh : ∀ (k : Nat), InLen R.T.len (k + 1) →
+      ¬ ∃ q : Usize, (R.T.st (k + 1)).m.pc + 1 = q.val + 2 ∧
+        BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W (R.T.st (k + 1)).func).p0 (P.W (R.T.st (k + 1)).func).mf q = ok true) :
     ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
       R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1) := by
   intro L σs σs' L' k hk hu _ hL' hu'
@@ -476,7 +483,7 @@ theorem enter_of
     simp [MachEv.Prog.opAt, hf', hcmp]
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) hL' hu'
+  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) (nh k hin) hL' hu'
   refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) fun i h hres => ?_
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)

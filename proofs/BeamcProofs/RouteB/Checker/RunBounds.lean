@@ -174,7 +174,7 @@ theorem raised_unwind (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat
     have eqq : q' = q := UScalar.eq_of_val_eq (by omega)
     subst eqq
     rw [f2] at hres'
-    exact nh ⟨⟨c, hcal, hcr⟩, q, hq, hres'⟩
+    exact nh ⟨⟨c, hcal, hcr⟩, q', hq, hres'⟩
   · rw [e2]
     simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, z]
@@ -214,15 +214,15 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         show P.prog.opAt _ _ = _; rw [hfn1, hpc1, at_, hq]; exact hcmp
       have hfk_eq : (τ.st k).func = (τ.st j).func := by
         rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
-        · obtain rfl : k = j + 1 := by omega; exact hfn1
-        · obtain rfl : k = j + 2 := by omega
+        · rw [show k = j + 1 by omega]; exact hfn1
+        · rw [show k = j + 2 by omega]
           obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
           rw [e2]; exact hfn1
       have hopk : opOf P (τ.st k) = some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) ∨
           opOf P (τ.st k) = some (.Jcc .Eq l1) := by
         rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
-        · obtain rfl : k = j + 1 := by omega; exact .inl ho1
-        · obtain rfl : k = j + 2 := by omega
+        · rw [show k = j + 1 by omega]; exact .inl ho1
+        · rw [show k = j + 2 by omega]
           obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
           right; show P.prog.opAt _ _ = _
           rw [e2]; simp [MState.adv, MState.setFlags, hfn1, hpc1, at_, hq, hjcc]
@@ -235,19 +235,18 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         | none =>
           have hopt' : P.prog.opAt (τ.st j).func (τ.st j).m.pc = none := hopt
           simp [MachEv.AbiTable.calleeAt, hopt'] at hcal
-        | some opj => exact ⟨opj, rfl, res_call hr rfl⟩
+        | some opj => exact ⟨opj, rfl, res_call hr hopt⟩
       rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
-          ⟨i, rfl, ⟨hp', -, -⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
+          ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨l', hop', -, hcond⟩⟩
       · obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by
           rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
-          · obtain rfl : k = j + 1 := by omega; omega
-          · obtain rfl : k = j + 2 := by omega
+          · rw [show k = j + 1 by omega] at hpc; omega
+          · rw [show k = j + 2 by omega] at hpc
             obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (j + 1) hin)
-            rw [e2]; simp [MState.adv, MState.setFlags, hpc1])
+            rw [e2] at hpc; simp [MState.adv, MState.setFlags, hpc1] at hpc; omega)
         refine nl l (Option.some.inj (hop.symm.trans ?_))
         show P.prog.opAt _ _ = _
-        rw [hfk_eq, at_, ← hfk_eq, hpc]
-        rw [hfk_eq] at hl
+        rw [hfk_eq, at_, hpc, hfk_eq]
         exact hl
       · exact nl _ (Option.some.inj (hop.symm.trans hbk))
       · rcases Nat.lt_trichotomy i j with h | rfl | h
@@ -261,7 +260,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       · exact np h
       · rcases Nat.lt_or_ge i (j + 1) with hi1 | hi2
         · obtain rfl : i = j := by omega
-          exact (RetSiteOf.not_stepAt_resolver (T _ code) uniq hr) hp'
+          exact hnh ⟨⟨⟨c, hcal, hcr⟩, q, hq, hres⟩, z⟩
         · obtain rfl : i = j + 1 := by omega
           exact False.elim (by
             obtain ⟨_, _, _, _, c', _, hc', hpc', _⟩ := hp'

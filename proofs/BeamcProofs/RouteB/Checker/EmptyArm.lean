@@ -121,6 +121,9 @@ theorem trace_pos {X : CutCtx World} {pi ci : Usize} {tr : List (Nat × Nat)} (h
 over absorbed ops, is that call; it is no `Label`, or `k` is no cut point. -/
 theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.State World} {len : Option Nat}
     (abs : ∀ g, g < P.nfun → ∀ i, InLen len (i + 1) → ¬ B P st (i + 1) → AbsorbedAt P st g i)
+    (hnd : ∀ i, InLen len (i + 1) → AtHandlerResolver P (st i) → (st (i + 1)).m.regs P.arch.retReg = 0 →
+      (InLen len (i + 2) → HandlerJump P (st (i + 2))) ∧
+      ∀ m, i < m → m ≤ i + 2 → ¬ LeadOp P (st m))
     {g k : Nat} (hg : g < P.nfun) (hf : (st k).func = g) {ci : Usize} (hs : ci.val < (P.X g).segs.val.length)
     (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (P.X g).segs.val[ci.val].steps.val (P.W g).arF
       ((P.W g).C ci)) {j0 : Nat} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci j0 = some c)
@@ -158,7 +161,13 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
       · exact hst (stub_stays h1 (by omega) hlt no)
       · by_cases h2 : InWindow P st (i + 1)
         · exact hw (window_stays h2 (by omega) hlt no)
-        · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2)
+        · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+          · exfalso
+            obtain ⟨hj2, hnl⟩ := hnd i (hin.le (by omega)) h3.1 h3.2
+            rcases Nat.lt_or_ge (i + 2) j with hgt | hle
+            · exact no (i + 3) (by omega) hlt (b_of_handler (hj2 (hin.le (by omega))))
+            · exact hnl j (by omega) hle hop
+          · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
   · rcases hu with hu | hh
